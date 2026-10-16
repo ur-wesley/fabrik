@@ -3,7 +3,8 @@
 // Fail-closed: the release must ship a <asset>.sha256 file or the update
 // is refused. Swap is platform-specific (see swap_unix.go / swap_windows.go):
 // Unix renames the running binary aside, Windows stages the new binary and
-// falls back to a reboot-scheduled replace when the running .exe is locked.
+// uses a detached helper when the running .exe is locked (reboot-scheduled
+// replace only as a last resort).
 package selfupdate
 
 import (
@@ -231,8 +232,12 @@ func Update(ctx context.Context, cfg Config, d Deps) error {
 	if err := verify(bin, sum); err != nil {
 		return err
 	}
-	if err := swap(d.ExecPath, bin); err != nil {
+	note, err := swap(d.ExecPath, bin)
+	if err != nil {
 		return err
+	}
+	if note != "" {
+		fmt.Fprintf(out, "%s\n", note)
 	}
 	fmt.Fprintf(out, "Updated to %s (previous binary kept at %s.old)\n", rel.Tag, d.ExecPath)
 	return nil
