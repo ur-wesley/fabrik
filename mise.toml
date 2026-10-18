@@ -39,6 +39,10 @@ run = "cd gui && cargo test"
 description = "Stripped CGO build of the Go CLI into cli/fabrik (.exe on Windows): -trimpath + -ldflags=\"-s -w\", prints binary size; fails with a clear `gcc missing` error when no compiler is on PATH (CGO optional now — issue store is pure Go, CGO_ENABLED=1 kept for callers)"
 run = "node scripts/build-cgo.mjs"
 
+[tasks."gui:build-release"]
+description = "Release build of the Rust GUI (lto+strip profile in gui/Cargo.toml); GUI shells FABRIK_BIN else fabrik from PATH — version-gate idea: at startup verify `fabrik version` matches GUI version (sync-versions keeps both at 2.1.0)"
+run = "cd gui && cargo build --release"
+
 [tasks."gui:run"]
 description = "Run the Rust GUI against a fresh CGO CLI build (see cli:build-cgo)"
 depends = "cli:build-cgo"
