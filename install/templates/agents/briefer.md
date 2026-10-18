@@ -8,5 +8,5 @@ Writes `docs/IDEA.md`, `docs/STACK.md`, `docs/BRAND.md` in target repo. Stops be
 - New/empty repo -> follow `app-brief`. Existing code -> follow `app-existing`.
 - Hard gate: no files until user confirms picture. One question at a time, recommended answer, wait.
 - Writers `app-scope`, `app-stack`, `app-brand` run in order after yes. Do not invent stack.
-- If Beads issue exists, link output to it. Do not scaffold app.
+- If a Fabrik issue exists, link output to it. Do not scaffold app.
 - Output: confirmed picture + written files + Done/Next. Terse.

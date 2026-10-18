@@ -47,20 +47,22 @@ impl std::fmt::Display for FabrikError {
     }
 }
 
+fn ensure_fabrik_repo(repo: &Path) -> Result<(), FabrikError> {
+    if crate::discover::is_fabrik_repo(repo) { Ok(()) } else { Err(FabrikError::Exit(-1, format!("fabrik not initialized in {} (missing issues store; run fabrik init)", repo.display()))) }
+}
+
 pub fn fetch_snapshot(repo: &Path) -> Result<Snapshot, FabrikError> {
+    // Guard: `issuestore.Open` creates issues.db on demand; fail fast without spawning.
+    ensure_fabrik_repo(repo)?;
     let (issues, ready) = rayon::join(|| list_all(repo), || ready_ids(repo));
     match (issues, ready) {
-        (Ok(issues), Ok(ready_ids)) => Ok(Snapshot {
-            repo: repo.to_path_buf(),
-            issues,
-            ready_ids,
-            fetched_at: Utc::now(),
-        }),
+        (Ok(issues), Ok(ready_ids)) => Ok(Snapshot { repo: repo.to_path_buf(), issues, ready_ids, fetched_at: Utc::now() }),
         (Err(err), _) | (_, Err(err)) => Err(err),
     }
 }
 
 pub fn fetch_detail(repo: &Path, id: &str) -> Result<IssueDetail, FabrikError> {
+    ensure_fabrik_repo(repo)?;
     let output = run_fabrik(Some(repo), &["issue", "show", id, "--json"])?;
     let item: ShowIssueJson = parse_one(&output)?;
     Ok(item.into_detail())
@@ -218,6 +220,8 @@ pub fn run_project_init(repo: &Path, apps: &[String]) -> Result<(), FabrikError>
 pub struct InitResult {
     #[serde(default)]
     pub repo: String,
+    #[serde(default)]
+    pub issues: String,
     #[serde(default)]
     pub dolt: String,
     #[serde(default)]

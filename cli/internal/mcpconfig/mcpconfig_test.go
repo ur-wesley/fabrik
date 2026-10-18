@@ -18,7 +18,7 @@ func TestRegisterCursorMergesAndRemovesEngram(t *testing.T) {
 
 	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cursorPath), 0o755))
-	require.NoError(t, os.WriteFile(cursorPath, []byte(`{"mcpServers":{"engram":{"command":"engram","args":["mcp"]}}}`), 0o644))
+	require.NoError(t, os.WriteFile(cursorPath, []byte(`{"mcpServers":{"engram":{"command":"engram","args":["mcp"]},"beads":{"command":"bd","args":["mcp"]},"bd":{"command":"bd","args":["mcp"]}}}`), 0o644))
 
 	require.NoError(t, Register([]string{"cursor"}, repo))
 
@@ -26,6 +26,8 @@ func TestRegisterCursorMergesAndRemovesEngram(t *testing.T) {
 	require.NoError(t, json.Unmarshal(mustRead(cursorPath), &root))
 	servers := root["mcpServers"].(map[string]any)
 	assert.NotContains(t, servers, "engram")
+	assert.NotContains(t, servers, "beads")
+	assert.NotContains(t, servers, "bd")
 	fabrik := servers["fabrik"].(map[string]any)
 	assert.Equal(t, "fabrik", fabrik["command"])
 	assert.Equal(t, []any{"mcp"}, fabrik["args"])

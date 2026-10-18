@@ -68,25 +68,51 @@ func TestAgentDefsHaveDoneNext(t *testing.T) {
 	}
 }
 
-// opencode.json must never carry {file:.fabrik/agents/...} refs: thin init
-// and migrate --prune drop that dir, so such refs would dangle (cli-s34).
-// Canonical is the show-shim (consistent with thin agent shims).
-func TestPromptPlanNoBdCreate(t *testing.T) {
+// Plan gate: no issue create before APPROVE (Fabrik-only work queue,
+// cli-7eu). Mirrors TestPromptBacklogGate.
+func TestPromptPlanNoIssueCreate(t *testing.T) {
 	body := MustRead("hub/PROMPT_plan.md")
-	assert.NotContains(t, body, "USE `bd create`")
+	assert.NotContains(t, body, "USE `fabrik issue create`")
 	assert.NotContains(t, body, "NEVER ASK FOR PERMISSION")
-	assert.Contains(t, body, "Do NOT `bd create`")
+	assert.Contains(t, body, "Do NOT `fabrik issue create`")
 }
 
-// Backlog gate: no bd create before APPROVE; post-APPROVE lands epic +
-// p3/p4 tasks with acceptance (cli-6aj). Mirrors TestPromptPlanNoBdCreate.
+// Backlog gate: no issue create before APPROVE; post-APPROVE lands epic +
+// p3/p4 tasks with acceptance (cli-6aj). Mirrors TestPromptPlanNoIssueCreate.
 func TestPromptBacklogGate(t *testing.T) {
 	for _, p := range []string{"hub/PROMPT_backlog.md", "skills/to-backlog.md", "agents/backlog.md"} {
 		body := MustRead(p)
-		assert.Contains(t, body, "Do NOT `bd create`", p)
+		assert.Contains(t, body, "Do NOT `fabrik issue create`", p)
 		assert.Contains(t, body, "APPROVE", p)
 		assert.Contains(t, body, "p3/p4", p)
 		assert.Contains(t, body, "epic", p)
+	}
+}
+
+// Fabrik-only stack (cli-7eu): templates must not invoke the legacy `bd`,
+// `engram`, or `graphify` tools. Work queue is `fabrik issue ...`, memory is
+// Fabrik MCP (`mem_*`), code map is `graph_explore`.
+// fabrik/gitignore is exempt: ignoring legacy artifacts stays intentional
+// for repos still migrating.
+func TestTemplatesNoLegacyTools(t *testing.T) {
+	var paths []string
+	for _, dir := range []string{"agents", "hub", "skills", "fabrik"} {
+		paths = append(paths, List(dir)...)
+	}
+	paths = append(paths, "opencode.json", "workflow-note.md")
+	require.NotEmpty(t, paths)
+	for _, p := range paths {
+		if p == "fabrik/gitignore" {
+			continue
+		}
+		body := MustRead(p)
+		assert.NotContains(t, body, "`bd ", p)
+		assert.NotContains(t, body, "beads", p)
+		assert.NotContains(t, body, "Beads", p)
+		assert.NotContains(t, body, "engram", p)
+		assert.NotContains(t, body, "Engram", p)
+		assert.NotContains(t, body, "graphify", p)
+		assert.NotContains(t, body, "Graphify", p)
 	}
 }
 

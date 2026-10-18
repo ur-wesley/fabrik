@@ -9,11 +9,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
-	"github.com/ur-wesley/fabrik/cli/internal/platform"
 	"github.com/ur-wesley/fabrik/cli/internal/ui"
 )
 
@@ -92,10 +90,12 @@ func (f *Fetcher) pypiVersion(ctx context.Context, pkg string) (string, error) {
 	return v.Info.Version, nil
 }
 
-// Pins is the mutable subset of deps.json.
+// Pins is the mutable subset of deps.json. Fabrik-only: only graphify
+// (PyPI) is refreshed. Legacy beads/engram blocks may still exist in older
+// deps.json files — they are preserved untouched by the generic rewrite
+// below and consumed only by the migrater one-time import path
+// (cli/internal/migrater importBeads/importEngram), never refreshed here.
 type Pins struct {
-	Beads    ToolPin `json:"beads"`
-	Engram   ToolPin `json:"engram"`
 	Graphify struct {
 		Pypi     string `json:"pypi"`
 		Version  string `json:"version"`
@@ -110,24 +110,9 @@ type Pins struct {
 	Subagents []string `json:"subagents"`
 }
 
-// ToolPin is one GitHub binary tool.
-type ToolPin struct {
-	Version  string            `json:"version"`
-	Tag      string            `json:"tag"`
-	Repo     string            `json:"repo"`
-	Binary   string            `json:"binary"`
-	Assets   map[string]string `json:"assets"`
-	GoModule string            `json:"goModule,omitempty"`
-}
-
-// assetName is the canonical dep archive name for tool/ver/key (platform
-// package): the single impl for third-party tool archives, so dep naming
-// cannot drift from the self-update/platform tables.
-func assetName(tool, ver, key string) string {
-	return platform.DepAssetName(tool, ver, key)
-}
-
-// Refresh resolves latest pins and rewrites depsPath (JSON shape preserved generically).
+// Refresh resolves the latest graphify pin and rewrites depsPath (JSON shape
+// preserved generically). Legacy beads/engram blocks are left as-is when
+// present — see Pins.
 func Refresh(ctx context.Context, out io.Writer, f *Fetcher, depsPath string, yes, dryRun bool) error {
 	raw, err := os.ReadFile(depsPath)
 	if err != nil {
@@ -138,25 +123,12 @@ func Refresh(ctx context.Context, out io.Writer, f *Fetcher, depsPath string, ye
 		return fmt.Errorf("parse %s: %w", depsPath, err)
 	}
 
-	beadsTag, err := f.githubTag(ctx, pins.Beads.Repo)
-	if err != nil {
-		return err
-	}
-	engramTag, err := f.githubTag(ctx, pins.Engram.Repo)
-	if err != nil {
-		return err
-	}
 	graphifyVer, err := f.pypiVersion(ctx, pins.Graphify.Pypi)
 	if err != nil {
 		return err
 	}
-	beadsVer := strings.TrimPrefix(beadsTag, "v")
-	engramVer := strings.TrimPrefix(engramTag, "v")
 
-	// Third-party dep archives ship all six supported variants (see platform).
-	keys := platform.AllKeys
-
-	fmt.Fprintf(out, "Latest pins:\n  beads    %s\n  engram   %s\n  graphify %s\n", beadsTag, engramTag, graphifyVer)
+	fmt.Fprintf(out, "Latest pins:\n  graphify %s\n", graphifyVer)
 	if !ui.Confirm(fmt.Sprintf("Write pins to %s?", depsPath), yes) {
 		return fmt.Errorf("declined")
 	}
@@ -167,12 +139,11 @@ func Refresh(ctx context.Context, out io.Writer, f *Fetcher, depsPath string, ye
 
 	// Rewrite generically to preserve unknown fields and key order as much as
 	// encoding/json allows (shell used python json.dump indent=2).
+	// Legacy beads/engram blocks fall through untouched here.
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return err
 	}
-	setTool(doc, "beads", beadsTag, beadsVer, pins.Beads.Binary, keys)
-	setTool(doc, "engram", engramTag, engramVer, pins.Engram.Binary, keys)
 	if g, ok := doc["graphify"].(map[string]any); ok {
 		g["version"] = graphifyVer
 	}
@@ -184,22 +155,8 @@ func Refresh(ctx context.Context, out io.Writer, f *Fetcher, depsPath string, ye
 	if err := os.WriteFile(depsPath, out2, fileutil.ConfigPerm); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Updated deps.json:\n  beads    %s\n  engram   %s\n  graphify %s\n", beadsTag, engramTag, graphifyVer)
+	fmt.Fprintf(out, "Updated deps.json:\n  graphify %s\n", graphifyVer)
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Run fabrik setup to install the new pins.")
 	return nil
-}
-
-func setTool(doc map[string]any, name, tag, ver, _ string, keys []string) {
-	t, ok := doc[name].(map[string]any)
-	if !ok {
-		return
-	}
-	t["version"] = ver
-	t["tag"] = tag
-	assets := map[string]any{}
-	for _, k := range keys {
-		assets[k] = assetName(name, ver, k)
-	}
-	t["assets"] = assets
 }

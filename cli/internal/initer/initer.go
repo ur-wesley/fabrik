@@ -1,8 +1,8 @@
 // Package initer implements `fabrik init` (port of install/init.sh + init.ps1).
 //
 // Sets up the .fabrik overview hub plus Cursor/OpenCode/Pi wiring only.
-// Never touches .claude/.codex/.agents except removing side-effects the
-// bd/engram setup commands may create.
+// Never touches .claude/.codex/.agents except pruning legacy bd/engram
+// side-effects left by pre-Fabrik setup commands.
 package initer
 
 import (
@@ -335,14 +335,14 @@ type cursorAgentSpec struct {
 // cursorAgentSpecs mirrors cli/internal/tmpl/opencode.json agent descriptions
 // and readonly flags for Cursor subagent frontmatter.
 var cursorAgentSpecs = map[string]cursorAgentSpec{
-	"plan":          {"Explore and write discussable plan to .fabrik/specs/. No Beads, no code.", false},
+	"plan":          {"Explore and write discussable plan to .fabrik/specs/. No Fabrik issues, no code.", false},
 	"orchestrator":  {"Fabrik execute router. After APPROVE: land + builder + tester.", true},
 	"build":         {"Direct build approved spec or ready issue. No orchestrator overhead.", false},
 	"explore":       {"Read-only codebase study. No edits.", true},
 	"researcher":    {"External research: web, memory, docs. Read-only.", true},
 	"briefer":       {"Writes docs/IDEA.md, docs/STACK.md, docs/BRAND.md. Stops before code.", false},
-	"planner":       {"Post-APPROVE: land approved spec as Beads issues. No code.", false},
-	"builder":       {"Implements one Beads issue. TDD, minimal diff.", false},
+	"planner":       {"Post-APPROVE: land approved spec as Fabrik issues. No code.", false},
+	"builder":       {"Implements one Fabrik issue. TDD, minimal diff.", false},
 	"tester":        {"Runs tests, reports pass/fail. Minimal test fixes only.", false},
 	"reviewer":      {"Diff review against spec. No implementation.", true},
 	"style-smells":  {"Style and smells: YAGNI, KISS, DRY, SOLID. No implementation.", true},

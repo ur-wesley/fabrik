@@ -114,15 +114,37 @@ pub(crate) fn atomic_write(dest: &Path, bytes: &[u8]) -> bool {
     fs::rename(&tmp, dest).is_ok()
 }
 
-pub fn fabrik_mtime(repo: &Path) -> Option<u64> {
-    // Mirror CLI hasIssueStore OR-logic: legacy .fabrik/dolt or SQLite .fabrik/issues.db.
-    let mut max: Option<u64> = fs::metadata(repo.join(".fabrik/issues.db"))
+fn max_mtime_of(path: &Path, current: Option<u64>) -> Option<u64> {
+    let Some(secs) = fs::metadata(path)
         .ok()
         .filter(|meta| meta.is_file())
         .and_then(|meta| meta.modified().ok())
         .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .map(|age| age.as_secs());
-    let dolt = repo.join(".fabrik/dolt");
+        .map(|age| age.as_secs())
+    else {
+        return current;
+    };
+    Some(current.map_or(secs, |m: u64| m.max(secs)))
+}
+
+pub fn fabrik_mtime(repo: &Path) -> Option<u64> {
+    // Mirror CLI hasIssueStore OR-logic: legacy .fabrik/dolt or SQLite .fabrik/issues.db.
+    // SQLite runs in WAL mode (see cli/internal/sqliteutil/dsn.go), so commits
+    // often only touch the -wal/-shm sidecars while issues.db itself stays
+    // untouched; the .fabrik/export/issues.jsonl sync snapshot (see
+    // cli/internal/export/issues.go) is the git-tracked unit. All of them must
+    // feed the max-mtime or the cached snapshot stays falsely fresh.
+    let fabrik = repo.join(".fabrik");
+    let mut max: Option<u64> = None;
+    for rel in [
+        "issues.db",
+        "issues.db-wal",
+        "issues.db-shm",
+        "export/issues.jsonl",
+    ] {
+        max = max_mtime_of(&fabrik.join(rel), max);
+    }
+    let dolt = fabrik.join("dolt");
     if !dolt.is_dir() {
         return max;
     }

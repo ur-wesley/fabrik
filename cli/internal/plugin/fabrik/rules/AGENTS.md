@@ -16,19 +16,19 @@ ALWAYS use non-interactive flags with file operations to avoid hanging on confir
    - Numbered steps for operations
    - End with Done and Next actions
    - Reply in the same language as the user's prompt
-2. **Engram Persistent Memory**:
-   - Call `mem_context` and `mem_search` to recall prior decisions and architectural context before starting.
+2. **Fabrik MCP Memory**:
+   - Call `mem_current_project`, then `mem_context` and `mem_search` as needed to recall prior decisions and architectural context before starting.
 3. **Graphify Code Map**:
    - If `graphify-out/graph.json` exists, query the graph before grepping the codebase.
-4. **Beads Issue Tracking**:
-   - Run `bd ready` to discover ready work with no open blockers.
+4. **Fabrik Issue Tracking**:
+   - Run `fabrik issue ready` (or MCP `issue_ready`) to discover ready work with no open blockers.
 
 ## Plan, Land, Build Workflow
 
 1. **Plan** (Plan subagent / `/plan`):
    - Read-only on source code.
    - Propose changes by writing a spec to `.fabrik/specs/<slug>.md`.
-   - Never create Beads issues or write source code during the Plan phase.
+   - Never create Fabrik issues or write source code during the Plan phase.
 2. **APPROVE Router**:
    - On user `APPROVE`: switch to build (single-issue fast path) or orchestrator (multi-issue wave: planner lands issues, builder implements, tester verifies).
 3. **REVIEW**:
@@ -36,14 +36,13 @@ ALWAYS use non-interactive flags with file operations to avoid hanging on confir
 4. **Backpressure & Quality Gates**:
    - TDD loop: test first, minimal implementation, verify pass.
    - Run project test, lint, and build gates before closing any issue.
-   - Fix all failures before running `bd close <id>`.
+   - Fix all failures before running `fabrik issue close <id>`.
 
 ## Memory vs Task Discipline
 
-- **Decisions and Architecture**: Persist to Engram (`mem_save`, `mem_session_summary`).
-- **Tasks and Todos**: Manage solely in Beads (`bd create`, `bd update --claim`, `bd close`).
-- Do NOT use `bd remember` for architectural decisions.
-- Do NOT use markdown TODO files when Beads is active.
+- **Decisions and Architecture**: Persist to Fabrik MCP (`mem_save`, `mem_session_summary`).
+- **Tasks and Todos**: Manage solely with Fabrik (`fabrik issue` CLI or `issue_*` MCP tools).
+- Do NOT use markdown TODO files when Fabrik is active.
 
 ## Token Conservation
 

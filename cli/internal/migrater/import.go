@@ -638,7 +638,8 @@ type beadsImportResult struct {
 	skippedDeps           int
 }
 
-// importBeads inserts detected Beads issues into .fabrik/issues.db, skipping ids
+// importBeads is the one-time legacy path (`fabrik migrate` only): it inserts
+// detected Beads issues into .fabrik/issues.db, skipping ids
 // that already exist, then edges (issue_deps) and notes (issue_notes) with
 // the same idempotency. A new blocks edge flips an open blocked issue to
 // blocked, mirroring `fabrik issue dep`.
@@ -1146,8 +1147,9 @@ type engramObservation struct {
 	createdAt string
 }
 
-// importEngram copies live Engram observations for this repo's project into
-// the Fabrik memory.db (created on demand, FABRIK_MEMORY_DIR-aware),
+// importEngram is the one-time legacy path (`fabrik migrate` only): it copies
+// live Engram observations for this repo's project into the
+// Fabrik memory.db (created on demand, FABRIK_MEMORY_DIR-aware),
 // preserving ids for stable re-runs, plus Engram sessions rows whose markdown
 // summaries are parsed into the Fabrik session fields. The source stays
 // read-only and is never modified. Returns (obsInserted, obsPresent,

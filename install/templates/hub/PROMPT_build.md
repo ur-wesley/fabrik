@@ -11,11 +11,11 @@ Use after plan APPROVE for single-issue fast path; for waves use orchestrator.
 3. If any check fails, debug and re-run until green.
 4. When all validations pass:
    * Optional when Jev is configured (MCP server `jev` + `TYPESAFE_API_KEY`, local agents): done gate via `jev_noul` over diff + task + test output (see `skills/jev-loop.md`). Otherwise skip silently.
-   * `bd close <id> --reason="Completed"`
+   * `fabrik issue close <id> --reason="Completed"`
    * Do NOT git commit. The `.opencode/plugins/fabrik.ts` plugin batches wave commits on `/exit`.
    * Exit the session.
 
 CRITICAL INVARIANTS:
-*   One Beads issue per iteration.
+*   One Fabrik issue per iteration.
 *   ADHD style: next action first, numbered steps, Done/Next at end.
-*   If stuck after several attempts, add findings via `bd update <id> --description=...` and exit.
+*   If stuck after several attempts, add findings via `fabrik issue note <id> <findings>` and exit.

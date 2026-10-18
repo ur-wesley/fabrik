@@ -106,6 +106,9 @@ mod tests {
         std::fs::create_dir_all(repo.join(".fabrik").join("dolt")).unwrap();
         std::fs::write(repo.join(".fabrik").join("config.yaml"), "apps: []\n").unwrap();
         std::fs::write(repo.join(".fabrik").join("dolt").join("marker"), "{}\n").unwrap();
+        // SQLite is the current issues store; fixtures must carry issues.db
+        // (dolt dir kept for legacy OR-branch coverage).
+        std::fs::write(repo.join(".fabrik").join("issues.db"), "db").unwrap();
         repo
     }
 
@@ -213,6 +216,78 @@ mod tests {
             .unwrap();
         handle.set_modified(future).unwrap();
         drop(handle);
+        assert!(fabrik_mtime(&repo).is_some());
+        let second = load_for_repo(&repo).expect("stale-while-revalidate");
+        assert_eq!(second.issues.len(), 1);
+        assert!(second.stale);
+        unsafe { std::env::remove_var("NEON_CACHE_DIR") };
+    }
+
+    fn touch_future(path: &std::path::Path) {
+        let future = SystemTime::now() + Duration::from_secs(120);
+        let handle = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap();
+        handle.set_modified(future).unwrap();
+        drop(handle);
+    }
+
+    #[test]
+    fn mtime_wal_touch_marks_stale_but_still_serves() {
+        let _guard = lock_env();
+        let root = temp_root("mtime-wal");
+        unsafe { std::env::set_var("NEON_CACHE_DIR", &root) };
+        let repo = root.join("repo-wal");
+        std::fs::create_dir_all(repo.join(".fabrik")).unwrap();
+        std::fs::write(repo.join(".fabrik").join("config.yaml"), "apps: []\n").unwrap();
+        std::fs::write(repo.join(".fabrik").join("issues.db"), "db").unwrap();
+        let snap = Snapshot {
+            repo: repo.clone(),
+            ..snapshot("x", &["w-1"])
+        };
+        save_snapshot(&repo, &snap);
+        let first = load_for_repo(&repo).expect("hit");
+        assert!(!first.stale);
+        // WAL-mode commits often only touch the sidecars; issues.db stays put.
+        std::fs::write(repo.join(".fabrik").join("issues.db-wal"), "wal").unwrap();
+        touch_future(&repo.join(".fabrik").join("issues.db-wal"));
+        assert!(fabrik_mtime(&repo).is_some());
+        let second = load_for_repo(&repo).expect("stale-while-revalidate");
+        assert_eq!(second.issues.len(), 1);
+        assert!(second.stale);
+        // Same for the -shm sidecar.
+        std::fs::write(repo.join(".fabrik").join("issues.db-shm"), "shm").unwrap();
+        touch_future(&repo.join(".fabrik").join("issues.db-shm"));
+        let third = load_for_repo(&repo).expect("stale-while-revalidate");
+        assert!(third.stale);
+        unsafe { std::env::remove_var("NEON_CACHE_DIR") };
+    }
+
+    #[test]
+    fn mtime_export_snapshot_touch_marks_stale_but_still_serves() {
+        let _guard = lock_env();
+        let root = temp_root("mtime-export");
+        unsafe { std::env::set_var("NEON_CACHE_DIR", &root) };
+        let repo = root.join("repo-export");
+        std::fs::create_dir_all(repo.join(".fabrik")).unwrap();
+        std::fs::write(repo.join(".fabrik").join("config.yaml"), "apps: []\n").unwrap();
+        std::fs::write(repo.join(".fabrik").join("issues.db"), "db").unwrap();
+        let snap = Snapshot {
+            repo: repo.clone(),
+            ..snapshot("x", &["e-1"])
+        };
+        save_snapshot(&repo, &snap);
+        let first = load_for_repo(&repo).expect("hit");
+        assert!(!first.stale);
+        // The git-tracked sync snapshot must invalidate the cache too.
+        std::fs::create_dir_all(repo.join(".fabrik").join("export")).unwrap();
+        std::fs::write(
+            repo.join(".fabrik").join("export").join("issues.jsonl"),
+            "{}\n",
+        )
+        .unwrap();
+        touch_future(&repo.join(".fabrik").join("export").join("issues.jsonl"));
         assert!(fabrik_mtime(&repo).is_some());
         let second = load_for_repo(&repo).expect("stale-while-revalidate");
         assert_eq!(second.issues.len(), 1);

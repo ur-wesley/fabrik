@@ -135,19 +135,32 @@ fn parse_graph_build_shape() {
 #[test]
 fn parse_init_output_finds_last_json_line() {
     // `init --json` prints human lines first, the result object last.
-    let raw = "Not a git repository (no .git found), continuing\ndolt /tmp/x/.fabrik/dolt\n{\"repo\":\"/tmp/x\",\"dolt\":\"/tmp/x/.fabrik/dolt\",\"graph\":\"/tmp/x/.fabrik/graph.db\",\"created\":true}\n";
+    // New CLI shape emits both `issues` and deprecated `dolt` alias (same value).
+    let raw = "Not a git repository (no .git found), continuing\ndolt /tmp/x/.fabrik/dolt\n{\"repo\":\"/tmp/x\",\"issues\":\"/tmp/x/.fabrik/issues.db\",\"dolt\":\"/tmp/x/.fabrik/issues.db\",\"graph\":\"/tmp/x/.fabrik/graph.db\",\"created\":true}\n";
     let result = parse_init_output(raw).expect("valid");
     assert_eq!(
         result,
         InitResult {
             repo: "/tmp/x".to_owned(),
-            dolt: "/tmp/x/.fabrik/dolt".to_owned(),
+            issues: "/tmp/x/.fabrik/issues.db".to_owned(),
+            dolt: "/tmp/x/.fabrik/issues.db".to_owned(),
             graph: "/tmp/x/.fabrik/graph.db".to_owned(),
             created: true,
         }
     );
     assert!(parse_init_output("no json here\n").is_err());
     assert!(parse_init_output("").is_err());
+}
+
+#[test]
+fn parse_init_output_tolerates_old_json_without_issues() {
+    // Old CLI shape emitted only `dolt` (no `issues` field); both fields
+    // default-tolerant so old output still parses with empty `issues`.
+    let raw = "{\"repo\":\"/tmp/x\",\"dolt\":\"/tmp/x/.fabrik/dolt\",\"graph\":\"/tmp/x/.fabrik/graph.db\",\"created\":true}\n";
+    let result = parse_init_output(raw).expect("valid old shape");
+    assert_eq!(result.dolt, "/tmp/x/.fabrik/dolt".to_owned());
+    assert_eq!(result.issues, String::new());
+    assert!(parse_init_output("no json here\n").is_err());
 }
 
 #[test]
@@ -201,6 +214,31 @@ fn parse_live_mem_check_stats_timeline_current_shapes() {
     let none: CurrentProjectResult =
         serde_json::from_str(r#"{"project":"","source":"none"}"#).expect("valid");
     assert_eq!(none.source, "none");
+}
+
+#[test]
+fn fetch_snapshot_without_store_fails_without_creating_db() {
+    // Read-only guard: a repo with config.yaml but no issues store must
+    // fail fast without spawning the CLI (which would auto-create an
+    // empty issues.db via `issuestore.Open` and mask init-needed).
+    let root = std::env::temp_dir().join(format!(
+        "fabrik-fetch-guard-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(".fabrik")).unwrap();
+    std::fs::write(root.join(".fabrik").join("config.yaml"), "apps: []\n").unwrap();
+    assert!(!crate::discover::is_fabrik_repo(&root));
+    let err = fetch_snapshot(&root).expect_err("uninitialized repo must not fetch");
+    assert!(
+        err.to_string().contains("not initialized"),
+        "unexpected error: {err}"
+    );
+    assert!(!root.join(".fabrik").join("issues.db").exists());
+    assert!(!root.join(".fabrik").join("dolt").exists());
+    assert!(fetch_detail(&root, "f-1234").is_err());
+    assert!(!root.join(".fabrik").join("issues.db").exists());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

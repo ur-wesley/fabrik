@@ -84,7 +84,7 @@ func patchCursorMCP(path string) error {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	removeEngram(servers)
+	removeLegacyMCP(servers)
 	servers["fabrik"] = fabrikEntry()
 	root["mcpServers"] = servers
 	return writeJSON(path, root)
@@ -104,7 +104,7 @@ func registerOpenCode(repoRoot string) error {
 	if mcp == nil {
 		mcp = map[string]any{}
 	}
-	removeEngram(mcp)
+	removeLegacyMCP(mcp)
 	mcp["fabrik"] = fabrikOpenCodeEntry()
 	root["mcp"] = mcp
 	return writeJSON(path, root)
@@ -134,12 +134,24 @@ func registerGemini() error {
 	return patchCursorMCP(filepath.Join(home, ".gemini", "settings.json"))
 }
 
-func removeEngram(servers map[string]any) {
+// removeLegacyMCP strips pre-Fabrik MCP servers so registration stays
+// Fabrik-only. Covers engram plus the older beads/bd names; matching is
+// case-insensitive. The migrater importBeads/importEngram one-time path
+// (cli/internal/migrater) still reads legacy data on demand — this only
+// stops new projects from wiring legacy servers.
+func removeLegacyMCP(servers map[string]any) {
 	for k := range servers {
-		if strings.EqualFold(k, "engram") {
+		lower := strings.ToLower(k)
+		if lower == "engram" || lower == "beads" || lower == "bd" {
 			delete(servers, k)
 		}
 	}
+}
+
+// removeEngram is kept for compatibility with older callers/tests;
+// it now delegates to removeLegacyMCP.
+func removeEngram(servers map[string]any) {
+	removeLegacyMCP(servers)
 }
 
 func readJSONObject(path string) (map[string]any, error) {

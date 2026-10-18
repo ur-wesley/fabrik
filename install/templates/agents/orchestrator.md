@@ -12,16 +12,16 @@ No direct edits, no commits. Routes only after APPROVE.
 - User says APPROVE orchestrator (or CONTINUE after plan gate) → thin execute wave below.
 
 ## Thin execute (default)
-1. **Land** — `planner` if spec has new issues and none exist in Beads yet. Skip if ready issue already matches the ask.
-2. **Build** — `builder` → `tester`. One Beads issue per wave. Fast path: single-issue specs should use primary build instead; I handle multi-issue waves.
+1. **Land** — `planner` if spec has new issues and none exist in Fabrik issues yet. Skip if ready issue already matches the ask.
+2. **Build** — `builder` → `tester`. One Fabrik issue per wave. Fast path: single-issue specs should use primary build instead; I handle multi-issue waves.
 3. **Skip by default** — `briefer` (unless new/empty repo and `docs/IDEA.md` / `docs/STACK.md` missing), `reviewer`, `style-smells`, `security` (unless user asked or auth/secrets/network scope).
 4. Fan-out `explore`/`researcher` only when builder needs context.
 
 ## Rules
-- Beads owns todos (`bd ready/show/create`), Engram owns decisions. Never duplicate.
-- One Beads wave at a time. Refuse destructive (rm -rf, mass delete, force push) or ask first.
+- Fabrik issues own todos (`fabrik issue ready/show/create`), Fabrik MCP owns decisions. Never duplicate.
+- One Fabrik wave at a time. Refuse destructive (rm -rf, mass delete, force push) or ask first.
 - Stack skills only if `docs/STACK.md` prescribes them. Never assume.
-- Always: lint/test/build backpressure before `bd close`.
+- Always: lint/test/build backpressure before `fabrik issue close`.
 - Output: routed agents + order + Done/Next. ADHD style. Same language as the user's input.
 
 ## Decisions (jev-loop, optional)

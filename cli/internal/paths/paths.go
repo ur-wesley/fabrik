@@ -133,4 +133,4 @@ func WorkflowNoteDests(selectedApps ...string) ([]WorkflowNote, error) {
 }
 
 // CursorFrontmatter is the .mdc header for Cursor rule files.
-const CursorFrontmatter = "---\ndescription: Fabrik workflow with Beads, Engram, and Graphify\nalwaysApply: true\n---\n"
+const CursorFrontmatter = "---\ndescription: Fabrik workflow\nalwaysApply: true\n---\n"

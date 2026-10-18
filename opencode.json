@@ -39,7 +39,7 @@
       "prompt": "# Fabrik agent Build\n\nRun: fabrik show agent build\n"
     },
     "builder": {
-      "description": "Implements one Beads issue. TDD, minimal diff.",
+      "description": "Implements one Fabrik issue. TDD, minimal diff.",
       "mode": "subagent",
       "permission": {
         "bash": "allow",
@@ -78,14 +78,14 @@
       "prompt": "# Fabrik subagent Orchestrator\n\nRun: fabrik show agent orchestrator\n"
     },
     "plan": {
-      "description": "Explore and write discussable plan to .fabrik/specs/. No Beads, no code.",
+      "description": "Explore and write discussable plan to .fabrik/specs/. No Fabrik issues, no code.",
       "mode": "primary",
       "permission": {
         "bash": {
           "*": "deny",
-          "bd list*": "allow",
-          "bd ready*": "allow",
-          "bd show*": "allow",
+          "fabrik issue list*": "allow",
+          "fabrik issue ready*": "allow",
+          "fabrik issue show*": "allow",
           "fabrik list*": "allow",
           "fabrik show*": "allow"
         },
@@ -99,7 +99,7 @@
       "prompt": "# Fabrik agent Plan\n\nRun: fabrik show agent plan\n"
     },
     "planner": {
-      "description": "Post-APPROVE: land approved spec as Beads issues. No code.",
+      "description": "Post-APPROVE: land approved spec as Fabrik issues. No code.",
       "mode": "subagent",
       "permission": {
         "bash": "allow",

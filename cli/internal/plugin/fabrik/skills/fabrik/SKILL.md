@@ -11,7 +11,7 @@ Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, 
 
 1. ADHD output: next action first, numbered steps, Done/Next at end.
 2. Memory via Fabrik MCP: `mem_current_project`, then `mem_context` / `mem_search` when needed.
-3. Code map: `graph_explore` when the repo is indexed (Graphify).
+3. Code map: `graph_explore` when the repo is indexed (Fabrik graph).
 4. Work queue: `issue_ready` (or `fabrik issue ready`) for unblocked work.
 
 ## Commands
@@ -29,9 +29,9 @@ Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, 
 
 | Layer | Tool |
 |-------|------|
-| Issues | Beads (`bd`) — dependency-aware tasks, atomic claim |
-| Memory | Engram via Fabrik MCP (`mem_context`, `mem_search`, `mem_save`, `mem_session_summary`, `issue_ready`) |
-| Code map | Graphify (`graphifyy`) — structural map, `graph_explore` |
+| Issues | Fabrik (`fabrik issue ready/show/claim/close`) - dependency-aware tasks, atomic claim |
+| Memory | Fabrik MCP (`mem_current_project`, `mem_context`, `mem_search`, `mem_save`, `mem_session_summary`) |
+| Code map | Fabrik graph (`graph_explore`) - structural map, indexed per repo |
 | Pi MCP | `@piarium/pi-mcp-adapter` |
 
 No `bun`/`uv` requirement. Jev (`noul`/`choice`/`score`/`evaluate`) is optional — decision gates only when configured.
@@ -42,4 +42,4 @@ No `bun`/`uv` requirement. Jev (`noul`/`choice`/`score`/`evaluate`) is optional 
 2. **APPROVE** — planner lands issues (if needed), then builder + tester only.
 3. **REVIEW** — stay in plan; amend spec. No land, no build.
 4. Backpressure: run project test/lint/build gates before closing an issue.
-5. Memory: decisions via `mem_save`; handoff via `mem_session_summary`. Beads owns todos only.
+5. Memory: decisions via `mem_save`; handoff via `mem_session_summary`. Fabrik issues own todos only.

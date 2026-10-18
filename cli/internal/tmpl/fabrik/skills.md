@@ -9,9 +9,9 @@
 | Subagents | explore, researcher, briefer, planner, builder, tester, reviewer, style-smells, security, backlog | `.fabrik/agents/*.md` |
 | App briefing | app-brief, app-existing, app-scope, app-stack, app-brand (external `ur-wesley/agent-skills`, not vendored; used by briefer/planner via `docs/IDEA/STACK/BRAND.md`) | — |
 | Stack skills | Only when `docs/STACK.md` prescribes them. Never assume. | — |
-| Storage + overview | engram, graphify | MCP + `graphify` skill |
+| Storage + overview | fabrik mcp, fabrik graph | MCP (`mem_*`) + `graph_explore` |
 | Decisions (optional) | jev-loop | `skills/jev-loop.md` — typed gates (`jev_noul`/`choice`/`score`/`evaluate`) only when MCP server `jev` + `TYPESAFE_API_KEY` configured; otherwise skip silently |
-| Todos | beads | `bd` CLI |
+| Todos | fabrik issues | `fabrik issue` CLI |
 | Future ideas | to-backlog | `skills/to-backlog.md` + `fabrik show agent backlog` |
 
 Init copies `skills/*.md` to `.cursor/rules/`, `.opencode/skills/`, `.pi/skills/`.

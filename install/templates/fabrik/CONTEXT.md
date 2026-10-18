@@ -8,4 +8,4 @@ Domain terms and architecture rules for this project.
 ## Architecture Guidelines
 *   Prefer deep modules over thin wrappers.
 *   Minimal diffs. Stdlib first (ponytail).
-*   Beads owns todos. Engram owns decisions.
+*   Fabrik issues own todos. Fabrik MCP owns decisions.

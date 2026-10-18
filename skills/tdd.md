@@ -12,5 +12,5 @@ description: Test-driven implementation guardrail. Red-green-refactor, minimal s
 
 ## Rules
 - One behavior per cycle. No speculative cases.
-- Run project test command before `bd close`.
+- Run project test command before `fabrik issue close`.
 - Fix failures before closing. No broken-green claims.

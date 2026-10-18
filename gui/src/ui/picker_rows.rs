@@ -364,6 +364,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fabrik-picker-{tag}"));
         let _ = std::fs::create_dir_all(dir.join(".fabrik").join("dolt"));
         let _ = std::fs::write(dir.join(".fabrik").join("config.yaml"), "apps: []\n");
+        // SQLite is the current issues store; keep fixtures off dolt-only.
+        let _ = std::fs::write(dir.join(".fabrik").join("issues.db"), "db");
         dir
     }
 
