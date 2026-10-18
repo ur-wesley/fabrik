@@ -115,12 +115,18 @@ pub(crate) fn atomic_write(dest: &Path, bytes: &[u8]) -> bool {
 }
 
 pub fn fabrik_mtime(repo: &Path) -> Option<u64> {
+    // Mirror CLI hasIssueStore OR-logic: legacy .fabrik/dolt or SQLite .fabrik/issues.db.
+    let mut max: Option<u64> = fs::metadata(repo.join(".fabrik/issues.db"))
+        .ok()
+        .filter(|meta| meta.is_file())
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|age| age.as_secs());
     let dolt = repo.join(".fabrik/dolt");
     if !dolt.is_dir() {
-        return None;
+        return max;
     }
     let mut stack = vec![dolt];
-    let mut max: Option<u64> = None;
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;

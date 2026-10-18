@@ -50,8 +50,8 @@ impl WatchService {
             eprintln!("[worker] SetRepo send failed: {err:?}");
         }
         self.watcher = None;
-        let dolt = repo.join(".fabrik/dolt");
-        if dolt.is_dir() {
+        let fabrik = repo.join(".fabrik");
+        if fabrik.join("dolt").is_dir() || fabrik.join("issues.db").is_file() {
             let worker_tx = self.worker_tx.clone();
             let mut watcher = RecommendedWatcher::new(
                 move |res: Result<Event, notify::Error>| {
@@ -72,9 +72,9 @@ impl WatchService {
             )
             .ok();
             if let Some(ref mut active) = watcher
-                && let Err(err) = active.watch(&dolt, notify::RecursiveMode::Recursive)
+                && let Err(err) = active.watch(&fabrik, notify::RecursiveMode::Recursive)
             {
-                eprintln!("[worker] watch failed for {}: {err:?}", dolt.display());
+                eprintln!("[worker] watch failed for {}: {err:?}", fabrik.display());
             }
             self.watcher = watcher;
         }

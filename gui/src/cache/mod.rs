@@ -221,6 +221,17 @@ mod tests {
     }
 
     #[test]
+    fn mtime_sees_issues_db_without_dolt() {
+        let root = temp_root("mtime-db");
+        let repo = root.join("repo-db");
+        std::fs::create_dir_all(repo.join(".fabrik")).unwrap();
+        std::fs::write(repo.join(".fabrik").join("config.yaml"), "apps: []\n").unwrap();
+        assert!(fabrik_mtime(&repo).is_none());
+        std::fs::write(repo.join(".fabrik").join("issues.db"), "db").unwrap();
+        assert!(fabrik_mtime(&repo).is_some());
+    }
+
+    #[test]
     fn no_cross_repo_pollution() {
         let _guard = lock_env();
         let root = temp_root("nopollute");

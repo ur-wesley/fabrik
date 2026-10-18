@@ -176,7 +176,8 @@ pub fn suggest_fuzzy(query: &str, items: &[RecentRepo]) -> Vec<RecentRepo> {
 }
 
 pub fn is_fabrik_repo(path: &Path) -> bool {
-    path.join(".fabrik/config.yaml").is_file() && path.join(".fabrik/dolt").is_dir()
+    path.join(".fabrik/config.yaml").is_file()
+        && (path.join(".fabrik/dolt").is_dir() || path.join(".fabrik/issues.db").is_file())
 }
 
 pub fn is_git_repo(path: &Path) -> bool {
@@ -229,6 +230,26 @@ pub fn repo_from_picked(path: PathBuf) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::model::recent_from_path;
+
+    #[test]
+    fn is_fabrik_repo_accepts_issues_db_without_dolt() {
+        let root = std::env::temp_dir().join("fabrik-is-fabrik-repo-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let db_only = root.join("db-only");
+        let dolt_only = root.join("dolt-only");
+        let config_only = root.join("config-only");
+        for dir in [&db_only, &dolt_only, &config_only] {
+            std::fs::create_dir_all(dir.join(".fabrik")).unwrap();
+            std::fs::write(dir.join(".fabrik/config.yaml"), "apps: []\n").unwrap();
+        }
+        std::fs::write(db_only.join(".fabrik/issues.db"), "db").unwrap();
+        std::fs::create_dir_all(dolt_only.join(".fabrik/dolt")).unwrap();
+        assert!(is_fabrik_repo(&db_only));
+        assert!(is_fabrik_repo(&dolt_only));
+        assert!(!is_fabrik_repo(&config_only));
+        assert!(!is_fabrik_repo(&root.join("missing")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn typed_fabrik_requires_db() {
