@@ -42,7 +42,7 @@ Optional env:
 
 ## Stored rows
 
-Runs `init` on `--repo` (default cwd). Creates `.fabrik/dolt/` and `.fabrik/graph.db`.
+Runs `init` on `--repo` (default cwd). Creates `.fabrik/issues.db` and `.fabrik/graph.db`.
 
 No network downloads.
 
@@ -51,7 +51,7 @@ No network downloads.
 ```text
 memory /Users/me/.fabrik/memory.db
 mcp registered cursor, opencode
-dolt /src/app/.fabrik/dolt
+issues /src/app/.fabrik/issues.db
 graph /src/app/.fabrik/graph.db
 ```
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Create the v2 Dolt database, SQLite graph shell, and thin `.fabrik` hub in one repo. Machine install is [setup.md](setup.md).
+Create the v2 SQLite issue store, SQLite graph shell, and thin `.fabrik` hub in one repo. Machine install is [setup.md](setup.md).
 
 ## Who calls it
 
@@ -25,37 +25,38 @@ fabrik init [path] [--apps cursor,pi,antigravity,opencode] [--json]
 
 ## Stored rows
 
-When `.fabrik/dolt/` is absent:
-
-1. Create embedded Dolt database `fabrik` under `.fabrik/dolt/` using [SCHEMA.sql](SCHEMA.sql).
-2. Set committer name and email from `git config user.name` / `user.email`, or `fabrik` / `fabrik@local`.
-3. If `git remote get-url origin` succeeds, register `fabrik dolt remote add origin <url>`.
+When `.fabrik/issues.db` is absent, create/open the SQLite issue store
+`.fabrik/issues.db` (issues schema via issuestore; `created` is true only
+when the file did not exist yet).
 
 Create empty `.fabrik/graph.db` with **code graph** tables only when missing (no observation FTS).
 
-Also writes `.fabrik/config.yaml`, `docs/`, `specs/`, app shims, and gitignore lines for `.fabrik/dolt/`, `.fabrik/graph.db`, `.fabrik/export/`.
+Also writes `.fabrik/config.yaml`, `docs/`, `specs/`, app shims, and gitignore lines for `.fabrik/issues.db` (plus `-wal`/`-shm`), `.fabrik/graph.db`.
+
+Legacy `.fabrik/dolt/` embedded Dolt database is no longer created; `dolt` remains only as a deprecated JSON alias of `issues` (same path).
 
 Registers `fabrik mcp` for selected apps ([setup.md](setup.md)). No network downloads. Does not create `~/.fabrik/memory.db` (that is [setup.md](setup.md) or first mem use).
 
-Schema version lives in Dolt `meta` table (v1 = `1`). Newer schema than the binary understands is an error.
+Schema version lives in the SQLite `meta` table in `issues.db` (`schema_version`). Newer schema than the binary understands is an error.
 
 ## JSON result
 
 ```json
 {
   "repo": "/src/app",
-  "dolt": "/src/app/.fabrik/dolt",
+  "issues": "/src/app/.fabrik/issues.db",
+  "dolt": "/src/app/.fabrik/issues.db",
   "graph": "/src/app/.fabrik/graph.db",
   "created": true
 }
 ```
 
-`created` is false when the Dolt database already existed.
+`dolt` is a deprecated alias of `issues` (same value). `created` is false when `issues.db` already existed.
 
 ## Text result
 
 ```text
-dolt /src/app/.fabrik/dolt
+issues /src/app/.fabrik/issues.db
 graph /src/app/.fabrik/graph.db
 ```
 
@@ -76,4 +77,4 @@ fabrik init /src/app --apps cursor,opencode
 
 ## bd-neon
 
-A project folder has `.fabrik/config.yaml` and `.fabrik/dolt/` with the `fabrik` database.
+A project folder has `.fabrik/config.yaml` and `.fabrik/issues.db` with the issue store.
