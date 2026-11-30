@@ -70,6 +70,11 @@ func (s *CanvasService) ResetConfig() (*CanvasConfigPublic, error) {
 	return &out, nil
 }
 
+func (s *CanvasService) CompressionStatus() (*CanvasCompressionStatus, error) {
+	out := canvasapi.GetCompressionStatus()
+	return &out, nil
+}
+
 func (s *CanvasService) TestDecisionModel(modelKey string) (*CanvasDecisionModelTest, error) {
 	out, err := canvasapi.TestDecisionModel(modelKey)
 	if err != nil {

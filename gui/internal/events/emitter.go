@@ -24,8 +24,8 @@ func Nop() Emitter {
 
 // Hub is a concurrency-safe Emitter whose target can be bound after service construction.
 type Hub struct {
-	mu     sync.RWMutex
 	target Emitter
+	mu     sync.RWMutex
 }
 
 // NewHub returns a Hub initialized with target (or a no-op emitter if nil).

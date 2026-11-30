@@ -14,7 +14,7 @@ func initTestGitRepo(t *testing.T) string {
 	repo := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, string(out))
@@ -23,7 +23,9 @@ func initTestGitRepo(t *testing.T) string {
 	run("init")
 	run("config", "user.email", "test@example.com")
 	run("config", "user.name", "Test")
-	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n\nfunc greet() string {\n\treturn \"hi\"\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(repo, "app.go"), []byte("package main\n\nfunc greet() string {\n\treturn \"hi\"\n}\n"), 0o644,
+	); err != nil {
 		t.Fatal(err)
 	}
 	run("add", "app.go")
@@ -35,16 +37,18 @@ func TestGetDiffScopesFilePairAndActions(t *testing.T) {
 	s := NewService()
 	repo := initTestGitRepo(t)
 
-	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n\nfunc greet() string {\n\treturn \"hello\"\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(repo, "app.go"), []byte("package main\n\nfunc greet() string {\n\treturn \"hello\"\n}\n"), 0o644,
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "notes.md"), []byte("# Notes\nline 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	snap, err := s.GetDiff(repo, "working", false)
-	if err != nil {
-		t.Fatalf("GetDiff working: %v", err)
+	snap, opErr := s.GetDiff(repo, "working", false)
+	if opErr != nil {
+		t.Fatalf("GetDiff working: %v", opErr)
 	}
 	if len(snap.Files) != 2 {
 		t.Fatalf("expected 2 files in working diff, got %d (%+v)", len(snap.Files), snap.Files)
@@ -56,9 +60,9 @@ func TestGetDiffScopesFilePairAndActions(t *testing.T) {
 		t.Fatalf("expected untracked notes.md in RawDiff")
 	}
 
-	pair, err := s.GetFilePair(repo, "app.go", "working")
-	if err != nil {
-		t.Fatalf("GetFilePair: %v", err)
+	pair, opErr := s.GetFilePair(repo, "app.go", "working")
+	if opErr != nil {
+		t.Fatalf("GetFilePair: %v", opErr)
 	}
 	if !strings.Contains(pair.OldContent, "\"hi\"") || !strings.Contains(pair.NewContent, "\"hello\"") {
 		t.Fatalf("unexpected file pair contents: %+v", pair)
@@ -71,9 +75,9 @@ func TestGetDiffScopesFilePairAndActions(t *testing.T) {
 	if err := s.StageFile(repo, "app.go"); err != nil {
 		t.Fatalf("StageFile: %v", err)
 	}
-	staged, err := s.GetDiff(repo, "staged", false)
-	if err != nil {
-		t.Fatalf("GetDiff staged: %v", err)
+	staged, opErr := s.GetDiff(repo, "staged", false)
+	if opErr != nil {
+		t.Fatalf("GetDiff staged: %v", opErr)
 	}
 	if len(staged.Files) != 1 || staged.Files[0].Path != "app.go" {
 		t.Fatalf("expected only app.go staged, got %+v", staged.Files)
@@ -82,9 +86,9 @@ func TestGetDiffScopesFilePairAndActions(t *testing.T) {
 	if err := s.UnstageFile(repo, "app.go"); err != nil {
 		t.Fatalf("UnstageFile: %v", err)
 	}
-	stagedAfter, err := s.GetDiff(repo, "staged", false)
-	if err != nil {
-		t.Fatalf("GetDiff stagedAfter: %v", err)
+	stagedAfter, opErr := s.GetDiff(repo, "staged", false)
+	if opErr != nil {
+		t.Fatalf("GetDiff stagedAfter: %v", opErr)
 	}
 	if len(stagedAfter.Files) != 0 {
 		t.Fatalf("expected 0 staged files, got %+v", stagedAfter.Files)
@@ -99,9 +103,9 @@ func TestGetDiffScopesFilePairAndActions(t *testing.T) {
 	if err := s.DiscardFile(repo, "app.go"); err != nil {
 		t.Fatalf("DiscardFile tracked: %v", err)
 	}
-	clean, err := s.GetDiff(repo, "working", false)
-	if err != nil {
-		t.Fatalf("GetDiff clean: %v", err)
+	clean, opErr := s.GetDiff(repo, "working", false)
+	if opErr != nil {
+		t.Fatalf("GetDiff clean: %v", opErr)
 	}
 	if len(clean.Files) != 0 {
 		t.Fatalf("expected clean working tree, got %+v", clean.Files)

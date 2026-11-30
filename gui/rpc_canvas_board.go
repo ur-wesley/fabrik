@@ -121,6 +121,11 @@ func (s *CanvasService) MoveThoughtToBranch(id, branchID string) (*CanvasThought
 	return derefResult(canvasapi.MoveThoughtToBranch(id, branchID))
 }
 
+// MoveThoughtsToBoard moves a node/subtree cluster to another project's board.
+func (s *CanvasService) MoveThoughtsToBoard(ids []string, destBoardID string) ([]CanvasThought, error) {
+	return sliceResult(canvasapi.MoveThoughtsToBoard(ids, destBoardID))
+}
+
 func (s *CanvasService) LinkThoughtIssue(id, issueID, issueRepo string) (*CanvasThought, error) {
 	return derefResult(canvasapi.LinkThoughtIssue(id, issueID, issueRepo))
 }
@@ -157,7 +162,11 @@ func (s *CanvasService) DeletePosition(thoughtID string) error {
 
 // --- Edges ---------------------------------------------------------------
 
-func (s *CanvasService) CreateEdge(boardID, fromID, toID, kind string, autoLinked bool, confidence float64) (*CanvasEdge, error) {
+func (s *CanvasService) CreateEdge(
+	boardID, fromID, toID, kind string,
+	autoLinked bool,
+	confidence float64,
+) (*CanvasEdge, error) {
 	return derefResult(canvasapi.CreateEdge(boardID, fromID, toID, kind, autoLinked, confidence))
 }
 

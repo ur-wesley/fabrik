@@ -10,7 +10,7 @@ import (
 
 func runTestGit(t *testing.T, repo string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = repo
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -172,7 +172,9 @@ func TestCommitDetailRefAndShortSHA(t *testing.T) {
 func TestCommitDetailRejectsInvalidSHA(t *testing.T) {
 	s := NewService()
 	repo := initTestGitRepo(t)
-	for _, bad := range []string{"", "--output=/tmp/x", "not a sha!", "zz", "deadbeef00000000000000000000000000000000ffff"} {
+	for _, bad := range []string{
+		"", "--output=/tmp/x", "not a sha!", "zz", "deadbeef00000000000000000000000000000000ffff",
+	} {
 		if _, err := s.CommitDetail(repo, bad); err == nil {
 			t.Fatalf("CommitDetail(%q) should fail", bad)
 		}
@@ -184,9 +186,9 @@ func TestStashRoundTrip(t *testing.T) {
 	repo := initTestGitRepo(t)
 	runTestGit(t, repo, "config", "core.autocrlf", "false")
 	appPath := filepath.Join(repo, "app.go")
-	original, err := os.ReadFile(appPath)
-	if err != nil {
-		t.Fatal(err)
+	original, opErr := os.ReadFile(appPath)
+	if opErr != nil {
+		t.Fatal(opErr)
 	}
 	modified := []byte("package main\n\nfunc greet() string {\n\treturn \"stashed\"\n}\n")
 	if err := os.WriteFile(appPath, modified, 0o644); err != nil {
@@ -200,16 +202,18 @@ func TestStashRoundTrip(t *testing.T) {
 	if err := s.StashPush(repo, "wip change", true); err != nil {
 		t.Fatalf("StashPush: %v", err)
 	}
-	if got, _ := os.ReadFile(appPath); string(got) != string(original) {
+	if got, err := os.ReadFile(appPath); err != nil {
+		t.Fatalf("ReadFile appPath: %v", err)
+	} else if string(got) != string(original) {
 		t.Fatalf("stash push should revert tracked file, got %q", string(got))
 	}
 	if _, err := os.Stat(untracked); !os.IsNotExist(err) {
 		t.Fatal("stash push with includeUntracked should remove untracked file")
 	}
 
-	list, err := s.StashList(repo)
-	if err != nil {
-		t.Fatalf("StashList: %v", err)
+	list, opErr := s.StashList(repo)
+	if opErr != nil {
+		t.Fatalf("StashList: %v", opErr)
 	}
 	if len(list) != 1 {
 		t.Fatalf("want 1 stash, got %+v", list)
@@ -225,15 +229,19 @@ func TestStashRoundTrip(t *testing.T) {
 	if err := s.StashPop(repo, 0); err != nil {
 		t.Fatalf("StashPop: %v", err)
 	}
-	if got, _ := os.ReadFile(appPath); string(got) != string(modified) {
+	if got, err := os.ReadFile(appPath); err != nil {
+		t.Fatalf("ReadFile appPath: %v", err)
+	} else if string(got) != string(modified) {
 		t.Fatalf("stash pop did not restore file content, got %q", string(got))
 	}
-	if got, _ := os.ReadFile(untracked); string(got) != "scratch\n" {
+	if got, err := os.ReadFile(untracked); err != nil {
+		t.Fatalf("ReadFile untracked: %v", err)
+	} else if string(got) != "scratch\n" {
 		t.Fatalf("stash pop did not restore untracked file, got %q", string(got))
 	}
-	list, err = s.StashList(repo)
-	if err != nil {
-		t.Fatalf("StashList after pop: %v", err)
+	list, opErr = s.StashList(repo)
+	if opErr != nil {
+		t.Fatalf("StashList after pop: %v", opErr)
 	}
 	if len(list) != 0 {
 		t.Fatalf("stash pop should drop entry, got %+v", list)
@@ -255,20 +263,22 @@ func TestStashApplyAndDrop(t *testing.T) {
 	if err := s.StashApply(repo, 0); err != nil {
 		t.Fatalf("StashApply: %v", err)
 	}
-	if got, _ := os.ReadFile(appPath); string(got) != string(modified) {
+	if got, err := os.ReadFile(appPath); err != nil {
+		t.Fatalf("ReadFile appPath: %v", err)
+	} else if string(got) != string(modified) {
 		t.Fatalf("stash apply did not restore content")
 	}
-	list, err := s.StashList(repo)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("apply should keep stash entry, got %+v (%v)", list, err)
+	list, opErr := s.StashList(repo)
+	if opErr != nil || len(list) != 1 {
+		t.Fatalf("apply should keep stash entry, got %+v (%v)", list, opErr)
 	}
 
 	if err := s.StashDrop(repo, 0); err != nil {
 		t.Fatalf("StashDrop: %v", err)
 	}
-	list, err = s.StashList(repo)
-	if err != nil || len(list) != 0 {
-		t.Fatalf("drop should remove stash entry, got %+v (%v)", list, err)
+	list, opErr = s.StashList(repo)
+	if opErr != nil || len(list) != 0 {
+		t.Fatalf("drop should remove stash entry, got %+v (%v)", list, opErr)
 	}
 }
 

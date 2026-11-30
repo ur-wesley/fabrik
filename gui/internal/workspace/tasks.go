@@ -14,6 +14,7 @@ import (
 
 const taskScanMaxDepth = 2
 
+//nolint:gochecknoglobals // process-wide ranking tables; immutable after init, safe for concurrent reads.
 var runnerPriority = map[string]int{
 	"mise":   0,
 	"just":   1,
@@ -32,6 +33,7 @@ var runnerPriority = map[string]int{
 	"gradle": 14,
 }
 
+//nolint:gochecknoglobals // process-wide ranking tables; immutable after init, safe for concurrent reads.
 var categoryPriority = map[string]int{
 	"dev":   0,
 	"test":  1,
@@ -125,6 +127,9 @@ func DiscoverRepoTasks(repo string) (*RepoTaskDiscovery, error) {
 	}
 	info, err := os.Stat(clean)
 	if err != nil || !info.IsDir() {
+		if err != nil {
+			return nil, err
+		}
 		return out, nil
 	}
 
@@ -157,9 +162,10 @@ func DiscoverRepoTasks(repo string) (*RepoTaskDiscovery, error) {
 
 func collectTaskScanDirs(root string, maxDepth int) []taskDir {
 	dirs := []taskDir{{abs: root, rel: ""}}
+	//nolint:errcheck // best-effort: unreadable entries are skipped in the callback; nothing to report.
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // skip unreadable or non-dir entries, continue walk
 		}
 		if p == root {
 			return nil
@@ -199,12 +205,17 @@ func classifyTaskCategory(name, cmd string) string {
 			return "lint"
 		}
 	}
-	for _, kw := range []string{"dev", "serve", "watch", "start", "bootrun", "spring-boot:run", "quarkus:dev", "quarkusdev", "exec:java"} {
+	devKeywords := []string{
+		"dev", "serve", "watch", "start", "bootrun", "spring-boot:run",
+		"quarkus:dev", "quarkusdev", "exec:java",
+	}
+	for _, kw := range devKeywords {
 		if strings.Contains(lowerName, kw) || strings.Contains(lowerCmd, kw) {
 			return "dev"
 		}
 	}
-	if lowerName == "run" || strings.HasPrefix(lowerName, "go run") || strings.HasPrefix(lowerName, "cargo run") || strings.HasPrefix(lowerName, "dotnet run") {
+	if lowerName == "run" || strings.HasPrefix(lowerName, "go run") ||
+		strings.HasPrefix(lowerName, "cargo run") || strings.HasPrefix(lowerName, "dotnet run") {
 		return "dev"
 	}
 	for _, kw := range []string{"build", "package", "compile", "bundle", "assemble", "restore"} {

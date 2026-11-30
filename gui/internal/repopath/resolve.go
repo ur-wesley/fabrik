@@ -134,6 +134,9 @@ func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err erro
 	if strings.HasPrefix(relOut, ".."+string(filepath.Separator)) || relOut == ".." {
 		return "", "", errors.New("path escapes repository")
 	}
+	if symErr := VerifyContainedSymlinks(absRepo, absPath); symErr != nil {
+		return "", "", symErr
+	}
 	relOutSlash := filepath.ToSlash(relOut)
 
 	if st, statErr := os.Stat(absPath); statErr == nil && !st.IsDir() {
@@ -141,9 +144,55 @@ func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err erro
 	}
 	if resolved, ok := defaultIndex.FindUnique(absRepo, relSlash); ok {
 		absResolved := filepath.Join(absRepo, filepath.FromSlash(resolved))
-		if st, statErr := os.Stat(absResolved); statErr == nil && !st.IsDir() {
-			return absResolved, resolved, nil
+		if symErr := VerifyContainedSymlinks(absRepo, absResolved); symErr == nil {
+			if st, statErr := os.Stat(absResolved); statErr == nil && !st.IsDir() {
+				return absResolved, resolved, nil
+			}
 		}
 	}
 	return absPath, relOutSlash, nil
+}
+
+// VerifyContainedSymlinks resolves symlinks on absRepo and absTarget (or its
+// deepest existing ancestor) and returns an error if absTarget escapes absRepo.
+func VerifyContainedSymlinks(absRepo, absTarget string) error {
+	realRepo, err := evalSymlinksWithMissingTail(absRepo)
+	if err != nil {
+		return err
+	}
+	realTarget, err := evalSymlinksWithMissingTail(absTarget)
+	if err != nil {
+		return err
+	}
+	relReal, err := filepath.Rel(realRepo, realTarget)
+	if err != nil {
+		return err
+	}
+	if relReal == ".." || strings.HasPrefix(relReal, ".."+string(filepath.Separator)) {
+		return errors.New("path escapes repository")
+	}
+	return nil
+}
+
+func evalSymlinksWithMissingTail(target string) (string, error) {
+	cleaned := filepath.Clean(target)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return resolved, nil
+	}
+	var tail []string
+	cur := cleaned
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+	}
 }

@@ -39,7 +39,7 @@ func parseMiseTasks(c *taskCollector, d taskDir) {
 }
 
 func parseMiseTOMLFile(c *taskCollector, d taskDir, absPath, srcRel string) {
-	data, err := os.ReadFile(absPath)
+	data, err := os.ReadFile(absPath) //nolint:gosec // walk-discovered task file
 	if err != nil {
 		return
 	}
@@ -66,7 +66,8 @@ func parseMiseTOMLFile(c *taskCollector, d taskDir, absPath, srcRel string) {
 		case string:
 			item.RawCommand = v
 		case map[string]any:
-			if hide, _ := v["hide"].(bool); hide {
+			hide, hideOK := v["hide"].(bool)
+			if hideOK && hide {
 				continue
 			}
 			item.Description = stringField(v, "description")
@@ -110,7 +111,7 @@ func parseMiseScriptDir(c *taskCollector, d taskDir, relTaskDir string) {
 }
 
 func readMiseScriptDescription(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // walk-discovered script path
 	if err != nil {
 		return ""
 	}
@@ -167,7 +168,10 @@ func extractMiseDepends(val any) []string {
 }
 
 func stringField(m map[string]any, key string) string {
-	v, _ := m[key].(string)
+	v, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
 	return strings.TrimSpace(v)
 }
 
@@ -190,7 +194,7 @@ func parseJustTasks(c *taskCollector, d taskDir) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) //nolint:gosec // walk-discovered task file
 	if err != nil {
 		return
 	}
@@ -245,33 +249,44 @@ func parseJustTasks(c *taskCollector, d taskDir) {
 			pendingPrivate = false
 			continue
 		}
-		var body []string
-		for j := i + 1; j < len(lines); j++ {
-			next := lines[j]
-			if strings.TrimSpace(next) == "" {
-				continue
-			}
-			if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
-				break
-			}
-			cmdLine := strings.TrimSpace(next)
-			cmdLine = strings.TrimLeft(cmdLine, "@-")
-			if cmdLine != "" && !strings.HasPrefix(cmdLine, "#") {
-				body = append(body, cmdLine)
-			}
-		}
-		c.add(RepoTaskItem{
-			Name:        recipeName,
-			Runner:      "just",
-			RunnerBin:   "just",
-			Command:     "just " + recipeName,
-			RawCommand:  strings.Join(body, " && "),
-			Description: pendingComment,
-			SourceFile:  srcRel,
-			WorkingDir:  d.rel,
-		}, "")
+		body := collectJustRecipeBody(lines, i)
+		c.add(justRecipeTask(recipeName, body, pendingComment, srcRel, d.rel), "")
 		pendingComment = ""
 		pendingPrivate = false
+	}
+}
+
+// collectJustRecipeBody gathers indented recipe lines following lines[i].
+func collectJustRecipeBody(lines []string, i int) []string {
+	var body []string
+	for j := i + 1; j < len(lines); j++ {
+		next := lines[j]
+		if strings.TrimSpace(next) == "" {
+			continue
+		}
+		if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+			break
+		}
+		cmdLine := strings.TrimSpace(next)
+		cmdLine = strings.TrimLeft(cmdLine, "@-")
+		if cmdLine != "" && !strings.HasPrefix(cmdLine, "#") {
+			body = append(body, cmdLine)
+		}
+	}
+	return body
+}
+
+// justRecipeTask builds the RepoTaskItem for one just recipe.
+func justRecipeTask(recipeName string, body []string, comment, srcRel, rel string) RepoTaskItem {
+	return RepoTaskItem{
+		Name:        recipeName,
+		Runner:      "just",
+		RunnerBin:   "just",
+		Command:     "just " + recipeName,
+		RawCommand:  strings.Join(body, " && "),
+		Description: comment,
+		SourceFile:  srcRel,
+		WorkingDir:  rel,
 	}
 }
 
@@ -283,9 +298,9 @@ type rawTaskfileEntry struct {
 	Desc     string `yaml:"desc"`
 	Summary  string `yaml:"summary"`
 	Label    string `yaml:"label"`
-	Internal bool   `yaml:"internal"`
 	Cmd      string `yaml:"cmd"`
 	Cmds     []any  `yaml:"cmds"`
+	Internal bool   `yaml:"internal"`
 }
 
 func parseTaskfileTasks(c *taskCollector, d taskDir) {
@@ -293,7 +308,7 @@ func parseTaskfileTasks(c *taskCollector, d taskDir) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) //nolint:gosec // walk-discovered task file
 	if err != nil {
 		return
 	}
@@ -366,7 +381,7 @@ func parseMakefileTasks(c *taskCollector, d taskDir) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) //nolint:gosec // walk-discovered task file
 	if err != nil {
 		return
 	}
@@ -435,7 +450,11 @@ func parseMakefileTasks(c *taskCollector, d taskDir) {
 }
 
 func isMakeDirectiveOrAssign(trimmed string) bool {
-	for _, prefix := range []string{"ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "-include", "export ", "define ", "endef", "override "} {
+	directives := []string{
+		"ifeq", "ifneq", "ifdef", "ifndef", "else", "endif",
+		"include", "-include", "export ", "define ", "endef", "override ",
+	}
+	for _, prefix := range directives {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}

@@ -16,18 +16,18 @@ const (
 
 // RepoFileContent carries full (bounded) read-only file contents for the in-app viewer.
 type RepoFileContent struct {
-	Path        string `json:"path"`
-	AbsPath     string `json:"abs_path"`
-	Exists      bool   `json:"exists"`
-	IsDir       bool   `json:"is_dir"`
-	SizeBytes   int64  `json:"size_bytes"`
-	Language    string `json:"language"`
 	MimeType    string `json:"mime_type"`
-	PreviewKind string `json:"preview_kind"`
-	FocusLine   int    `json:"focus_line"`
-	FocusCol    int    `json:"focus_col"`
-	LineCount   int    `json:"line_count"`
+	AbsPath     string `json:"abs_path"`
 	Content     string `json:"content"`
+	Path        string `json:"path"`
+	PreviewKind string `json:"preview_kind"`
+	Language    string `json:"language"`
+	FocusCol    int    `json:"focus_col"`
+	SizeBytes   int64  `json:"size_bytes"`
+	FocusLine   int    `json:"focus_line"`
+	LineCount   int    `json:"line_count"`
+	IsDir       bool   `json:"is_dir"`
+	Exists      bool   `json:"exists"`
 	Binary      bool   `json:"binary"`
 	Truncated   bool   `json:"truncated"`
 }
@@ -36,12 +36,12 @@ type RepoFileContent struct {
 type RepoBinaryContent struct {
 	Path        string `json:"path"`
 	AbsPath     string `json:"abs_path"`
-	Exists      bool   `json:"exists"`
-	IsDir       bool   `json:"is_dir"`
-	SizeBytes   int64  `json:"size_bytes"`
 	MimeType    string `json:"mime_type"`
 	PreviewKind string `json:"preview_kind"`
 	DataBase64  string `json:"data_base64"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Exists      bool   `json:"exists"`
+	IsDir       bool   `json:"is_dir"`
 	TooLarge    bool   `json:"too_large"`
 }
 
@@ -137,11 +137,14 @@ func ReadRepoBinaryFile(repoPath, fileRef string) (*RepoBinaryContent, error) {
 		return out, nil
 	}
 
-	f, err := os.Open(abs)
+	f, err := os.Open(abs) //nolint:gosec // abs validated via repopath (CleanAbs/Resolve within repo)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() {
+		//nolint:errcheck // best-effort: close failure after a completed read has no caller to report to.
+		_ = f.Close()
+	}()
 
 	limited := io.LimitReader(f, binaryReadMaxBytes+1)
 	data, err := io.ReadAll(limited)

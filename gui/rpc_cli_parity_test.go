@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
 	"testing"
 )
@@ -105,11 +106,15 @@ func TestParityGraphStatusParsesRealRepo(t *testing.T) {
 	}
 }
 
-func TestParityGraphV3ParsesRealRepo(t *testing.T) {
+// newParityGraphFixture builds an app pointed at the real fabrik checkout for CLI parity checks.
+func newParityGraphFixture(t *testing.T) (app *App, repo, sym string) {
+	t.Helper()
 	requireFabrik(t)
-	app := NewApp(nil)
-	repo := `C:\Arbeit\fabrik`
-	sym := "sym:cli/internal/graph/db.go:Open"
+	return NewApp(nil), `C:\Arbeit\fabrik`, "sym:cli/internal/graph/db.go:Open"
+}
+
+func TestParityGraphV3Smart(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	sm, err := app.Graph.Smart(repo, "graph build", 4000, 5, false)
 	if err != nil {
@@ -121,6 +126,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if len(sm.Extra.Groups) == 0 {
 		t.Error("expected smart groups")
 	}
+}
+
+func TestParityGraphV3Context360(t *testing.T) {
+	app, repo, sym := newParityGraphFixture(t)
 
 	c360, err := app.Graph.Context360(repo, sym, 4000, 5, false)
 	if err != nil {
@@ -136,6 +145,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if len(c360.Extra.Processes) == 0 {
 		t.Error("expected c360 processes")
 	}
+}
+
+func TestParityGraphV3Impact(t *testing.T) {
+	app, repo, sym := newParityGraphFixture(t)
 
 	imp, err := app.Graph.Impact(repo, sym, 1, 4000, 5)
 	if err != nil {
@@ -146,6 +159,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	} else if imp.Extra.Depths[0].Depth != 1 {
 		t.Errorf("expected depth 1 first, got %d", imp.Extra.Depths[0].Depth)
 	}
+}
+
+func TestParityGraphV3Trace(t *testing.T) {
+	app, repo, sym := newParityGraphFixture(t)
 
 	tr, err := app.Graph.Trace(repo, sym, "sym:cli/internal/apps/apps.go:Contains", "", 4000, 5)
 	if err != nil {
@@ -153,6 +170,15 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	}
 	if tr.Extra.Nearest == nil && !tr.Extra.Found {
 		t.Error("expected found chain or nearest fallback")
+	}
+}
+
+func TestParityGraphV3DetectChanges(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
+
+	// Warm the graph store first: the sequential parity flow runs detect-changes after other reads.
+	if _, err := app.Graph.Snapshot(repo, false); err != nil {
+		t.Fatalf("Graph.Snapshot warmup: %v", err)
 	}
 
 	dc, err := app.Graph.DetectChanges(repo, "HEAD", 4000, 5)
@@ -165,6 +191,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if dc.Extra.Symbols == nil || dc.Extra.Processes == nil || dc.Extra.Communities == nil {
 		t.Error("expected detect slices normalised to []")
 	}
+}
+
+func TestParityGraphV3Snapshot(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	snap, err := app.Graph.Snapshot(repo, false)
 	if err != nil {
@@ -176,6 +206,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if snap.Stats.Nodes == 0 {
 		t.Error("expected snapshot stats")
 	}
+}
+
+func TestParityGraphV3GodNodes(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	gods, err := app.Graph.GodNodes(repo, 3, 4000, 5)
 	if err != nil {
@@ -186,6 +220,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	} else if gods.Extra.Gods[0].Reason == "" {
 		t.Error("expected god reason")
 	}
+}
+
+func TestParityGraphV3RouteMap(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	rm, err := app.Graph.RouteMap(repo, "", 4000, 5)
 	if err != nil {
@@ -194,6 +232,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if len(rm.Extra.Routes) == 0 {
 		t.Error("expected route-map routes")
 	}
+}
+
+func TestParityGraphV3Rename(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	rn, err := app.Graph.Rename(repo, "sym:cli/internal/apps/apps.go:Contains", false, 4000, 5)
 	if err != nil {
@@ -205,6 +247,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if len(rn.Extra.Occurrences) == 0 && rn.Extra.Refused == "" {
 		t.Error("expected occurrences or refused")
 	}
+}
+
+func TestParityGraphV3Cypher(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	cy, err := app.Graph.Cypher(repo, "MATCH (a:Func) RETURN a LIMIT 3", 3, 4000, 5)
 	if err != nil {
@@ -216,6 +262,10 @@ func TestParityGraphV3ParsesRealRepo(t *testing.T) {
 	if cy.Extra.Limit != 3 {
 		t.Errorf("expected cypher limit 3, got %d", cy.Extra.Limit)
 	}
+}
+
+func TestParityGraphV3BuildCheck(t *testing.T) {
+	app, repo, _ := newParityGraphFixture(t)
 
 	staleRes, staleFlag, err := app.Graph.BuildCheck(repo)
 	if err != nil {
@@ -308,8 +358,8 @@ func TestParityServiceErrorCarriesBinAndArgs(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown issue")
 	}
-	se, ok := err.(*ServiceError)
-	if !ok {
+	se := &ServiceError{}
+	if !errors.As(err, &se) {
 		t.Fatalf("expected *ServiceError, got %T", err)
 	}
 	if se.Bin == "" || len(se.Args) == 0 || se.Message == "" {

@@ -13,46 +13,46 @@ type CanvasDropUpdatedEvent struct {
 
 // CanvasQueueUpdatedEvent is emitted per queue job event during process.
 type CanvasQueueUpdatedEvent struct {
-	BoardID          string            `json:"board_id"`
-	RepoPath         string            `json:"repo_path,omitempty"`
-	JobID            string            `json:"job_id"`
-	ThoughtID       string   `json:"thought_id,omitempty"`
-	IssueID         string   `json:"issue_id,omitempty"`
-	Event           string   `json:"event"`
-	Status          string   `json:"status"`
-	Message         string   `json:"message,omitempty"`
-	Title           string   `json:"title,omitempty"`
-	Kind            string   `json:"kind,omitempty"`
-	Lane            string   `json:"lane,omitempty"`
-	Provider         string            `json:"provider,omitempty"`
-	Model            string            `json:"model,omitempty"`
-	Agent            string            `json:"agent,omitempty"`
-	AllowedSubagents []string          `json:"allowed_subagents,omitempty"`
 	SubagentModels   map[string]string `json:"subagent_models,omitempty"`
+	Model            string            `json:"model,omitempty"`
+	Message          string            `json:"message,omitempty"`
+	ThoughtID        string            `json:"thought_id,omitempty"`
+	IssueID          string            `json:"issue_id,omitempty"`
+	Event            string            `json:"event"`
+	Status           string            `json:"status"`
+	BoardID          string            `json:"board_id"`
+	Title            string            `json:"title,omitempty"`
+	Kind             string            `json:"kind,omitempty"`
+	Lane             string            `json:"lane,omitempty"`
+	JobID            string            `json:"job_id"`
+	Provider         string            `json:"provider,omitempty"`
+	BlockedByJobID   string            `json:"blocked_by_job_id,omitempty"`
+	Agent            string            `json:"agent,omitempty"`
+	RepoPath         string            `json:"repo_path,omitempty"`
 	RunID            string            `json:"run_id,omitempty"`
-	Wave            int      `json:"wave,omitempty"`
-	BlockedByJobID  string   `json:"blocked_by_job_id,omitempty"`
-	DependsOnJobIDs []string `json:"depends_on_job_ids,omitempty"`
-	Paused          bool     `json:"paused,omitempty"`
-	QueueIndex      int      `json:"queue_index,omitempty"`
-	QueueTotal      int      `json:"queue_total,omitempty"`
-	TokensIn        int      `json:"tokens_in,omitempty"`
-	TokensOut       int      `json:"tokens_out,omitempty"`
+	AllowedSubagents []string          `json:"allowed_subagents,omitempty"`
+	DependsOnJobIDs  []string          `json:"depends_on_job_ids,omitempty"`
+	Wave             int               `json:"wave,omitempty"`
+	QueueIndex       int               `json:"queue_index,omitempty"`
+	QueueTotal       int               `json:"queue_total,omitempty"`
+	TokensIn         int               `json:"tokens_in,omitempty"`
+	TokensOut        int               `json:"tokens_out,omitempty"`
+	Paused           bool              `json:"paused,omitempty"`
 }
 
 // CanvasQueueStreamEvent is emitted for each live PatchEvent from an active queue execution.
 type CanvasQueueStreamEvent struct {
+	Event      *CanvasPatchEvent `json:"event,omitempty"`
 	BoardID    string            `json:"board_id"`
 	JobID      string            `json:"job_id"`
-	Index      int               `json:"index"`
 	Phase      string            `json:"phase,omitempty"`
 	Provider   string            `json:"provider,omitempty"`
 	Model      string            `json:"model,omitempty"`
+	Index      int               `json:"index"`
 	QueueIndex int               `json:"queue_index,omitempty"`
 	QueueTotal int               `json:"queue_total,omitempty"`
 	TokensIn   int               `json:"tokens_in,omitempty"`
 	TokensOut  int               `json:"tokens_out,omitempty"`
-	Event      *CanvasPatchEvent `json:"event,omitempty"`
 }
 
 // CanvasImproveUpdatedEvent is emitted after scan/import.
@@ -143,33 +143,39 @@ func (s *SchedulerService) emitEvent(ev CanvasSchedulerEvent) {
 		BoardID:          ev.BoardID,
 		RepoPath:         resolveBoardRepoPath(ev.BoardID, ev.Job.RepoPath),
 		JobID:            ev.JobID,
-		ThoughtID:       thID,
-		IssueID:         issID,
-		Event:           ev.Event,
-		Status:          ev.Status,
-		Message:         ev.Message,
-		Title:           ev.Job.Title,
-		Kind:            ev.Kind,
-		Lane:            ev.Lane,
+		ThoughtID:        thID,
+		IssueID:          issID,
+		Event:            ev.Event,
+		Status:           ev.Status,
+		Message:          ev.Message,
+		Title:            ev.Job.Title,
+		Kind:             ev.Kind,
+		Lane:             ev.Lane,
 		Provider:         ev.Provider,
 		Model:            ev.Model,
 		Agent:            ev.Agent,
 		AllowedSubagents: ev.AllowedSubagents,
 		SubagentModels:   ev.SubagentModels,
 		RunID:            ev.RunID,
-		Wave:            ev.Wave,
-		BlockedByJobID:  ev.BlockedByJobID,
-		DependsOnJobIDs: ev.DependsOnJobIDs,
-		Paused:          ev.Paused,
-		QueueIndex:      ev.QueueIndex,
-		QueueTotal:      ev.QueueTotal,
-		TokensIn:        ev.TokensIn,
-		TokensOut:       ev.TokensOut,
+		Wave:             ev.Wave,
+		BlockedByJobID:   ev.BlockedByJobID,
+		DependsOnJobIDs:  ev.DependsOnJobIDs,
+		Paused:           ev.Paused,
+		QueueIndex:       ev.QueueIndex,
+		QueueTotal:       ev.QueueTotal,
+		TokensIn:         ev.TokensIn,
+		TokensOut:        ev.TokensOut,
 	})
 }
 
-func (s *SchedulerService) Rollup(boardID, discussThoughtID, targetThoughtID, summary, sessionID string, persistMemory bool, memoryTitle string) (*CanvasOutcome, error) {
-	out, err := canvasapi.SchedulerRollup(boardID, discussThoughtID, targetThoughtID, summary, sessionID, persistMemory, memoryTitle)
+func (s *SchedulerService) Rollup(
+	boardID, discussThoughtID, targetThoughtID, summary, sessionID string,
+	persistMemory bool,
+	memoryTitle string,
+) (*CanvasOutcome, error) {
+	out, err := canvasapi.SchedulerRollup(
+		boardID, discussThoughtID, targetThoughtID, summary, sessionID, persistMemory, memoryTitle,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +183,9 @@ func (s *SchedulerService) Rollup(boardID, discussThoughtID, targetThoughtID, su
 	if out.TargetThoughtID != nil {
 		target = *out.TargetThoughtID
 	}
-	s.emit.Emit(CanvasEventOutcomeReady, CanvasOutcomeReadyEvent{BoardID: out.BoardID, OutcomeID: out.ID, TargetThoughtID: target})
+	s.emit.Emit(CanvasEventOutcomeReady, CanvasOutcomeReadyEvent{
+		BoardID: out.BoardID, OutcomeID: out.ID, TargetThoughtID: target,
+	})
 	return &out, nil
 }
 
@@ -202,7 +210,10 @@ func (s *SchedulerService) ApplyTriage(boardID string, suggestions []CanvasTriag
 	return nil
 }
 
-func (s *SchedulerService) EnqueueSubtreeBuild(boardID string, in canvasapi.SubtreeBuildInput) (*canvasapi.SubtreeBuildResult, error) {
+func (s *SchedulerService) EnqueueSubtreeBuild(
+	boardID string,
+	in canvasapi.SubtreeBuildInput,
+) (*canvasapi.SubtreeBuildResult, error) {
 	out, err := canvasapi.SchedulerEnqueueSubtreeBuild(boardID, in)
 	if err != nil {
 		return nil, err
@@ -323,7 +334,21 @@ func (s *SchedulerService) ScanImprove(boardID, repoPath string) ([]CanvasImprov
 	return out, nil
 }
 
-func (s *SchedulerService) ImportImprove(boardID, improveID string, createIssue bool, repoPath string) (*CanvasThought, error) {
+func (s *SchedulerService) DeepScanImprove(boardID, repoPath, provider, model string) ([]CanvasImproveItem, error) {
+	out, err := canvasapi.SchedulerDeepScanImprove(boardID, repoPath, provider, model)
+	if err != nil {
+		return nil, err
+	}
+	out = nonNilSlice(out)
+	s.emit.Emit(CanvasEventImproveUpdated, CanvasImproveUpdatedEvent{BoardID: boardID, Count: len(out)})
+	return out, nil
+}
+
+func (s *SchedulerService) ImportImprove(
+	boardID, improveID string,
+	createIssue bool,
+	repoPath string,
+) (*CanvasThought, error) {
 	th, err := canvasapi.SchedulerImportImprove(boardID, improveID, createIssue, repoPath)
 	if err != nil {
 		return nil, err

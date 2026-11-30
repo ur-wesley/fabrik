@@ -16,9 +16,9 @@ type FileStat struct {
 	Path      string `json:"path"`
 	OldPath   string `json:"old_path,omitempty"`
 	Status    string `json:"status"`
-	Staged    bool   `json:"staged"`
 	Additions int    `json:"additions"`
 	Deletions int    `json:"deletions"`
+	Staged    bool   `json:"staged"`
 	Binary    bool   `json:"binary"`
 }
 

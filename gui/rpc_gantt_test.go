@@ -28,8 +28,8 @@ func TestCanvasFeatureGanttServiceRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateThought task: %v", err)
 	}
-	if _, err := app.Canvas.CreateEdge(board.ID, root.ID, task.ID, "leads_to", false, 1); err != nil {
-		t.Fatalf("CreateEdge: %v", err)
+	if _, stepErr := app.Canvas.CreateEdge(board.ID, root.ID, task.ID, "leads_to", false, 1); stepErr != nil {
+		t.Fatalf("CreateEdge: %v", stepErr)
 	}
 
 	snap, err := app.Scheduler.FeatureGantt(board.ID, root.ID)
@@ -39,10 +39,11 @@ func TestCanvasFeatureGanttServiceRPC(t *testing.T) {
 	if snap.RootThought.ID != root.ID {
 		t.Fatalf("expected root %s, got %s", root.ID, snap.RootThought.ID)
 	}
-	if snap.Bars == nil || len(snap.Bars) < 2 {
+	if len(snap.Bars) < 2 {
 		t.Fatalf("expected planned build+verify bars, got %d", len(snap.Bars))
 	}
-	if snap.Nodes == nil || snap.Milestones == nil || snap.Dependencies == nil || snap.Runs == nil || snap.AvailableRoots == nil {
+	if snap.Nodes == nil || snap.Milestones == nil || snap.Dependencies == nil ||
+		snap.Runs == nil || snap.AvailableRoots == nil {
 		t.Fatal("expected all snapshot slices to be non-nil")
 	}
 }

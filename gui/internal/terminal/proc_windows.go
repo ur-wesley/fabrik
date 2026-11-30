@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -11,11 +12,12 @@ import (
 )
 
 type procNode struct {
+	name string
 	pid  uint32
 	ppid uint32
-	name string
 }
 
+//nolint:gochecknoglobals // process-wide helper table; immutable after init, safe for concurrent reads.
 var ignoredConsoleHelpers = map[string]bool{
 	"conhost.exe":     true,
 	"openconsole.exe": true,
@@ -23,14 +25,19 @@ var ignoredConsoleHelpers = map[string]bool{
 }
 
 func detectChildTask(shellPID int) (bool, string) {
-	if shellPID <= 0 {
+	if shellPID <= 0 || shellPID > math.MaxUint32 {
 		return false, ""
 	}
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return false, ""
 	}
-	defer windows.CloseHandle(snap)
+	defer func() {
+		if err := windows.CloseHandle(snap); err != nil {
+			// Best-effort cleanup; nothing to report.
+			_ = err
+		}
+	}()
 
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))

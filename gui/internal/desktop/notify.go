@@ -33,10 +33,10 @@ type NotificationClickEvent struct {
 
 // Notifier dispatches OS notifications and emits click events safely across goroutines.
 type Notifier struct {
-	mu          sync.RWMutex
+	emit        events.Emitter
 	service     *notifications.NotificationService
 	focusWindow func()
-	emit        events.Emitter
+	mu          sync.RWMutex
 }
 
 // NewNotifier constructs a Notifier emitting click events to emit.
@@ -80,7 +80,10 @@ func (n *Notifier) NotifyOS(req NotificationRequest) (bool, error) {
 	}
 	opts := buildNotificationOptions(req)
 	if authorized, err := svc.CheckNotificationAuthorization(); err == nil && !authorized {
-		_, _ = svc.RequestNotificationAuthorization()
+		if _, reqErr := svc.RequestNotificationAuthorization(); reqErr != nil {
+			// Best-effort: SendNotification below will surface auth failures.
+			_ = reqErr
+		}
 	}
 	if err := svc.SendNotification(opts); err != nil {
 		return false, err

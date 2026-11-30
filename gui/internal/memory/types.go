@@ -31,9 +31,9 @@ type MemSession struct {
 
 // MemContextStats carries totals inside `fabrik mem context --json`.
 type MemContextStats struct {
+	Projects         []string `json:"projects"`
 	ObservationCount int      `json:"observation_count"`
 	SessionCount     int      `json:"session_count"`
-	Projects         []string `json:"projects"`
 }
 
 // MemKindCount is a kind label with observation totals for list chips.
@@ -45,9 +45,9 @@ type MemKindCount struct {
 // MemListPage is the `fabrik mem list --json` payload.
 type MemListPage struct {
 	Observations []Observation  `json:"observations"`
+	Kinds        []MemKindCount `json:"kinds"`
 	Total        int            `json:"total"`
 	SessionCount int            `json:"session_count"`
-	Kinds        []MemKindCount `json:"kinds"`
 }
 
 // MemContext represents project memory context.
@@ -76,14 +76,15 @@ func (m *MemContext) UnmarshalJSON(data []byte) error {
 		}
 		*m = MemContext(legacy)
 		if m.Observations == nil {
-			m.Observations = append(append([]Observation{}, m.Recent...), append(append([]Observation{}, m.Decisions...), m.Patterns...)...)
+			combined := append(append([]Observation{}, m.Recent...), m.Decisions...)
+			m.Observations = append(combined, m.Patterns...)
 		}
 		return nil
 	}
 	var wire struct {
 		Session      *MemSession      `json:"session"`
-		Observations []Observation    `json:"observations"`
 		Stats        *MemContextStats `json:"stats"`
+		Observations []Observation    `json:"observations"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -115,27 +116,27 @@ func (m *MemContext) UnmarshalJSON(data []byte) error {
 
 // MemTimeline is the `fabrik mem timeline --json` result.
 type MemTimeline struct {
+	Observation *Observation  `json:"observation,omitempty"`
 	ID          string        `json:"id"`
 	Before      []Observation `json:"before"`
 	After       []Observation `json:"after"`
-	Observation *Observation  `json:"observation,omitempty"`
 }
 
 // MemStats is the `fabrik mem stats --json` result.
 type MemStats struct {
+	Projects         []string `json:"projects"`
 	ObservationCount int      `json:"observation_count"`
 	SessionCount     int      `json:"session_count"`
-	Projects         []string `json:"projects"`
 }
 
 // MemCheck is the `fabrik mem check --json` result.
 type MemCheck struct {
 	Memory       string   `json:"memory"`
 	MemoryPath   string   `json:"memory_path"`
+	Projects     []string `json:"projects"`
 	SchemaMemory int      `json:"schema_memory"`
 	Observations int      `json:"observations"`
 	Sessions     int      `json:"sessions"`
-	Projects     []string `json:"projects"`
 }
 
 // MemDiagnostics bundles check + stats.

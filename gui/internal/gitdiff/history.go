@@ -14,7 +14,8 @@ const (
 	maxLogLimit      = 200
 	commitFieldSep   = "\x1f"
 	commitRecordSep  = "\x1e"
-	commitFormat     = "%H" + "%x1f" + "%h" + "%x1f" + "%P" + "%x1f" + "%D" + "%x1f" + "%s" + "%x1f" + "%b" + "%x1f" + "%an" + "%x1f" + "%ae" + "%x1f" + "%cI" + "%x1f" + "%cr" + "%x1e"
+	commitFormat     = "%H" + "%x1f" + "%h" + "%x1f" + "%P" + "%x1f" + "%D" + "%x1f" + "%s" +
+		"%x1f" + "%b" + "%x1f" + "%an" + "%x1f" + "%ae" + "%x1f" + "%cI" + "%x1f" + "%cr" + "%x1e"
 	commitFieldCount = 10
 )
 
@@ -42,19 +43,19 @@ type CommitPage struct {
 
 // CommitDetail carries one commit's metadata, changed files and unified patch.
 type CommitDetail struct {
+	Patch     string     `json:"patch"`
 	Commit    CommitInfo `json:"commit"`
 	Files     []FileStat `json:"files"`
-	Patch     string     `json:"patch"`
 	Truncated bool       `json:"truncated"`
 }
 
 // StashEntry describes one entry in the stash list.
 type StashEntry struct {
-	Index     int    `json:"index"`
 	Ref       string `json:"ref"`
 	Message   string `json:"message"`
 	Branch    string `json:"branch"`
 	CreatedAt string `json:"created_at"`
+	Index     int    `json:"index"`
 }
 
 // Log returns a page of commits reachable from ref (default HEAD).
@@ -129,11 +130,15 @@ func (s *Service) CommitDetailContext(ctx context.Context, repoPath, sha string)
 		return nil, fmt.Errorf("commit %q not found", sha)
 	}
 
-	numRaw, err := runGit(ctx, repo, "show", "--numstat", "--format=", "--find-renames", "-m", "--first-parent", ref, "--")
+	numRaw, err := runGit(
+		ctx, repo, "show", "--numstat", "--format=", "--find-renames", "-m", "--first-parent", ref, "--",
+	)
 	if err != nil {
 		return nil, err
 	}
-	nameRaw, err := runGit(ctx, repo, "show", "--name-status", "--format=", "--find-renames", "-m", "--first-parent", ref, "--")
+	nameRaw, err := runGit(
+		ctx, repo, "show", "--name-status", "--format=", "--find-renames", "-m", "--first-parent", ref, "--",
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +176,10 @@ func (s *Service) StashListContext(ctx context.Context, repoPath string) ([]Stas
 	if err != nil {
 		return nil, err
 	}
-	raw, err := runGit(normContext(ctx), repo, "stash", "list", "--format=%gd"+commitFieldSep+"%gs"+commitFieldSep+"%cI"+commitRecordSep)
+	raw, err := runGit(
+		normContext(ctx), repo, "stash", "list",
+		"--format=%gd"+commitFieldSep+"%gs"+commitFieldSep+"%cI"+commitRecordSep,
+	)
 	if err != nil {
 		return nil, err
 	}

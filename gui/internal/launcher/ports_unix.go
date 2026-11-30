@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
@@ -110,6 +111,21 @@ func decodeProcHexIP(hexStr string, isV6 bool) string {
 		v, err := strconv.ParseUint(hexStr, 16, 32)
 		if err == nil {
 			ip := net.IPv4(byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+			return ip.String()
+		}
+	}
+	if isV6 && len(hexStr) == 32 {
+		ip := make(net.IP, net.IPv6len)
+		ok := true
+		for i := range 4 {
+			word, err := strconv.ParseUint(hexStr[i*8:(i+1)*8], 16, 32)
+			if err != nil {
+				ok = false
+				break
+			}
+			binary.NativeEndian.PutUint32(ip[i*4:(i+1)*4], uint32(word))
+		}
+		if ok {
 			return ip.String()
 		}
 	}

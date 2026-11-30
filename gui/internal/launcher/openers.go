@@ -14,6 +14,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
 
+//nolint:gochecknoglobals // process-wide editor table; immutable after init, safe for concurrent reads.
 var editorPresetOrder = []struct {
 	ID      string
 	Label   string
@@ -48,7 +49,7 @@ func LaunchDetachedCommand(bin string, args []string) error {
 	if strings.TrimSpace(bin) == "" {
 		return errors.New("binary not found")
 	}
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(bin, args...) //nolint:noctx,gosec // detached; caller-validated binary
 	return proc.StartDetached(cmd)
 }
 
@@ -124,9 +125,18 @@ func OpenSystemDefault(absPath string) error {
 	if trimmed == "" {
 		return errors.New("empty path")
 	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return errors.New("invalid control characters in path")
+	}
 	switch runtime.GOOS {
 	case "windows":
-		return LaunchDetachedCommand("cmd", []string{"/C", "start", "", trimmed})
+		if safeURL, urlErr := ValidateExternalURL(trimmed); urlErr == nil {
+			return openSystemDefaultWindows(safeURL)
+		}
+		if _, statErr := os.Stat(trimmed); statErr != nil {
+			return statErr
+		}
+		return openSystemDefaultWindows(filepath.Clean(trimmed))
 	case "darwin":
 		path, ok := LookupOnPath("open")
 		if !ok {
@@ -220,21 +230,12 @@ func envEditorBin() string {
 }
 
 func openEditorAuto(absPath string, line, col int) error {
-	if env := envEditorBin(); env != "" {
-		path, ok := LookupOnPath(filepath.Base(env))
-		if !ok && filepath.IsAbs(env) {
-			if _, err := os.Stat(env); err == nil {
-				path = env
-				ok = true
-			}
+	if path, ok := editorFromEnv(); ok {
+		args := []string{absPath}
+		if line > 0 {
+			args = append(args, fmt.Sprintf("+%d", line))
 		}
-		if ok {
-			args := []string{absPath}
-			if line > 0 {
-				args = append(args, fmt.Sprintf("+%d", line))
-			}
-			return LaunchDetachedCommand(path, args)
-		}
+		return LaunchDetachedCommand(path, args)
 	}
 	for _, preset := range editorPresetOrder {
 		if _, ok := LookupOnPath(preset.BinName); ok {
@@ -242,6 +243,23 @@ func openEditorAuto(absPath string, line, col int) error {
 		}
 	}
 	return OpenSystemDefault(absPath)
+}
+
+// editorFromEnv resolves $EDITOR/$VISUAL to an executable path.
+func editorFromEnv() (string, bool) {
+	env := envEditorBin()
+	if env == "" {
+		return "", false
+	}
+	if path, ok := LookupOnPath(filepath.Base(env)); ok {
+		return path, true
+	}
+	if filepath.IsAbs(env) {
+		if _, err := os.Stat(env); err == nil {
+			return env, true
+		}
+	}
+	return "", false
 }
 
 // ValidateExternalURL validates that rawURL uses an allowlisted external scheme.

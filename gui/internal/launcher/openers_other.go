@@ -17,3 +17,7 @@ func openDirInWindowsExplorer(_ string) error {
 func revealFileInWindowsExplorer(_ string) error {
 	return errors.New("unsupported platform")
 }
+
+func openSystemDefaultWindows(_ string) error {
+	return errors.New("unsupported platform")
+}

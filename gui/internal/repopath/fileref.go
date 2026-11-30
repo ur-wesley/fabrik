@@ -11,17 +11,32 @@ func SplitFileRef(fileRef string) (path string, line, col int) {
 	raw = strings.TrimPrefix(raw, "@")
 	parts := strings.Split(raw, ":")
 	if len(parts) >= 2 && isDigits(parts[len(parts)-1]) {
-		if len(parts) >= 3 && isDigits(parts[len(parts)-2]) {
-			line, _ = strconv.Atoi(parts[len(parts)-2])
-			col, _ = strconv.Atoi(parts[len(parts)-1])
-			path = strings.Join(parts[:len(parts)-2], ":")
-			return path, line, col
+		if p, l, c, ok := splitLineCol(parts); ok {
+			return p, l, c
 		}
-		line, _ = strconv.Atoi(parts[len(parts)-1])
+		if v, err := strconv.Atoi(parts[len(parts)-1]); err == nil {
+			line = v
+		}
 		path = strings.Join(parts[:len(parts)-1], ":")
 		return path, line, col
 	}
 	return raw, 0, 0
+}
+
+// splitLineCol parses a trailing ":line:col" suffix; ok is false unless
+// both trailing parts are present and numeric.
+func splitLineCol(parts []string) (path string, line, col int, ok bool) {
+	if len(parts) < 3 || !isDigits(parts[len(parts)-2]) {
+		return "", 0, 0, false
+	}
+	path = strings.Join(parts[:len(parts)-2], ":")
+	if v, err := strconv.Atoi(parts[len(parts)-2]); err == nil {
+		line = v
+	}
+	if v, err := strconv.Atoi(parts[len(parts)-1]); err == nil {
+		col = v
+	}
+	return path, line, col, true
 }
 
 func isDigits(s string) bool {

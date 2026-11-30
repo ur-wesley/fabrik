@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
@@ -18,23 +19,23 @@ import (
 const fileScanCacheMaxEntries = 50000
 
 type fileScanEntry struct {
+	headerLang      string
+	locLang         string
 	size            int64
 	modUnixNano     int64
-	headerChecked   bool
-	generatedHeader bool
-	headerLang      string
-	locChecked      bool
-	locOK           bool
-	locLang         string
 	lines           int
 	code            int
 	comments        int
 	blanks          int
+	headerChecked   bool
+	generatedHeader bool
+	locChecked      bool
+	locOK           bool
 }
 
 type fileScanCache struct {
-	mu      sync.RWMutex
 	entries map[string]fileScanEntry
+	mu      sync.RWMutex
 }
 
 func newFileScanCache() *fileScanCache {
@@ -79,15 +80,18 @@ type overviewFlight struct {
 // Service handles workspace discovery, initialization, and repository health checks.
 type Service struct {
 	runner          *clirunner.Runner
-	recentRepos     []RecentRepo
 	scanCache       *fileScanCache
-	overviewMu      sync.Mutex
 	overviewFlights map[string]*overviewFlight
+	recentRepos     []RecentRepo
+	overviewMu      sync.Mutex
 }
 
 // NewService constructs a workspace Service seeded with the current working directory.
 func NewService(runner *clirunner.Runner) *Service {
-	wd, _ := os.Getwd()
+	wd, wdErr := os.Getwd()
+	if wdErr != nil {
+		wd = ""
+	}
 	cleanWD := repopath.CleanAbs(wd)
 	if cleanWD == "" {
 		cleanWD = wd
@@ -102,10 +106,46 @@ func NewService(runner *clirunner.Runner) *Service {
 	}
 }
 
-// RecentRepos returns the list of known recent repositories.
+// RecentRepos returns persisted recent repositories from canvas.db when present,
+// falling back to the initial working directory on a fresh workspace.
 func (s *Service) RecentRepos() []RecentRepo {
+	if raw, ok, err := canvasapi.GetGUIState("fabrik.workspace.v1"); err == nil && ok && strings.TrimSpace(raw) != "" {
+		if out := recentReposFromGUIState(raw); len(out) > 0 {
+			return out
+		}
+	}
 	out := make([]RecentRepo, len(s.recentRepos))
 	copy(out, s.recentRepos)
+	return out
+}
+
+// recentReposFromGUIState parses persisted recents from a GUI state payload.
+func recentReposFromGUIState(raw string) []RecentRepo {
+	var env struct {
+		Recents []string `json:"recents"`
+		Context struct {
+			Recents []string `json:"recents"`
+		} `json:"context"`
+	}
+	if json.Unmarshal([]byte(raw), &env) != nil {
+		return nil
+	}
+	paths := env.Context.Recents
+	if len(paths) == 0 {
+		paths = env.Recents
+	}
+	var out []RecentRepo
+	for _, p := range paths {
+		clean := repopath.CleanAbs(p)
+		if clean == "" {
+			continue
+		}
+		out = append(out, RecentRepo{
+			Path:   clean,
+			Name:   filepath.Base(clean),
+			Parent: filepath.Dir(clean),
+		})
+	}
 	return out
 }
 
@@ -114,7 +154,10 @@ func (s *Service) RecentRepos() []RecentRepo {
 func (s *Service) DiscoverRepos(root string) ([]RecentRepo, error) {
 	abs := repopath.CleanAbs(root)
 	if abs == "" {
-		cwd, _ := os.Getwd()
+		cwd, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			cwd = ""
+		}
 		abs = repopath.CleanAbs(cwd)
 	}
 	parent := filepath.Dir(abs)
@@ -166,7 +209,10 @@ func (s *Service) InitProject(repo string, apps []string) (string, error) {
 	}
 	info, err := os.Stat(cleanRepo)
 	if err != nil || !info.IsDir() {
-		return "", s.runner.ValidationError(cleanRepo, "init", []string{"init", cleanRepo}, fmt.Sprintf("repository directory does not exist: %s", cleanRepo))
+		return "", s.runner.ValidationError(
+			cleanRepo, "init", []string{"init", cleanRepo},
+			fmt.Sprintf("repository directory does not exist: %s", cleanRepo),
+		)
 	}
 
 	args := []string{"init", "--yes", "--skip-checks", "--json"}
@@ -222,8 +268,7 @@ func (s *Service) LiveStatus(repo string) LiveStatus {
 		return st
 	}
 	best := fi.ModTime()
-	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-		wf := filepath.Join(home, ".fabrik", "listen.json")
+	if wf, lerr := canvasapi.ListenJSONPath(); lerr == nil && wf != "" {
 		st.WatchFile = wf
 		if wfi, werr := os.Stat(wf); werr == nil {
 			st.Live = true

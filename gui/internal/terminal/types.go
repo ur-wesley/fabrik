@@ -21,8 +21,8 @@ type ShellProfile struct {
 	ID        string   `json:"id"`
 	Label     string   `json:"label"`
 	Command   string   `json:"command"`
-	Args      []string `json:"args"`
 	Icon      string   `json:"icon"`
+	Args      []string `json:"args"`
 	Available bool     `json:"available"`
 	Default   bool     `json:"default"`
 }
@@ -40,20 +40,20 @@ type CreateRequest struct {
 
 // SessionInfo is the serializable snapshot of one terminal PTY session.
 type SessionInfo struct {
-	ID            string `json:"id"`
+	ExitCode      *int   `json:"exit_code,omitempty"`
+	ActiveCommand string `json:"active_command,omitempty"`
 	RepoPath      string `json:"repo_path"`
 	ShellID       string `json:"shell_id"`
 	ShellLabel    string `json:"shell_label"`
 	Title         string `json:"title"`
-	PID           int    `json:"pid"`
+	CreatedAt     string `json:"created_at"`
+	ID            string `json:"id"`
+	Status        string `json:"status"`
+	TaskStartedAt string `json:"task_started_at,omitempty"`
 	Cols          int    `json:"cols"`
 	Rows          int    `json:"rows"`
-	Status        string `json:"status"`
+	PID           int    `json:"pid"`
 	RunningTask   bool   `json:"running_task"`
-	ActiveCommand string `json:"active_command,omitempty"`
-	TaskStartedAt string `json:"task_started_at,omitempty"`
-	ExitCode      *int   `json:"exit_code,omitempty"`
-	CreatedAt     string `json:"created_at"`
 }
 
 // OutputEvent is emitted via Wails events for coalesced PTY output.

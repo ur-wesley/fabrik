@@ -9,8 +9,8 @@ type SmartProcess struct {
 
 // SmartCommunity is the community block inside a smart answer group.
 type SmartCommunity struct {
-	ID    int    `json:"id"`
 	Label string `json:"label"`
+	ID    int    `json:"id"`
 }
 
 // SmartNode is one matched symbol inside a smart answer group.
@@ -18,9 +18,9 @@ type SmartNode struct {
 	ID        string  `json:"id"`
 	Kind      string  `json:"kind"`
 	Path      string  `json:"path"`
-	Line      int     `json:"line"`
 	Sig       string  `json:"sig,omitempty"`
 	Why       string  `json:"why"`
+	Line      int     `json:"line"`
 	PR        float64 `json:"pr"`
 	Community int     `json:"community,omitempty"`
 }
@@ -34,8 +34,8 @@ type SmartGroup struct {
 
 // SmartExtra carries the grouped answer of `graph smart`.
 type SmartExtra struct {
-	Groups    []SmartGroup      `json:"groups"`
 	Snippets  map[string]string `json:"snippets,omitempty"`
+	Groups    []SmartGroup      `json:"groups"`
 	StaleWarn bool              `json:"stale_warn,omitempty"`
 }
 
@@ -50,10 +50,10 @@ type SmartResult struct {
 
 // C360Community carries the context360 symbol's community top members.
 type C360Community struct {
-	ID      int           `json:"id"`
 	Label   string        `json:"label"`
-	Size    int           `json:"size"`
 	Members []CompactNode `json:"members"`
+	ID      int           `json:"id"`
+	Size    int           `json:"size"`
 }
 
 // C360Process is one process the context360 symbol participates in.
@@ -72,23 +72,23 @@ type C360Route struct {
 
 // C360Extra is the symbol bundle of `graph context360`.
 type C360Extra struct {
+	Community *C360Community    `json:"community,omitempty"`
+	Snippets  map[string]string `json:"snippets,omitempty"`
 	File      []CompactNode     `json:"file"`
 	Callers   []CompactNode     `json:"callers"`
 	Callees   []CompactNode     `json:"callees"`
 	Imports   []string          `json:"imports"`
-	Community *C360Community    `json:"community,omitempty"`
 	Processes []C360Process     `json:"processes"`
 	Routes    []C360Route       `json:"routes"`
-	Snippets  map[string]string `json:"snippets,omitempty"`
 	StaleWarn bool              `json:"stale_warn,omitempty"`
 }
 
 // C360Result is the `fabrik graph context360 --json` result.
 type C360Result struct {
-	Symbol GraphFullNode `json:"symbol"`
+	Extra  C360Extra     `json:"extra"`
 	Nodes  []CompactNode `json:"nodes"`
 	Edges  []EdgeTuple   `json:"edges"`
-	Extra  C360Extra     `json:"extra"`
+	Symbol GraphFullNode `json:"symbol"`
 	Budget TrimBudget    `json:"budget"`
 }
 
@@ -97,17 +97,17 @@ type ImpactNode struct {
 	ID   string  `json:"id"`
 	Kind string  `json:"kind"`
 	Path string  `json:"path"`
-	Line int     `json:"line"`
 	Sig  string  `json:"sig,omitempty"`
+	Line int     `json:"line"`
 	Amb  int     `json:"amb,omitempty"`
 	PR   float64 `json:"pr,omitempty"`
 }
 
 // ImpactDepth is one depth bucket of `graph impact`.
 type ImpactDepth struct {
+	Nodes []ImpactNode `json:"nodes"`
 	Depth int          `json:"depth"`
 	Count int          `json:"count"`
-	Nodes []ImpactNode `json:"nodes"`
 }
 
 // ImpactExtra carries the depth-grouped blast radius of `graph impact`.
@@ -120,11 +120,11 @@ type ImpactExtra struct {
 // ImpactResult is the `fabrik graph impact --json` result.
 type ImpactResult struct {
 	Symbol string        `json:"symbol"`
-	Total  int           `json:"total"`
 	Nodes  []CompactNode `json:"nodes"`
 	Edges  []EdgeTuple   `json:"edges"`
 	Extra  ImpactExtra   `json:"extra"`
 	Budget TrimBudget    `json:"budget"`
+	Total  int           `json:"total"`
 }
 
 // TraceHop records the edge kind + confidence of one directed path step.
@@ -135,8 +135,8 @@ type TraceHop struct {
 
 // TraceStep is one node step of a `graph trace` chain.
 type TraceStep struct {
-	Node CompactNode `json:"node"`
 	Via  *TraceHop   `json:"via,omitempty"`
+	Node CompactNode `json:"node"`
 }
 
 // TraceNearest is the fallback of `graph trace` when no path exists.
@@ -147,10 +147,10 @@ type TraceNearest struct {
 
 // TraceExtra carries the path chains of `graph trace`.
 type TraceExtra struct {
-	Found     bool          `json:"found"`
+	Nearest   *TraceNearest `json:"nearest,omitempty"`
 	Chain     []TraceStep   `json:"chain,omitempty"`
 	Alt       []TraceStep   `json:"alt,omitempty"`
-	Nearest   *TraceNearest `json:"nearest,omitempty"`
+	Found     bool          `json:"found"`
 	StaleWarn bool          `json:"stale_warn,omitempty"`
 }
 
@@ -171,8 +171,8 @@ type DetectProcess struct {
 
 // DetectCommunity is one community touched by `graph detect-changes`.
 type DetectCommunity struct {
-	ID    int    `json:"id"`
 	Label string `json:"label"`
+	ID    int    `json:"id"`
 }
 
 // DetectExtra maps a git diff onto symbols + processes + communities.
@@ -196,18 +196,18 @@ type DetectChangesResult struct {
 // RenameOccurrence is one dry-run hit of `graph rename`.
 type RenameOccurrence struct {
 	Path string `json:"path"`
-	Line int    `json:"line"`
 	Conf string `json:"conf"`
+	Line int    `json:"line"`
 	Amb  int    `json:"amb,omitempty"`
 }
 
 // RenameExtra is the dry-run rename plan of `graph rename`.
 type RenameExtra struct {
 	Symbol       string             `json:"symbol"`
-	FilesTouched int                `json:"files_touched"`
-	Occurrences  []RenameOccurrence `json:"occurrences"`
 	Refused      string             `json:"refused,omitempty"`
+	Occurrences  []RenameOccurrence `json:"occurrences"`
 	Callers      []CompactNode      `json:"callers,omitempty"`
+	FilesTouched int                `json:"files_touched"`
 	StaleWarn    bool               `json:"stale_warn,omitempty"`
 }
 
@@ -230,8 +230,8 @@ type RouteRow struct {
 
 // RouteExtra carries the route rows of `graph route-map`.
 type RouteExtra struct {
-	Routes    []RouteRow `json:"routes"`
 	Hint      string     `json:"hint,omitempty"`
+	Routes    []RouteRow `json:"routes"`
 	StaleWarn bool       `json:"stale_warn,omitempty"`
 }
 
@@ -262,11 +262,11 @@ type CypherResult struct {
 // GodEntry is one flagged hub of `graph god-nodes`.
 type GodEntry struct {
 	ID        string  `json:"id"`
+	Reason    string  `json:"reason"`
 	PR        float64 `json:"pr"`
 	In        int     `json:"in"`
 	Out       int     `json:"out"`
 	Community int     `json:"community,omitempty"`
-	Reason    string  `json:"reason"`
 }
 
 // GodsExtra carries the flagged hubs of `graph god-nodes`.
@@ -289,8 +289,8 @@ type SnapshotNode struct {
 	Name string  `json:"name,omitempty"`
 	Kind string  `json:"kind"`
 	Path string  `json:"path,omitempty"`
-	Line int     `json:"line,omitempty"`
 	Lang string  `json:"lang,omitempty"`
+	Line int     `json:"line,omitempty"`
 	Comm int     `json:"comm,omitempty"`
 	PR   float64 `json:"pr,omitempty"`
 	God  int     `json:"god,omitempty"`
@@ -308,8 +308,8 @@ type SnapshotEdge struct {
 
 // SnapshotCommunity is a community cluster in the whole-repo snapshot.
 type SnapshotCommunity struct {
-	ID    int     `json:"id"`
 	Label string  `json:"label"`
+	ID    int     `json:"id"`
 	Size  int     `json:"size"`
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`

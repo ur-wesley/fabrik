@@ -7,7 +7,12 @@ import (
 	"syscall"
 )
 
-const createNewProcessGroup = 0x00000200
+const (
+	createNewConsole      = 0x00000010
+	detachedProcess       = 0x00000008
+	createNewProcessGroup = 0x00000200
+	createNoWindow        = 0x08000000
+)
 
 // HideWindow configures cmd to suppress flashing a console window on Windows.
 func HideWindow(cmd *exec.Cmd) {
@@ -18,13 +23,16 @@ func HideWindow(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.HideWindow = true
+	if cmd.SysProcAttr.CreationFlags&(createNewConsole|detachedProcess) == 0 {
+		cmd.SysProcAttr.CreationFlags |= createNoWindow
+	}
 }
 
 // DetachedAttr returns SysProcAttr suitable for launching a background GUI/editor process.
 func DetachedAttr() syscall.SysProcAttr {
 	return syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: createNewProcessGroup,
+		CreationFlags: createNewProcessGroup | createNoWindow,
 	}
 }
 

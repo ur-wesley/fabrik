@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/w32"
 )
 
+//nolint:gochecknoglobals // Windows lazy DLL handles are process-wide by design; loading once avoids handle leaks.
 var (
 	shell32                                    = syscall.NewLazyDLL("shell32.dll")
 	procSetCurrentProcessExplicitAppUserModelID = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
@@ -27,7 +28,9 @@ const (
 func initPlatformAppIcon() {
 	idPtr, err := syscall.UTF16PtrFromString("io.fabrik.gui.desktop")
 	if err == nil {
-		_, _, _ = procSetCurrentProcessExplicitAppUserModelID.Call(uintptr(unsafe.Pointer(idPtr)))
+		//nolint:errcheck // best-effort: taskbar identity; failures keep the default icon behavior.
+		// Audited: UTF16PtrFromString keeps idPtr alive through the syscall; standard W32 string passing.
+		_, _, _ = procSetCurrentProcessExplicitAppUserModelID.Call(uintptr(unsafe.Pointer(idPtr))) //nolint:gosec
 	}
 }
 
@@ -43,25 +46,36 @@ func applyPlatformWindowIcon(win *application.WebviewWindow, iconBytes []byte) {
 			return
 		}
 		once.Do(func() {
-			hwnd := w32.HWND(uintptr(native))
-			bigIcon, _ := w32.CreateLargeHIconFromImage(iconBytes)
-			if bigIcon == 0 {
-				bigIcon, _ = application.NewIconFromResource(w32.GetModuleHandle(""), uint16(3))
+			hwnd := w32.HWND(native)
+			bigIcon, iconErr := w32.CreateLargeHIconFromImage(iconBytes)
+			if iconErr != nil {
+				bigIcon = 0
 			}
-			smallIcon, _ := w32.CreateSmallHIconFromImage(iconBytes)
+			if bigIcon == 0 {
+				bigIcon, iconErr = application.NewIconFromResource(w32.GetModuleHandle(""), uint16(3))
+				if iconErr != nil {
+					bigIcon = 0
+				}
+			}
+			smallIcon, iconErr := w32.CreateSmallHIconFromImage(iconBytes)
+			if iconErr != nil {
+				smallIcon = 0
+			}
 			if smallIcon == 0 {
 				smallIcon = bigIcon
 			}
 
 			if bigIcon != 0 {
-				w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_BIG, uintptr(bigIcon))
+				w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_BIG, bigIcon)
 				index := gclpHIcon
-				_, _, _ = procSetClassLongPtrW.Call(hwnd, uintptr(index), uintptr(bigIcon))
+				//nolint:errcheck // best-effort: class icon slot; WM_SETICON above already applied it.
+				_, _, _ = procSetClassLongPtrW.Call(hwnd, uintptr(index), bigIcon)
 			}
 			if smallIcon != 0 {
-				w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_SMALL, uintptr(smallIcon))
+				w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_SMALL, smallIcon)
 				index := gclpHIconSm
-				_, _, _ = procSetClassLongPtrW.Call(hwnd, uintptr(index), uintptr(smallIcon))
+				//nolint:errcheck // best-effort: class icon slot; WM_SETICON above already applied it.
+				_, _, _ = procSetClassLongPtrW.Call(hwnd, uintptr(index), smallIcon)
 			}
 		})
 	}

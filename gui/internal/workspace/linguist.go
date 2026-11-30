@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path"
@@ -26,12 +27,13 @@ type languageSpec struct {
 }
 
 const (
-	linguistOtherColor       = "#8B949E"
-	linguistMaxPrimary       = 7
-	linguistMinPercentShare  = 0.5
-	linguistHeaderPeekBytes  = 512
+	linguistOtherColor      = "#8B949E"
+	linguistMaxPrimary      = 7
+	linguistMinPercentShare = 0.5
+	linguistHeaderPeekBytes = 512
 )
 
+//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistByName = map[string]languageSpec{
 	"Go":         {Name: "Go", Category: catProgramming, Color: "#00ADD8"},
 	"TypeScript": {Name: "TypeScript", Category: catProgramming, Color: "#3178C6"},
@@ -65,6 +67,7 @@ var linguistByName = map[string]languageSpec{
 	"Text":       {Name: "Text", Category: catProse, Color: "#8B949E"},
 }
 
+//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistByExt = map[string]string{
 	".go":       "Go",
 	".ts":       "TypeScript",
@@ -119,17 +122,19 @@ var linguistByExt = map[string]string{
 	".txt":      "Text",
 }
 
+//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistExactFilename = map[string]string{
-	"dockerfile": "Dockerfile",
-	"makefile":   "Makefile",
-	"gnumakefile":"Makefile",
-	"rakefile":   "Ruby",
-	"gemfile":    "Ruby",
-	"justfile":   "Makefile",
-	".bashrc":    "Shell",
-	".zshrc":     "Shell",
+	"dockerfile":  "Dockerfile",
+	"makefile":    "Makefile",
+	"gnumakefile": "Makefile",
+	"rakefile":    "Ruby",
+	"gemfile":     "Ruby",
+	"justfile":    "Makefile",
+	".bashrc":     "Shell",
+	".zshrc":      "Shell",
 }
 
+//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistGeneratedExact = map[string]bool{
 	"go.sum":            true,
 	"package-lock.json": true,
@@ -143,6 +148,7 @@ var linguistGeneratedExact = map[string]bool{
 	"composer.lock":     true,
 }
 
+//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistDocDirs = map[string]bool{
 	"docs":          true,
 	"doc":           true,
@@ -160,7 +166,7 @@ type gitAttrRule struct {
 }
 
 func loadGitAttributes(root string) []gitAttrRule {
-	raw, err := os.ReadFile(filepath.Join(root, ".gitattributes"))
+	raw, err := os.ReadFile(filepath.Join(root, ".gitattributes")) //nolint:gosec // fixed name under repo root
 	if err != nil {
 		return nil
 	}
@@ -192,9 +198,10 @@ func loadGitAttributes(root string) []gitAttrRule {
 			flag := !neg
 			if hasEq {
 				lowerVal := strings.ToLower(strings.TrimSpace(val))
-				if lowerVal == "false" || lowerVal == "0" {
+				switch lowerVal {
+				case "false", "0":
 					flag = false
-				} else if lowerVal == "true" || lowerVal == "1" {
+				case "true", "1":
 					flag = true
 				}
 			}
@@ -245,14 +252,17 @@ func matchGitAttrPattern(pattern, relSlash string) bool {
 }
 
 func peekFileHeader(fullPath string) []byte {
-	f, err := os.Open(fullPath)
+	f, err := os.Open(fullPath) //nolint:gosec // walk-discovered repo path
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() {
+		//nolint:errcheck // best-effort: header-peek close; the bytes are already read or nil.
+		_ = f.Close()
+	}()
 	buf := make([]byte, linguistHeaderPeekBytes)
 	n, err := io.ReadFull(f, buf)
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil
 	}
 	return buf[:n]
@@ -352,11 +362,11 @@ type linguistPreclass struct {
 	name               string
 	nameLower          string
 	ext                string
+	langOverride       string
 	excludedByPath     bool
 	documentation      bool
 	hasDetectableOver  bool
 	detectableOverride bool
-	langOverride       string
 	needHeader         bool
 }
 
@@ -427,23 +437,7 @@ func finalizeFileLinguist(pre linguistPreclass, header []byte) linguistClassific
 		return linguistClassification{ExcludedAsBuildOrVendor: true}
 	}
 
-	langName := ""
-	if pre.langOverride != "" {
-		langName = pre.langOverride
-	} else if exact, ok := linguistExactFilename[pre.nameLower]; ok {
-		langName = exact
-	} else if pre.ext == ".h" {
-		s := string(header)
-		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") || strings.Contains(s, "class ") || strings.Contains(s, "std::") {
-			langName = "C++"
-		} else {
-			langName = "C"
-		}
-	} else if mapped, ok := linguistByExt[pre.ext]; ok {
-		langName = mapped
-	} else if pre.ext == "" && len(header) > 0 {
-		langName = detectShebangLanguage(header)
-	}
+	langName := resolveFinalLangName(pre, header)
 
 	if langName == "" {
 		return linguistClassification{
@@ -465,16 +459,29 @@ func finalizeFileLinguist(pre linguistPreclass, header []byte) linguistClassific
 	}
 }
 
-func classifyFileLinguist(fullPath, relSlash, name string, attrRules []gitAttrRule) linguistClassification {
-	pre := preclassifyFileLinguist(relSlash, name, attrRules)
-	if pre.excludedByPath {
-		return linguistClassification{ExcludedAsBuildOrVendor: true}
+// resolveFinalLangName picks the language name for header-bearing content.
+func resolveFinalLangName(pre linguistPreclass, header []byte) string {
+	if pre.langOverride != "" {
+		return pre.langOverride
 	}
-	var header []byte
-	if pre.needHeader {
-		header = peekFileHeader(fullPath)
+	if exact, ok := linguistExactFilename[pre.nameLower]; ok {
+		return exact
 	}
-	return finalizeFileLinguist(pre, header)
+	if pre.ext == ".h" {
+		s := string(header)
+		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") ||
+			strings.Contains(s, "class ") || strings.Contains(s, "std::") {
+			return "C++"
+		}
+		return "C"
+	}
+	if mapped, ok := linguistByExt[pre.ext]; ok {
+		return mapped
+	}
+	if pre.ext == "" && len(header) > 0 {
+		return detectShebangLanguage(header)
+	}
+	return ""
 }
 
 func buildLinguistStats(files map[string]int, bytesByLang map[string]int64) ([]ProjectLanguageStat, int64) {

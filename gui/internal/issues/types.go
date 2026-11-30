@@ -2,23 +2,23 @@ package issues
 
 // Issue represents a Fabrik issue item.
 type Issue struct {
-	ID                 string   `json:"id"`
-	Title              string   `json:"title"`
+	Reporter           string   `json:"reporter,omitempty"`
+	UpdatedAt          string   `json:"updated_at,omitempty"`
 	Status             string   `json:"status"`
-	Priority           int      `json:"priority"`
+	ClosedAt           string   `json:"closed_at,omitempty"`
 	Kind               string   `json:"kind"`
 	Assignee           string   `json:"assignee,omitempty"`
 	ParentID           string   `json:"parent_id,omitempty"`
-	Labels             []string `json:"labels,omitempty"`
-	Reporter           string   `json:"reporter,omitempty"`
-	UpdatedAt          string   `json:"updated_at,omitempty"`
+	StartedAt          string   `json:"started_at,omitempty"`
+	Title              string   `json:"title"`
 	Body               string   `json:"body,omitempty"`
+	ID                 string   `json:"id"`
 	Description        string   `json:"description,omitempty"`
 	Acceptance         string   `json:"acceptance,omitempty"`
 	AcceptanceCriteria string   `json:"acceptance_criteria,omitempty"`
+	Labels             []string `json:"labels,omitempty"`
+	Priority           int      `json:"priority"`
 	Ready              bool     `json:"ready,omitempty"`
-	StartedAt          string   `json:"started_at,omitempty"`
-	ClosedAt           string   `json:"closed_at,omitempty"`
 }
 
 // DepNode represents a dependency relationship.
@@ -40,34 +40,34 @@ type Comment struct {
 
 // IssueDetail represents the full details of an issue.
 type IssueDetail struct {
-	ID                 string    `json:"id"`
-	Title              string    `json:"title"`
+	ClosedAt           string    `json:"closed_at,omitempty"`
+	Assignee           string    `json:"assignee,omitempty"`
 	Body               string    `json:"body,omitempty"`
 	Description        string    `json:"description,omitempty"`
-	Acceptance         string    `json:"acceptance,omitempty"`
+	Reporter           string    `json:"reporter,omitempty"`
 	AcceptanceCriteria string    `json:"acceptance_criteria,omitempty"`
 	Status             string    `json:"status"`
-	Priority           int       `json:"priority"`
+	ID                 string    `json:"id"`
 	Kind               string    `json:"kind"`
-	Assignee           string    `json:"assignee,omitempty"`
+	CreatedAt          string    `json:"created_at,omitempty"`
 	Owner              string    `json:"owner,omitempty"`
 	Parent             string    `json:"parent,omitempty"`
+	Title              string    `json:"title"`
 	ParentID           string    `json:"parent_id,omitempty"`
-	Labels             []string  `json:"labels,omitempty"`
-	Reporter           string    `json:"reporter,omitempty"`
-	Children           []DepNode `json:"children"`
-	Blocking           []DepNode `json:"blocking"`
-	Ready              bool      `json:"ready,omitempty"`
-	CreatedAt          string    `json:"created_at,omitempty"`
-	UpdatedAt          string    `json:"updated_at,omitempty"`
+	Acceptance         string    `json:"acceptance,omitempty"`
 	StartedAt          string    `json:"started_at,omitempty"`
-	ClosedAt           string    `json:"closed_at,omitempty"`
-	Dependencies       []DepNode `json:"dependencies"`
+	UpdatedAt          string    `json:"updated_at,omitempty"`
 	Dependents         []DepNode `json:"dependents"`
+	Blocking           []DepNode `json:"blocking"`
+	Children           []DepNode `json:"children"`
+	Dependencies       []DepNode `json:"dependencies"`
+	Labels             []string  `json:"labels,omitempty"`
+	Comments           []Comment `json:"comments"`
+	Priority           int       `json:"priority"`
 	DependencyCount    int       `json:"dependency_count"`
 	DependentCount     int       `json:"dependent_count"`
 	CommentCount       int       `json:"comment_count"`
-	Comments           []Comment `json:"comments"`
+	Ready              bool      `json:"ready,omitempty"`
 }
 
 // CreateInput holds parameters for creating a Fabrik issue.
@@ -76,11 +76,11 @@ type CreateInput struct {
 	Body       string   `json:"body"`
 	Acceptance string   `json:"acceptance"`
 	Kind       string   `json:"kind"`
-	Priority   int      `json:"priority"`
 	Status     string   `json:"status,omitempty"`
 	ParentID   string   `json:"parent_id,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
 	Reporter   string   `json:"reporter,omitempty"`
+	Labels     []string `json:"labels,omitempty"`
+	Priority   int      `json:"priority"`
 }
 
 // UpdateInput holds partial updates for an existing Fabrik issue.
@@ -92,9 +92,9 @@ type UpdateInput struct {
 	Kind          *string   `json:"kind,omitempty"`
 	Status        *string   `json:"status,omitempty"`
 	ParentID      *string   `json:"parent_id,omitempty"`
-	ClearParent   bool      `json:"clear_parent,omitempty"`
 	Labels        *[]string `json:"labels,omitempty"`
 	Assignee      *string   `json:"assignee,omitempty"`
-	ClearAssignee bool      `json:"clear_assignee,omitempty"`
 	Reporter      *string   `json:"reporter,omitempty"`
+	ClearParent   bool      `json:"clear_parent,omitempty"`
+	ClearAssignee bool      `json:"clear_assignee,omitempty"`
 }

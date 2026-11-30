@@ -14,20 +14,20 @@ import (
 )
 
 type session struct {
-	mu           sync.Mutex
-	info         SessionInfo
 	pty          pty.Pty
+	done         chan struct{}
 	cmd          *pty.Cmd
 	ring         *ringBuffer
-	oscCarry     []byte
-	oscRunning   bool
-	procRunning  bool
 	procCommand  string
-	seq          int64
-	done         chan struct{}
-	closeOnce    sync.Once
 	lastInputCmd string
 	inputLineBuf strings.Builder
+	oscCarry     []byte
+	info         SessionInfo
+	seq          int64
+	closeOnce    sync.Once
+	mu           sync.Mutex
+	procRunning  bool
+	oscRunning   bool
 }
 
 func (ts *session) snapshot() SessionInfo {
@@ -60,10 +60,16 @@ func (ts *session) close() {
 		cmd := ts.cmd
 		ts.mu.Unlock()
 		if ptmx != nil {
-			_ = ptmx.Close()
+			if err := ptmx.Close(); err != nil {
+				// Best-effort cleanup; nothing to report.
+				_ = err
+			}
 		}
 		if cmd != nil && cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			if err := cmd.Process.Kill(); err != nil {
+				// Process may have already exited; nothing to report.
+				_ = err
+			}
 		}
 	})
 }
@@ -201,6 +207,7 @@ func monitorProcess(sess *session, emit events.Emitter) {
 			snap := sess.snapshotLocked()
 			sess.mu.Unlock()
 			emit.Emit(EventState, StateEvent{Session: snap})
+			sess.close()
 			return
 
 		case <-ticker.C:

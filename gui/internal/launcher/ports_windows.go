@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+//nolint:gochecknoglobals // Windows lazy DLL handles are process-wide by design; loading once avoids handle leaks.
 var (
 	iphlpapiDLL              = windows.NewLazySystemDLL("iphlpapi.dll")
 	procGetExtendedTcpTable  = iphlpapiDLL.NewProc("GetExtendedTcpTable")
@@ -133,7 +134,12 @@ func snapshotProcessChildren() (map[int][]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = windows.CloseHandle(snap) }()
+	defer func() {
+		if err := windows.CloseHandle(snap); err != nil {
+			// Best-effort cleanup; nothing to report.
+			_ = err
+		}
+	}()
 
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
@@ -174,14 +180,18 @@ func collectPIDSubtree(rootPID int, children map[int][]int, visit func(int)) {
 
 func queryExtendedTCPTable(family uint32) ([]byte, error) {
 	var size uint32
-	r0, _, _ := procGetExtendedTcpTable.Call(
+	r0, _, tblErr := procGetExtendedTcpTable.Call( //nolint:gosec // IP Helper API requires unsafe
 		0,
-		uintptr(unsafe.Pointer(&size)),
+		uintptr(unsafe.Pointer(&size)), //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
 		0,
 		uintptr(family),
 		uintptr(tcpTableOwnerPIDListener),
 		0,
 	)
+	if tblErr != nil {
+		// GetLastError is expected for size-probe API, ignore.
+		_ = tblErr
+	}
 	if r0 != uintptr(errInsufficientBuffer) && r0 != 0 {
 		return nil, syscall.Errno(r0)
 	}
@@ -189,14 +199,18 @@ func queryExtendedTCPTable(family uint32) ([]byte, error) {
 		return nil, nil
 	}
 	buf := make([]byte, size)
-	r1, _, _ := procGetExtendedTcpTable.Call(
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(unsafe.Pointer(&size)),
+	r1, _, tblErr := procGetExtendedTcpTable.Call( //nolint:gosec // IP Helper API requires unsafe
+		uintptr(unsafe.Pointer(&buf[0])), //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
+		uintptr(unsafe.Pointer(&size)), //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
 		0,
 		uintptr(family),
 		uintptr(tcpTableOwnerPIDListener),
 		0,
 	)
+	if tblErr != nil {
+		// GetLastError is expected for IP Helper API, ignore.
+		_ = tblErr
+	}
 	if r1 != 0 {
 		return nil, syscall.Errno(r1)
 	}
@@ -219,7 +233,7 @@ func readTCPv4Listeners() []ExposedPort {
 	out := make([]ExposedPort, 0, count)
 	for i := range count {
 		offset := 4 + i*rowSize
-		row := *(*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[offset]))
+		row := *(*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[offset])) //nolint:gosec // G103 IP Helper parsing
 		if row.State != mibTCPStateListen && row.State != 0 {
 			continue
 		}
@@ -254,7 +268,7 @@ func readTCPv6Listeners() []ExposedPort {
 	out := make([]ExposedPort, 0, count)
 	for i := range count {
 		offset := 4 + i*rowSize
-		row := *(*mibTCP6RowOwnerPID)(unsafe.Pointer(&buf[offset]))
+		row := *(*mibTCP6RowOwnerPID)(unsafe.Pointer(&buf[offset])) //nolint:gosec // G103 IP Helper parsing
 		if row.State != mibTCPStateListen && row.State != 0 {
 			continue
 		}

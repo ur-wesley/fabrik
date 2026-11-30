@@ -70,9 +70,9 @@ func (c *Client) List(repo string, limit, offset int, project, kind string) (*Me
 type SearchOptions struct {
 	Query   string
 	Project string
+	Kind    string
 	Limit   int
 	Offset  int
-	Kind    string
 }
 
 // SaveInput holds parameters for creating a memory observation.
@@ -96,7 +96,10 @@ type UpdateInput struct {
 
 // Search searches memory observations.
 func (c *Client) Search(repo string, opts SearchOptions) ([]Observation, error) {
-	args := []string{"mem", "search", opts.Query, "--json", "--limit", fmt.Sprint(opts.Limit), "--offset", fmt.Sprint(opts.Offset)}
+	args := []string{
+		"mem", "search", opts.Query, "--json", "--limit", fmt.Sprint(opts.Limit),
+		"--offset", fmt.Sprint(opts.Offset),
+	}
 	if opts.Project != "" {
 		args = append(args, "--project", opts.Project)
 	}

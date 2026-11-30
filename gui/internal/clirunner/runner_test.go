@@ -16,14 +16,20 @@ func TestResolveBinPrefersCheckoutCli(t *testing.T) {
 		t.Fatalf("abs: %v", err)
 	}
 	cli := filepath.Join(root, "cli", BinBaseName())
-	if _, err := os.Stat(cli); err != nil {
+	if _, statErr := os.Stat(cli); statErr != nil {
 		t.Skipf("checkout cli missing (%s)", cli)
 	}
 	r := New()
 	badRepo := filepath.Join(root, "..", "calplan-nonexistent-probe")
 	bin := r.ResolveBin(badRepo)
-	got, _ := filepath.Abs(bin)
-	want, _ := filepath.Abs(cli)
+	got, gotErr := filepath.Abs(bin)
+	if gotErr != nil {
+		t.Fatalf("abs bin: %v", gotErr)
+	}
+	want, wantErr := filepath.Abs(cli)
+	if wantErr != nil {
+		t.Fatalf("abs cli: %v", wantErr)
+	}
 	if got != want {
 		t.Fatalf("ResolveBin: got %q want %q", got, want)
 	}
@@ -57,7 +63,7 @@ func TestRunOmitsAttemptedPathsOnCliExitError(t *testing.T) {
 		t.Fatalf("abs: %v", err)
 	}
 	cli := filepath.Join(root, "cli", BinBaseName())
-	if _, err := os.Stat(cli); err != nil {
+	if _, statErr := os.Stat(cli); statErr != nil {
 		t.Skipf("checkout cli missing (%s)", cli)
 	}
 	r := New()

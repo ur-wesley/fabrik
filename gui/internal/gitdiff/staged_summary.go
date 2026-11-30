@@ -10,6 +10,7 @@ const maxSummaryDiffBytes = 48 * 1024
 
 // lockfileExcludes keeps generated lock files out of the AI diff body; they
 // still show up in the --stat file list.
+//nolint:gochecknoglobals // process-wide exclusion list; immutable after init, safe for concurrent reads.
 var lockfileExcludes = []string{
 	":(exclude,glob)**/bun.lock",
 	":(exclude,glob)**/bun.lockb",
@@ -26,8 +27,8 @@ type StagedSummary struct {
 	Branch         string   `json:"branch"`
 	Stat           string   `json:"stat"`
 	Diff           string   `json:"diff"`
-	Truncated      bool     `json:"truncated"`
 	RecentSubjects []string `json:"recent_subjects"`
+	Truncated      bool     `json:"truncated"`
 	Empty          bool     `json:"empty"`
 }
 

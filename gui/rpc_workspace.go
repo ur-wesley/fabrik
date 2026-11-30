@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,13 +13,13 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 )
 
-// WorkspaceService exposes repository discovery, initialization, directory selection, CLI diagnostics, and status over Wails RPC.
+// WorkspaceService exposes repo discovery, init, directory selection, CLI diagnostics, and status over Wails RPC.
 type WorkspaceService struct {
 	svc         *workspace.Service
 	runner      *clirunner.Runner
-	appVersion  string
 	pickDir     func(initialDir string) (string, error)
 	pickCLIFile func(initialDir string) (string, error)
+	appVersion  string
 }
 
 func (s *WorkspaceService) GetAppVersion() string {
@@ -35,11 +34,7 @@ func (s *WorkspaceService) CheckCLI() CLIStatus {
 }
 
 func (s *WorkspaceService) InstallOrUpdateCLI() (CLIStatus, error) {
-	st, err := clicheck.InstallOrUpdate(context.Background(), s.runner, s.GetAppVersion())
-	if err == nil && st.ResolvedPath != "" && os.Getenv("FABRIK_BIN") == "" {
-		_ = os.Setenv("FABRIK_BIN", st.ResolvedPath)
-	}
-	return st, err
+	return clicheck.InstallOrUpdate(context.Background(), s.runner, s.GetAppVersion())
 }
 
 func (s *WorkspaceService) SelectCLIBinary() (CLIStatus, error) {
@@ -59,6 +54,21 @@ func (s *WorkspaceService) SelectCLIBinary() (CLIStatus, error) {
 
 func (s *WorkspaceService) ClearCustomCLIPath() (CLIStatus, error) {
 	return clicheck.ClearCustomPath(s.runner, s.GetAppVersion())
+}
+
+// CheckRTK probes the resolved rtk binary and returns status + configured toggles.
+func (s *WorkspaceService) CheckRTK() RTKStatus {
+	return canvasapi.CheckRTK()
+}
+
+// InstallOrUpdateRTK downloads and SHA-256-verifies rtk into ~/.fabrik/bin.
+func (s *WorkspaceService) InstallOrUpdateRTK() (RTKStatus, error) {
+	return canvasapi.InstallOrUpdateRTK()
+}
+
+// GetRTKGain returns `rtk gain --format json` token savings (global, or scoped to repoPath).
+func (s *WorkspaceService) GetRTKGain(repoPath string) RTKGainSummary {
+	return canvasapi.GetRTKGain(repoPath)
 }
 
 func (s *WorkspaceService) GetRecentRepos() []RecentRepo {
@@ -180,7 +190,10 @@ func (s *WorkspaceService) WikiSearch(repo, query string, limit int) (canvasapi.
 }
 
 // WikiBuild builds or incrementally refreshes the repository's Auto-Wiki, llms.txt, fuzzy index, and static site.
-func (s *WorkspaceService) WikiBuild(repo, mode, provider, model string, fresh bool) (canvasapi.WikiBuildResult, error) {
+func (s *WorkspaceService) WikiBuild(
+	repo, mode, provider, model string,
+	fresh bool,
+) (canvasapi.WikiBuildResult, error) {
 	cleanMode := strings.TrimSpace(mode)
 	if cleanMode == "" {
 		cleanMode = "auto"
@@ -196,7 +209,7 @@ func (s *WorkspaceService) WikiBuild(repo, mode, provider, model string, fresh b
 	})
 }
 
-// WikiStartBuild starts an async Auto-Wiki build (streaming `wiki-build-progress` events) using the chosen provider & model.
+// WikiStartBuild starts an async Auto-Wiki build streaming `wiki-build-progress` events.
 func (s *WorkspaceService) WikiStartBuild(repo, provider, model, mode string, fresh, replan bool) (string, error) {
 	cleanMode := strings.TrimSpace(mode)
 	if cleanMode == "" {

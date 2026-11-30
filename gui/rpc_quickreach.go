@@ -91,6 +91,23 @@ func (s *QuickReachService) ProbePath(rawPath string) (*launcher.ProbeResult, er
 	return launcher.ProbePath(rawPath)
 }
 
+// globalLauncherVariables converts store variables without a stack scope to launcher entries.
+func globalLauncherVariables(allVars []quickreach.Variable) []launcher.VariableEntry {
+	globalVars := make([]launcher.VariableEntry, 0, len(allVars))
+	for _, v := range allVars {
+		if v.StackID != "" {
+			continue
+		}
+		globalVars = append(globalVars, launcher.VariableEntry{
+			Key:      v.Key,
+			Value:    v.Value,
+			IsSecret: v.IsSecret,
+			Enabled:  v.Enabled,
+		})
+	}
+	return globalVars
+}
+
 // DiscoverExecutable tests whether a binary or CLI command resolves on disk/PATH.
 func (s *QuickReachService) DiscoverExecutable(req launcher.DiscoverRequest) (launcher.DiscoverResult, error) {
 	if s.store != nil {
@@ -101,18 +118,7 @@ func (s *QuickReachService) DiscoverExecutable(req launcher.DiscoverRequest) (la
 			}
 		}
 		if allVars, err := s.store.ListVariables(ctx); err == nil && len(allVars) > 0 {
-			var globalVars []launcher.VariableEntry
-			for _, v := range allVars {
-				if v.StackID == "" {
-					globalVars = append(globalVars, launcher.VariableEntry{
-						Key:      v.Key,
-						Value:    v.Value,
-						IsSecret: v.IsSecret,
-						Enabled:  v.Enabled,
-					})
-				}
-			}
-			vars, _ := launcher.ResolveVariables(globalVars, nil, nil, "")
+			vars, _ := launcher.ResolveVariables(globalLauncherVariables(allVars), nil, nil, "")
 			req.Command = launcher.SubstituteVariables(req.Command, vars)
 			req.WorkingDir = launcher.SubstituteVariables(req.WorkingDir, vars)
 		}
@@ -140,18 +146,7 @@ func (s *QuickReachService) ResolveIcons(req QuickReachResolveIconsInput) (map[s
 			extraPaths = prefs.ExtraPathDirs
 		}
 		if allVars, err := s.store.ListVariables(ctx); err == nil {
-			globalVars := make([]launcher.VariableEntry, 0)
-			for _, v := range allVars {
-				if v.StackID == "" {
-					globalVars = append(globalVars, launcher.VariableEntry{
-						Key:      v.Key,
-						Value:    v.Value,
-						IsSecret: v.IsSecret,
-						Enabled:  v.Enabled,
-					})
-				}
-			}
-			vars, _ = launcher.ResolveVariables(globalVars, nil, nil, req.RepoPath)
+			vars, _ = launcher.ResolveVariables(globalLauncherVariables(allVars), nil, nil, req.RepoPath)
 		}
 	}
 
@@ -202,6 +197,7 @@ func (s *QuickReachService) ResolveIcons(req QuickReachResolveIconsInput) (map[s
 		}
 	}
 	if s.store != nil && len(pendingCache) > 0 {
+		//nolint:errcheck // best-effort: icon cache write; misses re-resolve on next call.
 		_ = s.store.PutCachedIcons(ctx, pendingCache)
 	}
 	return out, nil
@@ -278,10 +274,11 @@ func (s *QuickReachService) LaunchItem(req QuickReachLaunchItemInput) (launcher.
 		if stackID == "" {
 			stackID = strings.TrimSpace(it.Target)
 		}
-		results, err := s.LaunchStack(stackID, req.RepoPath)
-		if err != nil {
-			return launcher.LaunchResult{Success: false, Message: err.Error()}, err
+		results, stackErr := s.LaunchStack(stackID, req.RepoPath)
+		if stackErr != nil {
+			return launcher.LaunchResult{Success: false, Message: stackErr.Error()}, stackErr
 		}
+		//nolint:errcheck // best-effort: usage telemetry; launch result carries success.
 		_ = st.RecordItemUsed(ctx, it.ID)
 		return launcher.LaunchResult{
 			Success: true,
@@ -289,19 +286,12 @@ func (s *QuickReachService) LaunchItem(req QuickReachLaunchItemInput) (launcher.
 		}, nil
 	}
 
-	allVars, _ := st.ListVariables(ctx)
-	var globalVars []launcher.VariableEntry
-	for _, v := range allVars {
-		if v.StackID == "" {
-			globalVars = append(globalVars, launcher.VariableEntry{
-				Key:      v.Key,
-				Value:    v.Value,
-				IsSecret: v.IsSecret,
-				Enabled:  v.Enabled,
-			})
-		}
+	allVars, varsErr := st.ListVariables(ctx)
+	if varsErr != nil {
+		allVars = nil
 	}
-	vars, secrets := launcher.ResolveVariables(globalVars, nil, nil, req.RepoPath)
+	vars, secrets := launcher.ResolveVariables(globalLauncherVariables(allVars), nil, nil, req.RepoPath)
+	//nolint:errcheck // GetPrefs returns usable defaults on error; safe to proceed.
 	prefs, _ := st.GetPrefs(ctx)
 
 	action := launcher.OpenAction(strings.TrimSpace(req.ActionOverride))
@@ -336,6 +326,42 @@ func (s *QuickReachService) LaunchItem(req QuickReachLaunchItemInput) (launcher.
 		BrowserOpen: s.browserOpen,
 	})
 	if err == nil {
+		//nolint:errcheck // best-effort: usage telemetry; launch result carries success.
+		_ = st.RecordItemUsed(ctx, it.ID)
+	}
+	return res, err
+}
+
+// CopyToItemDir copies one or more filesystem paths into a Quick Reach directory shortcut.
+func (s *QuickReachService) CopyToItemDir(req QuickReachCopyToDirInput) (launcher.CopyToDirResult, error) {
+	st, err := s.requireStore()
+	if err != nil {
+		return launcher.CopyToDirResult{}, err
+	}
+	ctx := s.bgCtx()
+	it, err := st.GetItem(ctx, req.ItemID)
+	if err != nil {
+		return launcher.CopyToDirResult{}, err
+	}
+	if it.Kind != string(launcher.KindDir) {
+		return launcher.CopyToDirResult{}, fmt.Errorf("quick reach item %q is not a directory", it.Label)
+	}
+
+	allVars, varsErr := st.ListVariables(ctx)
+	if varsErr != nil {
+		allVars = nil
+	}
+	vars, _ := launcher.ResolveVariables(globalLauncherVariables(allVars), nil, nil, req.RepoPath)
+	targetDir := launcher.SubstituteVariables(it.Target, vars)
+
+	res, err := launcher.CopyToDirectory(launcher.CopyToDirRequest{
+		TargetDir: targetDir,
+		Sources:   req.Sources,
+		RepoPath:  req.RepoPath,
+		Conflict:  launcher.CopyConflictPolicy(req.Conflict),
+	})
+	if err == nil && res.Copied > 0 {
+		//nolint:errcheck // best-effort: usage telemetry; launch result carries success.
 		_ = st.RecordItemUsed(ctx, it.ID)
 	}
 	return res, err
@@ -362,6 +388,7 @@ func (s *QuickReachService) DuplicateStack(stackID string) (QuickReachStack, err
 // DeleteStack removes a stack and its actions/variables.
 func (s *QuickReachService) DeleteStack(stackID string) error {
 	if s.launcher != nil {
+		//nolint:errcheck // best-effort: stop untracked processes; stack deletion proceeds regardless.
 		_ = s.launcher.StopStack(stackID)
 	}
 	st, err := s.requireStore()
@@ -459,7 +486,9 @@ func errString(err error) string {
 	return err.Error()
 }
 
-func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath string) ([]launcher.LaunchResult, error) {
+func (s *QuickReachService) executeStackFiltered(
+	stackID, onlyActionID, repoPath string,
+) ([]launcher.LaunchResult, error) {
 	st, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -473,8 +502,15 @@ func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath
 	if err != nil {
 		return nil, err
 	}
-	allVars, _ := st.ListVariables(ctx)
-	tools, _ := st.ListTools(ctx)
+	allVars, varsErr := st.ListVariables(ctx)
+	if varsErr != nil {
+		allVars = nil
+	}
+	tools, toolsErr := st.ListTools(ctx)
+	if toolsErr != nil {
+		tools = nil
+	}
+	//nolint:errcheck // GetPrefs returns usable defaults on error; safe to proceed.
 	prefs, _ := st.GetPrefs(ctx)
 
 	toolMap := make(map[string]quickreach.Tool, len(tools))
@@ -490,24 +526,16 @@ func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath
 			IsSecret: v.IsSecret,
 			Enabled:  v.Enabled,
 		}
-		if v.StackID == "" {
+		switch v.StackID {
+		case "":
 			globalVars = append(globalVars, entry)
-		} else if v.StackID == stackID {
+		case stackID:
 			stackVars = append(stackVars, entry)
 		}
 	}
 	vars, secrets := launcher.ResolveVariables(globalVars, stackVars, nil, repoPath)
 
-	var steps []launcher.StackStep
-	for _, ac := range actions {
-		if onlyActionID != "" && ac.ID != onlyActionID {
-			continue
-		}
-		if onlyActionID == "" && !ac.AutoLaunch {
-			continue
-		}
-		steps = append(steps, buildStackStep(ac, toolMap))
-	}
+	steps := collectStackSteps(actions, onlyActionID, toolMap)
 	if len(steps) == 0 {
 		return []launcher.LaunchResult{}, errors.New("no runnable actions in stack")
 	}
@@ -524,6 +552,7 @@ func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath
 		Steps:       steps,
 		BrowserOpen: s.browserOpen,
 		OnStepStart: func(step launcher.StackStep, rID string, pid int) {
+			//nolint:errcheck // best-effort: run tracking; step execution proceeds regardless.
 			_, _ = st.CreateRun(ctx, quickreach.RunRecord{
 				ID:       rID + "-" + step.ID,
 				StackID:  stack.ID,
@@ -540,12 +569,14 @@ func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath
 			if errMsg != "" || (exitCode != nil && *exitCode != 0) {
 				status = "failed"
 			}
+			//nolint:errcheck // best-effort: run completion tracking; status already emitted.
 			_ = st.CompleteRun(ctx, rID+"-"+step.ID, step.ID, status, exitCode, errMsg)
 			if s.emit != nil {
 				s.emit.Emit("quickreach:runs-changed", map[string]string{"stack_id": stack.ID})
 			}
 		},
 		OnLog: func(ev launcher.LogEvent) {
+			//nolint:errcheck // best-effort: log persistence; step output already streamed.
 			_ = st.AppendLog(ctx, quickreach.LogRecord{
 				RunID:     ev.RunID,
 				StackID:   ev.StackID,
@@ -558,46 +589,56 @@ func (s *QuickReachService) executeStackFiltered(stackID, onlyActionID, repoPath
 	}
 
 	results, runErr := s.launcher.ExecuteStack(ctx, plan)
+	//nolint:errcheck // best-effort: retention pruning; results already collected.
 	_ = st.PruneOldRuns(ctx, prefs.LogRetentionDays)
 	return results, runErr
 }
 
+// collectStackSteps filters actions to the runnable steps for this launch.
+func collectStackSteps(
+	actions []quickreach.StackAction,
+	onlyActionID string,
+	toolMap map[string]quickreach.Tool,
+) []launcher.StackStep {
+	var steps []launcher.StackStep
+	for _, ac := range actions {
+		if onlyActionID != "" && ac.ID != onlyActionID {
+			continue
+		}
+		if onlyActionID == "" && !ac.AutoLaunch {
+			continue
+		}
+		steps = append(steps, buildStackStep(ac, toolMap))
+	}
+	return steps
+}
+
 type rawActionConfig struct {
+	PlaceholderValues map[string]string `json:"placeholder_values"`
 	Target            string            `json:"target"`
 	Command           string            `json:"command"`
 	BinaryPath        string            `json:"binary_path"`
 	WorkspacePath     string            `json:"workspace_path"`
 	URL               string            `json:"url"`
-	Args              []string          `json:"args"`
 	RawArgs           string            `json:"raw_args"`
 	WorkingDirectory  string            `json:"working_directory"`
-	DurationMs        int               `json:"duration_ms"`
 	ToolID            string            `json:"tool_id"`
-	PlaceholderValues map[string]string `json:"placeholder_values"`
 	OpenAction        string            `json:"open_action"`
+	Args              []string          `json:"args"`
+	DurationMs        int               `json:"duration_ms"`
 }
 
 func buildStackStep(ac quickreach.StackAction, tools map[string]quickreach.Tool) launcher.StackStep {
 	var cfg rawActionConfig
-	_ = json.Unmarshal([]byte(ac.ConfigJSON), &cfg)
+	if cfgErr := json.Unmarshal([]byte(ac.ConfigJSON), &cfg); cfgErr != nil {
+		cfg = rawActionConfig{}
+	}
 
 	target := firstNonEmpty(cfg.Target, cfg.Command, cfg.BinaryPath, cfg.WorkspacePath, cfg.URL)
 	args := cfg.Args
 	rawArgs := cfg.RawArgs
 
-	if ac.ActionType == "tool" && cfg.ToolID != "" {
-		if tool, ok := tools[cfg.ToolID]; ok && strings.TrimSpace(tool.Template) != "" {
-			toolCmd := strings.TrimSpace(tool.Template)
-			argTarget := firstNonEmpty(cfg.PlaceholderValues["target"], target)
-			target = toolCmd
-			if argTarget != "" && argTarget != toolCmd {
-				args = append([]string{argTarget}, args...)
-			}
-			if extraArgs := strings.TrimSpace(cfg.PlaceholderValues["args"]); extraArgs != "" && rawArgs == "" {
-				rawArgs = extraArgs
-			}
-		}
-	}
+	target, args, rawArgs = applyToolTemplate(ac, tools, cfg, target, args, rawArgs)
 
 	req := launcher.LaunchRequest{
 		Kind:         launcher.TargetKind(ac.ActionType),
@@ -634,6 +675,34 @@ func buildStackStep(ac quickreach.StackAction, tools map[string]quickreach.Tool)
 		Request:     req,
 		OSOverrides: osOverrides,
 	}
+}
+
+// applyToolTemplate rewrites target/args from the referenced tool template.
+func applyToolTemplate(
+	ac quickreach.StackAction,
+	tools map[string]quickreach.Tool,
+	cfg rawActionConfig,
+	target string,
+	args []string,
+	rawArgs string,
+) (string, []string, string) {
+	if ac.ActionType != "tool" || cfg.ToolID == "" {
+		return target, args, rawArgs
+	}
+	tool, ok := tools[cfg.ToolID]
+	if !ok || strings.TrimSpace(tool.Template) == "" {
+		return target, args, rawArgs
+	}
+	toolCmd := strings.TrimSpace(tool.Template)
+	argTarget := firstNonEmpty(cfg.PlaceholderValues["target"], target)
+	target = toolCmd
+	if argTarget != "" && argTarget != toolCmd {
+		args = append([]string{argTarget}, args...)
+	}
+	if extraArgs := strings.TrimSpace(cfg.PlaceholderValues["args"]); extraArgs != "" && rawArgs == "" {
+		rawArgs = extraArgs
+	}
+	return target, args, rawArgs
 }
 
 func firstNonEmpty(vals ...string) string {

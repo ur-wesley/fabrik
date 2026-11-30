@@ -28,18 +28,23 @@ type LaunchHooks struct {
 	OnState     func(ActionStateEvent)
 }
 
-type trackedEntry struct {
-	info   RunningProcess
+type stackHandle struct {
 	cancel context.CancelFunc
+}
+
+type trackedEntry struct {
+	cancel  context.CancelFunc
+	info    RunningProcess
+	stopped atomic.Bool
 }
 
 // Manager owns spawned processes, PID tracking, log streaming, and stack cancellation.
 type Manager struct {
-	mu          sync.RWMutex
 	emit        events.Emitter
 	processes   map[int]*trackedEntry
-	stackCancel map[string]context.CancelFunc
+	stackCancel map[string]*stackHandle
 	seq         atomic.Uint64
+	mu          sync.RWMutex
 }
 
 // NewManager constructs a launcher Manager using emit for live log and state events.
@@ -50,7 +55,7 @@ func NewManager(emit events.Emitter) *Manager {
 	return &Manager{
 		emit:        emit,
 		processes:   make(map[int]*trackedEntry),
-		stackCancel: make(map[string]context.CancelFunc),
+		stackCancel: make(map[string]*stackHandle),
 	}
 }
 
@@ -93,17 +98,18 @@ func (m *Manager) StopProcess(pid int) error {
 	}
 	m.mu.Lock()
 	entry, ok := m.processes[pid]
-	if ok && entry.cancel != nil {
-		entry.cancel()
+	if ok && entry != nil {
+		entry.stopped.Store(true)
+		if entry.cancel != nil {
+			entry.cancel()
+		}
+		delete(m.processes, pid)
 	}
 	m.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("process %d is not tracked by launcher", pid)
 	}
 	err := terminatePIDTree(pid)
-	m.mu.Lock()
-	delete(m.processes, pid)
-	m.mu.Unlock()
 	if err == nil && entry != nil {
 		m.emitState(ActionStateEvent{
 			RunID:     entry.info.RunID,
@@ -120,8 +126,8 @@ func (m *Manager) StopProcess(pid int) error {
 // StopStack cancels an active stack execution and stops all tracked processes for stackID.
 func (m *Manager) StopStack(stackID string) error {
 	m.mu.Lock()
-	if cancel, ok := m.stackCancel[stackID]; ok && cancel != nil {
-		cancel()
+	if handle, ok := m.stackCancel[stackID]; ok && handle != nil && handle.cancel != nil {
+		handle.cancel()
 		delete(m.stackCancel, stackID)
 	}
 	var pids []int
@@ -147,9 +153,9 @@ func (m *Manager) StopStack(stackID string) error {
 // Shutdown cancels running stack contexts on app exit. Detached launches stay alive.
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
-	for id, cancel := range m.stackCancel {
-		if cancel != nil {
-			cancel()
+	for id, handle := range m.stackCancel {
+		if handle != nil && handle.cancel != nil {
+			handle.cancel()
 		}
 		delete(m.stackCancel, id)
 	}
@@ -159,7 +165,7 @@ func (m *Manager) Shutdown() {
 // LaunchSingle executes or opens a single target according to req.Kind and req.Action.
 func (m *Manager) LaunchSingle(ctx context.Context, req LaunchRequest, hooks LaunchHooks) (LaunchResult, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return LaunchResult{Success: false, Message: "nil context"}, errors.New("launcher: nil context")
 	}
 	vars := req.Variables
 	target := strings.TrimSpace(SubstituteVariables(req.Target, vars))
@@ -182,51 +188,13 @@ func (m *Manager) LaunchSingle(ctx context.Context, req LaunchRequest, hooks Lau
 		return LaunchResult{Success: true, Message: "Opened URL: " + target}, nil
 
 	case KindDir:
-		if req.Action == ActionEditor {
-			abs := normalizeAbsPath(target)
-			if err := OpenInEditor(abs, 0, 0, req.EditorPreset, req.CustomEditor); err != nil {
-				return LaunchResult{Success: false, Message: err.Error()}, err
-			}
-			return LaunchResult{Success: true, Message: "Opened folder in editor: " + abs}, nil
-		}
-		if err := OpenDirectory(target); err != nil {
-			return LaunchResult{Success: false, Message: err.Error()}, err
-		}
-		return LaunchResult{Success: true, Message: "Opened folder: " + target}, nil
+		return m.launchDirectoryTarget(req, target)
 
 	case KindFile, KindImage:
-		abs := normalizeAbsPath(target)
-		if abs == "" {
-			err := errors.New("empty file path")
-			return LaunchResult{Success: false, Message: err.Error()}, err
-		}
-		var err error
-		switch req.Action {
-		case ActionReveal:
-			err = RevealFile(abs)
-		case ActionEditor:
-			err = OpenInEditor(abs, 0, 0, req.EditorPreset, req.CustomEditor)
-		default:
-			err = OpenSystemDefault(abs)
-		}
-		if err != nil {
-			return LaunchResult{Success: false, Message: err.Error()}, err
-		}
-		return LaunchResult{Success: true, Message: "Opened: " + abs}, nil
+		return m.launchFileTarget(req, target)
 
 	case KindDelay:
-		ms := req.DurationMs
-		if ms < 0 {
-			ms = 0
-		}
-		timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return LaunchResult{Success: false, Message: "Delay cancelled"}, ctx.Err()
-		case <-timer.C:
-			return LaunchResult{Success: true, Message: fmt.Sprintf("Delayed %d ms", ms)}, nil
-		}
+		return launchDelayTarget(ctx, req)
 
 	case KindBinary, KindCLI, KindCommand, KindTool, "":
 		if req.Action == ActionReveal {
@@ -238,9 +206,68 @@ func (m *Manager) LaunchSingle(ctx context.Context, req LaunchRequest, hooks Lau
 		}
 		return m.launchProcess(ctx, req, target, args, workingDir, hooks)
 
+	case KindStack:
+		err := fmt.Errorf("stack kind requires ExecuteStack, not LaunchSingle")
+		return LaunchResult{Success: false, Message: err.Error()}, err
+
 	default:
 		err := fmt.Errorf("unsupported launch kind %q", req.Kind)
 		return LaunchResult{Success: false, Message: err.Error()}, err
+	}
+}
+
+// launchDirectoryTarget opens a folder in the editor or the system file browser.
+func (m *Manager) launchDirectoryTarget(req LaunchRequest, target string) (LaunchResult, error) {
+	if req.Action == ActionEditor {
+		abs := normalizeAbsPath(target)
+		if err := OpenInEditor(abs, 0, 0, req.EditorPreset, req.CustomEditor); err != nil {
+			return LaunchResult{Success: false, Message: err.Error()}, err
+		}
+		return LaunchResult{Success: true, Message: "Opened folder in editor: " + abs}, nil
+	}
+	if err := OpenDirectory(target); err != nil {
+		return LaunchResult{Success: false, Message: err.Error()}, err
+	}
+	return LaunchResult{Success: true, Message: "Opened folder: " + target}, nil
+}
+
+// launchFileTarget reveals or opens a file according to req.Action.
+func (m *Manager) launchFileTarget(req LaunchRequest, target string) (LaunchResult, error) {
+	abs := normalizeAbsPath(target)
+	if abs == "" {
+		err := errors.New("empty file path")
+		return LaunchResult{Success: false, Message: err.Error()}, err
+	}
+	var err error
+	switch req.Action {
+	case ActionReveal:
+		err = RevealFile(abs)
+	case ActionEditor:
+		err = OpenInEditor(abs, 0, 0, req.EditorPreset, req.CustomEditor)
+	case ActionDefault, ActionLaunch, ActionOpen:
+		err = OpenSystemDefault(abs)
+	default:
+		err = OpenSystemDefault(abs)
+	}
+	if err != nil {
+		return LaunchResult{Success: false, Message: err.Error()}, err
+	}
+	return LaunchResult{Success: true, Message: "Opened: " + abs}, nil
+}
+
+// launchDelayTarget waits for req.DurationMs unless ctx is cancelled first.
+func launchDelayTarget(ctx context.Context, req LaunchRequest) (LaunchResult, error) {
+	ms := req.DurationMs
+	if ms < 0 {
+		ms = 0
+	}
+	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return LaunchResult{Success: false, Message: "Delay cancelled"}, ctx.Err()
+	case <-timer.C:
+		return LaunchResult{Success: true, Message: fmt.Sprintf("Delayed %d ms", ms)}, nil
 	}
 }
 
@@ -277,34 +304,24 @@ func (m *Manager) launchProcess(
 
 	// Only fire-and-forget detached launches (not tracking PID/output) skip stdio pipes.
 	if req.Detached && !req.TrackProcess {
-		cmd := exec.Command(execBin, execArgs...)
-		if cwd != "" {
-			cmd.Dir = cwd
-		}
-		if len(env) > 0 {
-			cmd.Env = env
-		}
-		if err := proc.StartDetached(cmd); err != nil {
-			return LaunchResult{Success: false, Message: err.Error()}, err
-		}
-		pid := 0
-		if cmd.Process != nil {
-			pid = cmd.Process.Pid
-		}
-		if req.TrackProcess && pid > 0 {
-			m.registerProcess(pid, req, resolvedBin, cwd, nil)
-		}
-		return LaunchResult{
-			Success:        true,
-			Message:        fmt.Sprintf("Launched %s", filepath.Base(resolvedBin)),
-			PID:            pid,
-			RunID:          req.RunID,
-			ResolvedBinary: resolvedBin,
-			WorkingDir:     cwd,
-		}, nil
+		return m.launchDetachedProcess(execBin, execArgs, cwd, env, req, resolvedBin)
 	}
 
-	runCtx := ctx
+	return m.launchTrackedProcess(ctx, req, execBin, execArgs, cwd, env, resolvedBin, hooks)
+}
+
+// launchTrackedProcess starts a child with stdio pipes, registers it, and streams output.
+func (m *Manager) launchTrackedProcess(
+	ctx context.Context,
+	req LaunchRequest,
+	execBin string,
+	execArgs []string,
+	cwd string,
+	env []string,
+	resolvedBin string,
+	hooks LaunchHooks,
+) (LaunchResult, error) {
+	var runCtx context.Context
 	var cancel context.CancelFunc
 	if req.TimeoutSecs > 0 {
 		runCtx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSecs)*time.Second)
@@ -312,7 +329,7 @@ func (m *Manager) launchProcess(
 		runCtx, cancel = context.WithCancel(ctx)
 	}
 
-	cmd := exec.CommandContext(runCtx, execBin, execArgs...)
+	cmd := exec.CommandContext(runCtx, execBin, execArgs...) //nolint:gosec // resolved binary, validated args
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -328,11 +345,17 @@ func (m *Manager) launchProcess(
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
+		//nolint:errcheck // best-effort pipe cleanup on launch failure
+		_ = stdout.Close()
 		cancel()
 		return LaunchResult{Success: false, Message: err.Error()}, err
 	}
 
 	if err := cmd.Start(); err != nil {
+		//nolint:errcheck // best-effort pipe cleanup on launch failure
+		_ = stdout.Close()
+		//nolint:errcheck // best-effort pipe cleanup on launch failure
+		_ = stderr.Close()
 		cancel()
 		return LaunchResult{Success: false, Message: err.Error()}, err
 	}
@@ -341,8 +364,9 @@ func (m *Manager) launchProcess(
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
+	var entry *trackedEntry
 	if pid > 0 {
-		m.registerProcess(pid, req, resolvedBin, cwd, cancel)
+		entry = m.registerProcess(pid, req, resolvedBin, cwd, cancel)
 	}
 
 	m.emitState(ActionStateEvent{
@@ -369,53 +393,7 @@ func (m *Manager) launchProcess(
 	wg.Add(2)
 	go m.pipeStream(&wg, stdout, "info", req, hooks.OnLog)
 	go m.pipeStream(&wg, stderr, "error", req, hooks.OnLog)
-
-	go func() {
-		wg.Wait()
-		waitErr := cmd.Wait()
-		cancel()
-		if pid > 0 {
-			m.mu.Lock()
-			delete(m.processes, pid)
-			m.mu.Unlock()
-		}
-		code := 0
-		status := "completed"
-		errMsg := ""
-		if waitErr != nil {
-			status = "failed"
-			errMsg = waitErr.Error()
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
-				code = exitErr.ExitCode()
-			} else {
-				code = -1
-			}
-			m.emitLog(
-				"error",
-				req,
-				fmt.Sprintf("Process exited with code %d: %s", code, RedactSecrets(errMsg, req.Secrets)),
-				hooks.OnLog,
-			)
-		} else {
-			m.emitLog(
-				"info",
-				req,
-				fmt.Sprintf("Process exited cleanly (code %d)", code),
-				hooks.OnLog,
-			)
-		}
-		m.emitState(ActionStateEvent{
-			RunID:     req.RunID,
-			StackID:   req.StackID,
-			ActionID:  req.ActionID,
-			Status:    status,
-			PID:       pid,
-			ExitCode:  &code,
-			Error:     errMsg,
-			Timestamp: nowRFC3339(),
-		}, hooks.OnState)
-	}()
+	go m.reapTrackedProcess(&wg, cmd, pid, entry, req, hooks, cancel)
 
 	return LaunchResult{
 		Success:        true,
@@ -427,14 +405,109 @@ func (m *Manager) launchProcess(
 	}, nil
 }
 
-func (m *Manager) registerProcess(pid int, req LaunchRequest, bin, cwd string, cancel context.CancelFunc) {
+// launchDetachedProcess starts a fire-and-forget process without stdio pipes.
+// The child outlives the parent context, so no context is attached.
+func (m *Manager) launchDetachedProcess(
+	execBin string,
+	execArgs []string,
+	cwd string,
+	env []string,
+	req LaunchRequest,
+	resolvedBin string,
+) (LaunchResult, error) {
+	cmd := exec.Command(execBin, execArgs...) //nolint:noctx,gosec // detached; validated binary
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	if err := proc.StartDetached(cmd); err != nil {
+		return LaunchResult{Success: false, Message: err.Error()}, err
+	}
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+	if req.TrackProcess && pid > 0 {
+		m.registerProcess(pid, req, resolvedBin, cwd, nil)
+	}
+	return LaunchResult{
+		Success:        true,
+		Message:        fmt.Sprintf("Launched %s", filepath.Base(resolvedBin)),
+		PID:            pid,
+		RunID:          req.RunID,
+		ResolvedBinary: resolvedBin,
+		WorkingDir:     cwd,
+	}, nil
+}
+
+// reapTrackedProcess waits for a tracked child, then records its exit status.
+func (m *Manager) reapTrackedProcess(
+	wg *sync.WaitGroup,
+	cmd *exec.Cmd,
+	pid int,
+	entry *trackedEntry,
+	req LaunchRequest,
+	hooks LaunchHooks,
+	cancel context.CancelFunc,
+) {
+	wg.Wait()
+	waitErr := cmd.Wait()
+	cancel()
+	if pid > 0 {
+		m.mu.Lock()
+		delete(m.processes, pid)
+		m.mu.Unlock()
+	}
+	if entry != nil && entry.stopped.Load() {
+		return
+	}
+	code := 0
+	status := "completed"
+	errMsg := ""
+	if waitErr != nil {
+		status = "failed"
+		errMsg = waitErr.Error()
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			code = exitErr.ExitCode()
+		} else {
+			code = -1
+		}
+		m.emitLog(
+			"error",
+			req,
+			fmt.Sprintf("Process exited with code %d: %s", code, RedactSecrets(errMsg, req.Secrets)),
+			hooks.OnLog,
+		)
+	} else {
+		m.emitLog(
+			"info",
+			req,
+			fmt.Sprintf("Process exited cleanly (code %d)", code),
+			hooks.OnLog,
+		)
+	}
+	m.emitState(ActionStateEvent{
+		RunID:     req.RunID,
+		StackID:   req.StackID,
+		ActionID:  req.ActionID,
+		Status:    status,
+		PID:       pid,
+		ExitCode:  &code,
+		Error:     errMsg,
+		Timestamp: nowRFC3339(),
+	}, hooks.OnState)
+}
+
+func (m *Manager) registerProcess(pid int, req LaunchRequest, bin, cwd string, cancel context.CancelFunc) *trackedEntry {
 	seq := m.seq.Add(1)
 	name := strings.TrimSpace(req.ActionName)
 	if name == "" {
 		name = filepath.Base(bin)
 	}
-	m.mu.Lock()
-	m.processes[pid] = &trackedEntry{
+	entry := &trackedEntry{
 		info: RunningProcess{
 			ID:         fmt.Sprintf("%d-%d", pid, seq),
 			StackID:    req.StackID,
@@ -449,7 +522,10 @@ func (m *Manager) registerProcess(pid int, req LaunchRequest, bin, cwd string, c
 		},
 		cancel: cancel,
 	}
+	m.mu.Lock()
+	m.processes[pid] = entry
 	m.mu.Unlock()
+	return entry
 }
 
 func (m *Manager) emitLog(level string, req LaunchRequest, rawMsg string, sink func(LogEvent)) {
@@ -594,37 +670,43 @@ func buildProcessEnv(vars map[string]string, extraPaths []string) []string {
 		envMap[k] = v
 	}
 	if len(extraPaths) > 0 {
-		pathKey := "PATH"
-		for k := range envMap {
-			if strings.EqualFold(k, "PATH") {
-				pathKey = k
-				break
-			}
-		}
-		cur := envMap[pathKey]
-		sep := string(os.PathListSeparator)
-		var cleanExtra []string
-		for _, p := range extraPaths {
-			if t := strings.TrimSpace(p); t != "" {
-				cleanExtra = append(cleanExtra, repopath.ExpandHome(t))
-			}
-		}
-		if len(cleanExtra) > 0 {
-			if cur != "" {
-				envMap[pathKey] = strings.Join(cleanExtra, sep) + sep + cur
-			} else {
-				envMap[pathKey] = strings.Join(cleanExtra, sep)
-			}
-			if !containsKey(keys, pathKey) {
-				keys = append(keys, pathKey)
-			}
-		}
+		mergeExtraPaths(envMap, &keys, extraPaths)
 	}
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, k+"="+envMap[k])
 	}
 	return out
+}
+
+// mergeExtraPaths prepends extraPaths to PATH in envMap, tracking key order in keys.
+func mergeExtraPaths(envMap map[string]string, keys *[]string, extraPaths []string) {
+	pathKey := "PATH"
+	for k := range envMap {
+		if strings.EqualFold(k, "PATH") {
+			pathKey = k
+			break
+		}
+	}
+	cur := envMap[pathKey]
+	sep := string(os.PathListSeparator)
+	var cleanExtra []string
+	for _, p := range extraPaths {
+		if t := strings.TrimSpace(p); t != "" {
+			cleanExtra = append(cleanExtra, repopath.ExpandHome(t))
+		}
+	}
+	if len(cleanExtra) == 0 {
+		return
+	}
+	if cur != "" {
+		envMap[pathKey] = strings.Join(cleanExtra, sep) + sep + cur
+	} else {
+		envMap[pathKey] = strings.Join(cleanExtra, sep)
+	}
+	if !containsKey(*keys, pathKey) {
+		*keys = append(*keys, pathKey)
+	}
 }
 
 func containsKey(keys []string, target string) bool {

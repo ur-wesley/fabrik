@@ -18,6 +18,7 @@ func (s *WorkflowService) GetFlowCatalog(repoPath string) (canvasapi.FlowCatalog
 }
 
 func (s *WorkflowService) List(projectID string) ([]canvasapi.CanvasWorkflow, error) {
+	//nolint:errcheck // best-effort: preset seeding; ListWorkflows below reports readable state.
 	_ = canvasapi.CanvasSeedFlowPresets()
 	return canvasapi.CanvasListWorkflows(projectID)
 }
@@ -26,7 +27,11 @@ func (s *WorkflowService) Get(slug, projectID string) (canvasapi.CanvasWorkflow,
 	return canvasapi.CanvasGetWorkflow(slug, projectID)
 }
 
-func (s *WorkflowService) Save(projectID, repoRoot string, def canvasapi.FlowPresetDefinition, scope string) (canvasapi.CanvasWorkflow, error) {
+func (s *WorkflowService) Save(
+	projectID, repoRoot string,
+	def canvasapi.FlowPresetDefinition,
+	scope string,
+) (canvasapi.CanvasWorkflow, error) {
 	w, err := canvasapi.CanvasSaveWorkflow(projectID, repoRoot, def, scope)
 	if err == nil {
 		s.emit.Emit(CanvasEventWorkflowUpdated, w)
@@ -46,7 +51,9 @@ func (s *WorkflowService) ListMCPTools(repoPath, serverName string) ([]canvasapi
 	return canvasapi.CanvasListMCPTools(repoPath, serverName)
 }
 
-func (s *WorkflowService) CallMCPTool(repoPath, serverName, toolName, argsJSON string) (canvasapi.MCPToolCallResult, error) {
+func (s *WorkflowService) CallMCPTool(
+	repoPath, serverName, toolName, argsJSON string,
+) (canvasapi.MCPToolCallResult, error) {
 	return canvasapi.CanvasCallMCPTool(repoPath, serverName, toolName, argsJSON)
 }
 
@@ -96,7 +103,7 @@ func (s *WorkflowService) UnkernelCacheDir() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(home, ".fabrik", "cache", "unkernel")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
 	return dir, nil

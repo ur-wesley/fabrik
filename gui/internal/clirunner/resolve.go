@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
@@ -23,22 +24,14 @@ func BinBaseName() string {
 	return "fabrik"
 }
 
-// ManagedBinPath returns the user-writable managed CLI install path (~/.fabrik/bin/fabrik[.exe]).
+// ManagedBinPath returns the user-writable managed CLI install path (<AppData>/io.w4y.fabrik/bin/fabrik[.exe]).
 func ManagedBinPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return "", errors.New("cannot resolve user home directory")
-	}
-	return filepath.Join(home, ".fabrik", "bin", BinBaseName()), nil
+	return canvasapi.ManagedCLIBinPath(BinBaseName())
 }
 
-// CustomConfigPath returns the persisted custom CLI override config path (~/.fabrik/gui-cli.json).
+// CustomConfigPath returns the persisted custom CLI override config path (<AppData>/io.w4y.fabrik/gui-cli.json).
 func CustomConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return "", errors.New("cannot resolve user home directory")
-	}
-	return filepath.Join(home, ".fabrik", "gui-cli.json"), nil
+	return canvasapi.CustomCLIConfigPath()
 }
 
 type guiCLIConfig struct {
@@ -51,7 +44,7 @@ func LoadCustomBinPath() string {
 	if err != nil {
 		return ""
 	}
-	raw, err := os.ReadFile(cfgPath)
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // internal config path
 	if err != nil {
 		return ""
 	}
@@ -72,14 +65,14 @@ func SaveCustomBinPath(binPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		return err
+	if mkdirErr := os.MkdirAll(filepath.Dir(cfgPath), 0o750); mkdirErr != nil {
+		return mkdirErr
 	}
 	data, err := json.MarshalIndent(guiCLIConfig{Path: filepath.Clean(clean)}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cfgPath, append(data, '\n'), 0o644)
+	return os.WriteFile(cfgPath, append(data, '\n'), 0o600)
 }
 
 // ClearCustomBinPath removes ~/.fabrik/gui-cli.json if present.

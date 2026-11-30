@@ -84,7 +84,8 @@ func (c *Client) BuildCheck(repo string) (*BuildCheckResult, bool, error) {
 	}
 	var res BuildCheckResult
 	if err := json.Unmarshal(out, &res); err != nil {
-		return nil, stale, clirunner.NewError("graph build --check", c.runner.ResolveBin(repo), args, fmt.Sprintf("failed to parse graph build --check: %v", err))
+		return nil, stale, clirunner.NewError("graph build --check", c.runner.ResolveBin(repo), args,
+			fmt.Sprintf("failed to parse graph build --check: %v", err))
 	}
 	res.Stale = nonNil(res.Stale)
 	return &res, stale, nil
@@ -120,7 +121,9 @@ func (c *Client) Smart(repo, question string, budget, nodes int, snip bool) (*Sm
 // Context360 returns the symbol bundle (`graph context360 <symbol>`).
 func (c *Client) Context360(repo, symbol string, budget, nodes int, snip bool) (*C360Result, error) {
 	if symbol == "" {
-		return nil, c.runner.ValidationError(repo, "graph context360", []string{"graph", "context360", "--json"}, "symbol required")
+		return nil, c.runner.ValidationError(
+			repo, "graph context360", []string{"graph", "context360", "--json"}, "symbol required",
+		)
 	}
 	args := readArgs([]string{"graph", "context360", symbol, "--json"}, budget, nodes, snip)
 	res, err := clirunner.RunJSON[C360Result](c.runner, repo, "graph context360", args...)
@@ -150,7 +153,9 @@ func (c *Client) Impact(repo, symbol string, depth, budget, nodes int) (*ImpactR
 	} else if depth > 10 {
 		depth = 10
 	}
-	args := readArgs([]string{"graph", "impact", symbol, "--json", "--depth", fmt.Sprintf("%d", depth)}, budget, nodes, false)
+	args := readArgs(
+		[]string{"graph", "impact", symbol, "--json", "--depth", fmt.Sprintf("%d", depth)}, budget, nodes, false,
+	)
 	res, err := clirunner.RunJSON[ImpactResult](c.runner, repo, "graph impact", args...)
 	if err != nil {
 		return nil, err
@@ -173,7 +178,9 @@ type TraceOptions struct {
 // Trace returns the directed path with per-hop confidence between two symbols.
 func (c *Client) Trace(repo string, opts TraceOptions) (*TraceResult, error) {
 	if opts.From == "" || opts.To == "" {
-		return nil, c.runner.ValidationError(repo, "graph trace", []string{"graph", "trace", "--json"}, "from and to required")
+		return nil, c.runner.ValidationError(
+			repo, "graph trace", []string{"graph", "trace", "--json"}, "from and to required",
+		)
 	}
 	argv := []string{"graph", "trace", opts.From, opts.To, "--json"}
 	if opts.Via != "" {

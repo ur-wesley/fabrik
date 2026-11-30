@@ -62,7 +62,8 @@ func TestPreviewRepoFileWindowsAndTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hugeFocus.TotalLines != 5000 || hugeFocus.EndLine-hugeFocus.StartLine+1 <= 0 || hugeFocus.EndLine-hugeFocus.StartLine+1 > 40 {
+	if hugeFocus.TotalLines != 5000 || hugeFocus.EndLine-hugeFocus.StartLine+1 <= 0 ||
+		hugeFocus.EndLine-hugeFocus.StartLine+1 > 40 {
 		t.Fatalf("unexpected huge focus preview: %+v", hugeFocus)
 	}
 }
@@ -163,7 +164,8 @@ func TestReadRepoFileFullAndEdgeCases(t *testing.T) {
 	if !got.Exists || got.IsDir || got.Binary || got.Truncated {
 		t.Fatalf("unexpected flags: %+v", got)
 	}
-	if got.Path != "src/app.ts" || got.Language != "TypeScript" || got.FocusLine != 2 || got.FocusCol != 5 || got.LineCount != 3 {
+	if got.Path != "src/app.ts" || got.Language != "TypeScript" || got.FocusLine != 2 ||
+		got.FocusCol != 5 || got.LineCount != 3 {
 		t.Fatalf("unexpected metadata: %+v", got)
 	}
 	if got.Content != "line 1\nline 2\nline 3\n" {
@@ -199,8 +201,78 @@ func TestReadRepoFileFullAndEdgeCases(t *testing.T) {
 	}
 }
 
-func TestReadAndPreviewBinaryAndStructuredFiles(t *testing.T) {
+func TestReadPdfCsvSvgClassification(t *testing.T) {
 	root := t.TempDir()
+	writePreviewDocs(t, root)
+
+	pdfRead, err := ReadRepoFile(root, "docs/ascii.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pdfRead.Binary || pdfRead.PreviewKind != string(FileKindPDF) ||
+		pdfRead.MimeType != "application/pdf" || pdfRead.Content != "" {
+		t.Fatalf("expected binary PDF classification, got %+v", pdfRead)
+	}
+
+	csvRead, err := ReadRepoFile(root, "docs/data.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csvRead.Binary || csvRead.PreviewKind != string(FileKindCSV) || csvRead.MimeType != "text/csv" {
+		t.Fatalf("unexpected CSV read metadata: %+v", csvRead)
+	}
+
+	svgRead, err := ReadRepoFile(root, "docs/icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svgRead.Binary || svgRead.PreviewKind != string(FileKindSVG) || svgRead.MimeType != "image/svg+xml" {
+		t.Fatalf("unexpected SVG read metadata: %+v", svgRead)
+	}
+}
+
+func TestReadBinaryImageFile(t *testing.T) {
+	root := t.TempDir()
+	writePreviewDocs(t, root)
+
+	binImg, err := ReadRepoBinaryFile(root, "docs/pixel.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !binImg.Exists || binImg.TooLarge || binImg.PreviewKind != string(FileKindImage) ||
+		binImg.MimeType != "image/png" || binImg.DataBase64 == "" {
+		t.Fatalf("unexpected binary image read: %+v", binImg)
+	}
+
+	if _, traversalErr := ReadRepoBinaryFile(root, "../outside.pdf"); traversalErr == nil {
+		t.Fatal("expected path traversal error in ReadRepoBinaryFile")
+	}
+}
+
+func TestPreviewImageAndPdf(t *testing.T) {
+	root := t.TempDir()
+	writePreviewDocs(t, root)
+
+	imgPrev, err := PreviewRepoFile(root, "docs/pixel.png", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !imgPrev.Binary || imgPrev.PreviewKind != string(FileKindImage) || imgPrev.PreviewBase64 == "" {
+		t.Fatalf("expected hover thumbnail for small image, got %+v", imgPrev)
+	}
+
+	pdfPrev, err := PreviewRepoFile(root, "docs/ascii.pdf", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pdfPrev.Binary || pdfPrev.PreviewKind != string(FileKindPDF) || pdfPrev.Snippet != "PDF document" {
+		t.Fatalf("unexpected PDF hover preview: %+v", pdfPrev)
+	}
+}
+
+// writePreviewDocs creates the docs fixture for read/preview tests and returns its dir.
+func writePreviewDocs(t *testing.T, root string) string {
+	t.Helper()
 	docs := filepath.Join(root, "docs")
 	if err := os.MkdirAll(docs, 0o755); err != nil {
 		t.Fatal(err)
@@ -228,58 +300,7 @@ func TestReadAndPreviewBinaryAndStructuredFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(docs, "icon.svg"), []byte("<svg/>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	pdfRead, err := ReadRepoFile(root, "docs/ascii.pdf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !pdfRead.Binary || pdfRead.PreviewKind != string(FileKindPDF) || pdfRead.MimeType != "application/pdf" || pdfRead.Content != "" {
-		t.Fatalf("expected binary PDF classification, got %+v", pdfRead)
-	}
-
-	csvRead, err := ReadRepoFile(root, "docs/data.csv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if csvRead.Binary || csvRead.PreviewKind != string(FileKindCSV) || csvRead.MimeType != "text/csv" {
-		t.Fatalf("unexpected CSV read metadata: %+v", csvRead)
-	}
-
-	svgRead, err := ReadRepoFile(root, "docs/icon.svg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if svgRead.Binary || svgRead.PreviewKind != string(FileKindSVG) || svgRead.MimeType != "image/svg+xml" {
-		t.Fatalf("unexpected SVG read metadata: %+v", svgRead)
-	}
-
-	binImg, err := ReadRepoBinaryFile(root, "docs/pixel.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !binImg.Exists || binImg.TooLarge || binImg.PreviewKind != string(FileKindImage) || binImg.MimeType != "image/png" || binImg.DataBase64 == "" {
-		t.Fatalf("unexpected binary image read: %+v", binImg)
-	}
-
-	if _, err := ReadRepoBinaryFile(root, "../outside.pdf"); err == nil {
-		t.Fatal("expected path traversal error in ReadRepoBinaryFile")
-	}
-
-	imgPrev, err := PreviewRepoFile(root, "docs/pixel.png", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !imgPrev.Binary || imgPrev.PreviewKind != string(FileKindImage) || imgPrev.PreviewBase64 == "" {
-		t.Fatalf("expected hover thumbnail for small image, got %+v", imgPrev)
-	}
-
-	pdfPrev, err := PreviewRepoFile(root, "docs/ascii.pdf", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !pdfPrev.Binary || pdfPrev.PreviewKind != string(FileKindPDF) || pdfPrev.Snippet != "PDF document" {
-		t.Fatalf("unexpected PDF hover preview: %+v", pdfPrev)
-	}
+	return docs
 }
 
 func TestResolveRepoExplorerTargetValidation(t *testing.T) {

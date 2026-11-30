@@ -57,70 +57,70 @@ type (
 	RepoTaskDiscovery    = workspace.RepoTaskDiscovery
 	RepoDirEntry         = workspace.RepoDirEntry
 	RepoDirListing       = workspace.RepoDirListing
-	Issue              = issues.Issue
-	DepNode            = issues.DepNode
-	Comment            = issues.Comment
-	IssueDetail        = issues.IssueDetail
-	Observation        = memory.Observation
-	MemSession         = memory.MemSession
-	MemContextStats    = memory.MemContextStats
-	MemKindCount       = memory.MemKindCount
-	MemListPage        = memory.MemListPage
-	MemContext         = memory.MemContext
-	MemTimeline        = memory.MemTimeline
-	MemStats           = memory.MemStats
-	MemCheck           = memory.MemCheck
-	MemDiagnostics     = memory.MemDiagnostics
-	CompactNode        = codegraph.CompactNode
-	EdgeTuple          = codegraph.EdgeTuple
-	TrimBudget         = codegraph.TrimBudget
-	GraphFullNode      = codegraph.GraphFullNode
-	SmartProcess       = codegraph.SmartProcess
-	SmartCommunity     = codegraph.SmartCommunity
-	SmartNode          = codegraph.SmartNode
-	SmartGroup         = codegraph.SmartGroup
-	SmartExtra         = codegraph.SmartExtra
-	SmartResult        = codegraph.SmartResult
-	C360Community      = codegraph.C360Community
-	C360Process        = codegraph.C360Process
-	C360Route          = codegraph.C360Route
-	C360Extra          = codegraph.C360Extra
-	C360Result         = codegraph.C360Result
-	ImpactNode         = codegraph.ImpactNode
-	ImpactDepth        = codegraph.ImpactDepth
-	ImpactExtra        = codegraph.ImpactExtra
-	ImpactResult       = codegraph.ImpactResult
-	TraceHop           = codegraph.TraceHop
-	TraceStep          = codegraph.TraceStep
-	TraceNearest       = codegraph.TraceNearest
-	TraceExtra         = codegraph.TraceExtra
-	TraceResult        = codegraph.TraceResult
-	DetectProcess      = codegraph.DetectProcess
-	DetectCommunity    = codegraph.DetectCommunity
-	DetectExtra        = codegraph.DetectExtra
-	DetectChangesResult = codegraph.DetectChangesResult
-	RenameOccurrence   = codegraph.RenameOccurrence
-	RenameExtra        = codegraph.RenameExtra
-	RenameResult       = codegraph.RenameResult
-	RouteRow           = codegraph.RouteRow
-	RouteExtra         = codegraph.RouteExtra
-	RouteMapResult     = codegraph.RouteMapResult
-	CypherExtra        = codegraph.CypherExtra
-	CypherResult       = codegraph.CypherResult
-	GodEntry           = codegraph.GodEntry
-	GodsExtra          = codegraph.GodsExtra
-	GodsResult         = codegraph.GodsResult
-	SnapshotNode       = codegraph.SnapshotNode
-	SnapshotEdge       = codegraph.SnapshotEdge
-	SnapshotCommunity  = codegraph.SnapshotCommunity
-	SnapshotProcess    = codegraph.SnapshotProcess
-	SnapshotStats      = codegraph.SnapshotStats
-	SnapshotResult     = codegraph.SnapshotResult
-	GraphStatus        = codegraph.GraphStatus
-	LangStats          = codegraph.LangStats
-	BuildResult        = codegraph.BuildResult
-	RepairResult       = codegraph.RepairResult
-	BuildCheckResult   = codegraph.BuildCheckResult
+	Issue                = issues.Issue
+	DepNode              = issues.DepNode
+	Comment              = issues.Comment
+	IssueDetail          = issues.IssueDetail
+	Observation          = memory.Observation
+	MemSession           = memory.MemSession
+	MemContextStats      = memory.MemContextStats
+	MemKindCount         = memory.MemKindCount
+	MemListPage          = memory.MemListPage
+	MemContext           = memory.MemContext
+	MemTimeline          = memory.MemTimeline
+	MemStats             = memory.MemStats
+	MemCheck             = memory.MemCheck
+	MemDiagnostics       = memory.MemDiagnostics
+	CompactNode          = codegraph.CompactNode
+	EdgeTuple            = codegraph.EdgeTuple
+	TrimBudget           = codegraph.TrimBudget
+	GraphFullNode        = codegraph.GraphFullNode
+	SmartProcess         = codegraph.SmartProcess
+	SmartCommunity       = codegraph.SmartCommunity
+	SmartNode            = codegraph.SmartNode
+	SmartGroup           = codegraph.SmartGroup
+	SmartExtra           = codegraph.SmartExtra
+	SmartResult          = codegraph.SmartResult
+	C360Community        = codegraph.C360Community
+	C360Process          = codegraph.C360Process
+	C360Route            = codegraph.C360Route
+	C360Extra            = codegraph.C360Extra
+	C360Result           = codegraph.C360Result
+	ImpactNode           = codegraph.ImpactNode
+	ImpactDepth          = codegraph.ImpactDepth
+	ImpactExtra          = codegraph.ImpactExtra
+	ImpactResult         = codegraph.ImpactResult
+	TraceHop             = codegraph.TraceHop
+	TraceStep            = codegraph.TraceStep
+	TraceNearest         = codegraph.TraceNearest
+	TraceExtra           = codegraph.TraceExtra
+	TraceResult          = codegraph.TraceResult
+	DetectProcess        = codegraph.DetectProcess
+	DetectCommunity      = codegraph.DetectCommunity
+	DetectExtra          = codegraph.DetectExtra
+	DetectChangesResult  = codegraph.DetectChangesResult
+	RenameOccurrence     = codegraph.RenameOccurrence
+	RenameExtra          = codegraph.RenameExtra
+	RenameResult         = codegraph.RenameResult
+	RouteRow             = codegraph.RouteRow
+	RouteExtra           = codegraph.RouteExtra
+	RouteMapResult       = codegraph.RouteMapResult
+	CypherExtra          = codegraph.CypherExtra
+	CypherResult         = codegraph.CypherResult
+	GodEntry             = codegraph.GodEntry
+	GodsExtra            = codegraph.GodsExtra
+	GodsResult           = codegraph.GodsResult
+	SnapshotNode         = codegraph.SnapshotNode
+	SnapshotEdge         = codegraph.SnapshotEdge
+	SnapshotCommunity    = codegraph.SnapshotCommunity
+	SnapshotProcess      = codegraph.SnapshotProcess
+	SnapshotStats        = codegraph.SnapshotStats
+	SnapshotResult       = codegraph.SnapshotResult
+	GraphStatus          = codegraph.GraphStatus
+	LangStats            = codegraph.LangStats
+	BuildResult          = codegraph.BuildResult
+	RepairResult         = codegraph.RepairResult
+	BuildCheckResult     = codegraph.BuildCheckResult
 
 	GitDiffFileStat               = gitdiff.FileStat
 	GitDiffSnapshot               = gitdiff.Snapshot
@@ -163,6 +163,9 @@ type (
 	CanvasDecideCommitOut      = canvasapi.DecideCommitOut
 	CanvasConfigPublic         = canvasapi.CanvasConfigPublic
 	CanvasSaveConfigRequest    = canvasapi.SaveCanvasConfigRequest
+	CanvasCompressionStatus    = canvasapi.CompressionStatus
+	RTKStatus                  = canvasapi.RTKStatus
+	RTKGainSummary             = canvasapi.RTKGainSummary
 	CanvasDecisionModelTest    = canvasapi.DecisionModelTestResult
 	CanvasDecideScoreSuggest   = canvasapi.DecideScoreSuggestions
 	CanvasDecideClassification = canvasapi.DecideClassification
@@ -227,9 +230,9 @@ type QuickReachBootstrap struct {
 	Actions   []QuickReachStackAction  `json:"actions"`
 	Variables []QuickReachVariable     `json:"variables"`
 	Tools     []QuickReachTool         `json:"tools"`
-	Prefs     QuickReachPrefs          `json:"prefs"`
 	Runs      []QuickReachRun          `json:"runs"`
 	Running   []LauncherRunningProcess `json:"running"`
+	Prefs     QuickReachPrefs          `json:"prefs"`
 }
 
 // QuickReachLaunchItemInput configures launching or opening a Quick Reach shortcut.
@@ -239,6 +242,14 @@ type QuickReachLaunchItemInput struct {
 	RepoPath       string `json:"repo_path"`
 	EditorPreset   string `json:"editor_preset"`
 	CustomEditor   string `json:"custom_editor"`
+}
+
+// QuickReachCopyToDirInput configures copying one or more paths into a Quick Reach directory shortcut.
+type QuickReachCopyToDirInput struct {
+	ItemID   string   `json:"item_id"`
+	RepoPath string   `json:"repo_path"`
+	Conflict string   `json:"conflict"`
+	Sources  []string `json:"sources"`
 }
 
 func nonNilSlice[T any](in []T) []T {

@@ -10,6 +10,7 @@ import (
 
 const fileIndexTTL = 30 * time.Second
 
+//nolint:gochecknoglobals // process-wide directory table; immutable after init, safe for concurrent reads.
 var ignoredDirs = map[string]bool{
 	".git":         true,
 	"node_modules": true,
@@ -36,11 +37,12 @@ type indexEntry struct {
 
 // FileIndex caches repository relative file paths for fast basename/suffix resolution.
 type FileIndex struct {
-	mu      sync.Mutex
 	entries map[string]indexEntry
 	ttl     time.Duration
+	mu      sync.Mutex
 }
 
+//nolint:gochecknoglobals // process-wide shared file index; internally synchronized with a mutex and TTL.
 var defaultIndex = NewFileIndex(fileIndexTTL)
 
 // NewFileIndex constructs a FileIndex with the given cache TTL.
@@ -115,7 +117,7 @@ func walkRepoFiles(root string) ([]string, error) {
 	var paths []string
 	err := filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return nil //nolint:nilerr // skip unreadable paths, continue walk
 		}
 		if fullPath == root {
 			return nil
@@ -131,7 +133,7 @@ func walkRepoFiles(root string) ([]string, error) {
 		}
 		relOS, err := filepath.Rel(root, fullPath)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // skip paths that escape root, continue walk
 		}
 		rel := filepath.ToSlash(relOS)
 		if strings.HasPrefix(rel, "../") || rel == "." {

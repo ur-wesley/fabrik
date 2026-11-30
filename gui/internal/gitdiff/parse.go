@@ -51,8 +51,14 @@ func parseGitNumstat(raw string) map[string][2]int {
 		if len(parts) < 3 {
 			continue
 		}
-		adds, _ := strconv.Atoi(parts[0])
-		dels, _ := strconv.Atoi(parts[1])
+		adds, addsErr := strconv.Atoi(parts[0])
+		if addsErr != nil {
+			adds = 0
+		}
+		dels, delsErr := strconv.Atoi(parts[1])
+		if delsErr != nil {
+			dels = 0
+		}
 		path := strings.TrimSpace(parts[2])
 		if strings.Contains(path, " => ") {
 			idx := strings.LastIndex(path, " => ")

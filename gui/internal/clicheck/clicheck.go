@@ -19,7 +19,15 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
-const probeTimeout = 5 * time.Second
+const (
+	probeTimeout = 5 * time.Second
+	// installTimeout bounds a whole install/update (download, verify, swap).
+	installTimeout = 10 * time.Minute
+)
+
+//nolint:gochecknoglobals // install entry point as a var so tests can stub it.
+// updateCLI is the install/update entry point. A var so tests can stub it.
+var updateCLI = canvasapi.UpdateCLI
 
 // CLIStatus describes the detected Fabrik CLI binary, capabilities, and version alignment.
 type CLIStatus struct {
@@ -28,12 +36,13 @@ type CLIStatus struct {
 	CLIVersion         string   `json:"cli_version"`
 	ResolvedPath       string   `json:"resolved_path"`
 	Source             string   `json:"source"`
-	SupportsMCP        bool     `json:"supports_mcp"`
-	SupportsSnapshot   bool     `json:"supports_snapshot"`
 	ManagedInstallPath string   `json:"managed_install_path"`
 	CustomPath         string   `json:"custom_path"`
-	AttemptedPaths     []string `json:"attempted_paths"`
+	Warning            string   `json:"warning,omitempty"`
 	Error              string   `json:"error,omitempty"`
+	AttemptedPaths     []string `json:"attempted_paths"`
+	SupportsMCP        bool     `json:"supports_mcp"`
+	SupportsSnapshot   bool     `json:"supports_snapshot"`
 }
 
 // ProbeFn runs a CLI subcommand against bin and returns combined output and error.
@@ -43,6 +52,8 @@ type ProbeFn func(ctx context.Context, bin string, args ...string) (string, erro
 type Options struct {
 	Probe            ProbeFn
 	APIBase          string
+	DownloadBase     string
+	VerifyRun        func(ctx context.Context, exe string) (string, error)
 	HTTPClient       *http.Client
 	PlatformKey      func() (string, error)
 	ManagedPath      string
@@ -54,7 +65,7 @@ type Options struct {
 func defaultProbe(ctx context.Context, bin string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, args...)
+	cmd := exec.CommandContext(cctx, bin, args...) //nolint:gosec // resolved CLI path, fixed probe args
 	proc.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -182,7 +193,7 @@ func CheckWithOptions(ctx context.Context, guiVersion string, opts Options) CLIS
 		status.GUIVersion = "dev"
 	}
 	if resolved == "" || source == "missing" {
-		status.Error = "Fabrik CLI binary not found in FABRIK_BIN, ~/.fabrik/bin, or PATH"
+		status.Error = "Fabrik CLI binary not found in FABRIK_BIN, managed AppData bin, or PATH"
 		return status
 	}
 
@@ -190,7 +201,9 @@ func CheckWithOptions(ctx context.Context, guiVersion string, opts Options) CLIS
 	cliVer := ParseCLIVersion(verOut)
 	status.CLIVersion = cliVer
 	status.SupportsMCP = checkHelpFlag(ctx, o.Probe, resolved, []string{"mcp", "--help"}, "mcp", "stdio")
-	status.SupportsSnapshot = checkHelpFlag(ctx, o.Probe, resolved, []string{"graph", "snapshot", "--help"}, "--json", "snapshot")
+	status.SupportsSnapshot = checkHelpFlag(
+		ctx, o.Probe, resolved, []string{"graph", "snapshot", "--help"}, "--json", "snapshot",
+	)
 
 	var errMsg string
 	if verErr != nil {
@@ -203,7 +216,9 @@ func CheckWithOptions(ctx context.Context, guiVersion string, opts Options) CLIS
 		errMsg = fmt.Sprintf("%s is missing `graph snapshot` (legacy CLI)", resolved)
 	}
 
-	status.Status = classifyStatus(status.GUIVersion, status.CLIVersion, status.SupportsMCP, status.SupportsSnapshot, errMsg)
+	status.Status = classifyStatus(
+		status.GUIVersion, status.CLIVersion, status.SupportsMCP, status.SupportsSnapshot, errMsg,
+	)
 	status.Error = errMsg
 	return status
 }
@@ -214,7 +229,14 @@ func InstallOrUpdate(ctx context.Context, runner *clirunner.Runner, guiVersion s
 }
 
 // InstallOrUpdateWithOptions runs InstallOrUpdate with injectable test seams.
-func InstallOrUpdateWithOptions(ctx context.Context, runner *clirunner.Runner, guiVersion string, opts Options) (CLIStatus, error) {
+func InstallOrUpdateWithOptions(
+	ctx context.Context,
+	runner *clirunner.Runner,
+	guiVersion string,
+	opts Options,
+) (CLIStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
 	o := opts.withDefaults()
 	target := o.ManagedPath
 	if target == "" {
@@ -235,25 +257,33 @@ func InstallOrUpdateWithOptions(ctx context.Context, runner *clirunner.Runner, g
 		wantTag = gNorm
 	}
 
+	var pendingNote string
 	runUpdate := func(tag string) error {
 		var logBuf bytes.Buffer
-		return canvasapi.UpdateCLI(ctx, canvasapi.CLIUpdateConfig{
+		return updateCLI(ctx, canvasapi.CLIUpdateConfig{
 			WantVersion:       tag,
+			ExactVersion:      true,
 			Yes:               true,
 			AllowFreshInstall: true,
 		}, canvasapi.CLIUpdateDeps{
-			Out:         io.Writer(&logBuf),
-			APIBase:     o.APIBase,
-			Client:      o.HTTPClient,
-			ExecPath:    target,
-			PlatformKey: o.PlatformKey,
-			Current:     current,
+			Out:          io.Writer(&logBuf),
+			APIBase:      o.APIBase,
+			DownloadBase: o.DownloadBase,
+			VerifyRun:    o.VerifyRun,
+			Client:       o.HTTPClient,
+			ExecPath:     target,
+			PlatformKey:  o.PlatformKey,
+			Current:      current,
+			OnPending:    func(note string) { pendingNote = note },
 		})
 	}
 
+	var fellBack bool
 	err := runUpdate(wantTag)
-	if err != nil && wantTag != "" && strings.Contains(err.Error(), "404") {
-		// Fall back to latest release if the exact GUI version tag is not yet published.
+	if err != nil && wantTag != "" &&
+		(errors.Is(err, canvasapi.ErrCLIReleaseNotFound) || errors.Is(err, canvasapi.ErrCLIAssetMissing)) {
+		// The exact GUI version is not published (or has no binary for this platform): install latest.
+		fellBack = true
 		err = runUpdate("")
 	}
 	if err != nil {
@@ -263,7 +293,22 @@ func InstallOrUpdateWithOptions(ctx context.Context, runner *clirunner.Runner, g
 	if runner != nil {
 		runner.InvalidateCache()
 	}
-	return CheckWithOptions(ctx, guiVersion, o), nil
+	st := CheckWithOptions(ctx, guiVersion, o)
+	var warnings []string
+	if fellBack {
+		installed := "unknown version"
+		if st.CLIVersion != "" {
+			installed = "v" + strings.TrimPrefix(st.CLIVersion, "v")
+		}
+		warnings = append(warnings, fmt.Sprintf("CLI v%s not published yet; installed latest (%s) instead",
+			strings.TrimPrefix(wantTag, "v"), installed))
+	}
+	if pendingNote != "" {
+		st.Status = "pending_restart"
+		warnings = append(warnings, pendingNote)
+	}
+	st.Warning = strings.Join(warnings, "; ")
+	return st, nil
 }
 
 // SetCustomPath validates and persists a custom CLI binary path, returning updated status.

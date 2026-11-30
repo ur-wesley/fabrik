@@ -16,18 +16,22 @@ func TestBuildFilesDroppedPayload(t *testing.T) {
 		[]string{f1, "", "  ", f1, f2},
 		&application.DropTargetDetails{
 			Attributes: map[string]string{
-				"data-drop-zone":   "quick-reach",
+				"data-drop-zone":   "quick-reach-dir",
 				"data-group-id":    "qrg-tools",
+				"data-item-id":     "qri-repo",
 				"data-pin-to-rail": "true",
 			},
 		},
 	)
 
-	if payload.Zone != "quick-reach" {
-		t.Fatalf("expected zone quick-reach, got %q", payload.Zone)
+	if payload.Zone != "quick-reach-dir" {
+		t.Fatalf("expected zone quick-reach-dir, got %q", payload.Zone)
 	}
 	if payload.GroupID != "qrg-tools" {
 		t.Fatalf("expected group_id qrg-tools, got %q", payload.GroupID)
+	}
+	if payload.ItemID != "qri-repo" {
+		t.Fatalf("expected item_id qri-repo, got %q", payload.ItemID)
 	}
 	if !payload.PinToRail {
 		t.Fatalf("expected PinToRail=true")

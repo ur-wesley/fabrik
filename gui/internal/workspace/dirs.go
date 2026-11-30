@@ -40,7 +40,8 @@ func isPathLikeInput(stripped string) bool {
 	if stripped == "" {
 		return false
 	}
-	if strings.HasPrefix(stripped, "~") || strings.HasPrefix(stripped, "/") || strings.HasPrefix(stripped, "\\") || strings.HasPrefix(stripped, ".") {
+	if strings.HasPrefix(stripped, "~") || strings.HasPrefix(stripped, "/") ||
+		strings.HasPrefix(stripped, "\\") || strings.HasPrefix(stripped, ".") {
 		return true
 	}
 	if strings.ContainsAny(stripped, "/\\") {
@@ -117,18 +118,7 @@ func resolveSuggestQuery(input, fallbackRoot string) (baseDir, prefix, exactPath
 		return "", "", "", ""
 	}
 	if !isPathLikeInput(stripped) {
-		searchDir := ""
-		if cleanFallback := repopath.CleanAbs(fallbackRoot); cleanFallback != "" {
-			if isDirPath(cleanFallback) {
-				searchDir = filepath.Dir(cleanFallback)
-			}
-		}
-		if searchDir == "" {
-			if home, err := os.UserHomeDir(); err == nil && isDirPath(home) {
-				searchDir = home
-			}
-		}
-		return searchDir, stripped, "", stripped
+		return suggestSearchRoot(fallbackRoot, stripped)
 	}
 
 	if stripped == "~" || stripped == "~/" || stripped == "~\\" {
@@ -152,6 +142,22 @@ func resolveSuggestQuery(input, fallbackRoot string) (baseDir, prefix, exactPath
 		return cleanTarget, "", cleanTarget, cleanTarget
 	}
 	return filepath.Dir(cleanTarget), filepath.Base(cleanTarget), cleanTarget, cleanTarget
+}
+
+// suggestSearchRoot resolves the search root for non-path queries.
+func suggestSearchRoot(fallbackRoot, stripped string) (baseDir, prefix, exactPath, normalizedInput string) {
+	searchDir := ""
+	if cleanFallback := repopath.CleanAbs(fallbackRoot); cleanFallback != "" {
+		if isDirPath(cleanFallback) {
+			searchDir = filepath.Dir(cleanFallback)
+		}
+	}
+	if searchDir == "" {
+		if home, err := os.UserHomeDir(); err == nil && isDirPath(home) {
+			searchDir = home
+		}
+	}
+	return searchDir, stripped, "", stripped
 }
 
 // SuggestDirectories returns normalized path info and matching subdirectories for autocomplete.
@@ -180,7 +186,7 @@ func (s *Service) SuggestDirectories(input, fallbackRoot string, limit int) (Dir
 
 	dirEntries, err := os.ReadDir(baseDir)
 	if err != nil {
-		return out, nil
+		return out, err
 	}
 
 	prefixLower := strings.ToLower(prefix)

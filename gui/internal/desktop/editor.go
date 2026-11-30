@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"os"
+
 	"github.com/ur-wesley/fabrik/gui/internal/launcher"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
@@ -19,6 +21,9 @@ func OpenFileInEditor(repoPath, fileRef, editorPreset, customCmd string) error {
 	abs, _, err := repopath.ResolveWithRel(repoPath, filePart)
 	if err != nil {
 		return err
+	}
+	if _, statErr := os.Stat(abs); statErr != nil {
+		return statErr
 	}
 	return launcher.OpenInEditor(abs, line, col, editorPreset, customCmd)
 }

@@ -22,7 +22,7 @@ func parsePackageJSONTasks(c *taskCollector, d taskDir) {
 	if !fileExists(pkgPath) {
 		return
 	}
-	data, err := os.ReadFile(pkgPath)
+	data, err := os.ReadFile(pkgPath) //nolint:gosec // walk-discovered manifest path
 	if err != nil {
 		return
 	}
@@ -102,9 +102,10 @@ func formatJSRunCommand(runner, script string) string {
 
 func hasJSTestFiles(pkgDir string) bool {
 	found := false
+	//nolint:errcheck // best-effort: unreadable entries are skipped in the callback; nothing to report.
 	_ = filepath.WalkDir(filepath.Join(pkgDir, "src"), func(_ string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || found {
-			return nil
+			return nil //nolint:nilerr // skip unreadable entries, continue walk
 		}
 		name := entry.Name()
 		if strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") {
@@ -121,7 +122,7 @@ func parseDenoTasks(c *taskCollector, d taskDir) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) //nolint:gosec // walk-discovered manifest path
 	if err != nil {
 		return
 	}
@@ -185,7 +186,7 @@ func stripJSONComments(input string) string {
 			}
 			if input[i+1] == '*' {
 				i += 2
-				for i+1 < len(input) && !(input[i] == '*' && input[i+1] == '/') {
+				for i+1 < len(input) && (input[i] != '*' || input[i+1] != '/') {
 					i++
 				}
 				i++
@@ -265,7 +266,7 @@ func parseCargoTasks(c *taskCollector, d taskDir) {
 	if !fileExists(cargoPath) {
 		return
 	}
-	data, err := os.ReadFile(cargoPath)
+	data, err := os.ReadFile(cargoPath) //nolint:gosec // walk-discovered manifest path
 	if err != nil {
 		return
 	}
@@ -360,73 +361,7 @@ func parsePythonTasks(c *taskCollector, d taskDir) {
 	hasPytestSection := false
 	hasRuffSection := false
 	if hasPyproject {
-		data, err := os.ReadFile(pyPath)
-		if err == nil {
-			var doc struct {
-				Project struct {
-					Scripts map[string]string `toml:"scripts"`
-				} `toml:"project"`
-				Tool struct {
-					Poetry struct {
-						Scripts map[string]any `toml:"scripts"`
-					} `toml:"poetry"`
-					Poe struct {
-						Tasks map[string]any `toml:"tasks"`
-					} `toml:"poe"`
-					Pytest map[string]any `toml:"pytest"`
-					Ruff   map[string]any `toml:"ruff"`
-				} `toml:"tool"`
-			}
-			if _, derr := toml.Decode(string(data), &doc); derr == nil {
-				srcRel := joinRelPath(d.rel, "pyproject.toml")
-				for name, target := range doc.Project.Scripts {
-					c.add(RepoTaskItem{
-						Name:       name,
-						Runner:     "python",
-						RunnerBin:  runnerBin,
-						Command:    prefix + name,
-						RawCommand: target,
-						SourceFile: srcRel,
-						WorkingDir: d.rel,
-					}, "")
-				}
-				for name, target := range doc.Tool.Poetry.Scripts {
-					raw := ""
-					if s, ok := target.(string); ok {
-						raw = s
-					}
-					c.add(RepoTaskItem{
-						Name:       name,
-						Runner:     "python",
-						RunnerBin:  runnerBin,
-						Command:    prefix + name,
-						RawCommand: raw,
-						SourceFile: srcRel,
-						WorkingDir: d.rel,
-					}, "")
-				}
-				for name, raw := range doc.Tool.Poe.Tasks {
-					rawCmd := ""
-					switch v := raw.(type) {
-					case string:
-						rawCmd = v
-					case map[string]any:
-						rawCmd = firstNonEmpty(stringField(v, "cmd"), stringField(v, "shell"), stringField(v, "script"))
-					}
-					c.add(RepoTaskItem{
-						Name:       "poe " + name,
-						Runner:     "python",
-						RunnerBin:  runnerBin,
-						Command:    prefix + "poe " + name,
-						RawCommand: rawCmd,
-						SourceFile: srcRel,
-						WorkingDir: d.rel,
-					}, "")
-				}
-				hasPytestSection = len(doc.Tool.Pytest) > 0
-				hasRuffSection = len(doc.Tool.Ruff) > 0
-			}
-		}
+		hasPytestSection, hasRuffSection = parsePyprojectTasks(c, d, pyPath, prefix, runnerBin)
 	}
 
 	if hasPytestIni || hasPytestSection || dirExists(filepath.Join(d.abs, "tests")) {
@@ -474,6 +409,79 @@ func parsePythonTasks(c *taskCollector, d taskDir) {
 			Category:    "lint",
 		}, "")
 	}
+}
+
+// parsePyprojectTasks adds script/pytest/ruff tasks from pyproject.toml.
+// It reports whether pytest and ruff sections were found.
+func parsePyprojectTasks(c *taskCollector, d taskDir, pyPath, prefix, runnerBin string) (bool, bool) {
+	data, err := os.ReadFile(pyPath) //nolint:gosec // walk-discovered manifest path
+	if err != nil {
+		return false, false
+	}
+	var doc struct {
+		Project struct {
+			Scripts map[string]string `toml:"scripts"`
+		} `toml:"project"`
+		Tool struct {
+			Poetry struct {
+				Scripts map[string]any `toml:"scripts"`
+			} `toml:"poetry"`
+			Poe struct {
+				Tasks map[string]any `toml:"tasks"`
+			} `toml:"poe"`
+			Pytest map[string]any `toml:"pytest"`
+			Ruff   map[string]any `toml:"ruff"`
+		} `toml:"tool"`
+	}
+	if _, derr := toml.Decode(string(data), &doc); derr != nil {
+		return false, false
+	}
+	srcRel := joinRelPath(d.rel, "pyproject.toml")
+	for name, target := range doc.Project.Scripts {
+		c.add(RepoTaskItem{
+			Name:       name,
+			Runner:     "python",
+			RunnerBin:  runnerBin,
+			Command:    prefix + name,
+			RawCommand: target,
+			SourceFile: srcRel,
+			WorkingDir: d.rel,
+		}, "")
+	}
+	for name, target := range doc.Tool.Poetry.Scripts {
+		raw := ""
+		if s, ok := target.(string); ok {
+			raw = s
+		}
+		c.add(RepoTaskItem{
+			Name:       name,
+			Runner:     "python",
+			RunnerBin:  runnerBin,
+			Command:    prefix + name,
+			RawCommand: raw,
+			SourceFile: srcRel,
+			WorkingDir: d.rel,
+		}, "")
+	}
+	for name, raw := range doc.Tool.Poe.Tasks {
+		rawCmd := ""
+		switch v := raw.(type) {
+		case string:
+			rawCmd = v
+		case map[string]any:
+			rawCmd = firstNonEmpty(stringField(v, "cmd"), stringField(v, "shell"), stringField(v, "script"))
+		}
+		c.add(RepoTaskItem{
+			Name:       "poe " + name,
+			Runner:     "python",
+			RunnerBin:  runnerBin,
+			Command:    prefix + "poe " + name,
+			RawCommand: rawCmd,
+			SourceFile: srcRel,
+			WorkingDir: d.rel,
+		}, "")
+	}
+	return len(doc.Tool.Pytest) > 0, len(doc.Tool.Ruff) > 0
 }
 
 func dirExists(p string) bool {
@@ -547,7 +555,7 @@ func parseDotnetTasks(c *taskCollector, d taskDir) {
 		srcRel := joinRelPath(d.rel, csproj)
 		projLabel := strings.TrimSuffix(csproj, filepath.Ext(csproj))
 
-		if slnName == "" && !(c.hasRootSL && d.rel != "") {
+		if slnName == "" && (!c.hasRootSL || d.rel == "") {
 			c.add(RepoTaskItem{
 				Name:        "dotnet build",
 				Runner:      "dotnet",
@@ -607,7 +615,7 @@ type csprojSummary struct {
 }
 
 func inspectCsproj(path string) csprojSummary {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // walk-discovered project path
 	if err != nil {
 		return csprojSummary{}
 	}
@@ -658,7 +666,7 @@ func parseMavenTasks(c *taskCollector, d taskDir) {
 	if !fileExists(pomPath) {
 		return
 	}
-	data, err := os.ReadFile(pomPath)
+	data, err := os.ReadFile(pomPath) //nolint:gosec // walk-discovered manifest path
 	if err != nil {
 		return
 	}
@@ -668,7 +676,9 @@ func parseMavenTasks(c *taskCollector, d taskDir) {
 	var pom struct {
 		Packaging string `xml:"packaging"`
 	}
-	_ = xml.Unmarshal(data, &pom)
+	if xmlErr := xml.Unmarshal(data, &pom); xmlErr != nil {
+		pom.Packaging = ""
+	}
 	lowerText := strings.ToLower(string(data))
 
 	goals := []struct {
@@ -739,13 +749,23 @@ func parseGradleTasks(c *taskCollector, d taskDir) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) //nolint:gosec // walk-discovered manifest path
 	if err != nil {
 		return
 	}
 	srcRel := joinRelPath(d.rel, name)
 	cmdBin, wrapperAbs := resolveBuildWrapper(d.abs, c.root, "gradle", "gradlew", "gradlew.bat")
 
+	addGradleBaseTasks(c, d, srcRel, cmdBin, wrapperAbs)
+
+	text := string(data)
+	lowerText := strings.ToLower(text)
+	addGradleFrameworkTasks(c, d, srcRel, cmdBin, wrapperAbs, lowerText)
+	addGradleRegisteredTasks(c, d, srcRel, cmdBin, wrapperAbs, text)
+}
+
+// addGradleBaseTasks adds the standard Gradle lifecycle tasks.
+func addGradleBaseTasks(c *taskCollector, d taskDir, srcRel, cmdBin, wrapperAbs string) {
 	base := []struct {
 		name, task, desc, cat string
 	}{
@@ -768,10 +788,15 @@ func parseGradleTasks(c *taskCollector, d taskDir) {
 			Category:    b.cat,
 		}, wrapperAbs)
 	}
+}
 
-	text := string(data)
-	lowerText := strings.ToLower(text)
-	if strings.Contains(lowerText, "application") && (strings.Contains(lowerText, "id(\"application\")") || strings.Contains(lowerText, "id 'application'") || strings.Contains(lowerText, "apply plugin: 'application'") || strings.Contains(lowerText, "mainclass")) {
+// addGradleFrameworkTasks adds run tasks for detected Gradle application frameworks.
+func addGradleFrameworkTasks(c *taskCollector, d taskDir, srcRel, cmdBin, wrapperAbs, lowerText string) {
+	isApplication := strings.Contains(lowerText, "id(\"application\")") ||
+		strings.Contains(lowerText, "id 'application'") ||
+		strings.Contains(lowerText, "apply plugin: 'application'") ||
+		strings.Contains(lowerText, "mainclass")
+	if strings.Contains(lowerText, "application") && isApplication {
 		c.add(RepoTaskItem{
 			Name:        "gradle run",
 			Runner:      "gradle",
@@ -810,7 +835,10 @@ func parseGradleTasks(c *taskCollector, d taskDir) {
 			Category:    "dev",
 		}, wrapperAbs)
 	}
+}
 
+// addGradleRegisteredTasks adds tasks registered via `tasks.register` in build scripts.
+func addGradleRegisteredTasks(c *taskCollector, d taskDir, srcRel, cmdBin, wrapperAbs, text string) {
 	for _, m := range gradleRegisterRe.FindAllStringSubmatch(text, -1) {
 		taskName := m[1]
 		c.add(RepoTaskItem{

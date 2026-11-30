@@ -21,19 +21,19 @@ const (
 
 // FilePreview is a bounded snippet preview for hover cards.
 type FilePreview struct {
-	Path          string `json:"path"`
+	PreviewKind   string `json:"preview_kind"`
 	AbsPath       string `json:"abs_path"`
-	Exists        bool   `json:"exists"`
-	IsDir         bool   `json:"is_dir"`
-	SizeBytes     int64  `json:"size_bytes"`
+	PreviewBase64 string `json:"preview_base64,omitempty"`
+	Snippet       string `json:"snippet"`
+	Path          string `json:"path"`
 	Language      string `json:"language"`
 	MimeType      string `json:"mime_type"`
-	PreviewKind   string `json:"preview_kind"`
-	StartLine     int    `json:"start_line"`
 	EndLine       int    `json:"end_line"`
+	StartLine     int    `json:"start_line"`
+	SizeBytes     int64  `json:"size_bytes"`
 	TotalLines    int    `json:"total_lines"`
-	Snippet       string `json:"snippet"`
-	PreviewBase64 string `json:"preview_base64,omitempty"`
+	IsDir         bool   `json:"is_dir"`
+	Exists        bool   `json:"exists"`
 	Binary        bool   `json:"binary"`
 	Truncated     bool   `json:"truncated"`
 }
@@ -112,23 +112,45 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 	preview.PreviewKind = string(kind)
 	preview.MimeType = mimeType
 	if isBin {
-		preview.Binary = true
-		switch kind {
-		case FileKindImage:
-			preview.Snippet = "Image file"
-			if info.Size() <= previewThumbMaxBytes {
-				if thumbData, rerr := os.ReadFile(abs); rerr == nil && int64(len(thumbData)) <= previewThumbMaxBytes {
-					preview.PreviewBase64 = base64.StdEncoding.EncodeToString(thumbData)
-				}
-			}
-		case FileKindPDF:
-			preview.Snippet = "PDF document"
-		default:
-			preview.Snippet = "Binary file"
-		}
+		previewBinarySnippet(preview, kind, info.Size(), abs)
 		return preview, nil
 	}
 
+	previewTextSnippet(preview, data, truncated, totalLines, focusLine)
+	return preview, nil
+}
+
+// previewBinarySnippet fills Snippet/PreviewBase64 for binary content.
+func previewBinarySnippet(preview *FilePreview, kind FileKind, size int64, abs string) {
+	preview.Binary = true
+	switch kind {
+	case FileKindImage:
+		preview.Snippet = "Image file"
+		if thumb := loadThumbnail(abs, size); thumb != nil {
+			preview.PreviewBase64 = base64.StdEncoding.EncodeToString(thumb)
+		}
+	case FileKindPDF:
+		preview.Snippet = "PDF document"
+	case FileKindCode, FileKindMarkdown, FileKindSVG, FileKindCSV, FileKindTSV,
+		FileKindJSON, FileKindJSONL, FileKindBinary:
+		preview.Snippet = "Binary file"
+	}
+}
+
+// loadThumbnail reads abs when it fits the thumbnail budget.
+func loadThumbnail(abs string, size int64) []byte {
+	if size > previewThumbMaxBytes {
+		return nil
+	}
+	thumbData, rerr := os.ReadFile(abs) //nolint:gosec // validated abs, size-checked
+	if rerr != nil || int64(len(thumbData)) > previewThumbMaxBytes {
+		return nil
+	}
+	return thumbData
+}
+
+// previewTextSnippet fills Snippet and line window for text content.
+func previewTextSnippet(preview *FilePreview, data []byte, truncated bool, totalLines, focusLine int) {
 	lines := strings.Split(string(data), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -143,7 +165,7 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 		preview.Snippet = ""
 		preview.StartLine = 1
 		preview.EndLine = 1
-		return preview, nil
+		return
 	}
 
 	start, end := computePreviewWindow(preview.TotalLines, buffered, focusLine)
@@ -154,15 +176,18 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 		fmt.Fprintf(&buf, "%4d | %s\n", i, lines[i-1])
 	}
 	preview.Snippet = strings.TrimRight(buf.String(), "\n")
-	return preview, nil
 }
 
 func readBoundedFile(abs string, maxBytes int) (head []byte, truncated bool, totalLines int, err error) {
-	f, err := os.Open(abs)
+	f, err := os.Open(abs) //nolint:gosec // abs validated via repopath (CleanAbs/Resolve within repo)
 	if err != nil {
 		return nil, false, 0, err
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			_ = err // Best-effort cleanup; nothing to report.
+		}
+	}()
 
 	headBuf := make([]byte, maxBytes+1)
 	n, rerr := io.ReadFull(f, headBuf)
@@ -182,9 +207,9 @@ func readBoundedFile(abs string, maxBytes int) (head []byte, truncated bool, tot
 	chunk := make([]byte, 32*1024)
 	for {
 		m, cerr := f.Read(chunk)
-		if m > 0 {
+		if m > 0 && m <= len(chunk) {
 			lines += bytes.Count(chunk[:m], []byte{'\n'})
-			lastByte = chunk[m-1]
+			lastByte = chunk[m-1] //nolint:gosec // m bounds-checked above (0 < m <= len)
 		}
 		if cerr == io.EOF {
 			break
@@ -204,19 +229,7 @@ func computePreviewWindow(totalLines, buffered, focusLine int) (start, end int) 
 	end = totalLines
 	window := previewWindowLines
 	if focusLine > 0 {
-		window = previewFocusWindowLines
-		start = focusLine - window/2
-		if start < 1 {
-			start = 1
-		}
-		end = start + window - 1
-		if end > totalLines {
-			end = totalLines
-			start = end - window + 1
-			if start < 1 {
-				start = 1
-			}
-		}
+		start, end = focusWindow(totalLines, focusLine)
 	} else if totalLines > window {
 		end = window
 	}
@@ -224,6 +237,24 @@ func computePreviewWindow(totalLines, buffered, focusLine int) (start, end int) 
 		end = buffered
 	}
 	if start > end {
+		start = end - window + 1
+		if start < 1 {
+			start = 1
+		}
+	}
+	return start, end
+}
+
+// focusWindow centers a previewFocusWindowLines window on focusLine, clamped to [1, totalLines].
+func focusWindow(totalLines, focusLine int) (start, end int) {
+	window := previewFocusWindowLines
+	start = focusLine - window/2
+	if start < 1 {
+		start = 1
+	}
+	end = start + window - 1
+	if end > totalLines {
+		end = totalLines
 		start = end - window + 1
 		if start < 1 {
 			start = 1

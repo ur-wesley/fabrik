@@ -20,7 +20,81 @@ func mustWriteFile(t *testing.T, p, content string) {
 	}
 }
 
-func TestProjectOverviewCollectsFilesLanguagesFabrikAndSiblings(t *testing.T) {
+func TestProjectOverviewMetadata(t *testing.T) {
+		ov := overviewAlphaFixture(t)
+
+		if !ov.Exists {
+			t.Fatal("expected Exists=true")
+		}
+		if !ov.IsFabrik || !ov.HasIssuesDB || !ov.HasGraphDB {
+			t.Fatalf("expected fabrik metadata true, got %+v", ov)
+		}
+		if ov.FileCount != 6 {
+			t.Fatalf("expected 6 non-ignored files, got %d", ov.FileCount)
+		}
+		if ov.SpecCount != 1 || ov.FlowCount != 1 || ov.DocCount != 1 {
+			t.Fatalf("unexpected artifact counts: specs=%d flows=%d docs=%d", ov.SpecCount, ov.FlowCount, ov.DocCount)
+		}
+		if ov.ReadmePath != "README.md" || ov.ReadmeTitle != "Alpha Project" ||
+			ov.ReadmeExcerpt != "Fast agentic workflow engine." {
+			t.Fatalf("unexpected readme summary: path=%q title=%q excerpt=%q", ov.ReadmePath, ov.ReadmeTitle, ov.ReadmeExcerpt)
+		}
+}
+
+func TestProjectOverviewExcerpt(t *testing.T) {
+		longMd := "**Alpha** uses `go test` across packages and [architecture notes](docs/ARCHITECTURE.md)" +
+			" with extra descriptive details that keep going well past the limit " +
+			strings.Repeat("word ", 40) + "[unclosed link target](https://example.com/very/long/path)"
+		_, truncated := parseReadmeExcerpt("# Alpha\n\n" + longMd)
+		if !strings.HasPrefix(truncated, "**Alpha** uses `go test`") || !strings.HasSuffix(truncated, "...") {
+			t.Fatalf("expected markdown preserved in excerpt, got %q", truncated)
+		}
+		if strings.Contains(truncated, "[unclosed link") {
+			t.Fatalf("expected safe truncation before unclosed markdown link, got %q", truncated)
+		}
+}
+
+func TestProjectOverviewConfig(t *testing.T) {
+		ov := overviewAlphaFixture(t)
+
+		if ov.Config.Agent != "pi" || len(ov.Config.Apps) != 2 || ov.Config.SkillsCount != 1 || ov.Config.SubagentCount != 2 {
+			t.Fatalf("unexpected config summary: %+v", ov.Config)
+		}
+}
+
+func TestProjectOverviewSiblings(t *testing.T) {
+		ov := overviewAlphaFixture(t)
+
+		if ov.SiblingProjectCount != 2 {
+			t.Fatalf("expected 2 sibling/fabrik repos (alpha + beta), got %d: %+v", ov.SiblingProjectCount, ov.SiblingRepos)
+		}
+}
+
+func TestProjectOverviewLanguages(t *testing.T) {
+		ov := overviewAlphaFixture(t)
+
+		if len(ov.Languages) == 0 || ov.Languages[0].Language != "Go" || ov.Languages[0].Files != 2 {
+			t.Fatalf("expected Go as top language with 2 files, got %+v", ov.Languages)
+		}
+		if len(ov.TopDirs) == 0 {
+			t.Fatal("expected non-empty TopDirs")
+		}
+		if len(ov.RecentFiles) == 0 {
+			t.Fatal("expected non-empty RecentFiles")
+		}
+}
+
+func TestProjectOverviewTasks(t *testing.T) {
+		ov := overviewAlphaFixture(t)
+
+		if _, ok := findTask(ov.Tasks, "go", "go test"); !ok {
+			t.Fatalf("expected go test task on ProjectOverview, got %+v", ov.Tasks)
+		}
+}
+
+// overviewAlphaFixture builds the alpha/beta sibling fixture and returns its overview.
+func overviewAlphaFixture(t *testing.T) *ProjectOverview {
+	t.Helper()
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "alpha")
 	sibling := filepath.Join(parent, "beta")
@@ -33,7 +107,8 @@ func TestProjectOverviewCollectsFilesLanguagesFabrikAndSiblings(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, "node_modules", "ignored.js"), "ignored\n")
 	mustWriteFile(t, filepath.Join(repo, ".fabrik", "issues.db"), "sqlite")
 	mustWriteFile(t, filepath.Join(repo, ".fabrik", "graph.db"), "sqlite")
-	mustWriteFile(t, filepath.Join(repo, ".fabrik", "config.yaml"), "agent: pi\napps:\n  - cursor\n  - opencode\nskills:\n  - tdd\nsubagents:\n  - builder\n  - tester\n")
+	mustWriteFile(t, filepath.Join(repo, ".fabrik", "config.yaml"),
+		"agent: pi\napps:\n  - cursor\n  - opencode\nskills:\n  - tdd\nsubagents:\n  - builder\n  - tester\n")
 	mustWriteFile(t, filepath.Join(repo, ".fabrik", "specs", "landing.md"), "# Landing\n")
 	mustWriteFile(t, filepath.Join(repo, ".fabrik", "flows", "ci.yaml"), "name: ci\n")
 	mustWriteFile(t, filepath.Join(repo, "docs", "ARCHITECTURE.md"), "# Arch\n")
@@ -46,49 +121,7 @@ func TestProjectOverviewCollectsFilesLanguagesFabrikAndSiblings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if !ov.Exists {
-		t.Fatal("expected Exists=true")
-	}
-	if !ov.IsFabrik || !ov.HasIssuesDB || !ov.HasGraphDB {
-		t.Fatalf("expected fabrik metadata true, got %+v", ov)
-	}
-	if ov.FileCount != 6 {
-		t.Fatalf("expected 6 non-ignored files (README.md, go.mod, main.go, helper.go, app.tsx, ARCHITECTURE.md), got %d", ov.FileCount)
-	}
-	if ov.SpecCount != 1 || ov.FlowCount != 1 || ov.DocCount != 1 {
-		t.Fatalf("unexpected artifact counts: specs=%d flows=%d docs=%d", ov.SpecCount, ov.FlowCount, ov.DocCount)
-	}
-	if ov.ReadmePath != "README.md" || ov.ReadmeTitle != "Alpha Project" || ov.ReadmeExcerpt != "Fast agentic workflow engine." {
-		t.Fatalf("unexpected readme summary: path=%q title=%q excerpt=%q", ov.ReadmePath, ov.ReadmeTitle, ov.ReadmeExcerpt)
-	}
-	longMd := "**Alpha** uses `go test` across packages and [architecture notes](docs/ARCHITECTURE.md) with extra descriptive details that keep going well past the limit " +
-		strings.Repeat("word ", 40) + "[unclosed link target](https://example.com/very/long/path)"
-	_, truncated := parseReadmeExcerpt("# Alpha\n\n" + longMd)
-	if !strings.HasPrefix(truncated, "**Alpha** uses `go test`") || !strings.HasSuffix(truncated, "...") {
-		t.Fatalf("expected markdown preserved in excerpt, got %q", truncated)
-	}
-	if strings.Contains(truncated, "[unclosed link") {
-		t.Fatalf("expected safe truncation before unclosed markdown link, got %q", truncated)
-	}
-	if ov.Config.Agent != "pi" || len(ov.Config.Apps) != 2 || ov.Config.SkillsCount != 1 || ov.Config.SubagentCount != 2 {
-		t.Fatalf("unexpected config summary: %+v", ov.Config)
-	}
-	if ov.SiblingProjectCount != 2 {
-		t.Fatalf("expected 2 sibling/fabrik repos (alpha + beta), got %d: %+v", ov.SiblingProjectCount, ov.SiblingRepos)
-	}
-	if len(ov.Languages) == 0 || ov.Languages[0].Language != "Go" || ov.Languages[0].Files != 2 {
-		t.Fatalf("expected Go as top language with 2 files, got %+v", ov.Languages)
-	}
-	if len(ov.TopDirs) == 0 {
-		t.Fatal("expected non-empty TopDirs")
-	}
-	if len(ov.RecentFiles) == 0 {
-		t.Fatal("expected non-empty RecentFiles")
-	}
-	if _, ok := findTask(ov.Tasks, "go", "go test"); !ok {
-		t.Fatalf("expected go test task on ProjectOverview, got %+v", ov.Tasks)
-	}
+	return ov
 }
 
 func TestProjectOverviewHandlesMissingRepo(t *testing.T) {
@@ -124,7 +157,7 @@ func TestListRepoDirSortsDirsFirstAndBlocksTraversal(t *testing.T) {
 		t.Fatalf("expected empty RelDir, got %q", listing.RelDir)
 	}
 	if len(listing.Entries) != 3 {
-		t.Fatalf("expected 3 visible entries (cmd, docs, README.md without .git), got %d: %+v", len(listing.Entries), listing.Entries)
+		t.Fatalf("expected 3 visible entries, got %d: %+v", len(listing.Entries), listing.Entries)
 	}
 	if !listing.Entries[0].IsDir || listing.Entries[0].Name != "cmd" {
 		t.Fatalf("expected cmd dir first, got %+v", listing.Entries[0])
@@ -149,40 +182,8 @@ func TestListRepoDirSortsDirsFirstAndBlocksTraversal(t *testing.T) {
 	}
 }
 
-func TestProjectOverviewLinguistByteWeightingAndExclusions(t *testing.T) {
-	root := t.TempDir()
-
-	// Large Go file should outweigh two tiny TypeScript/TSX files (byte weighting, not file count).
-	largeGo := "package main\n" + string(make([]byte, 800))
-	for i := 13; i < len(largeGo); i++ {
-		// Replace NUL bytes with spaces so header sniff doesn't mark it binary.
-		largeGo = largeGo[:i] + " " + largeGo[i+1:]
-	}
-	mustWriteFile(t, filepath.Join(root, "main.go"), largeGo)
-	mustWriteFile(t, filepath.Join(root, "a.ts"), "export const a = 1;\n")
-	mustWriteFile(t, filepath.Join(root, "b.tsx"), "export const B = () => null;\n")
-
-	// Non-programming / generated / doc files excluded from primary Languages.
-	mustWriteFile(t, filepath.Join(root, "README.md"), "# Huge readme\n"+string(make([]byte, 2000)))
-	mustWriteFile(t, filepath.Join(root, "go.sum"), "example.com/mod v1.0.0 h1:abc\n")
-	mustWriteFile(t, filepath.Join(root, "bundle.min.js"), "console.log(1)\n")
-	mustWriteFile(t, filepath.Join(root, "gen.go"), "// Code generated by tool. DO NOT EDIT.\npackage main\n")
-	mustWriteFile(t, filepath.Join(root, "docs", "guide.html"), "<html><body>docs</body></html>\n")
-
-	// Extensionless shebang script and .h C++ header heuristic.
-	mustWriteFile(t, filepath.Join(root, "scripts", "run"), "#!/usr/bin/env python3\nprint('hi')\n")
-	mustWriteFile(t, filepath.Join(root, "include", "vec.h"), "#pragma once\nnamespace app { template<typename T> class Vec {}; }\n")
-
-	// .gitattributes overrides: exclude custom folder and force *.custom as Ruby.
-	mustWriteFile(t, filepath.Join(root, ".gitattributes"), "ignored/** linguist-generated=true\n*.custom linguist-language=Ruby\n")
-	mustWriteFile(t, filepath.Join(root, "ignored", "dump.go"), "package ignored\nfunc x() {}\n")
-	mustWriteFile(t, filepath.Join(root, "Rake.custom"), "puts 'ruby'\n")
-
-	svc := NewService(clirunner.New())
-	ov, err := svc.ProjectOverview(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestProjectOverviewLinguistPrimary(t *testing.T) {
+	ov := linguistWeightingFixture(t)
 
 	if len(ov.Languages) == 0 {
 		t.Fatal("expected Linguist languages")
@@ -216,6 +217,10 @@ func TestProjectOverviewLinguistByteWeightingAndExclusions(t *testing.T) {
 	if langMap["Go"].Files != 1 {
 		t.Fatalf("expected gen.go and ignored/dump.go excluded so Go has 1 file, got %d", langMap["Go"].Files)
 	}
+}
+
+func TestProjectOverviewLinguistAll(t *testing.T) {
+	ov := linguistWeightingFixture(t)
 
 	allMap := map[string]ProjectLanguageStat{}
 	for _, l := range ov.AllLanguages {
@@ -226,9 +231,101 @@ func TestProjectOverviewLinguistByteWeightingAndExclusions(t *testing.T) {
 	}
 }
 
-func TestProjectOverviewTokeiLOCCountsAndSyntax(t *testing.T) {
+// linguistWeightingFixture builds a repo exercising byte weighting and exclusions.
+func linguistWeightingFixture(t *testing.T) *ProjectOverview {
+	t.Helper()
+	root := t.TempDir()
+
+	// Large Go file should outweigh two tiny TypeScript/TSX files (byte weighting, not file count).
+	largeGo := "package main\n" + string(make([]byte, 800))
+	for i := 13; i < len(largeGo); i++ {
+		// Replace NUL bytes with spaces so header sniff doesn't mark it binary.
+		largeGo = largeGo[:i] + " " + largeGo[i+1:]
+	}
+	mustWriteFile(t, filepath.Join(root, "main.go"), largeGo)
+	mustWriteFile(t, filepath.Join(root, "a.ts"), "export const a = 1;\n")
+	mustWriteFile(t, filepath.Join(root, "b.tsx"), "export const B = () => null;\n")
+
+	// Non-programming / generated / doc files excluded from primary Languages.
+	mustWriteFile(t, filepath.Join(root, "README.md"), "# Huge readme\n"+string(make([]byte, 2000)))
+	mustWriteFile(t, filepath.Join(root, "go.sum"), "example.com/mod v1.0.0 h1:abc\n")
+	mustWriteFile(t, filepath.Join(root, "bundle.min.js"), "console.log(1)\n")
+	mustWriteFile(t, filepath.Join(root, "gen.go"), "// Code generated by tool. DO NOT EDIT.\npackage main\n")
+	mustWriteFile(t, filepath.Join(root, "docs", "guide.html"), "<html><body>docs</body></html>\n")
+
+	// Extensionless shebang script and .h C++ header heuristic.
+	mustWriteFile(t, filepath.Join(root, "scripts", "run"), "#!/usr/bin/env python3\nprint('hi')\n")
+	mustWriteFile(t, filepath.Join(root, "include", "vec.h"),
+		"#pragma once\nnamespace app { template<typename T> class Vec {}; }\n")
+
+	// .gitattributes overrides: exclude custom folder and force *.custom as Ruby.
+	mustWriteFile(t, filepath.Join(root, ".gitattributes"),
+		"ignored/** linguist-generated=true\n*.custom linguist-language=Ruby\n")
+	mustWriteFile(t, filepath.Join(root, "ignored", "dump.go"), "package ignored\nfunc x() {}\n")
+	mustWriteFile(t, filepath.Join(root, "Rake.custom"), "puts 'ruby'\n")
+
+	svc := NewService(clirunner.New())
+	ov, err := svc.ProjectOverview(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ov
+}
+
+func TestProjectOverviewTokeiGoCounts(t *testing.T) {
+	goStat := tokeiLocFixture(t)["Go"]
+
+	if goStat.Files != 1 || goStat.Lines != 8 || goStat.Code != 4 || goStat.Comments != 3 || goStat.Blanks != 1 {
+		t.Fatalf("unexpected Go LOC stat: %+v", goStat)
+	}
+}
+
+func TestProjectOverviewTokeiRustCounts(t *testing.T) {
+	rsStat := tokeiLocFixture(t)["Rust"]
+
+	if rsStat.Files != 1 || rsStat.Lines != 5 || rsStat.Code != 2 || rsStat.Comments != 3 || rsStat.Blanks != 0 {
+		t.Fatalf("unexpected Rust LOC stat: %+v", rsStat)
+	}
+}
+
+func TestProjectOverviewTokeiPythonCounts(t *testing.T) {
+	pyStat := tokeiLocFixture(t)["Python"]
+
+	if pyStat.Files != 1 || pyStat.Lines != 4 || pyStat.Code != 2 || pyStat.Comments != 1 || pyStat.Blanks != 1 {
+		t.Fatalf("unexpected Python LOC stat: %+v", pyStat)
+	}
+}
+
+func TestProjectOverviewTokeiTotals(t *testing.T) {
+	ov, byLang := tokeiLocOverview(t)
+
+	for _, s := range byLang {
+		if s.Lines != s.Code+s.Comments+s.Blanks {
+			t.Fatalf("line invariant broken for %s: %+v", s.Language, s)
+		}
+	}
+	if ov.LocTotal.Files != 3 || ov.LocTotal.Lines != 17 || ov.LocTotal.Code != 8 ||
+		ov.LocTotal.Comments != 7 || ov.LocTotal.Blanks != 2 {
+		t.Fatalf("unexpected LocTotal: %+v", ov.LocTotal)
+	}
+	if ov.LocTotal.Lines != ov.LocTotal.Code+ov.LocTotal.Comments+ov.LocTotal.Blanks {
+		t.Fatalf("LocTotal invariant broken: %+v", ov.LocTotal)
+	}
+}
+
+// tokeiLocFixture builds the multi-language LOC fixture.
+func tokeiLocFixture(t *testing.T) map[string]ProjectLocStat {
+	t.Helper()
+	_, byLang := tokeiLocOverview(t)
+	return byLang
+}
+
+// tokeiLocOverview builds the fixture and returns the overview with per-language stats.
+func tokeiLocOverview(t *testing.T) (*ProjectOverview, map[string]ProjectLocStat) {
+	t.Helper()
 	tmp := t.TempDir()
-	// Go: 1 package line (code), 1 blank, 1 single-line comment, 2 multi-line block comment lines, 1 mixed code+comment (code), 1 string with comment syntax (code), 1 closing brace (code) -> 4 code, 3 comments, 1 blank, 8 lines
+	// Go: 1 package line (code), 1 blank, 1 single-line comment, 2 block comment lines,
+	// 1 mixed code+comment (code), 1 string with comment syntax (code), 1 closing brace (code).
 	mustWriteFile(t, filepath.Join(tmp, "main.go"), strings.Join([]string{
 		"package main",
 		"",
@@ -239,7 +336,7 @@ func TestProjectOverviewTokeiLOCCountsAndSyntax(t *testing.T) {
 		"func main() {}",
 		"}",
 	}, "\n")+"\n")
-	// Rust with nested block comments and lifetime 'a (must not trigger unclosed string): 2 code, 3 comments, 0 blanks, 5 lines
+	// Rust with nested block comments and lifetime 'a: 2 code, 3 comments, 0 blanks, 5 lines.
 	mustWriteFile(t, filepath.Join(tmp, "lib.rs"), strings.Join([]string{
 		"/* outer /* nested */ still comment",
 		"   end outer */",
@@ -267,29 +364,8 @@ func TestProjectOverviewTokeiLOCCountsAndSyntax(t *testing.T) {
 	byLang := map[string]ProjectLocStat{}
 	for _, s := range ov.LocLanguages {
 		byLang[s.Language] = s
-		if s.Lines != s.Code+s.Comments+s.Blanks {
-			t.Fatalf("line invariant broken for %s: %+v", s.Language, s)
-		}
 	}
-
-	goStat := byLang["Go"]
-	if goStat.Files != 1 || goStat.Lines != 8 || goStat.Code != 4 || goStat.Comments != 3 || goStat.Blanks != 1 {
-		t.Fatalf("unexpected Go LOC stat: %+v", goStat)
-	}
-	rsStat := byLang["Rust"]
-	if rsStat.Files != 1 || rsStat.Lines != 5 || rsStat.Code != 2 || rsStat.Comments != 3 || rsStat.Blanks != 0 {
-		t.Fatalf("unexpected Rust LOC stat: %+v", rsStat)
-	}
-	pyStat := byLang["Python"]
-	if pyStat.Files != 1 || pyStat.Lines != 4 || pyStat.Code != 2 || pyStat.Comments != 1 || pyStat.Blanks != 1 {
-		t.Fatalf("unexpected Python LOC stat: %+v", pyStat)
-	}
-	if ov.LocTotal.Files != 3 || ov.LocTotal.Lines != 17 || ov.LocTotal.Code != 8 || ov.LocTotal.Comments != 7 || ov.LocTotal.Blanks != 2 {
-		t.Fatalf("unexpected LocTotal: %+v", ov.LocTotal)
-	}
-	if ov.LocTotal.Lines != ov.LocTotal.Code+ov.LocTotal.Comments+ov.LocTotal.Blanks {
-		t.Fatalf("LocTotal invariant broken: %+v", ov.LocTotal)
-	}
+	return ov, byLang
 }
 
 func TestProjectOverviewScanCacheHitsAndInvalidatesOnChange(t *testing.T) {
@@ -321,8 +397,8 @@ func TestProjectOverviewScanCacheHitsAndInvalidatesOnChange(t *testing.T) {
 	updated := "package main\nfunc main() {}\nfunc extra() {}\n"
 	mustWriteFile(t, mainPath, updated)
 	future := time.Now().Add(2 * time.Second)
-	if err := os.Chtimes(mainPath, future, future); err != nil {
-		t.Fatal(err)
+	if chtimesErr := os.Chtimes(mainPath, future, future); chtimesErr != nil {
+		t.Fatal(chtimesErr)
 	}
 
 	third, err := svc.ProjectOverview(root)

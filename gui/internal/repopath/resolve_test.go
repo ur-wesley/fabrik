@@ -112,6 +112,25 @@ func TestResolveAmbiguousBasename(t *testing.T) {
 	}
 }
 
+func TestResolveBlocksSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "secret.txt")
+	if err := os.WriteFile(outside, []byte("top-secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(repo, "leak.txt")
+	if err := os.Symlink(outside, linkPath); err != nil {
+		t.Skipf("symlinks unavailable in this environment: %v", err)
+	}
+	if _, err := Resolve(repo, "leak.txt"); err == nil {
+		t.Fatal("expected symlink escaping repository to be rejected")
+	}
+}
+
 func TestExpandHomeAndNormalizeCrossPlatform(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {

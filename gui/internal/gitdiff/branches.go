@@ -9,28 +9,29 @@ import (
 	"strings"
 )
 
-const branchFormat = "%(refname)%1f%(refname:short)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:iso-strict)%1f%(contents:subject)%1e"
+const branchFormat = "%(refname)%1f%(refname:short)%1f%(objectname:short)%1f%(upstream:short)%1f" +
+	"%(upstream:track)%1f%(HEAD)%1f%(committerdate:iso-strict)%1f%(contents:subject)%1e"
 
 // Branch describes one local or remote-tracking branch.
 type Branch struct {
 	Name        string `json:"name"`
 	ShortSHA    string `json:"short_sha"`
 	Upstream    string `json:"upstream,omitempty"`
+	Subject     string `json:"subject"`
+	CommittedAt string `json:"committed_at"`
 	Ahead       int    `json:"ahead"`
 	Behind      int    `json:"behind"`
 	Gone        bool   `json:"gone"`
 	Current     bool   `json:"current"`
 	Remote      bool   `json:"remote"`
-	Subject     string `json:"subject"`
-	CommittedAt string `json:"committed_at"`
 }
 
 // BranchList holds the local and remote-tracking branches of a repository.
 type BranchList struct {
 	Current  string   `json:"current"`
-	Detached bool     `json:"detached"`
 	Local    []Branch `json:"local"`
 	Remote   []Branch `json:"remote"`
+	Detached bool     `json:"detached"`
 }
 
 // Branches lists local and remote-tracking branches.

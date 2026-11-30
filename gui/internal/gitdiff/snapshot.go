@@ -17,7 +17,11 @@ func (s *Service) GetDiff(repoPath, scope string, ignoreWhitespace bool) (*Snaps
 }
 
 // GetDiffContext inspects a git repository's diff while honoring ctx cancellation.
-func (s *Service) GetDiffContext(ctx context.Context, repoPath, scope string, ignoreWhitespace bool) (*Snapshot, error) {
+func (s *Service) GetDiffContext(
+	ctx context.Context,
+	repoPath, scope string,
+	ignoreWhitespace bool,
+) (*Snapshot, error) {
 	repo, err := validateGitRepo(repoPath)
 	if err != nil {
 		return nil, err
@@ -28,70 +32,30 @@ func (s *Service) GetDiffContext(ctx context.Context, repoPath, scope string, ig
 		normScope = "working"
 	}
 
-	diffArgs := []string{"diff", "--no-color", "--find-renames"}
-	statArgs := []string{"diff", "--numstat", "--find-renames"}
-	nameArgs := []string{"diff", "--name-status", "--find-renames"}
-	if ignoreWhitespace {
-		diffArgs = append(diffArgs, "-w")
-		statArgs = append(statArgs, "-w")
-	}
-
 	hasHead := gitHasHead(ctx, repo)
-	baseRef := ""
-	includeUntracked := false
-	staged := false
-
-	switch normScope {
-	case "staged":
-		staged = true
-		if hasHead {
-			diffArgs = append(diffArgs, "--cached", "HEAD")
-			statArgs = append(statArgs, "--cached", "HEAD")
-			nameArgs = append(nameArgs, "--cached", "HEAD")
-		} else {
-			diffArgs = append(diffArgs, "--cached")
-			statArgs = append(statArgs, "--cached")
-			nameArgs = append(nameArgs, "--cached")
-		}
-	case "unstaged":
-		includeUntracked = true
-	case "branch":
-		if !hasHead {
-			return &Snapshot{Scope: normScope, Files: []FileStat{}}, nil
-		}
-		baseRef = resolveBranchBaseRef(ctx, repo)
-		rng := baseRef + "..HEAD"
-		diffArgs = append(diffArgs, rng)
-		statArgs = append(statArgs, rng)
-		nameArgs = append(nameArgs, rng)
-	default:
-		normScope = "working"
-		includeUntracked = true
-		if hasHead {
-			diffArgs = append(diffArgs, "HEAD")
-			statArgs = append(statArgs, "HEAD")
-			nameArgs = append(nameArgs, "HEAD")
-		}
+	plan := resolveDiffScope(ctx, repo, normScope, hasHead, ignoreWhitespace)
+	if plan.empty {
+		return &Snapshot{Scope: plan.normScope, Files: []FileStat{}}, nil
 	}
 
-	rawDiff, err := runGit(ctx, repo, diffArgs...)
+	rawDiff, err := runGit(ctx, repo, plan.diffArgs...)
 	if err != nil {
 		return nil, err
 	}
-	numRaw, err := runGit(ctx, repo, statArgs...)
+	numRaw, err := runGit(ctx, repo, plan.statArgs...)
 	if err != nil {
 		return nil, err
 	}
-	nameRaw, err := runGit(ctx, repo, nameArgs...)
+	nameRaw, err := runGit(ctx, repo, plan.nameArgs...)
 	if err != nil {
 		return nil, err
 	}
-	files := parseGitNameStatus(nameRaw, parseGitNumstat(numRaw), staged)
+	files := parseGitNameStatus(nameRaw, parseGitNumstat(numRaw), plan.staged)
 
 	var diffBuf strings.Builder
 	diffBuf.WriteString(rawDiff)
 
-	if includeUntracked {
+	if plan.includeUntracked {
 		files = appendUntrackedFiles(ctx, repo, files, &diffBuf)
 	}
 
@@ -116,14 +80,76 @@ func (s *Service) GetDiffContext(ctx context.Context, repoPath, scope string, ig
 	}
 
 	return &Snapshot{
-		Scope:     normScope,
-		BaseRef:   baseRef,
+		Scope:     plan.normScope,
+		BaseRef:   plan.baseRef,
 		RawDiff:   fullRaw,
 		Files:     files,
 		TotalAdds: totalAdds,
 		TotalDels: totalDels,
 		Truncated: truncated,
 	}, nil
+}
+
+// diffScopePlan holds the git arguments and flags for one diff scope.
+type diffScopePlan struct {
+	baseRef          string
+	normScope        string
+	diffArgs         []string
+	statArgs         []string
+	nameArgs         []string
+	includeUntracked bool
+	staged           bool
+	empty            bool
+}
+
+// resolveDiffScope maps a scope name to the git arguments and flags GetDiffContext needs.
+func resolveDiffScope(
+	ctx context.Context,
+	repo, normScope string,
+	hasHead, ignoreWhitespace bool,
+) diffScopePlan {
+	plan := diffScopePlan{
+		diffArgs:  []string{"diff", "--no-color", "--find-renames"},
+		statArgs:  []string{"diff", "--numstat", "--find-renames"},
+		nameArgs:  []string{"diff", "--name-status", "--find-renames"},
+		normScope: normScope,
+	}
+	if ignoreWhitespace {
+		plan.diffArgs = append(plan.diffArgs, "-w")
+		plan.statArgs = append(plan.statArgs, "-w")
+	}
+	switch normScope {
+	case "staged":
+		plan.staged = true
+		cached := []string{"--cached"}
+		if hasHead {
+			cached = append(cached, "HEAD")
+		}
+		plan.diffArgs = append(plan.diffArgs, cached...)
+		plan.statArgs = append(plan.statArgs, cached...)
+		plan.nameArgs = append(plan.nameArgs, cached...)
+	case "unstaged":
+		plan.includeUntracked = true
+	case "branch":
+		if !hasHead {
+			plan.empty = true
+			return plan
+		}
+		plan.baseRef = resolveBranchBaseRef(ctx, repo)
+		rng := plan.baseRef + "..HEAD"
+		plan.diffArgs = append(plan.diffArgs, rng)
+		plan.statArgs = append(plan.statArgs, rng)
+		plan.nameArgs = append(plan.nameArgs, rng)
+	default:
+		plan.normScope = "working"
+		plan.includeUntracked = true
+		if hasHead {
+			plan.diffArgs = append(plan.diffArgs, "HEAD")
+			plan.statArgs = append(plan.statArgs, "HEAD")
+			plan.nameArgs = append(plan.nameArgs, "HEAD")
+		}
+	}
+	return plan
 }
 
 func appendUntrackedFiles(ctx context.Context, repo string, files []FileStat, diffBuf *strings.Builder) []FileStat {
@@ -149,7 +175,7 @@ func appendUntrackedFiles(ctx context.Context, repo string, files []FileStat, di
 		if serr != nil || info.IsDir() || info.Size() > maxFilePairBytes {
 			continue
 		}
-		data, ferr := os.ReadFile(abs)
+		data, ferr := os.ReadFile(abs) //nolint:gosec // abs validated via repo walk, size-checked
 		if ferr != nil {
 			continue
 		}

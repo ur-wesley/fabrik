@@ -26,6 +26,7 @@ const (
 	overviewMaxRecents   = 10
 )
 
+//nolint:gochecknoglobals // process-wide scan tables; immutable after init, safe for concurrent reads.
 var overviewIgnoredDirs = map[string]bool{
 	".git":          true,
 	"node_modules":  true,
@@ -53,6 +54,7 @@ var overviewIgnoredDirs = map[string]bool{
 	"obj":           true,
 }
 
+//nolint:gochecknoglobals // process-wide scan tables; immutable after init, safe for concurrent reads.
 var overviewKeyFileSet = map[string]bool{
 	"readme.md":          true,
 	"agents.md":          true,
@@ -79,6 +81,7 @@ var overviewKeyFileSet = map[string]bool{
 	"lefthook.yml":       true,
 }
 
+//nolint:gochecknoglobals // process-wide scan tables; immutable after init, safe for concurrent reads.
 var extToLanguage = map[string]string{
 	".go":     "Go",
 	".ts":     "TypeScript",
@@ -158,6 +161,16 @@ func (s *Service) ProjectOverview(repo string) (_ *ProjectOverview, retErr error
 	out.HasIssuesDB = fileExists(filepath.Join(clean, ".fabrik", "issues.db"))
 	out.HasGraphDB = fileExists(filepath.Join(clean, ".fabrik", "graph.db"))
 
+	s.collectOverviewScans(clean, out)
+
+	out.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
+	clone := *out
+	return &clone, nil
+}
+
+// collectOverviewScans fills out with tree, metadata, readme, git, sibling,
+// and task data gathered in parallel.
+func (s *Service) collectOverviewScans(clean string, out *ProjectOverview) {
 	var (
 		readmePath    string
 		readmeTitle   string
@@ -191,7 +204,11 @@ func (s *Service) ProjectOverview(repo string) (_ *ProjectOverview, retErr error
 	}()
 	go func() {
 		defer wg.Done()
-		taskDiscovery, _ = DiscoverRepoTasks(clean)
+		discovery, discoveryErr := DiscoverRepoTasks(clean)
+		if discoveryErr != nil {
+			discovery = nil
+		}
+		taskDiscovery = discovery
 	}()
 	wg.Wait()
 
@@ -204,9 +221,6 @@ func (s *Service) ProjectOverview(repo string) (_ *ProjectOverview, retErr error
 	if taskDiscovery != nil && taskDiscovery.Tasks != nil {
 		out.Tasks = taskDiscovery.Tasks
 	}
-	out.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
-	clone := *out
-	return &clone, nil
 }
 
 func emptyOverview(clean string) *ProjectOverview {
@@ -216,23 +230,23 @@ func emptyOverview(clean string) *ProjectOverview {
 		parent = ""
 	}
 	return &ProjectOverview{
-		RepoPath:      clean,
-		Name:          name,
-		Parent:        parent,
-		Languages:     []ProjectLanguageStat{},
-		AllLanguages:  []ProjectLanguageStat{},
-		LocLanguages:  []ProjectLocStat{},
-		TopDirs:       []ProjectDirStat{},
-		RecentFiles:   []ProjectFileItem{},
-		Specs:         []ProjectArtifactItem{},
-		Docs:          []ProjectArtifactItem{},
-		Flows:         []ProjectArtifactItem{},
-		KeyFiles:      []ProjectArtifactItem{},
-		Tasks:         []RepoTaskItem{},
-		Config:        ProjectConfigSummary{Apps: []string{}},
-		Git:           ProjectGitInfo{RecentCommits: []ProjectCommitInfo{}},
-		SiblingRepos:  []SiblingProjectEntry{},
-		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+		RepoPath:     clean,
+		Name:         name,
+		Parent:       parent,
+		Languages:    []ProjectLanguageStat{},
+		AllLanguages: []ProjectLanguageStat{},
+		LocLanguages: []ProjectLocStat{},
+		TopDirs:      []ProjectDirStat{},
+		RecentFiles:  []ProjectFileItem{},
+		Specs:        []ProjectArtifactItem{},
+		Docs:         []ProjectArtifactItem{},
+		Flows:        []ProjectArtifactItem{},
+		KeyFiles:     []ProjectArtifactItem{},
+		Tasks:        []RepoTaskItem{},
+		Config:       ProjectConfigSummary{Apps: []string{}},
+		Git:          ProjectGitInfo{RecentCommits: []ProjectCommitInfo{}},
+		SiblingRepos: []SiblingProjectEntry{},
+		GeneratedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 }
 
@@ -265,26 +279,26 @@ type recentFileCandidate struct {
 }
 
 type walkFileItem struct {
-	fullPath        string
-	rel             string
+	modTime         time.Time
+	locLang         string
 	name            string
 	dir             string
-	size            int64
-	modTime         time.Time
-	modUnixNano     int64
-	pre             linguistPreclass
-	tokeiIgnored    bool
-	classified      linguistClassification
-	headerChecked   bool
-	generatedHeader bool
+	fullPath        string
+	rel             string
 	headerLang      string
-	locChecked      bool
-	locOK           bool
-	locLang         string
-	lines           int
-	code            int
-	comments        int
+	pre             linguistPreclass
+	classified      linguistClassification
+	size            int64
 	blanks          int
+	comments        int
+	modUnixNano     int64
+	code            int
+	lines           int
+	generatedHeader bool
+	locOK           bool
+	headerChecked   bool
+	tokeiIgnored    bool
+	locChecked      bool
 	needHeaderRead  bool
 	wantTokeiRead   bool
 	tokeiAttempted  bool
@@ -296,7 +310,8 @@ func inspectHeaderMeta(pre linguistPreclass, header []byte) (generatedHeader boo
 	}
 	if pre.ext == ".h" {
 		s := string(header)
-		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") || strings.Contains(s, "class ") || strings.Contains(s, "std::") {
+		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") ||
+			strings.Contains(s, "class ") || strings.Contains(s, "std::") {
 			return false, "C++"
 		}
 		return false, "C"
@@ -311,22 +326,7 @@ func classifyFromHeaderMeta(pre linguistPreclass, generatedHeader bool, headerLa
 	if pre.excludedByPath || (pre.needHeader && generatedHeader) {
 		return linguistClassification{ExcludedAsBuildOrVendor: true}
 	}
-	langName := ""
-	if pre.langOverride != "" {
-		langName = pre.langOverride
-	} else if exact, ok := linguistExactFilename[pre.nameLower]; ok {
-		langName = exact
-	} else if pre.ext == ".h" {
-		if headerLang != "" {
-			langName = headerLang
-		} else {
-			langName = "C"
-		}
-	} else if mapped, ok := linguistByExt[pre.ext]; ok {
-		langName = mapped
-	} else if pre.ext == "" {
-		langName = headerLang
-	}
+	langName := resolveHeaderLangName(pre, headerLang)
 
 	if langName == "" {
 		return linguistClassification{
@@ -348,32 +348,32 @@ func classifyFromHeaderMeta(pre linguistPreclass, generatedHeader bool, headerLa
 	}
 }
 
+// resolveHeaderLangName picks the language name for classified content.
+func resolveHeaderLangName(pre linguistPreclass, headerLang string) string {
+	if pre.langOverride != "" {
+		return pre.langOverride
+	}
+	if exact, ok := linguistExactFilename[pre.nameLower]; ok {
+		return exact
+	}
+	if pre.ext == ".h" {
+		if headerLang != "" {
+			return headerLang
+		}
+		return "C"
+	}
+	if mapped, ok := linguistByExt[pre.ext]; ok {
+		return mapped
+	}
+	if pre.ext == "" {
+		return headerLang
+	}
+	return ""
+}
+
 func processScanJob(item *walkFileItem) {
 	if item.wantTokeiRead {
-		item.tokeiAttempted = true
-		data, err := os.ReadFile(item.fullPath)
-		if err != nil {
-			return
-		}
-		if item.needHeaderRead {
-			header := data
-			if len(header) > linguistHeaderPeekBytes {
-				header = header[:linguistHeaderPeekBytes]
-			}
-			item.generatedHeader, item.headerLang = inspectHeaderMeta(item.pre, header)
-			item.headerChecked = true
-			item.classified = classifyFromHeaderMeta(item.pre, item.generatedHeader, item.headerLang)
-		}
-		if item.classified.EligibleForAll && !item.classified.ExcludedAsBuildOrVendor {
-			lines, code, cmts, blanks, ok := countTokeiBytes(data, item.classified.Language)
-			item.locChecked = true
-			item.locOK = ok
-			item.locLang = item.classified.Language
-			item.lines = lines
-			item.code = code
-			item.comments = cmts
-			item.blanks = blanks
-		}
+		processTokeiScanJob(item)
 		return
 	}
 	if item.needHeaderRead {
@@ -384,84 +384,94 @@ func processScanJob(item *walkFileItem) {
 	}
 }
 
+// processTokeiScanJob reads the file for header inspection and LOC counting.
+func processTokeiScanJob(item *walkFileItem) {
+	item.tokeiAttempted = true
+	data, err := os.ReadFile(item.fullPath) //nolint:gosec // walk-discovered repo path
+	if err != nil {
+		return
+	}
+	if item.needHeaderRead {
+		header := data
+		if len(header) > linguistHeaderPeekBytes {
+			header = header[:linguistHeaderPeekBytes]
+		}
+		item.generatedHeader, item.headerLang = inspectHeaderMeta(item.pre, header)
+		item.headerChecked = true
+		item.classified = classifyFromHeaderMeta(item.pre, item.generatedHeader, item.headerLang)
+	}
+	if item.classified.EligibleForAll && !item.classified.ExcludedAsBuildOrVendor {
+		lines, code, cmts, blanks, ok := countTokeiBytes(data, item.classified.Language)
+		item.locChecked = true
+		item.locOK = ok
+		item.locLang = item.classified.Language
+		item.lines = lines
+		item.code = code
+		item.comments = cmts
+		item.blanks = blanks
+	}
+}
+
 func scanProjectTree(root string, out *ProjectOverview, cache *fileScanCache) {
-	attrRules := loadGitAttributes(root)
-	tokeiIgnores := loadTokeiIgnore(root)
-	codeFiles := map[string]int{}
-	codeBytes := map[string]int64{}
-	allFiles := map[string]int{}
-	allBytes := map[string]int64{}
-	locAcc := map[string]*ProjectLocStat{}
-	locScannedFiles := 0
-	var locScannedBytes int64
-	topDirs := map[string]*ProjectDirStat{}
-	recents := make([]recentFileCandidate, 0, 64)
-	items := make([]walkFileItem, 0, 256)
+	sc := newTreeScan(out, root)
+	sc.collectWalkItems(root)
+	pendingIdxs := sc.planScanJobs(cache)
+	runPendingScanJobs(sc.items, pendingIdxs)
+	sc.aggregateResults(cache)
 
-	_ = filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if fullPath == root {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if overviewIgnoredDirs[strings.ToLower(name)] {
-				return filepath.SkipDir
-			}
-			out.DirCount++
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		if out.FileCount >= overviewWalkMaxFiles {
-			out.WalkTruncated = true
-			return fs.SkipAll
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		size := info.Size()
-		modTime := info.ModTime()
-		out.FileCount++
-		out.TotalBytes += size
-
-		relOS, err := filepath.Rel(root, fullPath)
-		if err != nil {
-			return nil
-		}
-		rel := filepath.ToSlash(relOS)
-		dir := path.Dir(rel)
-		if dir == "." {
-			dir = ""
-		}
-		pre := preclassifyFileLinguist(rel, name, attrRules)
-		tokeiIgnored := pre.excludedByPath || matchesTokeiIgnore(tokeiIgnores, rel)
-
-		items = append(items, walkFileItem{
-			fullPath:     fullPath,
-			rel:          rel,
-			name:         name,
-			dir:          dir,
-			size:         size,
-			modTime:      modTime,
-			modUnixNano:  modTime.UnixNano(),
-			pre:          pre,
-			tokeiIgnored: tokeiIgnored,
-		})
-		return nil
+	out.Languages, out.LanguageTotalBytes = buildLinguistStats(sc.codeFiles, sc.codeBytes)
+	out.AllLanguages, _ = buildLinguistStats(sc.allFiles, sc.allBytes)
+	out.LocLanguages, out.LocTotal = buildTokeiStats(sc.locAcc)
+	out.TopDirs = buildTopDirStats(sc.topDirs)
+	out.RecentFiles = buildRecentFiles(sc.recents)
+	sort.Slice(out.KeyFiles, func(i, j int) bool {
+		return strings.ToLower(out.KeyFiles[i].Name) < strings.ToLower(out.KeyFiles[j].Name)
 	})
+}
 
-	pendingIdxs := make([]int, 0, len(items))
+// treeScan holds the aggregation state for one scanProjectTree pass.
+type treeScan struct {
+	out             *ProjectOverview
+	codeFiles       map[string]int
+	codeBytes       map[string]int64
+	allFiles        map[string]int
+	allBytes        map[string]int64
+	locAcc          map[string]*ProjectLocStat
+	topDirs         map[string]*ProjectDirStat
+	attrRules       []gitAttrRule
+	tokeiIgnores    []string
+	recents         []recentFileCandidate
+	items           []walkFileItem
+	locScannedFiles int
+	locScannedBytes int64
+}
+
+// newTreeScan initializes empty aggregation state for out.
+func newTreeScan(out *ProjectOverview, root string) *treeScan {
+	return &treeScan{
+		out:          out,
+		attrRules:    loadGitAttributes(root),
+		tokeiIgnores: loadTokeiIgnore(root),
+		codeFiles:    map[string]int{},
+		codeBytes:    map[string]int64{},
+		allFiles:     map[string]int{},
+		allBytes:     map[string]int64{},
+		locAcc:       map[string]*ProjectLocStat{},
+		topDirs:      map[string]*ProjectDirStat{},
+		recents:      make([]recentFileCandidate, 0, 64),
+		items:        make([]walkFileItem, 0, 256),
+	}
+}
+
+// planScanJobs classifies scanned files, reuses cache entries, and returns
+// the indexes still needing header/LOC reads.
+func (sc *treeScan) planScanJobs(cache *fileScanCache) []int {
+	pendingIdxs := make([]int, 0, len(sc.items))
 	plannedLocFiles := 0
 	var plannedLocBytes int64
 
-	for i := range items {
-		it := &items[i]
+	for i := range sc.items {
+		it := &sc.items[i]
 		if it.pre.excludedByPath {
 			it.classified = linguistClassification{ExcludedAsBuildOrVendor: true}
 			continue
@@ -492,24 +502,46 @@ func scanProjectTree(root string, out *ProjectOverview, cache *fileScanCache) {
 			continue
 		}
 
-		if it.classified.EligibleForAll && !it.classified.ExcludedAsBuildOrVendor && !it.tokeiIgnored {
-			if hasCached && cached.locChecked && cached.locLang == it.classified.Language {
-				it.locChecked = true
-				it.locOK = cached.locOK
-				it.locLang = cached.locLang
-				it.lines = cached.lines
-				it.code = cached.code
-				it.comments = cached.comments
-				it.blanks = cached.blanks
-			} else if canPlanTokei {
-				it.wantTokeiRead = true
-				plannedLocFiles++
-				plannedLocBytes += it.size
-				pendingIdxs = append(pendingIdxs, i)
-			}
-		}
+		planItemLoc(it, hasCached, cached, canPlanTokei, &plannedLocFiles, &plannedLocBytes, &pendingIdxs, i)
 	}
 
+	return pendingIdxs
+}
+
+// planItemLoc reuses cached LOC data or schedules a tokei read for one eligible file.
+func planItemLoc(
+	it *walkFileItem,
+	hasCached bool,
+	cached fileScanEntry,
+	canPlanTokei bool,
+	plannedLocFiles *int,
+	plannedLocBytes *int64,
+	pendingIdxs *[]int,
+	i int,
+) {
+	if !it.classified.EligibleForAll || it.classified.ExcludedAsBuildOrVendor || it.tokeiIgnored {
+		return
+	}
+	if hasCached && cached.locChecked && cached.locLang == it.classified.Language {
+		it.locChecked = true
+		it.locOK = cached.locOK
+		it.locLang = cached.locLang
+		it.lines = cached.lines
+		it.code = cached.code
+		it.comments = cached.comments
+		it.blanks = cached.blanks
+		return
+	}
+	if canPlanTokei {
+		it.wantTokeiRead = true
+		*plannedLocFiles++
+		*plannedLocBytes += it.size
+		*pendingIdxs = append(*pendingIdxs, i)
+	}
+}
+
+// runPendingScanJobs processes header/LOC reads inline or across a worker pool.
+func runPendingScanJobs(items []walkFileItem, pendingIdxs []int) {
 	if len(pendingIdxs) <= 8 {
 		for _, idx := range pendingIdxs {
 			processScanJob(&items[idx])
@@ -543,119 +575,201 @@ func scanProjectTree(root string, out *ProjectOverview, cache *fileScanCache) {
 		}
 		wg.Wait()
 	}
+}
 
-	cacheUpdates := make(map[string]fileScanEntry, len(pendingIdxs))
-	for i := range items {
-		it := &items[i]
+// aggregateResults folds scanned items into language/LOC/dir/file stats and caches scan entries.
+func (sc *treeScan) aggregateResults(cache *fileScanCache) {
+	cacheUpdates := make(map[string]fileScanEntry, len(sc.items))
+	for i := range sc.items {
+		it := &sc.items[i]
 		classified := it.classified
 		if classified.EligibleForCode {
-			codeFiles[classified.Language]++
-			codeBytes[classified.Language] += it.size
+			sc.codeFiles[classified.Language]++
+			sc.codeBytes[classified.Language] += it.size
 		}
-		if classified.EligibleForAll && !classified.ExcludedAsBuildOrVendor {
-			allFiles[classified.Language]++
-			allBytes[classified.Language] += it.size
-			if !it.tokeiIgnored {
-				if locScannedFiles >= tokeiMaxFiles || locScannedBytes+it.size > tokeiMaxTotalBytes {
-					out.LocTruncated = true
-				} else {
-					lines, code, cmts, blanks, ok := it.lines, it.code, it.comments, it.blanks, it.locOK
-					if !it.locChecked && !it.tokeiAttempted {
-						lines, code, cmts, blanks, ok = countTokeiFile(it.fullPath, classified.Language, it.size)
-						if it.size > 0 && it.size <= tokeiMaxFileBytes {
-							it.locChecked = true
-							it.locOK = ok
-							it.locLang = classified.Language
-							it.lines, it.code, it.comments, it.blanks = lines, code, cmts, blanks
-						}
-					}
-					if ok {
-						locScannedFiles++
-						locScannedBytes += it.size
-						entry := locAcc[classified.Language]
-						if entry == nil {
-							entry = &ProjectLocStat{
-								Language: classified.Language,
-								Color:    colorForLanguage(classified.Language),
-							}
-							locAcc[classified.Language] = entry
-						}
-						entry.Files++
-						entry.Lines += lines
-						entry.Code += code
-						entry.Comments += cmts
-						entry.Blanks += blanks
-					}
-				}
-			}
-		}
+		sc.accumulateAll(it, classified)
 
-		if it.needHeaderRead || it.locChecked {
-			if it.headerChecked || it.locChecked {
-				cacheUpdates[it.fullPath] = fileScanEntry{
-					size:            it.size,
-					modUnixNano:     it.modUnixNano,
-					headerChecked:   it.headerChecked,
-					generatedHeader: it.generatedHeader,
-					headerLang:      it.headerLang,
-					locChecked:      it.locChecked,
-					locOK:           it.locOK,
-					locLang:         it.locLang,
-					lines:           it.lines,
-					code:            it.code,
-					comments:        it.comments,
-					blanks:          it.blanks,
-				}
-			}
+		if entry, ok := cacheEntryForItem(it); ok {
+			cacheUpdates[it.fullPath] = entry
 		}
 
 		lang := classified.Language
 		if lang == "" {
 			lang = languageForFile(it.name)
 		}
-
-		if it.dir == "" {
-			if overviewKeyFileSet[strings.ToLower(it.name)] {
-				out.KeyFiles = append(out.KeyFiles, ProjectArtifactItem{
-					Name:       it.name,
-					Path:       it.rel,
-					Kind:       "manifest",
-					SizeBytes:  it.size,
-					ModifiedAt: it.modTime.UTC().Format(time.RFC3339),
-				})
-			}
-		} else {
-			top := strings.SplitN(it.rel, "/", 2)[0]
-			stat := topDirs[top]
-			if stat == nil {
-				stat = &ProjectDirStat{Name: top, Path: top}
-				topDirs[top] = stat
-			}
-			stat.Files++
-			stat.Bytes += it.size
-		}
-
-		recents = append(recents, recentFileCandidate{
-			modUnix: it.modUnixNano,
-			item: ProjectFileItem{
-				Path:       it.rel,
-				Name:       it.name,
-				Dir:        it.dir,
-				SizeBytes:  it.size,
-				ModifiedAt: it.modTime.UTC().Format(time.RFC3339),
-				Language:   lang,
-			},
-		})
+		sc.recordFilePlacement(it, lang)
 	}
 	cache.putBatch(cacheUpdates)
+}
 
-	out.Languages, out.LanguageTotalBytes = buildLinguistStats(codeFiles, codeBytes)
-	out.AllLanguages, _ = buildLinguistStats(allFiles, allBytes)
-	out.LocLanguages, out.LocTotal = buildTokeiStats(locAcc)
-	out.TopDirs = buildTopDirStats(topDirs)
-	out.RecentFiles = buildRecentFiles(recents)
-	sort.Slice(out.KeyFiles, func(i, j int) bool {
-		return strings.ToLower(out.KeyFiles[i].Name) < strings.ToLower(out.KeyFiles[j].Name)
+// accumulateAll folds one item into the all-languages stats and LOC tracking.
+func (sc *treeScan) accumulateAll(it *walkFileItem, classified linguistClassification) {
+	if !classified.EligibleForAll || classified.ExcludedAsBuildOrVendor {
+		return
+	}
+	sc.allFiles[classified.Language]++
+	sc.allBytes[classified.Language] += it.size
+	sc.accumulateLoc(it, classified)
+}
+
+// accumulateLoc counts LOC for one eligible file unless over budget.
+func (sc *treeScan) accumulateLoc(it *walkFileItem, classified linguistClassification) {
+	if it.tokeiIgnored {
+		return
+	}
+	if sc.locScannedFiles >= tokeiMaxFiles || sc.locScannedBytes+it.size > tokeiMaxTotalBytes {
+		sc.out.LocTruncated = true
+		return
+	}
+	lines, code, cmts, blanks, ok := it.lines, it.code, it.comments, it.blanks, it.locOK
+	if !it.locChecked && !it.tokeiAttempted {
+		lines, code, cmts, blanks, ok = countTokeiFile(it.fullPath, classified.Language, it.size)
+		if it.size > 0 && it.size <= tokeiMaxFileBytes {
+			it.locChecked = true
+			it.locOK = ok
+			it.locLang = classified.Language
+			it.lines, it.code, it.comments, it.blanks = lines, code, cmts, blanks
+		}
+	}
+	if !ok {
+		return
+	}
+	sc.locScannedFiles++
+	sc.locScannedBytes += it.size
+	entry := sc.locAcc[classified.Language]
+	if entry == nil {
+		entry = &ProjectLocStat{
+			Language: classified.Language,
+			Color:    colorForLanguage(classified.Language),
+		}
+		sc.locAcc[classified.Language] = entry
+	}
+	entry.Files++
+	entry.Lines += lines
+	entry.Code += code
+	entry.Comments += cmts
+	entry.Blanks += blanks
+}
+
+// cacheEntryForItem builds the cache entry for a scanned item when worth storing.
+func cacheEntryForItem(it *walkFileItem) (fileScanEntry, bool) {
+	if !it.needHeaderRead && !it.locChecked {
+		return fileScanEntry{}, false
+	}
+	if !it.headerChecked && !it.locChecked {
+		return fileScanEntry{}, false
+	}
+	return fileScanEntry{
+		size:            it.size,
+		modUnixNano:     it.modUnixNano,
+		headerChecked:   it.headerChecked,
+		generatedHeader: it.generatedHeader,
+		headerLang:      it.headerLang,
+		locChecked:      it.locChecked,
+		locOK:           it.locOK,
+		locLang:         it.locLang,
+		lines:           it.lines,
+		code:            it.code,
+		comments:        it.comments,
+		blanks:          it.blanks,
+	}, true
+}
+
+// recordFilePlacement files one item into key files, top dirs, and recents.
+func (sc *treeScan) recordFilePlacement(it *walkFileItem, lang string) {
+	if it.dir == "" {
+		if overviewKeyFileSet[strings.ToLower(it.name)] {
+			sc.out.KeyFiles = append(sc.out.KeyFiles, ProjectArtifactItem{
+				Name:       it.name,
+				Path:       it.rel,
+				Kind:       "manifest",
+				SizeBytes:  it.size,
+				ModifiedAt: it.modTime.UTC().Format(time.RFC3339),
+			})
+		}
+	} else {
+		top := strings.SplitN(it.rel, "/", 2)[0]
+		stat := sc.topDirs[top]
+		if stat == nil {
+			stat = &ProjectDirStat{Name: top, Path: top}
+			sc.topDirs[top] = stat
+		}
+		stat.Files++
+		stat.Bytes += it.size
+	}
+
+	sc.recents = append(sc.recents, recentFileCandidate{
+		modUnix: it.modUnixNano,
+		item: ProjectFileItem{
+			Path:       it.rel,
+			Name:       it.name,
+			Dir:        it.dir,
+			SizeBytes:  it.size,
+			ModifiedAt: it.modTime.UTC().Format(time.RFC3339),
+			Language:   lang,
+		},
+	})
+}
+
+// collectWalkItems walks root and records one walkFileItem per regular file.
+func (sc *treeScan) collectWalkItems(root string) {
+	//nolint:errcheck // best-effort: unreadable paths are skipped in the callback; nothing to report.
+	_ = filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil //nolint:nilerr // skip unreadable paths, continue walk
+		}
+		if fullPath == root {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if overviewIgnoredDirs[strings.ToLower(name)] {
+				return filepath.SkipDir
+			}
+			sc.out.DirCount++
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if sc.out.FileCount >= overviewWalkMaxFiles {
+			sc.out.WalkTruncated = true
+			return fs.SkipAll
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return nil //nolint:nilerr // skip entries with unreadable metadata, continue walk
+		}
+		size := info.Size()
+		modTime := info.ModTime()
+		sc.out.FileCount++
+		sc.out.TotalBytes += size
+
+		relOS, err := filepath.Rel(root, fullPath)
+		if err != nil {
+			return nil //nolint:nilerr // skip paths that escape root, continue walk
+		}
+		rel := filepath.ToSlash(relOS)
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		pre := preclassifyFileLinguist(rel, name, sc.attrRules)
+		tokeiIgnored := pre.excludedByPath || matchesTokeiIgnore(sc.tokeiIgnores, rel)
+
+		sc.items = append(sc.items, walkFileItem{
+			fullPath:     fullPath,
+			rel:          rel,
+			name:         name,
+			dir:          dir,
+			size:         size,
+			modTime:      modTime,
+			modUnixNano:  modTime.UnixNano(),
+			pre:          pre,
+			tokeiIgnored: tokeiIgnored,
+		})
+		return nil
 	})
 }
 
@@ -723,7 +837,7 @@ func scanFabrikMetadata(root string, out *ProjectOverview) {
 	sortArtifactsByModDesc(out.Flows)
 	out.FlowCount = len(out.Flows)
 
-	cfgBytes, err := os.ReadFile(filepath.Join(root, ".fabrik", "config.yaml"))
+	cfgBytes, err := os.ReadFile(filepath.Join(root, ".fabrik", "config.yaml")) //nolint:gosec // repo config path
 	if err == nil {
 		var parsed rawFabrikConfig
 		if yaml.Unmarshal(cfgBytes, &parsed) == nil {
@@ -785,7 +899,7 @@ func sortArtifactsByModDesc(items []ProjectArtifactItem) {
 func readReadmeSummary(root string) (string, string, string) {
 	for _, candidate := range []string{"README.md", "readme.md", "README.MD"} {
 		p := filepath.Join(root, candidate)
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) //nolint:gosec // fixed README names under root
 		if err != nil {
 			continue
 		}
@@ -845,11 +959,10 @@ func parseReadmeExcerpt(raw string) (string, string) {
 // truncateMarkdownSafe shortens excerpt to at most limit bytes on a word boundary
 // without slicing through a UTF-8 rune or leaving an unclosed inline markdown link.
 func truncateMarkdownSafe(excerpt string, limit int) string {
-	runes := []rune(excerpt)
 	cut := len(excerpt)
 	if len(excerpt) > limit {
 		byteCount := 0
-		for _, r := range runes {
+		for _, r := range excerpt {
 			rw := len(string(r))
 			if byteCount+rw > limit-3 {
 				cut = byteCount
@@ -874,7 +987,7 @@ func truncateMarkdownSafe(excerpt string, limit int) string {
 func runOverviewGit(ctx context.Context, repo string, args ...string) (string, bool) {
 	cctx, cancel := context.WithTimeout(ctx, overviewGitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "git", args...)
+	cmd := exec.CommandContext(cctx, "git", args...) //nolint:gosec // fixed git binary and subcommands
 	proc.HideWindow(cmd)
 	cmd.Dir = repo
 	cmd.Env = repopath.GitEnv()
@@ -1053,6 +1166,9 @@ func (s *Service) ListRepoDir(repo, relDir string) (*RepoDirListing, error) {
 	if relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
 		return nil, os.ErrPermission
 	}
+	if symErr := repopath.VerifyContainedSymlinks(absRepo, absTarget); symErr != nil {
+		return nil, os.ErrPermission
+	}
 	cleanRel := ""
 	if relCheck != "." {
 		cleanRel = filepath.ToSlash(relCheck)
@@ -1060,41 +1176,14 @@ func (s *Service) ListRepoDir(repo, relDir string) (*RepoDirListing, error) {
 
 	dirEntries, err := os.ReadDir(absTarget)
 	if err != nil {
-		return &RepoDirListing{RepoPath: clean, RelDir: cleanRel, Entries: []RepoDirEntry{}}, nil
+		return nil, err
 	}
 
 	entries := make([]RepoDirEntry, 0, len(dirEntries))
 	for _, de := range dirEntries {
-		name := de.Name()
-		lower := strings.ToLower(name)
-		if lower == ".git" || lower == ".dolt" {
-			continue
+		if entry, ok := repoDirEntry(absRepo, absTarget, cleanRel, de); ok {
+			entries = append(entries, entry)
 		}
-		isDir := dirEntryIsDir(absTarget, de)
-		var size int64
-		var modAt string
-		if info, ierr := de.Info(); ierr == nil {
-			if !isDir {
-				size = info.Size()
-			}
-			modAt = info.ModTime().UTC().Format(time.RFC3339)
-		}
-		entryPath := name
-		if cleanRel != "" {
-			entryPath = cleanRel + "/" + name
-		}
-		lang := ""
-		if !isDir {
-			lang = languageForFile(name)
-		}
-		entries = append(entries, RepoDirEntry{
-			Name:       name,
-			Path:       entryPath,
-			IsDir:      isDir,
-			SizeBytes:  size,
-			ModifiedAt: modAt,
-			Language:   lang,
-		})
 	}
 
 	sort.Slice(entries, func(i, j int) bool {
@@ -1117,4 +1206,43 @@ func (s *Service) ListRepoDir(repo, relDir string) (*RepoDirListing, error) {
 		RelDir:   cleanRel,
 		Entries:  entries,
 	}, nil
+}
+
+// repoDirEntry builds one RepoDirListing entry; ok=false skips VCS metadata dirs and escaping symlinks.
+func repoDirEntry(absRepo, absTarget, cleanRel string, de os.DirEntry) (RepoDirEntry, bool) {
+	name := de.Name()
+	lower := strings.ToLower(name)
+	if lower == ".git" || lower == ".dolt" {
+		return RepoDirEntry{}, false
+	}
+	if de.Type()&os.ModeSymlink != 0 {
+		if err := repopath.VerifyContainedSymlinks(absRepo, filepath.Join(absTarget, name)); err != nil {
+			return RepoDirEntry{}, false
+		}
+	}
+	isDir := dirEntryIsDir(absTarget, de)
+	var size int64
+	var modAt string
+	if info, ierr := de.Info(); ierr == nil {
+		if !isDir {
+			size = info.Size()
+		}
+		modAt = info.ModTime().UTC().Format(time.RFC3339)
+	}
+	entryPath := name
+	if cleanRel != "" {
+		entryPath = cleanRel + "/" + name
+	}
+	lang := ""
+	if !isDir {
+		lang = languageForFile(name)
+	}
+	return RepoDirEntry{
+		Name:       name,
+		Path:       entryPath,
+		IsDir:      isDir,
+		SizeBytes:  size,
+		ModifiedAt: modAt,
+		Language:   lang,
+	}, true
 }

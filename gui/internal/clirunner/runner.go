@@ -25,9 +25,9 @@ const (
 
 // Runner resolves the fabrik CLI binary and executes subcommands cleanly with timeouts and hidden console windows.
 type Runner struct {
-	mu       sync.RWMutex
-	cacheEnv string
 	cache    map[string]string
+	cacheEnv string
+	mu       sync.RWMutex
 }
 
 // New constructs a Runner with an empty binary resolution cache.
@@ -95,7 +95,7 @@ func (r *Runner) RunTimeout(repo string, timeout time.Duration, args ...string) 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // resolved CLI binary, trusted subcommands
 	proc.HideWindow(cmd)
 	if repo != "" {
 		cmd.Dir = repo
@@ -117,7 +117,7 @@ func (r *Runner) RunCheck(repo string, args ...string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // resolved CLI binary, trusted subcommands
 	proc.HideWindow(cmd)
 	if repo != "" {
 		cmd.Dir = repo
@@ -145,7 +145,13 @@ func (r *Runner) RunCheck(repo string, args ...string) ([]byte, bool, error) {
 	return nil, false, r.buildRunError(repo, bin, DefaultTimeout, args, stderr.String(), err, ctx.Err())
 }
 
-func (r *Runner) buildRunError(repo, bin string, timeout time.Duration, args []string, rawStderr string, err, ctxErr error) *ServiceError {
+func (r *Runner) buildRunError(
+	repo, bin string,
+	timeout time.Duration,
+	args []string,
+	rawStderr string,
+	err, ctxErr error,
+) *ServiceError {
 	errText := strings.TrimSpace(rawStderr)
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		errText = fmt.Sprintf("command timed out after %s", timeout)

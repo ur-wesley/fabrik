@@ -15,6 +15,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
 
+//nolint:gochecknoglobals // process-wide extension table; immutable after init, safe for concurrent reads.
 var windowsExecutableExts = map[string]bool{
 	".exe": true,
 	".cmd": true,
@@ -24,6 +25,7 @@ var windowsExecutableExts = map[string]bool{
 	".msi": true,
 }
 
+//nolint:gochecknoglobals // process-wide extension table; immutable after init, safe for concurrent reads.
 var imageExts = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",
@@ -167,6 +169,13 @@ func BuildExecutableCandidates(command, workingDir string, extraPaths []string) 
 	}
 
 	base := filepath.Base(cleanCmd)
+	pushExtraPathCandidates(push, extraPaths, cleanCmd, base)
+
+	return candidates
+}
+
+// pushExtraPathCandidates appends existing executables from extraPaths for cleanCmd and its basename.
+func pushExtraPathCandidates(push func(string), extraPaths []string, cleanCmd, base string) {
 	for _, dir := range extraPaths {
 		dir = repopath.ExpandHome(strings.TrimSpace(dir))
 		if dir == "" {
@@ -179,19 +188,23 @@ func BuildExecutableCandidates(command, workingDir string, extraPaths []string) 
 			}
 		}
 		if runtime.GOOS == "windows" {
-			lowerBase := strings.ToLower(base)
-			for _, ext := range []string{".exe", ".cmd", ".bat", ".com", ".ps1"} {
-				if !strings.HasSuffix(lowerBase, ext) {
-					cand := filepath.Join(dir, base+ext)
-					if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-						push(cand)
-					}
-				}
-			}
+			pushWindowsSuffixed(push, dir, base)
 		}
 	}
+}
 
-	return candidates
+// pushWindowsSuffixed appends existing executables with Windows extensions appended to base in dir.
+func pushWindowsSuffixed(push func(string), dir, base string) {
+	lowerBase := strings.ToLower(base)
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com", ".ps1"} {
+		if strings.HasSuffix(lowerBase, ext) {
+			continue
+		}
+		cand := filepath.Join(dir, base+ext)
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			push(cand)
+		}
+	}
 }
 
 // ResolveExecutable finds the first runnable path from BuildExecutableCandidates.
@@ -211,7 +224,8 @@ func ResolveExecutable(command, workingDir string, extraPaths []string) (string,
 	return "", candidates, false
 }
 
-// SplitCommandAndArgs separates target into executable path/program and inline arguments unless target is an existing file on disk.
+// SplitCommandAndArgs separates target into executable path/program and inline
+// arguments unless target is an existing file on disk.
 func SplitCommandAndArgs(target string, extraArgs []string) (string, []string, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
@@ -357,11 +371,14 @@ func isExecutableFile(abs, ext string, mode os.FileMode) bool {
 }
 
 func readHead(abs string, maxBytes int64) []byte {
-	f, err := os.Open(abs)
+	f, err := os.Open(abs) //nolint:gosec // abs from validated executable candidates (PATH or repo)
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
-	data, _ := io.ReadAll(io.LimitReader(f, maxBytes))
+	defer closeQuiet(f)
+	data, readErr := io.ReadAll(io.LimitReader(f, maxBytes))
+	if readErr != nil {
+		return nil
+	}
 	return data
 }

@@ -23,6 +23,7 @@ const (
 	FileKindBinary   FileKind = "binary"
 )
 
+//nolint:gochecknoglobals // process-wide extension table; immutable after init, safe for concurrent reads.
 var imageExtMimes = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",

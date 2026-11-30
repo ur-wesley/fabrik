@@ -37,7 +37,8 @@ func TestHomeServiceApplyEmits(t *testing.T) {
 	reg := homeapi.Default()
 
 	// Additive op runs immediately and yields the item id.
-	added := homeapi.Exec(ctx, reg, `return fabrik.quickreach.addItem({target:'https://example.com'})`, homeapi.ExecOptions{})
+	added := homeapi.Exec(ctx, reg,
+		`return fabrik.quickreach.addItem({target:'https://example.com'})`, homeapi.ExecOptions{})
 	if !added.OK {
 		t.Fatalf("addItem: %s", added.Error)
 	}
@@ -46,7 +47,9 @@ func TestHomeServiceApplyEmits(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := store.ListItems(ctx)
-	_ = store.Close()
+	if closeErr := store.Close(); closeErr != nil {
+		t.Fatalf("close: %v", closeErr)
+	}
 	if err != nil || len(items) != 1 {
 		t.Fatalf("items = %+v, err = %v", items, err)
 	}

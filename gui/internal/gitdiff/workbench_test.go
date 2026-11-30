@@ -96,7 +96,9 @@ func TestCommitAndAmend(t *testing.T) {
 	if err := svc.Commit(repo, "renamed", true); err != nil {
 		t.Fatalf("amend with message: %v", err)
 	}
-	if msg, _ := svc.LastCommitMessage(repo); msg != "renamed" {
+	if msg, err := svc.LastCommitMessage(repo); err != nil {
+		t.Fatalf("LastCommitMessage: %v", err)
+	} else if msg != "renamed" {
 		t.Fatalf("amended message = %q", msg)
 	}
 	files := runTestGit(t, repo, "show", "--name-only", "--format=", "HEAD")
@@ -105,9 +107,23 @@ func TestCommitAndAmend(t *testing.T) {
 	}
 }
 
-func TestBranchLifecycle(t *testing.T) {
+// newBranchRepo creates a repo with a remote plus feature/x and topic branches checked out to topic.
+func newBranchRepo(t *testing.T) (*Service, string, string) {
+	t.Helper()
 	svc := NewService()
 	repo, remote := initRepoWithRemote(t)
+	if err := svc.CreateBranch(repo, "feature/x", "", false); err != nil {
+		t.Fatalf("CreateBranch: %v", err)
+	}
+	if err := svc.CreateBranch(repo, "topic", "", true); err != nil {
+		t.Fatalf("CreateBranch checkout: %v", err)
+	}
+	return svc, repo, remote
+}
+
+func TestBranchCreateValidation(t *testing.T) {
+	svc := NewService()
+	repo, _ := initRepoWithRemote(t)
 
 	if err := svc.CreateBranch(repo, "feature/x", "", false); err != nil {
 		t.Fatalf("CreateBranch: %v", err)
@@ -121,10 +137,14 @@ func TestBranchLifecycle(t *testing.T) {
 	if err := svc.CreateBranch(repo, "topic", "", true); err != nil {
 		t.Fatalf("CreateBranch checkout: %v", err)
 	}
+}
 
-	list, err := svc.Branches(repo)
-	if err != nil {
-		t.Fatalf("Branches: %v", err)
+func TestBranchesList(t *testing.T) {
+	svc, repo, _ := newBranchRepo(t)
+
+	list, opErr := svc.Branches(repo)
+	if opErr != nil {
+		t.Fatalf("Branches: %v", opErr)
 	}
 	if list.Current != "topic" || list.Detached {
 		t.Fatalf("current = %q detached=%v", list.Current, list.Detached)
@@ -139,6 +159,10 @@ func TestBranchLifecycle(t *testing.T) {
 	if len(list.Remote) != 1 || list.Remote[0].Name != "origin/main" || !list.Remote[0].Remote {
 		t.Fatalf("remote branches = %+v", list.Remote)
 	}
+}
+
+func TestBranchRemoteTracking(t *testing.T) {
+	svc, repo, remote := newBranchRepo(t)
 
 	// Remote-only branch: switching creates a tracking local branch.
 	other := cloneRemote(t, remote)
@@ -151,7 +175,10 @@ func TestBranchLifecycle(t *testing.T) {
 	if err := svc.SwitchBranch(repo, "origin/shared"); err != nil {
 		t.Fatalf("SwitchBranch remote: %v", err)
 	}
-	list, _ = svc.Branches(repo)
+	list, opErr := svc.Branches(repo)
+	if opErr != nil {
+		t.Fatalf("Branches: %v", opErr)
+	}
 	var shared *Branch
 	for i := range list.Local {
 		if list.Local[i].Name == "shared" {
@@ -161,6 +188,10 @@ func TestBranchLifecycle(t *testing.T) {
 	if shared == nil || shared.Upstream != "origin/shared" || !shared.Current {
 		t.Fatalf("tracking branch = %+v", shared)
 	}
+}
+
+func TestBranchSwitch(t *testing.T) {
+	svc, repo, _ := newBranchRepo(t)
 
 	if err := svc.SwitchBranch(repo, "main"); err != nil {
 		t.Fatalf("SwitchBranch main: %v", err)
@@ -168,6 +199,10 @@ func TestBranchLifecycle(t *testing.T) {
 	if err := svc.SwitchBranch(repo, "nope"); err == nil {
 		t.Fatal("expected unknown branch error")
 	}
+}
+
+func TestBranchDelete(t *testing.T) {
+	svc, repo, _ := newBranchRepo(t)
 
 	// Merged branch deletes without force; an unmerged one needs force.
 	if err := svc.DeleteBranch(repo, "feature/x", false); err != nil {
@@ -245,9 +280,9 @@ func TestPushPullFetch(t *testing.T) {
 	if err := svc.Push(repo, false); err != nil {
 		t.Fatalf("Push new branch: %v", err)
 	}
-	st, err := svc.RepoStatus(repo)
-	if err != nil || st.Upstream != "origin/fresh" || st.Ahead != 0 {
-		t.Fatalf("after push status = %+v, %v", st, err)
+	st, opErr := svc.RepoStatus(repo)
+	if opErr != nil || st.Upstream != "origin/fresh" || st.Ahead != 0 {
+		t.Fatalf("after push status = %+v, %v", st, opErr)
 	}
 
 	// Someone else pushes to main; fetch shows behind, pull fast-forwards.
@@ -261,14 +296,20 @@ func TestPushPullFetch(t *testing.T) {
 	if err := svc.Fetch(repo, "missing"); err == nil {
 		t.Fatal("expected unknown remote error")
 	}
-	st, _ = svc.RepoStatus(repo)
+	st, opErr = svc.RepoStatus(repo)
+	if opErr != nil {
+		t.Fatalf("RepoStatus: %v", opErr)
+	}
 	if st.Behind != 1 {
 		t.Fatalf("behind = %d", st.Behind)
 	}
 	if err := svc.Pull(repo); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	st, _ = svc.RepoStatus(repo)
+	st, opErr = svc.RepoStatus(repo)
+	if opErr != nil {
+		t.Fatalf("RepoStatus: %v", opErr)
+	}
 	if st.Behind != 0 || st.Ahead != 0 {
 		t.Fatalf("after pull +%d -%d", st.Ahead, st.Behind)
 	}
@@ -346,9 +387,9 @@ func TestHunkStageUnstageDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap, err := svc.GetDiff(repo, "unstaged", false)
-	if err != nil {
-		t.Fatal(err)
+	snap, opErr := svc.GetDiff(repo, "unstaged", false)
+	if opErr != nil {
+		t.Fatal(opErr)
 	}
 	// Stage only the bottom hunk.
 	if err := svc.ApplyPatch(repo, singleHunkPatch(t, snap.RawDiff, 1), true, false); err != nil {
@@ -360,9 +401,9 @@ func TestHunkStageUnstageDiscard(t *testing.T) {
 	}
 
 	// Unstage it again from the staged diff.
-	staged, err := svc.GetDiff(repo, "staged", false)
-	if err != nil {
-		t.Fatal(err)
+	staged, opErr := svc.GetDiff(repo, "staged", false)
+	if opErr != nil {
+		t.Fatal(opErr)
 	}
 	if err := svc.ApplyPatch(repo, singleHunkPatch(t, staged.RawDiff, 0), true, true); err != nil {
 		t.Fatalf("unstage hunk: %v", err)
@@ -372,16 +413,16 @@ func TestHunkStageUnstageDiscard(t *testing.T) {
 	}
 
 	// Discard only the top hunk in the working tree.
-	snap, err = svc.GetDiff(repo, "unstaged", false)
-	if err != nil {
-		t.Fatal(err)
+	snap, opErr = svc.GetDiff(repo, "unstaged", false)
+	if opErr != nil {
+		t.Fatal(opErr)
 	}
 	if err := svc.ApplyPatch(repo, singleHunkPatch(t, snap.RawDiff, 0), false, true); err != nil {
 		t.Fatalf("discard hunk: %v", err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	data, opErr := os.ReadFile(path)
+	if opErr != nil {
+		t.Fatal(opErr)
 	}
 	if strings.Contains(string(data), "TOP CHANGE") || !strings.Contains(string(data), "BOTTOM CHANGE") {
 		t.Fatalf("working tree after discard:\n%s", data)
@@ -393,9 +434,9 @@ func TestStagedSummary(t *testing.T) {
 	ctx := context.Background()
 	repo := initEmptyTestRepo(t)
 
-	sum, err := svc.StagedSummaryContext(ctx, repo)
-	if err != nil || !sum.Empty {
-		t.Fatalf("empty repo summary = %+v, %v", sum, err)
+	sum, opErr := svc.StagedSummaryContext(ctx, repo)
+	if opErr != nil || !sum.Empty {
+		t.Fatalf("empty repo summary = %+v, %v", sum, opErr)
 	}
 
 	commitFile(t, repo, "a.txt", "one\n", "feat: first")
@@ -410,9 +451,9 @@ func TestStagedSummary(t *testing.T) {
 	}
 	runTestGit(t, repo, "add", "a.txt", "go.sum")
 
-	sum, err = svc.StagedSummaryContext(ctx, repo)
-	if err != nil {
-		t.Fatalf("StagedSummary: %v", err)
+	sum, opErr = svc.StagedSummaryContext(ctx, repo)
+	if opErr != nil {
+		t.Fatalf("StagedSummary: %v", opErr)
 	}
 	if sum.Empty || sum.Truncated {
 		t.Fatalf("flags = %+v", sum)
@@ -432,9 +473,9 @@ func TestStagedSummary(t *testing.T) {
 
 	// Only a lock file staged: fall back to the plain diff.
 	runTestGit(t, repo, "reset", "-q", "HEAD", "--", "a.txt")
-	sum, err = svc.StagedSummaryContext(ctx, repo)
-	if err != nil || !strings.Contains(sum.Diff, "+lock") {
-		t.Fatalf("lock-only diff = %q, %v", sum.Diff, err)
+	sum, opErr = svc.StagedSummaryContext(ctx, repo)
+	if opErr != nil || !strings.Contains(sum.Diff, "+lock") {
+		t.Fatalf("lock-only diff = %q, %v", sum.Diff, opErr)
 	}
 
 	// Large diffs are cut on a line boundary.
@@ -444,8 +485,8 @@ func TestStagedSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTestGit(t, repo, "add", "big.txt")
-	sum, err = svc.StagedSummaryContext(ctx, repo)
-	if err != nil || !sum.Truncated || len(sum.Diff) > maxSummaryDiffBytes || strings.HasSuffix(sum.Diff, "lin") {
-		t.Fatalf("truncation: truncated=%v len=%d err=%v", sum.Truncated, len(sum.Diff), err)
+	sum, opErr = svc.StagedSummaryContext(ctx, repo)
+	if opErr != nil || !sum.Truncated || len(sum.Diff) > maxSummaryDiffBytes || strings.HasSuffix(sum.Diff, "lin") {
+		t.Fatalf("truncation: truncated=%v len=%d err=%v", sum.Truncated, len(sum.Diff), opErr)
 	}
 }

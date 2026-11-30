@@ -8,7 +8,9 @@ func (s *DesktopService) ListNotifications(limit int) ([]canvasapi.CanvasNotific
 }
 
 // CreateNotification inserts and returns a persisted in-app notification in canvas.db.
-func (s *DesktopService) CreateNotification(in canvasapi.CanvasNotificationInput) (*canvasapi.CanvasNotification, error) {
+func (s *DesktopService) CreateNotification(
+	in canvasapi.CanvasNotificationInput,
+) (*canvasapi.CanvasNotification, error) {
 	return derefResult(canvasapi.CreateNotification(in))
 }
 

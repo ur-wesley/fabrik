@@ -34,7 +34,10 @@ func (s *CanvasService) HandoffCompile(thoughtID string) (*CanvasHandoffCompileO
 	return &res, nil
 }
 
-func (s *CanvasService) HandoffExecute(thoughtID, provider, model string, dryRun bool) (*CanvasHandoffExecuteResult, error) {
+func (s *CanvasService) HandoffExecute(
+	thoughtID, provider, model string,
+	dryRun bool,
+) (*CanvasHandoffExecuteResult, error) {
 	res, err := canvasapi.HandoffExecute(thoughtID, provider, model, dryRun)
 	if err != nil {
 		return nil, err

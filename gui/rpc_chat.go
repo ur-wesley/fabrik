@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -15,8 +16,8 @@ type CanvasChatPatchEvent struct {
 	BoardID   string           `json:"board_id,omitempty"`
 	RepoPath  string           `json:"repo_path,omitempty"`
 	Title     string           `json:"title,omitempty"`
-	Index     int              `json:"index"`
 	Event     CanvasPatchEvent `json:"event"`
+	Index     int              `json:"index"`
 }
 
 // CanvasChatDoneEvent marks a completed streamed send.
@@ -45,7 +46,15 @@ type CanvasChatBoardChangedEvent struct {
 
 // ChatService exposes ACP provider discovery, model listing, and Canvas chat turns over Wails RPC.
 type ChatService struct {
+	ctx  context.Context
 	emit events.Emitter
+}
+
+func (s *ChatService) bgCtx() context.Context {
+	if s != nil && s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
 }
 
 func (s *ChatService) ACPDiscovery() ([]CanvasACPDiscovery, error) {
@@ -76,19 +85,40 @@ func (s *ChatService) UpdateAllProviders() ([]CanvasProviderActionResult, error)
 }
 
 func (s *ChatService) ListModels(provider string) ([]CanvasModel, error) {
-	return sliceResult(canvasapi.ListModels(provider))
+	return sliceResult(canvasapi.ListModels(s.bgCtx(), provider))
 }
 
 func (s *ChatService) Start(boardID, provider, model, scopeJSON string) (*CanvasACPSession, error) {
 	return derefResult(canvasapi.StartChat(boardID, provider, model, scopeJSON))
 }
 
-func (s *ChatService) StartWithOptions(boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode string) (*CanvasACPSession, error) {
+func (s *ChatService) StartWithOptions(
+	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode string,
+) (*CanvasACPSession, error) {
 	return derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
 		Agent:         agent,
 		ThinkingLevel: thinkingLevel,
 		AccessMode:    accessMode,
 	}))
+}
+
+func (s *ChatService) StartWithToolsOptions(
+	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode, toolsConfigJSON string,
+) (*CanvasACPSession, error) {
+	return derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
+		Agent:           agent,
+		ThinkingLevel:   thinkingLevel,
+		AccessMode:      accessMode,
+		ToolsConfigJSON: toolsConfigJSON,
+	}))
+}
+
+func (s *ChatService) GetSessionTools(sessionID, repoPath string) (*canvasapi.ChatSessionToolsState, error) {
+	return derefResult(canvasapi.GetChatSessionTools(sessionID, repoPath))
+}
+
+func (s *ChatService) SetSessionTools(sessionID, repoPath, toolsConfigJSON string) (*CanvasACPSession, error) {
+	return derefResult(canvasapi.SetChatTools(sessionID, repoPath, toolsConfigJSON))
 }
 
 func (s *ChatService) Warmup(boardID, provider string) {
@@ -274,7 +304,9 @@ func (s *ChatService) SetScope(sessionID, scopeJSON string) (*CanvasACPSession, 
 	return derefResult(canvasapi.SetChatScope(sessionID, scopeJSON))
 }
 
-func (s *ChatService) GetFlow(sessionID string) (string, error) { return canvasapi.GetChatFlow(sessionID) }
+func (s *ChatService) GetFlow(sessionID string) (string, error) {
+	return canvasapi.GetChatFlow(sessionID)
+}
 
 func (s *ChatService) SetFlow(sessionID, flowJSON string) (string, error) {
 	return canvasapi.SetChatFlow(sessionID, flowJSON)
@@ -303,5 +335,5 @@ func (s *ChatService) GenerateTitle(sessionID, userMessageOverride, heuristicTit
 			heuristic = strings.TrimSpace(sess.Title)
 		}
 	}
-	return canvasapi.GenerateTitle(sid, prompt, heuristic)
+	return canvasapi.GenerateTitle(s.bgCtx(), sid, prompt, heuristic)
 }

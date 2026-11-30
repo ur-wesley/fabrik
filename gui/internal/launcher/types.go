@@ -45,14 +45,14 @@ type VariableEntry struct {
 
 // ProbeResult describes a filesystem path probed for Quick Reach auto-classification.
 type ProbeResult struct {
-	Exists       bool       `json:"exists"`
-	IsDir        bool       `json:"is_dir"`
-	IsExecutable bool       `json:"is_executable"`
 	Kind         TargetKind `json:"kind"`
 	Name         string     `json:"name"`
 	AbsPath      string     `json:"abs_path"`
 	Ext          string     `json:"ext"`
 	MimeType     string     `json:"mime_type"`
+	Exists       bool       `json:"exists"`
+	IsDir        bool       `json:"is_dir"`
+	IsExecutable bool       `json:"is_executable"`
 }
 
 // DiscoverRequest asks the launcher to locate a binary/CLI on disk or PATH.
@@ -64,53 +64,53 @@ type DiscoverRequest struct {
 
 // DiscoverResult reports whether an executable candidate resolved on the host.
 type DiscoverResult struct {
-	Found           bool     `json:"found"`
 	ResolvedPath    string   `json:"resolved_path"`
-	CandidatesTried []string `json:"candidates_tried"`
 	Message         string   `json:"message"`
+	CandidatesTried []string `json:"candidates_tried"`
+	Found           bool     `json:"found"`
 }
 
 // LaunchRequest describes a single item or stack action launch.
 type LaunchRequest struct {
-	Kind         TargetKind        `json:"kind"`
-	Action       OpenAction        `json:"action"`
-	Target       string            `json:"target"`
-	Args         []string          `json:"args"`
-	RawArgs      string            `json:"raw_args"`
-	WorkingDir   string            `json:"working_dir"`
-	Detached     bool              `json:"detached"`
-	TrackProcess bool              `json:"track_process"`
-	TimeoutSecs  int               `json:"timeout_secs"`
-	DurationMs   int               `json:"duration_ms"`
+	Variables    map[string]string `json:"variables"`
 	EditorPreset string            `json:"editor_preset"`
+	Action       OpenAction        `json:"action"`
+	RunID        string            `json:"run_id"`
+	Kind         TargetKind        `json:"kind"`
+	WorkingDir   string            `json:"working_dir"`
+	ActionName   string            `json:"action_name"`
+	ActionID     string            `json:"action_id"`
+	StackID      string            `json:"stack_id"`
+	Target       string            `json:"target"`
 	CustomEditor string            `json:"custom_editor"`
+	RawArgs      string            `json:"raw_args"`
 	RepoPath     string            `json:"repo_path"`
 	ExtraPaths   []string          `json:"extra_paths"`
-	Variables    map[string]string `json:"variables"`
 	Secrets      []string          `json:"secrets"`
-	StackID      string            `json:"stack_id"`
-	ActionID     string            `json:"action_id"`
-	ActionName   string            `json:"action_name"`
-	RunID        string            `json:"run_id"`
+	Args         []string          `json:"args"`
+	DurationMs   int               `json:"duration_ms"`
+	TimeoutSecs  int               `json:"timeout_secs"`
+	TrackProcess bool              `json:"track_process"`
+	Detached     bool              `json:"detached"`
 }
 
 // LaunchResult reports the outcome of launching a single target.
 type LaunchResult struct {
-	Success        bool   `json:"success"`
 	Message        string `json:"message"`
-	PID            int    `json:"pid,omitempty"`
 	RunID          string `json:"run_id,omitempty"`
 	ResolvedBinary string `json:"resolved_binary,omitempty"`
 	WorkingDir     string `json:"working_dir,omitempty"`
+	PID            int    `json:"pid,omitempty"`
+	Success        bool   `json:"success"`
 }
 
 // ExposedPort describes an active listening socket bound by a tracked process or its descendants.
 type ExposedPort struct {
-	Port     int    `json:"port"`
 	Protocol string `json:"protocol"`
 	Address  string `json:"address"`
-	PID      int    `json:"pid"`
 	URL      string `json:"url,omitempty"`
+	Port     int    `json:"port"`
+	PID      int    `json:"pid"`
 }
 
 // RunningProcess tracks a process spawned by the launcher Manager.
@@ -119,13 +119,13 @@ type RunningProcess struct {
 	StackID    string        `json:"stack_id"`
 	ActionID   string        `json:"action_id"`
 	ActionName string        `json:"action_name"`
-	PID        int           `json:"pid"`
 	RunID      string        `json:"run_id"`
 	Command    string        `json:"command"`
 	WorkingDir string        `json:"working_dir"`
 	StartedAt  string        `json:"started_at"`
 	Status     string        `json:"status"`
 	Ports      []ExposedPort `json:"ports,omitempty"`
+	PID        int           `json:"pid"`
 }
 
 // LogEvent is emitted over events.Emitter during tracked process execution.
@@ -140,36 +140,36 @@ type LogEvent struct {
 
 // ActionStateEvent is emitted when a tracked action starts, finishes, or fails.
 type ActionStateEvent struct {
+	ExitCode  *int   `json:"exit_code,omitempty"`
 	RunID     string `json:"run_id"`
 	StackID   string `json:"stack_id"`
 	ActionID  string `json:"action_id"`
 	Status    string `json:"status"`
-	PID       int    `json:"pid,omitempty"`
-	ExitCode  *int   `json:"exit_code,omitempty"`
 	Error     string `json:"error,omitempty"`
 	Timestamp string `json:"timestamp"`
+	PID       int    `json:"pid,omitempty"`
 }
 
 // StackStep defines one ordered step in a Workspace Launcher stack execution.
 type StackStep struct {
+	OSOverrides map[string]LaunchRequest
 	ID          string
 	Name        string
 	Request     LaunchRequest
-	OSOverrides map[string]LaunchRequest
 }
 
 // StackExecutionPlan defines a multi-step Workspace Launcher run.
 type StackExecutionPlan struct {
+	Variables   map[string]string
+	BrowserOpen func(string) error
+	OnStepStart func(step StackStep, runID string, pid int)
+	OnStepDone  func(step StackStep, runID string, exitCode *int, errMsg string)
+	OnLog       func(ev LogEvent)
 	StackID     string
 	StackName   string
 	RunID       string
 	RepoPath    string
 	ExtraPaths  []string
-	Variables   map[string]string
 	Secrets     []string
 	Steps       []StackStep
-	BrowserOpen func(string) error
-	OnStepStart func(step StackStep, runID string, pid int)
-	OnStepDone  func(step StackStep, runID string, exitCode *int, errMsg string)
-	OnLog       func(ev LogEvent)
 }

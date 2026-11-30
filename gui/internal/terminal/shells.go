@@ -16,7 +16,7 @@ func findExecutable(candidates ...string) (string, bool) {
 			continue
 		}
 		if filepath.IsAbs(c) {
-			if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			if info, err := os.Stat(c); err == nil && !info.IsDir() { //nolint:gosec // validated shell path
 				return c, true
 			}
 			continue
@@ -67,17 +67,41 @@ func resolveShellProfile(shellID string) (ShellProfile, error) {
 	return shells[0], nil
 }
 
-func mergeTerminalEnv(repoDir string) []string {
+func mergeTerminalEnv(repoDir string, extra []string) []string {
 	env := os.Environ()
-	filtered := make([]string, 0, len(env)+4)
-	for _, kv := range env {
-		upper := strings.ToUpper(kv)
-		if strings.HasPrefix(upper, "TERM=") ||
-			strings.HasPrefix(upper, "COLORTERM=") ||
-			strings.HasPrefix(upper, "TERM_PROGRAM=") {
+	filtered := make([]string, 0, len(env)+4+len(extra))
+	type kv struct {
+		key string
+		val string
+	}
+	var extraKVs []kv
+	for _, item := range extra {
+		if k, v, ok := strings.Cut(item, "="); ok && strings.TrimSpace(k) != "" {
+			extraKVs = append(extraKVs, kv{key: k, val: v})
+		}
+	}
+	isOverridden := func(k string) bool {
+		if strings.EqualFold(k, "TERM") ||
+			strings.EqualFold(k, "COLORTERM") ||
+			strings.EqualFold(k, "TERM_PROGRAM") {
+			return true
+		}
+		if repoDir != "" && strings.EqualFold(k, "FABRIK_PROJECT") {
+			return true
+		}
+		for _, ex := range extraKVs {
+			if (runtime.GOOS == "windows" && strings.EqualFold(k, ex.key)) || k == ex.key {
+				return true
+			}
+		}
+		return false
+	}
+	for _, entry := range env {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || isOverridden(k) {
 			continue
 		}
-		filtered = append(filtered, kv)
+		filtered = append(filtered, entry)
 	}
 	filtered = append(filtered,
 		"TERM=xterm-256color",
@@ -86,6 +110,9 @@ func mergeTerminalEnv(repoDir string) []string {
 	)
 	if repoDir != "" {
 		filtered = append(filtered, "FABRIK_PROJECT="+repoDir)
+	}
+	for _, ex := range extraKVs {
+		filtered = append(filtered, ex.key+"="+ex.val)
 	}
 	return filtered
 }

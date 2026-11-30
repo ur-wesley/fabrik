@@ -12,7 +12,9 @@ func (s *CanvasService) ThinkSplit(thoughtID, partsJSON string) (*CanvasThinkSpl
 	return &out, nil
 }
 
-func (s *CanvasService) ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction string) ([]CanvasThinkSplitPart, error) {
+func (s *CanvasService) ThinkSuggestSplit(
+	boardID, thoughtID, provider, model, instruction string,
+) ([]CanvasThinkSplitPart, error) {
 	parts, err := canvasapi.ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction)
 	if err != nil {
 		return nil, err

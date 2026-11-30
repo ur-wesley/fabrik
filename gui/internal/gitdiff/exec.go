@@ -40,7 +40,7 @@ func runGit(ctx context.Context, repo string, args ...string) (string, error) {
 func runGitTimeout(ctx context.Context, repo string, timeout time.Duration, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(normContext(ctx), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "git", args...)
+	cmd := exec.CommandContext(cctx, "git", args...) //nolint:gosec // fixed git binary, validated args
 	proc.HideWindow(cmd)
 	cmd.Dir = repo
 	cmd.Env = repopath.GitEnv()

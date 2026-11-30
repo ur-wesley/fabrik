@@ -3,9 +3,9 @@ package terminal
 import "sync"
 
 type ringBuffer struct {
-	mu   sync.Mutex
 	data []byte
 	cap  int
+	mu   sync.Mutex
 }
 
 func newRingBuffer(capacity int) *ringBuffer {

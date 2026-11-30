@@ -23,6 +23,7 @@ type tokeiSyntax struct {
 	singleQuoteString bool
 }
 
+//nolint:gochecknoglobals // process-wide syntax tables; immutable after init, safe for concurrent reads.
 var (
 	tokeiCStyle = tokeiSyntax{
 		lineComments:      []string{"//"},
@@ -70,6 +71,7 @@ var (
 	}
 )
 
+//nolint:gochecknoglobals // process-wide syntax tables; immutable after init, safe for concurrent reads.
 var tokeiSyntaxByLang = map[string]tokeiSyntax{
 	"Go":         tokeiGoStyle,
 	"TypeScript": tokeiScriptCStyle,
@@ -141,7 +143,7 @@ var tokeiSyntaxByLang = map[string]tokeiSyntax{
 }
 
 func loadTokeiIgnore(root string) []string {
-	raw, err := os.ReadFile(filepath.Join(root, ".tokeignore"))
+	raw, err := os.ReadFile(filepath.Join(root, ".tokeignore")) //nolint:gosec // fixed name under root
 	if err != nil {
 		return nil
 	}
@@ -227,15 +229,20 @@ func matchBlockOpen(line []byte, i int, blocks [][2]string) ([2]string, bool) {
 
 // countTokeiContent classifies physical lines into Lines, Code, Comments, and Blanks
 // using Tokei semantics (mixed code+comment lines count as Code; blank lines count as Blanks).
+// tokeiLineState carries multi-line scanner state across lines.
+type tokeiLineState struct {
+	inMultiQuote   string
+	blockStack     [][2]string
+	syntax         tokeiSyntax
+	canEscapeMulti bool
+}
+
 func countTokeiContent(data []byte, language string) (lines, code, comments, blanks int) {
 	if len(data) == 0 {
 		return 0, 0, 0, 0
 	}
 	syntax := tokeiSyntaxByLang[language]
-	canEscapeMulti := language != "Go"
-
-	var blockStack [][2]string
-	inMultiQuote := ""
+	st := tokeiLineState{syntax: syntax, canEscapeMulti: language != "Go"}
 
 	pos := 0
 	for pos < len(data) {
@@ -253,81 +260,12 @@ func countTokeiContent(data []byte, language string) (lines, code, comments, bla
 		}
 
 		lines++
-		if isASCIIWhitespaceOnly(line) && inMultiQuote == "" {
+		if isASCIIWhitespaceOnly(line) && st.inMultiQuote == "" {
 			blanks++
 			continue
 		}
 
-		hasCode := false
-		hasComment := false
-		i := 0
-		for i < len(line) {
-			if inMultiQuote != "" {
-				hasCode = true
-				next, closed := consumeMultiQuote(line, i, inMultiQuote, canEscapeMulti)
-				i = next
-				if closed {
-					inMultiQuote = ""
-				}
-				continue
-			}
-
-			if len(blockStack) > 0 {
-				hasComment = true
-				top := blockStack[len(blockStack)-1]
-				if syntax.nestedBlock && hasStringPrefix(line[i:], top[0]) {
-					blockStack = append(blockStack, top)
-					i += len(top[0])
-					continue
-				}
-				if hasStringPrefix(line[i:], top[1]) {
-					blockStack = blockStack[:len(blockStack)-1]
-					i += len(top[1])
-					continue
-				}
-				i++
-				continue
-			}
-
-			if line[i] == ' ' || line[i] == '\t' {
-				i++
-				continue
-			}
-
-			if lc := matchPrefix(line, i, syntax.lineComments); lc != "" {
-				hasComment = true
-				break
-			}
-
-			if pair, ok := matchBlockOpen(line, i, syntax.blockComments); ok {
-				hasComment = true
-				blockStack = append(blockStack, pair)
-				i += len(pair[0])
-				continue
-			}
-
-			if mq := matchPrefix(line, i, syntax.multiLineQuotes); mq != "" {
-				hasCode = true
-				inMultiQuote = mq
-				i += len(mq)
-				continue
-			}
-
-			if syntax.doubleQuoteString && line[i] == '"' {
-				hasCode = true
-				i = consumeSingleLineString(line, i, '"')
-				continue
-			}
-			if syntax.singleQuoteString && line[i] == '\'' {
-				hasCode = true
-				i = consumeSingleLineString(line, i, '\'')
-				continue
-			}
-
-			hasCode = true
-			i++
-		}
-
+		hasCode, hasComment := st.scanLine(line)
 		if hasCode {
 			code++
 		} else if hasComment {
@@ -337,6 +275,83 @@ func countTokeiContent(data []byte, language string) (lines, code, comments, bla
 		}
 	}
 	return lines, code, comments, blanks
+}
+
+// scanLine classifies one line, carrying multi-line quote/block state in st.
+func (st *tokeiLineState) scanLine(line []byte) (hasCode, hasComment bool) {
+	i := 0
+	for i < len(line) {
+		if st.inMultiQuote != "" {
+			hasCode = true
+			next, closed := consumeMultiQuote(line, i, st.inMultiQuote, st.canEscapeMulti)
+			i = next
+			if closed {
+				st.inMultiQuote = ""
+			}
+			continue
+		}
+
+		if len(st.blockStack) > 0 {
+			hasComment = true
+			st.scanBlock(line, &i)
+			continue
+		}
+
+		if line[i] == ' ' || line[i] == '\t' {
+			i++
+			continue
+		}
+
+		if lc := matchPrefix(line, i, st.syntax.lineComments); lc != "" {
+			hasComment = true
+			break
+		}
+
+		if pair, ok := matchBlockOpen(line, i, st.syntax.blockComments); ok {
+			hasComment = true
+			st.blockStack = append(st.blockStack, pair)
+			i += len(pair[0])
+			continue
+		}
+
+		if mq := matchPrefix(line, i, st.syntax.multiLineQuotes); mq != "" {
+			hasCode = true
+			st.inMultiQuote = mq
+			i += len(mq)
+			continue
+		}
+
+		if st.syntax.doubleQuoteString && line[i] == '"' {
+			hasCode = true
+			i = consumeSingleLineString(line, i, '"')
+			continue
+		}
+		if st.syntax.singleQuoteString && line[i] == '\'' {
+			hasCode = true
+			i = consumeSingleLineString(line, i, '\'')
+			continue
+		}
+
+		hasCode = true
+		i++
+	}
+	return hasCode, hasComment
+}
+
+// scanBlock advances past block-comment content at position *i.
+func (st *tokeiLineState) scanBlock(line []byte, i *int) {
+	top := st.blockStack[len(st.blockStack)-1]
+	if st.syntax.nestedBlock && hasStringPrefix(line[*i:], top[0]) {
+		st.blockStack = append(st.blockStack, top)
+		*i += len(top[0])
+		return
+	}
+	if hasStringPrefix(line[*i:], top[1]) {
+		st.blockStack = st.blockStack[:len(st.blockStack)-1]
+		*i += len(top[1])
+		return
+	}
+	*i++
 }
 
 func countTokeiBytes(data []byte, language string) (lines, code, comments, blanks int, ok bool) {
@@ -358,7 +373,7 @@ func countTokeiFile(fullPath, language string, size int64) (lines, code, comment
 	if size <= 0 || size > tokeiMaxFileBytes {
 		return 0, 0, 0, 0, false
 	}
-	data, err := os.ReadFile(fullPath)
+	data, err := os.ReadFile(fullPath) //nolint:gosec // walk-discovered repo path
 	if err != nil {
 		return 0, 0, 0, 0, false
 	}

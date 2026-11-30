@@ -10,7 +10,8 @@ import (
 
 func TestMemContextLegacyShape(t *testing.T) {
 	var ctx MemContext
-	legacy := `{"recent":[],"decisions":[{"id":"o-1","title":"t","body":"b","kind":"decision"}],"patterns":[],"total_count":1}`
+	legacy := `{"recent":[],"decisions":[{"id":"o-1","title":"t","body":"b","kind":"decision"}],` +
+		`"patterns":[],"total_count":1}`
 	if err := json.Unmarshal([]byte(legacy), &ctx); err != nil {
 		t.Fatalf("legacy unmarshal: %v", err)
 	}
@@ -20,7 +21,9 @@ func TestMemContextLegacyShape(t *testing.T) {
 }
 
 func TestIsProjectNotFoundErr(t *testing.T) {
-	svcErr := clirunner.NewError("mem list", "fabrik", []string{"mem", "list"}, "fabrik: project not found in memory\nknown: fabrik")
+	svcErr := clirunner.NewError(
+		"mem list", "fabrik", []string{"mem", "list"}, "fabrik: project not found in memory\nknown: fabrik",
+	)
 	if !isProjectNotFoundErr(svcErr) {
 		t.Fatalf("expected ServiceError project-not-found to match")
 	}

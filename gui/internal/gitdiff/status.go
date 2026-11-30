@@ -23,17 +23,17 @@ type RepoStatusFile struct {
 
 // RepoStatus summarizes branch position and working tree state of a repo.
 type RepoStatus struct {
-	IsGit      bool             `json:"is_git"`
 	Branch     string           `json:"branch"`
-	Detached   bool             `json:"detached"`
 	HeadSHA    string           `json:"head_sha"`
 	Upstream   string           `json:"upstream"`
-	Ahead      int              `json:"ahead"`
-	Behind     int              `json:"behind"`
 	Staged     []RepoStatusFile `json:"staged"`
 	Unstaged   []RepoStatusFile `json:"unstaged"`
 	Untracked  []RepoStatusFile `json:"untracked"`
 	Conflicted []RepoStatusFile `json:"conflicted"`
+	Ahead      int              `json:"ahead"`
+	Behind     int              `json:"behind"`
+	IsGit      bool             `json:"is_git"`
+	Detached   bool             `json:"detached"`
 	Clean      bool             `json:"clean"`
 }
 
@@ -48,7 +48,9 @@ func (s *Service) RepoStatusContext(ctx context.Context, repoPath string) (*Repo
 	if err != nil {
 		return nil, err
 	}
-	out, err := runGit(ctx, repo, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
+	out, err := runGit(
+		ctx, repo, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all",
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +157,12 @@ func parseStatusHeader(st *RepoStatus, line string) {
 		st.Upstream = value
 	case "branch.ab":
 		if len(fields) >= 4 {
-			st.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "+"))
-			st.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[3], "-"))
+			if v, err := strconv.Atoi(strings.TrimPrefix(fields[2], "+")); err == nil {
+				st.Ahead = v
+			}
+			if v, err := strconv.Atoi(strings.TrimPrefix(fields[3], "-")); err == nil {
+				st.Behind = v
+			}
 		}
 	}
 }

@@ -22,15 +22,19 @@ func TestResolveIconDataURL_ImageThumbnail(t *testing.T) {
 			src.SetNRGBA(x, y, color.NRGBA{R: 32, G: 140, B: 240, A: 255})
 		}
 	}
-	f, err := os.Create(imgPath)
-	if err != nil {
-		t.Fatalf("create sample png: %v", err)
+	f, createErr := os.Create(imgPath)
+	if createErr != nil {
+		t.Fatalf("create sample png: %v", createErr)
 	}
 	if err := png.Encode(f, src); err != nil {
-		_ = f.Close()
+		if cerr := f.Close(); cerr != nil {
+			t.Fatalf("close sample png after encode failure: %v", cerr)
+		}
 		t.Fatalf("encode sample png: %v", err)
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatalf("close sample png: %v", err)
+	}
 
 	dataURL := ResolveIconDataURL(IconLookupRequest{
 		Key:    "img",
@@ -58,7 +62,9 @@ func TestResolveIconDataURL_SkipsURLAndMissing(t *testing.T) {
 	if got := ResolveIconDataURL(IconLookupRequest{Key: "u", Kind: "url", Target: "https://github.com"}); got != "" {
 		t.Fatalf("expected empty icon for url, got %d bytes", len(got))
 	}
-	if got := ResolveIconDataURL(IconLookupRequest{Key: "m", Kind: "binary", Target: "nonexistent-fabrik-tool-xyz"}); got != "" {
+	if got := ResolveIconDataURL(IconLookupRequest{
+		Key: "m", Kind: "binary", Target: "nonexistent-fabrik-tool-xyz",
+	}); got != "" {
 		t.Fatalf("expected empty icon for missing tool, got %d bytes", len(got))
 	}
 }

@@ -12,7 +12,7 @@ import (
 func buildTestCLI(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "fabrik.exe")
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/fabrik")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "./cmd/fabrik")
 	cmd.Dir = filepath.Join("..", "..", "..", "cli")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -25,7 +25,7 @@ func TestClientCreateTransitionUpdateShow(t *testing.T) {
 	bin := buildTestCLI(t)
 	repo := t.TempDir()
 	fakeHome := t.TempDir()
-	initCmd := exec.Command(bin, "init", "--yes", "--skip-checks", "--apps", "cursor")
+	initCmd := exec.CommandContext(t.Context(), bin, "init", "--yes", "--skip-checks", "--apps", "cursor")
 	initCmd.Dir = repo
 	initCmd.Env = append(os.Environ(), "HOME="+fakeHome, "USERPROFILE="+fakeHome)
 	if out, err := initCmd.CombinedOutput(); err != nil {

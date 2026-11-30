@@ -29,11 +29,12 @@ type IconLookupRequest struct {
 // ResolvedIconTarget represents a normalized existing filesystem path (and cache validator) for icon extraction.
 type ResolvedIconTarget struct {
 	Path   string
+	ModKey string
 	IsDir  bool
 	Exists bool
-	ModKey string
 }
 
+//nolint:gochecknoglobals // process-wide icon cache guarded by iconMemMu.
 var (
 	iconMemMu    sync.RWMutex
 	iconMemCache = make(map[string]string)
@@ -70,23 +71,35 @@ func ResolveIconTarget(req IconLookupRequest) ResolvedIconTarget {
 
 	// For commands, CLI presets, or binaries with arguments, isolate token 0 and resolve on PATH/extra dirs.
 	if kind == "command" || kind == "cli" || kind == "tool" || kind == "binary" || kind == "" {
-		binTok := expanded
-		if toks, err := SplitCommandArgs(cleaned); err == nil && len(toks) > 0 {
-			binTok = repopath.ExpandHome(toks[0])
-		}
-		if resolved, _, ok := ResolveExecutable(binTok, req.WorkingDir, req.ExtraPaths); ok {
-			preferred := preferSiblingDesktopExe(resolved)
-			if info, err := os.Lstat(preferred); err == nil {
-				abs := repopath.CleanAbs(preferred)
-				if abs == "" {
-					abs = filepath.Clean(preferred)
-				}
-				return buildResolvedTarget(abs, info)
-			}
+		if target, ok := resolveCommandIconTarget(cleaned, expanded, req); ok {
+			return target
 		}
 	}
 
 	return ResolvedIconTarget{}
+}
+
+// resolveCommandIconTarget isolates token 0 of a command and resolves it on
+// PATH/extra dirs, returning the first target that stats cleanly.
+func resolveCommandIconTarget(cleaned, expanded string, req IconLookupRequest) (ResolvedIconTarget, bool) {
+	binTok := expanded
+	if toks, err := SplitCommandArgs(cleaned); err == nil && len(toks) > 0 {
+		binTok = repopath.ExpandHome(toks[0])
+	}
+	resolved, _, ok := ResolveExecutable(binTok, req.WorkingDir, req.ExtraPaths)
+	if !ok {
+		return ResolvedIconTarget{}, false
+	}
+	preferred := preferSiblingDesktopExe(resolved)
+	info, err := os.Lstat(preferred)
+	if err != nil {
+		return ResolvedIconTarget{}, false
+	}
+	abs := repopath.CleanAbs(preferred)
+	if abs == "" {
+		abs = filepath.Clean(preferred)
+	}
+	return buildResolvedTarget(abs, info), true
 }
 
 // preferSiblingDesktopExe handles Windows CLI wrapper shims such as `.../bin/code.cmd`
@@ -163,11 +176,11 @@ func buildImageThumbnailDataURL(path string) string {
 	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxThumbnailFileBytes {
 		return ""
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // path from validated icon lookup (repo file or executable on PATH)
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 
 	src, _, err := image.Decode(f)
 	if err != nil {

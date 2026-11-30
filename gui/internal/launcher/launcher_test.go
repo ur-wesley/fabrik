@@ -52,6 +52,14 @@ func TestResolveAndSubstituteVariables(t *testing.T) {
 	}
 }
 
+func TestOpenSystemDefaultRejectsInvalidAndMissingPaths(t *testing.T) {
+	for _, bad := range []string{"", "   ", "foo\ncalc.exe", "foo\x00bar", filepath.Join(t.TempDir(), "missing&calc.exe")} {
+		if err := OpenSystemDefault(bad); err == nil {
+			t.Fatalf("expected OpenSystemDefault(%q) to fail", bad)
+		}
+	}
+}
+
 func TestSplitCommandArgsAndExpandCustomArgs(t *testing.T) {
 	bin, args, err := ExpandCustomArgs(`"C:\My Tools\nvim.exe" +{line} "{path}"`, `C:\My Repo\src\file 1.go`, 42, 7)
 	if err != nil {
@@ -141,44 +149,71 @@ func TestProbePath(t *testing.T) {
 	}
 }
 
-func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
-	var mu sync.Mutex
-	var logs []string
-	var states []string
+// launchTestCapture records launcher log and action-state events for assertions.
+type launchTestCapture struct {
+	logs   []string
+	states []string
+	mu     sync.Mutex
+}
 
+// newLaunchTestManager builds a Manager capturing logs and action states.
+func newLaunchTestManager() (*Manager, *launchTestCapture) {
+	cap := &launchTestCapture{}
 	mgr := NewManager(events.Func(func(name string, data any) {
-		mu.Lock()
-		defer mu.Unlock()
+		cap.mu.Lock()
+		defer cap.mu.Unlock()
 		if name == "launcher:log" {
 			if ev, ok := data.(LogEvent); ok {
-				logs = append(logs, ev.Message)
+				cap.logs = append(cap.logs, ev.Message)
 			}
 		}
 		if name == "launcher:action-state" {
 			if ev, ok := data.(ActionStateEvent); ok {
-				states = append(states, ev.Status)
+				cap.states = append(cap.states, ev.Status)
 			}
 		}
 	}))
+	return mgr, cap
+}
 
-	// Delay test.
-	delayRes, err := mgr.LaunchSingle(context.Background(), LaunchRequest{
+func (c *launchTestCapture) joinedLogs() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.logs, "\n")
+}
+
+func (c *launchTestCapture) gotStates() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.states...)
+}
+
+// shellEchoTarget returns a command printing a fake secret token.
+func shellEchoTarget() (string, []string) {
+	if runtime.GOOS == "windows" {
+		return "cmd.exe", []string{"/C", "echo token=secret123"}
+	}
+	return "sh", []string{"-c", "echo token=secret123"}
+}
+
+func TestLaunchDelay(t *testing.T) {
+	mgr, _ := newLaunchTestManager()
+
+	delayRes, launchErr := mgr.LaunchSingle(context.Background(), LaunchRequest{
 		Kind:       KindDelay,
 		DurationMs: 15,
 	}, LaunchHooks{})
-	if err != nil || !delayRes.Success {
-		t.Fatalf("delay failed: %+v err=%v", delayRes, err)
+	if launchErr != nil || !delayRes.Success {
+		t.Fatalf("delay failed: %+v err=%v", delayRes, launchErr)
 	}
+}
 
-	// Tracked command with secret redaction.
-	cmdTarget := "sh"
-	cmdArgs := []string{"-c", "echo token=secret123"}
-	if runtime.GOOS == "windows" {
-		cmdTarget = "cmd.exe"
-		cmdArgs = []string{"/C", "echo token=secret123"}
-	}
+func TestLaunchTrackedRedactsSecrets(t *testing.T) {
+	mgr, cap := newLaunchTestManager()
+
+	cmdTarget, cmdArgs := shellEchoTarget()
 	done := make(chan struct{})
-	res, err := mgr.LaunchSingle(context.Background(), LaunchRequest{
+	res, launchErr := mgr.LaunchSingle(context.Background(), LaunchRequest{
 		Kind:    KindCLI,
 		Target:  cmdTarget,
 		Args:    cmdArgs,
@@ -195,8 +230,8 @@ func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
 			}
 		},
 	})
-	if err != nil || !res.Success || res.PID == 0 {
-		t.Fatalf("LaunchSingle tracked failed: %+v err=%v", res, err)
+	if launchErr != nil || !res.Success || res.PID == 0 {
+		t.Fatalf("LaunchSingle tracked failed: %+v err=%v", res, launchErr)
 	}
 
 	select {
@@ -205,10 +240,8 @@ func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
 		t.Fatal("timed out waiting for tracked command completion")
 	}
 
-	mu.Lock()
-	joinedLogs := strings.Join(logs, "\n")
-	gotStates := append([]string(nil), states...)
-	mu.Unlock()
+	joinedLogs := cap.joinedLogs()
+	gotStates := cap.gotStates()
 
 	if !strings.Contains(joinedLogs, "token=***") || strings.Contains(joinedLogs, "secret123") {
 		t.Fatalf("expected secret redaction in logs, got %q", joinedLogs)
@@ -216,6 +249,11 @@ func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
 	if len(gotStates) < 2 || gotStates[0] != "running" || gotStates[len(gotStates)-1] != "completed" {
 		t.Fatalf("unexpected states: %#v", gotStates)
 	}
+}
+
+func TestLaunchValidation(t *testing.T) {
+	mgr, _ := newLaunchTestManager()
+	cmdTarget, cmdArgs := shellEchoTarget()
 
 	// Invalid URL validation.
 	if _, err := mgr.LaunchSingle(context.Background(), LaunchRequest{
@@ -235,6 +273,11 @@ func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
 	}, LaunchHooks{}); err == nil {
 		t.Fatal("expected missing working directory error")
 	}
+}
+
+func TestLaunchDetachedTracked(t *testing.T) {
+	mgr, _ := newLaunchTestManager()
+	cmdTarget, cmdArgs := shellEchoTarget()
 
 	// Detached + TrackProcess still streams logs cleanly.
 	done2 := make(chan struct{})
@@ -277,7 +320,8 @@ func TestLaunchTrackedAndDelayAndValidation(t *testing.T) {
 
 func TestLogEncodingAndStripANSI(t *testing.T) {
 	// Vite ANSI output should strip cleanly into unbroken searchable UTF-8 text.
-	rawVite := []byte("\x1b[32m\x1b[1mVITE\x1b[22m v8.2.1\x1b[39m  \x1b[2mready in \x1b[0m\x1b[1m27521\x1b[22m\x1b[0m\x1b[2m ms\x1b[22m\r")
+	rawVite := []byte("\x1b[32m\x1b[1mVITE\x1b[22m v8.2.1\x1b[39m  " +
+		"\x1b[2mready in \x1b[0m\x1b[1m27521\x1b[22m\x1b[0m\x1b[2m ms\x1b[22m\r")
 	decoded := decodeCapturedBytes(rawVite)
 	cleaned, hadEsc := stripANSIAndControl(decoded)
 	if !hadEsc || cleaned != "VITE v8.2.1  ready in 27521 ms" {
@@ -303,11 +347,15 @@ func TestLogEncodingAndStripANSI(t *testing.T) {
 }
 
 func TestSnapshotListeningPortsByPIDTree(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("net.Listen failed: %v", err)
 	}
-	defer func() { _ = ln.Close() }()
+	defer func() {
+		if err := ln.Close(); err != nil {
+			t.Logf("listener close: %v", err)
+		}
+	}()
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok || tcpAddr.Port <= 0 {

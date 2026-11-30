@@ -18,11 +18,20 @@ import (
 
 // Manager owns active PTY terminal sessions and streams events through Emitter.
 type Manager struct {
-	mu       sync.RWMutex
-	sessions map[string]*session
-	order    []string
-	counter  atomic.Uint64
-	emit     events.Emitter
+	emit       events.Emitter
+	sessions   map[string]*session
+	extraEnvFn func() []string
+	order      []string
+	counter    atomic.Uint64
+	mu         sync.RWMutex
+}
+
+// SetExtraEnv configures a dynamic callback supplying extra environment variables
+// (such as PATH/RTK_BIN overrides) for newly spawned PTY sessions.
+func (m *Manager) SetExtraEnv(fn func() []string) {
+	m.mu.Lock()
+	m.extraEnvFn = fn
+	m.mu.Unlock()
 }
 
 // NewManager creates a terminal Manager emitting output/state updates to emit.
@@ -159,13 +168,26 @@ func (m *Manager) Create(req CreateRequest) (*SessionInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create pty: %w", err)
 	}
-	_ = ptmx.Resize(cols, rows)
+	if err := ptmx.Resize(cols, rows); err != nil {
+		// Best-effort initial sizing; session continues with default size.
+		_ = err
+	}
 
 	cmd := ptmx.Command(profile.Command, profile.Args...)
 	cmd.Dir = cwd
-	cmd.Env = mergeTerminalEnv(cwd)
+	m.mu.RLock()
+	extraFn := m.extraEnvFn
+	m.mu.RUnlock()
+	var extraEnv []string
+	if extraFn != nil {
+		extraEnv = extraFn()
+	}
+	cmd.Env = mergeTerminalEnv(cwd, extraEnv)
 	if err := cmd.Start(); err != nil {
-		_ = ptmx.Close()
+		if cerr := ptmx.Close(); cerr != nil {
+			// Best-effort cleanup; returning start error below.
+			_ = cerr
+		}
 		return nil, fmt.Errorf("start shell %s: %w", profile.Command, err)
 	}
 

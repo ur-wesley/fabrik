@@ -58,7 +58,7 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 				oldBytes = []byte(out)
 			}
 		}
-		if data, rerr := os.ReadFile(abs); rerr == nil {
+		if data, rerr := os.ReadFile(abs); rerr == nil { //nolint:gosec // abs validated via repopath.Resolve within repo
 			newBytes = data
 		}
 	case "branch":
@@ -77,7 +77,7 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 				oldBytes = []byte(out)
 			}
 		}
-		if data, rerr := os.ReadFile(abs); rerr == nil {
+		if data, rerr := os.ReadFile(abs); rerr == nil { //nolint:gosec // abs validated via repopath.Resolve within repo
 			newBytes = data
 		}
 	}

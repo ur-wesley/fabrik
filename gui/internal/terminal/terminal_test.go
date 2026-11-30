@@ -102,22 +102,22 @@ func TestLifecycleAndActiveChildTask(t *testing.T) {
 	defer mgr.Shutdown()
 
 	tmpDir := t.TempDir()
-	sess, err := mgr.Create(CreateRequest{
+	sess, opErr := mgr.Create(CreateRequest{
 		RepoPath: tmpDir,
 		Title:    "Test Shell",
 		Cols:     90,
 		Rows:     30,
 	})
-	if err != nil {
-		t.Fatalf("Create failed: %v", err)
+	if opErr != nil {
+		t.Fatalf("Create failed: %v", opErr)
 	}
 	if sess.ID == "" || sess.Status != "running" || sess.PID <= 0 {
 		t.Fatalf("unexpected session info: %+v", sess)
 	}
 
-	list, err := mgr.List(tmpDir)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("List = %+v, err=%v", list, err)
+	list, opErr := mgr.List(tmpDir)
+	if opErr != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, err=%v", list, opErr)
 	}
 
 	if err := mgr.Resize(sess.ID, 120, 40); err != nil {
@@ -140,21 +140,61 @@ func TestLifecycleAndActiveChildTask(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !found {
-		buf, _ := mgr.Buffer(sess.ID)
+		buf, berr := mgr.Buffer(sess.ID)
+		if berr != nil {
+			t.Fatalf("Buffer after failure: %v", berr)
+		}
 		t.Fatalf("did not observe marker %q in terminal buffer: %q", marker, buf)
 	}
 
 	if err := mgr.CloseRepo(tmpDir); err != nil {
 		t.Fatalf("CloseRepo failed: %v", err)
 	}
-	after, err := mgr.List(tmpDir)
-	if err != nil || len(after) != 0 {
-		t.Fatalf("expected 0 sessions after CloseRepo, got %+v (err=%v)", after, err)
+	after, opErr := mgr.List(tmpDir)
+	if opErr != nil || len(after) != 0 {
+		t.Fatalf("expected 0 sessions after CloseRepo, got %+v (err=%v)", after, opErr)
 	}
 
-	absDir, _ := filepath.Abs(tmpDir)
+	absDir, opErr := filepath.Abs(tmpDir)
+	if opErr != nil {
+		t.Fatalf("Abs: %v", opErr)
+	}
 	if repopath.NormalizeKey(tmpDir+string(os.PathSeparator)) != repopath.NormalizeKey(absDir) {
 		t.Fatalf("NormalizeKey mismatch")
+	}
+}
+
+func TestMergeTerminalEnvWithExtraRTKEnv(t *testing.T) {
+	extra := []string{
+		"PATH=/custom/rtk/dir" + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"RTK_BIN=/custom/rtk/dir/rtk",
+	}
+	env := mergeTerminalEnv(t.TempDir(), extra)
+
+	var pathCount, rtkCount int
+	var gotPath, gotRTK string
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "PATH") {
+			pathCount++
+			gotPath = v
+		}
+		if k == "RTK_BIN" {
+			rtkCount++
+			gotRTK = v
+		}
+	}
+	if pathCount != 1 {
+		t.Fatalf("expected single PATH entry, got %d", pathCount)
+	}
+	if !strings.HasPrefix(gotPath, "/custom/rtk/dir") {
+		t.Fatalf("expected prepended PATH, got %q", gotPath)
+	}
+	if rtkCount != 1 || gotRTK != "/custom/rtk/dir/rtk" {
+		t.Fatalf("expected RTK_BIN=/custom/rtk/dir/rtk, got count=%d val=%q", rtkCount, gotRTK)
 	}
 }
 

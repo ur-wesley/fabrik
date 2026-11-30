@@ -78,27 +78,31 @@ func TestSchedulerTriageApplyEmitsDropUpdated(t *testing.T) {
 	emitter, mu, counts := collectSchedulerEvents()
 	app := NewApp(emitter)
 
-	p, err := app.Canvas.CreateProject("Triage Svc", "")
-	if err != nil {
-		t.Fatalf("CreateProject: %v", err)
+	p, opErr := app.Canvas.CreateProject("Triage Svc", "")
+	if opErr != nil {
+		t.Fatalf("CreateProject: %v", opErr)
 	}
-	b, err := app.Canvas.CreateBoard(p.ID, "Triage Board")
-	if err != nil {
-		t.Fatalf("CreateBoard: %v", err)
+	b, opErr := app.Canvas.CreateBoard(p.ID, "Triage Board")
+	if opErr != nil {
+		t.Fatalf("CreateBoard: %v", opErr)
 	}
-	if _, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "thread", Title: "Auth service", Body: "JWT redis"}); err != nil {
+	if _, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{
+		Kind: "thread", Title: "Auth service", Body: "JWT redis",
+	}); err != nil {
 		t.Fatalf("CreateThought: %v", err)
 	}
-	if _, err := app.Scheduler.CreateDropItem(p.ID, CanvasDropItemInput{BoardID: b.ID, Body: "Auth must never log tokens"}); err != nil {
+	if _, err := app.Scheduler.CreateDropItem(p.ID, CanvasDropItemInput{
+		BoardID: b.ID, Body: "Auth must never log tokens",
+	}); err != nil {
 		t.Fatalf("CreateDropItem: %v", err)
 	}
 	if _, err := app.Scheduler.CreateDropItem(p.ID, CanvasDropItemInput{BoardID: b.ID, Body: "pasta recipe"}); err != nil {
 		t.Fatalf("CreateDropItem: %v", err)
 	}
 
-	sugs, err := app.Scheduler.Triage(b.ID)
-	if err != nil || len(sugs) != 2 {
-		t.Fatalf("Triage: %v, len=%d", err, len(sugs))
+	sugs, opErr := app.Scheduler.Triage(b.ID)
+	if opErr != nil || len(sugs) != 2 {
+		t.Fatalf("Triage: %v, len=%d", opErr, len(sugs))
 	}
 	if eventCount(mu, counts, CanvasEventDropUpdated) != 1 {
 		t.Errorf("expected triage to emit %s", CanvasEventDropUpdated)
@@ -109,9 +113,9 @@ func TestSchedulerTriageApplyEmitsDropUpdated(t *testing.T) {
 	if eventCount(mu, counts, CanvasEventDropUpdated) != 2 {
 		t.Errorf("expected apply to emit %s again, got %v", CanvasEventDropUpdated, counts)
 	}
-	drops, err := app.Scheduler.ListDropItemsByBoard(b.ID)
-	if err != nil {
-		t.Fatalf("ListDropItemsByBoard: %v", err)
+	drops, opErr := app.Scheduler.ListDropItemsByBoard(b.ID)
+	if opErr != nil {
+		t.Fatalf("ListDropItemsByBoard: %v", opErr)
 	}
 	for _, d := range drops {
 		if d.Status != "triaged" {
@@ -125,22 +129,22 @@ func TestSchedulerQueueEnqueueProcessEmitsQueueUpdated(t *testing.T) {
 	emitter, mu, counts := collectSchedulerEvents()
 	app := NewApp(emitter)
 
-	p, err := app.Canvas.CreateProject("Queue Svc", "")
-	if err != nil {
-		t.Fatalf("CreateProject: %v", err)
+	p, opErr := app.Canvas.CreateProject("Queue Svc", "")
+	if opErr != nil {
+		t.Fatalf("CreateProject: %v", opErr)
 	}
-	b, err := app.Canvas.CreateBoard(p.ID, "Queue Board")
-	if err != nil {
-		t.Fatalf("CreateBoard: %v", err)
+	b, opErr := app.Canvas.CreateBoard(p.ID, "Queue Board")
+	if opErr != nil {
+		t.Fatalf("CreateBoard: %v", opErr)
 	}
-	th, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "build", Title: "B"})
-	if err != nil {
-		t.Fatalf("CreateThought: %v", err)
+	th, opErr := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "build", Title: "B"})
+	if opErr != nil {
+		t.Fatalf("CreateThought: %v", opErr)
 	}
 
-	j1, err := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{ThoughtID: th.ID, Kind: "build", Lane: "sequential"})
-	if err != nil {
-		t.Fatalf("Enqueue: %v", err)
+	j1, opErr := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{ThoughtID: th.ID, Kind: "build", Lane: "sequential"})
+	if opErr != nil {
+		t.Fatalf("Enqueue: %v", opErr)
 	}
 	if _, err := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{ThoughtID: th.ID, Kind: "verify"}); err != nil {
 		t.Fatalf("Enqueue verify: %v", err)
@@ -155,9 +159,9 @@ func TestSchedulerQueueEnqueueProcessEmitsQueueUpdated(t *testing.T) {
 	if eventCount(mu, counts, CanvasEventQueueUpdated) < 4 {
 		t.Errorf("expected process to emit queue events, got %v", counts)
 	}
-	got, err := app.Scheduler.GetQueueJob(j1.ID)
-	if err != nil {
-		t.Fatalf("GetQueueJob: %v", err)
+	got, opErr := app.Scheduler.GetQueueJob(j1.ID)
+	if opErr != nil {
+		t.Fatalf("GetQueueJob: %v", opErr)
 	}
 	if got.Status != "done" || got.LogText == "" {
 		t.Errorf("expected done with LogText, got %+v", got)
@@ -172,43 +176,46 @@ func TestSchedulerPreviewCancelAndModelUpdate(t *testing.T) {
 	emitter, mu, counts := collectSchedulerEvents()
 	app := NewApp(emitter)
 
-	p, err := app.Canvas.CreateProject("Preview Svc", "")
-	if err != nil {
-		t.Fatalf("CreateProject: %v", err)
+	p, opErr := app.Canvas.CreateProject("Preview Svc", "")
+	if opErr != nil {
+		t.Fatalf("CreateProject: %v", opErr)
 	}
-	b, err := app.Canvas.CreateBoard(p.ID, "Preview Board")
-	if err != nil {
-		t.Fatalf("CreateBoard: %v", err)
+	b, opErr := app.Canvas.CreateBoard(p.ID, "Preview Board")
+	if opErr != nil {
+		t.Fatalf("CreateBoard: %v", opErr)
 	}
-	th, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "task", Title: "Build widget", Body: "Implement widget"})
-	if err != nil {
-		t.Fatalf("CreateThought: %v", err)
+	th, opErr := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{
+		Kind: "task", Title: "Build widget", Body: "Implement widget",
+	})
+	if opErr != nil {
+		t.Fatalf("CreateThought: %v", opErr)
 	}
 
-	job, err := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{ThoughtID: th.ID, Kind: "build"})
-	if err != nil {
-		t.Fatalf("Enqueue: %v", err)
+	job, opErr := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{ThoughtID: th.ID, Kind: "build"})
+	if opErr != nil {
+		t.Fatalf("Enqueue: %v", opErr)
 	}
 	if job.Provider != "opencode" || job.Model == "" {
 		t.Fatalf("expected resolved default provider/model, got %q / %q", job.Provider, job.Model)
 	}
 
-	upd, err := app.Scheduler.UpdateQueueJob(job.ID, CanvasQueueUpdate{Provider: "cursor", Model: "fake-reasoner"})
-	if err != nil || upd.Provider != "cursor" || upd.Model != "fake-reasoner" {
-		t.Fatalf("UpdateQueueJob: %v", err)
+	upd, opErr := app.Scheduler.UpdateQueueJob(job.ID, CanvasQueueUpdate{Provider: "cursor", Model: "fake-reasoner"})
+	if opErr != nil || upd.Provider != "cursor" || upd.Model != "fake-reasoner" {
+		t.Fatalf("UpdateQueueJob: %v", opErr)
 	}
 
-	prev, err := app.Scheduler.PreviewJob(job.ID)
-	if err != nil || prev.Provider != "cursor" || prev.Model != "fake-reasoner" || prev.PromptMarkdown == "" || prev.ThoughtTitle != "Build widget" {
-		t.Fatalf("PreviewJob: %v, %+v", err, prev)
+	prev, opErr := app.Scheduler.PreviewJob(job.ID)
+	if opErr != nil || prev.Provider != "cursor" || prev.Model != "fake-reasoner" ||
+		prev.PromptMarkdown == "" || prev.ThoughtTitle != "Build widget" {
+		t.Fatalf("PreviewJob: %v, %+v", opErr, prev)
 	}
 
 	if err := app.Scheduler.CancelJob(job.ID); err != nil {
 		t.Fatalf("CancelJob: %v", err)
 	}
-	got, err := app.Scheduler.GetQueueJob(job.ID)
-	if err != nil || got.Status != "cancelled" {
-		t.Fatalf("expected cancelled, got %+v (%v)", got, err)
+	got, opErr := app.Scheduler.GetQueueJob(job.ID)
+	if opErr != nil || got.Status != "cancelled" {
+		t.Fatalf("expected cancelled, got %+v (%v)", got, opErr)
 	}
 	if eventCount(mu, counts, CanvasEventQueueUpdated) == 0 {
 		t.Errorf("expected queue updated event on cancel")
@@ -229,8 +236,11 @@ func TestSchedulerScanImportEmitsImproveUpdated(t *testing.T) {
 		t.Fatalf("CreateBoard: %v", err)
 	}
 	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n// TODO: cleanup\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatalf("write go file: %v", err)
+	writeErr := os.WriteFile(
+		filepath.Join(repo, "main.go"), []byte("package main\n// TODO: cleanup\nfunc main() {}\n"), 0o644,
+	)
+	if writeErr != nil {
+		t.Fatalf("write go file: %v", writeErr)
 	}
 
 	items, err := app.Scheduler.ScanImprove(b.ID, repo)
@@ -275,22 +285,22 @@ func TestSchedulerParallelEnqueueAndBoardPauseResumeRPC(t *testing.T) {
 	emitter, mu, counts := collectSchedulerEvents()
 	app := NewApp(emitter)
 
-	p, err := app.Canvas.CreateProject("Par Svc", "")
-	if err != nil {
-		t.Fatalf("CreateProject: %v", err)
+	p, opErr := app.Canvas.CreateProject("Par Svc", "")
+	if opErr != nil {
+		t.Fatalf("CreateProject: %v", opErr)
 	}
-	b, err := app.Canvas.CreateBoard(p.ID, "Par Board")
-	if err != nil {
-		t.Fatalf("CreateBoard: %v", err)
+	b, opErr := app.Canvas.CreateBoard(p.ID, "Par Board")
+	if opErr != nil {
+		t.Fatalf("CreateBoard: %v", opErr)
 	}
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n// TODO: harden\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
 
-	jPar, err := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{RepoPath: repo, Kind: "improve"})
-	if err != nil || jPar.Lane != "parallel" {
-		t.Fatalf("Enqueue parallel improve: %v", err)
+	jPar, opErr := app.Scheduler.Enqueue(b.ID, CanvasQueueJobInput{RepoPath: repo, Kind: "improve"})
+	if opErr != nil || jPar.Lane != "parallel" {
+		t.Fatalf("Enqueue parallel improve: %v", opErr)
 	}
 
 	if st, err := app.Scheduler.PauseBoard(b.ID, false); err != nil || !st.Paused {
@@ -302,9 +312,9 @@ func TestSchedulerParallelEnqueueAndBoardPauseResumeRPC(t *testing.T) {
 	if err := app.Scheduler.ProcessBoard(b.ID); err != nil {
 		t.Fatalf("ProcessBoard: %v", err)
 	}
-	got, err := app.Scheduler.GetQueueJob(jPar.ID)
-	if err != nil || got.Status != "done" {
-		t.Fatalf("expected parallel improve job done, got %+v (%v)", got, err)
+	got, opErr := app.Scheduler.GetQueueJob(jPar.ID)
+	if opErr != nil || got.Status != "done" {
+		t.Fatalf("expected parallel improve job done, got %+v (%v)", got, opErr)
 	}
 	if eventCount(mu, counts, CanvasEventQueueUpdated) == 0 {
 		t.Errorf("expected queue updated events")

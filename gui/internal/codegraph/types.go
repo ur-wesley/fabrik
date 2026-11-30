@@ -5,8 +5,8 @@ type CompactNode struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Path string `json:"path"`
-	Line int    `json:"line"`
 	Sig  string `json:"sig,omitempty"`
+	Line int    `json:"line"`
 }
 
 // EdgeTuple is the shared --json edge row: [src, dst, kind].
@@ -27,9 +27,9 @@ type GraphFullNode struct {
 	Path      string  `json:"path"`
 	Signature string  `json:"signature,omitempty"`
 	Lang      string  `json:"lang"`
+	Doc       string  `json:"doc,omitempty"`
 	Line      int     `json:"line"`
 	Endline   int     `json:"endline,omitempty"`
-	Doc       string  `json:"doc,omitempty"`
 	Community int     `json:"community,omitempty"`
 	Pagerank  float64 `json:"pagerank,omitempty"`
 	Godnode   int     `json:"godnode,omitempty"`
@@ -37,18 +37,18 @@ type GraphFullNode struct {
 
 // GraphStatus is the `fabrik graph status --json` result (v3).
 type GraphStatus struct {
-	Indexed       bool   `json:"indexed"`
+	LastBuildAt   string `json:"last_build,omitempty"`
 	SchemaVersion int    `json:"schema_version,omitempty"`
-	NeedsFresh    bool   `json:"needs_fresh,omitempty"`
 	Files         int    `json:"files,omitempty"`
 	Symbols       int    `json:"symbols,omitempty"`
 	Edges         int    `json:"edges,omitempty"`
-	FTSOk         bool   `json:"fts_ok,omitempty"`
 	StaleFiles    int    `json:"stale_files,omitempty"`
-	Stale         bool   `json:"stale,omitempty"`
-	LastBuildAt   string `json:"last_build,omitempty"`
 	Communities   int    `json:"communities,omitempty"`
 	Processes     int    `json:"processes,omitempty"`
+	Indexed       bool   `json:"indexed"`
+	NeedsFresh    bool   `json:"needs_fresh,omitempty"`
+	FTSOk         bool   `json:"fts_ok,omitempty"`
+	Stale         bool   `json:"stale,omitempty"`
 }
 
 // LangStats carries per-language build counters.
@@ -62,6 +62,8 @@ type LangStats struct {
 
 // BuildResult is the `fabrik graph build --json` result (v3).
 type BuildResult struct {
+	Langs           map[string]*LangStats `json:"langs,omitempty"`
+	Warns           []string              `json:"warns,omitempty"`
 	Files           int                   `json:"files"`
 	Parsed          int                   `json:"parsed"`
 	Skipped         int                   `json:"skipped"`
@@ -69,11 +71,9 @@ type BuildResult struct {
 	Edges           int                   `json:"edges"`
 	UnresolvedCalls int                   `json:"unresolved_calls"`
 	AmbiguousEdges  int                   `json:"ambiguous_edges"`
-	Langs           map[string]*LangStats `json:"langs,omitempty"`
-	Warns           []string              `json:"warns,omitempty"`
+	Jobs            int                   `json:"jobs,omitempty"`
 	Fresh           bool                  `json:"fresh,omitempty"`
 	Full            bool                  `json:"full,omitempty"`
-	Jobs            int                   `json:"jobs,omitempty"`
 }
 
 // RepairResult is the `fabrik graph repair-fts --json` result.
