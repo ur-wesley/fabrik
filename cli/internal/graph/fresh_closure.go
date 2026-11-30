@@ -1,0 +1,247 @@
+package graph
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+)
+
+// dependentsClosure returns dirty plus every on-disk file holding an edge
+// into a dirty file's nodes, sorted. Batched at 900 placeholders to stay
+// under SQLite variable limits on large repos.
+func (d *DB) dependentsClosure(ctx context.Context, dirty []string) ([]string, error) {
+	if len(dirty) == 0 {
+		return nil, nil
+	}
+	in := map[string]bool{}
+	for _, rel := range dirty {
+		in[rel] = true
+	}
+	for _, batch := range chunkStrings(dirty, 900) {
+		ph, args := inClauseArgs(batch)
+		rows, err := d.sql.QueryContext(ctx, `
+			SELECT DISTINCT n.path FROM nodes n WHERE n.id IN (
+				SELECT src FROM edges WHERE dst IN (
+					SELECT id FROM nodes WHERE path IN (`+ph+`)))`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			in[p] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]string, 0, len(in))
+	for rel := range in {
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// scopeIDs returns the node id set for the closure files (src scoping
+// for incremental edge deletes). Batched at 900 placeholders to stay
+// under SQLite variable limits on large repos.
+func (d *DB) scopeIDs(ctx context.Context, closure []string) map[string]bool {
+	out := map[string]bool{}
+	if len(closure) == 0 {
+		return out
+	}
+	for _, batch := range chunkStrings(closure, 900) {
+		ph, args := inClauseArgs(batch)
+		rows, err := d.sql.QueryContext(ctx, `SELECT id FROM nodes WHERE path IN (`+ph+`)`, args...)
+		if err != nil {
+			return out
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return out
+			}
+			out[id] = true
+		}
+		rows.Close()
+		_ = rows.Err()
+	}
+	for _, rel := range closure {
+		out[fileID(rel)] = true
+	}
+	return out
+}
+
+// loadBaseExtracts merges fresh closure extracts with stored symbol rows
+// for unaffected files, so the resolve index is global without re-parsing.
+func (d *DB) loadBaseExtracts(ctx context.Context, closure []string, fresh map[string]fileExtract) map[string]fileExtract {
+	inClosure := map[string]bool{}
+	for _, rel := range closure {
+		inClosure[rel] = true
+	}
+	out := make(map[string]fileExtract, len(fresh)+64)
+	for rel, fe := range fresh {
+		out[rel] = fe
+	}
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT path, name, kind, ret, id, qname FROM nodes WHERE kind != 'file' ORDER BY id`)
+	if err != nil {
+		// Pre-qname stores (v3.0 dev): fall back to the id-derived name.
+		if rows2, err2 := d.sql.QueryContext(ctx, `
+			SELECT path, name, kind, ret, id FROM nodes WHERE kind != 'file' ORDER BY id`); err2 == nil {
+			defer rows2.Close()
+			scanBaseExtractRows(rows2, false, inClosure, out)
+		}
+		return out
+	}
+	defer rows.Close()
+	scanBaseExtractRows(rows, true, inClosure, out)
+	return out
+}
+
+func scanBaseExtractRows(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}, hasQName bool, inClosure map[string]bool, out map[string]fileExtract) {
+	for rows.Next() {
+		var path, short, kind, ret, id, qname string
+		var err error
+		if hasQName {
+			err = rows.Scan(&path, &short, &kind, &ret, &id, &qname)
+		} else {
+			err = rows.Scan(&path, &short, &kind, &ret, &id)
+		}
+		if err != nil {
+			return
+		}
+		if inClosure[path] {
+			continue
+		}
+		if qname == "" {
+			var ok bool
+			_, qname, ok = parseSymID(id)
+			if !hasQName && !ok {
+				continue
+			}
+		}
+		fe := out[path]
+		fe.Symbols = append(fe.Symbols, extractedSymbol{
+			Name: qname, Short: short, Kind: kind, ReturnType: ret,
+		})
+		out[path] = fe
+	}
+	_ = rows.Err()
+}
+
+type parseJob struct {
+	rel  string
+	lang string
+}
+
+// parseFilesConcurrent reads and parses files with a worker pool.
+func parseFilesConcurrent(ctx context.Context, repo string, files []string, jobs int) (map[string]fileExtract, map[string][]byte, int, []string) {
+	n := resolveJobs(jobs)
+	extracts := make(map[string]fileExtract, len(files))
+	datas := make(map[string][]byte, len(files))
+	var mu, warnMu sync.Mutex
+	var skipped int
+	warnSet := map[string]bool{}
+
+	work := make(chan parseJob)
+	var wg sync.WaitGroup
+	for w := 0; w < n; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range work {
+				if ctx.Err() != nil {
+					return
+				}
+				data, err := os.ReadFile(filepath.Join(repo, j.rel))
+				if err != nil || int64(len(data)) > maxFileSize {
+					mu.Lock()
+					skipped++
+					mu.Unlock()
+					continue
+				}
+				fe := parseFile(j.rel, j.lang, data)
+				mu.Lock()
+				extracts[j.rel] = fe
+				datas[j.rel] = data
+				mu.Unlock()
+				if fe.Warn != "" {
+					warnMu.Lock()
+					warnSet[fe.Warn] = true
+					warnMu.Unlock()
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(work)
+		for _, rel := range files {
+			select {
+			case work <- parseJob{rel: rel, lang: langForPath(rel)}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	warns := make([]string, 0, len(warnSet))
+	for w := range warnSet {
+		warns = append(warns, w)
+	}
+	sort.Strings(warns)
+	return extracts, datas, skipped, warns
+}
+
+// hashFiles computes sha256 hex digests for files (hash-on-change path).
+func hashFiles(repo string, files []string, jobs int) map[string]string {
+	n := resolveJobs(jobs)
+	if n > len(files) {
+		n = len(files)
+	}
+	if n < 1 {
+		n = 1
+	}
+	out := make(map[string]string, len(files))
+	var mu sync.Mutex
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for w := 0; w < n; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for rel := range work {
+				data, err := os.ReadFile(filepath.Join(repo, rel))
+				if err != nil {
+					continue
+				}
+				sum := sha256.Sum256(data)
+				mu.Lock()
+				out[rel] = hex.EncodeToString(sum[:])
+				mu.Unlock()
+			}
+		}()
+	}
+	go func() {
+		defer close(work)
+		for _, rel := range files {
+			work <- rel
+		}
+	}()
+	wg.Wait()
+	return out
+}

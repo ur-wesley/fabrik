@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/ur-wesley/fabrik/cli/internal/check"
 	"github.com/ur-wesley/fabrik/cli/internal/clierr"
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 )
 
@@ -14,37 +14,113 @@ func newGraphCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "graph",
 		Short: "Repo code graph (SQLite)",
+		Long: `Repo code graph (SQLite, schema v3).
+
+Read tools share one compact JSON shape {nodes,edges,extra,budget} and
+one token-budget envelope: --budget tokens (default 4000, max 16000) +
+--nodes max node rows (default 40, max 200). Sources snippets appear
+only with --snip. Human text prints one line per node/edge.
+
+Build is incremental (mtime+size, hash on change): only the dirty
+closure (changed files + their reverse-import/call dependents) is
+re-parsed; a >30% dirty repo degrades to a full rebuild (full:true).
+--jobs N tunes the parse worker pool (0 = auto NumCPU clamped 4-16).
+--check reports stale files and exits 2 when stale (CI hook, no writes).
+repair-fts rebuilds the FTS5 + trigram seed tables from nodes.`,
 	}
 	root.AddCommand(
 		newGraphBuildCmd(),
+		newGraphRepairFTSCmd(),
 		newGraphStatusCmd(),
-		newGraphQueryCmd(),
-		newGraphPathCmd(),
-		newGraphExplainCmd(),
-		newGraphExploreCmd(),
-		newGraphOverviewCmd(),		newGraphContextCmd(),
+		newGraphSmartCmd(),
+		newGraphContext360Cmd(),
 		newGraphImpactCmd(),
+		newGraphTraceCmd(),
 		newGraphDetectChangesCmd(),
+		newGraphRenameCmd(),
+		newGraphRouteMapCmd(),
+		newGraphCypherCmd(),
+		newGraphGodNodesCmd(),
+		newGraphSnapshotCmd(),
 	)
 	return root
+}
+
+func newGraphSnapshotCmd() *cobra.Command {
+	var includeExternal bool
+	cmd := &cobra.Command{
+		Use:   "snapshot",
+		Short: "Full-repo graph layout snapshot (JSON)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			asJSON, _ := cmd.Flags().GetBool("json")
+			db, err := openGraph(cmd)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			res, err := db.Snapshot(cmd.Context(), graph.SnapshotOpts{IncludeExternal: includeExternal})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return graph.PrintSnapshotJSON(cmd.OutOrStdout(), res)
+			}
+			_, err = cmd.OutOrStdout().Write([]byte(fmt.Sprintf(
+				"nodes %d edges %d communities %d (%dms)\n",
+				res.Stats.Nodes, res.Stats.Edges, res.Stats.Communities, res.ElapsedMs)))
+			return err
+		},
+	}
+	cmd.Flags().Bool("json", false, "machine-readable output")
+	cmd.Flags().Bool("include-external", false, "retain dangling ext:* edges")
+	return cmd
 }
 
 func openGraph(cmd *cobra.Command) (*graph.DB, error) {
 	return graph.Open(cmd.Context(), repoStartDir())
 }
 
+func graphReadFlags(cmd *cobra.Command) (budget, nodes int, snip bool) {
+	budget, _ = cmd.Flags().GetInt("budget")
+	nodes, _ = cmd.Flags().GetInt("nodes")
+	snip, _ = cmd.Flags().GetBool("snip")
+	return budget, nodes, snip
+}
+
+func addReadFlags(cmd *cobra.Command) {
+	cmd.Flags().Int("budget", 4000, "token budget (<=16000)")
+	cmd.Flags().Int("nodes", 40, "max node rows (<=200)")
+	cmd.Flags().Bool("snip", false, "include source snippets")
+	cmd.Flags().Bool("json", false, "machine-readable output")
+}
+
 func newGraphBuildCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, fresh, checkFlag bool
+	var jobs int
 	cmd := &cobra.Command{
 		Use:   "build",
-		Short: "Parse repo into graph.db",
+		Short: "Parse repo into graph.db (incremental; --check exits 2 when stale)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if checkFlag {
+				return runGraphCheckCmd(cmd, asJSON)
+			}
+			if fresh {
+				r, err := graph.FreshBuild(cmd.Context(), repoStartDir())
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintBuildJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintBuild(cmd.OutOrStdout(), r)
+				return nil
+			}
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			r, err := db.Build(cmd.Context())
+			r, err := db.BuildWithOptions(cmd.Context(), graph.BuildOptions{Jobs: jobs})
 			if err != nil {
 				return err
 			}
@@ -52,6 +128,58 @@ func newGraphBuildCmd() *cobra.Command {
 				return graph.PrintBuildJSON(cmd.OutOrStdout(), r)
 			}
 			graph.PrintBuild(cmd.OutOrStdout(), r)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "delete graph.db and rebuild from zero (v3 gate repair)")
+	cmd.Flags().BoolVar(&checkFlag, "check", false, "report stale files and exit 2 when stale (CI hook, no writes)")
+	cmd.Flags().IntVar(&jobs, "jobs", 0, "parse worker count (0 = auto NumCPU clamped to 4-16)")
+	return cmd
+}
+
+func runGraphCheckCmd(cmd *cobra.Command, asJSON bool) error {
+	db, err := openGraph(cmd)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	stale, err := db.CheckStale(cmd.Context())
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if err := graph.PrintCheckJSON(cmd.OutOrStdout(), stale); err != nil {
+			return err
+		}
+	} else {
+		graph.PrintCheck(cmd.OutOrStdout(), stale)
+	}
+	if len(stale) > 0 {
+		return &check.ExitError{Code: 2, Msg: "fabrik: graph is stale (run fabrik graph build)"}
+	}
+	return nil
+}
+
+func newGraphRepairFTSCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "repair-fts",
+		Short: "Rebuild FTS5 + trigram seed tables from nodes (fixes drift/dropped tables)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			db, err := openGraph(cmd)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			r, err := db.RepairFTS(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return graph.PrintRepairJSON(cmd.OutOrStdout(), r)
+			}
+			graph.PrintRepair(cmd.OutOrStdout(), r)
 			return nil
 		},
 	}
@@ -65,12 +193,7 @@ func newGraphStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Graph index health",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Status(cmd.Context())
+			r, err := graph.RepoStatus(cmd.Context(), repoStartDir())
 			if err != nil {
 				return err
 			}
@@ -85,262 +208,62 @@ func newGraphStatusCmd() *cobra.Command {
 	return cmd
 }
 
-func newGraphQueryCmd() *cobra.Command {
-	var asJSON bool
-	var budget int
+func newGraphSmartCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "query <text>",
-		Short: "Neighborhood search",
+		Use:   "smart <question>",
+		Short: "One-call code lookup grouped by process+community (replaces query/explore/overview)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return clierr.Usage("fabrik: usage: fabrik graph query <text>")
+				return clierr.Usage("fabrik: usage: fabrik graph smart <question>")
 			}
-			if budget < 1 || budget > 200 {
-				return clierr.Usage("fabrik: budget must be 1..200")
-			}
+			budget, nodes, snip := graphReadFlags(cmd)
+			asJSON, _ := cmd.Flags().GetBool("json")
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			text := strings.TrimSpace(strings.Join(args, " "))
-			r, err := db.Query(cmd.Context(), text, budget)
+			r, err := db.Smart(cmd.Context(), strings.Join(args, " "), graph.ReadOpts{Budget: budget, Nodes: nodes, Snip: snip})
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return graph.PrintQueryJSON(cmd.OutOrStdout(), r)
+				return graph.PrintSmartJSON(cmd.OutOrStdout(), r)
 			}
-			graph.PrintQuery(cmd.OutOrStdout(), r)
+			graph.PrintSmart(cmd.OutOrStdout(), r)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().IntVar(&budget, "budget", 40, "max nodes (1-200)")
+	addReadFlags(cmd)
 	return cmd
 }
 
-func newGraphPathCmd() *cobra.Command {
-	var asJSON bool
+func newGraphContext360Cmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "path <from> <to>",
-		Short: "Shortest path between nodes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 2 {
-				return clierr.Usage("fabrik: usage: fabrik graph path <from> <to>")
-			}
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Path(cmd.Context(), args[0], args[1])
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintQueryJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintPath(cmd.OutOrStdout(), r)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	return cmd
-}
-
-func newGraphExplainCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "explain <id>",
-		Short: "One node and its edges",
+		Use:   "context360 <symbol>",
+		Short: "Symbol bundle: file, callers, callees, community, processes, routes (replaces context/explain)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {
-				return clierr.Usage("fabrik: usage: fabrik graph explain <id>")
+				return clierr.Usage("fabrik: usage: fabrik graph context360 <symbol>")
 			}
+			budget, nodes, snip := graphReadFlags(cmd)
+			asJSON, _ := cmd.Flags().GetBool("json")
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
 			defer db.Close()
-			r, err := db.Explain(cmd.Context(), args[0])
+			r, err := db.Context360(cmd.Context(), args[0], graph.ReadOpts{Budget: budget, Nodes: nodes, Snip: snip})
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return graph.PrintExplainJSON(cmd.OutOrStdout(), r)
+				return graph.PrintC360JSON(cmd.OutOrStdout(), r)
 			}
-			graph.PrintExplain(cmd.OutOrStdout(), r)
+			graph.PrintC360(cmd.OutOrStdout(), r)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	return cmd
-}
-
-func newGraphExploreCmd() *cobra.Command {
-	var asJSON bool
-	var budget int
-	var issueID string
-	cmd := &cobra.Command{
-		Use:   "explore <query>",
-		Short: "Explore symbols with snippets",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return clierr.Usage("fabrik: usage: fabrik graph explore <query>")
-			}
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			opts := graph.ExploreOpts{Query: strings.Join(args, " "), Budget: budget}
-			if issueID != "" {
-				st, err := openIssueStore(cmd)
-				if err != nil {
-					return err
-				}
-				defer st.Close()
-				iss, err := st.Show(cmd.Context(), issueID)
-				if err != nil {
-					return err
-				}
-				opts.IssueSeedText = doltstore.IssueExploreSeedText(iss)
-			}
-			r, err := db.Explore(cmd.Context(), opts)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintExploreJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintExplore(cmd.OutOrStdout(), r)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().IntVar(&budget, "budget", 40, "max symbols")
-	cmd.Flags().StringVar(&issueID, "issue", "", "seed from issue id (f-…)")
-	return cmd
-}
-
-func newGraphOverviewCmd() *cobra.Command {
-	var asJSON bool
-	var budget int
-	cmd := &cobra.Command{
-		Use:   "overview",
-		Short: "Top symbols by edge degree",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if budget < 1 || budget > 200 {
-				return clierr.Usage("fabrik: budget must be 1..200")
-			}
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Overview(cmd.Context(), budget)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintQueryJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintQuery(cmd.OutOrStdout(), r)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().IntVar(&budget, "budget", 60, "max nodes (1-200)")
-	return cmd
-}
-
-func newGraphContextCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "context <symbol>",
-		Short: "Symbol context with memory",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 1 {
-				return clierr.Usage("fabrik: usage: fabrik graph context <symbol>")
-			}
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Context(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintContextJSON(cmd.OutOrStdout(), r)
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s:%d\n", r.Symbol.ID, r.Symbol.Path, r.Symbol.Line)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	return cmd
-}
-
-func newGraphImpactCmd() *cobra.Command {
-	var asJSON bool
-	var depth int
-	cmd := &cobra.Command{
-		Use:   "impact <symbol>",
-		Short: "Blast radius of a symbol",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 1 {
-				return clierr.Usage("fabrik: usage: fabrik graph impact <symbol>")
-			}
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Impact(cmd.Context(), args[0], depth)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintImpactJSON(cmd.OutOrStdout(), r)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "total %d\n", r.Total)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().IntVar(&depth, "depth", 3, "walk depth")
-	return cmd
-}
-
-func newGraphDetectChangesCmd() *cobra.Command {
-	var asJSON bool
-	var ref string
-	cmd := &cobra.Command{
-		Use:   "detect-changes",
-		Short: "Map git diff to symbols",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.DetectChanges(cmd.Context(), ref)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintDetectJSON(cmd.OutOrStdout(), r)
-			}
-			for _, s := range r.TouchedSymbols {
-				fmt.Fprintln(cmd.OutOrStdout(), s)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().StringVar(&ref, "ref", "HEAD", "git diff base ref")
+	addReadFlags(cmd)
 	return cmd
 }

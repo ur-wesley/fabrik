@@ -6,189 +6,268 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
-	"github.com/ur-wesley/fabrik/cli/internal/listen"
+	"golang.org/x/mod/modfile"
 )
 
-func (d *DB) Build(ctx context.Context) (BuildResult, error) {
-	files, err := walkSourceFiles(d.Repo)
-	if err != nil {
-		return BuildResult{}, fmt.Errorf("fabrik: graph: %w", err)
+// edgeWeight maps spec section 1.3 confidences to PageRank/community
+// weights (ambiguous half-weight, Graphify parity). Unknown confidences
+// (e.g. graphify 'imported') resolve to the inferred weight.
+func edgeWeight(confidence string) float64 {
+	switch confidence {
+	case "extracted":
+		return 1.0
+	case "ambiguous":
+		return 0.5
+	case "imported":
+		return 1.0
+	default:
+		return 0.75
 	}
-	res := BuildResult{Files: len(files)}
-	impMap := buildImportMap(d.Repo, files)
-
-	existing := map[string]string{}
-	rows, err := d.sql.QueryContext(ctx, `SELECT path, mtime FROM graph_files`)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p, mt string
-		if err := rows.Scan(&p, &mt); err != nil {
-			return BuildResult{}, err
-		}
-		existing[p] = mt
-	}
-	if err := rows.Err(); err != nil {
-		return BuildResult{}, err
-	}
-
-	onDisk := map[string]bool{}
-	for _, rel := range files {
-		onDisk[rel] = true
-		abs := filepath.Join(d.Repo, rel)
-		mt, err := fileMtimeRFC3339(abs)
-		if err != nil {
-			res.Skipped++
-			continue
-		}
-		st, err := os.Stat(abs)
-		if err != nil {
-			res.Skipped++
-			continue
-		}
-		if st.Size() > maxFileSize {
-			if err := d.upsertFileRow(ctx, rel, mt, "", 0); err != nil {
-				return BuildResult{}, err
-			}
-			res.Skipped++
-			continue
-		}
-		if existing[rel] == mt {
-			continue
-		}
-		data, err := os.ReadFile(abs)
-		if err != nil {
-			res.Skipped++
-			continue
-		}
-		lang := langForPath(rel)
-		if err := d.indexFile(ctx, rel, lang, data, impMap); err != nil {
-			return BuildResult{}, err
-		}
-		res.Parsed++
-		ok := 1
-		if !parseFile(rel, lang, data).OK {
-			ok = 0
-		}
-		if err := d.upsertFileRow(ctx, rel, mt, lang, ok); err != nil {
-			return BuildResult{}, err
-		}
-	}
-
-	for path := range existing {
-		if onDisk[path] {
-			continue
-		}
-		if err := d.deleteFile(ctx, path); err != nil {
-			return BuildResult{}, err
-		}
-	}
-
-	if err := d.rebuildAllCalls(ctx, impMap); err != nil {
-		return BuildResult{}, err
-	}
-
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM graph_nodes`).Scan(&res.Nodes); err != nil {
-		return BuildResult{}, err
-	}
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM graph_edges`).Scan(&res.Edges); err != nil {
-		return BuildResult{}, err
-	}
-
-	listen.SignalGraph(d.Repo)
-	return res, nil
 }
 
-func (d *DB) RefreshStale(ctx context.Context) error {
-	files, err := walkSourceFiles(d.Repo)
+type fileState struct {
+	mtime int64
+	size  int64
+	hash  string
+	pkg   string
+}
+
+type fileRowInput struct {
+	rel   string
+	lang  string
+	mtime int64
+	size  int64
+	hash  string
+	pkg   string
+	dirty int
+}
+
+func (d *DB) loadFileRows(ctx context.Context) (map[string]fileState, error) {
+	out := map[string]fileState{}
+	rows, err := d.sql.QueryContext(ctx, `SELECT path, mtime, size, hash, pkg FROM files`)
 	if err != nil {
-		return err
-	}
-	impMap := buildImportMap(d.Repo, files)
-	existing := map[string]string{}
-	rows, err := d.sql.QueryContext(ctx, `SELECT path, mtime FROM graph_files`)
-	if err != nil {
-		return err
+		// Pre-fresh stores lack ret/pkg/file_imports: fall back to the
+		// hash-less shape instead of failing the build.
+		if rows2, err2 := d.sql.QueryContext(ctx, `SELECT path, mtime, size, hash FROM files`); err2 == nil {
+			defer rows2.Close()
+			for rows2.Next() {
+				var p string
+				var fs fileState
+				if err := rows2.Scan(&p, &fs.mtime, &fs.size, &fs.hash); err != nil {
+					return nil, err
+				}
+				out[p] = fs
+			}
+			return out, rows2.Err()
+		}
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var p, mt string
-		if err := rows.Scan(&p, &mt); err != nil {
-			return err
+		var p string
+		var fs fileState
+		if err := rows.Scan(&p, &fs.mtime, &fs.size, &fs.hash, &fs.pkg); err != nil {
+			return nil, err
 		}
-		existing[p] = mt
+		out[p] = fs
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
+	return out, rows.Err()
+}
 
-	var changed []string
-	for _, rel := range files {
-		abs := filepath.Join(d.Repo, rel)
-		st, err := os.Stat(abs)
-		if err != nil || st.Size() > maxFileSize {
-			continue
+func initImportMap(repo string) (importMap, string) {
+	m := importMap{
+		repo:            repo,
+		byDir:           map[string][]string{},
+		byName:          map[string][]string{},
+		byPkg:           map[string][]string{},
+		byNS:            map[string][]string{},
+		symInFile:       map[string]map[string]bool{},
+		pkgOf:           map[string]string{},
+		fileAliasTarget: map[string]map[string]string{},
+		goPkg:           map[string]string{},
+		fileSymKind:     map[string]map[string][]string{},
+		symRet:          map[string]string{},
+		tsAlias:         map[string]string{},
+		tsReExport:      map[string][]string{},
+		pyPkg:           map[string]bool{},
+		rsMod:           map[string][]string{},
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "go.mod")); err == nil {
+		if mf, err := modfile.Parse("go.mod", data, nil); err == nil && mf.Module != nil {
+			m.goModule = mf.Module.Mod.Path
 		}
-		mt, err := fileMtimeRFC3339(abs)
-		if err != nil || existing[rel] == mt {
-			continue
-		}
-		data, err := os.ReadFile(abs)
-		if err != nil {
-			continue
-		}
+	}
+	aliases, warn := loadTSAliases(repo)
+	m.tsAlias = aliases
+	return m, warn
+}
+
+// buildImportMapFromExtracts is the full-build import map that reuses the
+// already-parsed extracts (fresh.go): repo-wide tables need file-exists
+// probes only, and per-file extracts feed alias/re-export binds without
+// a second source read.
+func buildImportMapFromExtracts(repo string, indexed []string, extracts map[string]fileExtract) importMap {
+	m, _ := initImportMapWithWarn(repo, indexed, extracts)
+	return m
+}
+
+func initImportMapWithWarn(repo string, indexed []string, extracts map[string]fileExtract) (importMap, string) {
+	m, warn := initImportMap(repo)
+	for _, rel := range indexed {
 		lang := langForPath(rel)
-		if err := d.indexFile(ctx, rel, lang, data, impMap); err != nil {
-			return err
+		if fe, ok := extracts[rel]; ok {
+			indexExtractIntoImportMap(&m, rel, lang, fe)
 		}
-		ok := 1
-		if !parseFile(rel, lang, data).OK {
-			ok = 0
-		}
-		if err := d.upsertFileRow(ctx, rel, mt, lang, ok); err != nil {
-			return err
-		}
-		if ok == 1 {
-			changed = append(changed, rel)
+		if lang == "go" {
+			dir := filepath.ToSlash(filepath.Dir(rel))
+			m.byDir[dir] = append(m.byDir[dir], rel)
+			base := filepath.Base(rel)
+			name := strings.TrimSuffix(base, ".go")
+			m.byName[name] = append(m.byName[name], rel)
 		}
 	}
-	for _, rel := range changed {
-		if err := d.rebuildCallsForFile(ctx, rel, impMap); err != nil {
-			return err
+	// Language scoping + alias binds still need per-file extracts; reuse
+	// the parse pass instead of re-reading sources.
+	for _, rel := range indexed {
+		fe, ok := extracts[rel]
+		if !ok {
+			continue
+		}
+		applyExtractBindsToImportMap(&m, repo, rel, langForPath(rel), fe)
+	}
+	sortFileSymKinds(m.fileSymKind)
+	return m, warn
+}
+
+func indexExtractIntoImportMap(m *importMap, rel, lang string, fe fileExtract) {
+	if lang == "go" {
+		m.goPkg[rel] = fe.Package
+	}
+	m.fileSymKind[rel] = map[string][]string{}
+	for _, s := range fe.Symbols {
+		qid := symID(rel, s.Name)
+		if s.ReturnType != "" {
+			m.symRet[qid] = s.ReturnType
+		}
+		m.fileSymKind[rel][s.Short] = append(m.fileSymKind[rel][s.Short], s.Kind)
+		if s.Kind == "method" || s.Kind == "field" {
+			m.fileSymKind[rel][s.Name] = append(m.fileSymKind[rel][s.Name], s.Kind)
 		}
 	}
+}
+
+func applyExtractBindsToImportMap(m *importMap, repo, rel, lang string, fe fileExtract) {
+	switch lang {
+	case "java", "kotlin", "c_sharp":
+		if fe.Package != "" {
+			if lang == "c_sharp" {
+				m.byNS[fe.Package] = append(m.byNS[fe.Package], rel)
+			} else {
+				m.byPkg[fe.Package] = append(m.byPkg[fe.Package], rel)
+			}
+			m.pkgOf[rel] = fe.Package
+		}
+		syms := map[string]bool{}
+		for _, s := range fe.Symbols {
+			syms[s.Short] = true
+		}
+		base := filepath.Base(rel)
+		syms[strings.TrimSuffix(base, filepath.Ext(base))] = true
+		m.symInFile[rel] = syms
+	}
+	for _, imp := range fe.Imports {
+		target := resolveFileImport(repo, rel, imp, *m, fe.Package)
+		if target == "" {
+			continue
+		}
+		if m.fileAliasTarget[rel] == nil {
+			m.fileAliasTarget[rel] = map[string]string{}
+		}
+		key := imp.Alias
+		if key == "" {
+			key = imp.Path
+		}
+		m.fileAliasTarget[rel][key] = target
+		if imp.Orig != "" {
+			m.fileAliasTarget[rel][imp.Orig] = target
+		}
+		if lang == "go" && imp.Alias == "" {
+			if pkg, ok := m.goPkg[target]; ok && pkg != "" {
+				m.fileAliasTarget[rel][pkg] = target
+			} else {
+				m.fileAliasTarget[rel][filepath.Base(filepath.Dir(target))] = target
+			}
+		}
+	}
+	for _, rx := range fe.ReExports {
+		if target := resolveTSPath(repo, rel, rx, *m); target != "" {
+			m.tsReExport[rx] = append(m.tsReExport[rx], target)
+		}
+	}
+	if lang == "python" && strings.HasSuffix(rel, "__init__.py") {
+		m.pyPkg[filepath.ToSlash(filepath.Dir(rel))] = true
+	}
+	if lang == "rust" {
+		m.rsMod[rel] = rustModPath(rel)
+	}
+}
+
+func sortFileSymKinds(kinds map[string]map[string][]string) {
+	for _, v := range kinds {
+		for k := range v {
+			sort.Strings(v[k])
+		}
+	}
+}
+
+func collectWarn(warns *[]string, w string) {
+	if w == "" {
+		return
+	}
+	for _, have := range *warns {
+		if have == w {
+			return
+		}
+	}
+	*warns = append(*warns, w)
+}
+
+// buildPersistIndex assembles the resolve index from in-memory extracts.
+func buildPersistIndex(extracts map[string]fileExtract) *resolveIndex {
+	var syms []persistSym
+	for rel, fe := range extracts {
+		for _, s := range fe.Symbols {
+			syms = append(syms, persistSym{
+				ID: symID(rel, s.Name), Path: rel, Short: s.Short,
+				Qualified: s.Name, Kind: s.Kind, Ret: s.ReturnType,
+			})
+		}
+	}
+	return buildResolveIndex(syms)
+}
+
+func (d *DB) loadFileStates(ctx context.Context) (map[string]fileState, error) {
+	return d.loadFileRows(ctx)
+}
+
+// RefreshStale is kept for API compatibility but is a no-op by design:
+// reads never auto-heal (spec section 5: stale surfaces as stale_warn,
+// never as a hidden write). Use Build, CheckStale, or RepairFTS explicitly.
+func (d *DB) RefreshStale(ctx context.Context) error {
+	_ = ctx
 	return nil
 }
 
-func (d *DB) rebuildCallsForFile(ctx context.Context, rel string, impMap importMap) error {
-	prefix := "sym:" + rel + ":"
+func (d *DB) upsertFileRow(ctx context.Context, in fileRowInput) error {
 	_, err := d.sql.ExecContext(ctx, `
-		DELETE FROM graph_edges WHERE kind = 'calls' AND (src LIKE ? OR dst LIKE ?)`,
-		prefix+"%", prefix+"%")
-	if err != nil {
-		return err
-	}
-	var lang string
-	err = d.sql.QueryRowContext(ctx, `SELECT lang FROM graph_files WHERE path = ?`, rel).Scan(&lang)
-	if err != nil {
-		return nil
-	}
-	data, err := os.ReadFile(filepath.Join(d.Repo, rel))
-	if err != nil {
-		return nil
-	}
-	return d.insertCallsForFile(ctx, rel, parseFile(rel, lang, data), impMap)
-}
-
-func (d *DB) upsertFileRow(ctx context.Context, rel, mtime, lang string, ok int) error {
-	_, err := d.sql.ExecContext(ctx, `
-		INSERT INTO graph_files (path, mtime, lang, ok) VALUES (?, ?, ?, ?)
-		ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, lang=excluded.lang, ok=excluded.ok`,
-		rel, mtime, lang, ok)
+		INSERT INTO files (path, lang, mtime, size, hash, dirty, pkg) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET lang=excluded.lang, mtime=excluded.mtime,
+			size=excluded.size, hash=excluded.hash, dirty=excluded.dirty, pkg=excluded.pkg`,
+		in.rel, in.lang, in.mtime, in.size, in.hash, in.dirty, in.pkg)
 	return err
 }
 
@@ -197,20 +276,18 @@ func (d *DB) deleteFile(ctx context.Context, rel string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err := d.purgePath(ctx, tx, rel); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM graph_files WHERE path = ?`, rel)
-	if err != nil {
-		_ = tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM files WHERE path = ?`, rel); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (d *DB) purgePath(ctx context.Context, tx *sql.Tx, rel string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM graph_nodes WHERE path = ?`, rel)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM nodes WHERE path = ?`, rel)
 	if err != nil {
 		return err
 	}
@@ -227,202 +304,27 @@ func (d *DB) purgePath(ctx context.Context, tx *sql.Tx, rel string) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM graph_edges WHERE src = ? OR dst = ?`, id, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM edge_candidates WHERE src = ? OR dst = ?`, id, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE src = ? OR dst = ?`, id, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM trigrams WHERE symbol_id = ?`, id); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM graph_nodes WHERE path = ?`, rel)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM file_imports WHERE path = ?`, rel); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE path = ?`, rel)
 	return err
 }
 
-func (d *DB) indexFile(ctx context.Context, rel, lang string, data []byte, impMap importMap) error {
-	fe := parseFile(rel, lang, data)
-	tx, err := d.sql.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := d.purgePath(ctx, tx, rel); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	fid := fileID(rel)
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO graph_nodes (id, kind, name, path, line, lang) VALUES (?, 'file', ?, ?, 0, ?)`,
-		fid, filepath.Base(rel), rel, lang); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	seenSym := map[string]int{}
-	for _, s := range fe.Symbols {
-		if seenSym[s.Name] == 0 {
-			seenSym[s.Name] = s.Line
-		}
-	}
-	for name, line := range seenSym {
-		sid := symID(rel, name)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO graph_nodes (id, kind, name, path, line, lang) VALUES (?, 'symbol', ?, ?, ?, ?)`,
-			sid, name, rel, line, lang); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO graph_edges (src, dst, kind, label, confidence) VALUES (?, ?, 'contains', '', 'extracted')`,
-			fid, sid); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-	}
-	for _, imp := range fe.Imports {
-		dst := ""
-		label := imp
-		conf := "inferred"
-		switch lang {
-		case "go":
-			if target := resolveGoImport(imp, impMap); target != "" {
-				dst = fileID(target)
-				label = ""
-				conf = "extracted"
-			}
-		case "java", "kotlin":
-			if target := resolveJvmImport(imp, impMap); target != "" {
-				dst = fileID(target)
-				label = ""
-				conf = "extracted"
-			}
-		case "c_sharp":
-			if target := resolveCSharpImport(imp, impMap); target != "" {
-				dst = fileID(target)
-				label = ""
-				conf = "extracted"
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO graph_edges (src, dst, kind, label, confidence) VALUES (?, ?, 'imports', ?, ?)`,
-			fid, dst, label, conf); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-func (d *DB) rebuildAllCalls(ctx context.Context, impMap importMap) error {
-	if _, err := d.sql.ExecContext(ctx, `DELETE FROM graph_edges WHERE kind = 'calls'`); err != nil {
-		return err
-	}
-	rows, err := d.sql.QueryContext(ctx, `SELECT path, lang FROM graph_files WHERE ok = 1`)
-	if err != nil {
-		return err
-	}
-	var paths []struct {
-		path, lang string
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p, lang string
-		if err := rows.Scan(&p, &lang); err != nil {
-			return err
-		}
-		paths = append(paths, struct{path, lang string}{p, lang})
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, item := range paths {
-		data, err := os.ReadFile(filepath.Join(d.Repo, item.path))
-		if err != nil {
-			continue
-		}
-		fe := parseFile(item.path, item.lang, data)
-		if err := d.insertCallsForFile(ctx, item.path, fe, impMap); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func enclosingSymbol(syms []extractedSymbol, line int) string {
-	best := ""
-	bestLine := -1
-	for _, s := range syms {
-		if s.Line <= line && s.Line > bestLine {
-			bestLine = s.Line
-			best = s.Name
-		}
-	}
-	return best
-}
-
-func (d *DB) insertCallsForFile(ctx context.Context, rel string, fe fileExtract, impMap importMap) error {
-	byFile, byName := d.loadSymIndexes(ctx)
-	imported := importedFilesFor(ctx, d, rel)
-	dstFiles := imported
-	if len(dstFiles) == 0 {
-		dstFiles = nil
-	}
-	for _, c := range fe.Calls {
-		callerName := enclosingSymbol(fe.Symbols, c.Line)
-		src := fileID(rel)
-		if callerName != "" {
-			src = symID(rel, callerName)
-		}
-		dst, conf := resolveCallee(c.Name, dstFiles, byFile, byName)
-		label := ""
-		if dst == "" {
-			label = c.Name
-		}
-		_, err := d.sql.ExecContext(ctx, `
-			INSERT INTO graph_edges (src, dst, kind, label, confidence) VALUES (?, ?, 'calls', ?, ?)`,
-			src, dst, label, conf)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (d *DB) loadSymIndexes(ctx context.Context) (byFile map[string][]string, byName map[string][]string) {
-	byFile = map[string][]string{}
-	byName = map[string][]string{}
-	rows, err := d.sql.QueryContext(ctx, `SELECT id, path FROM graph_nodes WHERE kind = 'symbol'`)
-	if err != nil {
-		return byFile, byName
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, path string
-		if err := rows.Scan(&id, &path); err != nil {
-			return byFile, byName
-		}
-		byFile[path] = append(byFile[path], id)
-		_, name, ok := parseSymID(id)
-		if ok {
-			byName[name] = append(byName[name], id)
-		}
-	}
-	_ = rows.Err()
-	return byFile, byName
-}
-
-func importedFilesFor(ctx context.Context, d *DB, rel string) []string {
-	fid := fileID(rel)
-	rows, err := d.sql.QueryContext(ctx, `
-		SELECT dst FROM graph_edges WHERE src = ? AND kind = 'imports' AND dst != ''`, fid)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	defer rows.Close()
-	for rows.Next() {
-		var dst string
-		if err := rows.Scan(&dst); err != nil {
-			return out
-		}
-		if strings.HasPrefix(dst, "file:") {
-			out = append(out, dst[5:])
-		}
-	}
-	_ = rows.Err()
-	return out
+func (d *DB) stampLastBuild(ctx context.Context) error {
+	_, err := d.sql.ExecContext(ctx, `
+		INSERT INTO meta (key, value) VALUES ('last_build', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		fmt.Sprintf("%d", time.Now().UTC().Unix()))
+	return err
 }

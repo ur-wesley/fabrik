@@ -60,10 +60,12 @@ func walkSourceFiles(repo string) ([]string, error) {
 	return out, err
 }
 
-func fileMtimeRFC3339(path string) (string, error) {
+// fileStat returns mtime (unix seconds, UTC) and size for freshness
+// bookkeeping (spec section 5: mtime + size, hash on size change only).
+func fileStat(path string) (mtime, size int64, err error) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return 0, 0, err
 	}
-	return st.ModTime().UTC().Format("2006-01-02T15:04:05.000000000Z"), nil
+	return st.ModTime().UTC().Unix(), st.Size(), nil
 }

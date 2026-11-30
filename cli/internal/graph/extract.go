@@ -1,69 +1,229 @@
 package graph
 
 import (
+	"sort"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// Symbol kinds (spec section 1.2). Node rows store the short bare name in
+// `name`; the stable qualified name (Receiver.Method, Class.method, Type.field)
+// lives in the node id (sym:<path>:<Qualified>).
 type extractedSymbol struct {
-	Name string
-	Line int
+	Name       string // qualified: Receiver.Method / Class.method / bare
+	Short      string // bare name used for search + resolution
+	Kind       string // func|method|class|struct|enum|interface|trait|type|const|var|field|route|test|command
+	Parent     string // enclosing type short name (methods/fields), else ""
+	Signature  string // normalized one-line declaration, max 500 chars
+	Doc        string // leading comment, max 1000 chars
+	Line       int
+	EndLine    int
+	ReturnType string // cheap return-type tracking (base type name, else "")
+}
+
+// extractedImport is one (path, local-name) binding. TS/TSX/JS/JSX named
+// imports and Python from-imports fan out to one row per bound name so the
+// resolver can map alias -> target file without re-parsing.
+type extractedImport struct {
+	Raw      string // original spec text (dedup key for edges)
+	Path     string // normalized module path (quotes stripped)
+	Alias    string // local name ("" for side-effect/blank)
+	Orig     string // original exported name ("" when same as alias)
+	Kind     string // default|named|namespace|sideeffect|blank|dot|glob|relative|absolute
+	RelLevel int    // python leading dots (0 = absolute)
 }
 
 type extractedCall struct {
-	Name string
+	Name      string // short callee (last segment)
+	Qualified string // full textual callee (pkg.Sym, recv.Method, a.b.c)
+	Receiver  string // receiver expression text (var name / type / namespace)
+	Line      int
+	IsNew     bool // constructor invocation (new X / X::new) -> references
+	IsMacro   bool // rust macro invocation -> references, never calls
+	IsRoute   bool // set for JSX component usages (still calls edges)
+}
+
+// extractedEdge carries structural relations whose target is a textual type
+// name resolved in the second build pass (spec 2.2/2.3).
+type extractedEdge struct {
+	From string // qualified symbol name (same file)
+	To   string // target type short name (textual)
+	Kind string // inherits|implements|member
 	Line int
 }
 
-type fileExtract struct {
-	Package string
-	Symbols []extractedSymbol
-	Imports []string
-	Calls   []extractedCall
-	OK      bool
+// extractedRef is a weak structural mention resolved in the second pass:
+// macro invocations, type mentions, route-handler bindings, field reads.
+type extractedRef struct {
+	From string // qualified symbol name (same file)
+	To   string // target short name (textual)
+	Line int
 }
 
+// extractedRoute feeds the routes table (static literals only).
+type extractedRoute struct {
+	Method    string
+	Pattern   string
+	Handler   string // qualified handler symbol name (same file)
+	Framework string
+	Line      int
+}
+
+type fileExtract struct {
+	Package   string
+	Symbols   []extractedSymbol
+	Imports   []extractedImport
+	Calls     []extractedCall
+	Struct    []extractedEdge
+	Refs      []extractedRef
+	Routes    []extractedRoute
+	ReExports []string // raw re-export target paths (TS barrel, one hop)
+	// VarTypes maps enclosing qualified func name -> local var -> type short
+	// name (constructor/factory inference, spec 2.3 field tracking).
+	VarTypes map[string]map[string]string
+	// RetTypes maps qualified func name -> return base type (spec 2.3).
+	RetTypes map[string]string
+	// docBuf accumulates comment blocks for takeDoc (consumed in order).
+	docBuf []commentSpan
+	Warn   string
+	OK     bool
+}
+
+// parseFile parses one source file with tree-sitter (gotreesitter, pure Go).
+// Parse failures never fail the build: on error it falls back to the
+// line-scan extractor and records Warn (spec 2.1 grammar-missing fallback).
 func parseFile(relPath string, lang string, source []byte) fileExtract {
 	bt, err := grammars.ParseFilePooled(relPath, source)
 	if err != nil {
-		return fileExtract{OK: false}
+		fe := fallbackExtract(relPath, lang, source)
+		fe.Warn = "parse-failure " + relPath + ": " + err.Error()
+		fe.OK = false
+		return fe
 	}
 	defer bt.Release()
 	root := bt.RootNode()
 	if root == nil {
-		return fileExtract{OK: false}
+		fe := fallbackExtract(relPath, lang, source)
+		fe.Warn = "parse-failure " + relPath + ": empty tree"
+		fe.OK = false
+		return fe
 	}
-	fe := fileExtract{OK: !bt.ParseStoppedEarly()}
-	walkExtract(bt, root, lang, &fe)
+	fe := fileExtract{OK: !bt.ParseStoppedEarly(), VarTypes: map[string]map[string]string{}, RetTypes: map[string]string{}}
+	if bt.ParseStoppedEarly() {
+		fe.Warn = "parse-partial " + relPath
+	}
+	walkExtract(bt, root, lang, &fe, extractCtx{})
+	finalizeExtract(&fe)
 	return fe
 }
 
-func walkExtract(bt *gts.BoundTree, n *gts.Node, lang string, fe *fileExtract) {
+// extractCtx carries the enclosing scopes down the tree walk.
+type extractCtx struct {
+	Class  string // enclosing class/struct/trait/impl type short name
+	Func   string // enclosing qualified func name
+	Recv   string // method receiver var (go) / self-ish handling per lang
+	RecvTy string // receiver type short name
+	First  string // first parameter name (python self / rust self detection)
+}
+
+func walkExtract(bt *gts.BoundTree, n *gts.Node, lang string, fe *fileExtract, cx extractCtx) {
 	if n == nil {
 		return
 	}
 	typ := bt.NodeType(n)
 	switch lang {
 	case "go":
-		extractGo(bt, n, typ, fe)
+		cx = extractGo(bt, n, typ, fe, cx)
 	case "rust":
-		extractRust(bt, n, typ, fe)
+		cx = extractRust(bt, n, typ, fe, cx)
 	case "typescript", "tsx", "javascript", "jsx":
-		extractTS(bt, n, typ, fe)
+		cx = extractTS(bt, n, typ, fe, cx)
 	case "python":
-		extractPy(bt, n, typ, fe)
+		cx = extractPy(bt, n, typ, fe, cx)
 	case "java":
 		extractJava(bt, n, typ, fe)
 	case "kotlin":
 		extractKotlin(bt, n, typ, fe)
 	case "c_sharp":
 		extractCSharp(bt, n, typ, fe)
+	default:
+		return
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		walkExtract(bt, n.Child(i), lang, fe)
+	for i := 0; i < n.NamedChildCount(); i++ {
+		walkExtract(bt, n.NamedChild(i), lang, fe, cx)
 	}
+}
+
+// finalizeExtract sorts every output for byte-identical builds (spec 2.4:
+// no map iteration in output order).
+func finalizeExtract(fe *fileExtract) {
+	sort.Slice(fe.Symbols, func(i, j int) bool {
+		if fe.Symbols[i].Line != fe.Symbols[j].Line {
+			return fe.Symbols[i].Line < fe.Symbols[j].Line
+		}
+		return fe.Symbols[i].Name < fe.Symbols[j].Name
+	})
+	sort.Slice(fe.Calls, func(i, j int) bool {
+		if fe.Calls[i].Line != fe.Calls[j].Line {
+			return fe.Calls[i].Line < fe.Calls[j].Line
+		}
+		if fe.Calls[i].Qualified != fe.Calls[j].Qualified {
+			return fe.Calls[i].Qualified < fe.Calls[j].Qualified
+		}
+		return fe.Calls[i].Name < fe.Calls[j].Name
+	})
+	sort.Slice(fe.Imports, func(i, j int) bool {
+		if fe.Imports[i].Raw != fe.Imports[j].Raw {
+			return fe.Imports[i].Raw < fe.Imports[j].Raw
+		}
+		return fe.Imports[i].Alias < fe.Imports[j].Alias
+	})
+	sort.Slice(fe.Struct, func(i, j int) bool {
+		if fe.Struct[i].Line != fe.Struct[j].Line {
+			return fe.Struct[i].Line < fe.Struct[j].Line
+		}
+		if fe.Struct[i].From != fe.Struct[j].From {
+			return fe.Struct[i].From < fe.Struct[j].From
+		}
+		return fe.Struct[i].To < fe.Struct[j].To
+	})
+	sort.Slice(fe.Refs, func(i, j int) bool {
+		if fe.Refs[i].Line != fe.Refs[j].Line {
+			return fe.Refs[i].Line < fe.Refs[j].Line
+		}
+		if fe.Refs[i].From != fe.Refs[j].From {
+			return fe.Refs[i].From < fe.Refs[j].From
+		}
+		return fe.Refs[i].To < fe.Refs[j].To
+	})
+	sort.Slice(fe.Routes, func(i, j int) bool {
+		if fe.Routes[i].Line != fe.Routes[j].Line {
+			return fe.Routes[i].Line < fe.Routes[j].Line
+		}
+		if fe.Routes[i].Method != fe.Routes[j].Method {
+			return fe.Routes[i].Method < fe.Routes[j].Method
+		}
+		return fe.Routes[i].Pattern < fe.Routes[j].Pattern
+	})
+	sort.Strings(fe.ReExports)
+}
+
+// --- low-level tree helpers (gotreesitter BoundTree API) ---
+
+func btText(bt *gts.BoundTree, n *gts.Node) string {
+	if n == nil {
+		return ""
+	}
+	return bt.NodeText(n)
+}
+
+func btField(bt *gts.BoundTree, n *gts.Node, field string) *gts.Node {
+	if n == nil {
+		return nil
+	}
+	return bt.ChildByField(n, field)
 }
 
 func line1(n *gts.Node) int {
@@ -73,304 +233,165 @@ func line1(n *gts.Node) int {
 	return int(n.StartPoint().Row) + 1
 }
 
-func extractGo(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "function_declaration", "method_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "type_declaration":
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
-			if bt.NodeType(c) == "type_spec" {
-				name := bt.NodeText(bt.ChildByField(c, "name"))
-				if name != "" {
-					fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(c)})
-				}
-			}
-		}
-	case "import_spec":
-		path := strings.Trim(bt.NodeText(bt.ChildByField(n, "path")), `"`)
-		if path != "" {
-			fe.Imports = append(fe.Imports, path)
-		}
-	case "import_declaration":
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
-			if bt.NodeType(c) == "import_spec" {
-				path := strings.Trim(bt.NodeText(bt.ChildByField(c, "path")), `"`)
-				if path != "" {
-					fe.Imports = append(fe.Imports, path)
-				}
-			}
-		}
-	case "call_expression":
-		callee := callNameGo(bt, bt.ChildByField(n, "function"))
-		if callee != "" {
-			fe.Calls = append(fe.Calls, extractedCall{Name: callee, Line: line1(n)})
-		}
+func endLine(n *gts.Node) int {
+	if n == nil {
+		return 0
 	}
+	return int(n.EndPoint().Row) + 1
 }
 
-func callNameGo(bt *gts.BoundTree, fn *gts.Node) string {
-	if fn == nil {
+// oneLine normalizes a declaration to one line, capped at 500 chars.
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 500 {
+		s = s[:500]
+	}
+	return s
+}
+
+func capStr(s string, n int) string {
+	if len(s) > n {
+		s = s[:n]
+	}
+	return s
+}
+
+func isCapitalized(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return c >= 'A' && c <= 'Z'
+}
+
+// lastSeg returns the last dot/colon-separated segment: pkg.Sym -> Sym,
+// a::b::c -> c, a/b.c -> c.
+func lastSeg(s string) string {
+	if i := strings.LastIndex(s, "."); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.LastIndex(s, "::"); i >= 0 {
+		s = s[i+2:]
+	}
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
+}
+
+// stripGeneric cuts <...> and [...] suffixes: Foo[Bar] -> Foo, *Foo -> Foo.
+func stripGeneric(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimLeft(s, "*&")
+	if i := strings.IndexAny(s, "<[("); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+var builtinTypes = map[string]bool{
+	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,
+	"float32": true, "float64": true, "complex64": true, "complex128": true,
+	"string": true, "bool": true, "byte": true, "rune": true, "error": true,
+	"any": true, "void": true, "number": true, "boolean": true, "unknown": true,
+	"never": true, "null": true, "undefined": true, "None": true, "Self": true,
+	"self": true, "i8": true, "i16": true, "i32": true, "i64": true, "u8": true,
+	"u16": true, "u32": true, "u64": true, "f32": true, "f64": true,
+	"char": true, "str": true, "usize": true, "isize": true, "()": true,
+}
+
+// baseType normalizes a raw return-type text to a bindable base type name,
+// or "" when builtin/empty/multi.
+func baseType(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.Trim(raw, "\"'")
+	if raw == "" || strings.Contains(raw, ",") {
 		return ""
 	}
-	switch bt.NodeType(fn) {
-	case "identifier":
-		return bt.NodeText(fn)
-	case "selector_expression":
-		return bt.NodeText(bt.ChildByField(fn, "field"))
-	case "parenthesized_expression":
-		return callNameGo(bt, fn.Child(1))
-	default:
-		return ""
-	}
-}
-
-func extractRust(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "function_item", "function_signature_item":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "struct_item", "enum_item", "trait_item", "type_item":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "use_declaration", "extern_crate_declaration":
-		txt := strings.TrimSpace(bt.NodeText(n))
-		if txt != "" {
-			fe.Imports = append(fe.Imports, txt)
-		}
-	case "call_expression":
-		fn := bt.ChildByField(n, "function")
-		if fn != nil && bt.NodeType(fn) == "identifier" {
-			fe.Calls = append(fe.Calls, extractedCall{Name: bt.NodeText(fn), Line: line1(n)})
-		}
-	}
-}
-
-func extractTS(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "function_declaration", "method_definition", "class_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "interface_declaration", "type_alias_declaration", "enum_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "import_statement":
-		src := bt.ChildByField(n, "source")
-		if src != nil {
-			fe.Imports = append(fe.Imports, strings.Trim(bt.NodeText(src), `"'`))
-		}
-	case "call_expression":
-		fn := bt.ChildByField(n, "function")
-		if fn != nil {
-			name := callNameTS(bt, fn)
-			if name != "" {
-				fe.Calls = append(fe.Calls, extractedCall{Name: name, Line: line1(n)})
+	if strings.Contains(raw, "|") {
+		// union: first non-None/undefined arm wins (cheap, spec 2.3).
+		for _, arm := range strings.Split(raw, "|") {
+			arm = strings.TrimSpace(arm)
+			if arm == "" || arm == "None" || arm == "undefined" || arm == "null" {
+				continue
 			}
+			raw = arm
+			break
 		}
 	}
-}
-
-func callNameTS(bt *gts.BoundTree, fn *gts.Node) string {
-	switch bt.NodeType(fn) {
-	case "identifier":
-		return bt.NodeText(fn)
-	case "member_expression":
-		return bt.NodeText(bt.ChildByField(fn, "property"))
-	default:
+	// Option<T> / Optional<T> / Promise<T> / Result<T,E>(first inner) unwrap.
+	if i := strings.Index(raw, "<"); i >= 0 && strings.HasSuffix(raw, ">") {
+		outer := strings.TrimSpace(raw[:i])
+		inner := strings.TrimSpace(raw[i+1 : len(raw)-1])
+		if idx := strings.Index(inner, ","); idx >= 0 {
+			inner = strings.TrimSpace(inner[:idx])
+		}
+		switch outer {
+		case "Option", "Optional", "Promise", "Result", "Vec", "Array", "ReadonlyArray":
+			raw = inner
+		default:
+			raw = outer
+		}
+	}
+	raw = strings.TrimSuffix(raw, "[]")
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimLeft(raw, "*&")
+	raw = strings.TrimPrefix(raw, "mut ")
+	// path: a::b::T or a.b.T -> T
+	raw = lastSeg(raw)
+	raw = stripGeneric(raw)
+	if raw == "" || builtinTypes[raw] {
 		return ""
 	}
+	return raw
 }
 
-func extractPy(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "function_definition":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "class_definition":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "import_statement", "import_from_statement":
-		fe.Imports = append(fe.Imports, strings.TrimSpace(bt.NodeText(n)))
-	case "call":
-		fn := bt.ChildByField(n, "function")
-		if fn != nil {
-			name := callNamePy(bt, fn)
-			if name != "" {
-				fe.Calls = append(fe.Calls, extractedCall{Name: name, Line: line1(n)})
-			}
-		}
-	}
-}
-
-func callNamePy(bt *gts.BoundTree, fn *gts.Node) string {
-	switch bt.NodeType(fn) {
-	case "identifier":
-		return bt.NodeText(fn)
-	case "attribute":
-		return bt.NodeText(bt.ChildByField(fn, "attribute"))
-	default:
-		return ""
-	}
-}
-
-func extractJava(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "package_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Package = strings.TrimSpace(name)
-		}
-	case "class_declaration", "interface_declaration", "enum_declaration", "record_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "method_declaration", "constructor_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "import_declaration":
-		imp := strings.TrimSpace(bt.NodeText(n))
-		imp = strings.TrimPrefix(imp, "import")
-		imp = strings.TrimPrefix(imp, "static")
-		imp = strings.TrimSpace(imp)
-		imp = strings.TrimSuffix(imp, ";")
-		imp = strings.TrimSpace(imp)
-		if imp != "" {
-			fe.Imports = append(fe.Imports, imp)
-		}
-	case "method_invocation":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Calls = append(fe.Calls, extractedCall{Name: name, Line: line1(n)})
-		}
-	}
-}
-
-func extractKotlin(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "package_header":
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
-			if bt.NodeType(c) == "package_identifier" {
-				fe.Package = strings.TrimSpace(bt.NodeText(c))
+// commentDoc finds the contiguous comment block directly above startLine.
+// lines is the full source split by \n; comments maps 1-based end-line ->
+// comment text in file order.
+func commentDoc(lines []string, comments []commentSpan, startLine int) string {
+	var pick []string
+	want := startLine - 1
+	for i := len(comments) - 1; i >= 0; i-- {
+		if comments[i].EndLine != want {
+			if comments[i].EndLine < want {
 				break
 			}
+			continue
 		}
-	case "class_declaration", "object_declaration", "interface_declaration", "enum_class_body":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "function_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "import_header":
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
-			if bt.NodeType(c) == "import_list" {
-				for j := 0; j < c.ChildCount(); j++ {
-					item := c.Child(j)
-					if bt.NodeType(item) == "import_alias" || bt.NodeType(item) == "identifier" {
-						txt := strings.TrimSpace(bt.NodeText(item))
-						txt = strings.TrimPrefix(txt, "import")
-						txt = strings.TrimSpace(txt)
-						if txt != "" {
-							fe.Imports = append(fe.Imports, txt)
-						}
-					}
-				}
-			}
-		}
-	case "call_expression":
-		fn := bt.ChildByField(n, "function")
-		if fn != nil {
-			name := callNameKotlin(bt, fn)
-			if name != "" {
-				fe.Calls = append(fe.Calls, extractedCall{Name: name, Line: line1(n)})
-			}
-		}
+		pick = append([]string{comments[i].Text}, pick...)
+		want = comments[i].StartLine - 1
 	}
-}
-
-func callNameKotlin(bt *gts.BoundTree, fn *gts.Node) string {
-	switch bt.NodeType(fn) {
-	case "simple_identifier", "identifier":
-		return bt.NodeText(fn)
-	case "navigation_expression":
-		return bt.NodeText(bt.ChildByField(fn, "name"))
-	case "call_expression":
-		inner := bt.ChildByField(fn, "function")
-		return callNameKotlin(bt, inner)
-	default:
+	if len(pick) == 0 {
 		return ""
 	}
+	_ = lines
+	return capStr(strings.Join(pick, " "), 1000)
 }
 
-func extractCSharp(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract) {
-	switch typ {
-	case "file_scoped_namespace_declaration", "namespace_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Package = strings.TrimSpace(name)
-		}
-	case "class_declaration", "interface_declaration", "struct_declaration", "record_declaration", "enum_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "method_declaration", "constructor_declaration":
-		name := bt.NodeText(bt.ChildByField(n, "name"))
-		if name != "" {
-			fe.Symbols = append(fe.Symbols, extractedSymbol{Name: name, Line: line1(n)})
-		}
-	case "using_directive":
-		txt := strings.TrimSpace(bt.NodeText(n))
-		txt = strings.TrimPrefix(txt, "using")
-		txt = strings.TrimPrefix(txt, "static")
-		txt = strings.TrimSpace(txt)
-		txt = strings.TrimSuffix(txt, ";")
-		txt = strings.TrimSpace(txt)
-		if txt != "" && !strings.HasPrefix(txt, "global") {
-			fe.Imports = append(fe.Imports, txt)
-		}
-	case "invocation_expression":
-		fn := bt.ChildByField(n, "function")
-		if fn != nil {
-			name := callNameCSharp(bt, fn)
-			if name != "" {
-				fe.Calls = append(fe.Calls, extractedCall{Name: name, Line: line1(n)})
-			}
-		}
-	}
+type commentSpan struct {
+	Text      string
+	StartLine int
+	EndLine   int
 }
 
-func callNameCSharp(bt *gts.BoundTree, fn *gts.Node) string {
-	switch bt.NodeType(fn) {
-	case "identifier":
-		return bt.NodeText(fn)
-	case "member_access_expression":
-		return bt.NodeText(bt.ChildByField(fn, "name"))
-	default:
-		return ""
+// cleanComment strips comment markers.
+func cleanComment(t string) string {
+	t = strings.TrimSpace(t)
+	if strings.HasPrefix(t, "/*") {
+		t = strings.TrimPrefix(t, "/*")
+		t = strings.TrimSuffix(t, "*/")
 	}
+	lines := strings.Split(t, "\n")
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		l = strings.TrimPrefix(l, "//")
+		l = strings.TrimPrefix(l, "#")
+		l = strings.TrimPrefix(l, "*")
+		l = strings.TrimPrefix(l, "///")
+		l = strings.TrimPrefix(l, "//")
+		lines[i] = strings.TrimSpace(l)
+	}
+	return strings.Join(lines, " ")
 }
