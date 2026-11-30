@@ -43,7 +43,7 @@ Goals:
 4. State the `fabrik-issue` gate explicitly so nobody re-adds a third binary
    speculatively.
 
-Non-goals (this issue): no `cmd/*` changes, no `release-cli.yml` changes, no npm
+Non-goals (this issue): no `cmd/*` changes, no `release.yml` changes, no npm
 `bin/` changes, no `selfupdate.go` / `swap_*.go` changes, no `FABRIK_BIN` contract
 changes, no MCP tool renames.
 
@@ -171,7 +171,7 @@ only `fabrik`:
 | `go install` | `go install github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest` | `go install github.com/ur-wesley/fabrik/cli/cmd/...@latest` (all mains in one `$GOBIN`); keep the single-path form working as admin-only fallback |
 | mise | `mise run cli:build-cgo` → `cli/fabrik[.exe]`; `gui:run` sets `FABRIK_BIN` | build task emits `cli/fabrik[.exe]` + `cli/fabrik-lookup[.exe]` (+ issue/mcp if gated in); `FABRIK_BIN` keeps pointing at `fabrik`, siblings resolve via `os.Executable` dir (§4) |
 | npm meta-package `@ur-wesley/fabrik` (`bin/fabrik.js`) | resolves one `bin/fabrik[.exe]` from `npm/fabrik-<target>/bin` | launcher resolves sibling names from the **same directory** as the found binary (`fabrik-lookup[.exe]`, …); one platform package per `npm/fabrik-*` still, but with N files in `files[]` + `bin[]` |
-| GoReleaser / `release-cli.yml` matrix (5 targets: win-amd64, linux-amd64/arm64, darwin-amd64/arm64; no win-arm64 runner) | builds + uploads `fabrik-<suffix>[.exe]` + `.sha256`; stages into `npm/<dir>/bin` | build loop emits N binaries per target; release attaches N assets + N `.sha256` files; stage step copies all N into each `npm/<dir>/bin` |
+| GoReleaser / `release.yml` matrix (5 targets: win-amd64, linux-amd64/arm64, darwin-amd64/arm64; no win-arm64 runner) | builds + uploads `fabrik-<suffix>[.exe]` + `.sha256`; stages into `npm/<dir>/bin` | build loop emits N binaries per target; release attaches N assets + N `.sha256` files; stage step copies all N into each `npm/<dir>/bin` |
 | `fabrik selfupdate` (`selfupdate.go` + `platform.SelfUpdateAssetName`) | downloads 1 asset, fail-closed without `<asset>.sha256`, swaps via `swap_unix.go` (rename aside) / `swap_windows.go` (stage `.new`, backup `.old` by copy, fast-path rename else `MoveFileExW` `DELAY_UNTIL_REBOOT`) | **N-file swap**: resolve N asset names from the same platform key, verify N checksums **before** swapping any, then swap each with the existing per-file `swap()`; Windows locking applies per file (a locked `fabrik.exe` must not block swapping `fabrik-lookup.exe`); keep `.old` rollback per file |
 
 `FABRIK_BIN` / `FABRIK_BINARY` contract: unchanged meanings (explicit binary path

@@ -29,6 +29,8 @@ npm/*/bin/*.dll
 .beads/proxieddb/
 *.gate.lock*
 .fabrik/graph.db
+.fabrik/graph.db-wal
+.fabrik/graph.db-shm
 .fabrik/issues.db
 .fabrik/issues.db-wal
 .fabrik/issues.db-shm

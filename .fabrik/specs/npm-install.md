@@ -24,7 +24,7 @@ install. Never use a `curl|sh` postinstall download as the primary lane.
 - Delta since recon (already landed, commit `2839d02` + follow-ups — this spec
   ratifies + hardens, see Phase 2): root `bin/fabrik.js` shim,
   `npm/fabrik-{win32-x64,linux-x64,linux-arm64,darwin-arm64}/`,
-  `optionalDependencies`, `.github/workflows/release-cli.yml` build+publish,
+  `optionalDependencies`, `.github/workflows/release.yml` build+publish,
   `scripts/sync-versions.mjs` with lifecycle-script guard, README quick-start.
 
 ## Phase 1 — Pure-npm publish contract (JS rules, still binding on the shim)
@@ -64,7 +64,7 @@ install. Never use a `curl|sh` postinstall download as the primary lane.
 6. **Remove `node -p require(...)` for bun-only compat.** Three occurrences must go
    (all break on a machine with only bun, or under `bun -e` semantics):
    - `package.json` script `cli:version`: `node -p "require('./package.json').version"`.
-   - `.github/workflows/release-cli.yml` `version` step: same idiom.
+   - `.github/workflows/release.yml` `version` step: same idiom.
    - `cli/internal/version/version.go` header comment documenting the ldflags stamp.
    Replace with one runtime-agnostic reader, e.g. `node scripts/get-version.mjs`
    (ESM `import` + `fs`, runs under `node` AND `bun`) or a
@@ -96,7 +96,7 @@ install. Never use a `curl|sh` postinstall download as the primary lane.
    skips non-matching targets (bun honors `os`/`cpu` too); only the host binary
    downloads.
 3. **CI publish matrix (landed — ratify + harden).**
-   `.github/workflows/release-cli.yml`: on tag `v*`, build 4 Go targets
+   `.github/workflows/release.yml`: on tag `v*`, build 4 Go targets
    (`CGO_ENABLED=0`, `-trimpath`, `-ldflags ...Version=<version>`), `sha256`,
    `go test ./...` gate, tag-vs-`package.json` gate (`sync-versions.mjs --check`),
    stage binaries into `npm/*/bin`, `chmod +x`, publish the 4 platform packages
