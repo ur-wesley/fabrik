@@ -1,0 +1,232 @@
+package terminal
+
+import (
+	"bytes"
+	"errors"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aymanbagabas/go-pty"
+	"github.com/ur-wesley/fabrik/gui/internal/events"
+)
+
+type session struct {
+	mu           sync.Mutex
+	info         SessionInfo
+	pty          pty.Pty
+	cmd          *pty.Cmd
+	ring         *ringBuffer
+	oscCarry     []byte
+	oscRunning   bool
+	procRunning  bool
+	procCommand  string
+	seq          int64
+	done         chan struct{}
+	closeOnce    sync.Once
+	lastInputCmd string
+	inputLineBuf strings.Builder
+}
+
+func (ts *session) snapshot() SessionInfo {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.snapshotLocked()
+}
+
+func (ts *session) snapshotLocked() SessionInfo {
+	cp := ts.info
+	if ts.info.ExitCode != nil {
+		code := *ts.info.ExitCode
+		cp.ExitCode = &code
+	}
+	return cp
+}
+
+func (ts *session) nextSeq() int64 {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.seq++
+	return ts.seq
+}
+
+func (ts *session) close() {
+	ts.closeOnce.Do(func() {
+		close(ts.done)
+		ts.mu.Lock()
+		ptmx := ts.pty
+		cmd := ts.cmd
+		ts.mu.Unlock()
+		if ptmx != nil {
+			_ = ptmx.Close()
+		}
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	})
+}
+
+func captureSubmittedInputLine(sess *session, data string) {
+	if strings.ContainsAny(data, "\x03\x04\x1b") {
+		sess.inputLineBuf.Reset()
+		return
+	}
+	for _, r := range data {
+		switch r {
+		case '\r', '\n':
+			line := strings.TrimSpace(sess.inputLineBuf.String())
+			sess.inputLineBuf.Reset()
+			if line != "" {
+				fields := strings.Fields(line)
+				if len(fields) > 0 {
+					sess.lastInputCmd = fields[0]
+				}
+			}
+		case '\x7f', '\b':
+			cur := sess.inputLineBuf.String()
+			if len(cur) > 0 {
+				_, size := utf8.DecodeLastRuneInString(cur)
+				sess.inputLineBuf.Reset()
+				sess.inputLineBuf.WriteString(cur[:len(cur)-size])
+			}
+		default:
+			if r >= 32 && sess.inputLineBuf.Len() < 256 {
+				sess.inputLineBuf.WriteRune(r)
+			}
+		}
+	}
+}
+
+func pumpOutput(sess *session, emit events.Emitter) {
+	chunkCh := make(chan []byte, 64)
+	go func() {
+		defer close(chunkCh)
+		buf := make([]byte, 8192)
+		for {
+			n, err := sess.pty.Read(buf)
+			if n > 0 {
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				select {
+				case chunkCh <- cp:
+				case <-sess.done:
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	ticker := time.NewTicker(flushInterval)
+	defer ticker.Stop()
+
+	var pending bytes.Buffer
+	flush := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		raw := pending.Bytes()
+		payload := string(raw)
+		pending.Reset()
+
+		sess.ring.Write(raw)
+		stateChanged := applyOSCSequences(sess, raw)
+		snap := sess.snapshot()
+		emit.Emit(EventOutput, OutputEvent{
+			SessionID: snap.ID,
+			RepoPath:  snap.RepoPath,
+			Data:      payload,
+			Seq:       sess.nextSeq(),
+		})
+		if stateChanged {
+			emit.Emit(EventState, StateEvent{Session: snap})
+		}
+	}
+
+	for {
+		select {
+		case chunk, ok := <-chunkCh:
+			if !ok {
+				flush()
+				return
+			}
+			pending.Write(chunk)
+			if pending.Len() >= maxBatchBytes {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		case <-sess.done:
+			flush()
+			return
+		}
+	}
+}
+
+func monitorProcess(sess *session, emit events.Emitter) {
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- sess.cmd.Wait()
+	}()
+
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case err := <-waitCh:
+			exitCode := 0
+			if err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) {
+					exitCode = exitErr.ExitCode()
+				} else if sess.cmd.ProcessState != nil {
+					exitCode = sess.cmd.ProcessState.ExitCode()
+				} else {
+					exitCode = 1
+				}
+			} else if sess.cmd.ProcessState != nil {
+				exitCode = sess.cmd.ProcessState.ExitCode()
+			}
+			sess.mu.Lock()
+			sess.info.Status = "exited"
+			sess.info.RunningTask = false
+			sess.info.ActiveCommand = ""
+			sess.info.TaskStartedAt = ""
+			sess.info.ExitCode = &exitCode
+			snap := sess.snapshotLocked()
+			sess.mu.Unlock()
+			emit.Emit(EventState, StateEvent{Session: snap})
+			return
+
+		case <-ticker.C:
+			sess.mu.Lock()
+			pid := sess.info.PID
+			status := sess.info.Status
+			sess.mu.Unlock()
+			if status != "running" || pid <= 0 {
+				continue
+			}
+			procRunning, procCmd := detectChildTask(pid)
+			sess.mu.Lock()
+			sess.procRunning = procRunning
+			sess.procCommand = procCmd
+			changed := reconcileTaskStateLocked(sess)
+			var snap SessionInfo
+			if changed {
+				snap = sess.snapshotLocked()
+			}
+			sess.mu.Unlock()
+			if changed {
+				emit.Emit(EventState, StateEvent{Session: snap})
+			}
+
+		case <-sess.done:
+			return
+		}
+	}
+}

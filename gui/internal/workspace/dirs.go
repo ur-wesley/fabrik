@@ -1,0 +1,271 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/gui/internal/repopath"
+)
+
+const (
+	defaultSuggestLimit = 25
+	maxSuggestLimit     = 100
+)
+
+type scoredDir struct {
+	entry os.DirEntry
+	name  string
+	score int
+}
+
+func stripOuterQuotes(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 {
+		first, last := trimmed[0], trimmed[len(trimmed)-1]
+		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+			return strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		}
+	}
+	return trimmed
+}
+
+func isASCIIAlphaByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isPathLikeInput(stripped string) bool {
+	if stripped == "" {
+		return false
+	}
+	if strings.HasPrefix(stripped, "~") || strings.HasPrefix(stripped, "/") || strings.HasPrefix(stripped, "\\") || strings.HasPrefix(stripped, ".") {
+		return true
+	}
+	if strings.ContainsAny(stripped, "/\\") {
+		return true
+	}
+	return runtime.GOOS == "windows" && len(stripped) >= 2 && isASCIIAlphaByte(stripped[0]) && stripped[1] == ':'
+}
+
+func isDirPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+func dirEntryIsDir(baseDir string, e os.DirEntry) bool {
+	if e.IsDir() {
+		return true
+	}
+	if e.Type()&os.ModeSymlink != 0 {
+		return isDirPath(filepath.Join(baseDir, e.Name()))
+	}
+	return false
+}
+
+func makeDirEntry(cleanPath string, probeRepos bool) DirectoryEntry {
+	name := filepath.Base(cleanPath)
+	parent := filepath.Dir(cleanPath)
+	if parent == cleanPath {
+		name = cleanPath
+		parent = ""
+	}
+	entry := DirectoryEntry{
+		Path:   cleanPath,
+		Name:   name,
+		Parent: parent,
+	}
+	if probeRepos {
+		entry.IsFabrik = repopath.IsFabrikRepo(cleanPath)
+		entry.IsGit = repopath.IsGitRepo(cleanPath)
+	}
+	return entry
+}
+
+func matchDirScore(prefixLower, nameLower string) int {
+	if prefixLower == "" {
+		return 1
+	}
+	if nameLower == prefixLower {
+		return 4
+	}
+	if strings.HasPrefix(nameLower, prefixLower) {
+		return 3
+	}
+	if strings.Contains(nameLower, prefixLower) {
+		return 2
+	}
+	pi := 0
+	for i := 0; i < len(nameLower) && pi < len(prefixLower); i++ {
+		if nameLower[i] == prefixLower[pi] {
+			pi++
+		}
+	}
+	if pi == len(prefixLower) {
+		return 1
+	}
+	return 0
+}
+
+func resolveSuggestQuery(input, fallbackRoot string) (baseDir, prefix, exactPath, normalizedInput string) {
+	stripped := stripOuterQuotes(input)
+	if stripped == "" {
+		return "", "", "", ""
+	}
+	if !isPathLikeInput(stripped) {
+		searchDir := ""
+		if cleanFallback := repopath.CleanAbs(fallbackRoot); cleanFallback != "" {
+			if isDirPath(cleanFallback) {
+				searchDir = filepath.Dir(cleanFallback)
+			}
+		}
+		if searchDir == "" {
+			if home, err := os.UserHomeDir(); err == nil && isDirPath(home) {
+				searchDir = home
+			}
+		}
+		return searchDir, stripped, "", stripped
+	}
+
+	if stripped == "~" || stripped == "~/" || stripped == "~\\" {
+		home := repopath.CleanAbs("~")
+		return home, "", home, home
+	}
+
+	hasTrailingSep := strings.HasSuffix(stripped, "/") || strings.HasSuffix(stripped, "\\")
+	if runtime.GOOS == "windows" && len(stripped) == 2 && isASCIIAlphaByte(stripped[0]) && stripped[1] == ':' {
+		hasTrailingSep = true
+	}
+
+	cleanTarget := repopath.CleanAbs(stripped)
+	if cleanTarget == "" {
+		return "", "", "", ""
+	}
+	if filepath.Dir(cleanTarget) == cleanTarget || stripped == "." || stripped == ".." {
+		return cleanTarget, "", cleanTarget, cleanTarget
+	}
+	if hasTrailingSep {
+		return cleanTarget, "", cleanTarget, cleanTarget
+	}
+	return filepath.Dir(cleanTarget), filepath.Base(cleanTarget), cleanTarget, cleanTarget
+}
+
+// SuggestDirectories returns normalized path info and matching subdirectories for autocomplete.
+func (s *Service) SuggestDirectories(input, fallbackRoot string, limit int) (DirectorySuggestions, error) {
+	if limit <= 0 {
+		limit = defaultSuggestLimit
+	} else if limit > maxSuggestLimit {
+		limit = maxSuggestLimit
+	}
+
+	baseDir, prefix, exactPath, normalizedInput := resolveSuggestQuery(input, fallbackRoot)
+	out := DirectorySuggestions{
+		NormalizedInput: normalizedInput,
+		BaseDir:         baseDir,
+		Entries:         []DirectoryEntry{},
+	}
+
+	if exactPath != "" && isDirPath(exactPath) {
+		entry := makeDirEntry(exactPath, true)
+		out.ExactExists = true
+		out.ExactEntry = &entry
+	}
+	if baseDir == "" {
+		return out, nil
+	}
+
+	dirEntries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return out, nil
+	}
+
+	prefixLower := strings.ToLower(prefix)
+	showHidden := strings.HasPrefix(prefix, ".")
+	candidates := make([]scoredDir, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		name := de.Name()
+		if name == "" || (!showHidden && strings.HasPrefix(name, ".")) {
+			continue
+		}
+		if !dirEntryIsDir(baseDir, de) {
+			continue
+		}
+		score := matchDirScore(prefixLower, strings.ToLower(name))
+		if score == 0 {
+			continue
+		}
+		candidates = append(candidates, scoredDir{entry: de, name: name, score: score})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].score != candidates[j].score {
+			return candidates[i].score > candidates[j].score
+		}
+		li, lj := strings.ToLower(candidates[i].name), strings.ToLower(candidates[j].name)
+		if li != lj {
+			return li < lj
+		}
+		return candidates[i].name < candidates[j].name
+	})
+
+	probeCap := limit * 3
+	if probeCap < 60 {
+		probeCap = 60
+	}
+	if len(candidates) > probeCap {
+		candidates = candidates[:probeCap]
+	}
+
+	out.Entries = make([]DirectoryEntry, 0, len(candidates))
+	scoredByPath := make(map[string]int, len(candidates))
+	for _, c := range candidates {
+		fullPath := repopath.CleanAbs(filepath.Join(baseDir, c.name))
+		scoredByPath[fullPath] = c.score
+		out.Entries = append(out.Entries, makeDirEntry(fullPath, true))
+	}
+
+	sort.Slice(out.Entries, func(i, j int) bool {
+		si, sj := scoredByPath[out.Entries[i].Path], scoredByPath[out.Entries[j].Path]
+		if si != sj {
+			return si > sj
+		}
+		if out.Entries[i].IsFabrik != out.Entries[j].IsFabrik {
+			return out.Entries[i].IsFabrik
+		}
+		if out.Entries[i].IsGit != out.Entries[j].IsGit {
+			return out.Entries[i].IsGit
+		}
+		li, lj := strings.ToLower(out.Entries[i].Name), strings.ToLower(out.Entries[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return out.Entries[i].Name < out.Entries[j].Name
+	})
+
+	if len(out.Entries) > limit {
+		out.Entries = out.Entries[:limit]
+	}
+	return out, nil
+}
+
+// ResolveInitialDialogDir resolves an existing starting directory for the native folder picker.
+func ResolveInitialDialogDir(initialDir string) string {
+	clean := repopath.CleanAbs(initialDir)
+	if clean != "" {
+		if isDirPath(clean) {
+			return clean
+		}
+		parent := filepath.Dir(clean)
+		if parent != "" && isDirPath(parent) {
+			return parent
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && isDirPath(home) {
+		return home
+	}
+	return ""
+}

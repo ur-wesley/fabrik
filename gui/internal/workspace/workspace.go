@@ -1,0 +1,237 @@
+package workspace
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
+	"github.com/ur-wesley/fabrik/gui/internal/repopath"
+)
+
+const fileScanCacheMaxEntries = 50000
+
+type fileScanEntry struct {
+	size            int64
+	modUnixNano     int64
+	headerChecked   bool
+	generatedHeader bool
+	headerLang      string
+	locChecked      bool
+	locOK           bool
+	locLang         string
+	lines           int
+	code            int
+	comments        int
+	blanks          int
+}
+
+type fileScanCache struct {
+	mu      sync.RWMutex
+	entries map[string]fileScanEntry
+}
+
+func newFileScanCache() *fileScanCache {
+	return &fileScanCache{
+		entries: make(map[string]fileScanEntry, 1024),
+	}
+}
+
+func (c *fileScanCache) get(fullPath string, size, modUnixNano int64) (fileScanEntry, bool) {
+	if c == nil {
+		return fileScanEntry{}, false
+	}
+	c.mu.RLock()
+	entry, ok := c.entries[fullPath]
+	c.mu.RUnlock()
+	if !ok || entry.size != size || entry.modUnixNano != modUnixNano {
+		return fileScanEntry{}, false
+	}
+	return entry, true
+}
+
+func (c *fileScanCache) putBatch(updates map[string]fileScanEntry) {
+	if c == nil || len(updates) == 0 {
+		return
+	}
+	c.mu.Lock()
+	if len(c.entries)+len(updates) > fileScanCacheMaxEntries {
+		c.entries = make(map[string]fileScanEntry, len(updates)+256)
+	}
+	for k, v := range updates {
+		c.entries[k] = v
+	}
+	c.mu.Unlock()
+}
+
+type overviewFlight struct {
+	done chan struct{}
+	res  *ProjectOverview
+	err  error
+}
+
+// Service handles workspace discovery, initialization, and repository health checks.
+type Service struct {
+	runner          *clirunner.Runner
+	recentRepos     []RecentRepo
+	scanCache       *fileScanCache
+	overviewMu      sync.Mutex
+	overviewFlights map[string]*overviewFlight
+}
+
+// NewService constructs a workspace Service seeded with the current working directory.
+func NewService(runner *clirunner.Runner) *Service {
+	wd, _ := os.Getwd()
+	cleanWD := repopath.CleanAbs(wd)
+	if cleanWD == "" {
+		cleanWD = wd
+	}
+	return &Service{
+		runner: runner,
+		recentRepos: []RecentRepo{
+			{Path: cleanWD, Name: filepath.Base(cleanWD), Parent: filepath.Dir(cleanWD)},
+		},
+		scanCache:       newFileScanCache(),
+		overviewFlights: make(map[string]*overviewFlight),
+	}
+}
+
+// RecentRepos returns the list of known recent repositories.
+func (s *Service) RecentRepos() []RecentRepo {
+	out := make([]RecentRepo, len(s.recentRepos))
+	copy(out, s.recentRepos)
+	return out
+}
+
+// DiscoverRepos scans the siblings of root for Fabrik repos.
+// The root itself is listed first when it is a Fabrik repo.
+func (s *Service) DiscoverRepos(root string) ([]RecentRepo, error) {
+	abs := repopath.CleanAbs(root)
+	if abs == "" {
+		cwd, _ := os.Getwd()
+		abs = repopath.CleanAbs(cwd)
+	}
+	parent := filepath.Dir(abs)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, clirunner.NewError("discover", "readdir", []string{parent}, err.Error())
+	}
+
+	var siblings []RecentRepo
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		p := repopath.CleanAbs(filepath.Join(parent, e.Name()))
+		if repopath.NormalizeKey(p) == repopath.NormalizeKey(abs) {
+			continue
+		}
+		if repopath.IsFabrikRepo(p) {
+			siblings = append(siblings, RecentRepo{Path: p, Name: e.Name(), Parent: parent})
+		}
+	}
+	sort.Slice(siblings, func(i, j int) bool {
+		return siblings[i].Name < siblings[j].Name
+	})
+
+	out := make([]RecentRepo, 0, len(siblings)+1)
+	if repopath.IsFabrikRepo(abs) {
+		out = append(out, RecentRepo{Path: abs, Name: filepath.Base(abs), Parent: parent})
+	}
+	out = append(out, siblings...)
+	return out, nil
+}
+
+// IsFabrikRepo reports whether path holds a Fabrik issue store.
+func (s *Service) IsFabrikRepo(path string) bool {
+	return repopath.IsFabrikRepo(repopath.CleanAbs(path))
+}
+
+// IsGitRepo reports whether path is inside a git checkout.
+func (s *Service) IsGitRepo(path string) bool {
+	return repopath.IsGitRepo(repopath.CleanAbs(path))
+}
+
+// InitProject runs `fabrik init` for a fresh repo directory.
+func (s *Service) InitProject(repo string, apps []string) (string, error) {
+	cleanRepo := repopath.CleanAbs(repo)
+	if cleanRepo == "" {
+		return "", s.runner.ValidationError("", "init", []string{"init"}, "repository path is empty")
+	}
+	info, err := os.Stat(cleanRepo)
+	if err != nil || !info.IsDir() {
+		return "", s.runner.ValidationError(cleanRepo, "init", []string{"init", cleanRepo}, fmt.Sprintf("repository directory does not exist: %s", cleanRepo))
+	}
+
+	args := []string{"init", "--yes", "--skip-checks", "--json"}
+	cleanApps := make([]string, 0, len(apps))
+	for _, app := range apps {
+		if trimmed := strings.TrimSpace(app); trimmed != "" {
+			cleanApps = append(cleanApps, trimmed)
+		}
+	}
+	if len(cleanApps) > 0 {
+		args = append(args, "--apps", strings.Join(cleanApps, ","))
+	}
+	args = append(args, cleanRepo)
+
+	out, err := s.runner.Run(cleanRepo, args...)
+	if err != nil {
+		return "", err
+	}
+	normalized, normErr := normalizeInitOutput(out)
+	if normErr != nil {
+		return "", clirunner.NewError("init", s.runner.ResolveBin(cleanRepo), args, normErr.Error())
+	}
+	return normalized, nil
+}
+
+func normalizeInitOutput(raw []byte) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "{}", nil
+	}
+	if json.Valid(trimmed) {
+		return string(trimmed), nil
+	}
+	// Backwards-compatible fallback for older CLI binaries that emit advisory lines before JSON.
+	lines := bytes.Split(trimmed, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) > 0 && line[0] == '{' && json.Valid(line) {
+			return string(line), nil
+		}
+	}
+	return "", fmt.Errorf("unexpected init output: %s", string(trimmed))
+}
+
+// LiveStatus reports backend liveness for the footer status line.
+func (s *Service) LiveStatus(repo string) LiveStatus {
+	cleanRepo := repopath.CleanAbs(repo)
+	st := LiveStatus{Repo: cleanRepo}
+	dbPath := filepath.Join(cleanRepo, ".fabrik", "issues.db")
+	fi, err := os.Stat(dbPath)
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	best := fi.ModTime()
+	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+		wf := filepath.Join(home, ".fabrik", "listen.json")
+		st.WatchFile = wf
+		if wfi, werr := os.Stat(wf); werr == nil {
+			st.Live = true
+			if wfi.ModTime().After(best) {
+				best = wfi.ModTime()
+			}
+		}
+	}
+	st.LastOk = best.UTC().Format(time.RFC3339)
+	return st
+}

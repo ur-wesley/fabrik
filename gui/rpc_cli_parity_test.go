@@ -1,0 +1,318 @@
+package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func requireFabrik(t *testing.T) string {
+	t.Helper()
+	if p, err := exec.LookPath("fabrik"); err == nil {
+		return p
+	}
+	t.Skip("fabrik binary not on PATH")
+	return ""
+}
+
+func assertCompactShape(t *testing.T, name string, nodes []CompactNode, edges []EdgeTuple, budget TrimBudget) {
+	t.Helper()
+	if nodes == nil {
+		t.Errorf("%s: expected nodes non-nil (normalised to [])", name)
+	}
+	if edges == nil {
+		t.Errorf("%s: expected edges non-nil (normalised to [])", name)
+	}
+	if budget.Asked <= 0 {
+		t.Errorf("%s: expected budget.asked > 0, got %d", name, budget.Asked)
+	}
+	if budget.UsedEst < 0 {
+		t.Errorf("%s: expected budget.used_est >= 0, got %d", name, budget.UsedEst)
+	}
+	if budget.UsedEst > budget.Asked {
+		t.Errorf("%s: expected budget.used_est <= asked (%d <= %d)", name, budget.UsedEst, budget.Asked)
+	}
+}
+
+func TestParityListIssuesParsesRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	issues, err := app.Issues.List(`C:\Arbeit\fabrik`)
+	if err != nil {
+		t.Fatalf("Issues.List: %v", err)
+	}
+	if len(issues) == 0 {
+		t.Fatal("expected at least one issue")
+	}
+	if issues[0].Body == "" {
+		t.Errorf("expected body field to parse, got %+v", issues[0])
+	}
+}
+
+func TestParityShowIssueParsesRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	d, err := app.Issues.Show(`C:\Arbeit\fabrik`, "f-aea0dbe6")
+	if err != nil {
+		t.Fatalf("Issues.Show: %v", err)
+	}
+	if d.Body == "" {
+		t.Error("expected body to parse")
+	}
+	if d.Acceptance == "" {
+		t.Error("expected acceptance to parse")
+	}
+	if d.Dependencies == nil || d.Dependents == nil || d.Comments == nil || d.Blocking == nil {
+		t.Error("expected nil slices normalised to []")
+	}
+}
+
+func TestParityMemContextParsesRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	ctx, err := app.Memory.GetContext(`C:\Arbeit\fabrik`)
+	if err != nil {
+		t.Fatalf("Memory.GetContext: %v", err)
+	}
+	if len(ctx.Observations) == 0 {
+		t.Error("expected observations to parse")
+	}
+	if ctx.TotalCount == 0 {
+		t.Error("expected total_count derived from stats")
+	}
+	if ctx.Stats == nil {
+		t.Error("expected stats block to parse")
+	}
+	if len(ctx.Recent) != len(ctx.Observations) {
+		t.Error("expected recent to mirror observations for legacy frontends")
+	}
+}
+
+func TestParityGraphStatusParsesRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	st, err := app.Graph.Status(`C:\Arbeit\fabrik`)
+	if err != nil {
+		t.Fatalf("Graph.Status: %v", err)
+	}
+	if !st.Indexed {
+		t.Error("expected indexed=true for fabrik repo")
+	}
+	if st.SchemaVersion != 3 {
+		t.Errorf("expected schema_version=3, got %d", st.SchemaVersion)
+	}
+	if st.Symbols == 0 {
+		t.Error("expected nonzero symbols counter")
+	}
+}
+
+func TestParityGraphV3ParsesRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	repo := `C:\Arbeit\fabrik`
+	sym := "sym:cli/internal/graph/db.go:Open"
+
+	sm, err := app.Graph.Smart(repo, "graph build", 4000, 5, false)
+	if err != nil {
+		t.Fatalf("Graph.Smart: %v", err)
+	}
+	if len(sm.Nodes) == 0 || len(sm.Edges) == 0 {
+		t.Error("expected smart nodes+edges")
+	}
+	if len(sm.Extra.Groups) == 0 {
+		t.Error("expected smart groups")
+	}
+
+	c360, err := app.Graph.Context360(repo, sym, 4000, 5, false)
+	if err != nil {
+		t.Fatalf("Graph.Context360: %v", err)
+	}
+	assertCompactShape(t, "context360", c360.Nodes, c360.Edges, c360.Budget)
+	if c360.Symbol.ID == "" {
+		t.Error("expected c360 symbol id")
+	}
+	if c360.Symbol.Pagerank == 0 {
+		t.Error("expected c360 pagerank")
+	}
+	if len(c360.Extra.Processes) == 0 {
+		t.Error("expected c360 processes")
+	}
+
+	imp, err := app.Graph.Impact(repo, sym, 1, 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.Impact: %v", err)
+	}
+	if len(imp.Extra.Depths) == 0 {
+		t.Error("expected impact depths")
+	} else if imp.Extra.Depths[0].Depth != 1 {
+		t.Errorf("expected depth 1 first, got %d", imp.Extra.Depths[0].Depth)
+	}
+
+	tr, err := app.Graph.Trace(repo, sym, "sym:cli/internal/apps/apps.go:Contains", "", 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.Trace: %v", err)
+	}
+	if tr.Extra.Nearest == nil && !tr.Extra.Found {
+		t.Error("expected found chain or nearest fallback")
+	}
+
+	dc, err := app.Graph.DetectChanges(repo, "HEAD", 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.DetectChanges: %v", err)
+	}
+	if len(dc.Extra.Files) == 0 {
+		t.Error("expected detect files")
+	}
+	if dc.Extra.Symbols == nil || dc.Extra.Processes == nil || dc.Extra.Communities == nil {
+		t.Error("expected detect slices normalised to []")
+	}
+
+	snap, err := app.Graph.Snapshot(repo, false)
+	if err != nil {
+		t.Fatalf("Graph.Snapshot: %v", err)
+	}
+	if len(snap.Nodes) == 0 || len(snap.Edges) == 0 {
+		t.Fatalf("Graph.Snapshot: expected nodes+edges, got %d/%d", len(snap.Nodes), len(snap.Edges))
+	}
+	if snap.Stats.Nodes == 0 {
+		t.Error("expected snapshot stats")
+	}
+
+	gods, err := app.Graph.GodNodes(repo, 3, 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.GodNodes: %v", err)
+	}
+	if len(gods.Extra.Gods) == 0 {
+		t.Error("expected gods entries")
+	} else if gods.Extra.Gods[0].Reason == "" {
+		t.Error("expected god reason")
+	}
+
+	rm, err := app.Graph.RouteMap(repo, "", 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.RouteMap: %v", err)
+	}
+	if len(rm.Extra.Routes) == 0 {
+		t.Error("expected route-map routes")
+	}
+
+	rn, err := app.Graph.Rename(repo, "sym:cli/internal/apps/apps.go:Contains", false, 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.Rename: %v", err)
+	}
+	if rn.Extra.FilesTouched == 0 && rn.Extra.Refused == "" {
+		t.Error("expected refused text or occurrence hits")
+	}
+	if len(rn.Extra.Occurrences) == 0 && rn.Extra.Refused == "" {
+		t.Error("expected occurrences or refused")
+	}
+
+	cy, err := app.Graph.Cypher(repo, "MATCH (a:Func) RETURN a LIMIT 3", 3, 4000, 5)
+	if err != nil {
+		t.Fatalf("Graph.Cypher: %v", err)
+	}
+	if len(cy.Extra.Rows) == 0 {
+		t.Error("expected cypher rows")
+	}
+	if cy.Extra.Limit != 3 {
+		t.Errorf("expected cypher limit 3, got %d", cy.Extra.Limit)
+	}
+
+	staleRes, staleFlag, err := app.Graph.BuildCheck(repo)
+	if err != nil {
+		t.Fatalf("Graph.BuildCheck: %v", err)
+	}
+	if staleFlag != (len(staleRes.Stale) > 0) {
+		t.Errorf("expected stale flag to match list, got flag=%v list=%v", staleFlag, staleRes.Stale)
+	}
+	if staleRes.Stale == nil {
+		t.Error("expected stale list normalised to []")
+	}
+
+	if _, err := app.Graph.RepairFTS(repo); err != nil {
+		t.Fatalf("Graph.RepairFTS: %v", err)
+	}
+	if _, err := app.Graph.Build(repo, false, 0); err != nil {
+		t.Fatalf("Graph.Build: %v", err)
+	}
+}
+
+func TestParityMemoryEndpointsParseRealRepo(t *testing.T) {
+	requireFabrik(t)
+	app := NewApp(nil)
+	repo := `C:\Arbeit\fabrik`
+	if _, err := app.Memory.Stats(repo); err != nil {
+		t.Errorf("Memory.Stats: %v", err)
+	}
+	if _, err := app.Memory.Check(repo); err != nil {
+		t.Errorf("Memory.Check: %v", err)
+	}
+	if _, err := app.Memory.Diagnostics(repo); err != nil {
+		t.Errorf("Memory.Diagnostics: %v", err)
+	}
+	obs, err := app.Memory.Search(repo, "fabrik", "", 20, 0, "")
+	if err != nil {
+		t.Fatalf("Memory.Search: %v", err)
+	}
+	if len(obs) == 0 {
+		t.Fatal("expected search hits")
+	}
+	tl, err := app.Memory.Timeline(repo, obs[0].ID, 1, "")
+	if err != nil {
+		t.Fatalf("Memory.Timeline: %v", err)
+	}
+	if tl.Observation == nil {
+		t.Error("expected timeline observation")
+	}
+	got, err := app.Memory.Detail(repo, obs[0].ID)
+	if err != nil {
+		t.Fatalf("Memory.Detail: %v", err)
+	}
+	if got.ID != obs[0].ID {
+		t.Errorf("Memory.Detail id mismatch: %s vs %s", got.ID, obs[0].ID)
+	}
+}
+
+func TestParityRepoDiscovery(t *testing.T) {
+	app := NewApp(nil)
+	if !app.Workspace.IsFabrikRepo(`C:\Arbeit\fabrik`) {
+		t.Error("expected C:\\Arbeit\\fabrik to be a fabrik repo")
+	}
+	if !app.Workspace.IsGitRepo(`C:\Arbeit\fabrik`) {
+		t.Error("expected C:\\Arbeit\\fabrik to be a git repo")
+	}
+	if app.Workspace.IsFabrikRepo(`C:\Windows\Temp`) {
+		t.Error("did not expect temp dir to be a fabrik repo")
+	}
+	repos, err := app.Workspace.DiscoverRepos(`C:\Arbeit\fabrik`)
+	if err != nil {
+		t.Fatalf("DiscoverRepos: %v", err)
+	}
+	if len(repos) == 0 {
+		t.Fatal("expected at least the root repo")
+	}
+	if repos[0].Path != `C:\Arbeit\fabrik` {
+		t.Errorf("expected root first, got %s", repos[0].Path)
+	}
+	st := app.Workspace.LiveStatus(`C:\Arbeit\fabrik`)
+	if st.LastOk == "" {
+		t.Errorf("expected last_ok from issues.db mtime: %+v", st)
+	}
+	if st.Error != "" {
+		t.Errorf("unexpected live status error: %s", st.Error)
+	}
+}
+
+func TestParityServiceErrorCarriesBinAndArgs(t *testing.T) {
+	app := NewApp(nil)
+	_, err := app.Issues.Show(`C:\Arbeit\fabrik`, "f-does-not-exist-xyz")
+	if err == nil {
+		t.Fatal("expected error for unknown issue")
+	}
+	se, ok := err.(*ServiceError)
+	if !ok {
+		t.Fatalf("expected *ServiceError, got %T", err)
+	}
+	if se.Bin == "" || len(se.Args) == 0 || se.Message == "" {
+		t.Errorf("expected bin+args+message, got %+v", se)
+	}
+}

@@ -1,0 +1,153 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
+	"github.com/ur-wesley/fabrik/gui/internal/repopath"
+)
+
+func mustMkdir(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSuggestDirectoriesListsChildrenOnTrailingSeparator(t *testing.T) {
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, "fabrik", ".fabrik"))
+	mustMkdir(t, filepath.Join(root, "calplan", ".git"))
+	mustMkdir(t, filepath.Join(root, "notes"))
+	mustMkdir(t, filepath.Join(root, ".hidden"))
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(clirunner.New())
+	input := filepath.ToSlash(root) + "/"
+	res, err := svc.SuggestDirectories(input, "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ExactExists || res.ExactEntry == nil {
+		t.Fatalf("expected ExactExists for %q, got %+v", input, res)
+	}
+	if res.ExactEntry.Path != repopath.CleanAbs(root) {
+		t.Fatalf("want normalized ExactEntry path %q, got %q", repopath.CleanAbs(root), res.ExactEntry.Path)
+	}
+	if len(res.Entries) != 3 {
+		t.Fatalf("want 3 non-hidden dirs (fabrik, calplan, notes), got %d: %+v", len(res.Entries), res.Entries)
+	}
+	// Fabrik repo should rank first, then git repo, then plain directory.
+	if res.Entries[0].Name != "fabrik" || !res.Entries[0].IsFabrik {
+		t.Fatalf("expected fabrik repo first, got %+v", res.Entries[0])
+	}
+	if res.Entries[1].Name != "calplan" || !res.Entries[1].IsGit {
+		t.Fatalf("expected calplan git repo second, got %+v", res.Entries[1])
+	}
+	if res.Entries[2].Name != "notes" {
+		t.Fatalf("expected notes third, got %+v", res.Entries[2])
+	}
+}
+
+func TestSuggestDirectoriesFiltersByPrefixCaseInsensitive(t *testing.T) {
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, "FabrikCore"))
+	mustMkdir(t, filepath.Join(root, "fabrik-docs"))
+	mustMkdir(t, filepath.Join(root, "other"))
+
+	svc := NewService(clirunner.New())
+	res, err := svc.SuggestDirectories(filepath.ToSlash(root)+"/fab", "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExactExists {
+		t.Fatalf("did not expect ExactExists for partial prefix")
+	}
+	if len(res.Entries) != 2 {
+		t.Fatalf("want 2 matching entries, got %d: %+v", len(res.Entries), res.Entries)
+	}
+}
+
+func TestSuggestDirectoriesSearchesSiblingsForPlainQuery(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "fabrik")
+	sibling := filepath.Join(root, "calplan")
+	mustMkdir(t, current)
+	mustMkdir(t, filepath.Join(sibling, ".fabrik"))
+
+	svc := NewService(clirunner.New())
+	res, err := svc.SuggestDirectories("cal", current, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 1 || res.Entries[0].Name != "calplan" || !res.Entries[0].IsFabrik {
+		t.Fatalf("expected sibling calplan match, got %+v", res.Entries)
+	}
+}
+
+func TestSuggestDirectoriesRevealsDotDirsOnlyWhenPrefixedWithDot(t *testing.T) {
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, ".config"))
+	mustMkdir(t, filepath.Join(root, "visible"))
+
+	svc := NewService(clirunner.New())
+	res, err := svc.SuggestDirectories(filepath.ToSlash(root)+"/.con", "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 1 || res.Entries[0].Name != ".config" {
+		t.Fatalf("expected .config when prefix starts with dot, got %+v", res.Entries)
+	}
+}
+
+func TestResolveInitialDialogDirFallsBackToExistingParent(t *testing.T) {
+	root := t.TempDir()
+	existing := filepath.Join(root, "arbeit")
+	mustMkdir(t, existing)
+
+	if got := ResolveInitialDialogDir(filepath.ToSlash(existing) + "/missing-child"); got != repopath.CleanAbs(existing) {
+		t.Fatalf("want parent %q, got %q", repopath.CleanAbs(existing), got)
+	}
+	if got := ResolveInitialDialogDir(existing); got != repopath.CleanAbs(existing) {
+		t.Fatalf("want exact %q, got %q", repopath.CleanAbs(existing), got)
+	}
+}
+
+func TestInitProjectValidatesDirectory(t *testing.T) {
+	svc := NewService(clirunner.New())
+	if _, err := svc.InitProject("", nil); err == nil {
+		t.Fatal("expected error for empty repo path")
+	}
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := svc.InitProject(missing, []string{"cursor"}); err == nil {
+		t.Fatalf("expected error for missing directory %q", missing)
+	}
+}
+
+func TestNormalizeInitOutput(t *testing.T) {
+	strict := []byte("{\"repo\":\"/tmp/x\",\"created\":true}\n")
+	got, err := normalizeInitOutput(strict)
+	if err != nil {
+		t.Fatalf("strict JSON: %v", err)
+	}
+	if got != `{"repo":"/tmp/x","created":true}` {
+		t.Fatalf("unexpected strict output: %q", got)
+	}
+
+	legacy := []byte("Not a git repository\nCreated AGENTS.md\n{\"repo\":\"/tmp/x\",\"created\":true}\n")
+	gotLegacy, err := normalizeInitOutput(legacy)
+	if err != nil {
+		t.Fatalf("legacy prefixed JSON: %v", err)
+	}
+	if gotLegacy != `{"repo":"/tmp/x","created":true}` {
+		t.Fatalf("unexpected legacy output: %q", gotLegacy)
+	}
+
+	if _, err := normalizeInitOutput([]byte("plain text error")); err == nil {
+		t.Fatal("expected error for non-JSON output")
+	}
+}

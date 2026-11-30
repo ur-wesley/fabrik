@@ -1,0 +1,355 @@
+package desktop
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+)
+
+func writeNumberedFile(t *testing.T, root, name string, count int) {
+	t.Helper()
+	var sb strings.Builder
+	for i := 1; i <= count; i++ {
+		fmt.Fprintf(&sb, "line %d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(root, name), []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviewRepoFileWindowsAndTruncation(t *testing.T) {
+	root := t.TempDir()
+	preview, err := PreviewRepoFile(root, "missing.go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Exists {
+		t.Fatal("expected missing file")
+	}
+
+	writeNumberedFile(t, root, "big.go", 100)
+	focused, err := PreviewRepoFile(root, "big.go", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if focused.TotalLines != 100 || focused.Truncated || focused.EndLine-focused.StartLine+1 != 40 {
+		t.Fatalf("unexpected 40-line focus preview: %+v", focused)
+	}
+
+	unfocused, err := PreviewRepoFile(root, "big.go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unfocused.EndLine-unfocused.StartLine+1 != 18 {
+		t.Fatalf("want 18-line window without focus, got %d-%d", unfocused.StartLine, unfocused.EndLine)
+	}
+
+	writeNumberedFile(t, root, "huge.go", 5000)
+	huge, err := PreviewRepoFile(root, "huge.go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !huge.Truncated || huge.TotalLines != 5000 || huge.EndLine-huge.StartLine+1 != 18 {
+		t.Fatalf("unexpected huge preview: %+v", huge)
+	}
+
+	hugeFocus, err := PreviewRepoFile(root, "huge.go", 4990)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hugeFocus.TotalLines != 5000 || hugeFocus.EndLine-hugeFocus.StartLine+1 <= 0 || hugeFocus.EndLine-hugeFocus.StartLine+1 > 40 {
+		t.Fatalf("unexpected huge focus preview: %+v", hugeFocus)
+	}
+}
+
+func TestPreviewRepoFileResolvesBasenameAndExisting(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	nested := filepath.Join(repo, "pkg", "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "only.ts"), []byte("const only = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := PreviewRepoFile(repo, "only.ts", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.Exists || preview.Path != "pkg/nested/only.ts" || !strings.Contains(preview.Snippet, "const only") {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	got := ExistingRepoFiles(repo, []string{"pkg/nested/only.ts", "missing.go", "only.ts:1"})
+	if len(got) != 2 || got[0] != "pkg/nested/only.ts" || got[1] != "only.ts:1" {
+		t.Fatalf("unexpected existing refs: %v", got)
+	}
+}
+
+func TestOpenExternalURLValidation(t *testing.T) {
+	for _, u := range []string{
+		"https://github.com/coder/ghostty-web",
+		"http://127.0.0.1:9245/test?a=1&b=2",
+		"mailto:test@example.com",
+	} {
+		if _, err := ValidateExternalURL(u); err != nil {
+			t.Fatalf("expected valid URL %q, got %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"",
+		"javascript:alert(1)",
+		"file:///C:/Windows/System32/cmd.exe",
+		"https://",
+		"mailto:",
+	} {
+		if _, err := ValidateExternalURL(u); err == nil {
+			t.Fatalf("expected error for invalid URL %q", u)
+		}
+	}
+}
+
+func TestExpandCustomArgsPreservesSpacesAndQuotes(t *testing.T) {
+	bin, args, err := expandCustomArgs(`"C:\My Tools\nvim.exe" +{line} "{path}"`, `C:\My Repo\src\file 1.go`, 42, 7)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if bin != `C:\My Tools\nvim.exe` || len(args) != 2 || args[0] != "+42" || args[1] != `C:\My Repo\src\file 1.go` {
+		t.Fatalf("unexpected bin/args: %q %#v", bin, args)
+	}
+	if _, _, err := expandCustomArgs(`code --goto "{path}`, `C:\repo\a.go`, 1, 0); err == nil {
+		t.Fatal("expected unclosed quote error")
+	}
+}
+
+func TestRevealInExplorerValidation(t *testing.T) {
+	if err := RevealInExplorer(""); err == nil {
+		t.Fatal("expected error for empty path")
+	}
+	if err := RevealInExplorer(filepath.Join(t.TempDir(), "does-not-exist")); err == nil {
+		t.Fatal("expected error for missing dir")
+	}
+	f := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevealInExplorer(f); err == nil {
+		t.Fatal("expected error when target is a file")
+	}
+}
+
+func TestReadRepoFileFullAndEdgeCases(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "src")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "app.ts"), []byte("line 1\nline 2\nline 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "bin.dat"), []byte{0x00, 0x01, 0x02}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ReadRepoFile(root, "@app.ts:2:5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Exists || got.IsDir || got.Binary || got.Truncated {
+		t.Fatalf("unexpected flags: %+v", got)
+	}
+	if got.Path != "src/app.ts" || got.Language != "TypeScript" || got.FocusLine != 2 || got.FocusCol != 5 || got.LineCount != 3 {
+		t.Fatalf("unexpected metadata: %+v", got)
+	}
+	if got.Content != "line 1\nline 2\nline 3\n" {
+		t.Fatalf("unexpected content: %q", got.Content)
+	}
+
+	missing, err := ReadRepoFile(root, "src/missing.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Exists {
+		t.Fatal("expected missing file")
+	}
+
+	dirRes, err := ReadRepoFile(root, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dirRes.Exists || !dirRes.IsDir {
+		t.Fatalf("expected dir flags, got %+v", dirRes)
+	}
+
+	binRes, err := ReadRepoFile(root, "src/bin.dat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !binRes.Exists || !binRes.Binary || binRes.Content != "" {
+		t.Fatalf("expected binary detection, got %+v", binRes)
+	}
+
+	if _, err := ReadRepoFile(root, "../outside.txt"); err == nil {
+		t.Fatal("expected path traversal error")
+	}
+}
+
+func TestReadAndPreviewBinaryAndStructuredFiles(t *testing.T) {
+	root := t.TempDir()
+	docs := filepath.Join(root, "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// ASCII-only PDF without NUL bytes must still classify as binary PDF.
+	pdfBytes := []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
+	if err := os.WriteFile(filepath.Join(docs, "ascii.pdf"), pdfBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Minimal 1x1 PNG.
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+	}
+	if err := os.WriteFile(filepath.Join(docs, "pixel.png"), pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "data.csv"), []byte("a,b\n1,2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "icon.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pdfRead, err := ReadRepoFile(root, "docs/ascii.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pdfRead.Binary || pdfRead.PreviewKind != string(FileKindPDF) || pdfRead.MimeType != "application/pdf" || pdfRead.Content != "" {
+		t.Fatalf("expected binary PDF classification, got %+v", pdfRead)
+	}
+
+	csvRead, err := ReadRepoFile(root, "docs/data.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csvRead.Binary || csvRead.PreviewKind != string(FileKindCSV) || csvRead.MimeType != "text/csv" {
+		t.Fatalf("unexpected CSV read metadata: %+v", csvRead)
+	}
+
+	svgRead, err := ReadRepoFile(root, "docs/icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svgRead.Binary || svgRead.PreviewKind != string(FileKindSVG) || svgRead.MimeType != "image/svg+xml" {
+		t.Fatalf("unexpected SVG read metadata: %+v", svgRead)
+	}
+
+	binImg, err := ReadRepoBinaryFile(root, "docs/pixel.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !binImg.Exists || binImg.TooLarge || binImg.PreviewKind != string(FileKindImage) || binImg.MimeType != "image/png" || binImg.DataBase64 == "" {
+		t.Fatalf("unexpected binary image read: %+v", binImg)
+	}
+
+	if _, err := ReadRepoBinaryFile(root, "../outside.pdf"); err == nil {
+		t.Fatal("expected path traversal error in ReadRepoBinaryFile")
+	}
+
+	imgPrev, err := PreviewRepoFile(root, "docs/pixel.png", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !imgPrev.Binary || imgPrev.PreviewKind != string(FileKindImage) || imgPrev.PreviewBase64 == "" {
+		t.Fatalf("expected hover thumbnail for small image, got %+v", imgPrev)
+	}
+
+	pdfPrev, err := PreviewRepoFile(root, "docs/ascii.pdf", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pdfPrev.Binary || pdfPrev.PreviewKind != string(FileKindPDF) || pdfPrev.Snippet != "PDF document" {
+		t.Fatalf("unexpected PDF hover preview: %+v", pdfPrev)
+	}
+}
+
+func TestResolveRepoExplorerTargetValidation(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(sub, "mod.go")
+	if err := os.WriteFile(file, []byte("package pkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	abs, rel, err := resolveRepoExplorerTarget(root, "mod.go:12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel != "pkg/mod.go" || abs != file {
+		t.Fatalf("got (%q, %q), want (%q, %q)", abs, rel, file, "pkg/mod.go")
+	}
+
+	if _, _, err := resolveRepoExplorerTarget(root, "../escape.go"); err == nil {
+		t.Fatal("expected path traversal error")
+	}
+	if _, _, err := resolveRepoExplorerTarget(root, "   "); err == nil {
+		t.Fatal("expected empty path error")
+	}
+
+	nearest := nearestExistingDir(filepath.Join(root, "pkg", "missing", "deep"), root)
+	if nearest != sub {
+		t.Fatalf("nearestExistingDir = %q, want %q", nearest, sub)
+	}
+}
+
+func TestNotifyOSWithoutRuntimeAndClickEmit(t *testing.T) {
+	var emittedName string
+	var emittedData any
+	n := NewNotifier(events.Func(func(name string, data any) {
+		emittedName = name
+		emittedData = data
+	}))
+
+	sent, err := n.NotifyOS(NotificationRequest{ID: "test-1", Title: "Input required", Silent: true})
+	if err != nil || sent {
+		t.Fatalf("expected (false, nil), got (%v, %v)", sent, err)
+	}
+
+	opts := buildNotificationOptions(NotificationRequest{
+		Title:    "   ",
+		Subtitle: " Chats ",
+		Body:     " Reply ready ",
+		ThreadID: " sess-1 ",
+		Screen:   " chats ",
+		Silent:   true,
+	})
+	if opts.ID == "" || opts.Title != "Fabrik" || opts.Subtitle != "Chats" || opts.Sound == nil || !opts.Sound.Silent {
+		t.Fatalf("unexpected built notification options: %+v", opts)
+	}
+
+	n.HandleResponse(notifications.NotificationResult{
+		Response: notifications.NotificationResponse{
+			ID:       "alert-42",
+			UserInfo: map[string]any{"screen": "tracker", "thread_id": "job-7"},
+		},
+	})
+	if emittedName != EventNotificationClicked {
+		t.Fatalf("expected %q, got %q", EventNotificationClicked, emittedName)
+	}
+	ev, ok := emittedData.(NotificationClickEvent)
+	if !ok || ev.ID != "alert-42" || ev.Screen != "tracker" || ev.ThreadID != "job-7" {
+		t.Fatalf("unexpected click event: %#v", emittedData)
+	}
+}

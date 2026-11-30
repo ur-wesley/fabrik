@@ -1,0 +1,361 @@
+package main
+
+import (
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/gui/internal/events"
+)
+
+// CanvasDropUpdatedEvent is emitted after triage/apply.
+type CanvasDropUpdatedEvent struct {
+	BoardID string `json:"board_id"`
+	Count   int    `json:"count"`
+}
+
+// CanvasQueueUpdatedEvent is emitted per queue job event during process.
+type CanvasQueueUpdatedEvent struct {
+	BoardID          string            `json:"board_id"`
+	RepoPath         string            `json:"repo_path,omitempty"`
+	JobID            string            `json:"job_id"`
+	ThoughtID       string   `json:"thought_id,omitempty"`
+	IssueID         string   `json:"issue_id,omitempty"`
+	Event           string   `json:"event"`
+	Status          string   `json:"status"`
+	Message         string   `json:"message,omitempty"`
+	Title           string   `json:"title,omitempty"`
+	Kind            string   `json:"kind,omitempty"`
+	Lane            string   `json:"lane,omitempty"`
+	Provider         string            `json:"provider,omitempty"`
+	Model            string            `json:"model,omitempty"`
+	Agent            string            `json:"agent,omitempty"`
+	AllowedSubagents []string          `json:"allowed_subagents,omitempty"`
+	SubagentModels   map[string]string `json:"subagent_models,omitempty"`
+	RunID            string            `json:"run_id,omitempty"`
+	Wave            int      `json:"wave,omitempty"`
+	BlockedByJobID  string   `json:"blocked_by_job_id,omitempty"`
+	DependsOnJobIDs []string `json:"depends_on_job_ids,omitempty"`
+	Paused          bool     `json:"paused,omitempty"`
+	QueueIndex      int      `json:"queue_index,omitempty"`
+	QueueTotal      int      `json:"queue_total,omitempty"`
+	TokensIn        int      `json:"tokens_in,omitempty"`
+	TokensOut       int      `json:"tokens_out,omitempty"`
+}
+
+// CanvasQueueStreamEvent is emitted for each live PatchEvent from an active queue execution.
+type CanvasQueueStreamEvent struct {
+	BoardID    string            `json:"board_id"`
+	JobID      string            `json:"job_id"`
+	Index      int               `json:"index"`
+	Phase      string            `json:"phase,omitempty"`
+	Provider   string            `json:"provider,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	QueueIndex int               `json:"queue_index,omitempty"`
+	QueueTotal int               `json:"queue_total,omitempty"`
+	TokensIn   int               `json:"tokens_in,omitempty"`
+	TokensOut  int               `json:"tokens_out,omitempty"`
+	Event      *CanvasPatchEvent `json:"event,omitempty"`
+}
+
+// CanvasImproveUpdatedEvent is emitted after scan/import.
+type CanvasImproveUpdatedEvent struct {
+	BoardID string `json:"board_id"`
+	Count   int    `json:"count"`
+}
+
+// CanvasOutcomeReadyEvent is emitted after a roll-up completes.
+type CanvasOutcomeReadyEvent struct {
+	BoardID         string `json:"board_id"`
+	OutcomeID       string `json:"outcome_id"`
+	TargetThoughtID string `json:"target_thought_id,omitempty"`
+}
+
+// SchedulerService exposes the Loop Factory CRUD, dual queue scheduler, triage, rollup, improve, and Gantt RPCs.
+type SchedulerService struct {
+	emit events.Emitter
+}
+
+func queueJobIDs(job CanvasQueueJob) (thoughtID, issueID string) {
+	if job.ThoughtID != nil {
+		thoughtID = *job.ThoughtID
+	}
+	if job.IssueID != nil {
+		issueID = *job.IssueID
+	}
+	return thoughtID, issueID
+}
+
+func resolveBoardRepoPath(boardID, jobRepoPath string) string {
+	if jobRepoPath != "" {
+		return jobRepoPath
+	}
+	if boardID == "" {
+		return ""
+	}
+	board, err := canvasapi.GetBoard(boardID)
+	if err != nil || board.ProjectID == "" {
+		return ""
+	}
+	proj, err := canvasapi.GetProject(board.ProjectID)
+	if err == nil && proj.RepoPath != nil {
+		return *proj.RepoPath
+	}
+	return ""
+}
+
+func (s *SchedulerService) emitQueueJob(eventName string, job CanvasQueueJob) {
+	thID, issID := queueJobIDs(job)
+	s.emit.Emit(CanvasEventQueueUpdated, CanvasQueueUpdatedEvent{
+		BoardID:          job.BoardID,
+		RepoPath:         resolveBoardRepoPath(job.BoardID, job.RepoPath),
+		JobID:            job.ID,
+		ThoughtID:        thID,
+		IssueID:          issID,
+		Event:            eventName,
+		Status:           job.Status,
+		Title:            job.Title,
+		Kind:             job.Kind,
+		Provider:         job.Provider,
+		Model:            job.Model,
+		Agent:            job.Agent,
+		AllowedSubagents: job.AllowedSubagents,
+		SubagentModels:   job.SubagentModels,
+	})
+}
+
+func (s *SchedulerService) emitEvent(ev CanvasSchedulerEvent) {
+	if ev.Event == canvasapi.SchedulerEventStream && ev.StreamEvent != nil {
+		s.emit.Emit(CanvasEventQueueStream, CanvasQueueStreamEvent{
+			BoardID:    ev.BoardID,
+			JobID:      ev.JobID,
+			Index:      ev.StreamIndex,
+			Phase:      ev.Phase,
+			Provider:   ev.Provider,
+			Model:      ev.Model,
+			QueueIndex: ev.QueueIndex,
+			QueueTotal: ev.QueueTotal,
+			TokensIn:   ev.TokensIn,
+			TokensOut:  ev.TokensOut,
+			Event:      ev.StreamEvent,
+		})
+		return
+	}
+	thID, issID := queueJobIDs(ev.Job)
+	s.emit.Emit(CanvasEventQueueUpdated, CanvasQueueUpdatedEvent{
+		BoardID:          ev.BoardID,
+		RepoPath:         resolveBoardRepoPath(ev.BoardID, ev.Job.RepoPath),
+		JobID:            ev.JobID,
+		ThoughtID:       thID,
+		IssueID:         issID,
+		Event:           ev.Event,
+		Status:          ev.Status,
+		Message:         ev.Message,
+		Title:           ev.Job.Title,
+		Kind:            ev.Kind,
+		Lane:            ev.Lane,
+		Provider:         ev.Provider,
+		Model:            ev.Model,
+		Agent:            ev.Agent,
+		AllowedSubagents: ev.AllowedSubagents,
+		SubagentModels:   ev.SubagentModels,
+		RunID:            ev.RunID,
+		Wave:            ev.Wave,
+		BlockedByJobID:  ev.BlockedByJobID,
+		DependsOnJobIDs: ev.DependsOnJobIDs,
+		Paused:          ev.Paused,
+		QueueIndex:      ev.QueueIndex,
+		QueueTotal:      ev.QueueTotal,
+		TokensIn:        ev.TokensIn,
+		TokensOut:       ev.TokensOut,
+	})
+}
+
+func (s *SchedulerService) Rollup(boardID, discussThoughtID, targetThoughtID, summary, sessionID string, persistMemory bool, memoryTitle string) (*CanvasOutcome, error) {
+	out, err := canvasapi.SchedulerRollup(boardID, discussThoughtID, targetThoughtID, summary, sessionID, persistMemory, memoryTitle)
+	if err != nil {
+		return nil, err
+	}
+	target := ""
+	if out.TargetThoughtID != nil {
+		target = *out.TargetThoughtID
+	}
+	s.emit.Emit(CanvasEventOutcomeReady, CanvasOutcomeReadyEvent{BoardID: out.BoardID, OutcomeID: out.ID, TargetThoughtID: target})
+	return &out, nil
+}
+
+func (s *SchedulerService) Triage(boardID string) ([]CanvasTriageSuggestion, error) {
+	out, err := canvasapi.SchedulerTriage(boardID)
+	if err != nil {
+		return nil, err
+	}
+	out = nonNilSlice(out)
+	s.emit.Emit(CanvasEventDropUpdated, CanvasDropUpdatedEvent{BoardID: boardID, Count: len(out)})
+	return out, nil
+}
+
+func (s *SchedulerService) ApplyTriage(boardID string, suggestions []CanvasTriageSuggestion) error {
+	if suggestions == nil {
+		suggestions = []CanvasTriageSuggestion{}
+	}
+	if err := canvasapi.SchedulerApplyTriage(boardID, suggestions); err != nil {
+		return err
+	}
+	s.emit.Emit(CanvasEventDropUpdated, CanvasDropUpdatedEvent{BoardID: boardID, Count: len(suggestions)})
+	return nil
+}
+
+func (s *SchedulerService) EnqueueSubtreeBuild(boardID string, in canvasapi.SubtreeBuildInput) (*canvasapi.SubtreeBuildResult, error) {
+	out, err := canvasapi.SchedulerEnqueueSubtreeBuild(boardID, in)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range out.Jobs {
+		s.emitQueueJob("queued", q)
+	}
+	return &out, nil
+}
+
+func (s *SchedulerService) RetryRun(boardID, runID string) (*canvasapi.SubtreeBuildResult, error) {
+	out, err := canvasapi.SchedulerRetryRun(boardID, runID)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range out.Jobs {
+		s.emitQueueJob("queued", q)
+	}
+	return &out, nil
+}
+
+func (s *SchedulerService) RetryFromJob(boardID, jobID string, skipSelf bool) (*canvasapi.SubtreeBuildResult, error) {
+	out, err := canvasapi.SchedulerRetryFromJob(boardID, jobID, skipSelf)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range out.Jobs {
+		s.emitQueueJob("queued", q)
+	}
+	return &out, nil
+}
+
+func (s *SchedulerService) StartBoard(boardID string) {
+	canvasapi.SchedulerStartBoard(boardID, s.emitEvent)
+}
+
+func (s *SchedulerService) PauseBoard(boardID string, cancelActive bool) (*CanvasBoardQueueState, error) {
+	st, err := canvasapi.SchedulerPauseBoard(boardID, cancelActive)
+	if err != nil {
+		return nil, err
+	}
+	s.emit.Emit(CanvasEventQueueUpdated, CanvasQueueUpdatedEvent{
+		BoardID: st.BoardID,
+		Event:   canvasapi.SchedulerEventBoardState,
+		Status:  "paused",
+		Paused:  st.Paused,
+	})
+	return &st, nil
+}
+
+func (s *SchedulerService) ResumeBoard(boardID string) (*CanvasBoardQueueState, error) {
+	st, err := canvasapi.SchedulerResumeBoard(boardID)
+	if err != nil {
+		return nil, err
+	}
+	s.emit.Emit(CanvasEventQueueUpdated, CanvasQueueUpdatedEvent{
+		BoardID: st.BoardID,
+		Event:   canvasapi.SchedulerEventBoardState,
+		Status:  "resumed",
+		Paused:  st.Paused,
+	})
+	if st.QueuedCount > 0 && !st.Running {
+		s.StartBoard(boardID)
+	}
+	return &st, nil
+}
+
+func (s *SchedulerService) GetBoardState(boardID string) (*CanvasBoardQueueState, error) {
+	st, err := canvasapi.SchedulerGetBoardQueueState(boardID)
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (s *SchedulerService) RecoverOrphans() (int, error) {
+	return canvasapi.SchedulerRecoverOrphans()
+}
+
+func (s *SchedulerService) Enqueue(boardID string, in CanvasQueueJobInput) (*CanvasQueueJob, error) {
+	q, err := canvasapi.SchedulerEnqueue(boardID, in)
+	if err != nil {
+		return nil, err
+	}
+	s.emitQueueJob("queued", q)
+	return &q, nil
+}
+
+func (s *SchedulerService) PreviewJob(jobID string) (*CanvasQueueJobPreview, error) {
+	prev, err := canvasapi.SchedulerPreviewJob(jobID)
+	if err != nil {
+		return nil, err
+	}
+	return &prev, nil
+}
+
+func (s *SchedulerService) CancelJob(jobID string) error {
+	if err := canvasapi.SchedulerCancelJob(jobID); err != nil {
+		return err
+	}
+	if job, gerr := canvasapi.GetQueueJob(jobID); gerr == nil {
+		s.emitQueueJob("cancelled", job)
+	}
+	return nil
+}
+
+func (s *SchedulerService) ProcessBoard(boardID string) error {
+	return canvasapi.SchedulerProcessBoard(boardID, s.emitEvent)
+}
+
+func (s *SchedulerService) ScanImprove(boardID, repoPath string) ([]CanvasImproveItem, error) {
+	out, err := canvasapi.SchedulerScanImprove(boardID, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	out = nonNilSlice(out)
+	s.emit.Emit(CanvasEventImproveUpdated, CanvasImproveUpdatedEvent{BoardID: boardID, Count: len(out)})
+	return out, nil
+}
+
+func (s *SchedulerService) ImportImprove(boardID, improveID string, createIssue bool, repoPath string) (*CanvasThought, error) {
+	th, err := canvasapi.SchedulerImportImprove(boardID, improveID, createIssue, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	s.emit.Emit(CanvasEventImproveUpdated, CanvasImproveUpdatedEvent{BoardID: boardID, Count: 1})
+	return &th, nil
+}
+
+func (s *SchedulerService) OpenIssueAsRoot(boardID, repoPath, issueID string) (*CanvasThought, error) {
+	th, err := canvasapi.SchedulerOpenIssueAsRoot(boardID, repoPath, issueID)
+	if err != nil {
+		return nil, err
+	}
+	s.emit.Emit(CanvasEventQueueUpdated, CanvasQueueUpdatedEvent{
+		BoardID:   th.BoardID,
+		ThoughtID: th.ID,
+		Event:     "open-issue-as-root",
+		Status:    th.Kind,
+	})
+	return &th, nil
+}
+
+func (s *SchedulerService) FeatureGantt(boardID, rootThoughtID string) (*CanvasFeatureGanttSnap, error) {
+	snap, err := canvasapi.SchedulerFeatureGantt(boardID, rootThoughtID)
+	if err != nil {
+		return nil, err
+	}
+	snap.AvailableRoots = nonNilSlice(snap.AvailableRoots)
+	snap.Nodes = nonNilSlice(snap.Nodes)
+	snap.Bars = nonNilSlice(snap.Bars)
+	snap.Milestones = nonNilSlice(snap.Milestones)
+	snap.Dependencies = nonNilSlice(snap.Dependencies)
+	snap.Runs = nonNilSlice(snap.Runs)
+	return &snap, nil
+}

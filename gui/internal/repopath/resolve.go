@@ -1,0 +1,149 @@
+package repopath
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// ExpandHome trims whitespace/quotes and expands a leading ~ to the user's home directory.
+func ExpandHome(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 {
+		first, last := trimmed[0], trimmed[len(trimmed)-1]
+		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+			trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		}
+	}
+	if trimmed == "" {
+		return ""
+	}
+	if trimmed == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home
+		}
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "~\\") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			rel := filepath.FromSlash(strings.ReplaceAll(trimmed[2:], "\\", "/"))
+			return filepath.Join(home, rel)
+		}
+	}
+	return trimmed
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func normalizeWindowsClean(cleaned string) string {
+	if runtime.GOOS == "windows" && len(cleaned) >= 2 && isASCIIAlpha(cleaned[0]) && cleaned[1] == ':' {
+		return strings.ToUpper(cleaned[:1]) + cleaned[1:]
+	}
+	return cleaned
+}
+
+// NormalizeKey returns a cleaned absolute path suitable as a map key across platforms.
+func NormalizeKey(repoPath string) string {
+	cleaned := CleanAbs(repoPath)
+	if cleaned == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
+}
+
+// CleanAbs returns a cleaned absolute path preserving original casing (except canonicalizing Windows drive letters).
+func CleanAbs(repoPath string) string {
+	trimmed := ExpandHome(repoPath)
+	if trimmed == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		trimmed = strings.ReplaceAll(trimmed, "/", "\\")
+		if len(trimmed) == 2 && isASCIIAlpha(trimmed[0]) && trimmed[1] == ':' {
+			trimmed += "\\"
+		}
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return normalizeWindowsClean(filepath.Clean(trimmed))
+	}
+	return normalizeWindowsClean(filepath.Clean(abs))
+}
+
+// IsGitRepo reports whether path contains a .git entry.
+func IsGitRepo(path string) bool {
+	_, err := os.Stat(filepath.Join(path, ".git"))
+	return err == nil
+}
+
+// IsFabrikRepo reports whether path holds a .fabrik directory or issues.db store.
+func IsFabrikRepo(path string) bool {
+	if fi, err := os.Stat(filepath.Join(path, ".fabrik", "issues.db")); err == nil && !fi.IsDir() {
+		return true
+	}
+	if fi, err := os.Stat(filepath.Join(path, ".fabrik")); err == nil && fi.IsDir() {
+		return true
+	}
+	return false
+}
+
+// Resolve resolves filePath within repoPath and returns its cleaned absolute path, blocking traversal.
+func Resolve(repoPath, filePath string) (string, error) {
+	abs, _, err := ResolveWithRel(repoPath, filePath)
+	return abs, err
+}
+
+// ResolveWithRel resolves filePath within repoPath, falling back to a unique basename or suffix match.
+func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err error) {
+	repo := strings.TrimSpace(repoPath)
+	relIn := strings.TrimSpace(filePath)
+	if repo == "" {
+		return "", "", errors.New("no repository path")
+	}
+	if relIn == "" {
+		return "", "", errors.New("empty file path")
+	}
+	relIn = strings.TrimPrefix(relIn, "@")
+	relIn = strings.TrimPrefix(relIn, "./")
+	relSlash := strings.ReplaceAll(relIn, "\\", "/")
+	relOS := filepath.FromSlash(relSlash)
+
+	absRepo, err := filepath.Abs(repo)
+	if err != nil {
+		return "", "", err
+	}
+	absPath := relOS
+	if !filepath.IsAbs(relOS) {
+		absPath = filepath.Join(absRepo, relOS)
+	}
+	absPath, err = filepath.Abs(absPath)
+	if err != nil {
+		return "", "", err
+	}
+	relOut, err := filepath.Rel(absRepo, absPath)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.HasPrefix(relOut, ".."+string(filepath.Separator)) || relOut == ".." {
+		return "", "", errors.New("path escapes repository")
+	}
+	relOutSlash := filepath.ToSlash(relOut)
+
+	if st, statErr := os.Stat(absPath); statErr == nil && !st.IsDir() {
+		return absPath, relOutSlash, nil
+	}
+	if resolved, ok := defaultIndex.FindUnique(absRepo, relSlash); ok {
+		absResolved := filepath.Join(absRepo, filepath.FromSlash(resolved))
+		if st, statErr := os.Stat(absResolved); statErr == nil && !st.IsDir() {
+			return absResolved, resolved, nil
+		}
+	}
+	return absPath, relOutSlash, nil
+}
