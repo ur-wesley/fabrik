@@ -12,16 +12,13 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-// cli-x3a: init creates the SQLite issue store (no CGO-gated Dolt needed).
-// cli-a35: StoreResult carries the neutral IssuesPath; DoltPath stays as a
-// deprecated alias with the same value.
+// init creates the SQLite issue store at .fabrik/issues.db.
 func TestInitRepoStoresCreatesIssuesAndGraph(t *testing.T) {
 	repo := t.TempDir()
 	res, err := InitRepoStores(context.Background(), repo, exec.OSRunner{})
 	require.NoError(t, err)
 	assert.True(t, res.Created)
 	assert.Equal(t, store.IssuesDBPath(repo), res.IssuesPath)
-	assert.Equal(t, res.IssuesPath, res.DoltPath)
 	assert.FileExists(t, res.IssuesPath)
 	assert.FileExists(t, res.GraphPath)
 	assert.FileExists(t, filepath.Join(repo, ".gitignore"))

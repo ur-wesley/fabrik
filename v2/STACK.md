@@ -2,25 +2,21 @@
 
 ## Monorepo
 
-See [REPO.md](REPO.md). One Go binary in `cli/`. GUI in `gui/` (Rust). Spec in `v2/`.
+See [REPO.md](REPO.md). One Go binary in `cli/`. Desktop GUI in `gui/`. Spec in `v2/`.
 
-## Dolt store (issues only)
+## Issue store (repo)
 
 | Piece | Library | Why |
 | --- | --- | --- |
-| Versioned SQL | `github.com/dolthub/driver` | Embedded Dolt. `database/sql`, auto-commit per write, push/pull on `refs/dolt/data`. |
+| Issues, deps, notes | `modernc.org/sqlite` | `.fabrik/issues.db`. WAL. Cross-machine sync via git-tracked `.fabrik/export/issues.jsonl` (`fabrik sync`). |
 
-Pin the driver to the Dolt **v2.2.0** line. Dolt 2.3.x can break `DOLT_RESET('--hard')`, which pull uses when a merge is abandoned.
-
-Embedded Dolt links `facebook/zstd` through **cgo**. Release builds set `CGO_ENABLED=1` and use a C toolchain per target. On macOS, the driver may also need ICU (`brew install icu4c`; set `CGO_CPPFLAGS` / `CGO_LDFLAGS` to `icu4c` paths in CI).
-
-Migrations: [MIGRATE.md](MIGRATE.md), `cli/internal/sqlmigrate/sql/dolt/`.
+Migrations: [MIGRATE.md](MIGRATE.md), `cli/internal/sqlmigrate/sql/issues/`.
 
 ## Machine memory
 
 | Piece | Library | Why |
 | --- | --- | --- |
-| Sessions + observations + FTS | `modernc.org/sqlite` | `~/.fabrik/memory.db` ([MEMORY.sql](MEMORY.sql)). WAL. Not in Dolt. |
+| Sessions + observations + FTS | `modernc.org/sqlite` | `~/.fabrik/memory.db` ([MEMORY.sql](MEMORY.sql)). WAL. Not synced via git. |
 
 Override path with `FABRIK_MEMORY_DIR`. Migrations: `sqlmigrate/sql/memory/`.
 
@@ -39,26 +35,19 @@ Override path with `FABRIK_MEMORY_DIR`. Migrations: `sqlmigrate/sql/memory/`.
 
 `fabrik mcp` subcommand. [setup.md](setup.md) registers it.
 
-## Shell
+## Git sync (issues snapshot)
 
-| Piece | Library |
-| --- | --- |
-| CLI | `github.com/spf13/cobra` |
-| Human UI | eframe / egui in `gui/` |
+Issue data sync uses normal git on the current branch: export JSONL, commit, push/pull, import merge. See [export.md](export.md) and `fabrik sync`.
 
-SQL is hand-written. Graph BFS and shortest path are small loops over edge rows.
+## GUI
 
-## Subscribe
+Wails v3 + SolidJS in `gui/`. Shares canvas/board code with the `fabrik` CLI via Go bindings.
 
-Loopback SSE: [listen.md](listen.md). `net/http` in stdlib.
+## Quality gates
 
-## Do not use
-
-| Library | Why not |
-| --- | --- |
-| Gorm, ent, sqlc | Raw SQL + sqlmigrate. |
-| `mark3labs/mcp-go` | Prefer official MCP Go SDK for new code. |
-
-## Processes
-
-CLI: short-lived commands; `fabrik mcp` long-lived stdio. GUI: CLI JSON + optional listen SSE.
+```bash
+cd cli && go test ./...
+cd cli && go vet ./...
+cd cli && go build ./cmd/fabrik
+cd gui && cargo test
+```

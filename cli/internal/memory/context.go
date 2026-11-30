@@ -40,15 +40,10 @@ func Context(ctx context.Context, opt ContextOptions) (ContextResult, error) {
 	if err != nil {
 		return ContextResult{}, err
 	}
+	var matchedProjects []string
 	if opt.Project != "" {
-		found := false
-		for _, p := range projects {
-			if p == opt.Project {
-				found = true
-				break
-			}
-		}
-		if !found {
+		matchedProjects = matchProjects(projects, opt.Project)
+		if len(matchedProjects) == 0 {
 			return ContextResult{}, fmt.Errorf("%w\nknown: %s", ErrProjectNotFound, strings.Join(projects, ", "))
 		}
 	}
@@ -78,7 +73,7 @@ func Context(ctx context.Context, opt ContextOptions) (ContextResult, error) {
 	if opt.AgentDefault && opt.Project == "" {
 		obs, err = loadAgentContextObservations(ctx, db, opt.Cwd, limit)
 	} else {
-		obs, err = loadRecentObservations(ctx, db, opt.Project, limit)
+		obs, err = loadRecentObservations(ctx, db, matchedProjects, limit)
 	}
 	if err != nil {
 		return ContextResult{}, err
@@ -113,17 +108,24 @@ func loadContextSession(ctx context.Context, db *sql.DB, actor string) (*Session
 
 func loadAgentContextObservations(ctx context.Context, db *sql.DB, cwd string, limit int) ([]Observation, error) {
 	cwdProject := ""
+	var cwdProjects []string
 	if root, ok := store.RepoRoot(cwd); ok {
 		cwdProject = root
+		if known, err := listProjects(ctx, db); err == nil {
+			cwdProjects = matchProjects(known, root)
+		}
+		if len(cwdProjects) == 0 {
+			cwdProjects = []string{root}
+		}
 	}
-	full, err := loadRecentObservations(ctx, db, cwdProject, limit)
+	full, err := loadRecentObservations(ctx, db, cwdProjects, limit)
 	if err != nil {
 		return nil, err
 	}
 	if cwdProject == "" {
 		return full, nil
 	}
-	peek, err := loadRecentObservations(ctx, db, "", limit*3)
+	peek, err := loadRecentObservations(ctx, db, nil, limit*3)
 	if err != nil {
 		return full, nil
 	}
@@ -131,8 +133,9 @@ func loadAgentContextObservations(ctx context.Context, db *sql.DB, cwd string, l
 	for _, o := range full {
 		seen[o.ID] = true
 	}
+	cwdKey := normalizeProjectKey(cwdProject)
 	for _, o := range peek {
-		if o.Project == "" || o.Project == cwdProject || seen[o.ID] {
+		if o.Project == "" || normalizeProjectKey(o.Project) == cwdKey || seen[o.ID] {
 			continue
 		}
 		seen[o.ID] = true
@@ -160,15 +163,12 @@ func scanSessionRow(ctx context.Context, db *sql.DB, q string, args ...any) (*Se
 	return &s, nil
 }
 
-func loadRecentObservations(ctx context.Context, db *sql.DB, project string, limit int) ([]Observation, error) {
+func loadRecentObservations(ctx context.Context, db *sql.DB, projects []string, limit int) ([]Observation, error) {
 	q := `
 		SELECT id, session_id, project, kind, title, body, symbol_id, created_at
 		FROM observations WHERE deleted_at IS NULL`
-	args := []any{}
-	if project != "" {
-		q += ` AND project = ?`
-		args = append(args, project)
-	}
+	pClause, args := projectFilterSQL("project", projects)
+	q += pClause
 	q += ` ORDER BY created_at DESC LIMIT ?`
 	args = append(args, limit)
 

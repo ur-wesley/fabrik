@@ -1,4 +1,4 @@
-package doltstore
+package issuestore
 
 import (
 	"context"
@@ -9,20 +9,8 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 )
 
-// snapshotRecord is one .fabrik/export/issues.jsonl line: the exported
-// issue row plus its dependency edges and notes. It mirrors
-// issuestore.Record without importing it (issuestore imports doltstore
-// for the shared types, so the reverse import would cycle).
-type snapshotRecord struct {
-	ExportIssue
-	Deps  []Dep  `json:"deps,omitempty"`
-	Notes []Note `json:"notes,omitempty"`
-}
-
-// exportSnapshot writes the .fabrik/export/issues.jsonl sync snapshot:
-// one rich record per issue (row + dep edges + notes). The file is
-// git-tracked: it is the cross-machine sync unit. Returns the issue count.
-func (s *Store) exportSnapshot(ctx context.Context) (int, error) {
+// ExportIssues writes the .fabrik/export/issues.jsonl sync snapshot.
+func (s *Store) ExportIssues(ctx context.Context) (int, error) {
 	issues, err := s.List(ctx, "")
 	if err != nil {
 		return 0, err
@@ -51,7 +39,7 @@ func (s *Store) exportSnapshot(ctx context.Context) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		rec := snapshotRecord{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
+		rec := Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
 		if rec.Deps == nil {
 			rec.Deps = []Dep{}
 		}

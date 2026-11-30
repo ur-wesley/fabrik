@@ -1,4 +1,4 @@
-package doltstore
+package issuestore
 
 import (
 	"context"
@@ -10,10 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// openTestGitStore opens the SQLite issue store in a fresh git repo, so the
-// git-backed VC/sync methods have a backend. The SQLite store itself needs
-// no git; only vc status/log/diff/commit/branch/checkout/merge and
-// dolt push/pull/remote do.
 func openTestGitStore(t *testing.T) *Store {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -23,7 +19,6 @@ func openTestGitStore(t *testing.T) *Store {
 	runGit(t, dir, "init")
 	runGit(t, dir, "config", "user.name", "fabrik-test")
 	runGit(t, dir, "config", "user.email", "fabrik-test@local")
-	// An initial commit gives HEAD/branch semantics from the start.
 	runGit(t, dir, "commit", "--allow-empty", "-m", "init")
 	ctx := context.Background()
 	st, err := Open(ctx, dir)
@@ -51,8 +46,6 @@ func TestVCStatusCleanAfterCreate(t *testing.T) {
 	p2 := 2
 	_, err := st.Create(ctx, CreateInput{Title: "VC test", Priority: &p2, Kind: "task"})
 	require.NoError(t, err)
-	// issues.db is gitignored: the working tree stays clean until a vc
-	// commit exports the snapshot.
 	status, err := st.VCStatus(ctx)
 	require.NoError(t, err)
 	assert.NotEmpty(t, status.Branch)
@@ -80,7 +73,6 @@ func TestVCCommitLogDiff(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, status.Dirty)
 
-	// A second commit with no changes is a no-op error, like Dolt.
 	_, err = st.VCCommitMessage(ctx, "nothing new")
 	require.Error(t, err)
 	assert.True(t, IsNothingToCommit(err))
@@ -133,26 +125,6 @@ func TestVCBranchCheckoutMerge(t *testing.T) {
 	}())
 }
 
-func TestVCHistory(t *testing.T) {
-	st := openTestStore(t)
-	ctx := context.Background()
-	p2 := 2
-	iss, err := st.Create(ctx, CreateInput{Title: "History row", Priority: &p2, Kind: "task"})
-	require.NoError(t, err)
-
-	hist, err := st.History(ctx, iss.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "issues", hist.Table)
-	assert.NotEmpty(t, hist.Versions)
-}
-
-func TestHistoryBadPrefix(t *testing.T) {
-	st := openTestStore(t)
-	_, err := st.History(context.Background(), "o-bad00001")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "expects f- or n-")
-}
-
 func TestImportLastWriteWins(t *testing.T) {
 	ctx := context.Background()
 	p2 := 1
@@ -168,7 +140,7 @@ func TestImportLastWriteWins(t *testing.T) {
 	require.NoError(t, err)
 	_, err = a.Note(ctx, blocked.ID, "first")
 	require.NoError(t, err)
-	n, err := a.exportSnapshot(ctx)
+	n, err := a.ExportIssues(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 

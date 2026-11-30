@@ -369,7 +369,7 @@ func seedEngramDB(t *testing.T, path, project string) {
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO observations
 		(session_id, type, title, content, project, topic_key, created_at, deleted_at) VALUES
-		('s-1', 'decision', 'Keep Dolt', 'Dolt stays the source of truth', ?, 'arch/store', '2026-10-01T10:00:00Z', NULL),
+		('s-1', 'decision', 'Keep SQLite', 'SQLite stays the source of truth', ?, 'arch/store', '2026-10-01T10:00:00Z', NULL),
 		('s-1', 'field-note', 'Unknown kind', 'kind falls back to discovery', ?, NULL, '2026-10-02T10:00:00Z', NULL),
 		('s-2', 'discovery', 'Old deleted', 'must not be imported', ?, NULL, '2026-09-01T10:00:00Z', '2026-09-02T10:00:00Z'),
 		('s-9', 'decision', 'Foreign project', 'must not be imported', 'other-project-zzz', NULL, '2026-10-03T10:00:00Z', NULL)`,
@@ -552,21 +552,21 @@ func TestImportGraphAndMemory(t *testing.T) {
 	assert.Contains(t, text, "(0 already present)")
 
 	graphDB := filepath.Join(repo, ".fabrik", "graph.db")
-	nodes := queryStrings(t, graphDB, `SELECT id, kind, name, path, line, lang FROM graph_nodes ORDER BY id`)
+	nodes := queryStrings(t, graphDB, `SELECT id, kind, name, path, line, lang FROM nodes ORDER BY id`)
 	require.Len(t, nodes, 2)
 	assert.Equal(t, []string{"n1", "function", "Migrate", "cli/internal/migrater/migrater.go", "243", "go"}, nodes[0])
 	assert.Equal(t, []string{"n2", "file", "migrater.go", "cli/internal/migrater/migrater.go", "0", "go"}, nodes[1])
-	edges := queryStrings(t, graphDB, `SELECT src, dst, kind, label FROM graph_edges`)
+	edges := queryStrings(t, graphDB, `SELECT src, dst, kind FROM edges`)
 	require.Len(t, edges, 1)
-	assert.Equal(t, []string{"n1", "n2", "defined_in", ""}, edges[0])
-	files := queryStrings(t, graphDB, `SELECT path, ok FROM graph_files`)
+	assert.Equal(t, []string{"n1", "n2", "defined_in"}, edges[0])
+	files := queryStrings(t, graphDB, `SELECT path FROM files`)
 	require.Len(t, files, 1)
 	assert.Equal(t, "cli/internal/migrater/migrater.go", files[0][0])
 
 	memDB := filepath.Join(memdir, "memory.db")
 	obs := queryStrings(t, memDB, `SELECT id, session_id, project, kind, title, body, topic_key, created_at FROM observations ORDER BY id`)
 	require.Len(t, obs, 2, "soft-deleted and foreign-project Engram rows must not be imported")
-	assert.Equal(t, []string{"1", "s-1", project, "decision", "Keep Dolt", "Dolt stays the source of truth", "arch/store", "2026-10-01T10:00:00Z"}, obs[0])
+	assert.Equal(t, []string{"1", "s-1", project, "decision", "Keep SQLite", "SQLite stays the source of truth", "arch/store", "2026-10-01T10:00:00Z"}, obs[0])
 	assert.Equal(t, []string{"2", "s-1", project, "discovery", "Unknown kind", "kind falls back to discovery", "", "2026-10-02T10:00:00Z"}, obs[1])
 	assert.Len(t, queryStrings(t, memDB, `SELECT rowid FROM observations_fts`), 2, "FTS rows must mirror observations")
 
@@ -594,7 +594,7 @@ func TestImportGraphAndMemory(t *testing.T) {
 	assert.Contains(t, out2.String(), "(2 already present)")
 	assert.Contains(t, out2.String(), "imported 0 engram sessions to ")
 	assert.Contains(t, out2.String(), "(1 already present)")
-	assert.Len(t, queryStrings(t, graphDB, `SELECT id FROM graph_nodes`), 2)
+	assert.Len(t, queryStrings(t, graphDB, `SELECT id FROM nodes`), 2)
 	assert.Len(t, queryStrings(t, memDB, `SELECT id FROM observations`), 2)
 	assert.Len(t, queryStrings(t, memDB, `SELECT id FROM sessions`), 1)
 }

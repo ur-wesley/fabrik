@@ -1,6 +1,6 @@
 -- SQLite cannot ADD a UNIQUE column via ALTER TABLE, so seq arrives as a
 -- plain INTEGER and the uniqueness invariant lives in a separate index
--- (Dolt uses AUTO_INCREMENT UNIQUE inline; see sql/dolt/002).
+-- (inline AUTO_INCREMENT UNIQUE in some engines; SQLite uses this table).
 ALTER TABLE issue_notes ADD COLUMN seq INTEGER;
 
 UPDATE issue_notes SET seq = rowid WHERE seq IS NULL;

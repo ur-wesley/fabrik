@@ -8,19 +8,15 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
+	"github.com/ur-wesley/fabrik/cli/internal/graph"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
-	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 type StoreResult struct {
-	// IssuesPath is the SQLite issue store (.fabrik/issues.db).
 	IssuesPath string
-	// DoltPath is a deprecated alias of IssuesPath, kept so existing
-	// callers keep compiling; new code uses IssuesPath.
-	DoltPath  string
-	GraphPath string
-	Created   bool
+	GraphPath  string
+	Created    bool
 }
 
 var gitignoreLines = []string{
@@ -28,6 +24,11 @@ var gitignoreLines = []string{
 	".fabrik/issues.db-wal",
 	".fabrik/issues.db-shm",
 	".fabrik/graph.db",
+	".fabrik/wiki/wiki.db",
+	".fabrik/wiki/wiki.db-wal",
+	".fabrik/wiki/wiki.db-shm",
+	".fabrik/wiki/site/",
+	".fabrik/wiki/.sources/",
 }
 
 func issuesDBExists(dbPath string) bool {
@@ -38,7 +39,7 @@ func issuesDBExists(dbPath string) bool {
 func InitRepoStores(ctx context.Context, abs string, r exec.Runner) (StoreResult, error) {
 	dbPath := store.IssuesDBPath(abs)
 	graphPath := store.GraphDBPath(abs)
-	res := StoreResult{IssuesPath: dbPath, DoltPath: dbPath, GraphPath: graphPath, Created: !issuesDBExists(dbPath)}
+	res := StoreResult{IssuesPath: dbPath, GraphPath: graphPath, Created: !issuesDBExists(dbPath)}
 
 	st, err := issuestore.Open(ctx, abs)
 	if err != nil {
@@ -46,7 +47,7 @@ func InitRepoStores(ctx context.Context, abs string, r exec.Runner) (StoreResult
 	}
 	defer st.Close()
 
-	if _, err := sqlmigrate.ApplySQLite(ctx, "graph", graphPath); err != nil {
+	if err := graph.EnsureV3(ctx, graphPath); err != nil {
 		return StoreResult{}, err
 	}
 

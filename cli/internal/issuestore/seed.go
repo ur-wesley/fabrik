@@ -1,4 +1,4 @@
-package doltstore
+package issuestore
 
 import (
 	"strings"

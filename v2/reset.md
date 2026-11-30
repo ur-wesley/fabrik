@@ -14,7 +14,7 @@ fabrik reset [path] [--dry-run]
 
 Deletes:
 
-- `.fabrik/dolt/` (entire directory)
+- `.fabrik/issues.db` (entire directory)
 - `.fabrik/graph.db` and WAL/SHM sidecars
 - `.fabrik/export/`
 - app shims and gitignore lines this init added
@@ -22,7 +22,7 @@ Deletes:
 ## Text result
 
 ```text
-deleted .fabrik/dolt
+deleted .fabrik/issues.db
 deleted .fabrik/graph.db
 ```
 

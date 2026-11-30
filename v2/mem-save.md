@@ -22,9 +22,9 @@ fabrik [-C repo] mem save …
 
 ## Stored rows
 
-Insert into `memory.db` `observations`. `project` = absolute path of repo containing `.fabrik/dolt/` when `-C`/cwd resolves one, else `""`. `session_id` = open **global** session or null.
+Insert into `memory.db` `observations`. `project` = absolute path of repo containing `.fabrik/issues.db/` when `-C`/cwd resolves one, else `""`. `session_id` = open **global** session or null.
 
-SQLite commit + FTS sync. **No** Dolt commit. **No** repo [export.md](export.md).
+SQLite commit + FTS sync. **No** git commit of export snapshot. **No** repo [export.md](export.md).
 
 MCP `mem_save`: same; optional `symbol_id`, `capture_prompt`.
 

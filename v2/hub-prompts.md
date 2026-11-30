@@ -10,6 +10,6 @@ When implementing v2 in [cli/internal/tmpl/workflow-note.md](../cli/internal/tmp
 | `engram setup` in installer | `fabrik mcp` registration per [setup.md](setup.md) |
 | `tools.beads`, `tools.engram`, `tools.graphify` in config | `tools.fabrik_mcp: true` (suggested) |
 
-Session start order: `mem_current_project` → `mem_context` (all projects) → `graph_explore` when in a Fabrik repo → `issue_ready`. Memory is `~/.fabrik/memory.db`, not repo Dolt.
+Session start order: `mem_current_project` → `mem_context` (all projects) → `graph_explore` when in a Fabrik repo → `issue_ready`. Memory is `~/.fabrik/memory.db`, not repo issues.db.
 
 This file is not a runtime spec; it tracks template work for the Go CLI.

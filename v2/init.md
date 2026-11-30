@@ -33,7 +33,7 @@ Create empty `.fabrik/graph.db` with **code graph** tables only when missing (no
 
 Also writes `.fabrik/config.yaml`, `docs/`, `specs/`, app shims, and gitignore lines for `.fabrik/issues.db` (plus `-wal`/`-shm`), `.fabrik/graph.db`.
 
-Legacy `.fabrik/dolt/` embedded Dolt database is no longer created; `dolt` remains only as a deprecated JSON alias of `issues` (same path).
+Legacy `.fabrik/issues.db/` SQLite issue store database is no longer created; `issues` remains only as a deprecated JSON alias of `issues` (same path).
 
 Registers `fabrik mcp` for selected apps ([setup.md](setup.md)). No network downloads. Does not create `~/.fabrik/memory.db` (that is [setup.md](setup.md) or first mem use).
 
@@ -45,13 +45,13 @@ Schema version lives in the SQLite `meta` table in `issues.db` (`schema_version`
 {
   "repo": "/src/app",
   "issues": "/src/app/.fabrik/issues.db",
-  "dolt": "/src/app/.fabrik/issues.db",
+  "issues_store": "/src/app/.fabrik/issues.db",
   "graph": "/src/app/.fabrik/graph.db",
   "created": true
 }
 ```
 
-`dolt` is a deprecated alias of `issues` (same value). `created` is false when `issues.db` already existed.
+`issues` is a deprecated alias of `issues` (same value). `created` is false when `issues.db` already existed.
 
 ## Text result
 

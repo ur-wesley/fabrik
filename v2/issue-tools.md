@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Beads-shaped work queue as MCP tools beside memory and graph. Same rules as CLI [issue-*.md](issue-list.md). Mutations commit to Dolt and run [export.md](export.md).
+Beads-shaped work queue as MCP tools beside memory and graph. Same rules as CLI [issue-*.md](issue-list.md). Mutations commit to issues.db and run [export.md](export.md).
 
 ## Tools
 
@@ -45,4 +45,4 @@ Arguments: `issue_id`, `body`.
 
 ## Lock
 
-If embedded Dolt is busy, all issue tools return MCP error `store busy`.
+If SQLite issue store is busy, all issue tools return MCP error `store busy`.

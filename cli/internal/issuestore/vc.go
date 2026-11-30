@@ -1,11 +1,9 @@
-package doltstore
+package issuestore
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -65,48 +63,6 @@ type VCMergeResult struct {
 	Conflicts []string `json:"conflicts,omitempty"`
 }
 
-// git runs git -C repo with args and returns trimmed stdout. Stderr is
-// folded into the error so callers can match on git's diagnostics
-// (unknown revision, branch not found, nothing to commit, conflicts).
-// Stdout and stderr stay separate so warnings on stderr (e.g. CRLF
-// notices) never pollute parsed stdout (log lines, numstat, remotes).
-func (s *Store) git(ctx context.Context, args ...string) (string, error) {
-	full := append([]string{"-C", s.Repo}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		diag := strings.TrimSpace(stderr.String())
-		if diag == "" {
-			diag = strings.TrimSpace(stdout.String())
-		}
-		if diag == "" {
-			return "", err
-		}
-		return "", fmt.Errorf("%s: %w", diag, err)
-	}
-	return strings.TrimSpace(stdout.String()), nil
-}
-
-func (s *Store) gitBranch(ctx context.Context) (string, error) {
-	if out, err := s.git(ctx, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		return out, nil
-	}
-	if out, err := s.git(ctx, "symbolic-ref", "--short", "HEAD"); err == nil {
-		return out, nil
-	}
-	return "", fmt.Errorf("fabrik: not a git repository: %s", s.Repo)
-}
-
-func (s *Store) gitHead(ctx context.Context) string {
-	out, err := s.git(ctx, "rev-parse", "HEAD")
-	if err != nil {
-		return ""
-	}
-	return out
-}
-
 func (s *Store) VCStatus(ctx context.Context) (VCStatus, error) {
 	branch, err := s.gitBranch(ctx)
 	if err != nil {
@@ -124,7 +80,6 @@ func (s *Store) VCStatus(ctx context.Context) (VCStatus, error) {
 				continue
 			}
 			x, y, path := line[0], line[1], strings.TrimSpace(line[3:])
-			// Porcelain renames carry "orig -> new"; the working path is new.
 			if i := strings.Index(path, " -> "); i >= 0 {
 				path = path[i+4:]
 			}
@@ -149,11 +104,6 @@ func (s *Store) VCStatus(ctx context.Context) (VCStatus, error) {
 	}, nil
 }
 
-// isLiveDBPath reports the live SQLite files (.fabrik/issues.db*,
-// .fabrik/graph.db*). They are never versioned (init gitignores them);
-// the git-tracked sync unit is .fabrik/export/issues.jsonl, so working
-// status and commits ignore the live DBs. This keeps `vc status` clean
-// right after issue writes, like the old auto-committing Dolt store.
 func isLiveDBPath(path string) bool {
 	p := strings.ReplaceAll(path, "\\", "/")
 	p = strings.TrimPrefix(p, "./")
@@ -171,8 +121,6 @@ func (s *Store) VCLog(ctx context.Context, limit int) (VCLog, error) {
 	out, err := s.git(ctx, "log", "--format=%H%x1f%ad%x1f%s", "--date=iso-strict",
 		"-n", strconv.Itoa(limit))
 	if err != nil {
-		// No commits yet: git log fails on an unborn HEAD. Shape parity:
-		// empty commit list, no error (Dolt returned zero rows likewise).
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "does not have any commits") ||
 			strings.Contains(msg, "unknown revision") ||
@@ -219,10 +167,6 @@ func (s *Store) VCDiffRange(ctx context.Context, from, to string) (VCDiff, error
 	return numstatDiff(out)
 }
 
-// numstatDiff maps `git diff --numstat` rows onto the VCDiff shape.
-// Dolt reported per-table row counts; git reports per-file line counts.
-// Field names stay identical so `fabrik vc diff --json` consumers keep
-// working; RowsModified has no git equivalent and stays 0.
 func numstatDiff(out string) (VCDiff, error) {
 	var tables []DiffTable
 	if strings.TrimSpace(out) != "" {
@@ -251,11 +195,9 @@ func numstatDiff(out string) (VCDiff, error) {
 }
 
 func (s *Store) VCCommitMessage(ctx context.Context, message string) (VCCommit, error) {
-	if _, err := s.exportSnapshot(ctx); err != nil {
+	if _, err := s.ExportIssues(ctx); err != nil {
 		return VCCommit{}, err
 	}
-	// Stage the snapshot plus tracked updates only (-u): the live DBs
-	// stay untracked even where no .gitignore covers them.
 	if _, err := s.git(ctx, "add", "--", ".fabrik/export/issues.jsonl"); err != nil {
 		return VCCommit{}, err
 	}
@@ -279,16 +221,6 @@ func IsNothingToCommit(err error) bool {
 	return errors.Is(err, errNothingToCommit) || isNothingToCommitErr(err)
 }
 
-func isNothingToCommitErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "nothing to commit") ||
-		strings.Contains(msg, "no changes added to commit") ||
-		strings.Contains(msg, "nothing added to commit")
-}
-
 func isUnknownRevisionErr(err error) bool {
 	if err == nil {
 		return false
@@ -298,10 +230,6 @@ func isUnknownRevisionErr(err error) bool {
 		strings.Contains(msg, "unknown commit") ||
 		strings.Contains(msg, "bad revision") ||
 		strings.Contains(msg, "ambiguous argument")
-}
-
-func isUnknownCommitErr(err error) bool {
-	return isUnknownRevisionErr(err)
 }
 
 func (s *Store) VCBranchList(ctx context.Context) (VCBranches, error) {
@@ -393,29 +321,4 @@ func (s *Store) VCMerge(ctx context.Context, branch, strategy string) (VCMergeRe
 		return VCMergeResult{}, err
 	}
 	return VCMergeResult{Merged: true, Hash: s.gitHead(ctx)}, nil
-}
-
-func (s *Store) listConflicts(ctx context.Context) ([]string, error) {
-	out, err := s.git(ctx, "diff", "--name-only", "--diff-filter=U")
-	if err != nil {
-		return nil, err
-	}
-	var files []string
-	if strings.TrimSpace(out) != "" {
-		for _, line := range strings.Split(out, "\n") {
-			if f := strings.TrimSpace(line); f != "" {
-				files = append(files, f)
-			}
-		}
-	}
-	return files, nil
-}
-
-func (s *Store) CountIssues(ctx context.Context) (unfinished, done int, err error) {
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status <> 'done'`).Scan(&unfinished)
-	if err != nil {
-		return 0, 0, err
-	}
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status = 'done'`).Scan(&done)
-	return unfinished, done, err
 }

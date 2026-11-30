@@ -1,5 +1,5 @@
--- Fabrik v2 Dolt schema (fabrik database) — per repo under .fabrik/dolt/
--- Memory: ~/.fabrik/memory.db (MEMORY.sql), not synced via dolt push.
+-- Fabrik v2 Issues SQLite schema (fabrik database) — per repo under .fabrik/issues.db
+-- Memory: ~/.fabrik/memory.db (MEMORY.sql), not synced via sync push.
 
 CREATE TABLE IF NOT EXISTS issues (
   id VARCHAR(32) PRIMARY KEY,

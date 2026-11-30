@@ -9,7 +9,7 @@ import (
 )
 
 // No CGO gate here: the SQLite store works in every build, which is the
-// point of cli-x3a (issue CRUD with no Dolt dependency).
+// point of cli-x3a (issue CRUD with no SQLite dependency).
 
 func openTestStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
@@ -59,10 +59,10 @@ func TestOpenListCreateShow(t *testing.T) {
 	assert.Equal(t, iss.Title, shown.Title)
 	assert.Empty(t, shown.Blockers)
 
-	// Schema 001+002 applied: meta + seq column present.
+	// Schema 001+002+003 applied: meta + seq + workflow columns present.
 	var ver string
 	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE name='schema_version'`).Scan(&ver))
-	assert.Equal(t, "2", ver)
+	assert.Equal(t, "3", ver)
 	var seqName string
 	require.NoError(t, st.DB.QueryRowContext(ctx,
 		`SELECT name FROM pragma_table_info('issue_notes') WHERE name='seq'`).Scan(&seqName))
@@ -209,4 +209,47 @@ func TestReopenPersists(t *testing.T) {
 	got, err := st2.Get(ctx, iss.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Persist", got.Title)
+}
+
+func TestDepMultipleBlockersDiamondAndCycle(t *testing.T) {
+	st, ctx := openTestStore(t)
+	p2 := 2
+
+	e, err := st.Create(ctx, CreateInput{Title: "Epic", Priority: &p2, Kind: "epic"})
+	require.NoError(t, err)
+	a, err := st.Create(ctx, CreateInput{Title: "A", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+	b, err := st.Create(ctx, CreateInput{Title: "B", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+	c, err := st.Create(ctx, CreateInput{Title: "C", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+
+	// Multiple blockers on the same issue must not deadlock on MaxOpenConns(1).
+	_, err = st.Dep(ctx, e.ID, a.ID, "blocks")
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, e.ID, b.ID, "blocks")
+	require.NoError(t, err)
+
+	// Diamond DAG (E <- A, E <- B, B <- A) must not false-positive as a cycle.
+	_, err = st.Dep(ctx, b.ID, a.ID, "blocks")
+	require.NoError(t, err)
+
+	// Adding another blocker onto E after diamond links must also succeed.
+	_, err = st.Dep(ctx, e.ID, c.ID, "blocks")
+	require.NoError(t, err)
+
+	// Real 2-hop cycle (c1 <- c2, c2 <- c3, c3 <- c1) must return *ErrDepCycle.
+	c1, err := st.Create(ctx, CreateInput{Title: "C1", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+	c2, err := st.Create(ctx, CreateInput{Title: "C2", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+	c3, err := st.Create(ctx, CreateInput{Title: "C3", Priority: &p2, Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, c1.ID, c2.ID, "blocks")
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, c2.ID, c3.ID, "blocks")
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, c3.ID, c1.ID, "blocks")
+	var cycleErr *ErrDepCycle
+	require.ErrorAs(t, err, &cycleErr)
 }

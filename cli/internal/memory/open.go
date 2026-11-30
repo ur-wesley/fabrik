@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -95,4 +96,28 @@ func OpenReadOnly(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+func DB(ctx context.Context) (*sql.DB, error) {
+	return ensureDB(ctx)
+}
+
+func CloseDB(db *sql.DB) {
+	releaseDB(db)
+}
+
+func OpenSessionID(ctx context.Context, actor string) (string, error) {
+	actor = NormalizeActor(actor)
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer releaseDB(db)
+	var sid string
+	err = db.QueryRowContext(ctx, `
+		SELECT id FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`, actor).Scan(&sid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return sid, err
 }

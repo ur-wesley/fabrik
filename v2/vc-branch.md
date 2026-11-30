@@ -2,7 +2,7 @@
 
 ## Purpose
 
-List, create, or switch Dolt branches. Independent of git branches.
+List, create, or switch git branches. Independent of git branches.
 
 ## Who calls it
 
@@ -24,7 +24,7 @@ Branch names: `[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}`. `main` is the default branch af
 
 ## Stored rows
 
-`DOLT_BRANCH`, `DOLT_CHECKOUT` via SQL procedures.
+`git branch`, `git checkout` via SQL procedures.
 
 ## JSON result
 

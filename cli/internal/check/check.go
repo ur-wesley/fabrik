@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 	"github.com/ur-wesley/fabrik/cli/internal/plugin"
 	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
@@ -21,27 +21,27 @@ import (
 
 type ExitError struct {
 	Code int
+	// Msg overrides the default stderr text. Empty keeps the legacy
+	// "store not ready" message used by `fabrik check`.
+	Msg string
 }
 
 func (e *ExitError) Error() string {
+	if e.Msg != "" {
+		return e.Msg
+	}
 	return "fabrik check: store not ready"
 }
 
 type RepoResult struct {
-	// IssuesStore is the neutral issue-store health; Dolt is a
-	// deprecated alias with the same value, kept so JSON consumers
-	// reading `dolt`/`dolt_path`/`schema_dolt` keep working.
-	IssuesStore string `json:"issues_store"`
-	IssuesPath  string `json:"issues_path"`
-	Dolt        string `json:"dolt"`
-	DoltPath    string `json:"dolt_path"`
-	Graph       string `json:"graph"`
-	GraphPath   string `json:"graph_path"`
-	SchemaIssues int   `json:"schema_issues"`
-	SchemaDolt  int    `json:"schema_dolt"`
-	SchemaGraph int    `json:"schema_graph"`
-	Issues      int    `json:"issues"`
-	GraphFiles  int    `json:"graph_files"`
+	IssuesStore  string `json:"issues_store"`
+	IssuesPath   string `json:"issues_path"`
+	Graph        string `json:"graph"`
+	GraphPath    string `json:"graph_path"`
+	SchemaIssues int    `json:"schema_issues"`
+	SchemaGraph  int    `json:"schema_graph"`
+	Issues       int    `json:"issues"`
+	GraphFiles   int    `json:"graph_files"`
 	// Memory stats are text-output only (spec v2/check.md: repo JSON has
 	// issues/graph only; mem check JSON is separate). json:"-" keeps
 	// PrintJSONTo output unchanged.
@@ -66,24 +66,20 @@ func Run(ctx context.Context, repoRoot string) (RepoResult, int) {
 
 	res := RepoResult{
 		IssuesPath: store.IssuesDBPath(abs),
-		DoltPath:   store.IssuesDBPath(abs),
 		GraphPath:  store.GraphDBPath(abs),
 	}
 
 	if !fileExists(res.IssuesPath) {
 		res.IssuesStore = "missing"
-		res.Dolt = "missing"
 		res.Graph = "missing"
 		fillMemory(ctx, &res)
 		return res, 1
 	}
 	res.IssuesStore = "ok"
-	res.Dolt = "ok"
 
-	st, err := doltstore.Open(ctx, abs)
+	st, err := issuestore.Open(ctx, abs)
 	if err != nil {
 		res.IssuesStore = "missing"
-		res.Dolt = "missing"
 		res.Graph = "missing"
 		fillMemory(ctx, &res)
 		return res, 1
@@ -91,7 +87,6 @@ func Run(ctx context.Context, repoRoot string) (RepoResult, int) {
 	defer st.Close()
 	if v, err := sqlmigrate.CurrentVersion(ctx, st.DB); err == nil {
 		res.SchemaIssues = v
-		res.SchemaDolt = v
 	}
 	if err := countTable(ctx, st.DB, "issues", &res.Issues); err != nil {
 		res.Issues = 0
@@ -111,10 +106,10 @@ func Run(ctx context.Context, repoRoot string) (RepoResult, int) {
 		return res, 0
 	}
 	defer db.Close()
-	if v, err := sqlmigrate.CurrentVersion(ctx, db); err == nil {
+	if v, err := graphSchemaVersion(ctx, db); err == nil {
 		res.SchemaGraph = v
 	}
-	_ = countTable(ctx, db, "graph_files", &res.GraphFiles)
+	_ = countTable(ctx, db, "files", &res.GraphFiles)
 	fillMemory(ctx, &res)
 	return res, 0
 }
@@ -133,6 +128,30 @@ func fillMemory(ctx context.Context, res *RepoResult) {
 
 func countTable(ctx context.Context, db *sql.DB, table string, out *int) error {
 	return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(out)
+}
+
+// graphSchemaVersion reads the v3 meta.schema_version, falling back to the
+// legacy sqlmigrate generation for pre-v3 stores (0 when unreadable).
+func graphSchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
+	var tables int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE name = 'meta'`).Scan(&tables); err != nil {
+		return 0, err
+	}
+	if tables > 0 {
+		var raw string
+		if err := db.QueryRowContext(ctx,
+			`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); err == nil {
+			var n int
+			if _, err := fmt.Sscanf(raw, "%d", &n); err == nil {
+				return n, nil
+			}
+		}
+	}
+	if v, err := sqlmigrate.CurrentVersion(ctx, db); err == nil {
+		return v, nil
+	}
+	return 0, fmt.Errorf("fabrik: graph schema version unreadable")
 }
 
 func fileExists(p string) bool {

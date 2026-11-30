@@ -19,11 +19,11 @@ With no commits, diff is working set vs `HEAD`. With two commits, diff that rang
 
 ## Inputs
 
-Commit hashes are full or abbreviated Dolt commit ids from `vc log`.
+Commit hashes are full or abbreviated git commit of export snapshot ids from `vc log`.
 
 ## Stored rows
 
-Read-only. `dolt_diff` / `dolt_diff_stat` as appropriate.
+Read-only. `git diff
 
 ## JSON result
 

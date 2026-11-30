@@ -65,7 +65,7 @@ linters:
           - gosec
           - nestif
           - unparam
-      - path: internal/doltstore/store\.go|internal/mcpserver/handlers\.go|internal/initer/initer\.go|internal/reseter/reseter\.go
+      - path: internal/issuestore/store\.go|internal/mcpserver/handlers\.go|internal/initer/initer\.go|internal/reseter/reseter\.go
         linters:
           - revive
       - path: internal/initer/|internal/reseter/|internal/installer/|internal/selfupdate/|internal/migrater/|internal/download/|internal/updatedeps/|cmd/fabrik/show\.go

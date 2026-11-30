@@ -64,7 +64,7 @@ Columns are id, status, priority, kind, title. Status is padded to 7 characters.
 
 | Case | Exit | Message |
 | --- | --- | --- |
-| No Dolt database | 1 | `fabrik: no store (run fabrik init)` |
+| No issue store | 1 | `fabrik: no store (run fabrik init)` |
 | `--status` not one of the four values | 2 | `fabrik: status must be open, active, blocked, or done` |
 | Database busy or corrupt | 1 | `fabrik: store: …` |
 

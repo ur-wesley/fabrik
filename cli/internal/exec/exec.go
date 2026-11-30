@@ -2,8 +2,10 @@
 package exec
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,9 +20,21 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (string, error)
 	// RunIn executes name with args in dir, returning stdout.
 	RunIn(ctx context.Context, dir, name string, args ...string) (string, error)
-	// RunInteractive executes name with args in dir attached to the real
-	// stdio (for TUIs that need a TTY instead of /dev/null stdin).
+// RunInteractive executes name with args in dir attached to the real
+// stdio (for TUIs that need a TTY instead of /dev/null stdin).
 	RunInteractive(ctx context.Context, dir, name string, args ...string) (string, error)
+}
+
+// Streamer optionally streams stdout chunks while a command runs.
+type Streamer interface {
+	Runner
+	RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error)
+}
+
+// EnvStreamer streams stdout with explicit env vars appended to the process environment.
+type EnvStreamer interface {
+	Streamer
+	RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error)
 }
 
 // OSRunner is the production Runner.
@@ -47,6 +61,7 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	HideWindow(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -67,6 +82,145 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 		return strings.TrimSpace(out.String()), &Error{Name: name, Msg: msg, Err: err}
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// RunStream executes the command in dir, invoking onChunk for each stdout
+// segment before the process exits. The full trimmed stdout is still returned.
+func (OSRunner) RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	HideWindow(cmd)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return "", err
+	}
+	defer null.Close()
+	cmd.Stdin = null
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	var acc strings.Builder
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scan.Scan() {
+		line := scan.Text()
+		acc.WriteString(line)
+		acc.WriteByte('\n')
+		if onChunk != nil {
+			if err := onChunk(line + "\n"); err != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				return strings.TrimSpace(acc.String()), err
+			}
+		}
+	}
+	if err := scan.Err(); err != nil && err != io.EOF {
+		_ = cmd.Wait()
+		return strings.TrimSpace(acc.String()), err
+	}
+	waitErr := cmd.Wait()
+	out := strings.TrimSpace(acc.String())
+	if waitErr != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		return out, &Error{Name: name, Msg: msg, Err: waitErr}
+	}
+	return out, nil
+}
+
+func mergeEnv(extra []string) []string {
+	if len(extra) == 0 {
+		return os.Environ()
+	}
+	base := os.Environ()
+	seen := make(map[string]bool, len(extra))
+	for _, e := range extra {
+		if k, _, ok := strings.Cut(e, "="); ok {
+			seen[k] = true
+		}
+	}
+	out := append([]string(nil), extra...)
+	for _, e := range base {
+		if k, _, ok := strings.Cut(e, "="); ok && seen[k] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// RunStreamEnv is RunStream with env overlaid on os.Environ().
+func (OSRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	HideWindow(cmd)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = mergeEnv(env)
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return "", err
+	}
+	defer null.Close()
+	cmd.Stdin = null
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	var acc strings.Builder
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scan.Scan() {
+		line := scan.Text()
+		acc.WriteString(line)
+		acc.WriteByte('\n')
+		if onChunk != nil {
+			if err := onChunk(line + "\n"); err != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				return strings.TrimSpace(acc.String()), err
+			}
+		}
+	}
+	if err := scan.Err(); err != nil && err != io.EOF {
+		_ = cmd.Wait()
+		return strings.TrimSpace(acc.String()), err
+	}
+	waitErr := cmd.Wait()
+	out := strings.TrimSpace(acc.String())
+	if waitErr != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		return out, &Error{Name: name, Msg: msg, Err: waitErr}
+	}
+	return out, nil
 }
 
 // RunInteractive executes the command in dir attached to the real stdio,
@@ -161,6 +315,26 @@ func (f *Fake) RunIn(_ context.Context, dir, name string, args ...string) (strin
 // RunInteractive records the call like RunIn (tests never need a real TTY).
 func (f *Fake) RunInteractive(_ context.Context, dir, name string, args ...string) (string, error) {
 	return f.RunIn(context.Background(), dir, name, args...)
+}
+
+// RunStream records the call and delivers the scripted stdout via onChunk.
+func (f *Fake) RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error) {
+	out, err := f.RunIn(ctx, dir, name, args...)
+	if err != nil {
+		return out, err
+	}
+	if onChunk != nil && out != "" {
+		if err := onChunk(out); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// RunStreamEnv records the call and delivers scripted stdout via onChunk.
+func (f *Fake) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+	_ = env
+	return f.RunStream(ctx, dir, name, onChunk, args...)
 }
 
 // Called reports whether a call prefix was invoked.

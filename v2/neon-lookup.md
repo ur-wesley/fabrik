@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Ask the code graph a question and read the neighborhood. Data lives in `.fabrik/graph.db` (local SQLite, not pushed with `fabrik dolt push`). Build with `fabrik graph build`.
+Ask the code graph a question and read the neighborhood. Data lives in `.fabrik/graph.db` (local SQLite, not pushed with `fabrik sync push`). Build with `fabrik graph build`.
 
 ## Who uses it
 

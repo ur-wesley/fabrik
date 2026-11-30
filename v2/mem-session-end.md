@@ -12,7 +12,7 @@ fabrik mem session end [--json]
 
 ## Stored rows
 
-Set `ended_at` on open session in `memory.db`. SQLite commit. No Dolt export.
+Set `ended_at` on open session in `memory.db`. SQLite commit. No issue store export.
 
 ## Errors
 

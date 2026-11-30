@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Show the current Dolt branch, HEAD commit, and uncommitted working changes.
+Show the current git branch, HEAD commit, and uncommitted working changes.
 
 ## Who calls it
 
@@ -20,7 +20,7 @@ None.
 
 ## Stored rows
 
-Read-only. Queries `active_branch()`, `DOLT_HASHOF('HEAD')`, and `dolt_status`.
+Read-only. Queries `active_branch()`, `git rev-parse HEAD`, and `git status`.
 
 ## JSON result
 
@@ -33,7 +33,7 @@ Read-only. Queries `active_branch()`, `DOLT_HASHOF('HEAD')`, and `dolt_status`.
 }
 ```
 
-When dirty, `changes` lists table names with staged/unstaged hints from `dolt_status`.
+When dirty, `changes` lists table names with staged/unstaged hints from `git status`.
 
 ## Text result
 
@@ -49,7 +49,7 @@ or `dirty` plus one line per changed table.
 
 | Case | Exit | Message |
 | --- | --- | --- |
-| No Dolt database | 1 | `fabrik: no store (run fabrik init)` |
+| No issue store | 1 | `fabrik: no store (run fabrik init)` |
 
 ## Examples
 

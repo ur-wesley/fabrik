@@ -6,7 +6,7 @@ Kanban over `fabrik issue` with v2-write-board scope: create, claim, unclaim, cl
 
 ## What it runs
 
-When `~/.fabrik/listen.json` exists, subscribe to SSE `issues` and `graph` for this repo and refetch. Otherwise on select and when `.fabrik/dolt/` or `.fabrik/graph.db` mtimes change:
+When `~/.fabrik/listen.json` exists, subscribe to SSE `issues` and `graph` for this repo and refetch. Otherwise on select and when `.fabrik/issues.db/` or `.fabrik/graph.db` mtimes change:
 
 ```text
 fabrik -C <repo> check --json
@@ -33,8 +33,8 @@ Parses Fabrik hash ids (`f-…`). No Beads wire types.
 
 ## Project detection
 
-`.fabrik/config.yaml` plus `.fabrik/dolt/` with the `fabrik` database. Watcher includes `.fabrik/dolt/`. Cache staleness uses max mtime under `.fabrik/dolt/` and `graph.db`.
+`.fabrik/config.yaml` plus `.fabrik/issues.db/` with the `fabrik` database. Watcher includes `.fabrik/issues.db/`. Cache staleness uses max mtime under `.fabrik/issues.db/` and `graph.db`.
 
 ## Sync
 
-bd-neon does not run `dolt pull` or `push`. A person runs those in a terminal; the watcher picks up local changes.
+bd-neon does not run `sync pull` or `push`. A person runs those in a terminal; the watcher picks up local changes.

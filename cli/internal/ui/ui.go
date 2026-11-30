@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/ur-wesley/fabrik/cli/internal/apps"
 )
 
 var (
@@ -44,6 +45,9 @@ func Confirm(question string, yes bool) bool {
 	return confirm
 }
 
+// defaultApps returns the canonical app list for non-interactive selection.
+func defaultApps() []string { return append([]string(nil), apps.All...) }
+
 // SelectApps prompts the user to select which apps should be supported.
 // If yes=true or non-interactive/CI/test/piped stdin, it returns defaults or all apps.
 func SelectApps(defaults []string, yes bool) ([]string, error) {
@@ -51,31 +55,29 @@ func SelectApps(defaults []string, yes bool) ([]string, error) {
 		if len(defaults) > 0 {
 			return defaults, nil
 		}
-		return []string{"cursor", "pi", "antigravity", "gemini", "opencode"}, nil
+		return defaultApps(), nil
 	}
 	if f, err := os.Stdin.Stat(); err == nil && (f.Mode()&os.ModeCharDevice) == 0 {
 		if len(defaults) > 0 {
 			return defaults, nil
 		}
-		return []string{"cursor", "pi", "antigravity", "gemini", "opencode"}, nil
+		return defaultApps(), nil
 	}
 
 	selected := defaults
 	if len(selected) == 0 {
-		selected = []string{"cursor", "pi", "antigravity", "gemini", "opencode"}
+		selected = defaultApps()
 	}
 
+	options := make([]huh.Option[string], 0, len(apps.All))
+	for _, a := range apps.All {
+		options = append(options, huh.NewOption(apps.DisplayName(a), a))
+	}
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewMultiSelect[string]().
 				Title("Which apps should Fabrik support?").
-				Options(
-					huh.NewOption("Cursor", "cursor"),
-					huh.NewOption("Pi", "pi"),
-					huh.NewOption("Antigravity", "antigravity"),
-					huh.NewOption("Gemini", "gemini"),
-					huh.NewOption("OpenCode", "opencode"),
-				).
+				Options(options...).
 				Value(&selected),
 		),
 	)

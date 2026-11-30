@@ -15,6 +15,20 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
+func seedLegacyRepoAppDirs(t *testing.T, repo string) {
+	t.Helper()
+	for _, dir := range []string{
+		filepath.Join(repo, ".cursor", "rules"),
+		filepath.Join(repo, ".opencode", "skills"),
+		filepath.Join(repo, ".pi", "skills"),
+	} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".cursor", "rules", "tdd.mdc"), []byte("shim\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".opencode", "skills", "tdd.md"), []byte("shim\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".pi", "skills", "tdd.md"), []byte("shim\n"), 0o644))
+}
+
 func testEnv(t *testing.T, f *exec.Fake) (Deps, *bytes.Buffer) {
 	t.Helper()
 	var out bytes.Buffer
@@ -28,6 +42,11 @@ func testEnv(t *testing.T, f *exec.Fake) (Deps, *bytes.Buffer) {
 func initTestRepo(t *testing.T, f *exec.Fake) string {
 	t.Helper()
 	repo := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DSH_HOME", "")
+	t.Setenv("FABRIK_MEMORY_DIR", filepath.Join(home, ".fabrik"))
 	initDeps := initer.Deps{
 		Exec:  f,
 		Out:   &bytes.Buffer{},
@@ -43,15 +62,12 @@ func TestResetThinHubCleanWithBeads(t *testing.T) {
 		"bd setup opencode --remove": "",
 	}}
 	repo := initTestRepo(t, f)
+	seedLegacyRepoAppDirs(t, repo)
 
-	// verify files exist after init
 	assert.FileExists(t, filepath.Join(repo, "opencode.json"))
 	assert.FileExists(t, filepath.Join(repo, "AGENTS.md"))
 	assert.FileExists(t, filepath.Join(repo, ".fabrik", "config.yaml"))
 	assert.DirExists(t, filepath.Join(repo, ".fabrik"))
-	assert.DirExists(t, filepath.Join(repo, ".cursor"))
-	assert.DirExists(t, filepath.Join(repo, ".opencode"))
-	assert.DirExists(t, filepath.Join(repo, ".pi"))
 
 	// create mock beads files
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".beads"), 0o755))
@@ -69,16 +85,35 @@ func TestResetThinHubCleanWithBeads(t *testing.T) {
 	}
 	assert.NoFileExists(t, filepath.Join(repo, "AGENTS.md"))
 	assert.FileExists(t, filepath.Join(repo, ".fabrik", "config.yaml"))
-	assert.NoDirExists(t, filepath.Join(repo, ".fabrik", "dolt"))
+	assert.NoFileExists(t, filepath.Join(repo, ".fabrik", "issues.db"))
 	assert.NoDirExists(t, filepath.Join(repo, ".beads"))
 	assert.NoFileExists(t, filepath.Join(repo, ".beads.gate.lock"))
 	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
+	assert.NoDirExists(t, filepath.Join(repo, ".dsh"))
 
 	assert.True(t, f.Called("bd setup cursor --remove"))
 	assert.True(t, f.Called("bd setup opencode --remove"))
 	assert.Contains(t, out.String(), "Done.")
+}
+
+func TestResetRemovesFabrikDSHSkillsAndKeepsCustom(t *testing.T) {
+	f := &exec.Fake{}
+	repo := initTestRepo(t, f)
+
+	custom := filepath.Join(repo, ".dsh", "skills", "team-notes", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(custom), 0o755))
+	require.NoError(t, os.WriteFile(custom, []byte("---\nname: team-notes\ndescription: team notes\n---\n\n# Team notes\n"), 0o644))
+
+	assert.FileExists(t, filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
+
+	deps, _ := testEnv(t, f)
+	require.NoError(t, Reset(context.Background(), Config{RepoPath: repo, Yes: true, NoBeads: true}, deps))
+
+	assert.NoFileExists(t, filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
+	assert.NoFileExists(t, filepath.Join(repo, ".dsh", "skills", "diagnose", "SKILL.md"))
+	assert.FileExists(t, custom, "user skills must survive reset")
 }
 
 func TestResetPreservesFabrikHub(t *testing.T) {
@@ -98,14 +133,14 @@ func TestResetPreservesFabrikHub(t *testing.T) {
 	assert.DirExists(t, filepath.Join(repo, ".fabrik"))
 	assert.FileExists(t, specPath)
 	assert.FileExists(t, docPath)
-	assert.NoDirExists(t, filepath.Join(repo, ".fabrik", "dolt"))
+	assert.NoFileExists(t, filepath.Join(repo, ".fabrik", "issues.db"))
 }
 
 func TestResetPreservesUserFiles(t *testing.T) {
 	f := &exec.Fake{}
 	repo := initTestRepo(t, f)
+	seedLegacyRepoAppDirs(t, repo)
 
-	// Add custom user rules and skills
 	customRule := filepath.Join(repo, ".cursor", "rules", "my-custom.mdc")
 	customSkill := filepath.Join(repo, ".opencode", "skills", "custom-skill.md")
 	require.NoError(t, os.WriteFile(customRule, []byte("# custom cursor rule\n"), 0o644))
@@ -184,6 +219,7 @@ func TestResetBeadsPrompt(t *testing.T) {
 		"bd setup opencode --remove": "",
 	}}
 	repo := initTestRepo(t, f)
+	seedLegacyRepoAppDirs(t, repo)
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".beads"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".cursor", "rules", "beads.mdc"), []byte("beads\n"), 0o644))
 
@@ -204,7 +240,7 @@ func TestResetBeadsPrompt(t *testing.T) {
 	require.NoError(t, Reset(context.Background(), cfg, deps))
 
 	assert.FileExists(t, filepath.Join(repo, ".fabrik", "config.yaml"))
-	assert.NoDirExists(t, filepath.Join(repo, ".fabrik", "dolt"))
+	assert.NoFileExists(t, filepath.Join(repo, ".fabrik", "issues.db"))
 	assert.DirExists(t, filepath.Join(repo, ".beads"))
 	assert.FileExists(t, filepath.Join(repo, ".cursor", "rules", "beads.mdc"))
 	assert.False(t, f.Called("bd setup cursor --remove"))
@@ -317,7 +353,7 @@ func TestResetPreservesCRLFAgentsMd(t *testing.T) {
 func TestStripFabrikGitignorePreservesCRLF(t *testing.T) {
 	repo := t.TempDir()
 	p := filepath.Join(repo, ".gitignore")
-	require.NoError(t, os.WriteFile(p, []byte("node_modules/\r\n.fabrik/dolt/\r\n.fabrik/graph.db\r\ndist/\r\n"), 0o644))
+	require.NoError(t, os.WriteFile(p, []byte("node_modules/\r\n.fabrik/graph.db\r\ndist/\r\n"), 0o644))
 
 	var out bytes.Buffer
 	require.NoError(t, stripFabrikGitignore(repo, &out))

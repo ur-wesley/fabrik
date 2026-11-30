@@ -184,3 +184,21 @@ func TestUpdateUnsupportedPlatform(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "go install")
 }
+
+func TestUpdateFreshInstall(t *testing.T) {
+	srv, wantBody := stubRelease(t, "v1.2.0", "fabrik-linux-amd64", false, false)
+	var out bytes.Buffer
+	exe := filepath.Join(t.TempDir(), "nested", "bin", "fabrik")
+	require.NoError(t, Update(context.Background(), Config{Yes: true, AllowFreshInstall: true}, Deps{
+		Out:         &out,
+		APIBase:     srv.URL,
+		Client:      srv.Client(),
+		ExecPath:    exe,
+		PlatformKey: func() (string, error) { return "linux_amd64", nil },
+		Current:     "0.0.0",
+	}))
+	got, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	assert.Equal(t, wantBody, string(got))
+	assert.Contains(t, out.String(), "Installed v1.2.0")
+}

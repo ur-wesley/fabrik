@@ -70,9 +70,9 @@ func IsSkillShim(body string) bool {
 	return skillShimRe.MatchString(body)
 }
 
-// IsAgentShim reports whether body contains an agent shim marker line.
+// IsAgentShim reports whether body contains an agent shim or managed marker.
 func IsAgentShim(body string) bool {
-	return agentShimRe.MatchString(body)
+	return agentShimRe.MatchString(body) || strings.Contains(body, "<!-- fabrik:managed -->")
 }
 
 // knownStems returns the allowlists of Fabrik-generated skill and agent

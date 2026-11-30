@@ -2,11 +2,11 @@
 
 ## Purpose
 
-Create a Dolt commit for any remaining working-set changes. Normal `issue` and `mem` commands commit themselves; this is for manual checkpoints or tooling that wrote SQL without committing.
+Create a git commit of export snapshot for any remaining working-set changes. Normal `issue` and `mem` commands commit themselves; this is for manual checkpoints or tooling that wrote SQL without committing.
 
 ## Who calls it
 
-Humans. Scripts that use raw SQL against Dolt.
+Humans. Scripts that use raw SQL against issues.db.
 
 ## Invocation
 
@@ -22,7 +22,7 @@ fabrik [-C repo] vc commit -m <message> [--json]
 
 ## Stored rows
 
-`CALL DOLT_COMMIT('-m', message)`. Fails when the working set is clean.
+`CALL SQLite transaction commit`. Fails when the working set is clean.
 
 ## JSON result
 

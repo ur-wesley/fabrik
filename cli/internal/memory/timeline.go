@@ -49,26 +49,32 @@ func Timeline(ctx context.Context, opt TimelineOptions) (TimelineResult, error) 
 	defer releaseDB(db)
 
 	project := strings.TrimSpace(opt.Project)
-	before, err := timelineSide(ctx, db, o.CreatedAt, project, true, limit)
+	var matchedProjects []string
+	if project != "" {
+		if known, err := listProjects(ctx, db); err == nil {
+			matchedProjects = matchProjects(known, project)
+		}
+		if len(matchedProjects) == 0 {
+			matchedProjects = []string{project}
+		}
+	}
+	before, err := timelineSide(ctx, db, o.CreatedAt, matchedProjects, true, limit)
 	if err != nil {
 		return TimelineResult{}, err
 	}
-	after, err := timelineSide(ctx, db, o.CreatedAt, project, false, limit)
+	after, err := timelineSide(ctx, db, o.CreatedAt, matchedProjects, false, limit)
 	if err != nil {
 		return TimelineResult{}, err
 	}
 	return TimelineResult{ID: id, Observation: o, Before: before, After: after}, nil
 }
 
-func timelineSide(ctx context.Context, db *sql.DB, createdAt, project string, before bool, limit int) ([]Observation, error) {
+func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []string, before bool, limit int) ([]Observation, error) {
 	q := `
 		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at
 		FROM observations WHERE deleted_at IS NULL`
-	args := []interface{}{}
-	if project != "" {
-		q += ` AND project = ?`
-		args = append(args, project)
-	}
+	pClause, args := projectFilterSQL("project", projects)
+	q += pClause
 	if before {
 		q += ` AND created_at < ? ORDER BY created_at DESC LIMIT ?`
 	} else {

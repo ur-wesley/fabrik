@@ -1,6 +1,6 @@
 # Fabrik v2
 
-**Memory** on the machine (`~/.fabrik/memory.db`). **Issues** in embedded Dolt (`.fabrik/dolt/`). **Code graph** in SQLite (`.fabrik/graph.db`).
+**Memory** on the machine (`~/.fabrik/memory.db`). **Issues** in SQLite (`.fabrik/issues.db`). **Code graph** in SQLite (`.fabrik/graph.db`).
 
 **Agents** use **Fabrik MCP** (`fabrik mcp`): `mem_*`, `issue_*`, and `graph_*`. **Humans** use bd-neon on CLI JSON.
 
@@ -11,15 +11,15 @@ Spec only — code follows these files.
 - [IDEA.md](IDEA.md) — vision, comparison, agent loop
 - [GAPS.md](GAPS.md) — missing vs Beads / Engram / Graphify-GitNexus
 - [mcp.md](mcp.md) — MCP server, registration, tool catalog
-- [STACK.md](STACK.md) — Dolt (cgo), SQLite, gotreesitter
-- [STORE.md](STORE.md) — three stores, ids, commits
+- [STACK.md](STACK.md) — SQLite, gotreesitter
+- [STORE.md](STORE.md) — three stores, ids, sync snapshot
 - [REPO.md](REPO.md) — monorepo layout
 - [MIGRATE.md](MIGRATE.md) — raw SQL migrations
-- [SCHEMA.sql](SCHEMA.sql) — repo Dolt DDL (issues)
+- [SCHEMA.sql](SCHEMA.sql) — repo issues DDL (SQLite)
 - [MEMORY.sql](MEMORY.sql) — machine memory DDL
 - [GRAPH.sql](GRAPH.sql) — repo graph DDL
 - [listen.md](listen.md) — loopback SSE for GUI
-- [dolt.md](dolt.md) — VC and sync (issues only)
+- [export.md](export.md) — issues JSONL sync snapshot
 
 ## Memory
 
@@ -40,7 +40,7 @@ Spec only — code follows these files.
 
 ## Version control and sync
 
-- [vc-status.md](vc-status.md) … [export.md](export.md)
+- [vc-status.md](vc-status.md) … [export.md](export.md), `fabrik sync` (push, pull, remote)
 
 ## Wiring
 

@@ -12,7 +12,7 @@ Fabrik v2 replaces the **daily agent loop** of those tools in one binary ([IDEA.
 
 ## Issues vs Beads (`bd`)
 
-**Core covered:** `issue_ready` / `show` / `list` / `create` / `claim` / `close`, notes, deps `blocks` and `relates`, hash ids (`f-` / `n-`), Dolt in `.fabrik/dolt/`, `fabrik dolt push` / `pull`, JSONL export. See [issue-tools.md](issue-tools.md), [SCHEMA.sql](SCHEMA.sql).
+**Core covered:** `issue_ready` / `show` / `list` / `create` / `claim` / `close`, notes, deps `blocks` and `relates`, hash ids (`f-` / `n-`), SQLite issues in `.fabrik/issues.db`, `fabrik sync push` / `pull`, JSONL export. See [issue-tools.md](issue-tools.md), [SCHEMA.sql](SCHEMA.sql).
 
 | Source (Beads) | Status | Why |
 | --- | --- | --- |
@@ -22,11 +22,11 @@ Fabrik v2 replaces the **daily agent loop** of those tools in one binary ([IDEA.
 | Labels, design field | **absent** | `acceptance` yes; no labels column |
 | Message issue type, mail, threads | **absent** | Types: task, bug, feature, epic, chore only |
 | Compaction of old closed issues | **absent** | No semantic decay of history |
-| `bd remember`, `bd prime` as project memory | **skipped** | Decisions live in machine memory (Engram lane), not Dolt |
+| `bd remember`, `bd prime` as project memory | **skipped** | Decisions live in machine memory (Engram lane), not repo issues |
 | defer, supersede, stale, orphans, lint, human, unclaim | **absent** | No hygiene commands |
-| Dolt `sql-server` multi-writer mode | **skipped** | Single writer; MCP `store busy` |
+| Multi-writer SQL server mode | **skipped** | Single writer; MCP `store busy` |
 | `bd backup`, prune, purge | **absent** | No equivalent |
-| Beads import / JSONL as sync protocol | **skipped** | Dolt is source of truth; export is passive |
+| Beads import / JSONL as sync protocol | **skipped** | issues.db is source of truth; export is passive |
 
 Keep using **Beads** when you need formulas, gates, rich dep kinds, or Beads-native hygiene. Keep using **Fabrik issues** for claim/ready/close inside the Fabrik MCP loop.
 
@@ -73,7 +73,7 @@ Keep using **Graphify** for full-repo knowledge graphs including docs/PDFs and P
 
 | Lane | Fabrik store | Do not put here |
 | --- | --- | --- |
-| Issues | `.fabrik/dolt/` | Decisions, session handoff |
+| Issues | `.fabrik/issues.db` | Decisions, session handoff |
 | Memory | `~/.fabrik/memory.db` | Todos, blockers |
 | Graph | `.fabrik/graph.db` | Non-code corpus, durable memory |
 

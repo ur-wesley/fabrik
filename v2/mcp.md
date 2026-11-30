@@ -12,7 +12,7 @@ Humans, bd-neon, and CI keep using the CLI.
 fabrik mcp
 ```
 
-No flags in v1. Memory tools always work (open or create `~/.fabrik/memory.db`). Issue and graph tools walk upward from cwd until `.fabrik/dolt/` exists. If none, issue/graph tools error with `no store`; mem tools still register.
+No flags in v1. Memory tools always work (open or create `~/.fabrik/memory.db`). Issue and graph tools walk upward from cwd until `.fabrik/issues.db` exists. If none, issue/graph tools error with `no store`; mem tools still register.
 
 Transport: MCP over stdio.
 
@@ -37,7 +37,7 @@ Short text shipped with the server (read every session):
 2. Code questions: `graph_explore` first when `.fabrik/graph.db` exists; do not grep the whole repo first.
 3. Work queue: `issue_ready` → `issue_show` → `issue_claim` → implement → `issue_close`.
 4. Hand off with `mem_session_summary` and `mem_save` for durable decisions.
-5. Shared repo: human or script runs `fabrik dolt pull` / `push`; MCP does not auto-sync.
+5. Shared repo: human or script runs `fabrik sync pull` / `push`; MCP does not auto-sync.
 
 ## Default tool surface
 
@@ -96,7 +96,7 @@ Optional `project_path` on graph tools: resolve repo root like `-C` (monorepo su
 
 | Case | MCP result |
 | --- | --- |
-| Dolt lock busy | `isError: true`, message `store busy (another fabrik process holds the lock)` |
+| SQLite store lock busy | `isError: true`, message `store busy (another fabrik process holds the lock)` |
 | No store | `isError: true`, message `no store (run fabrik init)` |
 | Graph not indexed | `graph_explore` returns text guidance + `indexed: false`, not a transport error |
 

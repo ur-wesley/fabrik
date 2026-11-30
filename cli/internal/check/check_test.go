@@ -10,30 +10,28 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/plugin"
 	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-func TestRunDoltMissing(t *testing.T) {
+func TestRunIssuesMissing(t *testing.T) {
 	repo := t.TempDir()
 	r, code := Run(context.Background(), repo)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "missing", r.IssuesStore)
-	assert.Equal(t, "missing", r.Dolt)
 	assert.Equal(t, "missing", r.Graph)
 	assert.Equal(t, 0, r.Issues)
 }
 
-func TestRunGraphMissingDoltPresent(t *testing.T) {
+func TestRunGraphMissingIssuesPresent(t *testing.T) {
 	repo := t.TempDir()
-	st, err := doltstore.Open(context.Background(), repo)
+	st, err := issuestore.Open(context.Background(), repo)
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
 	r, code := Run(context.Background(), repo)
 	assert.Equal(t, "ok", r.IssuesStore)
-	assert.Equal(t, "ok", r.Dolt)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "missing", r.Graph)
 }
@@ -45,7 +43,7 @@ func TestPrintJSONShape(t *testing.T) {
 	require.NoError(t, PrintJSONTo(&buf, r))
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &m))
-	for _, k := range []string{"dolt", "dolt_path", "graph", "graph_path", "schema_dolt", "schema_graph", "issues", "graph_files", "issues_store", "issues_path", "schema_issues"} {
+	for _, k := range []string{"graph", "graph_path", "schema_graph", "issues", "graph_files", "issues_store", "issues_path", "schema_issues"} {
 		assert.Contains(t, m, k)
 	}
 }
@@ -59,7 +57,6 @@ func TestRunGraphSQLiteOnly(t *testing.T) {
 	r, code := Run(context.Background(), repo)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "missing", r.IssuesStore)
-	assert.Equal(t, "missing", r.Dolt)
 }
 
 func TestPrintPluginAdvisory(t *testing.T) {

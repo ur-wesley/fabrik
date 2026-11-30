@@ -3,6 +3,7 @@ package initer
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,11 @@ import (
 
 func testEnv(t *testing.T, repo string, f *exec.Fake) (Deps, *bytes.Buffer) {
 	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DSH_HOME", "")
+	t.Setenv("FABRIK_MEMORY_DIR", filepath.Join(home, ".fabrik"))
 	var out bytes.Buffer
 	return Deps{
 		Exec:  f,
@@ -24,13 +30,17 @@ func testEnv(t *testing.T, repo string, f *exec.Fake) (Deps, *bytes.Buffer) {
 		InitStores: func(ctx context.Context, abs string, r exec.Runner) (StoreResult, error) {
 			return StoreResult{
 				IssuesPath: filepath.Join(abs, ".fabrik", "issues.db"),
-				DoltPath:   filepath.Join(abs, ".fabrik", "issues.db"),
 				GraphPath:  filepath.Join(abs, ".fabrik", "graph.db"),
 				Created:    true,
 			}, nil
 		},
 		RegisterMCP: func([]string, string) error { return nil },
 	}, &out
+}
+
+func testHomeFromEnv(t *testing.T) string {
+	t.Helper()
+	return filepath.Dir(os.Getenv("FABRIK_MEMORY_DIR"))
 }
 
 // expectedThinSkills derives from the embedded templates (single source:
@@ -65,60 +75,30 @@ func TestInitThinDefault(t *testing.T) {
 	assert.FileExists(t, filepath.Join(repo, "opencode.json"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode", "agents"))
 
-	// cli-s34: thin opencode.json must not dangle — zero {file:} refs,
-	// agents resolve via `fabrik show agent <name>` shims instead.
 	thinJSON, err := os.ReadFile(filepath.Join(repo, "opencode.json"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(thinJSON), "{file:")
-	assert.Contains(t, string(thinJSON), "fabrik show agent ")
+	var thinRoot map[string]any
+	require.NoError(t, json.Unmarshal(thinJSON, &thinRoot))
+	_, hasPlugin := thinRoot["plugin"]
+	assert.True(t, hasPlugin)
+	_, hasPluginsKey := thinRoot["plugins"]
+	assert.False(t, hasPluginsKey)
 
-	// skill shims point at fabrik show (canonical skillShim bodies)
-	thinSkills := expectedThinSkills()
-	require.NotEmpty(t, thinSkills, "thin skills derive from tmpl.List, must not be empty")
-	assert.Contains(t, thinSkills, "i-have-adhd")
-	assert.Contains(t, thinSkills, "tdd")
-	for _, s := range thinSkills {
-		for _, p := range []string{
-			filepath.Join(".cursor", "rules", s+".mdc"),
-			filepath.Join(".opencode", "skills", s+".md"),
-			filepath.Join(".pi", "skills", s+".md"),
-			filepath.Join(".agents", "skills", s, "SKILL.md"),
-			filepath.Join(".gemini", "skills", s, "SKILL.md"),
-		} {
-			full := filepath.Join(repo, p)
-			assert.FileExists(t, full, p)
-			body, err := os.ReadFile(full)
-			require.NoError(t, err)
-			assert.Contains(t, string(body), "Run: fabrik show skill "+s, p)
-		}
-	}
+	home := testHomeFromEnv(t)
+	assert.FileExists(t, filepath.Join(home, ".cursor", "plugins", "local", "fabrik", "skills", "tdd", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(home, ".fabrik", "plugins", "pi", "skills", "tdd", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(repo, ".cursor", "rules"))
+	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
+	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
+	assert.NoDirExists(t, filepath.Join(repo, ".gemini"))
 
-	// agent shims point at fabrik show (cta is a fragment, not installed)
-	pins, err := deps.Load()
+	// DeepSeek Harness gets DSH-native skill bundles (frontmatter required).
+	assert.FileExists(t, filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
+	dshTdd, err := os.ReadFile(filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
 	require.NoError(t, err)
-	require.NotEmpty(t, pins.Subagents)
-	for _, a := range selectableAgents(pins.Subagents) {
-		piPath := filepath.Join(repo, ".pi", "agent", "agents", a+".md")
-		assert.FileExists(t, piPath, a)
-		piBody, err := os.ReadFile(piPath)
-		require.NoError(t, err)
-		assert.Contains(t, string(piBody), "Run: fabrik show agent "+a)
-
-		cursorPath := filepath.Join(repo, ".cursor", "agents", a+".md")
-		assert.FileExists(t, cursorPath, a)
-		cursorBody, err := os.ReadFile(cursorPath)
-		require.NoError(t, err)
-		assert.Contains(t, string(cursorBody), "name: "+a)
-		assert.Contains(t, string(cursorBody), "Run: fabrik show agent "+a)
-
-		geminiPath := filepath.Join(repo, ".gemini", "agents", a+".md")
-		assert.FileExists(t, geminiPath, a)
-		geminiBody, err := os.ReadFile(geminiPath)
-		require.NoError(t, err)
-		assert.Contains(t, string(geminiBody), "Run: fabrik show agent "+a)
-	}
-	assert.NoFileExists(t, filepath.Join(repo, ".cursor", "agents", "cta.md"))
-	assert.NoDirExists(t, filepath.Join(repo, ".cursor", "rules", "agents"))
+	assert.Contains(t, string(dshTdd), "name: tdd")
+	assert.Contains(t, string(dshTdd), "fabrik show skill tdd")
 
 	// root AGENTS.md is a short pointer, not the full workflow note
 	agentsPath := filepath.Join(repo, "AGENTS.md")
@@ -128,8 +108,6 @@ func TestInitThinDefault(t *testing.T) {
 	assert.Contains(t, string(body), "fabrik show workflow")
 	assert.LessOrEqual(t, len(strings.Split(strings.TrimSpace(string(body)), "\n")), 8, "pointer AGENTS.md must stay short")
 
-	assert.DirExists(t, filepath.Join(repo, ".agents"))
-	assert.DirExists(t, filepath.Join(repo, ".gemini"))
 	assert.NoDirExists(t, filepath.Join(repo, ".claude"))
 	assert.NoDirExists(t, filepath.Join(repo, ".codex"))
 	assert.Contains(t, out.String(), "issues ")
@@ -166,38 +144,37 @@ func TestInitFullLegacy(t *testing.T) {
 	} {
 		assert.NoFileExists(t, filepath.Join(repo, filepath.FromSlash(p)), p)
 	}
-	// skills x4 apps
+	home := filepath.Dir(os.Getenv("FABRIK_MEMORY_DIR"))
 	for _, s := range []string{"i-have-adhd", "tdd", "guardrails"} {
-		assert.FileExists(t, filepath.Join(repo, ".cursor", "rules", s+".mdc"))
-		assert.FileExists(t, filepath.Join(repo, ".opencode", "skills", s+".md"))
-		assert.FileExists(t, filepath.Join(repo, ".pi", "skills", s+".md"))
-		assert.FileExists(t, filepath.Join(repo, ".agents", "skills", s, "SKILL.md"))
-		assert.FileExists(t, filepath.Join(repo, ".gemini", "skills", s, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(home, ".cursor", "plugins", "local", "fabrik", "skills", s, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(home, ".fabrik", "plugins", "pi", "skills", s, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(home, ".gemini", "config", "plugins", "fabrik", "skills", s, "SKILL.md"))
 	}
 	// opencode.json replaces built-in build with Fabrik roster
 	assert.FileExists(t, filepath.Join(repo, "opencode.json"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode", "agents"))
-	// cli-s34: full opencode.json carries the same zero-{file:} show-shims
 	fullJSON, err := os.ReadFile(filepath.Join(repo, "opencode.json"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(fullJSON), "{file:")
-	assert.Contains(t, string(fullJSON), "fabrik show agent ")
-	// subagents -> Pi + Cursor copies
-	assert.FileExists(t, filepath.Join(repo, ".pi", "agent", "agents", "reviewer.md"))
-	cursorBuilder, err := os.ReadFile(filepath.Join(repo, ".cursor", "agents", "builder.md"))
+	var fullRoot map[string]any
+	require.NoError(t, json.Unmarshal(fullJSON, &fullRoot))
+	_, hasPlugin := fullRoot["plugin"]
+	assert.True(t, hasPlugin)
+	_, hasPluginsKey := fullRoot["plugins"]
+	assert.False(t, hasPluginsKey)
+	cursorBuilder, err := os.ReadFile(filepath.Join(home, ".cursor", "plugins", "local", "fabrik", "agents", "builder.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(cursorBuilder), "name: builder")
 	assert.Contains(t, string(cursorBuilder), "# Builder subagent")
-	assert.FileExists(t, filepath.Join(repo, ".gemini", "agents", "builder.md"))
-	assert.NoDirExists(t, filepath.Join(repo, ".cursor", "rules", "agents"))
+	fullDsh, err := os.ReadFile(filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(fullDsh), "# TDD Protocol", "full mode must copy the skill body, not the shim")
 	// every pinned subagent lands in the hub
 	pins, err := deps.Load()
 	require.NoError(t, err)
 	for _, a := range pins.Subagents {
 		assert.FileExists(t, filepath.Join(repo, ".fabrik", "agents", a+".md"), a)
 	}
-	// no stray dirs
-	assert.DirExists(t, filepath.Join(repo, ".agents"))
 	assert.NoDirExists(t, filepath.Join(repo, ".claude"))
 	assert.NoDirExists(t, filepath.Join(repo, ".codex"))
 	// AGENTS.md has workflow block
@@ -214,13 +191,19 @@ func TestInitSelectiveAppsCursorOnly(t *testing.T) {
 	d, _ := testEnv(t, repo, f)
 	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"cursor"}}, d))
 
-	assert.FileExists(t, filepath.Join(repo, ".cursor", "rules", "tdd.mdc"))
+	home := testHomeFromEnv(t)
+	assert.FileExists(t, filepath.Join(home, ".cursor", "plugins", "local", "fabrik", "skills", "tdd", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
 	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
 	assert.NoDirExists(t, filepath.Join(repo, ".gemini"))
+	assert.NoDirExists(t, filepath.Join(repo, ".dsh"))
 	assert.NoFileExists(t, filepath.Join(repo, "opencode.json"))
 
+	cfgBody, err := os.ReadFile(filepath.Join(repo, ".fabrik", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(cfgBody), "  - cursor")
 }
 
 func TestInitSelectiveAppsAntigravityOnly(t *testing.T) {
@@ -229,8 +212,9 @@ func TestInitSelectiveAppsAntigravityOnly(t *testing.T) {
 	d, _ := testEnv(t, repo, f)
 	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"antigravity"}}, d))
 
-	assert.FileExists(t, filepath.Join(repo, ".agents", "skills", "tdd", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(repo, ".agents", "agents", "plan.md"))
+	home := testHomeFromEnv(t)
+	assert.FileExists(t, filepath.Join(home, ".gemini", "config", "plugins", "fabrik", "skills", "tdd", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
 	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
@@ -245,17 +229,67 @@ func TestInitSelectiveAppsGeminiOnly(t *testing.T) {
 	d, _ := testEnv(t, repo, f)
 	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"gemini"}}, d))
 
-	assert.FileExists(t, filepath.Join(repo, ".gemini", "skills", "tdd", "SKILL.md"))
-	assert.FileExists(t, filepath.Join(repo, ".gemini", "agents", "plan.md"))
-	geminiSkill, err := os.ReadFile(filepath.Join(repo, ".gemini", "skills", "tdd", "SKILL.md"))
-	require.NoError(t, err)
-	assert.Contains(t, string(geminiSkill), "Run: fabrik show skill tdd")
+	home := testHomeFromEnv(t)
+	assert.FileExists(t, filepath.Join(home, ".gemini", "config", "plugins", "fabrik", "skills", "tdd", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(repo, ".gemini"))
 	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
 	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
 	assert.NoFileExists(t, filepath.Join(repo, "opencode.json"))
 
+}
+
+func TestInitSelectiveAppsDeepSeekOnly(t *testing.T) {
+	repo := t.TempDir()
+	f := &exec.Fake{}
+	d, _ := testEnv(t, repo, f)
+	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"deepseek"}}, d))
+
+	home := testHomeFromEnv(t)
+	for _, s := range []string{"tdd", "diagnose", "i-have-adhd"} {
+		path := filepath.Join(repo, ".dsh", "skills", s, "SKILL.md")
+		assert.FileExists(t, path, s)
+		body, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "name: "+s)
+		assert.Contains(t, string(body), "description: ")
+	}
+	// Fabrik writes no .dsh/agents files: the roster is installed as DSH
+	// agent-preset declarations in profile patches (see the preset test below).
+	assert.NoDirExists(t, filepath.Join(repo, ".dsh", "agents"))
+	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
+	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
+	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
+	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
+	assert.NoDirExists(t, filepath.Join(repo, ".gemini"))
+	assert.NoFileExists(t, filepath.Join(repo, "opencode.json"))
+	assert.NoDirExists(t, filepath.Join(home, ".dsh"))
+	assert.FileExists(t, filepath.Join(repo, "AGENTS.md"))
+}
+
+func TestInitDeepSeekInstallsAgentPresets(t *testing.T) {
+	repo := t.TempDir()
+	f := &exec.Fake{}
+	d, _ := testEnv(t, repo, f)
+	dshHome := t.TempDir()
+	t.Setenv("DSH_HOME", dshHome)
+	profile := filepath.Join(dshHome, "profiles", "desktop")
+	require.NoError(t, os.MkdirAll(profile, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(profile, "package.json"), []byte("{}"), 0o644))
+	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"deepseek"}}, d))
+
+	patch, err := os.ReadFile(filepath.Join(profile, "cordis.patch.yml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(patch), "# >>> fabrik-presets")
+	assert.Contains(t, string(patch), "- insert:\n    - id: preset-fabrik-plan")
+	assert.Contains(t, string(patch), `name: "Fabrik Plan"`)
+	assert.Contains(t, string(patch), "name: '@deepseek-ai/dsh-persona'")
+	assert.Contains(t, string(patch), "# Plan agent (primary)")
+	assert.NoDirExists(t, filepath.Join(dshHome, ".agent-presets", "fabrik-plan"))
+	skill, err := os.ReadFile(filepath.Join(dshHome, "skills", "tdd", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(skill), "name: tdd")
 }
 
 func TestInitInteractiveSelectApps(t *testing.T) {
@@ -267,10 +301,13 @@ func TestInitInteractiveSelectApps(t *testing.T) {
 	}
 	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: false}, d))
 
-	assert.FileExists(t, filepath.Join(repo, ".pi", "skills", "tdd.md"))
-	assert.FileExists(t, filepath.Join(repo, ".agents", "skills", "tdd", "SKILL.md"))
+	home := testHomeFromEnv(t)
+	assert.FileExists(t, filepath.Join(home, ".fabrik", "plugins", "pi", "skills", "tdd", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(home, ".gemini", "config", "plugins", "fabrik", "skills", "tdd", "SKILL.md"))
+	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
 	assert.NoDirExists(t, filepath.Join(repo, ".cursor"))
 	assert.NoDirExists(t, filepath.Join(repo, ".opencode"))
+	assert.NoDirExists(t, filepath.Join(repo, ".dsh"))
 }
 
 func TestInitInvalidAppFails(t *testing.T) {
@@ -305,6 +342,17 @@ func TestInitDryRunTouchesNothing(t *testing.T) {
 	entries, err := os.ReadDir(repo)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
+}
+
+func TestInitDryRunListsPluginPublishPaths(t *testing.T) {
+	repo := t.TempDir()
+	f := &exec.Fake{}
+	d, out := testEnv(t, repo, f)
+	home := testHomeFromEnv(t)
+	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, DryRun: true, Apps: []string{"cursor"}}, d))
+	text := out.String()
+	assert.Contains(t, text, filepath.Join(home, ".cursor", "plugins", "local", "fabrik"))
+	assert.NotContains(t, text, filepath.Join(home, ".fabrik", "plugins", "pi"))
 }
 
 func TestInitPreservesExistingSideEffectDirs(t *testing.T) {
@@ -345,11 +393,55 @@ func TestInitPreservesExistingOpencodeJsonAndShims(t *testing.T) {
 	require.NoError(t, os.WriteFile(customShim, []byte("my custom shim\n"), 0o644))
 	f := &exec.Fake{}
 	d, _ := testEnv(t, repo, f)
-	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true}, d))
+	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, Apps: []string{"cursor", "pi"}}, d))
 	gotJSON, err := os.ReadFile(filepath.Join(repo, "opencode.json"))
 	require.NoError(t, err)
 	assert.Equal(t, string(customJSON), string(gotJSON), "existing opencode.json must not be overwritten")
 	gotShim, err := os.ReadFile(customShim)
 	require.NoError(t, err)
 	assert.Equal(t, "my custom shim\n", string(gotShim), "existing shim must not be overwritten")
+}
+
+func TestInitJSONOutputIsStrictValidJSON(t *testing.T) {
+	repo := t.TempDir()
+	f := &exec.Fake{}
+	d, out := testEnv(t, repo, f)
+	require.NoError(t, Init(context.Background(), Config{
+		RepoPath: repo,
+		Yes:      true,
+		JSON:     true,
+		Apps:     []string{"cursor", "opencode"},
+	}, d))
+
+	var parsed initJSON
+	require.NoError(t, json.Unmarshal(out.Bytes(), &parsed), "stdout must be valid JSON: %s", out.String())
+	assert.Equal(t, repo, parsed.Repo)
+	assert.Equal(t, []string{"cursor", "opencode"}, parsed.Apps)
+	assert.True(t, parsed.Created)
+	assert.NotEmpty(t, parsed.Issues)
+	assert.NotEmpty(t, parsed.Graph)
+	assert.NotEmpty(t, parsed.Warnings, "non-git temp dir should report advisory warning in JSON")
+
+	cfgBody, err := os.ReadFile(filepath.Join(repo, ".fabrik", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(cfgBody), "  - cursor")
+	assert.Contains(t, string(cfgBody), "  - opencode")
+}
+
+func TestInitRepairsEmptyAppsInExistingConfig(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".fabrik", "config.yaml"), []byte("apps:\n\nagent: pi\n"), 0o644))
+	f := &exec.Fake{}
+	d, _ := testEnv(t, repo, f)
+	require.NoError(t, Init(context.Background(), Config{
+		RepoPath: repo,
+		Yes:      true,
+		Apps:     []string{"cursor", "pi"},
+	}, d))
+
+	cfgBody, err := os.ReadFile(filepath.Join(repo, ".fabrik", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(cfgBody), "  - cursor")
+	assert.Contains(t, string(cfgBody), "  - pi")
 }

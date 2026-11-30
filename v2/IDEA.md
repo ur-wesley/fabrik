@@ -6,8 +6,8 @@ Fabrik runs the agent loop: plan, land work, build, remember, map code. **Agents
 
 | What | Where | Sync |
 | --- | --- | --- |
-| **Memory** (sessions, observations) | `~/.fabrik/memory.db` on the **machine** | Local only. Not `dolt push`. |
-| **Issues** | `.fabrik/dolt/` per **repo** | `fabrik dolt push` / `pull` |
+| **Memory** (sessions, observations) | `~/.fabrik/memory.db` on the **machine** | Local only. Not `sync push`. |
+| **Issues** | `.fabrik/issues.db` per **repo** | `fabrik sync push` / `pull` |
 | **Code graph** | `.fabrik/graph.db` per **repo** | Rebuild locally |
 
 Opening another repo does **not** open another memory database. `mem_context` with no `project` shows recent work **across all repos on this machine.**
@@ -18,13 +18,13 @@ Opening another repo does **not** open another memory database. `mem_context` wi
 | --- | --- |
 | Cursor, OpenCode, Pi, Antigravity | MCP ([mcp.md](mcp.md), [mem-tools.md](mem-tools.md)) |
 | bd-neon | `fabrik issue` / `fabrik mem` CLI |
-| `fabrik loop` | In-process repo Dolt |
+| `fabrik loop` | In-process repo issues SQLite |
 
 ## Compared with Beads, Engram, Graphify
 
 | Need | Old | v2 |
 | --- | --- | --- |
-| Todos | `bd` | Repo Dolt + `issue_*` tools |
+| Todos | `bd` | Repo issues SQLite + `issue_*` tools |
 | Memory | Engram `~/.engram` | `~/.fabrik/memory.db`, same `mem_*` names |
 | Code map | Graphify / CodeGraph / GitNexus | `graph_explore`, `graph_impact`, … |
 
@@ -34,15 +34,15 @@ Opening another repo does **not** open another memory database. `mem_context` wi
 
 ## Agent session loop
 
-1. Optional `fabrik dolt pull` in repo.
+1. Optional `fabrik sync pull` in repo.
 2. `mem_current_project` → `mem_context` (machine-wide) → `mem_search` if needed.
 3. `graph_explore` in repo (auto-refresh index).
 4. `issue_ready` → `claim` → `close`.
 5. `mem_save` / `mem_session_summary` (machine store).
-6. `fabrik dolt push` for **issues only**.
+6. `fabrik sync push` for **issues only**.
 
 Planning uses `.fabrik/specs/` until APPROVE.
 
 ## Concurrency
 
-Repo Dolt: one writer, `store busy`. Machine SQLite: WAL; single-writer pragmas for MCP + CLI.
+Repo issues SQLite: one writer, `store busy`. Machine SQLite: WAL; single-writer pragmas for MCP + CLI.

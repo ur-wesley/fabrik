@@ -29,21 +29,13 @@ func gitMainWorktree(start string) (string, error) {
 	return "", errors.New("no worktree")
 }
 
-func hasDolt(dir string) bool {
-	st, err := os.Stat(filepath.Join(dir, ".fabrik", "dolt"))
-	return err == nil && st.IsDir()
-}
-
-// hasIssuesDB reports the SQLite issue store (.fabrik/issues.db).
 func hasIssuesDB(dir string) bool {
 	st, err := os.Stat(filepath.Join(dir, ".fabrik", "issues.db"))
 	return err == nil && !st.IsDir()
 }
 
-// hasIssueStore reports any known issue store: legacy .fabrik/dolt or
-// the SQLite .fabrik/issues.db.
 func hasIssueStore(dir string) bool {
-	return hasDolt(dir) || hasIssuesDB(dir)
+	return hasIssuesDB(dir)
 }
 
 func repoRootFromGit(start string) (string, bool) {

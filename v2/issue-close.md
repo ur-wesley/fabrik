@@ -33,7 +33,7 @@ Allowed from `open`, `active`, or `blocked`. In one transaction:
 - if `--reason` is set, insert one `issue_notes` row
 - for each issue this one blocks: if that dependent's status is `blocked` and every remaining blocker is now `done`, set the dependent to `open`, clear `started_at`, and touch `updated_at`
 
-`active` dependents are left `active`. Already `done` dependents stay `done`. Then `DOLT_COMMIT` (`issue close <id>`) and export.
+`active` dependents are left `active`. Already `done` dependents stay `done`. Then `SQLite transaction commit and optional export
 
 ## JSON result
 

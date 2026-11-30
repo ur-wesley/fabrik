@@ -3,6 +3,7 @@ package issuestore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -21,17 +22,44 @@ func nullableStr(ns sql.NullString) *string {
 	return &ns.String
 }
 
+func parseLabelsJSON(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" || raw == "null" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func encodeLabelsJSON(labels []string) string {
+	if len(labels) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(labels)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func scanIssue(row interface{ Scan(...any) error }, ready bool) (Issue, error) {
 	var i Issue
-	var assignee, started, closed sql.NullString
+	var assignee, parentID, reporter, started, closed sql.NullString
+	var labelsRaw string
 	err := row.Scan(
 		&i.ID, &i.Title, &i.Body, &i.Acceptance, &i.Status, &i.Priority, &i.Kind,
-		&assignee, &i.CreatedAt, &i.UpdatedAt, &started, &closed,
+		&assignee, &parentID, &labelsRaw, &reporter, &i.CreatedAt, &i.UpdatedAt, &started, &closed,
 	)
 	if err != nil {
 		return Issue{}, err
 	}
 	i.Assignee = nullableStr(assignee)
+	i.ParentID = nullableStr(parentID)
+	i.Labels = parseLabelsJSON(labelsRaw)
+	i.Reporter = nullableStr(reporter)
 	i.StartedAt = nullableStr(started)
 	i.ClosedAt = nullableStr(closed)
 	i.Ready = ready
@@ -40,29 +68,33 @@ func scanIssue(row interface{ Scan(...any) error }, ready bool) (Issue, error) {
 
 func scanIssueWithReady(row interface{ Scan(...any) error }) (Issue, error) {
 	var i Issue
-	var assignee, started, closed sql.NullString
+	var assignee, parentID, reporter, started, closed sql.NullString
+	var labelsRaw string
 	var ready int
 	err := row.Scan(
 		&i.ID, &i.Title, &i.Body, &i.Acceptance, &i.Status, &i.Priority, &i.Kind,
-		&assignee, &i.CreatedAt, &i.UpdatedAt, &started, &closed, &ready,
+		&assignee, &parentID, &labelsRaw, &reporter, &i.CreatedAt, &i.UpdatedAt, &started, &closed, &ready,
 	)
 	if err != nil {
 		return Issue{}, err
 	}
 	i.Assignee = nullableStr(assignee)
+	i.ParentID = nullableStr(parentID)
+	i.Labels = parseLabelsJSON(labelsRaw)
+	i.Reporter = nullableStr(reporter)
 	i.StartedAt = nullableStr(started)
 	i.ClosedAt = nullableStr(closed)
 	i.Ready = ready != 0
 	return i, nil
 }
 
-const issueReadySQL = `CASE WHEN i.status = 'open' AND NOT EXISTS (
+const issueReadySQL = `CASE WHEN i.status = 'open' AND i.kind <> 'epic' AND NOT EXISTS (
 	SELECT 1 FROM issue_deps d
 	INNER JOIN issues b ON b.id = d.blocker_id
 	WHERE d.blocked_id = i.id AND d.kind = 'blocks' AND b.status <> 'done'
 ) THEN 1 ELSE 0 END`
 
-const issueReadyWhere = `i.status = 'open' AND NOT EXISTS (
+const issueReadyWhere = `i.status = 'open' AND i.kind <> 'epic' AND NOT EXISTS (
 	SELECT 1 FROM issue_deps d
 	INNER JOIN issues b ON b.id = d.blocker_id
 	WHERE d.blocked_id = i.id AND d.kind = 'blocks' AND b.status <> 'done'
@@ -70,8 +102,8 @@ const issueReadyWhere = `i.status = 'open' AND NOT EXISTS (
 
 const defaultStaleActive = 6 * time.Hour
 
-func (s *Store) computeReady(ctx context.Context, id string, status string) (bool, error) {
-	if status != "open" {
+func (s *Store) computeReady(ctx context.Context, id, status, kind string) (bool, error) {
+	if status != "open" || kind == "epic" {
 		return false, nil
 	}
 	var n int
@@ -87,7 +119,7 @@ func (s *Store) computeReady(ctx context.Context, id string, status string) (boo
 }
 
 func (s *Store) enrichReady(ctx context.Context, i Issue) (Issue, error) {
-	r, err := s.computeReady(ctx, i.ID, i.Status)
+	r, err := s.computeReady(ctx, i.ID, i.Status, i.Kind)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -95,8 +127,7 @@ func (s *Store) enrichReady(ctx context.Context, i Issue) (Issue, error) {
 	return i, nil
 }
 
-// nextSeq allocates the next issue_notes.seq value. Dolt uses an
-// AUTO_INCREMENT column; SQLite emulates it with max(seq)+1.
+// nextSeq allocates the next issue_notes.seq value.
 func (s *Store) nextSeq(ctx context.Context) (int64, error) {
 	var n sql.NullInt64
 	if err := s.DB.QueryRowContext(ctx, `SELECT MAX(seq) FROM issue_notes`).Scan(&n); err != nil {
@@ -109,13 +140,40 @@ func (s *Store) nextSeq(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) List(ctx context.Context, statusFilter string) ([]Issue, error) {
+	return s.ListFiltered(ctx, ListFilter{Status: statusFilter})
+}
+
+// ListFiltered returns issues matching all non-empty fields of f.
+func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Issue, error) {
 	q := `SELECT i.id, i.title, i.body, i.acceptance, i.status, i.priority, i.kind, i.assignee,
-			i.created_at, i.updated_at, i.started_at, i.closed_at, ` + issueReadySQL + ` AS ready_flag
+			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, ` + issueReadySQL + ` AS ready_flag
 		FROM issues i`
+	var clauses []string
 	var args []any
-	if statusFilter != "" {
-		q += ` WHERE i.status = ?`
-		args = append(args, statusFilter)
+	if f.Status != "" {
+		clauses = append(clauses, `i.status = ?`)
+		args = append(args, f.Status)
+	}
+	if f.Kind != "" {
+		clauses = append(clauses, `i.kind = ?`)
+		args = append(args, f.Kind)
+	}
+	if f.ParentID != "" {
+		clauses = append(clauses, `i.parent_id = ?`)
+		args = append(args, f.ParentID)
+	}
+	if f.Assignee != "" {
+		clauses = append(clauses, `i.assignee = ?`)
+		args = append(args, f.Assignee)
+	}
+	switch f.Tier {
+	case "human":
+		clauses = append(clauses, `i.kind IN ('epic', 'feature', 'bug')`)
+	case "agent":
+		clauses = append(clauses, `i.kind IN ('task', 'chore')`)
+	}
+	if len(clauses) > 0 {
+		q += ` WHERE ` + strings.Join(clauses, ` AND `)
 	}
 	q += ` ORDER BY i.priority ASC, i.id ASC`
 
@@ -125,11 +183,15 @@ func (s *Store) List(ctx context.Context, statusFilter string) ([]Issue, error) 
 	}
 	defer rows.Close()
 
+	wantLabel := strings.ToLower(strings.TrimSpace(f.Label))
 	var out []Issue
 	for rows.Next() {
 		i, err := scanIssueWithReady(rows)
 		if err != nil {
 			return nil, err
+		}
+		if wantLabel != "" && !hasLabel(i.Labels, wantLabel) {
+			continue
 		}
 		out = append(out, i)
 	}
@@ -139,9 +201,33 @@ func (s *Store) List(ctx context.Context, statusFilter string) ([]Issue, error) 
 	return out, rows.Err()
 }
 
+func hasLabel(labels []string, target string) bool {
+	for _, l := range labels {
+		if strings.EqualFold(l, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 	if err := normalizeCreateInput(&in); err != nil {
 		return Issue{}, err
+	}
+	var parentPtr, reporterPtr *string
+	var parentVal, reporterVal sql.NullString
+	if in.ParentID != "" {
+		if _, err := s.Get(ctx, in.ParentID); err != nil {
+			return Issue{}, err
+		}
+		p := in.ParentID
+		parentPtr = &p
+		parentVal = sql.NullString{String: p, Valid: true}
+	}
+	if in.Reporter != "" {
+		r := in.Reporter
+		reporterPtr = &r
+		reporterVal = sql.NullString{String: r, Valid: true}
 	}
 	id, err := store.NewHashID("f-")
 	if err != nil {
@@ -149,10 +235,17 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 	}
 	ts := nowRFC3339()
 	priority := *in.Priority
+	labelsJSON := encodeLabelsJSON(in.Labels)
+	var closedAt *string
+	var closedVal sql.NullString
+	if IsTerminalStatus(in.Status) {
+		closedAt = &ts
+		closedVal = sql.NullString{String: ts, Valid: true}
+	}
 	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issues (id, title, body, acceptance, status, priority, kind, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?)
-	`, id, in.Title, in.Body, in.Acceptance, priority, in.Kind, ts, ts)
+		INSERT INTO issues (id, title, body, acceptance, status, priority, kind, parent_id, labels, reporter, created_at, updated_at, closed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind, parentVal, labelsJSON, reporterVal, ts, ts, closedVal)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -161,15 +254,17 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 	}
 	return Issue{
 		ID: id, Title: in.Title, Body: in.Body, Acceptance: in.Acceptance,
-		Status: "open", Priority: priority, Kind: in.Kind,
-		CreatedAt: ts, UpdatedAt: ts, Ready: true,
+		Status: in.Status, Priority: priority, Kind: in.Kind,
+		ParentID: parentPtr, Labels: in.Labels, Reporter: reporterPtr,
+		CreatedAt: ts, UpdatedAt: ts, ClosedAt: closedAt,
+		Ready: in.Status == "open" && in.Kind != "epic",
 	}, nil
 }
 
 func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, title, body, acceptance, status, priority, kind, assignee,
-			created_at, updated_at, started_at, closed_at
+			parent_id, labels, reporter, created_at, updated_at, started_at, closed_at
 		FROM issues WHERE id = ?
 	`, id)
 	i, err := scanIssue(row, false)
@@ -195,12 +290,17 @@ func (s *Store) Show(ctx context.Context, id string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
+	children, err := s.loadChildren(ctx, id)
+	if err != nil {
+		return Issue{}, err
+	}
 	notes, err := s.loadNotes(ctx, id)
 	if err != nil {
 		return Issue{}, err
 	}
 	i.Blockers = blockers
 	i.Blocking = blocking
+	i.Children = children
 	i.Notes = notes
 	return i, nil
 }
@@ -242,6 +342,15 @@ func (s *Store) loadBlocking(ctx context.Context, id string) ([]IssueRef, error)
 	`, id)
 }
 
+func (s *Store) loadChildren(ctx context.Context, id string) ([]IssueRef, error) {
+	return s.loadRefs(ctx, `
+		SELECT id, title, status, priority, kind
+		FROM issues
+		WHERE parent_id = ?
+		ORDER BY priority ASC, id ASC
+	`, id)
+}
+
 func (s *Store) loadNotes(ctx context.Context, id string) ([]Note, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, body, created_at FROM issue_notes
@@ -263,14 +372,12 @@ func (s *Store) loadNotes(ctx context.Context, id string) ([]Note, error) {
 	return out, rows.Err()
 }
 
-// IssueNotes returns the notes of one issue in display order. It backs the
-// export snapshot and the sync merge.
+// IssueNotes returns the notes of one issue in display order.
 func (s *Store) IssueNotes(ctx context.Context, issueID string) ([]Note, error) {
 	return s.loadNotes(ctx, issueID)
 }
 
-// IssueDeps returns every dependency edge with its kind. It backs the export
-// snapshot and the sync merge (union by triple).
+// IssueDeps returns every dependency edge with its kind.
 func (s *Store) IssueDeps(ctx context.Context) ([]Dep, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT blocker_id, blocked_id, kind FROM issue_deps
@@ -294,495 +401,12 @@ func (s *Store) IssueDeps(ctx context.Context) ([]Dep, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) Ready(ctx context.Context) ([]Issue, error) {
-	q := `SELECT i.id, i.title, i.body, i.acceptance, i.status, i.priority, i.kind, i.assignee,
-			i.created_at, i.updated_at, i.started_at, i.closed_at, 1 AS ready_flag
-		FROM issues i
-		WHERE i.status = 'open' AND NOT EXISTS (
-			SELECT 1 FROM issue_deps d
-			INNER JOIN issues b ON b.id = d.blocker_id
-			WHERE d.blocked_id = i.id AND d.kind = 'blocks' AND b.status <> 'done'
-		)
-		ORDER BY i.priority ASC, i.id ASC`
-	rows, err := s.DB.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Issue
-	for rows.Next() {
-		i, err := scanIssueWithReady(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, i)
-	}
-	if out == nil {
-		out = []Issue{}
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) firstIncompleteBlocker(ctx context.Context, blockedID string) (string, error) {
-	var id string
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT b.id FROM issue_deps d
-		INNER JOIN issues b ON b.id = d.blocker_id
-		WHERE d.blocked_id = ? AND d.kind = 'blocks' AND b.status <> 'done'
-		ORDER BY b.id ASC
-		LIMIT 1
-	`, blockedID).Scan(&id)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
-func (s *Store) firstBlockerID(ctx context.Context, blockedID string) (string, error) {
-	var id string
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT b.id FROM issue_deps d
-		INNER JOIN issues b ON b.id = d.blocker_id
-		WHERE d.blocked_id = ? AND d.kind = 'blocks'
-		ORDER BY b.id ASC
-		LIMIT 1
-	`, blockedID).Scan(&id)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
-func (s *Store) ReclaimStaleActive(ctx context.Context, ttl time.Duration) error {
-	if ttl <= 0 {
-		ttl = defaultStaleActive
-	}
-	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339)
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'open', assignee = NULL, updated_at = ?
-		WHERE status = 'active' AND updated_at < ?
-	`, nowRFC3339(), cutoff)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return nil
-	}
-	return s.Commit(ctx, "issue reclaim stale active")
-}
-
-func (s *Store) firstReadyID(ctx context.Context) (string, error) {
-	var id string
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT i.id FROM issues i
-		WHERE `+issueReadyWhere+`
-		ORDER BY i.priority ASC, i.id ASC
-		LIMIT 1
-	`).Scan(&id)
-	if err == sql.ErrNoRows {
-		return "", ErrNoReady
-	}
-	return id, err
-}
-
-func (s *Store) ClaimNext(ctx context.Context, by string) (Issue, error) {
-	_ = s.ReclaimStaleActive(ctx, defaultStaleActive)
-	id, err := s.firstReadyID(ctx)
-	if err != nil {
-		return Issue{}, err
-	}
-	return s.Claim(ctx, id, by)
-}
-
-func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return s.ClaimNext(ctx, by)
-	}
-	if err := validateIssueID(id); err != nil {
-		return Issue{}, err
-	}
-	by = strings.TrimSpace(by)
-	if by == "" {
-		by = "fabrik"
-	}
-	if err := validateAssignee(by); err != nil {
-		return Issue{}, err
-	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	switch i.Status {
-	case "active":
-		return Issue{}, &ErrIssueStatus{ID: id, Status: "active"}
-	case "done":
-		return Issue{}, &ErrIssueStatus{ID: id, Status: "done"}
-	}
-	if !i.Ready {
-		blocker, err := s.firstIncompleteBlocker(ctx, id)
-		if err != nil {
-			return Issue{}, err
-		}
-		if blocker == "" {
-			blocker, err = s.firstBlockerID(ctx, id)
-			if err != nil {
-				return Issue{}, err
-			}
-		}
-		return Issue{}, &ErrIssueBlocked{ID: id, BlockerID: blocker}
-	}
-	ts := nowRFC3339()
-	started := ts
-	if i.StartedAt != nil && *i.StartedAt != "" {
-		started = *i.StartedAt
-	}
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'active', assignee = ?, started_at = ?, updated_at = ?
-		WHERE id = ? AND status = 'open'
-	`, by, started, ts, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return Issue{}, &ErrClaimLost{ID: id}
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue claim %s", id)); err != nil {
-		return Issue{}, err
-	}
-	i.Status = "active"
-	i.Assignee = &by
-	i.StartedAt = &started
-	i.UpdatedAt = ts
-	i.Ready = false
-	return i, nil
-}
-
-func (s *Store) Unclaim(ctx context.Context, id, by string, force bool) (Issue, error) {
-	if err := validateIssueID(id); err != nil {
-		return Issue{}, err
-	}
-	by = strings.TrimSpace(by)
-	if by == "" {
-		by = "fabrik"
-	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	if i.Status != "active" {
-		return Issue{}, &ErrIssueStatus{ID: id, Status: i.Status}
-	}
-	if !force && i.Assignee != nil && *i.Assignee != by {
-		return Issue{}, &ErrNotAssignee{ID: id, Assignee: *i.Assignee}
-	}
-	ts := nowRFC3339()
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'open', assignee = NULL, updated_at = ?
-		WHERE id = ? AND status = 'active'
-	`, ts, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Issue{}, &ErrClaimLost{ID: id}
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue unclaim %s", id)); err != nil {
-		return Issue{}, err
-	}
-	return s.Get(ctx, id)
-}
-
-func (s *Store) allBlockersDone(ctx context.Context, blockedID string) (bool, error) {
-	blocker, err := s.firstIncompleteBlocker(ctx, blockedID)
-	if err != nil {
-		return false, err
-	}
-	return blocker == "", nil
-}
-
-func (s *Store) unblockDependents(ctx context.Context, blockerID string, ts string) error {
-	rows, err := s.DB.QueryContext(ctx, `
-		SELECT d.blocked_id FROM issue_deps d
-		WHERE d.blocker_id = ? AND d.kind = 'blocks'
-	`, blockerID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var dependents []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		dependents = append(dependents, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, depID := range dependents {
-		var status string
-		err := s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, depID).Scan(&status)
-		if err != nil {
-			return err
-		}
-		if status != "blocked" {
-			continue
-		}
-		ok, err := s.allBlockersDone(ctx, depID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		_, err = s.DB.ExecContext(ctx, `
-			UPDATE issues SET status = 'open', started_at = NULL, updated_at = ? WHERE id = ?
-		`, ts, depID)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) CloseIssue(ctx context.Context, id string, reason string) (CloseResult, error) {
-	return s.CloseIssueBy(ctx, id, reason, "", false)
-}
-
-func (s *Store) CloseIssueBy(ctx context.Context, id, reason, by string, force bool) (CloseResult, error) {
-	if err := validateIssueID(id); err != nil {
-		return CloseResult{}, err
-	}
-	reason = strings.TrimSpace(reason)
-	if err := validateCloseReason(reason); err != nil {
-		return CloseResult{}, err
-	}
-	by = strings.TrimSpace(by)
-	i, err := s.Get(ctx, id)
-	if err != nil {
-		return CloseResult{}, err
-	}
-	if i.Status == "done" {
-		return CloseResult{}, &ErrIssueStatus{ID: id, Status: "done"}
-	}
-	if i.Status == "active" && by != "" && !force {
-		if i.Assignee == nil || *i.Assignee != by {
-			assignee := ""
-			if i.Assignee != nil {
-				assignee = *i.Assignee
-			}
-			return CloseResult{}, &ErrNotAssignee{ID: id, Assignee: assignee}
-		}
-	}
-	ts := nowRFC3339()
-	noteID := ""
-	if reason != "" {
-		noteID, err = store.NewHashID("n-")
-		if err != nil {
-			return CloseResult{}, err
-		}
-		seq, err := s.nextSeq(ctx)
-		if err != nil {
-			return CloseResult{}, err
-		}
-		_, err = s.DB.ExecContext(ctx, `
-			INSERT INTO issue_notes (id, issue_id, body, created_at, seq) VALUES (?, ?, ?, ?, ?)
-		`, noteID, id, reason, ts, seq)
-		if err != nil {
-			return CloseResult{}, err
-		}
-	}
-	_, err = s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?
-	`, ts, ts, id)
-	if err != nil {
-		return CloseResult{}, err
-	}
-	if err := s.unblockDependents(ctx, id, ts); err != nil {
-		return CloseResult{}, err
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue close %s", id)); err != nil {
-		return CloseResult{}, err
-	}
-	i.Status = "done"
-	i.ClosedAt = &ts
-	i.UpdatedAt = ts
-	i.Ready = false
-	return CloseResult{Issue: i, NoteID: noteID}, nil
-}
-
-func (s *Store) depWouldCycle(ctx context.Context, blocked, blocker string) (string, error) {
-	seen := map[string]bool{}
-	var dfs func(string) (string, error)
-	dfs = func(id string) (string, error) {
-		if seen[id] {
-			return id, nil
-		}
-		seen[id] = true
-		rows, err := s.DB.QueryContext(ctx, `
-			SELECT blocker_id FROM issue_deps WHERE blocked_id = ? AND kind = 'blocks'
-		`, id)
-		if err != nil {
-			return "", err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var bid string
-			if err := rows.Scan(&bid); err != nil {
-				return "", err
-			}
-			if bid == blocker {
-				return blocker, nil
-			}
-			c, err := dfs(bid)
-			if err != nil {
-				return "", err
-			}
-			if c != "" {
-				return c, nil
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return "", err
-		}
-		return "", nil
-	}
-	return dfs(blocked)
-}
-
-func (s *Store) Dep(ctx context.Context, blocked, blocker, kind string) (DepResult, error) {
-	if err := validateIssueID(blocked); err != nil {
-		return DepResult{}, err
-	}
-	if err := validateIssueID(blocker); err != nil {
-		return DepResult{}, err
-	}
-	if kind == "" {
-		kind = "blocks"
-	}
-	if err := validateDepKind(kind); err != nil {
-		return DepResult{}, err
-	}
-	if blocked == blocker {
-		return DepResult{}, &ErrDepSelf{}
-	}
-	if _, err := s.Get(ctx, blocked); err != nil {
-		return DepResult{}, err
-	}
-	if _, err := s.Get(ctx, blocker); err != nil {
-		return DepResult{}, err
-	}
-	var exists int
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM issue_deps WHERE blocker_id = ? AND blocked_id = ? AND kind = ?
-	`, blocker, blocked, kind).Scan(&exists)
-	if err != nil {
-		return DepResult{}, err
-	}
-	if exists > 0 {
-		i, err := s.Get(ctx, blocked)
-		if err != nil {
-			return DepResult{}, err
-		}
-		return DepResult{Issue: i, AlreadyExists: true}, nil
-	}
-	if kind == "blocks" {
-		c, err := s.depWouldCycle(ctx, blocked, blocker)
-		if err != nil {
-			return DepResult{}, err
-		}
-		if c != "" {
-			return DepResult{}, &ErrDepCycle{ID: c}
-		}
-	}
-	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issue_deps (blocker_id, blocked_id, kind) VALUES (?, ?, ?)
-	`, blocker, blocked, kind)
-	if err != nil {
-		return DepResult{}, err
-	}
-	ts := nowRFC3339()
-	if kind == "blocks" {
-		var blockerStatus, blockedStatus string
-		err = s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocker).Scan(&blockerStatus)
-		if err != nil {
-			return DepResult{}, err
-		}
-		err = s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&blockedStatus)
-		if err != nil {
-			return DepResult{}, err
-		}
-		if blockerStatus != "done" && blockedStatus == "open" {
-			_, err = s.DB.ExecContext(ctx, `
-				UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?
-			`, ts, blocked)
-			if err != nil {
-				return DepResult{}, err
-			}
-		}
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue dep %s %s", blocked, blocker)); err != nil {
-		return DepResult{}, err
-	}
-	i, err := s.Get(ctx, blocked)
-	if err != nil {
-		return DepResult{}, err
-	}
-	return DepResult{Issue: i, AlreadyExists: false}, nil
-}
-
-func (s *Store) Note(ctx context.Context, issueID, body string) (Note, error) {
-	if err := validateIssueID(issueID); err != nil {
-		return Note{}, err
-	}
-	body = strings.TrimSpace(body)
-	if err := validateNoteBody(body); err != nil {
-		return Note{}, err
-	}
-	if _, err := s.Get(ctx, issueID); err != nil {
-		return Note{}, err
-	}
-	id, err := store.NewHashID("n-")
-	if err != nil {
-		return Note{}, err
-	}
-	ts := nowRFC3339()
-	seq, err := s.nextSeq(ctx)
-	if err != nil {
-		return Note{}, err
-	}
-	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issue_notes (id, issue_id, body, created_at, seq) VALUES (?, ?, ?, ?, ?)
-	`, id, issueID, body, ts, seq)
-	if err != nil {
-		return Note{}, err
-	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID)
-	if err != nil {
-		return Note{}, err
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue note %s", id)); err != nil {
-		return Note{}, err
-	}
-	return Note{ID: id, IssueID: issueID, Body: body, CreatedAt: ts}, nil
-}
-
-// CountIssues mirrors doltstore.CountIssues for the loop snapshot.
+// CountIssues returns counts of unfinished (not done/cancelled) and finished issues.
 func (s *Store) CountIssues(ctx context.Context) (unfinished, done int, err error) {
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status <> 'done'`).Scan(&unfinished)
+	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status NOT IN ('done', 'cancelled')`).Scan(&unfinished)
 	if err != nil {
 		return 0, 0, err
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status = 'done'`).Scan(&done)
+	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status IN ('done', 'cancelled')`).Scan(&done)
 	return unfinished, done, err
 }

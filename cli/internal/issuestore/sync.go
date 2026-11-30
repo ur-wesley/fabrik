@@ -150,6 +150,19 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	if e.Assignee != nil && strings.TrimSpace(*e.Assignee) != "" {
 		assignee = sql.NullString{String: strings.TrimSpace(*e.Assignee), Valid: true}
 	}
+	parentID := sql.NullString{}
+	if e.ParentID != nil && strings.TrimSpace(*e.ParentID) != "" {
+		parentID = sql.NullString{String: strings.TrimSpace(*e.ParentID), Valid: true}
+	}
+	reporter := sql.NullString{}
+	if e.Reporter != nil && strings.TrimSpace(*e.Reporter) != "" {
+		reporter = sql.NullString{String: strings.TrimSpace(*e.Reporter), Valid: true}
+	}
+	labels, err := NormalizeLabels(e.Labels)
+	if err != nil {
+		labels = nil
+	}
+	labelsJSON := encodeLabelsJSON(labels)
 	started := sql.NullString{}
 	if e.StartedAt != nil && strings.TrimSpace(*e.StartedAt) != "" {
 		started = sql.NullString{String: strings.TrimSpace(*e.StartedAt), Valid: true}
@@ -160,14 +173,14 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	}
 	var have string
 	var haveUpdated string
-	err := s.DB.QueryRowContext(ctx, `SELECT id, updated_at FROM issues WHERE id = ?`, e.ID).Scan(&have, &haveUpdated)
+	err = s.DB.QueryRowContext(ctx, `SELECT id, updated_at FROM issues WHERE id = ?`, e.ID).Scan(&have, &haveUpdated)
 	if err == sql.ErrNoRows {
 		_, err = s.DB.ExecContext(ctx, `
 			INSERT INTO issues (id, title, body, acceptance, status, priority, kind, assignee,
-				created_at, updated_at, started_at, closed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
-			assignee, e.CreatedAt, e.UpdatedAt, started, closed,
+			assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed,
 		)
 		if err != nil {
 			return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)
@@ -182,10 +195,10 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	}
 	_, err = s.DB.ExecContext(ctx, `
 		UPDATE issues SET title = ?, body = ?, acceptance = ?, status = ?, priority = ?,
-			kind = ?, assignee = ?, created_at = ?, updated_at = ?,
-			started_at = ?, closed_at = ? WHERE id = ?`,
+			kind = ?, assignee = ?, parent_id = ?, labels = ?, reporter = ?,
+			created_at = ?, updated_at = ?, started_at = ?, closed_at = ? WHERE id = ?`,
 		e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
-		assignee, e.CreatedAt, e.UpdatedAt, started, closed, e.ID,
+		assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed, e.ID,
 	)
 	if err != nil {
 		return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)

@@ -25,7 +25,7 @@ fabrik [-C repo] issue note <id> <body> [--json]
 
 ## Stored rows
 
-One new `issue_notes` row. Touch issue `updated_at`. `DOLT_COMMIT` (`issue note <note-id>`) and export. Status does not change.
+One new `issue_notes` row. Touch issue `updated_at`. `SQLite transaction commit and optional export
 
 ## JSON result
 

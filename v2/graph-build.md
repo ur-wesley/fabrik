@@ -41,7 +41,7 @@ Other files are ignored. A file over 1 MiB is skipped and recorded in `graph_fil
 
 ## Stored rows
 
-Writes only to `.fabrik/graph.db`. No Dolt commit.
+Writes only to `.fabrik/graph.db`. No git commit of export snapshot.
 
 For each parsed file whose mtime differs from `graph_files`, or that is not in `graph_files`:
 

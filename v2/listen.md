@@ -74,7 +74,7 @@ GET /issue?repo=/abs/path/to/repo&id=f-m3n4o5p6
 
 | topic | When | repo |
 | --- | --- | --- |
-| `issues` | Dolt issue write committed | absolute repo root |
+| `issues` | Issue write committed to SQLite | absolute repo root |
 | `memory` | memory.db write committed | `""` |
 | `graph` | graph.db write committed | absolute repo root |
 
@@ -84,4 +84,4 @@ After successful mutating `fabrik issue`, `fabrik mem`, `fabrik graph build`, or
 
 ## bd-neon
 
-Prefer SSE when `listen.json` exists. Fall back to mtime watch on `.fabrik/dolt/`, `graph.db`, `memory.db` when not.
+Prefer SSE when `listen.json` exists. Fall back to mtime watch on `.fabrik/issues.db`, `graph.db`, `memory.db` when not.

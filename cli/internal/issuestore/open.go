@@ -7,22 +7,15 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
 	"github.com/ur-wesley/fabrik/cli/internal/sqliteutil"
 	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-// Store is the SQLite-backed issue store. The CRUD below mirrors
-// doltstore.Store (same SQL, same Ready semantics); only the open path and
-// the commit step differ: SQLite needs no version-control commit.
 type Store struct {
 	Repo string
 	DB   *sql.DB
 }
-
-// CreateInput mirrors doltstore.CreateInput.
-type CreateInput = doltstore.CreateInput
 
 // Open opens (creating on demand) the .fabrik/issues.db SQLite store under
 // repoRoot and applies pending sql/issues migrations.
@@ -64,8 +57,6 @@ func (s *Store) RepoPath() string {
 	return s.Repo
 }
 
-// Commit is a no-op kept for API parity with doltstore.Store: SQLite writes
-// are durable without a version-control commit step.
 func (s *Store) Commit(_ context.Context, _ string) error {
 	return nil
 }

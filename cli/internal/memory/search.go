@@ -15,7 +15,9 @@ import (
 type SearchOptions struct {
 	Query   string
 	Limit   int
+	Offset  int
 	Project string
+	Kind    string
 	// AllProjects mirrors the mem_search all_projects argument
 	// (default true when Project is omitted). When Project is set,
 	// results narrow to that project regardless of this flag.
@@ -34,6 +36,10 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 	if limit < 1 || limit > 100 {
 		return nil, clierr.Usage("fabrik: --limit must be between 1 and 100")
 	}
+	offset := opt.Offset
+	if offset < 0 {
+		return nil, clierr.Usage("fabrik: --offset must be >= 0")
+	}
 
 	db, _, err := openDB(ctx, false)
 	if err != nil {
@@ -47,19 +53,14 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 	}
 	defer releaseDB(db)
 
+	var matchedProjects []string
 	if opt.Project != "" {
 		projects, err := listProjects(ctx, db)
 		if err != nil {
 			return nil, err
 		}
-		found := false
-		for _, p := range projects {
-			if p == opt.Project {
-				found = true
-				break
-			}
-		}
-		if !found {
+		matchedProjects = matchProjects(projects, opt.Project)
+		if len(matchedProjects) == 0 {
 			return nil, fmt.Errorf("%w\nknown: %s", ErrProjectNotFound, strings.Join(projects, ", "))
 		}
 	}
@@ -70,12 +71,16 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 		INNER JOIN observations_fts fts ON o.rowid = fts.rowid
 		WHERE observations_fts MATCH ? AND o.deleted_at IS NULL`
 	args := []any{ftsQ}
-	if opt.Project != "" {
-		q += ` AND o.project = ?`
-		args = append(args, opt.Project)
+	if pClause, pArgs := projectFilterSQL("o.project", matchedProjects); pClause != "" {
+		q += pClause
+		args = append(args, pArgs...)
 	}
-	q += ` ORDER BY bm25(observations_fts), o.created_at DESC LIMIT ?`
-	args = append(args, limit)
+	if opt.Kind != "" {
+		q += ` AND o.kind = ?`
+		args = append(args, opt.Kind)
+	}
+	q += ` ORDER BY bm25(observations_fts), o.created_at DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {

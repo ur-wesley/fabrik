@@ -1,5 +1,5 @@
 -- Fabrik v2 machine memory (~/.fabrik/memory.db).
--- Not in repo. Not synced by fabrik dolt push.
+-- Not in repo. Not synced by fabrik sync push.
 -- Override directory with FABRIK_MEMORY_DIR (default ~/.fabrik).
 
 CREATE TABLE IF NOT EXISTS sessions (

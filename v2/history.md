@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Show how one issue or note changed across Dolt commits. Memory rows (`s-`, `o-`) are not in Dolt; use `fabrik mem get` and SQLite backups for machine memory.
+Show how one issue or note changed across git commit of export snapshots. Memory rows (`s-`, `o-`) are not in issues.db; use `fabrik mem get` and SQLite backups for machine memory.
 
 ## Who calls it
 
@@ -22,7 +22,7 @@ The id must exist in the current branch history (at least one version).
 
 ## Stored rows
 
-Read-only. `SELECT * FROM dolt_history_<table> WHERE id = ?` for the matching table, ordered by commit date.
+Read-only. `SELECT * FROM issue row history_<table> WHERE id = ?` for the matching table, ordered by commit date.
 
 ## JSON result
 

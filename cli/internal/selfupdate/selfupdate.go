@@ -12,16 +12,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"golang.org/x/mod/semver"
 
+	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/platform"
 	"github.com/ur-wesley/fabrik/cli/internal/ui"
 	"github.com/ur-wesley/fabrik/cli/internal/version"
@@ -35,10 +38,11 @@ const (
 
 // Config mirrors the CLI flags.
 type Config struct {
-	CheckOnly   bool   // --check: report only
-	WantVersion string // --version: pin tag (default: latest)
-	Yes         bool
-	DryRun      bool
+	CheckOnly         bool   // --check: report only
+	WantVersion       string // --version: pin tag (default: latest)
+	Yes               bool
+	DryRun            bool
+	AllowFreshInstall bool // allow installing when Deps.ExecPath does not exist yet
 }
 
 // Deps are injectable seams.
@@ -232,6 +236,15 @@ func Update(ctx context.Context, cfg Config, d Deps) error {
 	if err := verify(bin, sum); err != nil {
 		return err
 	}
+	if cfg.AllowFreshInstall {
+		if _, statErr := os.Stat(d.ExecPath); errors.Is(statErr, os.ErrNotExist) {
+			if err := installFresh(d.ExecPath, bin); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Installed %s at %s\n", rel.Tag, d.ExecPath)
+			return nil
+		}
+	}
 	note, err := swap(d.ExecPath, bin)
 	if err != nil {
 		return err
@@ -240,6 +253,23 @@ func Update(ctx context.Context, cfg Config, d Deps) error {
 		fmt.Fprintf(out, "%s\n", note)
 	}
 	fmt.Fprintf(out, "Updated to %s (previous binary kept at %s.old)\n", rel.Tag, d.ExecPath)
+	return nil
+}
+
+// installFresh atomically places bin at dst when dst does not yet exist.
+func installFresh(dst, bin string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("create install dir: %w", err)
+	}
+	staged := dst + ".new"
+	_ = os.Remove(staged)
+	if err := fileutil.CopyFile(bin, staged, fileutil.ExePerm); err != nil {
+		return fmt.Errorf("stage binary: %w", err)
+	}
+	if err := os.Rename(staged, dst); err != nil {
+		_ = os.Remove(staged)
+		return fmt.Errorf("install binary: %w", err)
+	}
 	return nil
 }
 

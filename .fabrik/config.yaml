@@ -3,6 +3,7 @@ apps:
   - pi
   - antigravity
   - opencode
+  - deepseek
 
 agent: pi
 

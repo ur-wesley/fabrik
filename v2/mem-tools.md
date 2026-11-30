@@ -37,7 +37,7 @@ Returns:
 
 Arguments: `query`, optional `limit`, optional `project`, optional `all_projects` (default true when `project` omitted).
 
-FTS5 on `memory.db`. No Dolt. No repo `graph.db`.
+FTS5 on `memory.db`. No issue store. No repo `graph.db`.
 
 ### mem_get_observation
 
@@ -47,7 +47,7 @@ Argument: `id` (`o-…`).
 
 Arguments: `title`, `content`, `kind`, optional `topic_key`, optional `symbol_id`, optional `capture_prompt`.
 
-Sets `project` from cwd repo root (walk up to `.fabrik/dolt`) or empty string. SQLite insert + FTS sync. **No** `fabrik dolt push`.
+Sets `project` from cwd repo root (walk up to `.fabrik/issues.db`) or empty string. SQLite insert + FTS sync. **No** `fabrik sync push`.
 
 ### mem_update / mem_delete
 
@@ -67,7 +67,7 @@ Prompt observation linked to open session + `project` label.
 
 ### mem_stats
 
-Machine totals + project list. No Dolt commit hash.
+Machine totals + project list. No git commit of export snapshot hash.
 
 ### mem_suggest_topic_key
 

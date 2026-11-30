@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Merge another Dolt branch into the current branch. Used after parallel work on Dolt branches, not after `dolt pull` (pull merges remote commits automatically when possible).
+Merge another git branch into the current branch. Used after parallel work on git branches, not after `sync pull` (pull merges remote commits automatically when possible).
 
 ## Who calls it
 
@@ -23,7 +23,7 @@ fabrik [-C repo] vc merge <branch> [--strategy ours|theirs] [--json]
 
 ## Stored rows
 
-`DOLT_MERGE` with conflict resolution per Dolt rules. On success, one merge commit.
+`git merge
 
 ## JSON result
 

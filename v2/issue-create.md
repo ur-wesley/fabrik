@@ -33,7 +33,7 @@ The title is one argument. Quoting is the caller's job.
 
 ## Stored rows
 
-One new `issues` row with a hash id. Status `open`. Then `DOLT_COMMIT` with message `issue create <id>`, then [export.md](export.md). No deps and no notes.
+One new `issues` row with a hash id. Status `open`. Then `SQLite transaction commit and optional export
 
 `ready` is true on the returned object because a new issue has no blockers.
 

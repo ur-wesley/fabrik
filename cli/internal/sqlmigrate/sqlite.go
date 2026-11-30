@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -14,9 +16,21 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/sqliteutil"
 )
 
+var backupSeq uint64
+
+func newBackupPath(dbPath string) string {
+	seq := atomic.AddUint64(&backupSeq, 1)
+	return fmt.Sprintf("%s.bak.%d.%d.%d", dbPath, os.Getpid(), time.Now().UnixNano(), seq)
+}
+
 // ApplySQLite runs pending migrations for kind (memory or graph) on dbPath.
 // The returned bool is true when the database file was created or any migration ran.
 func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
+	dbPath = filepath.Clean(dbPath)
+	mu := lockForDBPath(dbPath)
+	mu.Lock()
+	defer mu.Unlock()
+
 	files, err := listMigrations(kind)
 	if err != nil {
 		return false, err
@@ -37,7 +51,7 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 	}
 
 	var backedUp bool
-	backupPath := dbPath + ".bak"
+	backupPath := newBackupPath(dbPath)
 
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
@@ -99,7 +113,7 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 	}
 
 	for _, f := range pending {
-		if err := applyOneSQLite(ctx, db, f); err != nil {
+		if _, err := applyOneSQLite(ctx, db, f); err != nil {
 			_ = db.Close()
 			if backedUp {
 				restoreSQLiteFiles(dbPath, backupPath)
@@ -141,24 +155,41 @@ func stringsTableMissing(err error) bool {
 	return strings.Contains(msg, "no such table") || strings.Contains(msg, "table not found")
 }
 
-func applyOneSQLite(ctx context.Context, db *sql.DB, f migrationFile) error {
-	tx, err := db.BeginTx(ctx, nil)
+func applyOneSQLite(ctx context.Context, db *sql.DB, f migrationFile) (bool, error) {
+	if _, err := db.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return false, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = db.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	var exists int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, f.Version).Scan(&exists)
 	if err != nil {
-		return err
+		if !stringsTableMissing(err) {
+			return false, err
+		}
+		exists = 0
 	}
-	if _, err := tx.ExecContext(ctx, f.SQL); err != nil {
-		_ = tx.Rollback()
-		return err
+	if exists > 0 {
+		return false, nil
 	}
-	_, err = tx.ExecContext(ctx,
+	if _, err := db.ExecContext(ctx, f.SQL); err != nil {
+		return false, err
+	}
+	if _, err := db.ExecContext(ctx,
 		`INSERT INTO schema_migrations (version, filename, applied_at) VALUES (?, ?, ?)`,
 		f.Version, f.Filename, AppliedAt(),
-	)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
+	); err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	if _, err := db.ExecContext(ctx, `COMMIT`); err != nil {
+		return false, err
+	}
+	committed = true
+	return true, nil
 }
 
 // sqliteSidecars lists the WAL sidecar suffixes shadowing a main db file.

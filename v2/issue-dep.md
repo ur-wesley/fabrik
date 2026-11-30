@@ -36,7 +36,7 @@ For `kind=blocks` only: when the insert is new and the blocker is not `done` and
 
 `relates` never changes status and does not affect `issue ready`.
 
-When the blocked issue is `active` or `done`, the dep is still stored and the status is left alone. Then `DOLT_COMMIT` (`issue dep <blocked> <blocker>`) and export.
+When the blocked issue is `active` or `done`, the dep is still stored and the status is left alone. Then `SQLite transaction commit and optional export
 
 ## JSON result
 

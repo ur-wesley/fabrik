@@ -14,7 +14,7 @@ fabrik mem session start [--json]
 
 If any session has `ended_at` null, return it (no write).
 
-Else insert session in `memory.db`, SQLite commit. **No** Dolt.
+Else insert session in `memory.db`, SQLite commit. **No** issue export.
 
 ## JSON result
 

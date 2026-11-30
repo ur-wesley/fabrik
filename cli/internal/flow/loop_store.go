@@ -13,4 +13,6 @@ type LoopStore interface {
 	Close() error
 }
 
-var OpenLoopStore func(ctx context.Context, repo string) (LoopStore, error)
+// LoopIssueSummary/LoopStore are injected through Deps.OpenStore so packages do
+// not rely on package-level init() globals.
+

@@ -32,7 +32,7 @@ The issue must be ready: status `open`, every `blocks` blocker `done`. Then:
 - `started_at` becomes now if it was null
 - `updated_at` becomes now
 
-Then `DOLT_COMMIT` (`issue claim <id>`) and export. No note is added. A second claim is an error.
+Then `SQLite transaction commit and optional export
 
 ## JSON result
 

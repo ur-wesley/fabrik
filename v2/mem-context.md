@@ -27,7 +27,7 @@ Fixed limits: 1 session row, 20 observations.
 
 ## Stored rows
 
-Read-only from `~/.fabrik/memory.db`. FTS is in the same file; no rebuild from Dolt.
+Read-only from `~/.fabrik/memory.db`. FTS is in the same file; no rebuild from issues.db.
 
 MCP `mem_context` — same rules; optional `project` argument.
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-List recent Dolt commits on the current branch.
+List recent git commit of export snapshots on the current branch.
 
 ## Who calls it
 
@@ -22,7 +22,7 @@ None.
 
 ## Stored rows
 
-Read-only. `SELECT * FROM dolt_log LIMIT n`.
+Read-only. `SELECT * FROM git log
 
 ## JSON result
 

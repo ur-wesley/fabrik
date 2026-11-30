@@ -8,12 +8,12 @@ import (
 )
 
 // HistoryVersion is one row snapshot. SQLite keeps no per-commit version
-// history (that was Dolt's dolt_history_* system tables), so History returns
+// history (legacy engines had per-table history), so History returns
 // the current row as the single version; the shape stays compatible with the
 // `fabrik history` text/JSON output.
 type HistoryVersion map[string]interface{}
 
-// HistoryResult mirrors doltstore.HistoryResult.
+// HistoryResult mirrors issuestore.HistoryResult.
 type HistoryResult struct {
 	ID       string           `json:"id"`
 	Table    string           `json:"table"`

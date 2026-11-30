@@ -6,18 +6,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
-// Store is the issue-store surface the export snapshot needs. Both the
-// SQLite issuestore and the legacy doltstore satisfy it, so `dolt pull`
-// keeps exporting while the day-to-day path uses SQLite.
+// Store is the issue-store surface the export snapshot needs.
 type Store interface {
-	List(ctx context.Context, statusFilter string) ([]doltstore.Issue, error)
-	IssueDeps(ctx context.Context) ([]doltstore.Dep, error)
-	IssueNotes(ctx context.Context, issueID string) ([]doltstore.Note, error)
+	List(ctx context.Context, statusFilter string) ([]issuestore.Issue, error)
+	IssueDeps(ctx context.Context) ([]issuestore.Dep, error)
+	IssueNotes(ctx context.Context, issueID string) ([]issuestore.Note, error)
 	RepoPath() string
 }
 
@@ -25,8 +22,15 @@ type Store interface {
 // record per issue (row + dep edges + notes). Every line still decodes as a
 // plain issue object; the extra deps/notes keys drive the last-write-wins
 // merge on import (see issuestore.ImportFile). The file is git-tracked: it
-// is the cross-machine sync unit now that Dolt remotes are gone.
+// is the cross-machine sync unit.
 func Issues(ctx context.Context, st Store) (int, error) {
+	if s, ok := st.(*issuestore.Store); ok {
+		return s.ExportIssues(ctx)
+	}
+	return writeIssuesJSONL(ctx, st)
+}
+
+func writeIssuesJSONL(ctx context.Context, st Store) (int, error) {
 	issues, err := st.List(ctx, "")
 	if err != nil {
 		return 0, err
@@ -35,7 +39,7 @@ func Issues(ctx context.Context, st Store) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	byBlocked := map[string][]doltstore.Dep{}
+	byBlocked := map[string][]issuestore.Dep{}
 	for _, d := range deps {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
@@ -57,10 +61,10 @@ func Issues(ctx context.Context, st Store) (int, error) {
 		}
 		rec := issuestore.Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
 		if rec.Deps == nil {
-			rec.Deps = []doltstore.Dep{}
+			rec.Deps = []issuestore.Dep{}
 		}
 		if rec.Notes == nil {
-			rec.Notes = []doltstore.Note{}
+			rec.Notes = []issuestore.Note{}
 		}
 		for i := range rec.Notes {
 			rec.Notes[i].IssueID = iss.ID

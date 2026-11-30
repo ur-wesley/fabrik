@@ -2,6 +2,8 @@ package memory
 
 import (
 	"os"
+	"path"
+	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
@@ -22,4 +24,55 @@ func CurrentProject(cwd string) CurrentProjectResult {
 		return CurrentProjectResult{Project: v, Source: "env"}
 	}
 	return CurrentProjectResult{Source: "none"}
+}
+
+// normalizeProjectKey canonicalizes path separators and Windows drive/UNC casing
+// so queries like "C:\Arbeit\fabrik" match stored git roots like "C:/Arbeit/fabrik".
+func normalizeProjectKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	isUNC := strings.HasPrefix(s, `\\`) || strings.HasPrefix(s, "//")
+	s = strings.ReplaceAll(s, `\`, "/")
+	s = path.Clean(s)
+	if isUNC && !strings.HasPrefix(s, "//") {
+		s = "/" + s
+	}
+	if isUNC || (len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z'))) {
+		s = strings.ToLower(s)
+	}
+	return s
+}
+
+// matchProjects returns every known stored project value matching query after normalization.
+func matchProjects(known []string, query string) []string {
+	want := normalizeProjectKey(query)
+	if want == "" {
+		return nil
+	}
+	var matched []string
+	for _, p := range known {
+		if normalizeProjectKey(p) == want {
+			matched = append(matched, p)
+		}
+	}
+	return matched
+}
+
+// projectFilterSQL builds an AND clause and positional args for one or more project strings.
+func projectFilterSQL(col string, projects []string) (string, []any) {
+	if len(projects) == 0 {
+		return "", nil
+	}
+	if len(projects) == 1 {
+		return " AND " + col + " = ?", []any{projects[0]}
+	}
+	placeholders := strings.Repeat("?,", len(projects))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(projects))
+	for i, p := range projects {
+		args[i] = p
+	}
+	return " AND " + col + " IN (" + placeholders + ")", args
 }

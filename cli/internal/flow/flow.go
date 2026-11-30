@@ -1,7 +1,7 @@
 // Package flow ports .fabrik/fabrik.sh + loop.sh to Go.
 //
 // Run mirrors fabrik.sh (setup gate, then PRD-or-TUI, then plan + build).
-// Loop mirrors loop.sh (poll ready issues in Dolt, opencode run with the embedded
+// Loop mirrors loop.sh (poll ready issues, opencode run with the embedded
 // PROMPT, opt-in git push via --push). Output goes to stdout only; no state.md.
 package flow
 
@@ -24,9 +24,10 @@ const prdPromptPrefix = "You are an expert product manager. Generate a detailed 
 
 // Deps are injectable seams (mirrors initer/installer).
 type Deps struct {
-	Exec  exec.Runner
-	Out   io.Writer
-	Sleep func(time.Duration)
+	Exec      exec.Runner
+	Out       io.Writer
+	Sleep     func(time.Duration)
+	OpenStore func(ctx context.Context, repo string) (LoopStore, error)
 }
 
 func (d *Deps) defaults() {
@@ -69,7 +70,7 @@ func resolveRepo(repo string) (string, error) {
 	return filepath.Abs(repo)
 }
 
-// CheckSetup gates on Fabrik v2 repo layout (.fabrik/dolt + config).
+// CheckSetup gates on Fabrik v2 repo layout (.fabrik/issues.db + config).
 func CheckSetup(repo string) error {
 	if _, ok := store.RepoRoot(repo); !ok {
 		return fmt.Errorf("Fabrik setup incomplete: no store (run fabrik init first)")
@@ -143,7 +144,7 @@ func currentBranch(ctx context.Context, r exec.Runner, repo string) string {
 	return branch
 }
 
-// Loop polls ready issues in Dolt and drives opencode runs until no unfinished
+// Loop polls ready issues and drives opencode runs until no unfinished
 // issues remain (build) or one pass completes (plan), capped by Max.
 // All commands run in the repo dir (RepoPath, default cwd).
 func Loop(ctx context.Context, cfg LoopConfig, d Deps) error {
@@ -159,7 +160,7 @@ func Loop(ctx context.Context, cfg LoopConfig, d Deps) error {
 	if err != nil {
 		return fmt.Errorf("prompt file hub/PROMPT_%s.md: %w", cfg.Mode, err)
 	}
-	if OpenLoopStore == nil {
+	if d.OpenStore == nil {
 		return fmt.Errorf("fabrik: loop store not configured")
 	}
 	branch := currentBranch(ctx, d.Exec, repo)
@@ -169,7 +170,7 @@ func Loop(ctx context.Context, cfg LoopConfig, d Deps) error {
 			fmt.Fprintf(d.Out, "Reached max iterations: %d\n", cfg.Max)
 			break
 		}
-		issueStore, err := OpenLoopStore(ctx, repo)
+		issueStore, err := d.OpenStore(ctx, repo)
 		if err != nil {
 			if err == store.ErrNoStore {
 				return err
