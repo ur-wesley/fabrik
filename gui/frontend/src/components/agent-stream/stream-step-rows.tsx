@@ -1,0 +1,435 @@
+import { Collapsible } from '@kobalte/core/collapsible';
+import { For, Show, type JSX } from 'solid-js';
+import { CreatedEntitiesStrip } from '../entity-links';
+import { extractCreatedEntitiesFromText } from '../../lib/entity-links';
+import { cn } from '../../lib/utils';
+import { FastTip, TruncateTip, TruncateTooltip } from '../ui/action-tooltip';
+import { RichMarkdown } from '../markdown';
+import { isRunningStatus, type StreamWorkStep } from './stream-coalescer';
+import { workStepDisplayLabel, workStepIconClass } from './work-summary';
+
+export interface StepViewProps {
+  readonly step: StreamWorkStep;
+  readonly streaming?: boolean;
+  readonly actionsDisabled?: boolean;
+  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+}
+
+export function stepStatusText(status: string | undefined, stepKind: string): string {
+  if (stepKind === 'error') {
+    return 'error';
+  }
+  const s = (status ?? '').trim().toLowerCase();
+  if (s === 'done' || s === 'completed' || s === 'complete' || s === 'success') {
+    return 'done';
+  }
+  if (s === 'cancelled' || s === 'canceled' || s === 'stopped' || s === 'interrupted') {
+    return 'cancelled';
+  }
+  if (s === 'error' || s === 'failed' || s === 'failure') {
+    return 'error';
+  }
+  return 'running';
+}
+
+export function stepBadgeClass(statusText: string): string {
+  if (statusText === 'error') {
+    return 'border-danger/30 bg-danger-bg text-danger';
+  }
+  if (statusText === 'cancelled') {
+    return 'border-line bg-panel text-muted';
+  }
+  if (statusText === 'done') {
+    return 'border-success/30 bg-success-bg text-success';
+  }
+  return 'border-accent/30 bg-accent-bg text-accent-text';
+}
+
+function stepIconClass(step: StreamWorkStep, status: string): string {
+  if (step.stepKind === 'activity') {
+    return 'i-mdi-information-outline text-muted';
+  }
+  if (status === 'error') {
+    return 'i-mdi-alert-circle-outline text-danger';
+  }
+  if (status === 'cancelled') {
+    return 'i-mdi-stop-circle-outline text-muted';
+  }
+  return workStepIconClass(step);
+}
+
+export function LivePulseDot(props: { readonly tone?: 'accent' | 'purple' }): JSX.Element {
+  return (
+    <span class="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+      <span
+        class={cn(
+          'size-1.5 animate-pulse rounded-pill',
+          props.tone === 'purple' ? 'bg-purple' : 'bg-accent',
+        )}
+      />
+    </span>
+  );
+}
+
+export function SplitStepLabel(props: {
+  readonly text: string;
+  readonly leadClass?: string;
+  readonly detailClass?: string;
+}): JSX.Element {
+  const split = (): { readonly lead: string; readonly detail: string | null } => {
+    const idx = props.text.indexOf(' · ');
+    if (idx <= 0) {
+      return { lead: props.text, detail: null };
+    }
+    return {
+      lead: props.text.slice(0, idx),
+      detail: props.text.slice(idx + 3),
+    };
+  };
+  return (
+    <Show
+      when={split().detail !== null}
+      fallback={<span class={props.leadClass}>{props.text}</span>}
+    >
+      <span class={props.leadClass}>{split().lead}</span>
+      <span class={cn('opacity-50', props.detailClass)}> · </span>
+      <span class={props.detailClass}>{split().detail}</span>
+    </Show>
+  );
+}
+
+export function stepHasExpandableBody(step: StreamWorkStep): boolean {
+  if (step.stepKind === 'thinking') {
+    return step.body.trim() !== '';
+  }
+  if (step.stepKind === 'activity') {
+    const body = step.body.trim();
+    const label = step.label.trim().toLowerCase();
+    return body !== '' && body.toLowerCase() !== label;
+  }
+  return (step.outputBody !== '' ? step.outputBody : step.body).trim() !== '';
+}
+
+function UniformWorkStepView(props: StepViewProps): JSX.Element {
+  const status = (): string => stepStatusText(props.step.status, props.step.stepKind);
+  const hasBody = (): boolean => stepHasExpandableBody(props.step);
+  const displayLabel = (): string => workStepDisplayLabel(props.step);
+  const defaultOpen = (): boolean =>
+    props.step.stepKind === 'thinking' &&
+    props.streaming === true &&
+    isRunningStatus(props.step.status);
+  return (
+    <div class={cn('py-0.5')}>
+      <Collapsible defaultOpen={defaultOpen()}>
+        <FastTip label={hasBody() ? 'Expand details' : ''} triggerClass="block w-full min-w-0">
+          <Collapsible.Trigger
+            class={cn(
+              'group flex w-full items-center gap-1.5 rounded-control px-1 py-0.5 text-left text-meta outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent',
+              hasBody() ? 'cursor-pointer hover:bg-panel/60' : 'cursor-default',
+            )}
+          >
+            <Show
+              when={status() === 'running'}
+              fallback={
+                <span
+                  class={cn('size-3.5 shrink-0', stepIconClass(props.step, status()))}
+                  aria-hidden="true"
+                />
+              }
+            >
+              <LivePulseDot tone={props.step.stepKind === 'thinking' ? 'purple' : 'accent'} />
+            </Show>
+            <span class={cn('min-w-0 flex-1 truncate')}>
+              <TruncateTip title={displayLabel()} triggerClass="block truncate">
+                <SplitStepLabel
+                  text={displayLabel()}
+                  leadClass="font-medium text-fg/85"
+                  detailClass={cn('text-muted', props.step.stepKind === 'tool' && 'font-mono')}
+                />
+              </TruncateTip>
+            </span>
+            <Show when={props.step.duration !== undefined}>
+              <span class={cn('shrink-0 text-code tabular-nums text-muted/80')}>
+                {props.step.duration}
+              </span>
+            </Show>
+            <Show when={hasBody()}>
+              <span
+                class={cn(
+                  'i-mdi-chevron-down size-3.5 shrink-0 text-muted/60 transition-transform group-hover:text-muted group-data-[expanded]:rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </Show>
+          </Collapsible.Trigger>
+        </FastTip>
+        <Show when={hasBody()}>
+          <Collapsible.Content class={cn('stream-collapsible-content pl-5 pt-1')}>
+            <Show
+              when={props.step.stepKind === 'thinking'}
+              fallback={
+                <pre
+                  class={cn(
+                    'max-h-52 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                  )}
+                >
+                  {props.step.outputBody !== '' ? props.step.outputBody : props.step.body}
+                </pre>
+              }
+            >
+              <div class={cn('stream-thought-prose')}>
+                <RichMarkdown
+                  source={props.step.body}
+                  streaming={props.streaming}
+                  actionsDisabled={props.actionsDisabled}
+                  onWidgetChatAction={props.onWidgetChatAction}
+                />
+              </div>
+            </Show>
+            <Show when={props.step.stepKind === 'tool'}>
+              <CreatedEntitiesStrip
+                entities={extractCreatedEntitiesFromText(
+                  props.step.tool ?? props.step.label,
+                  props.step.outputBody !== '' ? props.step.outputBody : props.step.body,
+                )}
+              />
+            </Show>
+          </Collapsible.Content>
+        </Show>
+      </Collapsible>
+    </div>
+  );
+}
+
+function SubagentChildren(props: StepViewProps): JSX.Element {
+  return (
+    <Show when={props.step.children.length > 0}>
+      <div class={cn('mt-1.5 flex flex-col gap-1.5 border-l border-purple/30 pl-2.5')}>
+        <For each={props.step.children}>
+          {(child) => <StepRow step={child} streaming={props.streaming} />}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+function SubagentStepView(props: StepViewProps): JSX.Element {
+  const status = (): string => stepStatusText(props.step.status, props.step.stepKind);
+  const agentBadge = (): string => {
+    const raw = (props.step.agent ?? '').trim();
+    if (raw !== '') {
+      return raw;
+    }
+    const tool = (props.step.tool ?? '').trim();
+    return tool !== '' ? tool : 'subagent';
+  };
+  return (
+    <div class={cn('rounded-card border border-purple/30 bg-purple-bg/30 px-2.5 py-2')}>
+      <div class={cn('flex flex-wrap items-center gap-2')}>
+        <span class={cn('i-mdi-robot-outline size-4 shrink-0 text-purple')} aria-hidden="true" />
+        <span
+          class={cn(
+            'inline-flex shrink-0 items-center rounded-pill border border-purple/30 bg-purple-bg px-2 py-px text-code font-medium text-purple',
+          )}
+        >
+          @{agentBadge()}
+        </span>
+        <span class={cn('min-w-0 flex-1 truncate text-body-strong text-fg')}>
+          <TruncateTip title={props.step.label} triggerClass="block truncate">
+            {props.step.label}
+          </TruncateTip>
+        </span>
+        <Show when={props.step.children.length > 0}>
+          <span
+            class={cn(
+              'shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted',
+            )}
+          >
+            {props.step.children.length} {props.step.children.length === 1 ? 'op' : 'ops'}
+          </span>
+        </Show>
+        <Show when={props.step.duration !== undefined}>
+          <span class={cn('shrink-0 text-code tabular-nums text-muted')}>
+            {props.step.duration}
+          </span>
+        </Show>
+        <span
+          class={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-pill border px-1.5 py-px text-meta',
+            stepBadgeClass(status()),
+          )}
+        >
+          <Show when={status() === 'running'}>
+            <span class="size-1.5 animate-pulse rounded-pill bg-purple" aria-hidden="true" />
+          </Show>
+          <span>{status()}</span>
+        </span>
+      </div>
+      <Show when={props.step.inputSummary !== ''}>
+        <p class={cn('mt-1 line-clamp-2 text-code text-muted')}>
+          <TruncateTip title={props.step.inputSummary} triggerClass="block">
+            {props.step.inputSummary}
+          </TruncateTip>
+        </p>
+      </Show>
+      <SubagentStepDetails
+        step={props.step}
+        streaming={props.streaming}
+        actionsDisabled={props.actionsDisabled}
+        onWidgetChatAction={props.onWidgetChatAction}
+      />
+    </div>
+  );
+}
+
+/** Children tree plus the collapsible subagent report. Shared by the inline
+ *  SubagentStepView card and the roster card's expanded row. */
+export function SubagentStepDetails(props: StepViewProps): JSX.Element {
+  const status = (): string => stepStatusText(props.step.status, props.step.stepKind);
+  const outputText = (): string =>
+    props.step.outputBody.trim() !== '' ? props.step.outputBody : props.step.body;
+  const hasOutput = (): boolean => outputText().trim() !== '';
+  return (
+    <>
+      <SubagentChildren step={props.step} streaming={props.streaming} />
+      <Show when={hasOutput()}>
+        <Collapsible defaultOpen={status() === 'running'}>
+          <FastTip label="Expand details" triggerClass="block w-full min-w-0">
+            <Collapsible.Trigger
+              class={cn(
+                'group mt-1.5 flex w-full cursor-pointer items-center gap-1.5 rounded-control text-left text-code text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent',
+              )}
+            >
+              <span class={cn('shrink-0 font-medium text-fg')}>Subagent report</span>
+              <Show when={props.step.preview !== ''}>
+                <span class={cn('min-w-0 flex-1 truncate text-muted')}>
+                  <TruncateTip title={props.step.preview} triggerClass="block truncate">
+                    · {props.step.preview}
+                  </TruncateTip>
+                </span>
+              </Show>
+              <Show when={props.step.preview === ''}>
+                <span class={cn('flex-1')} />
+              </Show>
+              <span
+                class={cn(
+                  'i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </Collapsible.Trigger>
+          </FastTip>
+          <Collapsible.Content class={cn('stream-collapsible-content pt-1.5')}>
+            <div class={cn('rounded-control border border-line bg-card/80 px-2.5 py-2')}>
+              <RichMarkdown
+                source={outputText()}
+                streaming={props.streaming}
+                actionsDisabled={props.actionsDisabled}
+                onWidgetChatAction={props.onWidgetChatAction}
+              />
+            </div>
+          </Collapsible.Content>
+        </Collapsible>
+      </Show>
+    </>
+  );
+}
+
+function ErrorStepView(props: StepViewProps): JSX.Element {
+  const hasBody = (): boolean => props.step.body.trim() !== '';
+  const agentName = (): string => (props.step.agent ?? '').trim();
+  return (
+    <div class={cn('rounded-card border border-danger/30 bg-danger-bg/40 px-2.5 py-1.5')}>
+      <Collapsible defaultOpen={true}>
+        <FastTip label="Expand details" triggerClass="block w-full min-w-0">
+          <Collapsible.Trigger
+            class={cn('group flex w-full cursor-pointer items-center gap-2 text-left outline-none')}
+          >
+            <span
+              class={cn('i-mdi-alert-circle-outline size-4 shrink-0 text-danger')}
+              aria-hidden="true"
+            />
+            <Show when={agentName() !== ''}>
+              <span
+                class={cn(
+                  'shrink-0 rounded-pill border border-purple/30 bg-purple-bg px-1.5 py-px text-code text-purple',
+                )}
+              >
+                @{agentName()}
+              </span>
+            </Show>
+            <TruncateTooltip
+              title={props.step.label}
+              triggerClass="min-w-0 flex-1 truncate text-body-strong text-danger"
+            >
+              {props.step.label}
+            </TruncateTooltip>
+            <Show when={props.step.duration !== undefined}>
+              <span class={cn('shrink-0 text-code tabular-nums text-muted')}>
+                {props.step.duration}
+              </span>
+            </Show>
+            <span
+              class={cn(
+                'inline-flex shrink-0 items-center rounded-pill border border-danger/30 bg-danger-bg px-1.5 py-px text-meta text-danger',
+              )}
+            >
+              error
+            </span>
+            <Show when={hasBody()}>
+              <span
+                class={cn(
+                  'i-mdi-chevron-down size-3.5 shrink-0 text-danger transition-transform group-data-[expanded]:rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </Show>
+          </Collapsible.Trigger>
+        </FastTip>
+        <Show when={hasBody()}>
+          <Collapsible.Content class={cn('stream-collapsible-content pt-1.5')}>
+            <pre
+              class={cn(
+                'max-h-48 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
+              )}
+            >
+              {props.step.body}
+            </pre>
+          </Collapsible.Content>
+        </Show>
+      </Collapsible>
+    </div>
+  );
+}
+
+export function StepRow(props: StepViewProps): JSX.Element {
+  return (
+    <div class={cn('min-w-0')}>
+      <Show when={props.step.stepKind === 'subagent'}>
+        <SubagentStepView
+          step={props.step}
+          streaming={props.streaming}
+          actionsDisabled={props.actionsDisabled}
+          onWidgetChatAction={props.onWidgetChatAction}
+        />
+      </Show>
+      <Show
+        when={
+          props.step.stepKind === 'tool' ||
+          props.step.stepKind === 'thinking' ||
+          props.step.stepKind === 'activity'
+        }
+      >
+        <UniformWorkStepView
+          step={props.step}
+          streaming={props.streaming}
+          actionsDisabled={props.actionsDisabled}
+          onWidgetChatAction={props.onWidgetChatAction}
+        />
+      </Show>
+      <Show when={props.step.stepKind === 'error'}>
+        <ErrorStepView step={props.step} streaming={props.streaming} />
+      </Show>
+    </div>
+  );
+}

@@ -1,0 +1,83 @@
+import type {
+  ModelUsageStat as CanvasModelUsageStat,
+  PatchEvent as CanvasPatchEvent,
+  PromoteResult as CanvasPromoteResult,
+  ProviderUsage as CanvasProviderUsage,
+  QuotaProvider as CanvasQuotaProvider,
+  QuotaWindow as CanvasQuotaWindow,
+  ThinkBranchDiff as CanvasThinkBranchDiff,
+  ThinkClusterGroup as CanvasThinkClusterGroup,
+  ThinkMergeResult as CanvasThinkMergeResult,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
+
+export type {
+  FeatureGanttBar,
+  FeatureGanttDep,
+  FeatureGanttMilestone,
+  FeatureGanttNode,
+  FeatureGanttRunSummary,
+  FeatureGanttSnapshot,
+  FeatureRootOption,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/scheduler/models';
+
+export type {
+  CanvasConfigPublic,
+  CanvasDecideCommitOut,
+  CanvasDecisionModelTest,
+  CanvasDecideScoreSuggest as CanvasDecideScoreSuggestions,
+  CanvasSaveConfigRequest,
+  CanvasACPDiscovery,
+  CanvasACPSession,
+  CanvasArchiveThoughtInput,
+  CanvasArchiveThoughtResult,
+  CanvasBoard,
+  CanvasBranch,
+  CanvasChatMessage,
+  CanvasChatSend,
+  CanvasDecision,
+  CanvasDecisionInput,
+  CanvasEdge,
+  CanvasMaterializeResult,
+  CanvasModel,
+  CanvasPosition,
+  CanvasProject,
+  CanvasProviderActionResult,
+  CanvasProviderUsageReport,
+  CanvasProviderVersion,
+  CanvasThinkClusterOut,
+  CanvasThinkSplitOut,
+  CanvasThinkSplitPart,
+  CanvasThought,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+
+export type {
+  ACPConfig as CanvasACPConfig,
+  ACPProviderConfig as CanvasACPProviderConfig,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasstore/models';
+
+export type {
+  CanvasModelUsageStat,
+  CanvasPatchEvent,
+  CanvasPromoteResult,
+  CanvasProviderUsage,
+  CanvasQuotaProvider,
+  CanvasQuotaWindow,
+  CanvasThinkBranchDiff,
+  CanvasThinkClusterGroup,
+  CanvasThinkMergeResult,
+};
+
+export type {
+  PermissionRequest as CanvasPermissionRequest,
+  QuestionField as CanvasQuestionField,
+  QuestionOption as CanvasQuestionOption,
+  QuestionRequest as CanvasQuestionRequest,
+  QuestionWhen as CanvasQuestionWhen,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasacp/models';
+
+export type {
+  FieldRecommendation as CanvasFieldRecommendation,
+  QuestionRecommendation as CanvasQuestionRecommendation,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasdecide/models';
+
+export { PatchOp as CanvasPatchOp } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasacp/models';

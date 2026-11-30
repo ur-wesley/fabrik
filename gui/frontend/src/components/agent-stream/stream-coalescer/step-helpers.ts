@@ -1,0 +1,291 @@
+import type { AgentStreamEvent } from '../agent-stream-console';
+import { parseStepBody } from '../stream-live-status';
+import {
+  isRunningStatus,
+  trimmed,
+  type MutableStep,
+  type StreamDisplayItem,
+  type StreamWorkStep,
+} from './types';
+
+function combineBodies(prev: string, next: string): string {
+  if (prev === '') {
+    return next;
+  }
+  if (next === '') {
+    return prev;
+  }
+  if (prev === next || prev.includes(next)) {
+    return prev;
+  }
+  if (next.includes(prev)) {
+    return next;
+  }
+  const seen = new Set<string>();
+  for (const line of prev.split('\n')) {
+    seen.add(line.trim());
+  }
+  const fresh: string[] = [];
+  for (const line of next.split('\n')) {
+    const key = line.trim();
+    if (key !== '' && !seen.has(key)) {
+      seen.add(key);
+      fresh.push(line);
+    }
+  }
+  if (fresh.length === 0) {
+    return prev;
+  }
+  return `${prev}\n${fresh.join('\n')}`;
+}
+
+export function isSubagentToolName(tool: string | undefined): boolean {
+  const name = trimmed(tool).toLowerCase();
+  if (name === '') {
+    return false;
+  }
+  return /^(task|agent|invoke_subagent|subagent|spawn_agent|call_agent)$/iu.test(name);
+}
+
+export function isSubagentLike(agent: string | undefined, tool: string | undefined): boolean {
+  if (trimmed(agent) !== '') {
+    return true;
+  }
+  return isSubagentToolName(tool);
+}
+
+export function richerLabel(oldLabel: string, newLabel: string, tool: string | undefined): string {
+  const oldT = oldLabel.trim();
+  const newT = newLabel.trim();
+  if (oldT === '') {
+    return newT;
+  }
+  if (newT === '' || oldT === newT) {
+    return oldT;
+  }
+  const toolLower = trimmed(tool).toLowerCase();
+  const oldIsBare = oldT.toLowerCase() === toolLower;
+  const newIsBare = newT.toLowerCase() === toolLower;
+  if (oldIsBare && !newIsBare) {
+    return newT;
+  }
+  return newT.length > oldT.length ? newT : oldT;
+}
+
+export function stepKindFor(event: AgentStreamEvent): MutableStep['stepKind'] {
+  if (event.kind === 'thinking') {
+    return 'thinking';
+  }
+  if (event.kind === 'error') {
+    return 'error';
+  }
+  if (event.kind === 'activity') {
+    return 'activity';
+  }
+  if (isSubagentLike(event.agent, event.tool)) {
+    return 'subagent';
+  }
+  return 'tool';
+}
+
+export function isStepFinishEvent(event: AgentStreamEvent): boolean {
+  return event.kind === 'activity' && trimmed(event.status).toLowerCase() === 'finish';
+}
+
+export function isRedundantStepStart(event: AgentStreamEvent, hasSteps: boolean): boolean {
+  if (!hasSteps || event.kind !== 'activity' || trimmed(event.status).toLowerCase() !== 'start') {
+    return false;
+  }
+  const label = trimmed(event.label).toLowerCase();
+  const body = event.body.trim().toLowerCase();
+  return (
+    label === 'step' ||
+    label.includes('starting agent') ||
+    body.includes('starting agent') ||
+    (label === '' && body === '')
+  );
+}
+
+export function isUserEvent(event: AgentStreamEvent): boolean {
+  return event.role === 'user' || event.label === 'You';
+}
+
+function matchesTaskId(stepTask: string | undefined, incomingTask: string): boolean {
+  if (incomingTask === '') {
+    return false;
+  }
+  const a = trimmed(stepTask);
+  return a !== '' && a === incomingTask;
+}
+
+function matchesToolOrLabel(step: MutableStep, tool: string, label: string): boolean {
+  const toolLower = tool.toLowerCase();
+  if (toolLower !== '') {
+    const stepTool = trimmed(step.tool).toLowerCase();
+    if (stepTool !== '' && stepTool === toolLower) {
+      return true;
+    }
+  }
+  const labelTrim = label.trim();
+  return labelTrim !== '' && step.label.trim().toLowerCase() === labelTrim.toLowerCase();
+}
+
+function findMatchingOpen(
+  steps: readonly MutableStep[],
+  matches: (step: MutableStep) => boolean,
+): MutableStep | null {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step !== undefined && isRunningStatus(step.status) && matches(step)) {
+      return step;
+    }
+  }
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step === undefined) {
+      continue;
+    }
+    for (let j = step.children.length - 1; j >= 0; j -= 1) {
+      const child = step.children[j];
+      if (child !== undefined && isRunningStatus(child.status) && matches(child)) {
+        return child;
+      }
+    }
+  }
+  return null;
+}
+
+export function findOpenStep(
+  steps: readonly MutableStep[],
+  taskId: string,
+  tool: string,
+  label: string,
+): MutableStep | null {
+  if (taskId !== '') {
+    return findMatchingOpen(steps, (step) => matchesTaskId(step.taskId, taskId));
+  }
+  return findMatchingOpen(steps, (step) => matchesToolOrLabel(step, tool, label));
+}
+
+export function findParentSubagent(
+  steps: readonly MutableStep[],
+  taskId: string,
+  agent: string,
+): MutableStep | null {
+  const agentLower = trimmed(agent).toLowerCase();
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step === undefined || step.stepKind !== 'subagent') {
+      continue;
+    }
+    if (taskId !== '' && matchesTaskId(step.taskId, taskId)) {
+      return step;
+    }
+    if (agentLower !== '' && trimmed(step.agent).toLowerCase() === agentLower) {
+      return step;
+    }
+  }
+  return null;
+}
+
+export function freezeStep(step: MutableStep): StreamWorkStep {
+  const frozenChildren: StreamWorkStep[] = [];
+  for (const child of step.children) {
+    frozenChildren.push(freezeStep(child));
+  }
+  const parsed = parseStepBody(step.stepKind, step.label, step.body);
+  return {
+    id: step.id,
+    stepKind: step.stepKind,
+    label: step.label,
+    body: step.body,
+    preview: parsed.preview,
+    duration: parsed.duration,
+    inputSummary: parsed.inputSummary,
+    outputBody: parsed.outputBody,
+    tool: step.tool,
+    agent: step.agent,
+    taskId: step.taskId,
+    status: step.status,
+    timestamp: step.timestamp,
+    role: step.role,
+    children: frozenChildren,
+  };
+}
+
+export function activityLabel(label: string | undefined, body: string): string {
+  const clean = trimmed(label);
+  if (clean !== '') {
+    return clean;
+  }
+  const text = body.trim();
+  return text === '' ? 'activity' : text;
+}
+
+export function toMutableStep(event: AgentStreamEvent, status: string): MutableStep {
+  return {
+    id: event.id,
+    stepKind: stepKindFor(event),
+    label: (event.label ?? event.kind).trim() === '' ? event.kind : (event.label ?? event.kind),
+    body: event.body,
+    tool: event.tool,
+    agent: event.agent,
+    taskId: event.taskId,
+    status,
+    timestamp: event.timestamp,
+    role: event.role,
+    children: [],
+  };
+}
+
+export function mergeIntoStep(
+  target: MutableStep,
+  incoming: AgentStreamEvent,
+  nextStatus: string,
+): void {
+  target.status = nextStatus;
+  target.label = richerLabel(target.label, incoming.label ?? '', target.tool);
+  target.body = combineBodies(target.body, incoming.body);
+  if (trimmed(target.tool) === '' && trimmed(incoming.tool) !== '') {
+    target.tool = incoming.tool;
+  }
+  if (trimmed(target.agent) === '' && trimmed(incoming.agent) !== '') {
+    target.agent = incoming.agent;
+  }
+  if (trimmed(target.taskId) === '' && trimmed(incoming.taskId) !== '') {
+    target.taskId = incoming.taskId;
+  }
+  if (target.stepKind === 'tool' && isSubagentLike(target.agent, target.tool)) {
+    target.stepKind = 'subagent';
+  }
+}
+
+export function attachLateTokenSummary(out: StreamDisplayItem[], detail: string): boolean {
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const item = out[i];
+    if (item === undefined) {
+      continue;
+    }
+    if (item.kind !== 'step_group' && isUserEvent(item)) {
+      return false;
+    }
+    if (item.kind === 'step_group') {
+      const nextToken =
+        item.tokenSummary.trim() === '' ? detail : `${item.tokenSummary} · ${detail}`;
+      out[i] = { ...item, tokenSummary: nextToken };
+      return true;
+    }
+  }
+  return false;
+}
+
+export function finalizeRunningSteps(steps: readonly MutableStep[], terminalStatus: string): void {
+  for (const step of steps) {
+    if (isRunningStatus(step.status)) {
+      step.status = terminalStatus;
+    }
+    if (step.children.length > 0) {
+      finalizeRunningSteps(step.children, terminalStatus);
+    }
+  }
+}

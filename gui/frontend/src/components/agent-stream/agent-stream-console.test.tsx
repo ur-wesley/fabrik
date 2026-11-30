@@ -1,0 +1,635 @@
+import { describe, expect, test } from 'bun:test';
+import { createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
+import { AppProvider } from '../../context/app-context';
+import { AgentStreamConsole, type AgentStreamEvent } from './agent-stream-console';
+import { buildChatOutline } from './chat-outline';
+
+function mockRect(top: number, height: number): DOMRect {
+  return {
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 600,
+    width: 600,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+const ACTIVE_TOOL_EVENTS: readonly AgentStreamEvent[] = [
+  {
+    id: 'user-1',
+    kind: 'text',
+    label: 'You',
+    body: 'Inspect the repository status',
+    role: 'user',
+    timestamp: '2026-11-24T16:20:00Z',
+  },
+  {
+    id: 'tool-1',
+    kind: 'tool_start',
+    tool: 'shell',
+    label: 'shell',
+    body: 'git status --short',
+    status: 'running',
+    taskId: 'task-1',
+    role: 'assistant',
+    timestamp: '2026-11-24T16:20:01Z',
+  },
+];
+
+describe('AgentStreamConsole live working view', () => {
+  test('renders inline working steps in chat mode without a duplicated bottom activity box', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={ACTIVE_TOOL_EVENTS}
+            streaming={true}
+            centeredLayout={true}
+            modelLabel="claude-sonnet"
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      expect(host.textContent).toContain('shell');
+      expect(host.textContent).toContain('git status --short');
+      const liveIndicator = host.querySelector('[data-testid="turn-live-indicator"]');
+      expect(liveIndicator).not.toBeNull();
+      expect(liveIndicator?.textContent).toContain('Working');
+      expect(host.querySelectorAll('.animate-spin').length).toBe(0);
+      expect(host.querySelector('[data-testid="live-activity-bar"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders a lone Starting agent activity as a single flat row, not a duplicated nested row', () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'user-1',
+        kind: 'text',
+        label: 'You',
+        body: 'Kick off the run',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'start-1',
+        kind: 'activity',
+        label: 'Starting agent',
+        status: 'running',
+        body: '',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+    ];
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events}
+            streaming={true}
+            centeredLayout={true}
+            modelLabel="grok-4.7-high"
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const text = host.textContent ?? '';
+      expect(text.split('Starting agent').length - 1).toBe(1);
+      // bare placeholder group renders no collapsible step list
+      expect(host.querySelectorAll('.stream-collapsible-content').length).toBe(0);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders multi-part streaming turn with zero spinners, collapsed completed groups, and concise code summaries', () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-multi',
+        kind: 'text',
+        label: 'You',
+        body: 'Inspect canvas board',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'th-done',
+        kind: 'thinking',
+        label: 'reasoning',
+        body: 'Evaluating board access and reading state.',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+      {
+        id: 'txt-0',
+        kind: 'text',
+        label: 'Assistant',
+        body: 'Scoping the minimap request now.',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+      {
+        id: 'ex-start',
+        kind: 'tool_start',
+        tool: 'Execute',
+        label: 'Execute',
+        taskId: 'exec-1',
+        status: 'running',
+        body: '{"code":"return await tools.fabrik.canvas_state({board_id: \\"cb-211596fd\\"});"}',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:02Z',
+      },
+      {
+        id: 'ex-end',
+        kind: 'tool_end',
+        tool: 'Execute',
+        label: 'Execute',
+        taskId: 'exec-1',
+        status: 'completed',
+        body: '{"code":"return await tools.fabrik.canvas_state({board_id: \\"cb-211596fd\\"});"}',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:03Z',
+      },
+      {
+        id: 'txt-1',
+        kind: 'text',
+        label: 'Assistant live',
+        body: 'Pulling board state now.',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:04Z',
+      },
+      {
+        id: 'ex-active',
+        kind: 'tool_start',
+        tool: 'shell',
+        label: 'shell',
+        taskId: 'shell-2',
+        status: 'running',
+        body: '{"command":"rg -n minimap gui/frontend"}',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:05Z',
+      },
+    ];
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events}
+            streaming={true}
+            centeredLayout={true}
+            modelLabel="claude-sonnet"
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      expect(host.querySelectorAll('.animate-spin').length).toBe(0);
+      expect(host.querySelectorAll('[data-testid="turn-live-indicator"]').length).toBe(1);
+      expect(host.textContent).toContain('fabrik.canvas_state(cb-211596fd)');
+      expect(host.textContent).not.toContain('{"code":');
+
+      const triggers = [...host.querySelectorAll<HTMLElement>('[aria-expanded]')];
+      expect(triggers.length).toBe(3);
+      expect(triggers[0]?.getAttribute('aria-expanded')).toBe('false');
+      expect(triggers[1]?.getAttribute('aria-expanded')).toBe('false');
+      expect(triggers[2]?.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders working steps in terminal agent mode without a duplicated bottom activity box', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={ACTIVE_TOOL_EVENTS} streaming={true} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      expect(host.textContent).toContain('shell');
+      expect(host.textContent).toContain('git status --short');
+      expect(host.querySelector('[data-testid="live-activity-bar"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('stamps outline heading anchors matching buildChatOutline and jumps to anchors', async () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-1',
+        kind: 'text',
+        label: 'You',
+        body: 'Outline this plan',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'a-1',
+        kind: 'text',
+        label: 'Assistant',
+        body: '# Architecture\nDetails\n## Verification\nChecks',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:05Z',
+      },
+    ];
+    const outline = buildChatOutline(events, false);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let jumpFn: ((anchorId: string) => void) | undefined;
+    const activeIds: Array<string | null> = [];
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events}
+            centeredLayout={true}
+            onJumpAnchorReady={(fn) => {
+              jumpFn = fn;
+            }}
+            onActiveOutlineChange={(id) => {
+              activeIds.push(id);
+            }}
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await Promise.resolve();
+      const expectedAnchors = outline[0]?.headings.map((h) => h.anchorId) ?? [];
+      const renderedAnchors = [...host.querySelectorAll<HTMLElement>('[data-outline-anchor]')].map(
+        (el) => el.getAttribute('data-outline-anchor'),
+      );
+      expect(renderedAnchors).toEqual(expectedAnchors);
+      expect(expectedAnchors).toEqual(['a-1:h:0', 'a-1:h:1']);
+
+      const headingEl = host.querySelector<HTMLElement>('[data-outline-anchor="a-1:h:1"]');
+      let scrolledHeading = false;
+      if (headingEl !== null) {
+        headingEl.scrollIntoView = () => {
+          scrolledHeading = true;
+        };
+      }
+      const turnEl = host.querySelector<HTMLElement>('[data-turn-anchor="u-1"]');
+      let scrolledTurn = false;
+      if (turnEl !== null) {
+        turnEl.scrollIntoView = () => {
+          scrolledTurn = true;
+        };
+      }
+
+      jumpFn?.('a-1:h:1');
+      jumpFn?.('u-1');
+      expect(scrolledHeading).toBe(true);
+      expect(scrolledTurn).toBe(true);
+      expect(activeIds).toContain('a-1:h:1');
+      expect(activeIds).toContain('u-1');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('preserves historical turn DOM nodes across streaming token updates', () => {
+    const initial: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-1',
+        kind: 'text',
+        label: 'You',
+        body: 'First question',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'a-1',
+        kind: 'text',
+        label: 'Assistant',
+        body: 'First answer',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:02Z',
+      },
+      {
+        id: 'u-2',
+        kind: 'text',
+        label: 'You',
+        body: 'Second question',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:05Z',
+      },
+      {
+        id: 'a-2',
+        kind: 'text',
+        label: 'Assistant live',
+        body: 'Streaming start',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:06Z',
+      },
+    ];
+    const [events, setEvents] = createSignal(initial);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={events()} streaming={true} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const firstTurnNode = host.querySelector<HTMLElement>('[data-turn-anchor="a-1"]');
+      expect(firstTurnNode).not.toBeNull();
+
+      setEvents([
+        ...initial.slice(0, 3),
+        {
+          id: 'a-2',
+          kind: 'text',
+          label: 'Assistant live',
+          body: 'Streaming start — more tokens arriving',
+          role: 'assistant',
+          timestamp: '2026-11-24T16:20:07Z',
+        },
+      ]);
+
+      const firstTurnNodeAfter = host.querySelector<HTMLElement>('[data-turn-anchor="a-1"]');
+      expect(firstTurnNodeAfter).toBe(firstTurnNode);
+      expect(host.textContent).toContain('more tokens arriving');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('stops tail-follow on upward wheel and restores pin on Jump to bottom click', () => {
+    const initialWheelEvents: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-wheel',
+        kind: 'text',
+        label: 'You',
+        body: 'Stream output',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'a-wheel',
+        kind: 'text',
+        label: 'Assistant live',
+        body: 'Chunk 1',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+    ];
+    const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>(initialWheelEvents);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={events()} streaming={true} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const scroller = host.querySelector<HTMLDivElement>('[aria-label="Agent stream"]');
+      expect(scroller).not.toBeNull();
+      if (scroller === null) {
+        return;
+      }
+
+      let currentHeight = 1000;
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => currentHeight,
+      });
+      Object.defineProperty(scroller, 'clientHeight', {
+        configurable: true,
+        get: () => 400,
+      });
+      scroller.scrollTop = 600;
+
+      const wheelEvent = new window.WheelEvent('wheel', { deltaY: -40, bubbles: true });
+      scroller.dispatchEvent(wheelEvent);
+      scroller.scrollTop = 520;
+      scroller.dispatchEvent(new window.Event('scroll'));
+
+      // New streaming chunk grows scrollHeight; unpinned scrollTop must not be yanked.
+      currentHeight = 1300;
+      const firstEvent = initialWheelEvents[0];
+      if (firstEvent === undefined) {
+        return;
+      }
+      setEvents([
+        firstEvent,
+        {
+          id: 'a-wheel',
+          kind: 'text',
+          label: 'Assistant live',
+          body: 'Chunk 1\n\nChunk 2',
+          role: 'assistant',
+          timestamp: '2026-11-24T16:20:02Z',
+        },
+      ]);
+      expect(scroller.scrollTop).toBe(520);
+
+      const jumpBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Jump to bottom"]');
+      expect(jumpBtn).not.toBeNull();
+      jumpBtn?.click();
+      expect(host.querySelector('button[aria-label="Jump to bottom"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('sets turn indicator to latest turn on open even when last assistant turn fills viewport, and updates on scroll and chat switch', async () => {
+    const threeTurns: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-1',
+        kind: 'text',
+        label: 'You',
+        body: 'Turn one prompt',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'a-1',
+        kind: 'text',
+        label: 'Assistant',
+        body: 'Turn one answer',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+      {
+        id: 'u-2',
+        kind: 'text',
+        label: 'You',
+        body: 'Turn two prompt',
+        role: 'user',
+        timestamp: '2026-11-24T16:21:00Z',
+      },
+      {
+        id: 'a-2',
+        kind: 'text',
+        label: 'Assistant',
+        body: 'Turn two long answer',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:21:01Z',
+      },
+      {
+        id: 'u-3',
+        kind: 'text',
+        label: 'You',
+        body: 'Turn three prompt',
+        role: 'user',
+        timestamp: '2026-11-24T16:22:00Z',
+      },
+      {
+        id: 'a-3',
+        kind: 'text',
+        label: 'Assistant',
+        body: 'Turn three very tall answer',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:22:01Z',
+      },
+    ];
+    const twoTurns: readonly AgentStreamEvent[] = threeTurns.slice(0, 4).map((ev) => ({
+      ...ev,
+      id: `chat2-${ev.id}`,
+    }));
+
+    const [scrollKey, setScrollKey] = createSignal('chat-1');
+    const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>(threeTurns);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            scrollKey={scrollKey()}
+            events={events()}
+            centeredLayout={true}
+            showTurnRail={true}
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+
+    try {
+      const scroller = host.querySelector<HTMLDivElement>('[aria-label="Agent stream"]');
+      expect(scroller).not.toBeNull();
+      if (scroller === null) {
+        return;
+      }
+
+      // Simulate a 400px viewport over a 2000px thread scrolled to bottom (scrollTop = 1600):
+      // Turn 1: [0..400], Turn 2: [400..1100], Turn 3 user: [1100..1160] (offscreen above),
+      // Turn 3 assistant: [1160..2000] (fills viewport [0..400] at scrollTop=1600).
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 2000 });
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 });
+      scroller.getBoundingClientRect = () => mockRect(0, 400);
+
+      const layoutBounds: Record<string, [number, number]> = {
+        'u-1': [0, 80],
+        'a-1': [80, 320],
+        'u-2': [400, 80],
+        'a-2': [480, 620],
+        'u-3': [1100, 60],
+        'a-3': [1160, 840],
+        'chat2-u-1': [0, 80],
+        'chat2-a-1': [80, 320],
+        'chat2-u-2': [400, 80],
+        'chat2-a-2': [480, 620],
+      };
+
+      const attachLayoutRects = (): void => {
+        for (const node of host.querySelectorAll<HTMLElement>('[data-turn-anchor]')) {
+          const id = node.getAttribute('data-turn-anchor') ?? '';
+          const bounds = layoutBounds[id];
+          if (bounds !== undefined) {
+            node.getBoundingClientRect = () => mockRect(bounds[0] - scroller.scrollTop, bounds[1]);
+          }
+        }
+      };
+
+      // Initially opened at bottom (scrollTop=1600, u-3 is above viewport at -500).
+      attachLayoutRects();
+      scroller.scrollTop = 1600;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(host.textContent).toContain('3 of 3 turns');
+      expect(host.querySelector('[data-turn-dot="3"]')?.getAttribute('aria-current')).toBe('true');
+
+      // Scroll up into Turn 2's tall assistant reply (u-2 is at -200, offscreen above).
+      scroller.scrollTop = 600;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(host.textContent).toContain('2 of 3 turns');
+      expect(host.querySelector('[data-turn-dot="2"]')?.getAttribute('aria-current')).toBe('true');
+
+      // Scroll up to Turn 1.
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(host.textContent).toContain('1 of 3 turns');
+      expect(host.querySelector('[data-turn-dot="1"]')?.getAttribute('aria-current')).toBe('true');
+
+      // Switch to another chat with 2 turns — must snap to bottom and show 2 of 2 turns.
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 1100 });
+      setScrollKey('chat-2');
+      setEvents(twoTurns);
+      attachLayoutRects();
+      scroller.scrollTop = 700;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(host.textContent).toContain('2 of 2 turns');
+      expect(host.querySelector('[data-turn-dot="2"]')?.getAttribute('aria-current')).toBe('true');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});

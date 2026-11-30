@@ -1,0 +1,45 @@
+import { canvasBoardApi } from './canvas-board';
+import { canvasChatApi } from './canvas-chat';
+import { canvasThinkDecideApi } from './canvas-think-decide';
+import { graphApi } from './graph';
+import { homeApi } from './home';
+import { issuesMemoryApi } from './issues-memory';
+import { notificationsApi } from './notifications';
+import { quickReachApi } from './quick-reach';
+import { schedulerApi, type SubtreeBuildInput, type SubtreeBuildResult } from './scheduler';
+import { terminalFlowsApi } from './terminal-flows';
+import { workspaceApi, type DesktopNotificationPayload } from './workspace';
+
+export {
+  WAILS_RUNTIME_CONFIG_READY_EVENT,
+  callBackend,
+  isMockData,
+  isWailsRuntime,
+  onMockChange,
+  onWailsRuntimeReady,
+} from './runtime';
+
+export type { DesktopNotificationPayload, SubtreeBuildInput, SubtreeBuildResult };
+export type { GraphBudgetOptions } from './graph';
+export type { ListMemoryOptions, SearchMemoryOptions } from './issues-memory';
+export type { StartChatWithOptionsInput } from './canvas-chat';
+export type { SchedulerRollupInput } from './scheduler';
+export type {
+  CanvasNotification,
+  CanvasNotificationInput,
+  CanvasNotificationScope,
+} from './notifications';
+
+export const api = {
+  ...workspaceApi,
+  ...issuesMemoryApi,
+  ...graphApi,
+  ...canvasBoardApi,
+  ...canvasThinkDecideApi,
+  ...canvasChatApi,
+  ...schedulerApi,
+  ...terminalFlowsApi,
+  ...quickReachApi,
+  ...homeApi,
+  ...notificationsApi,
+};

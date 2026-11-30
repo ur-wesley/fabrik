@@ -1,0 +1,254 @@
+import type { Accessor, JSX } from 'solid-js';
+import { toast, Toaster } from 'solid-sonner';
+import type { AppActions, AppState } from '../context/app-context';
+import { dispatchPaletteCommand } from '../lib/palette-events';
+import type { createGraphStore } from '../stores/graph-store';
+import type { useNotificationPrefs } from '../stores/notification-prefs';
+import type { useTerminalStore } from '../stores/terminal-store';
+import { getWorkbenchScreenPolicy, useWorkbenchStore } from '../stores/workbench-prefs';
+import type { CanvasBoard, CanvasModel } from '../types/canvas';
+import type { Screen } from '../types/workspace';
+import type { useShellPaletteData } from '../app/use-shell-palette-data';
+import { CommandPalette } from './command-palette/command-palette';
+import { requestNewHomeChat } from '../features/chats/home-chat-intent';
+import { ScopedErrorBoundary } from './scoped-error-boundary';
+
+export interface FabrikShellOverlaysProps {
+  readonly state: AppState;
+  readonly actions: AppActions;
+  readonly activeBoardId: Accessor<string | null>;
+  readonly setActiveBoardId: (id: string | null) => void;
+  readonly providers: Accessor<readonly string[]>;
+  readonly activeProvider: Accessor<string>;
+  readonly queuePaused: boolean;
+  readonly onOpenReviewDiff: () => void;
+  readonly nodes: readonly { readonly id: string; readonly title: string; readonly kind: string }[];
+  readonly issues: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly status: string;
+  }[];
+  readonly threads: ReturnType<ReturnType<typeof useShellPaletteData>['paletteThreads']>;
+  readonly models: readonly CanvasModel[];
+  readonly branches: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly status: string;
+  }[];
+  readonly boards: readonly CanvasBoard[];
+  readonly graphStore: ReturnType<typeof createGraphStore>;
+  readonly notificationStore: ReturnType<typeof useNotificationPrefs>;
+  readonly terminalStore: ReturnType<typeof useTerminalStore>;
+  readonly onQuickCapture: (body: string) => void;
+  readonly onNavigate: (screen: Screen) => void;
+  readonly onSelectNode: (id: string) => void;
+  readonly onSelectIssue: (id: string) => void;
+  readonly onSpinDiscuss: (query: string) => void;
+  readonly onToggleQueue: () => void;
+  readonly onSwitchProvider: (provider: string) => void;
+}
+
+export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
+  const workbenchStore = useWorkbenchStore();
+
+  return (
+    <>
+      <ScopedErrorBoundary
+        scope="overlay:command-palette"
+        title="Command palette failed"
+        variant="compact"
+        onDismiss={() => props.actions.setCommandPaletteOpen(false)}
+      >
+        <CommandPalette
+          open={props.state.commandPaletteOpen}
+          onOpenChange={props.actions.setCommandPaletteOpen}
+          activeScreen={props.state.screen}
+          boardId={props.activeBoardId()}
+          repoPath={props.state.currentRepo}
+          nodes={props.nodes}
+          issues={props.issues}
+          threads={props.threads}
+          models={props.models}
+          branches={props.branches}
+          boards={props.boards.map((b) => ({ id: b.id, title: b.title || b.id }))}
+          activeBoardId={props.activeBoardId()}
+          providers={props.providers()}
+          activeProvider={props.activeProvider()}
+          queuePaused={props.queuePaused}
+          soundsEnabled={props.notificationStore.prefs().soundsEnabled}
+          onQuickCapture={props.onQuickCapture}
+          onNavigate={props.onNavigate}
+          onOpenOverviewSubroute={(subroute) => {
+            props.actions.openOverview?.(subroute);
+          }}
+          onSelectNode={props.onSelectNode}
+          onSelectIssue={props.onSelectIssue}
+          onSelectThread={(boardId, sessionId) => {
+            props.actions.navigateCanvas({ boardId, sessionId });
+            props.actions.setScreen('chats');
+          }}
+          onSelectFile={(filePath) => {
+            void props.actions.openEntity({ kind: 'file', id: filePath });
+          }}
+          onRevealFileInExplorer={(filePath) => {
+            void props.actions.revealFileInExplorer(filePath);
+          }}
+          onOpenFileInEditor={(filePath) => {
+            void props.actions.openFileInExternalEditor(filePath);
+          }}
+          onSelectMemory={(obsId) => {
+            void props.actions.openEntity({ kind: 'observation', id: obsId });
+          }}
+          onSelectModel={(modelId) => {
+            dispatchPaletteCommand({ type: 'chats-switch-model', model: modelId });
+          }}
+          onSelectAgent={(agent) => {
+            dispatchPaletteCommand({ type: 'chats-switch-agent', agent });
+          }}
+          onSelectThinking={(thinking) => {
+            dispatchPaletteCommand({ type: 'chats-switch-thinking', thinking });
+          }}
+          onSelectBranch={(branchId) => {
+            if (props.state.screen !== 'graph') {
+              props.actions.setScreen('graph');
+            }
+            dispatchPaletteCommand({ type: 'graph-select-branch', branchId });
+          }}
+          onSelectBoard={(boardId) => {
+            props.actions.navigateCanvas({ boardId });
+            props.setActiveBoardId(boardId);
+            void props.graphStore.actions.refresh(boardId);
+            dispatchPaletteCommand({ type: 'graph-select-board', boardId });
+          }}
+          onNewChatThread={() => {
+            if (props.state.screen !== 'chats') {
+              props.actions.setScreen('chats');
+            }
+            dispatchPaletteCommand({ type: 'chats-new-thread' });
+          }}
+          onNewHomeChat={() => {
+            props.actions.setScreen('chats');
+            requestNewHomeChat();
+          }}
+          onToggleChatThreads={() => {
+            dispatchPaletteCommand({ type: 'chats-toggle-threads' });
+          }}
+          onToggleChatContext={() => {
+            dispatchPaletteCommand({ type: 'chats-toggle-context' });
+          }}
+          onNewCanvasNode={(kind) => {
+            if (props.state.screen !== 'graph') {
+              props.actions.setScreen('graph');
+            }
+            dispatchPaletteCommand({ type: 'graph-new-node', kind });
+          }}
+          onOpenBoardChat={() => {
+            if (props.state.screen !== 'graph') {
+              props.actions.setScreen('graph');
+            }
+            dispatchPaletteCommand({ type: 'graph-open-board-chat' });
+          }}
+          onFitCanvasView={() => {
+            dispatchPaletteCommand({ type: 'graph-fit' });
+          }}
+          onToggleCanvasMinimap={() => {
+            dispatchPaletteCommand({ type: 'graph-toggle-minimap' });
+          }}
+          onSpinDiscuss={props.onSpinDiscuss}
+          onToggleQueue={props.onToggleQueue}
+          onToggleSounds={() => {
+            props.notificationStore.toggleSounds();
+            toast.message(
+              props.notificationStore.prefs().soundsEnabled
+                ? 'Calm sounds unmuted'
+                : 'Calm sounds muted',
+            );
+          }}
+          onToggleNotifications={() => {
+            dispatchPaletteCommand({ type: 'notifications-toggle' });
+          }}
+          onMarkAllNotificationsRead={() => {
+            dispatchPaletteCommand({ type: 'notifications-mark-all-read' });
+          }}
+          onSwitchProvider={props.onSwitchProvider}
+          onReviewDiff={() => {
+            props.onOpenReviewDiff();
+          }}
+          onToggleTerminal={() => {
+            void props.terminalStore.toggleDock(props.state.currentRepo);
+          }}
+          onNewTerminalTab={() => {
+            const repo = props.state.currentRepo;
+            if (repo !== null && repo !== '') {
+              void props.terminalStore
+                .openDock(repo)
+                .then(() => props.terminalStore.createTab(repo));
+            } else {
+              void props.terminalStore.openDock(null);
+            }
+          }}
+          onSplitTerminal={() => {
+            const repo = props.state.currentRepo;
+            if (repo === null || repo === '') {
+              return;
+            }
+            const active = props.terminalStore.activeTabForRepo(repo);
+            if (active !== null) {
+              void props.terminalStore
+                .openDock(repo)
+                .then(() => props.terminalStore.splitTab(repo, active.id, 'horizontal'));
+            } else {
+              void props.terminalStore.openDock(repo);
+            }
+          }}
+          onMaximizeTerminal={() => {
+            props.terminalStore.toggleMaximize();
+          }}
+          onToggleRightSidebar={
+            getWorkbenchScreenPolicy(props.state.screen).enabled
+              ? () => {
+                  workbenchStore.toggleForScreen(props.state.screen);
+                }
+              : undefined
+          }
+          onOpenRightTab={
+            getWorkbenchScreenPolicy(props.state.screen).enabled
+              ? (tab) => {
+                  workbenchStore.openTabForScreen(props.state.screen, tab);
+                }
+              : undefined
+          }
+          rightWorkbenchTabs={getWorkbenchScreenPolicy(props.state.screen).allowedTabs}
+          shells={props.terminalStore.shells()}
+          onOpenShell={(shell) => {
+            const repo = props.state.currentRepo;
+            if (repo !== null && repo !== '') {
+              void props.terminalStore
+                .openDock(repo)
+                .then(() =>
+                  props.terminalStore.createTab(repo, { shellId: shell.id, title: shell.label }),
+                );
+            } else {
+              void props.terminalStore.openDock(null);
+            }
+          }}
+          onReload={() => {
+            globalThis.location.reload();
+          }}
+        />
+      </ScopedErrorBoundary>
+
+      {/* egui toast.rs parity: bottom-right, max 3 stacked (MAX_TOASTS),
+        auto-dismiss ~4s (INFO_TTL). egui keeps errors sticky until
+        cleared; Wails auto-dismisses them too (no global tick loop). */}
+      <Toaster
+        theme="system"
+        position="bottom-right"
+        richColors
+        visibleToasts={3}
+        gap={8}
+        duration={4000}
+      />
+    </>
+  );
+}

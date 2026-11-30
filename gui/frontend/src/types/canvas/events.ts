@@ -1,0 +1,84 @@
+import type { CanvasPatchEvent } from './bindings';
+
+// Wails service-event names for chat streaming (spec v3 FINAL D-OPEN-2).
+export const CANVAS_EVENT_CHAT_PATCH = 'canvas-chat-patch';
+export const CANVAS_EVENT_CHAT_DONE = 'canvas-chat-done';
+export const CANVAS_EVENT_CHAT_ERROR = 'canvas-chat-error';
+export const CANVAS_EVENT_CHAT_BOARD_CHANGED = 'canvas-board-changed';
+export const CANVAS_EVENT_QUEUE_UPDATED = 'canvas-queue-updated';
+export const CANVAS_EVENT_QUEUE_STREAM = 'canvas-queue-stream';
+
+export interface CanvasQueueStreamEnvelope {
+  readonly board_id: string;
+  readonly job_id: string;
+  readonly index: number;
+  readonly phase?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly queue_index?: number;
+  readonly queue_total?: number;
+  readonly tokens_in?: number;
+  readonly tokens_out?: number;
+  readonly event?: CanvasPatchEvent;
+}
+
+export const CANVAS_PATCH_KIND_TEXT = 'text';
+export const CANVAS_PATCH_KIND_THINKING = 'thinking';
+export const CANVAS_PATCH_KIND_TOOL_START = 'tool_start';
+export const CANVAS_PATCH_KIND_TOOL_END = 'tool_end';
+export const CANVAS_PATCH_KIND_ACTIVITY = 'activity';
+export const CANVAS_PATCH_KIND_CONFIRM = 'confirm';
+export const CANVAS_PATCH_KIND_BOARD_DIRTY = 'board_dirty';
+export const CANVAS_PATCH_KIND_PATCH = 'patch';
+export const CANVAS_PATCH_KIND_SUGGESTED_ACTIONS = 'suggested_actions';
+export const CANVAS_PATCH_KIND_ERROR = 'error';
+
+export type SuggestedActionKind = 'send' | 'draft' | 'slash' | 'confirm' | 'action';
+
+export interface CanvasSuggestedAction {
+  readonly id?: string;
+  readonly label: string;
+  readonly prompt: string;
+  readonly kind?: SuggestedActionKind;
+  readonly action?: string;
+  readonly target?: string;
+}
+
+export type CanvasPatchEventWithActions = CanvasPatchEvent & {
+  readonly suggested_actions?: readonly CanvasSuggestedAction[];
+};
+
+export const CANVAS_AGENT_WRITER = 'canvas-writer';
+export const CANVAS_AGENT_FABRIK = 'canvas-fabrik';
+
+export type CanvasThoughtIssueStatus = 'open' | 'active' | 'done';
+
+export interface CanvasChatPatchEnvelope {
+  readonly session_id: string;
+  readonly board_id?: string;
+  readonly repo_path?: string;
+  readonly title?: string;
+  readonly index: number;
+  readonly event: CanvasPatchEvent;
+}
+
+export interface CanvasChatDoneEnvelope {
+  readonly session_id: string;
+  readonly board_id?: string;
+  readonly repo_path?: string;
+  readonly title?: string;
+  readonly replies: readonly string[] | null;
+}
+
+export interface CanvasChatErrorEnvelope {
+  readonly session_id: string;
+  readonly board_id?: string;
+  readonly repo_path?: string;
+  readonly title?: string;
+  readonly error: string;
+}
+
+export interface CanvasChatBoardChangedEnvelope {
+  readonly session_id: string;
+  readonly event: CanvasPatchEvent;
+}

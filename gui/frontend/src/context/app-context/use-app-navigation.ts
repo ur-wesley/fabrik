@@ -1,0 +1,507 @@
+import { createEffect, createSignal, untrack, type Accessor } from 'solid-js';
+import {
+  DEFAULT_DROP_OPEN,
+  DEFAULT_SCREEN,
+  STORAGE_ACTIVE_SCREEN_KEY,
+  STORAGE_DROP_OPEN_KEY,
+} from '../../core/constants';
+import { readBoolean, readString, writeBoolean, writeString } from '../../core/storage';
+import { requestNavigate } from '../../features/overview/wiki-ui-store';
+import type { SectionId as SettingsSectionId } from '../../features/settings/settings-ui';
+import {
+  buildRouterSearch,
+  overviewSubrouteFromPath,
+  parseCanvasSearch,
+  parseRootSearch,
+  parseScreenSearch,
+  screenFromLocation,
+  settingsSectionFromPath,
+} from '../../lib/canvas-route-search';
+import type { AppEntityRef } from '../../lib/entity-links';
+import {
+  backNavSnapshot,
+  canNavBack,
+  canNavForward,
+  emptyNavTarget,
+  formatNavLabel,
+  forwardNavSnapshot,
+  initialNavHistory,
+  navBack,
+  navForward,
+  pushNavSnapshot,
+  replaceTopNavSnapshot,
+  type NavEntityTarget,
+  type NavHistoryState,
+  type NavSnapshot,
+} from '../../lib/nav-history';
+import { planEntityNavigation, resolveThoughtBoard } from '../../lib/open-entity';
+import { withRouterSyncMuted } from '../../lib/router-sync-mute';
+import { fabrikRouter } from '../../router';
+import { emptyCanvasLink, type CanvasDeepLink, type CanvasNavPatch } from '../../types/canvas';
+import { isScreen, type OverviewSubroute, type Screen } from '../../types/workspace';
+import { useAppFileOps } from './use-app-file-ops';
+import { createAppRouteNavigator } from './use-app-route-nav';
+
+export interface UseAppNavigationOptions {
+  readonly initialRepo: string | null;
+  readonly getCurrentRepo: Accessor<string | null>;
+  readonly onSwitchRepo: (repo: string) => void;
+}
+
+function currentRouterSearch(): ReturnType<typeof parseCanvasSearch> {
+  return parseCanvasSearch(fabrikRouter.state.location.search);
+}
+
+export function useAppNavigation(opts: UseAppNavigationOptions) {
+  const initialScreen = (() => {
+    const pathname = fabrikRouter.state.location.pathname;
+    const raw = readString(STORAGE_ACTIVE_SCREEN_KEY, DEFAULT_SCREEN) ?? DEFAULT_SCREEN;
+    const fallback = isScreen(raw) ? raw : DEFAULT_SCREEN;
+    return screenFromLocation(pathname, undefined, fallback);
+  })();
+  const initialOverviewSubroute = overviewSubrouteFromPath(
+    fabrikRouter.state.location.pathname,
+    undefined,
+    'code',
+  );
+  const initialSettingsSection = settingsSectionFromPath(
+    fabrikRouter.state.location.pathname,
+    undefined,
+    'workspace',
+  );
+
+  const [screen, setScreenSignal] = createSignal<Screen>(initialScreen);
+  const [overviewSubroute, setOverviewSubrouteSignal] =
+    createSignal<OverviewSubroute>(initialOverviewSubroute);
+  const [settingsSection, setSettingsSectionSignal] =
+    createSignal<SettingsSectionId>(initialSettingsSection);
+  const [canvasLink, setCanvasLink] = createSignal<CanvasDeepLink>(emptyCanvasLink());
+  const [dropDrawerOpen, setDropDrawerOpenSignal] = createSignal<boolean>(
+    readBoolean(STORAGE_DROP_OPEN_KEY, DEFAULT_DROP_OPEN),
+  );
+  const fileOps = useAppFileOps(opts.getCurrentRepo);
+  const [navTarget, setNavTargetSignal] = createSignal<NavEntityTarget>(emptyNavTarget());
+  const [navHistory, setNavHistory] = createSignal<NavHistoryState>(
+    initialNavHistory(opts.initialRepo, initialScreen, {
+      overviewSubroute: initialOverviewSubroute,
+      settingsSection: initialSettingsSection,
+      label: formatNavLabel(initialScreen, {
+        overviewSubroute: initialOverviewSubroute,
+        settingsSection: initialSettingsSection,
+      }),
+    }),
+  );
+
+  const { navigateScreenRoute, navigateFabrikRoute } = createAppRouteNavigator({
+    getCurrentRepo: opts.getCurrentRepo,
+    dropDrawerOpen,
+    canvasLink,
+    overviewSubroute,
+    settingsSection,
+  });
+
+  let sameTurnNavActive = false;
+  let restoringSnapshot = false;
+
+  const buildCurrentSnapshot = (overrides?: {
+    readonly repo?: string | null;
+    readonly screen?: Screen;
+    readonly overviewSubroute?: OverviewSubroute;
+    readonly settingsSection?: SettingsSectionId;
+    readonly canvas?: CanvasDeepLink;
+    readonly target?: NavEntityTarget;
+    readonly label?: string;
+    readonly includeRepoInLabel?: boolean;
+  }): NavSnapshot => {
+    const repo = overrides?.repo !== undefined ? overrides.repo : untrack(opts.getCurrentRepo);
+    const nextScreen = overrides?.screen ?? untrack(screen);
+    const nextOverviewSubroute = overrides?.overviewSubroute ?? untrack(overviewSubroute);
+    const nextSection = overrides?.settingsSection ?? untrack(settingsSection);
+    const nextCanvas = overrides?.canvas ?? untrack(canvasLink);
+    const nextTarget = overrides?.target ?? untrack(navTarget);
+    const label =
+      overrides?.label ??
+      formatNavLabel(nextScreen, {
+        overviewSubroute: nextOverviewSubroute,
+        settingsSection: nextSection,
+        canvas: nextCanvas,
+        repo,
+        includeRepo: overrides?.includeRepoInLabel,
+      });
+    return {
+      repo,
+      screen: nextScreen,
+      overviewSubroute: nextOverviewSubroute,
+      settingsSection: nextSection,
+      canvas: nextCanvas,
+      target: nextTarget,
+      label,
+    };
+  };
+
+  const recordNavSnapshot = (snap: NavSnapshot): void => {
+    if (sameTurnNavActive) {
+      setNavHistory((prev) => replaceTopNavSnapshot(prev, snap));
+      return;
+    }
+    const prev = navHistory();
+    const next = pushNavSnapshot(prev, snap);
+    if (next === prev) {
+      return;
+    }
+    setNavHistory(next);
+    sameTurnNavActive = true;
+    queueMicrotask(() => {
+      sameTurnNavActive = false;
+    });
+  };
+
+  const setScreenState = (next: Screen): void => {
+    if (screen() !== next) {
+      setScreenSignal(next);
+    }
+  };
+
+  const setOverviewSubrouteState = (next: OverviewSubroute): void => {
+    if (overviewSubroute() !== next) {
+      setOverviewSubrouteSignal(next);
+    }
+  };
+
+  const setSettingsSectionState = (next: SettingsSectionId): void => {
+    if (settingsSection() !== next) {
+      setSettingsSectionSignal(next);
+    }
+  };
+
+  const setScreen = (next: Screen): void => {
+    setNavTargetSignal(emptyNavTarget());
+    setScreenState(next);
+    const subroute = untrack(overviewSubroute);
+    const section = untrack(settingsSection);
+    recordNavSnapshot(
+      buildCurrentSnapshot({
+        screen: next,
+        overviewSubroute: subroute,
+        settingsSection: section,
+        target: emptyNavTarget(),
+      }),
+    );
+    navigateFabrikRoute(next, {
+      section: next === 'settings' ? section : undefined,
+      overviewSubroute: next === 'overview' ? subroute : undefined,
+    });
+  };
+
+  const openOverview = (subroute?: OverviewSubroute, wikiSlug?: string): void => {
+    const target = subroute ?? untrack(overviewSubroute);
+    setNavTargetSignal(emptyNavTarget());
+    setOverviewSubrouteState(target);
+    setScreenState('overview');
+    if (target === 'wiki' && wikiSlug !== undefined && wikiSlug !== '') {
+      requestNavigate(wikiSlug);
+    }
+    recordNavSnapshot(
+      buildCurrentSnapshot({
+        screen: 'overview',
+        overviewSubroute: target,
+        target: emptyNavTarget(),
+      }),
+    );
+    navigateFabrikRoute('overview', { overviewSubroute: target });
+  };
+
+  const openSettings = (section?: SettingsSectionId): void => {
+    const target = section ?? untrack(settingsSection);
+    setNavTargetSignal(emptyNavTarget());
+    setSettingsSectionState(target);
+    setScreenState('settings');
+    recordNavSnapshot(
+      buildCurrentSnapshot({
+        screen: 'settings',
+        settingsSection: target,
+        target: emptyNavTarget(),
+      }),
+    );
+    navigateFabrikRoute('settings', { section: target });
+  };
+
+  const setDropDrawerOpenState = (open: boolean): void => {
+    if (dropDrawerOpen() !== open) {
+      setDropDrawerOpenSignal(open);
+    }
+  };
+
+  const setDropDrawerOpen = (open: boolean): void => {
+    setDropDrawerOpenState(open);
+    const activeScreen = untrack(screen);
+    const repo = untrack(opts.getCurrentRepo);
+    const canvas = untrack(canvasLink);
+    withRouterSyncMuted(() => {
+      navigateScreenRoute(activeScreen, {
+        search: (prev) =>
+          buildRouterSearch({
+            repo,
+            dropDrawerOpen: open,
+            canvas,
+            screen: activeScreen,
+            prev: { ...parseRootSearch(prev), ...parseScreenSearch(prev) },
+          }),
+      });
+    });
+  };
+
+  const toggleDropDrawer = (): void => {
+    setDropDrawerOpenSignal((prev) => !prev);
+  };
+
+  const setCanvasState = (patch: CanvasNavPatch): boolean => {
+    const prev = canvasLink();
+    const next = { ...prev, ...patch };
+    if (
+      prev.sub === next.sub &&
+      prev.projectId === next.projectId &&
+      prev.boardId === next.boardId &&
+      prev.branchId === next.branchId &&
+      prev.thoughtId === next.thoughtId &&
+      prev.sessionId === next.sessionId
+    ) {
+      return false;
+    }
+    setCanvasLink(next);
+    return true;
+  };
+
+  const navigateCanvas = (patch: CanvasNavPatch): void => {
+    const next = { ...untrack(canvasLink), ...patch };
+    const changed = setCanvasState(patch);
+    if (!changed) {
+      return;
+    }
+    const activeScreen = untrack(screen);
+    const repo = untrack(opts.getCurrentRepo);
+    const dropOpen = untrack(dropDrawerOpen);
+    recordNavSnapshot(
+      buildCurrentSnapshot({
+        screen: activeScreen,
+        canvas: next,
+      }),
+    );
+    withRouterSyncMuted(() => {
+      navigateScreenRoute(activeScreen, {
+        replace: true,
+        search: (prev) =>
+          buildRouterSearch({
+            repo,
+            dropDrawerOpen: dropOpen,
+            canvas: next,
+            screen: activeScreen,
+            prev: { ...parseRootSearch(prev), ...parseScreenSearch(prev) },
+          }),
+      });
+    });
+  };
+
+  const resetCanvas = (): void => {
+    setCanvasLink(emptyCanvasLink());
+  };
+
+  const syncRouterToSnapshot = (snap: NavSnapshot): void => {
+    const dropOpen = untrack(dropDrawerOpen);
+    const searchObj = buildRouterSearch({
+      repo: snap.repo,
+      dropDrawerOpen: dropOpen,
+      canvas: snap.canvas,
+      screen: snap.screen,
+      prev: currentRouterSearch(),
+    });
+    withRouterSyncMuted(() => {
+      navigateScreenRoute(snap.screen, {
+        overviewSubroute: snap.overviewSubroute,
+        section: snap.settingsSection,
+        replace: true,
+        search: searchObj,
+      });
+    });
+  };
+
+  const applyNavSnapshot = (snap: NavSnapshot): void => {
+    if (snap.repo !== null && snap.repo !== '' && snap.repo !== opts.getCurrentRepo()) {
+      restoringSnapshot = true;
+      try {
+        opts.onSwitchRepo(snap.repo);
+      } finally {
+        restoringSnapshot = false;
+      }
+    }
+    setNavTargetSignal(snap.target);
+    if (snap.screen === 'overview' && snap.overviewSubroute !== undefined) {
+      setOverviewSubrouteState(snap.overviewSubroute);
+    }
+    if (snap.screen === 'settings' && snap.settingsSection !== undefined) {
+      setSettingsSectionState(snap.settingsSection);
+    }
+    setScreenState(snap.screen);
+    setCanvasLink(snap.canvas);
+  };
+
+  const pushHistorySnapshot = (snap: NavSnapshot): void => {
+    sameTurnNavActive = false;
+    setNavHistory((prev) => pushNavSnapshot(prev, snap));
+    applyNavSnapshot(snap);
+    syncRouterToSnapshot(snap);
+  };
+
+  const openEntity = async (ref: AppEntityRef): Promise<void> => {
+    if (ref.kind === 'agent') {
+      return;
+    }
+    if (ref.kind === 'file') {
+      fileOps.openFileViewer(ref.id);
+      return;
+    }
+    const canvas = canvasLink();
+    let plan = planEntityNavigation(ref, canvas);
+    if (ref.kind === 'thought') {
+      const boardId = await resolveThoughtBoard(ref.id);
+      if (boardId !== null && boardId !== '') {
+        plan = {
+          ...plan,
+          canvasPatch: {
+            ...plan.canvasPatch,
+            sub: 'viewport',
+            boardId,
+            thoughtId: ref.id,
+          },
+        };
+      }
+    }
+    const snap: NavSnapshot = {
+      repo: opts.getCurrentRepo(),
+      screen: plan.screen,
+      settingsSection: untrack(settingsSection),
+      canvas: { ...canvas, ...plan.canvasPatch },
+      target: plan.target,
+      label: plan.label,
+    };
+    pushHistorySnapshot(snap);
+    if (ref.kind === 'drop') {
+      setDropDrawerOpen(true);
+    }
+  };
+
+  const recordRepoSwitch = (repo: string | null): void => {
+    if (restoringSnapshot) {
+      return;
+    }
+    const activeScreen = untrack(screen);
+    const subroute = untrack(overviewSubroute);
+    const section = untrack(settingsSection);
+    const snap = buildCurrentSnapshot({
+      repo,
+      screen: activeScreen,
+      overviewSubroute: subroute,
+      settingsSection: section,
+      canvas: emptyCanvasLink(),
+      target: emptyNavTarget(),
+      includeRepoInLabel: true,
+    });
+    recordNavSnapshot(snap);
+    navigateFabrikRoute(activeScreen, {
+      section: activeScreen === 'settings' ? section : undefined,
+      overviewSubroute: activeScreen === 'overview' ? subroute : undefined,
+    });
+  };
+
+  const recordLocationSnapshot = (): void => {
+    recordNavSnapshot(buildCurrentSnapshot());
+  };
+
+  const goBack = (): void => {
+    const back = navBack(navHistory());
+    if (back === null) {
+      return;
+    }
+    const entry = back.entries[back.index];
+    if (entry === undefined) {
+      return;
+    }
+    sameTurnNavActive = false;
+    setNavHistory(back);
+    applyNavSnapshot(entry);
+    syncRouterToSnapshot(entry);
+  };
+
+  const goForward = (): void => {
+    const fwd = navForward(navHistory());
+    if (fwd === null) {
+      return;
+    }
+    const entry = fwd.entries[fwd.index];
+    if (entry === undefined) {
+      return;
+    }
+    sameTurnNavActive = false;
+    setNavHistory(fwd);
+    applyNavSnapshot(entry);
+    syncRouterToSnapshot(entry);
+  };
+
+  const resetForRepoSwitch = (): void => {
+    setCanvasLink(emptyCanvasLink());
+    setNavTargetSignal(emptyNavTarget());
+    fileOps.setFileViewerRefSignal(null);
+  };
+
+  // Persist active screen & Drop drawer open state separately for FOUC-free boot.
+  createEffect(() => {
+    writeString(STORAGE_ACTIVE_SCREEN_KEY, screen());
+  });
+  createEffect(() => {
+    writeBoolean(STORAGE_DROP_OPEN_KEY, dropDrawerOpen());
+  });
+
+  return {
+    screen,
+    overviewSubroute,
+    settingsSection,
+    canvasLink,
+    dropDrawerOpen,
+    fileViewerRef: fileOps.fileViewerRef,
+    diffReview: fileOps.diffReview,
+    navTarget,
+    canGoBack: () => canNavBack(navHistory()),
+    canGoForward: () => canNavForward(navHistory()),
+    backLabel: () => backNavSnapshot(navHistory())?.label ?? '',
+    forwardLabel: () => forwardNavSnapshot(navHistory())?.label ?? '',
+    navHistory,
+    setNavHistory,
+    currentRouterSearch,
+    navigateScreenRoute,
+    applyNavSnapshot,
+    setScreen,
+    setScreenState,
+    setOverviewSubrouteState,
+    openOverview,
+    setSettingsSectionState,
+    openSettings,
+    navigateCanvas,
+    setCanvasState,
+    resetCanvas,
+    toggleDropDrawer,
+    setDropDrawerOpen,
+    setDropDrawerOpenState,
+    openEntity,
+    openFileViewer: fileOps.openFileViewer,
+    closeFileViewer: fileOps.closeFileViewer,
+    openDiffReview: fileOps.openDiffReview,
+    closeDiffReview: fileOps.closeDiffReview,
+    openFileInExternalEditor: fileOps.openFileInExternalEditor,
+    revealFileInExplorer: fileOps.revealFileInExplorer,
+    goBack,
+    goForward,
+    recordRepoSwitch,
+    recordLocationSnapshot,
+    resetForRepoSwitch,
+  };
+}

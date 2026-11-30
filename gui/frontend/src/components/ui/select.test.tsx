@@ -1,0 +1,148 @@
+import { describe, expect, test } from 'bun:test';
+import { createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
+import { ComboboxField } from './combobox';
+import { SelectField, type SelectFieldOption } from './select';
+
+describe('SelectField and ComboboxField stability', () => {
+  test('SelectField does not emit spurious onChange when options array updates', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [options, setOptions] = createSignal<readonly SelectFieldOption[]>([
+      { value: 'auto', label: 'Auto' },
+      { value: 'low', label: 'Low' },
+    ]);
+    const [value] = createSignal('auto');
+    let changes = 0;
+
+    const dispose = render(
+      () => (
+        <SelectField
+          value={value()}
+          options={options()}
+          onChange={() => {
+            changes += 1;
+          }}
+          aria-label="Test select"
+        />
+      ),
+      host,
+    );
+
+    try {
+      await Promise.resolve();
+      setOptions([
+        { value: 'auto', label: 'Auto' },
+        { value: 'low', label: 'Low' },
+        { value: 'high', label: 'High' },
+      ]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(changes).toBe(0);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('ComboboxField does not emit spurious onChange when options array updates', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [options, setOptions] = createSignal<readonly SelectFieldOption[]>([
+      { value: 'm1', label: 'Model 1' },
+    ]);
+    const [value] = createSignal('m1');
+    let changes = 0;
+
+    const dispose = render(
+      () => (
+        <ComboboxField
+          value={value()}
+          options={options()}
+          onChange={() => {
+            changes += 1;
+          }}
+          aria-label="Test combobox"
+        />
+      ),
+      host,
+    );
+
+    try {
+      await Promise.resolve();
+      setOptions([
+        { value: 'm1', label: 'Model 1' },
+        { value: 'm2', label: 'Model 2' },
+      ]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(changes).toBe(0);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('SelectField supports size="sm", pill variant, and invalid state', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SelectField
+          size="sm"
+          variant="pill"
+          invalid
+          value="auto"
+          options={[{ value: 'auto', label: 'Auto' }]}
+          onChange={() => {}}
+          aria-label="Pill select"
+        />
+      ),
+      host,
+    );
+    try {
+      const trigger = host.querySelector('button');
+      expect(trigger).not.toBeNull();
+      expect(trigger?.classList.contains('h-control-md')).toBe(true);
+      expect(trigger?.classList.contains('rounded-pill')).toBe(true);
+      expect(trigger?.classList.contains('border-danger')).toBe(true);
+      expect(trigger?.getAttribute('aria-invalid')).toBe('true');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('ComboboxField shows clear button when value is non-empty and clears on click', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal('m1');
+    let latest = 'm1';
+    const dispose = render(
+      () => (
+        <ComboboxField
+          size="sm"
+          value={value()}
+          options={[
+            { value: 'm1', label: 'Model 1' },
+            { value: 'm2', label: 'Model 2' },
+          ]}
+          onChange={(next) => {
+            latest = next;
+            setValue(next);
+          }}
+          aria-label="Clearable combobox"
+        />
+      ),
+      host,
+    );
+    try {
+      const clearBtn = host.querySelector('button[aria-label="Clear selection"]');
+      expect(clearBtn).not.toBeNull();
+      (clearBtn as HTMLButtonElement).click();
+      expect(latest).toBe('');
+      expect(host.querySelector('button[aria-label="Clear selection"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});

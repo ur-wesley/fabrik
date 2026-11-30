@@ -1,0 +1,488 @@
+import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
+import { Browser } from '@wailsio/runtime';
+import {
+  DesktopService,
+  GitService,
+  WorkspaceService,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import type {
+  DesktopNotificationRequest,
+  EditorInfo,
+  FilePreview,
+  GitDiffSnapshot,
+  GitFilePair,
+  ProjectOverview as RawProjectOverview,
+  RepoBinaryContent,
+  RepoDirListing as RawRepoDirListing,
+  RepoFileContent,
+  RepoTaskDiscovery as RawRepoTaskDiscovery,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { RepoTaskItem as RawRepoTaskItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/workspace/models';
+import type {
+  CLIStatus,
+  DirectorySuggestions,
+  LiveStatus,
+  ProjectOverview,
+  RecentRepo,
+  RepoDirListing,
+  RepoTaskDiscovery,
+  RepoTaskItem,
+} from '../../types/workspace';
+import { gitApi } from './git';
+import { WORKSPACE_MOCK_HANDLERS } from './mock/mock-workspace';
+import {
+  callBackend,
+  callResult,
+  isWailsRuntime,
+  requireNonNull,
+  toApiError,
+  voidMock,
+} from './runtime';
+import {
+  WIKI_EVENT_BUILD_PROGRESS,
+  wikiApi,
+  type WikiAskResult,
+  type WikiBuildOptions,
+  type WikiBuildProgressEvent,
+  type WikiBuildResult,
+  type WikiBuildStage,
+  type WikiManifest,
+  type WikiPageContent,
+  type WikiSearchResult,
+  type WikiStartBuildOptions,
+  type WikiStatusResult,
+} from './wiki';
+
+export type DesktopNotificationPayload = DesktopNotificationRequest;
+
+export { WIKI_EVENT_BUILD_PROGRESS };
+export type {
+  WikiAskResult,
+  WikiBuildOptions,
+  WikiBuildProgressEvent,
+  WikiBuildResult,
+  WikiBuildStage,
+  WikiManifest,
+  WikiPageContent,
+  WikiSearchResult,
+  WikiStartBuildOptions,
+  WikiStatusResult,
+};
+
+function normalizeRepoTaskItem(raw: RawRepoTaskItem): RepoTaskItem {
+  return {
+    ...raw,
+    depends: raw.depends ?? undefined,
+  };
+}
+
+function normalizeRepoTaskDiscovery(raw: RawRepoTaskDiscovery): RepoTaskDiscovery {
+  return {
+    repo_path: raw.repo_path,
+    tasks: (raw.tasks ?? []).map(normalizeRepoTaskItem),
+    runners: raw.runners ?? [],
+    generated_at: raw.generated_at,
+  };
+}
+
+function normalizeProjectOverview(raw: RawProjectOverview): ProjectOverview {
+  return {
+    ...raw,
+    languages: raw.languages ?? [],
+    all_languages: raw.all_languages ?? [],
+    loc_languages: raw.loc_languages ?? [],
+    loc_total: raw.loc_total ?? { files: 0, lines: 0, code: 0, comments: 0, blanks: 0 },
+    loc_truncated: raw.loc_truncated ?? false,
+    top_dirs: raw.top_dirs ?? [],
+    recent_files: raw.recent_files ?? [],
+    specs: raw.specs ?? [],
+    docs: raw.docs ?? [],
+    flows: raw.flows ?? [],
+    key_files: raw.key_files ?? [],
+    tasks: (raw.tasks ?? []).map(normalizeRepoTaskItem),
+    config: {
+      agent: raw.config?.agent ?? '',
+      apps: raw.config?.apps ?? [],
+      skills_count: raw.config?.skills_count ?? 0,
+      subagent_count: raw.config?.subagent_count ?? 0,
+    },
+    git: {
+      ...raw.git,
+      recent_commits: raw.git?.recent_commits ?? [],
+    },
+    sibling_repos: raw.sibling_repos ?? [],
+  };
+}
+
+function normalizeRepoDirListing(raw: RawRepoDirListing): RepoDirListing {
+  return {
+    repo_path: raw.repo_path,
+    rel_dir: raw.rel_dir,
+    entries: raw.entries ?? [],
+  };
+}
+
+export const workspaceApi = {
+  getRecentRepos(): ResultAsync<readonly RecentRepo[], Error> {
+    return callResult<readonly RecentRepo[]>(
+      async () => (await WorkspaceService.GetRecentRepos()) ?? [],
+      'GetRecentRepos',
+      WORKSPACE_MOCK_HANDLERS.GetRecentRepos,
+    );
+  },
+
+  discoverRepos(root: string): ResultAsync<readonly RecentRepo[], Error> {
+    return callResult<readonly RecentRepo[]>(
+      async () => (await WorkspaceService.DiscoverRepos(root)) ?? [],
+      'DiscoverRepos',
+      WORKSPACE_MOCK_HANDLERS.DiscoverRepos,
+    );
+  },
+
+  suggestDirectories(
+    input: string,
+    fallbackRoot = '',
+    limit = 25,
+  ): ResultAsync<DirectorySuggestions, Error> {
+    return callResult<DirectorySuggestions>(
+      async () => {
+        const res = await WorkspaceService.SuggestDirectories(input, fallbackRoot, limit);
+        return {
+          normalized_input: res.normalized_input,
+          base_dir: res.base_dir,
+          exact_exists: res.exact_exists,
+          exact_entry: res.exact_entry ?? null,
+          entries: res.entries ?? [],
+        };
+      },
+      'SuggestDirectories',
+      () => WORKSPACE_MOCK_HANDLERS.SuggestDirectories([input, fallbackRoot, limit]),
+    );
+  },
+
+  selectDirectory(initialDir = ''): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => WorkspaceService.SelectDirectory(initialDir),
+      'SelectDirectory',
+      WORKSPACE_MOCK_HANDLERS.SelectDirectory,
+    );
+  },
+
+  normalizeRepoPath(path: string): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => WorkspaceService.NormalizeRepoPath(path),
+      'NormalizeRepoPath',
+      () => WORKSPACE_MOCK_HANDLERS.NormalizeRepoPath([path]),
+    );
+  },
+
+  isFabrikRepo(repo: string): ResultAsync<boolean, Error> {
+    return callResult<boolean>(
+      () => WorkspaceService.IsFabrikRepo(repo),
+      'IsFabrikRepo',
+      WORKSPACE_MOCK_HANDLERS.IsFabrikRepo,
+    );
+  },
+
+  isGitRepo(repo: string): ResultAsync<boolean, Error> {
+    return callResult<boolean>(
+      () => WorkspaceService.IsGitRepo(repo),
+      'IsGitRepo',
+      WORKSPACE_MOCK_HANDLERS.IsGitRepo,
+    );
+  },
+
+  initProject(repo: string, apps: readonly string[] = []): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => WorkspaceService.InitProject(repo, [...apps]),
+      'InitProject',
+      WORKSPACE_MOCK_HANDLERS.InitProject,
+    );
+  },
+
+  liveStatus(repo: string): ResultAsync<LiveStatus, Error> {
+    return callResult<LiveStatus>(
+      () => WorkspaceService.LiveStatus(repo),
+      'LiveStatus',
+      () => WORKSPACE_MOCK_HANDLERS.LiveStatus([repo]),
+    );
+  },
+
+  projectOverview(repo: string): ResultAsync<ProjectOverview, Error> {
+    return callResult<ProjectOverview>(
+      async () =>
+        normalizeProjectOverview(
+          requireNonNull(await WorkspaceService.ProjectOverview(repo), 'ProjectOverview'),
+        ),
+      'ProjectOverview',
+      () => WORKSPACE_MOCK_HANDLERS.ProjectOverview([repo]),
+    );
+  },
+
+  listRepoDir(repo: string, relDir = ''): ResultAsync<RepoDirListing, Error> {
+    return callResult<RepoDirListing>(
+      async () =>
+        normalizeRepoDirListing(
+          requireNonNull(await WorkspaceService.ListRepoDir(repo, relDir), 'ListRepoDir'),
+        ),
+      'ListRepoDir',
+      () => WORKSPACE_MOCK_HANDLERS.ListRepoDir([repo, relDir]),
+    );
+  },
+
+  discoverRepoTasks(repo: string): ResultAsync<RepoTaskDiscovery, Error> {
+    return callResult<RepoTaskDiscovery>(
+      async () =>
+        normalizeRepoTaskDiscovery(
+          requireNonNull(await WorkspaceService.DiscoverRepoTasks(repo), 'DiscoverRepoTasks'),
+        ),
+      'DiscoverRepoTasks',
+      () => WORKSPACE_MOCK_HANDLERS.DiscoverRepoTasks([repo]),
+    );
+  },
+
+  getAppVersion(): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => WorkspaceService.GetAppVersion(),
+      'GetAppVersion',
+      WORKSPACE_MOCK_HANDLERS.GetAppVersion,
+    );
+  },
+
+  checkCLI(): ResultAsync<CLIStatus, Error> {
+    return callResult<CLIStatus>(
+      async () => {
+        const res = await WorkspaceService.CheckCLI();
+        return {
+          ...res,
+          attempted_paths: res.attempted_paths ?? [],
+        };
+      },
+      'CheckCLI',
+      WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  installOrUpdateCLI(): ResultAsync<CLIStatus, Error> {
+    return callResult<CLIStatus>(
+      async () => {
+        const res = await WorkspaceService.InstallOrUpdateCLI();
+        return {
+          ...res,
+          attempted_paths: res.attempted_paths ?? [],
+        };
+      },
+      'InstallOrUpdateCLI',
+      WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  selectCLIBinary(): ResultAsync<CLIStatus, Error> {
+    return callResult<CLIStatus>(
+      async () => {
+        const res = await WorkspaceService.SelectCLIBinary();
+        return {
+          ...res,
+          attempted_paths: res.attempted_paths ?? [],
+        };
+      },
+      'SelectCLIBinary',
+      WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  clearCustomCLIPath(): ResultAsync<CLIStatus, Error> {
+    return callResult<CLIStatus>(
+      async () => {
+        const res = await WorkspaceService.ClearCustomCLIPath();
+        return {
+          ...res,
+          attempted_paths: res.attempted_paths ?? [],
+        };
+      },
+      'ClearCustomCLIPath',
+      WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  detectEditors(): ResultAsync<readonly EditorInfo[], Error> {
+    return callResult<readonly EditorInfo[]>(
+      async () => (await DesktopService.DetectEditors()) ?? [],
+      'DetectEditors',
+      WORKSPACE_MOCK_HANDLERS.DetectEditors,
+    );
+  },
+
+  openFileInEditor(
+    repoPath: string,
+    fileRef: string,
+    editorPreset: string,
+    customCmd: string,
+  ): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => DesktopService.OpenFileInEditor(repoPath, fileRef, editorPreset, customCmd),
+      'OpenFileInEditor',
+      voidMock,
+    );
+  },
+
+  revealInExplorer(repoPath: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => DesktopService.RevealInExplorer(repoPath),
+      'RevealInExplorer',
+      voidMock,
+    );
+  },
+
+  revealRepoFileInExplorer(repoPath: string, fileRef: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => DesktopService.RevealRepoFileInExplorer(repoPath, fileRef),
+      'RevealRepoFileInExplorer',
+      voidMock,
+    );
+  },
+
+  previewRepoFile(
+    repoPath: string,
+    fileRef: string,
+    focusLine: number,
+  ): ResultAsync<FilePreview, Error> {
+    return callResult<FilePreview>(
+      async () =>
+        requireNonNull(
+          await DesktopService.PreviewRepoFile(repoPath, fileRef, focusLine),
+          'PreviewRepoFile',
+        ),
+      'PreviewRepoFile',
+      () => WORKSPACE_MOCK_HANDLERS.PreviewRepoFile([repoPath, fileRef, focusLine]),
+    );
+  },
+
+  readRepoFile(repoPath: string, fileRef: string): ResultAsync<RepoFileContent, Error> {
+    return callResult<RepoFileContent>(
+      async () =>
+        requireNonNull(await DesktopService.ReadRepoFile(repoPath, fileRef), 'ReadRepoFile'),
+      'ReadRepoFile',
+      () => WORKSPACE_MOCK_HANDLERS.ReadRepoFile([repoPath, fileRef]),
+    );
+  },
+
+  readRepoBinaryFile(repoPath: string, fileRef: string): ResultAsync<RepoBinaryContent, Error> {
+    return callResult<RepoBinaryContent>(
+      async () =>
+        requireNonNull(
+          await DesktopService.ReadRepoBinaryFile(repoPath, fileRef),
+          'ReadRepoBinaryFile',
+        ),
+      'ReadRepoBinaryFile',
+      () => WORKSPACE_MOCK_HANDLERS.ReadRepoBinaryFile([repoPath, fileRef]),
+    );
+  },
+
+  existingRepoFiles(repoPath: string, fileRefs: readonly string[]): ResultAsync<string[], Error> {
+    return callResult<string[]>(
+      async () => (await DesktopService.ExistingRepoFiles(repoPath, [...fileRefs])) ?? [],
+      'ExistingRepoFiles',
+      () => WORKSPACE_MOCK_HANDLERS.ExistingRepoFiles([repoPath, fileRefs]),
+    );
+  },
+
+  notifyOS(req: DesktopNotificationPayload): ResultAsync<boolean, Error> {
+    if (!isWailsRuntime()) {
+      return fromPromise(Promise.resolve(false), toApiError);
+    }
+    return callResult<boolean>(() => DesktopService.NotifyOS(req), 'NotifyOS');
+  },
+
+  gitGetDiff(
+    repoPath: string,
+    scope: string,
+    ignoreWhitespace: boolean,
+  ): ResultAsync<GitDiffSnapshot, Error> {
+    return callResult<GitDiffSnapshot>(
+      async () =>
+        requireNonNull(await GitService.GetDiff(repoPath, scope, ignoreWhitespace), 'GitGetDiff'),
+      'GitGetDiff',
+      () => WORKSPACE_MOCK_HANDLERS.GitGetDiff([repoPath, scope, ignoreWhitespace]),
+    );
+  },
+
+  gitGetFilePair(
+    repoPath: string,
+    filePath: string,
+    scope: string,
+  ): ResultAsync<GitFilePair, Error> {
+    return callResult<GitFilePair>(
+      async () =>
+        requireNonNull(await GitService.GetFilePair(repoPath, filePath, scope), 'GitGetFilePair'),
+      'GitGetFilePair',
+      () => WORKSPACE_MOCK_HANDLERS.GitGetFilePair([repoPath, filePath, scope]),
+    );
+  },
+
+  gitStageFile(repoPath: string, filePath: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.StageFile(repoPath, filePath),
+      'GitStageFile',
+      voidMock,
+    );
+  },
+
+  gitUnstageFile(repoPath: string, filePath: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.UnstageFile(repoPath, filePath),
+      'GitUnstageFile',
+      voidMock,
+    );
+  },
+
+  gitDiscardFile(repoPath: string, filePath: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.DiscardFile(repoPath, filePath),
+      'GitDiscardFile',
+      voidMock,
+    );
+  },
+
+  gitApplyPatch(
+    repoPath: string,
+    patch: string,
+    cached: boolean,
+    reverse: boolean,
+  ): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.ApplyPatch(repoPath, patch, cached, reverse),
+      'GitApplyPatch',
+      voidMock,
+    );
+  },
+
+  openExternalURL(rawURL: string): ResultAsync<boolean, Error> {
+    return fromPromise(
+      (async () => {
+        if (isWailsRuntime()) {
+          try {
+            await Browser.OpenURL(rawURL);
+            return true;
+          } catch {
+            // Fall through to backend OpenExternalURL RPC.
+          }
+          return callBackend<boolean>(
+            async () => {
+              await DesktopService.OpenExternalURL(rawURL);
+              return true;
+            },
+            'OpenExternalURL',
+            () => true,
+          );
+        }
+        window.open(rawURL, '_blank', 'noopener,noreferrer');
+        return true;
+      })(),
+      toApiError,
+    );
+  },
+
+  ...wikiApi,
+  ...gitApi,
+};

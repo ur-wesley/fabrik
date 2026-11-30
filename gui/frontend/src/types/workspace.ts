@@ -1,0 +1,297 @@
+export type Screen =
+  | 'overview'
+  | 'next'
+  | 'tasks'
+  | 'chats'
+  | 'graph'
+  | 'flows'
+  | 'tracker'
+  | 'improve'
+  | 'memory'
+  | 'lookup'
+  | 'settings';
+
+export type OverviewSubroute = 'code' | 'wiki' | 'git';
+
+export function normalizeOverviewSubroute(
+  raw: string | undefined,
+  fallback: OverviewSubroute = 'code',
+): OverviewSubroute {
+  if (raw === 'wiki') {
+    return 'wiki';
+  }
+  if (raw === 'code') {
+    return 'code';
+  }
+  if (raw === 'git') {
+    return 'git';
+  }
+  return fallback;
+}
+
+export const LOOP_SCREENS: readonly Screen[] = [
+  'overview',
+  'graph',
+  'flows',
+  'chats',
+  'tasks',
+  'tracker',
+  'next',
+  'improve',
+] as const;
+
+export const LEGACY_SCREENS: readonly Screen[] = ['memory', 'lookup', 'settings'] as const;
+
+export function isScreen(value: string): value is Screen {
+  return (
+    value === 'overview' ||
+    value === 'next' ||
+    value === 'tasks' ||
+    value === 'chats' ||
+    value === 'graph' ||
+    value === 'flows' ||
+    value === 'tracker' ||
+    value === 'improve' ||
+    value === 'memory' ||
+    value === 'lookup' ||
+    value === 'settings'
+  );
+}
+
+export interface RecentRepo {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string;
+}
+
+export interface DirectoryEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string;
+  readonly is_fabrik: boolean;
+  readonly is_git: boolean;
+}
+
+export interface DirectorySuggestions {
+  readonly normalized_input: string;
+  readonly base_dir: string;
+  readonly exact_exists: boolean;
+  readonly exact_entry: DirectoryEntry | null;
+  readonly entries: readonly DirectoryEntry[];
+}
+
+export interface ToastMessage {
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly type: 'info' | 'success' | 'warning' | 'error';
+}
+
+export interface LiveStatus {
+  readonly live: boolean;
+  readonly last_ok: string;
+  readonly error?: string;
+  readonly repo: string;
+  readonly watch_file?: string;
+}
+
+export interface ProjectLanguageStat {
+  readonly language: string;
+  readonly color: string;
+  readonly files: number;
+  readonly bytes: number;
+  readonly percent: number;
+}
+
+export interface ProjectLocStat {
+  readonly language: string;
+  readonly color: string;
+  readonly files: number;
+  readonly lines: number;
+  readonly code: number;
+  readonly comments: number;
+  readonly blanks: number;
+  readonly percent: number;
+}
+
+export interface ProjectLocSummary {
+  readonly files: number;
+  readonly lines: number;
+  readonly code: number;
+  readonly comments: number;
+  readonly blanks: number;
+}
+
+export interface ProjectDirStat {
+  readonly name: string;
+  readonly path: string;
+  readonly files: number;
+  readonly bytes: number;
+}
+
+export interface ProjectFileItem {
+  readonly path: string;
+  readonly name: string;
+  readonly dir: string;
+  readonly size_bytes: number;
+  readonly modified_at: string;
+  readonly language: string;
+}
+
+export interface ProjectArtifactItem {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: string;
+  readonly size_bytes: number;
+  readonly modified_at: string;
+}
+
+export interface ProjectCommitInfo {
+  readonly sha: string;
+  readonly subject: string;
+  readonly author: string;
+  readonly relative_time: string;
+  readonly committed_at: string;
+}
+
+export interface ProjectGitInfo {
+  readonly is_git: boolean;
+  readonly branch: string;
+  readonly head_sha: string;
+  readonly head_subject: string;
+  readonly head_author: string;
+  readonly head_at: string;
+  readonly remote_url: string;
+  readonly dirty_files: number;
+  readonly untracked_files: number;
+  readonly recent_commits: readonly ProjectCommitInfo[];
+}
+
+export interface ProjectConfigSummary {
+  readonly agent: string;
+  readonly apps: readonly string[];
+  readonly skills_count: number;
+  readonly subagent_count: number;
+}
+
+export interface SiblingProjectEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string;
+  readonly is_fabrik: boolean;
+  readonly is_git: boolean;
+}
+
+export type RepoTaskRunner =
+  | 'mise'
+  | 'just'
+  | 'task'
+  | 'make'
+  | 'bun'
+  | 'npm'
+  | 'pnpm'
+  | 'yarn'
+  | 'deno'
+  | 'go'
+  | 'cargo'
+  | 'python'
+  | 'dotnet'
+  | 'maven'
+  | 'gradle';
+
+export type RepoTaskCategory = 'dev' | 'test' | 'lint' | 'build' | 'other';
+
+export interface RepoTaskItem {
+  readonly id: string;
+  readonly name: string;
+  readonly runner: string;
+  readonly runner_bin: string;
+  readonly runner_available: boolean;
+  readonly command: string;
+  readonly raw_command: string;
+  readonly description: string;
+  readonly source_file: string;
+  readonly working_dir: string;
+  readonly category: string;
+  readonly alias?: string;
+  readonly depends?: readonly string[];
+}
+
+export interface RepoTaskDiscovery {
+  readonly repo_path: string;
+  readonly tasks: readonly RepoTaskItem[];
+  readonly runners: readonly string[];
+  readonly generated_at: string;
+}
+
+export interface ProjectOverview {
+  readonly repo_path: string;
+  readonly name: string;
+  readonly parent: string;
+  readonly exists: boolean;
+  readonly is_fabrik: boolean;
+  readonly is_git: boolean;
+  readonly has_issues_db: boolean;
+  readonly has_graph_db: boolean;
+  readonly file_count: number;
+  readonly dir_count: number;
+  readonly total_bytes: number;
+  readonly walk_truncated: boolean;
+  readonly language_total_bytes: number;
+  readonly languages: readonly ProjectLanguageStat[];
+  readonly all_languages: readonly ProjectLanguageStat[];
+  readonly loc_languages: readonly ProjectLocStat[];
+  readonly loc_total: ProjectLocSummary;
+  readonly loc_truncated: boolean;
+  readonly top_dirs: readonly ProjectDirStat[];
+  readonly recent_files: readonly ProjectFileItem[];
+  readonly readme_path: string;
+  readonly readme_title: string;
+  readonly readme_excerpt: string;
+  readonly specs: readonly ProjectArtifactItem[];
+  readonly spec_count: number;
+  readonly docs: readonly ProjectArtifactItem[];
+  readonly doc_count: number;
+  readonly flows: readonly ProjectArtifactItem[];
+  readonly flow_count: number;
+  readonly key_files: readonly ProjectArtifactItem[];
+  readonly tasks: readonly RepoTaskItem[];
+  readonly config: ProjectConfigSummary;
+  readonly git: ProjectGitInfo;
+  readonly sibling_repos: readonly SiblingProjectEntry[];
+  readonly sibling_project_count: number;
+  readonly canvas_project_count: number;
+  readonly canvas_board_count: number;
+  readonly generated_at: string;
+}
+
+export interface RepoDirEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly is_dir: boolean;
+  readonly size_bytes: number;
+  readonly modified_at: string;
+  readonly language: string;
+}
+
+export interface RepoDirListing {
+  readonly repo_path: string;
+  readonly rel_dir: string;
+  readonly entries: readonly RepoDirEntry[];
+}
+
+export type CLICheckState = 'ok' | 'missing' | 'outdated' | 'mismatch' | 'broken';
+
+export interface CLIStatus {
+  readonly status: string;
+  readonly gui_version: string;
+  readonly cli_version: string;
+  readonly resolved_path: string;
+  readonly source: string;
+  readonly supports_mcp: boolean;
+  readonly supports_snapshot: boolean;
+  readonly managed_install_path: string;
+  readonly custom_path: string;
+  readonly attempted_paths: readonly string[];
+  readonly error?: string;
+}

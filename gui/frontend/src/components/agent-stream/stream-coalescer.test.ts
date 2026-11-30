@@ -1,0 +1,332 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  coalesceStreamItems,
+  groupAssistantTurns,
+  isAssistantTurn,
+  isStepGroup,
+} from './stream-coalescer';
+import { parseStepBody } from './stream-live-status';
+import { formatWorkedDuration } from './work-summary';
+
+describe('coalesceStreamItems', () => {
+  it('merges duplicate tool_start events sharing the same taskId and closes on tool_end', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'e1',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-1',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'e2',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-1',
+          status: 'running',
+          body: '{"command":"rg -n wiki cli/"}',
+        },
+        {
+          id: 'e3',
+          kind: 'tool_end',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-1',
+          status: 'completed',
+          body: '',
+        },
+      ],
+      { streaming: true },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps).toHaveLength(1);
+      expect(group.running).toBe(false);
+      expect(group.steps[0]?.status).toBe('completed');
+      expect(group.steps[0]?.inputSummary).toBe('rg -n wiki cli/');
+      expect(group.summaryHeadline).toBe('shell · rg -n wiki cli/');
+    }
+  });
+
+  it('summarizes multi-step groups with T3-style sentence headline', () => {
+    const events = [
+      ...Array.from({ length: 3 }, (_, i) => ({
+        id: `r${i}s`,
+        kind: 'tool_start' as const,
+        tool: 'read',
+        label: 'read',
+        taskId: `read-${i}`,
+        status: 'running',
+        body: `{"filePath":"file${i}.ts"}`,
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        id: `r${i}e`,
+        kind: 'tool_end' as const,
+        tool: 'read',
+        label: 'read',
+        taskId: `read-${i}`,
+        status: 'completed',
+        body: '',
+      })),
+      {
+        id: 'g1s',
+        kind: 'tool_start' as const,
+        tool: 'grep',
+        label: 'grep',
+        taskId: 'grep-1',
+        status: 'running',
+        body: '{"pattern":"canvas"}',
+      },
+      {
+        id: 'g1e',
+        kind: 'tool_end' as const,
+        tool: 'grep',
+        label: 'grep',
+        taskId: 'grep-1',
+        status: 'completed',
+        body: '',
+      },
+    ];
+    const items = coalesceStreamItems(events, { streaming: false });
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.summaryHeadline).toBe('Read 3 files and searched code 1 time');
+    }
+  });
+
+  it('reconciles leftover running steps when streaming is false', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'e1',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-1',
+          status: 'running',
+          body: '{"command":"sleep 30"}',
+        },
+        {
+          id: 'e2',
+          kind: 'tool_start',
+          tool: 'question',
+          label: 'question',
+          taskId: 'call-2',
+          status: 'running',
+          body: '{"questions":[{"question":"Which format?"}]}',
+        },
+      ],
+      { streaming: false },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.running).toBe(false);
+      expect(group.steps[0]?.status).toBe('cancelled');
+      expect(group.steps[1]?.status).toBe('cancelled');
+    }
+  });
+});
+
+describe('parseStepBody', () => {
+  it('extracts concise inputSummary from JSON tool inputs', () => {
+    expect(parseStepBody('tool', 'shell', '{"command":"git status -s"}').inputSummary).toBe(
+      'git status -s',
+    );
+    expect(
+      parseStepBody('tool', 'read', '{"filePath":"cli/internal/graph/store.go"}').inputSummary,
+    ).toBe('cli/internal/graph/store.go');
+    expect(
+      parseStepBody('tool', 'question', '{"questions":[{"question":"A"},{"question":"B"}]}')
+        .inputSummary,
+    ).toBe('2 questions');
+  });
+
+  it('summarizes codemode JSON payloads and unescapes multiline code bodies', () => {
+    const searchCode = parseStepBody(
+      'tool',
+      'Execute',
+      '{"code":"const r = await search({query: \\"canvas state board\\", namespace: \\"fabrik\\", limit: 30});\\nreturn r;"}',
+    );
+    expect(searchCode.inputSummary).toBe('search("canvas state board")');
+    expect(searchCode.outputBody).toBe(
+      'const r = await search({query: "canvas state board", namespace: "fabrik", limit: 30});\nreturn r;',
+    );
+
+    const toolCode = parseStepBody(
+      'tool',
+      'Execute',
+      '{"code":"return await tools.fabrik.canvas_state({board_id: \\"cb-211596fd\\"});"}',
+    );
+    expect(toolCode.inputSummary).toBe('fabrik.canvas_state(cb-211596fd)');
+  });
+});
+
+describe('groupAssistantTurns', () => {
+  it('merges interleaved step groups and text into one assistant turn per user prompt', () => {
+    const items = coalesceStreamItems(
+      [
+        { id: 'u1', kind: 'text', label: 'You', role: 'user', body: 'Check repo' },
+        {
+          id: 't1',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'c1',
+          status: 'running',
+          body: '{"command":"ls"}',
+        },
+        {
+          id: 't1e',
+          kind: 'tool_end',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'c1',
+          status: 'completed',
+          body: '',
+        },
+        { id: 'a1', kind: 'text', label: 'Assistant', role: 'assistant', body: 'First part.' },
+        {
+          id: 't2',
+          kind: 'tool_start',
+          tool: 'read',
+          label: 'read',
+          taskId: 'c2',
+          status: 'running',
+          body: '{"filePath":"README.md"}',
+        },
+        {
+          id: 't2e',
+          kind: 'tool_end',
+          tool: 'read',
+          label: 'read',
+          taskId: 'c2',
+          status: 'completed',
+          body: '',
+        },
+        { id: 'a2', kind: 'text', label: 'Assistant', role: 'assistant', body: 'Second part.' },
+      ],
+      { streaming: false },
+    );
+
+    const turns = groupAssistantTurns(items);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]?.kind).toBe('text');
+    const assistant = turns[1];
+    expect(assistant !== undefined && isAssistantTurn(assistant)).toBe(true);
+    if (assistant !== undefined && isAssistantTurn(assistant)) {
+      expect(assistant.parts).toHaveLength(4);
+      expect(assistant.copyText).toBe('First part.\n\nSecond part.');
+    }
+  });
+
+  it('anchors assistant turn duration to the preceding user prompt', () => {
+    const t0 = '2026-03-23T12:00:00.000Z';
+    const t1 = '2026-03-23T12:04:28.000Z';
+    const items = coalesceStreamItems(
+      [
+        { id: 'u1', kind: 'text', label: 'You', role: 'user', body: 'explore', timestamp: t0 },
+        {
+          id: 't1',
+          kind: 'tool_start',
+          tool: 'read',
+          label: 'read',
+          taskId: 'c1',
+          status: 'running',
+          body: '{"filePath":"README.md"}',
+          timestamp: t1,
+        },
+        {
+          id: 't1e',
+          kind: 'tool_end',
+          tool: 'read',
+          label: 'read',
+          taskId: 'c1',
+          status: 'completed',
+          body: '',
+          timestamp: t1,
+        },
+        {
+          id: 'a1',
+          kind: 'text',
+          label: 'Assistant',
+          role: 'assistant',
+          body: 'Done.',
+          timestamp: t1,
+        },
+      ],
+      { streaming: false },
+    );
+    const turns = groupAssistantTurns(items);
+    const assistant = turns[1];
+    expect(assistant !== undefined && isAssistantTurn(assistant)).toBe(true);
+    if (assistant !== undefined && isAssistantTurn(assistant)) {
+      expect(assistant.startedAt).toBe(t0);
+      expect(assistant.endedAt).toBe(t1);
+      expect(formatWorkedDuration(assistant.startedAt, assistant.endedAt)).toBe(
+        'Worked for 4m 28s',
+      );
+    }
+  });
+
+  it('marks an active trailing step group turn as live while streaming', () => {
+    const items = coalesceStreamItems(
+      [
+        { id: 'u1', kind: 'text', label: 'You', role: 'user', body: 'Check repo' },
+        {
+          id: 't1',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'c1',
+          status: 'running',
+          body: 'git status',
+        },
+      ],
+      { streaming: true },
+    );
+    const turns = groupAssistantTurns(items, { streaming: true });
+    const assistant = turns[1];
+    expect(assistant !== undefined && isAssistantTurn(assistant)).toBe(true);
+    if (assistant !== undefined && isAssistantTurn(assistant)) {
+      expect(assistant.isLive).toBe(true);
+    }
+  });
+});
+
+describe('coalesceStreamItems streaming thinking state', () => {
+  it('marks only a trailing active thinking step as running while earlier thinking groups stay done', () => {
+    const items = coalesceStreamItems(
+      [
+        { id: 'u1', kind: 'text', label: 'You', role: 'user', body: 'Plan work' },
+        { id: 'th1', kind: 'thinking', label: 'reasoning', body: 'First thought.' },
+        { id: 'a1', kind: 'text', label: 'Assistant', role: 'assistant', body: 'Progress.' },
+        { id: 'th2', kind: 'thinking', label: 'reasoning', body: 'Current active thought.' },
+      ],
+      { streaming: true },
+    );
+
+    expect(items).toHaveLength(4);
+    const firstGroup = items[1];
+    const trailingGroup = items[3];
+    expect(firstGroup !== undefined && isStepGroup(firstGroup)).toBe(true);
+    expect(trailingGroup !== undefined && isStepGroup(trailingGroup)).toBe(true);
+    if (firstGroup !== undefined && isStepGroup(firstGroup)) {
+      expect(firstGroup.running).toBe(false);
+    }
+    if (trailingGroup !== undefined && isStepGroup(trailingGroup)) {
+      expect(trailingGroup.running).toBe(true);
+      expect(trailingGroup.phase).toBe('thinking');
+    }
+  });
+});

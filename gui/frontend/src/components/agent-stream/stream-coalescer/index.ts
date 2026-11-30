@@ -1,0 +1,336 @@
+import type { AgentStreamEvent } from '../agent-stream-console';
+import { minIsoTimestamp } from '../work-summary';
+import { buildStepGroup } from './group-summary';
+import {
+  activityLabel,
+  attachLateTokenSummary,
+  finalizeRunningSteps,
+  findOpenStep,
+  findParentSubagent,
+  isRedundantStepStart,
+  isStepFinishEvent,
+  isSubagentToolName,
+  isUserEvent,
+  mergeIntoStep,
+  richerLabel,
+  toMutableStep,
+} from './step-helpers';
+import {
+  isRunningStatus,
+  isStepGroup,
+  joinThinkingBlocks,
+  trimmed,
+  type CoalesceStreamOptions,
+  type MutableStep,
+  type StreamDisplayItem,
+  type TurnDisplayItem,
+} from './types';
+
+export {
+  isAssistantTurn,
+  isErrorStatus,
+  isRunningStatus,
+  isStepGroup,
+  joinThinkingBlocks,
+  type AssistantTurn,
+  type CoalesceStreamOptions,
+  type StepGroupPhase,
+  type StreamDisplayItem,
+  type StreamStepGroup,
+  type StreamToolCount,
+  type StreamWorkStep,
+  type TurnDisplayItem,
+} from './types';
+
+interface CoalesceState {
+  readonly out: StreamDisplayItem[];
+  work: MutableStep[];
+  tokens: string[];
+  lastPushedThinkingStep: MutableStep | null;
+  lastThinkingHadExplicitStatus: boolean;
+}
+
+function appendThinkingToStep(
+  target: MutableStep,
+  event: AgentStreamEvent,
+  state: CoalesceState,
+  hasExplicitStatus: boolean,
+): void {
+  target.body = joinThinkingBlocks(target.body, event.body);
+  if (trimmed(target.label) === '') {
+    target.label = trimmed(event.label) !== '' ? (event.label ?? 'Thinking') : 'Thinking';
+  } else {
+    target.label = richerLabel(target.label, event.label ?? '', target.tool);
+  }
+  state.lastPushedThinkingStep = target;
+  state.lastThinkingHadExplicitStatus = state.lastThinkingHadExplicitStatus || hasExplicitStatus;
+}
+
+function handleThinkingEvent(event: AgentStreamEvent, state: CoalesceState): void {
+  if (event.body.trim() === '') {
+    return;
+  }
+  const hasExplicitStatus = trimmed(event.status) !== '';
+  const status = hasExplicitStatus ? (event.status ?? 'done') : 'done';
+  const parent = findParentSubagent(state.work, trimmed(event.taskId), trimmed(event.agent));
+  if (parent !== null) {
+    const lastChild = parent.children[parent.children.length - 1];
+    if (lastChild !== undefined && lastChild.stepKind === 'thinking') {
+      appendThinkingToStep(lastChild, event, state, hasExplicitStatus);
+      return;
+    }
+    const child = toMutableStep(event, status);
+    parent.children.push(child);
+    state.lastPushedThinkingStep = child;
+    state.lastThinkingHadExplicitStatus = hasExplicitStatus;
+    return;
+  }
+  const last = state.work[state.work.length - 1];
+  if (last !== undefined && last.stepKind === 'thinking') {
+    appendThinkingToStep(last, event, state, hasExplicitStatus);
+    return;
+  }
+  const step = toMutableStep(event, status);
+  state.work.push(step);
+  state.lastPushedThinkingStep = step;
+  state.lastThinkingHadExplicitStatus = hasExplicitStatus;
+}
+
+function handleToolStartEvent(event: AgentStreamEvent, state: CoalesceState): void {
+  const taskId = trimmed(event.taskId);
+  const nextStatus = trimmed(event.status) !== '' ? (event.status ?? 'running') : 'running';
+  if (taskId !== '') {
+    const existing = findOpenStep(
+      state.work,
+      taskId,
+      trimmed(event.tool).toLowerCase(),
+      trimmed(event.label),
+    );
+    if (existing !== null) {
+      mergeIntoStep(existing, event, nextStatus);
+      return;
+    }
+  }
+  const agent = trimmed(event.agent);
+  const isLauncher = isSubagentToolName(event.tool) || (agent !== '' && trimmed(event.tool) === '');
+  if (!isLauncher) {
+    const parent = findParentSubagent(state.work, taskId, agent);
+    if (parent !== null) {
+      const child = toMutableStep(event, nextStatus);
+      child.stepKind = 'tool';
+      parent.children.push(child);
+      return;
+    }
+  }
+  state.work.push(toMutableStep(event, nextStatus));
+}
+
+function handleToolEndOrErrorEvent(event: AgentStreamEvent, state: CoalesceState): void {
+  const taskId = trimmed(event.taskId);
+  const tool = trimmed(event.tool).toLowerCase();
+  const label = trimmed(event.label);
+  const defaultStatus = event.kind === 'tool_end' ? 'done' : 'error';
+  const resolvedStatus =
+    trimmed(event.status) !== '' ? (event.status ?? defaultStatus) : defaultStatus;
+  const open = findOpenStep(state.work, taskId, tool, label);
+  if (open !== null) {
+    mergeIntoStep(open, event, resolvedStatus);
+    return;
+  }
+  if (!isStepFinishEvent(event) && event.kind === 'error' && taskId === '' && tool === '') {
+    state.work.push(toMutableStep(event, 'error'));
+    return;
+  }
+  const agent = trimmed(event.agent);
+  const isLauncher = isSubagentToolName(event.tool) || (agent !== '' && tool === '');
+  if (!isLauncher) {
+    const parent = findParentSubagent(state.work, taskId, agent);
+    if (parent !== null) {
+      const child = toMutableStep(event, resolvedStatus);
+      child.stepKind = event.kind === 'error' ? 'error' : 'tool';
+      parent.children.push(child);
+      return;
+    }
+  }
+  state.work.push(toMutableStep(event, resolvedStatus));
+}
+
+function handleActivityEvent(event: AgentStreamEvent, state: CoalesceState): void {
+  if (isStepFinishEvent(event)) {
+    const detail = event.body.trim();
+    if (detail === '') {
+      return;
+    }
+    if (state.work.length > 0) {
+      state.tokens.push(detail);
+    } else {
+      attachLateTokenSummary(state.out, detail);
+    }
+    return;
+  }
+  if (isRedundantStepStart(event, state.work.length > 0)) {
+    return;
+  }
+  const step: MutableStep = {
+    id: event.id,
+    stepKind: 'activity',
+    label: activityLabel(event.label, event.body),
+    body: event.body,
+    tool: event.tool,
+    agent: event.agent,
+    taskId: event.taskId,
+    status: trimmed(event.status) !== '' ? (event.status ?? 'activity') : 'activity',
+    timestamp: event.timestamp,
+    role: event.role,
+    children: [],
+  };
+  const parent = findParentSubagent(state.work, trimmed(event.taskId), trimmed(event.agent));
+  if (parent !== null) {
+    parent.children.push(step);
+    return;
+  }
+  state.work.push(step);
+}
+
+export function coalesceStreamItems(
+  events: readonly AgentStreamEvent[],
+  options?: CoalesceStreamOptions,
+): readonly StreamDisplayItem[] {
+  const state: CoalesceState = {
+    out: [],
+    work: [],
+    tokens: [],
+    lastPushedThinkingStep: null,
+    lastThinkingHadExplicitStatus: false,
+  };
+
+  const flush = (isFinalFlush = false): void => {
+    if (
+      isFinalFlush &&
+      options?.streaming === true &&
+      state.work.length > 0 &&
+      state.lastPushedThinkingStep !== null &&
+      !state.lastThinkingHadExplicitStatus &&
+      !state.work.some((step) => isRunningStatus(step.status)) &&
+      trimmed(state.lastPushedThinkingStep.status) === 'done'
+    ) {
+      state.lastPushedThinkingStep.status = 'running';
+    }
+    if (options?.streaming === false) {
+      finalizeRunningSteps(state.work, 'cancelled');
+    }
+    const group = buildStepGroup(state.work, state.tokens);
+    if (group !== null) {
+      state.out.push(group);
+    }
+    state.work = [];
+    state.tokens = [];
+    state.lastPushedThinkingStep = null;
+    state.lastThinkingHadExplicitStatus = false;
+  };
+
+  for (const event of events) {
+    if (isUserEvent(event) || event.kind === 'text' || event.kind === 'patch') {
+      flush();
+      state.out.push(event);
+      continue;
+    }
+    if (event.kind === 'thinking') {
+      handleThinkingEvent(event, state);
+      continue;
+    }
+    state.lastPushedThinkingStep = null;
+    state.lastThinkingHadExplicitStatus = false;
+    if (event.kind === 'tool_start') {
+      handleToolStartEvent(event, state);
+      continue;
+    }
+    if (event.kind === 'tool_end' || event.kind === 'error') {
+      handleToolEndOrErrorEvent(event, state);
+      continue;
+    }
+    if (event.kind === 'activity') {
+      handleActivityEvent(event, state);
+      continue;
+    }
+    flush();
+    state.out.push(event);
+  }
+  flush(true);
+  return state.out;
+}
+
+export function groupAssistantTurns(
+  items: readonly StreamDisplayItem[],
+  options?: { readonly streaming?: boolean },
+): readonly TurnDisplayItem[] {
+  const out: TurnDisplayItem[] = [];
+  let bucket: StreamDisplayItem[] = [];
+  let lastUserPromptAt: string | undefined;
+
+  const flushAssistant = (isTrailing = false): void => {
+    if (bucket.length === 0) {
+      return;
+    }
+    const first = bucket[0];
+    const id = first !== undefined ? first.id : `turn-${out.length}`;
+    let timestamp: string | undefined;
+    let startedAt: string | undefined;
+    let endedAt: string | undefined;
+    let isLive = isTrailing && options?.streaming === true;
+    const prose: string[] = [];
+    for (const part of bucket) {
+      if (isStepGroup(part)) {
+        if (part.running) {
+          isLive = true;
+        }
+        startedAt ??= part.startedAt;
+        if (part.endedAt !== undefined) {
+          endedAt = part.endedAt;
+        }
+        continue;
+      }
+      timestamp ??= part.timestamp;
+      if (part.label === 'Assistant live') {
+        isLive = true;
+      }
+      if (part.kind === 'text' && part.body.trim() !== '') {
+        prose.push(part.body.trim());
+      }
+      if (part.timestamp !== undefined) {
+        startedAt ??= part.timestamp;
+        endedAt = part.timestamp;
+      }
+    }
+    startedAt ??= timestamp;
+    endedAt ??= timestamp;
+    if (lastUserPromptAt !== undefined) {
+      startedAt = minIsoTimestamp(startedAt, lastUserPromptAt);
+    }
+    out.push({
+      kind: 'assistant_turn',
+      id,
+      parts: bucket,
+      timestamp,
+      startedAt,
+      endedAt,
+      isLive,
+      copyText: prose.join('\n\n'),
+    });
+    bucket = [];
+  };
+
+  for (const item of items) {
+    if (!isStepGroup(item) && isUserEvent(item)) {
+      flushAssistant();
+      if (item.timestamp !== undefined && item.timestamp.trim() !== '') {
+        lastUserPromptAt = item.timestamp;
+      }
+      out.push(item);
+      continue;
+    }
+    bucket.push(item);
+  }
+  flushAssistant(true);
+  return out;
+}

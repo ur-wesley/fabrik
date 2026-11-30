@@ -1,0 +1,400 @@
+import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
+import { ChatService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import type {
+  CanvasACPDiscovery,
+  CanvasACPSession,
+  CanvasChatMessage,
+  CanvasChatSend,
+  CanvasModel,
+  CanvasProviderActionResult,
+  CanvasProviderUsageReport,
+  CanvasProviderVersion,
+  CanvasQuestionRecommendation,
+} from '../../types/canvas';
+import type { FlowVerdict } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
+import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/flow-gates';
+import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
+import { callResult, requireNonNull, voidMock } from './runtime';
+
+export interface StartChatWithOptionsInput {
+  readonly boardID: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly scopeJSON: string;
+  readonly agent: string;
+  readonly thinkingLevel: string;
+  readonly accessMode: string;
+}
+
+/** Snake_case input for the build-flow gate evaluator (mirrors Go canvasapi.FlowGateInput). */
+export interface FlowGateInputTS {
+  readonly board_id: string;
+  readonly root_id: string;
+  readonly gate: string;
+  readonly pending_patches: number;
+  readonly verify_skipped: boolean;
+  readonly type2_threshold: number;
+  readonly auto_build_max_tasks: number;
+}
+
+/**
+ * The generated binding types verdict/reversibility/severity as plain strings and
+ * allows null arrays; narrow them to the GateVerdict contract here.
+ */
+function toGateVerdict(raw: FlowVerdict): GateVerdict {
+  const gate = GATE_ORDER.find((g) => g === raw.gate);
+  if (gate === undefined) {
+    throw new Error(`CanvasFlowEvaluateGate: unknown gate "${raw.gate}"`);
+  }
+  return {
+    gate,
+    checks: (raw.checks ?? []).map((c) => ({
+      id: c.id,
+      ok: c.ok,
+      severity: c.severity === 'warn' ? 'warn' : 'block',
+      message: c.message,
+      fix_action: c.fix_action,
+    })),
+    verdict: raw.verdict === 'auto' || raw.verdict === 'ask' ? raw.verdict : 'block',
+    reversibility:
+      raw.reversibility === 'type1' || raw.reversibility === 'type2' ? raw.reversibility : '',
+    confidence: raw.confidence,
+    reasons: raw.reasons ?? [],
+    model: raw.model,
+  };
+}
+
+export const canvasChatApi = {
+  canvasACPDiscovery(): ResultAsync<readonly CanvasACPDiscovery[], Error> {
+    return callResult<readonly CanvasACPDiscovery[]>(
+      async () => (await ChatService.ACPDiscovery()) ?? [],
+      'CanvasACPDiscovery',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasACPDiscovery,
+    );
+  },
+
+  canvasACPUsage(
+    force = false,
+    includeQuota = false,
+  ): ResultAsync<CanvasProviderUsageReport, Error> {
+    return callResult<CanvasProviderUsageReport>(
+      async () =>
+        (await ChatService.ACPUsage(force, includeQuota)) ?? {
+          providers: [],
+          checked_at: new Date().toISOString(),
+        },
+      'CanvasACPUsage',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasACPUsage,
+    );
+  },
+
+  canvasCheckProviderVersions(force = false): ResultAsync<readonly CanvasProviderVersion[], Error> {
+    return callResult<readonly CanvasProviderVersion[]>(
+      async () => (await ChatService.CheckProviderVersions(force)) ?? [],
+      'CanvasCheckProviderVersions',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasCheckProviderVersions([force]),
+    );
+  },
+
+  canvasInstallOrUpdateProvider(provider: string): ResultAsync<CanvasProviderActionResult, Error> {
+    return callResult<CanvasProviderActionResult>(
+      async () =>
+        requireNonNull(
+          await ChatService.InstallOrUpdateProvider(provider),
+          'CanvasInstallOrUpdateProvider',
+        ),
+      'CanvasInstallOrUpdateProvider',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasInstallOrUpdateProvider([provider]),
+    );
+  },
+
+  canvasUpdateAllProviders(): ResultAsync<readonly CanvasProviderActionResult[], Error> {
+    return callResult<readonly CanvasProviderActionResult[]>(
+      async () => (await ChatService.UpdateAllProviders()) ?? [],
+      'CanvasUpdateAllProviders',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasUpdateAllProviders,
+    );
+  },
+
+  canvasListModels(provider: string): ResultAsync<readonly CanvasModel[], Error> {
+    return callResult<readonly CanvasModel[]>(
+      async () => (await ChatService.ListModels(provider)) ?? [],
+      'CanvasListModels',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasListModels,
+    );
+  },
+
+  canvasChatSetThinking(
+    sessionID: string,
+    thinkingLevel: string,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.SetThinking(sessionID, thinkingLevel),
+          'CanvasChatSetThinking',
+        ),
+      'CanvasChatSetThinking',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetThinking([sessionID, thinkingLevel]),
+    );
+  },
+
+  canvasChatSetAgent(sessionID: string, agent: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(await ChatService.SetAgent(sessionID, agent), 'CanvasChatSetAgent'),
+      'CanvasChatSetAgent',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetAgent([sessionID, agent]),
+    );
+  },
+
+  canvasChatSetAccessMode(
+    sessionID: string,
+    accessMode: string,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.SetAccessMode(sessionID, accessMode),
+          'CanvasChatSetAccessMode',
+        ),
+      'CanvasChatSetAccessMode',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetAccessMode([sessionID, accessMode]),
+    );
+  },
+
+  canvasChatStart(
+    boardID: string,
+    provider: string,
+    model: string,
+    scopeJSON: string,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.Start(boardID, provider, model, scopeJSON),
+          'CanvasChatStart',
+        ),
+      'CanvasChatStart',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatStart([boardID, provider, model, scopeJSON]),
+    );
+  },
+
+  canvasChatStartWithOptions(
+    input: StartChatWithOptionsInput,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.StartWithOptions(
+            input.boardID,
+            input.provider,
+            input.model,
+            input.scopeJSON,
+            input.agent,
+            input.thinkingLevel,
+            input.accessMode,
+          ),
+          'CanvasChatStartWithOptions',
+        ),
+      'CanvasChatStartWithOptions',
+      () =>
+        CANVAS_CHAT_MOCK_HANDLERS.CanvasChatStartWithOptions([
+          input.boardID,
+          input.provider,
+          input.model,
+          input.scopeJSON,
+          input.agent,
+          input.thinkingLevel,
+          input.accessMode,
+        ]),
+    );
+  },
+
+  canvasChatWarmup(boardID: string, provider: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.Warmup(boardID, provider),
+      'CanvasChatWarmup',
+      voidMock,
+    );
+  },
+
+  canvasChatSend(sessionID: string, message: string): ResultAsync<CanvasChatSend, Error> {
+    return callResult<CanvasChatSend>(
+      async () => requireNonNull(await ChatService.Send(sessionID, message), 'CanvasChatSend'),
+      'CanvasChatSend',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSend([sessionID, message]),
+    );
+  },
+
+  canvasChatSendStream(sessionID: string, message: string): ResultAsync<CanvasChatSend, Error> {
+    return callResult<CanvasChatSend>(
+      async () =>
+        requireNonNull(await ChatService.SendStream(sessionID, message), 'CanvasChatSendStream'),
+      'CanvasChatSendStream',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSendStream([sessionID, message]),
+    );
+  },
+
+  canvasChatInterrupt(sessionID: string): ResultAsync<void, Error> {
+    return callResult<void>(() => ChatService.Interrupt(sessionID), 'CanvasChatInterrupt');
+  },
+
+  canvasChatSendStreamWithAttachments(
+    sessionID: string,
+    message: string,
+    attachmentsJSON: string,
+  ): ResultAsync<CanvasChatSend, Error> {
+    return callResult<CanvasChatSend>(
+      async () =>
+        requireNonNull(
+          await ChatService.SendStreamWithAttachments(sessionID, message, attachmentsJSON),
+          'CanvasChatSendStreamWithAttachments',
+        ),
+      'CanvasChatSendStreamWithAttachments',
+    );
+  },
+
+  canvasChatCancel(sessionID: string): ResultAsync<void, Error> {
+    return callResult<void>(() => ChatService.Cancel(sessionID), 'CanvasChatCancel');
+  },
+
+  canvasChatReplyQuestion(
+    sessionID: string,
+    formID: string,
+    answerJSON: string,
+  ): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.ReplyQuestion(sessionID, formID, answerJSON),
+      'CanvasChatReplyQuestion',
+    );
+  },
+
+  canvasChatRejectQuestion(sessionID: string, formID: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.RejectQuestion(sessionID, formID),
+      'CanvasChatRejectQuestion',
+    );
+  },
+
+  canvasChatReplyPermission(
+    sessionID: string,
+    requestID: string,
+    decision: 'once' | 'always' | 'reject',
+    message = '',
+  ): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.ReplyPermission(sessionID, requestID, decision, message),
+      'CanvasChatReplyPermission',
+    );
+  },
+
+  canvasChatRecommendQuestion(
+    sessionID: string,
+    questionJSON: string,
+  ): ResultAsync<CanvasQuestionRecommendation | null, Error> {
+    return callResult<CanvasQuestionRecommendation | null>(
+      () => ChatService.RecommendQuestion(sessionID, questionJSON),
+      'CanvasChatRecommendQuestion',
+    );
+  },
+
+  canvasChatHistory(
+    sessionID: string,
+    limit = -1,
+  ): ResultAsync<readonly CanvasChatMessage[], Error> {
+    return callResult<readonly CanvasChatMessage[]>(
+      async () => (await ChatService.History(sessionID, limit)) ?? [],
+      'CanvasChatHistory',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasChatHistory,
+    );
+  },
+
+  canvasChatClose(sessionID: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () => requireNonNull(await ChatService.Close(sessionID), 'CanvasChatClose'),
+      'CanvasChatClose',
+    );
+  },
+
+  canvasChatArchive(sessionID: string, archived: boolean): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(await ChatService.Archive(sessionID, archived), 'CanvasChatArchive'),
+      'CanvasChatArchive',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatArchive([sessionID, archived]),
+    );
+  },
+
+  canvasChatGenerateTitle(
+    sessionID: string,
+    userMessage = '',
+    heuristicTitle = '',
+  ): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => ChatService.GenerateTitle(sessionID, userMessage, heuristicTitle),
+      'CanvasChatGenerateTitle',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasChatGenerateTitle,
+    );
+  },
+
+  canvasChatRename(sessionID: string, title: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () => requireNonNull(await ChatService.Rename(sessionID, title), 'CanvasChatRename'),
+      'CanvasChatRename',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatRename([sessionID, title]),
+    );
+  },
+
+  canvasChatSetScope(sessionID: string, scopeJSON: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(await ChatService.SetScope(sessionID, scopeJSON), 'CanvasChatSetScope'),
+      'CanvasChatSetScope',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetScope([sessionID, scopeJSON]),
+    );
+  },
+
+  canvasChatGetFlow(sessionID: string): ResultAsync<string, Error> {
+    return callResult<string>(
+      async () => requireNonNull(await ChatService.GetFlow(sessionID), 'CanvasChatGetFlow'),
+      'CanvasChatGetFlow',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatGetFlow(),
+    );
+  },
+
+  canvasChatSetFlow(sessionID: string, flowJSON: string): ResultAsync<string, Error> {
+    return callResult<string>(
+      async () =>
+        requireNonNull(await ChatService.SetFlow(sessionID, flowJSON), 'CanvasChatSetFlow'),
+      'CanvasChatSetFlow',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetFlow([sessionID, flowJSON]),
+    );
+  },
+
+  canvasFlowEvaluateGate(input: FlowGateInputTS): ResultAsync<GateVerdict, Error> {
+    return callResult<GateVerdict>(
+      async () =>
+        toGateVerdict(
+          requireNonNull(await ChatService.FlowEvaluateGate(input), 'CanvasFlowEvaluateGate'),
+        ),
+      'CanvasFlowEvaluateGate',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasFlowEvaluateGate([input.gate]),
+    );
+  },
+
+  canvasListACPSessions(boardID: string): ResultAsync<readonly CanvasACPSession[], Error> {
+    return callResult<readonly CanvasACPSession[]>(
+      async () => (await ChatService.ListSessions(boardID)) ?? [],
+      'CanvasListACPSessions',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasListACPSessions,
+    );
+  },
+
+  canvasGetACPSession(id: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () => requireNonNull(await ChatService.GetSession(id), 'CanvasGetACPSession'),
+      'CanvasGetACPSession',
+    );
+  },
+};

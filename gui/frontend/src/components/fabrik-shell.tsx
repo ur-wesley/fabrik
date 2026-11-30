@@ -1,0 +1,329 @@
+import { Outlet } from '@tanstack/solid-router';
+import { createSignal, onMount, Show, type JSX } from 'solid-js';
+import { useDropActions } from '../app/use-drop-actions';
+import { useShellActions } from '../app/use-shell-actions';
+import { useShellBoardSync } from '../app/use-shell-board-sync';
+import { useShellPaletteData } from '../app/use-shell-palette-data';
+import { useAppContext } from '../context/app-context';
+import { MainLayoutPropsProvider } from '../context/main-layout-props';
+import { CreateIssuePanel } from '../features/board/create-issue-modal';
+import { TerminalDock } from '../features/terminal/terminal-dock';
+import { CliStatusBanner } from '../features/workspace/cli-status-banner';
+import { FooterBar } from '../features/workspace/footer-bar';
+import { HeaderBar } from '../features/workspace/header-bar';
+import { ProjectPicker } from '../features/workspace/project-picker';
+import { ProjectSetupBanner } from '../features/workspace/project-setup-banner';
+import { ProjectTabs } from '../features/workspace/project-tabs';
+import { isWailsRuntime } from '../lib/api';
+import { repoDisplayName } from '../lib/canvas-project';
+import { cn } from '../lib/utils';
+import { useCliStatusStore } from '../stores/cli-status-store';
+import { createDropStore } from '../stores/drop-store';
+import { createGraphStore } from '../stores/graph-store';
+import { useNotificationPrefs } from '../stores/notification-prefs';
+import { createQueueStore } from '../stores/queue-store';
+import { useRuntimeErrorStore } from '../stores/runtime-error-store';
+import { useTerminalStore } from '../stores/terminal-store';
+import { useWorkbenchStore } from '../stores/workbench-prefs';
+import { DiffReviewPanel } from './diff-inspector/diff-fullscreen-dialog';
+import { DropScratchpadDrawer } from './drop-scratchpad/drop-scratchpad-drawer';
+import { FabrikShellOverlays } from './fabrik-shell-palette';
+import { FileViewerPanel } from './file-viewer/file-viewer-dialog';
+import { RightWorkbenchSidebar } from './right-sidebar/right-workbench-sidebar';
+import { RuntimeErrorsDialog } from './runtime-errors-dialog';
+import { ScopedErrorBoundary } from './scoped-error-boundary';
+
+export function FabrikShell(): JSX.Element {
+  const [state, actions] = useAppContext();
+  const notificationStore = useNotificationPrefs();
+  const terminalStore = useTerminalStore();
+  const cliStatusStore = useCliStatusStore();
+
+  onMount(() => {
+    if (isWailsRuntime()) {
+      void cliStatusStore.loadAppVersion();
+      void cliStatusStore.check();
+    }
+  });
+  const [createIssueOpen, setCreateIssueOpen] = createSignal(false);
+  const [createMemoryOpen, setCreateMemoryOpen] = createSignal(false);
+
+  const openWorkbenchDiff = (): void => {
+    const job = workbenchStore.liveJob();
+    const hasJob = job.jobId !== null;
+    actions.openDiffReview?.({
+      title:
+        hasJob && job.jobTitle !== ''
+          ? `Diff Review · ${job.jobTitle}`
+          : 'Working Tree Diff Review',
+      diff: job.jobDiff,
+      repoPath: state.currentRepo ?? undefined,
+      defaultScope: hasJob ? 'job' : 'working',
+      hasJob,
+    });
+  };
+
+  const dropStore = createDropStore(false);
+  const queueStore = createQueueStore();
+  const graphStore = createGraphStore();
+  const workbenchStore = useWorkbenchStore();
+  const runtimeErrorStore = useRuntimeErrorStore();
+
+  const boardSync = useShellBoardSync({
+    state,
+    actions,
+    dropStore,
+    queueStore,
+    graphStore,
+    workbenchStore,
+  });
+
+  const dropActions = useDropActions({
+    actions,
+    dropStore,
+    graphStore,
+    activeBoardId: boardSync.activeBoardId,
+    setActiveBoardId: boardSync.setActiveBoardId,
+    activeProjectId: boardSync.activeProjectId,
+  });
+
+  const paletteData = useShellPaletteData({
+    state,
+    activeBoardId: boardSync.activeBoardId,
+    activeProjectId: boardSync.activeProjectId,
+    activeProvider: boardSync.activeProvider,
+    issues: boardSync.issues,
+    scopedDropItems: dropActions.scopedDropItems,
+    graphStore,
+    queueStore,
+  });
+
+  const shellActions = useShellActions({
+    state,
+    actions,
+    activeBoardId: boardSync.activeBoardId,
+    graphStore,
+    queueStore,
+    setPausedBoardIds: boardSync.setPausedBoardIds,
+    setActiveProvider: boardSync.setActiveProvider,
+    refreshProviders: boardSync.refreshProviders,
+  });
+
+  return (
+    <MainLayoutPropsProvider
+      activeBoardId={boardSync.activeBoardId}
+      activeProjectId={boardSync.activeProjectId}
+      createMemoryOpen={createMemoryOpen}
+      setCreateMemoryOpen={setCreateMemoryOpen}
+      currentRepo={() => state.currentRepo}
+      canvas={() => state.canvas}
+      fallbackScreen={() => state.screen}
+    >
+      <div class="h-screen w-screen flex flex-col overflow-hidden bg-base text-fg text-body">
+        <Show when={boardSync.showMock()}>
+          <div
+            role="status"
+            class="flex items-center justify-center gap-2 px-4 py-1.5 text-body font-medium bg-warning-bg text-warning border-b border-line shrink-0"
+          >
+            <span class="i-mdi-flask-outline size-3.5" aria-hidden="true" />
+            <span>Mock data — run under Wails for live data</span>
+          </div>
+        </Show>
+        <ScopedErrorBoundary scope="chrome:header" title="Header error" variant="compact">
+          <HeaderBar badges={paletteData.badges()} />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary
+          scope="chrome:project-tabs"
+          title="Project tabs error"
+          variant="compact"
+        >
+          <ProjectTabs activeQueueByRepo={paletteData.activeQueueByRepo()} />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary scope="chrome:banners" title="Banner error" variant="compact">
+          <CliStatusBanner />
+          <ProjectSetupBanner />
+        </ScopedErrorBoundary>
+
+        <main
+          class={cn(
+            'flex min-h-0 overflow-hidden',
+            paletteData.terminalMaximized() ? 'hidden' : 'flex-1',
+          )}
+        >
+          <ScopedErrorBoundary
+            scope="panel:drop-drawer"
+            title="Drop scratchpad failed to render"
+            variant="panel"
+            onDismiss={() => actions.setDropDrawerOpen(false)}
+          >
+            <DropScratchpadDrawer
+              items={dropActions.drawerItems()}
+              open={state.dropDrawerOpen}
+              onOpenChange={actions.setDropDrawerOpen}
+              isSorting={dropActions.sorting()}
+              activeProjectId={boardSync.activeProjectId()}
+              activeProjectLabel={repoDisplayName(state.currentRepo)}
+              repoPath={state.currentRepo}
+              onOpenInTerminal={(opts) => {
+                const targetDir = opts.cwd || state.currentRepo || '';
+                void terminalStore.openDock(targetDir || null).then(() =>
+                  terminalStore.createTab(targetDir, {
+                    title: opts.title,
+                    command: opts.command,
+                  }),
+                );
+              }}
+              onOpenInViewer={(fileRef) => void actions.openEntity({ kind: 'file', id: fileRef })}
+              onCreate={dropActions.handleCreateDrop}
+              onUpdate={dropActions.handleUpdateDrop}
+              onDelete={dropActions.handleDeleteDrop}
+              onRestore={dropActions.handleRestoreDrop}
+              onDropItems={dropActions.handleDropItems}
+              onSelectDrop={dropActions.handleSelectDrop}
+              onAutoSort={dropActions.handleAutoSort}
+              onPromoteToRoot={dropActions.handlePromoteToRoot}
+              onClearAll={dropActions.handleClearAllDrops}
+            />
+          </ScopedErrorBoundary>
+          <div class="flex min-h-0 flex-1 overflow-hidden">
+            <Outlet />
+          </div>
+          <ScopedErrorBoundary
+            scope="panel:create-issue"
+            title="Create issue panel failed"
+            variant="panel"
+            onDismiss={() => setCreateIssueOpen(false)}
+          >
+            <CreateIssuePanel
+              open={createIssueOpen()}
+              onOpenChange={setCreateIssueOpen}
+              onSubmit={shellActions.handleCreateIssue}
+              issues={boardSync.issues()}
+            />
+          </ScopedErrorBoundary>
+          <ScopedErrorBoundary
+            scope="panel:file-viewer"
+            title="File viewer failed"
+            variant="panel"
+            onDismiss={actions.closeFileViewer}
+          >
+            <FileViewerPanel
+              fileRef={state.fileViewerRef}
+              repoPath={state.currentRepo}
+              onClose={actions.closeFileViewer}
+              onRevealInExplorer={(ref) => actions.revealFileInExplorer(ref)}
+              onOpenInEditor={(ref) => actions.openFileInExternalEditor(ref)}
+            />
+          </ScopedErrorBoundary>
+          <ScopedErrorBoundary
+            scope="panel:diff-review"
+            title="Diff review failed"
+            variant="panel"
+            onDismiss={() => actions.closeDiffReview?.()}
+          >
+            <DiffReviewPanel
+              open={(state.diffReview ?? null) !== null}
+              onOpenChange={(open) => {
+                if (!open) {
+                  actions.closeDiffReview?.();
+                }
+              }}
+              title={state.diffReview?.title}
+              diff={state.diffReview?.diff ?? ''}
+              repoPath={state.diffReview?.repoPath ?? state.currentRepo ?? undefined}
+              defaultScope={state.diffReview?.defaultScope}
+              hasJob={state.diffReview?.hasJob}
+              onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
+              onRevealInExplorer={(ref) => void actions.revealFileInExplorer(ref)}
+              onOpenInEditor={(ref) => void actions.openFileInExternalEditor(ref)}
+            />
+          </ScopedErrorBoundary>
+          <ScopedErrorBoundary
+            scope="panel:right-sidebar"
+            title="Right workbench sidebar failed"
+            variant="panel"
+            onDismiss={() => workbenchStore.minimizeForScreen(state.screen)}
+          >
+            <RightWorkbenchSidebar
+              screen={state.screen}
+              repoPath={state.currentRepo}
+              onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
+              onRevealInExplorer={(ref) => void actions.revealFileInExplorer(ref)}
+              onOpenInEditor={(ref) => void actions.openFileInExternalEditor(ref)}
+              onToggleFullscreenDiff={openWorkbenchDiff}
+            />
+          </ScopedErrorBoundary>
+        </main>
+
+        <ScopedErrorBoundary
+          scope="panel:terminal-dock"
+          title="Terminal dock failed"
+          variant="compact"
+          onDismiss={() => terminalStore.closeDock()}
+        >
+          <TerminalDock
+            repoPath={state.currentRepo}
+            screen={state.screen}
+            onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
+          />
+        </ScopedErrorBoundary>
+
+        <ScopedErrorBoundary scope="chrome:footer" title="Footer bar error" variant="compact">
+          <FooterBar
+            activeJobLabel={paletteData.activeJobLabel()}
+            activeJobElapsed={paletteData.activeJobElapsed()}
+            parallelCount={paletteData.parallelCount()}
+            onCancelJob={
+              paletteData.activeJob() === null ? undefined : shellActions.handleCancelJob
+            }
+            issueCount={paletteData.tasksCount()}
+            repoPath={state.currentRepo ?? ''}
+          />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary
+          scope="overlay:project-picker"
+          title="Project picker failed"
+          variant="compact"
+          onDismiss={() => actions.setPicker(false)}
+        >
+          <ProjectPicker />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary
+          scope="overlay:runtime-errors"
+          title="Runtime errors dialog failed"
+          variant="compact"
+          onDismiss={() => runtimeErrorStore.setInspectorOpen(false)}
+        >
+          <RuntimeErrorsDialog />
+        </ScopedErrorBoundary>
+
+        <FabrikShellOverlays
+          state={state}
+          actions={actions}
+          activeBoardId={boardSync.activeBoardId}
+          setActiveBoardId={boardSync.setActiveBoardId}
+          providers={boardSync.providers}
+          activeProvider={boardSync.activeProvider}
+          queuePaused={boardSync.queuePausedForBoard(boardSync.activeBoardId())}
+          onOpenReviewDiff={openWorkbenchDiff}
+          nodes={paletteData.paletteNodes()}
+          issues={paletteData.paletteIssues()}
+          threads={paletteData.paletteThreads()}
+          models={paletteData.paletteModels()}
+          branches={paletteData.paletteBranches()}
+          boards={paletteData.paletteBoards()}
+          graphStore={graphStore}
+          notificationStore={notificationStore}
+          terminalStore={terminalStore}
+          onQuickCapture={dropActions.handleQuickCapture}
+          onNavigate={shellActions.handleNavigate}
+          onSelectNode={shellActions.handleSelectNode}
+          onSelectIssue={shellActions.handleSelectIssue}
+          onSpinDiscuss={shellActions.handleSpinDiscuss}
+          onToggleQueue={shellActions.handleToggleQueue}
+          onSwitchProvider={shellActions.handleSwitchProvider}
+        />
+      </div>
+    </MainLayoutPropsProvider>
+  );
+}

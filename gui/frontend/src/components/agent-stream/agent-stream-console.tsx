@@ -1,0 +1,476 @@
+import {
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  onCleanup,
+  Show,
+  splitProps,
+  untrack,
+} from 'solid-js';
+import type { JSX } from 'solid-js';
+import { createStore, reconcile } from 'solid-js/store';
+import { cn } from '../../lib/utils';
+import type { CanvasSuggestedAction } from '../../types/canvas';
+import { AgentStreamListBody } from './agent-stream-list-body';
+import { ChatTurnRail, type ConversationTurn } from './chat-turn-rail';
+import { createSmoothScrollController } from './smooth-auto-scroll';
+import {
+  coalesceStreamItems,
+  groupAssistantTurns,
+  type StreamDisplayItem,
+  type TurnDisplayItem,
+} from './stream-coalescer';
+import {
+  buildConversationTurns,
+  buildTurnAnchorIndexMap,
+  findOutlineTarget,
+  isUserStart,
+  type AgentStreamEvent,
+  type AgentStreamKind,
+} from './stream-console-helpers';
+import { JumpToBottomButton } from './stream-display-rows';
+import {
+  createOutlineIntersectionObserver,
+  createTurnIntersectionObserver,
+  measureTurnViewportState,
+  pickOutlineAnchorByProximity,
+  sameNumberSet,
+  type OutlineObserverHandle,
+} from './stream-scroll-observers';
+import { collectTurnSuggestedActions } from './suggested-actions';
+
+export type { AgentStreamEvent, AgentStreamKind };
+
+export interface AgentStreamConsoleProps {
+  readonly events: readonly AgentStreamEvent[];
+  readonly scrollKey?: string;
+  readonly streaming?: boolean;
+  readonly class?: string;
+  readonly variant?: 'chat' | 'terminal';
+  readonly showTurnRail?: boolean;
+  readonly centeredLayout?: boolean;
+  readonly emptyState?: JSX.Element;
+  readonly modelLabel?: string;
+  readonly provider?: string;
+  readonly onSuggestedAction?: (action: CanvasSuggestedAction, mode: 'send' | 'draft') => void;
+  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
+  readonly onRefinePatch?: (prompt: string) => void;
+  readonly appliedPatchIds?: ReadonlySet<string>;
+  readonly actionsDisabled?: boolean;
+  readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
+  readonly onActiveOutlineChange?: (anchorId: string | null) => void;
+}
+
+/**
+ * Flat live log + chat renderer. Streams tokens, tool-call rows, subagent traces,
+ * collapsible thinking blocks and live telemetry HUD with Markdown inside `.canvas-chat-prose`.
+ * Synthetic rows only — zero `backdrop-filter` on this scroll plane.
+ */
+export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element {
+  const [local, others] = splitProps(props, [
+    'events',
+    'scrollKey',
+    'streaming',
+    'class',
+    'variant',
+    'showTurnRail',
+    'centeredLayout',
+    'emptyState',
+    'modelLabel',
+    'provider',
+    'onSuggestedAction',
+    'onWidgetChatAction',
+    'onApplyPatch',
+    'onRefinePatch',
+    'appliedPatchIds',
+    'actionsDisabled',
+    'onJumpAnchorReady',
+    'onActiveOutlineChange',
+  ]);
+  let scrollRef: HTMLDivElement | undefined;
+  let contentHostRef: HTMLDivElement | undefined;
+  const [followTail, setFollowTail] = createSignal(true);
+  const [jumpBelowPending, setJumpBelowPending] = createSignal(false);
+  const [activeTurn, setActiveTurn] = createSignal(1);
+  const [visibleIndices, setVisibleIndices] = createSignal<ReadonlySet<number>>(new Set([1]));
+  let prevFirstId: string | null = null;
+  let prevScrollKey: string | undefined = untrack(() => local.scrollKey);
+
+  const scrollController = createSmoothScrollController({
+    getElement: () => scrollRef,
+    onPinChange: (pinned) => {
+      setFollowTail(pinned);
+    },
+    onContentBelowChange: (hasBelow) => {
+      setJumpBelowPending(hasBelow);
+    },
+  });
+
+  const displayItems = createMemo((): readonly StreamDisplayItem[] =>
+    coalesceStreamItems(
+      local.events.filter((entry) => entry.kind !== 'suggested_actions'),
+      { streaming: local.streaming },
+    ),
+  );
+
+  const turnDisplayItems = createMemo((): readonly TurnDisplayItem[] =>
+    groupAssistantTurns(displayItems(), { streaming: local.streaming }),
+  );
+
+  // Reconcile by stable id so streaming deltas update active turns in-place
+  // instead of remounting historical turns and collapsing user-expanded sections.
+  const [displayStore, setDisplayStore] = createStore<{ items: StreamDisplayItem[] }>({
+    items: [],
+  });
+  const [turnStore, setTurnStore] = createStore<{ items: TurnDisplayItem[] }>({ items: [] });
+
+  createRenderEffect(() => {
+    setDisplayStore('items', reconcile([...displayItems()], { key: 'id' }));
+  });
+
+  createRenderEffect(() => {
+    setTurnStore('items', reconcile([...turnDisplayItems()], { key: 'id' }));
+  });
+
+  const latestAssistantActionState = createMemo(
+    (): {
+      readonly eventId: string | null;
+      readonly actions: readonly CanvasSuggestedAction[];
+    } => {
+      const list = local.events;
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const entry = list[i];
+        if (entry !== undefined && entry.kind === 'text' && !isUserStart(entry)) {
+          return {
+            eventId: entry.id,
+            actions: collectTurnSuggestedActions(list, i),
+          };
+        }
+      }
+      return { eventId: null, actions: [] };
+    },
+  );
+
+  const turns = createMemo((): readonly ConversationTurn[] =>
+    buildConversationTurns(displayItems()),
+  );
+
+  const showRail = (): boolean => local.showTurnRail === true && turns().length > 0;
+  const centered = (): boolean => local.centeredLayout === true;
+  const terminalMode = (): boolean => local.variant === 'terminal' && !centered();
+
+  const turnAnchorMap = createMemo((): ReadonlyMap<string, number> =>
+    buildTurnAnchorIndexMap(displayItems(), turnDisplayItems(), centered()),
+  );
+
+  const canonicalTurnAnchorMap = createMemo((): ReadonlyMap<string, string> => {
+    const map = new Map<string, string>();
+    const list = turns();
+    for (const [anchorId, idx] of turnAnchorMap()) {
+      const turn = list[idx - 1];
+      if (turn !== undefined) {
+        map.set(anchorId, turn.anchorId);
+      }
+    }
+    return map;
+  });
+
+  const jumpToTurn = (anchorId: string): void => {
+    const root = scrollRef;
+    if (root === undefined) {
+      return;
+    }
+    const target = findOutlineTarget(root, anchorId);
+    if (target !== null) {
+      scrollController.scrollToElementSmooth(target);
+    }
+  };
+
+  const jumpToOutlineAnchor = (anchorId: string): void => {
+    const root = scrollRef;
+    if (root === undefined) {
+      return;
+    }
+    const target = findOutlineTarget(root, anchorId);
+    if (target !== null) {
+      local.onActiveOutlineChange?.(anchorId);
+      scrollController.scrollToElementSmooth(target);
+    }
+  };
+
+  let turnObserverHandle: OutlineObserverHandle | null = null;
+  let outlineObserverHandle: OutlineObserverHandle | null = null;
+  let outlineMutationObserver: MutationObserver | undefined;
+  let lastOutlineAnchorId: string | null = null;
+  let viewportSyncRaf = 0;
+
+  const emitActiveOutline = (anchorId: string | null): void => {
+    if (anchorId === lastOutlineAnchorId) {
+      return;
+    }
+    lastOutlineAnchorId = anchorId;
+    local.onActiveOutlineChange?.(anchorId);
+  };
+
+  const syncViewportIndicators = (): void => {
+    if (showRail()) {
+      const next = measureTurnViewportState({
+        root: scrollRef,
+        anchorToIndex: turnAnchorMap(),
+        totalTurns: turns().length,
+        pinnedToBottom: followTail(),
+      });
+      if (!sameNumberSet(visibleIndices(), next.visibleIndices)) {
+        setVisibleIndices(next.visibleIndices);
+      }
+      if (next.activeTurn !== activeTurn()) {
+        setActiveTurn(next.activeTurn);
+      }
+    }
+    if (local.onActiveOutlineChange !== undefined) {
+      const canonical = canonicalTurnAnchorMap();
+      emitActiveOutline(
+        turns().length === 0 ? null : pickOutlineAnchorByProximity(scrollRef, canonical),
+      );
+    }
+  };
+
+  const scheduleViewportIndicatorSync = (): void => {
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      syncViewportIndicators();
+      return;
+    }
+    if (viewportSyncRaf !== 0) {
+      return;
+    }
+    viewportSyncRaf = window.requestAnimationFrame(() => {
+      viewportSyncRaf = 0;
+      syncViewportIndicators();
+    });
+  };
+
+  const setupOutlineObserver = (): void => {
+    outlineObserverHandle?.disconnect();
+    outlineObserverHandle = null;
+    if (local.onActiveOutlineChange === undefined) {
+      return;
+    }
+    const canonical = canonicalTurnAnchorMap();
+    const handle = createOutlineIntersectionObserver(() => scrollRef, emitActiveOutline, canonical);
+    if (handle === null) {
+      emitActiveOutline(pickOutlineAnchorByProximity(scrollRef, canonical));
+      return;
+    }
+    outlineObserverHandle = handle;
+  };
+
+  const setupTurnObserver = (): void => {
+    turnObserverHandle?.disconnect();
+    turnObserverHandle = null;
+    if (!showRail()) {
+      return;
+    }
+    turnObserverHandle = createTurnIntersectionObserver({
+      getRoot: () => scrollRef,
+      turns: turns(),
+      anchorToIndex: turnAnchorMap(),
+      isPinnedToBottom: () => followTail(),
+      getActiveTurn: () => activeTurn(),
+      getVisibleIndices: () => visibleIndices(),
+      onActiveTurn: (index) => {
+        setActiveTurn(index);
+      },
+      onVisibleIndices: (indices) => {
+        setVisibleIndices(indices);
+      },
+    });
+  };
+
+  createEffect(() => {
+    local.onJumpAnchorReady?.(jumpToOutlineAnchor);
+  });
+
+  createEffect(() => {
+    turns();
+    displayItems();
+    const root = scrollRef;
+    void root;
+    setupTurnObserver();
+    setupOutlineObserver();
+    scheduleViewportIndicatorSync();
+  });
+
+  createEffect(() => {
+    const host = contentHostRef;
+    const onOutline = local.onActiveOutlineChange;
+    outlineMutationObserver?.disconnect();
+    outlineMutationObserver = undefined;
+    if (host === undefined || onOutline === undefined || typeof MutationObserver === 'undefined') {
+      return;
+    }
+    outlineMutationObserver = new MutationObserver(() => {
+      setupOutlineObserver();
+      scheduleViewportIndicatorSync();
+    });
+    outlineMutationObserver.observe(host, { childList: true, subtree: true });
+    onCleanup(() => {
+      outlineMutationObserver?.disconnect();
+      outlineMutationObserver = undefined;
+    });
+  });
+
+  onCleanup(() => {
+    if (viewportSyncRaf !== 0 && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(viewportSyncRaf);
+      viewportSyncRaf = 0;
+    }
+    turnObserverHandle?.disconnect();
+    turnObserverHandle = null;
+    outlineObserverHandle?.disconnect();
+    outlineObserverHandle = null;
+    outlineMutationObserver?.disconnect();
+    outlineMutationObserver = undefined;
+    scrollController.dispose();
+  });
+
+  createEffect(() => {
+    const host = contentHostRef;
+    if (host === undefined || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(() => {
+      scrollController.smoothFollowToBottom();
+      scheduleViewportIndicatorSync();
+    });
+    ro.observe(host);
+    onCleanup(() => {
+      ro.disconnect();
+    });
+  });
+
+  createEffect(() => {
+    const list = displayItems();
+    const streaming = local.streaming;
+    const rawCount = local.events.length;
+    const scrollKey = local.scrollKey;
+    void streaming;
+    void rawCount;
+
+    const first = list.length > 0 ? (list[0]?.id ?? null) : null;
+    const keyChanged = scrollKey !== undefined && scrollKey !== prevScrollKey;
+    const firstChanged = first !== prevFirstId;
+    prevScrollKey = scrollKey;
+    prevFirstId = first;
+
+    if (list.length === 0) {
+      if (keyChanged || firstChanged) {
+        scrollController.markPinned();
+      }
+      setActiveTurn(1);
+      setVisibleIndices(new Set<number>());
+      emitActiveOutline(null);
+      return;
+    }
+    if (keyChanged || firstChanged) {
+      scrollController.snapToBottom();
+    } else {
+      scrollController.smoothFollowToBottom();
+    }
+    syncViewportIndicators();
+    scheduleViewportIndicatorSync();
+  });
+
+  const listClass = (): string => {
+    if (centered()) {
+      return showRail()
+        ? 'mx-auto flex w-full max-w-3xl flex-col gap-4 pb-32 pl-8 pr-4 pt-3'
+        : 'mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-32 pt-3';
+    }
+    if (terminalMode()) {
+      return 'flex min-w-0 flex-col gap-2 px-3 py-2.5';
+    }
+    return showRail() ? 'flex min-w-0 flex-col gap-1 p-2 pl-8' : 'flex min-w-0 flex-col gap-1 p-2';
+  };
+
+  return (
+    <div class={cn('relative flex min-h-0 flex-1 flex-col overflow-hidden', local.class)}>
+      <div
+        ref={(el) => {
+          scrollRef = el;
+        }}
+        aria-label="Agent stream"
+        aria-live="polite"
+        onScroll={() => {
+          scrollController.handleScroll();
+          scheduleViewportIndicatorSync();
+        }}
+        onWheel={(event) => {
+          scrollController.handleWheel(event);
+        }}
+        onPointerDown={(event) => {
+          scrollController.handlePointerDown(event);
+        }}
+        onTouchStart={() => {
+          scrollController.handleTouchStart();
+        }}
+        onKeyDown={(event) => {
+          scrollController.handleKeyDown(event);
+        }}
+        class={cn(
+          'min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent',
+          followTail() ? '[overflow-anchor:none]' : '[overflow-anchor:auto]',
+        )}
+        {...others}
+      >
+        <div
+          ref={(el) => {
+            contentHostRef = el;
+          }}
+          class="min-w-0"
+        >
+          <AgentStreamListBody
+            displayItems={displayStore.items}
+            turnItems={turnStore.items}
+            centered={centered()}
+            listClass={listClass()}
+            emptyState={local.emptyState}
+            streaming={local.streaming}
+            terminalMode={terminalMode()}
+            modelLabel={local.modelLabel}
+            provider={local.provider}
+            appliedPatchIds={local.appliedPatchIds}
+            actionsDisabled={local.actionsDisabled}
+            latestAssistantActionState={latestAssistantActionState()}
+            onSuggestedAction={local.onSuggestedAction}
+            onWidgetChatAction={local.onWidgetChatAction}
+            onApplyPatch={local.onApplyPatch}
+            onRefinePatch={local.onRefinePatch}
+          />
+        </div>
+      </div>
+      <Show when={showRail()}>
+        <ChatTurnRail
+          turns={turns()}
+          activeIndex={activeTurn()}
+          visibleIndices={visibleIndices()}
+          onJumpToTurn={jumpToTurn}
+        />
+      </Show>
+      <Show when={showRail()}>
+        <p class="surface-toolbar absolute right-3 top-2 z-20 rounded-pill px-2 py-0.5 text-code tabular-nums text-muted">
+          {activeTurn()} of {turns().length} turns
+        </p>
+      </Show>
+      <Show when={!followTail() && jumpBelowPending() && displayStore.items.length > 0}>
+        <JumpToBottomButton
+          centered={centered()}
+          onClick={() => {
+            scrollController.scrollToBottomSmooth();
+          }}
+        />
+      </Show>
+    </div>
+  );
+}
