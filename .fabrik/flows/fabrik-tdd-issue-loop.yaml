@@ -1,0 +1,161 @@
+id: flow-fabrik-tdd-issue-loop
+slug: fabrik-tdd-issue-loop
+title: Fabrik Issue TDD + Gate Loop
+description: Claims a ready Fabrik issue, gathers graph and memory context, runs Builder (TDD + Ponytail), verifies Fabrik gates with auto-heal, pauses for Human CTA, and closes + saves memory.
+category: Fabrik Dev
+nodes:
+    - id: n_trigger
+      kind: trigger.issue_ready
+      title: Ready Fabrik Issue
+      description: Picks the target Fabrik issue or next ready issue in .fabrik/issues.db.
+      position:
+        x: 64
+        "y": 176
+    - id: n_graph
+      kind: fabrik.graph_explore
+      title: Graph Context
+      description: Queries .fabrik/graph.db for impacted symbols and communities.
+      position:
+        x: 336
+        "y": 176
+      config:
+        budget: 4000
+        mode: smart
+    - id: n_mem_ctx
+      kind: fabrik.memory_ops
+      title: Load Memory Context
+      description: Loads relevant machine-wide Fabrik decisions and discoveries.
+      position:
+        x: 608
+        "y": 176
+      config:
+        op: context
+    - id: n_claim
+      kind: fabrik.issue_ops
+      title: Claim Issue
+      description: Atomically claims the active issue before code edits begin.
+      position:
+        x: 880
+        "y": 176
+      config:
+        op: claim
+    - id: n_builder
+      kind: subagent.builder
+      title: Builder (TDD + Ponytail)
+      description: Writes failing tests first, implements minimal diff, and follows Fabrik conventions.
+      position:
+        x: 1152
+        "y": 176
+      provider: default
+      skills:
+        - tdd
+        - ponytail
+        - guardrails
+        - rtk-usage
+    - id: n_gate
+      kind: control.quality_gate
+      title: Fabrik Fast Gates
+      description: Runs CLI tests/vet and frontend guard/tests; routes failures to Diagnose up to 2 retries.
+      position:
+        x: 1424
+        "y": 176
+      config:
+        auto_detect: false
+        max_retries: 2
+        commands:
+            - cd cli && go test ./...
+            - cd cli && go vet ./...
+            - cd gui/frontend && bun run guard
+            - cd gui/frontend && bun test
+    - id: n_diagnose
+      kind: subagent.explore
+      title: Diagnose Gate Failure
+      description: Inspects failing test/vet stderr and identifies root cause before Builder retries.
+      position:
+        x: 1288
+        "y": 384
+      provider: default
+      skills:
+        - diagnose
+    - id: n_cta
+      kind: control.human_cta
+      title: Review & Approve
+      description: Pauses for human verification before closing the issue and saving memory.
+      position:
+        x: 1696
+        "y": 176
+      config:
+        prompt: Review diff and test results before closing the Fabrik issue.
+    - id: n_close
+      kind: fabrik.issue_ops
+      title: Close Issue
+      description: Marks the Fabrik issue closed after gates and human review pass.
+      position:
+        x: 1968
+        "y": 176
+      config:
+        op: close
+        reason: Verified by Fabrik Issue TDD + Gate Loop
+    - id: n_mem_save
+      kind: fabrik.memory_ops
+      title: Save Decision Memory
+      description: Persists a summary observation of the completed flow run.
+      position:
+        x: 2240
+        "y": 176
+      config:
+        body: Completed Fabrik issue implementation and verified CLI/Frontend quality gates.
+        kind: decision
+        op: save
+        title: Fabrik TDD Flow Run
+edges:
+    - id: e1
+      from: n_trigger
+      from_port: out
+      to: n_graph
+      to_port: in
+    - id: e2
+      from: n_graph
+      from_port: out
+      to: n_mem_ctx
+      to_port: in
+    - id: e3
+      from: n_mem_ctx
+      from_port: out
+      to: n_claim
+      to_port: in
+    - id: e4
+      from: n_claim
+      from_port: out
+      to: n_builder
+      to_port: in
+    - id: e5
+      from: n_builder
+      from_port: out
+      to: n_gate
+      to_port: in
+    - id: e6
+      from: n_gate
+      from_port: pass
+      to: n_cta
+      to_port: in
+    - id: e7
+      from: n_gate
+      from_port: fail
+      to: n_diagnose
+      to_port: in
+    - id: e8
+      from: n_diagnose
+      from_port: out
+      to: n_builder
+      to_port: in
+    - id: e9
+      from: n_cta
+      from_port: approve
+      to: n_close
+      to_port: in
+    - id: e10
+      from: n_close
+      from_port: out
+      to: n_mem_save
+      to_port: in

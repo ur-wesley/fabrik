@@ -3,10 +3,9 @@
 This project uses **fabrik** for issue tracking and memory. Run `fabrik show workflow` for full workflow context.
 
 > **Architecture in one line:** Issues live in a repo-local SQLite store
-> (under `.fabrik/`); cross-machine sync uses `fabrik sync` (a
-> git-compatible protocol), stored under `refs/dolt/data` on your git
-> remote — separate from `refs/heads/*` where your code lives.
-> Machine memory lives in `~/.fabrik/memory.db`, not in the repo.
+> (`.fabrik/issues.db`); cross-machine sync uses `fabrik sync` (git commit +
+> push of `.fabrik/export/issues.jsonl` on the current branch). Machine memory
+> lives in `~/.fabrik/memory.db`, not in the repo.
 
 ## Quick Reference
 
@@ -124,8 +123,7 @@ fabrik issue close <id> --reason "Completed" --json
 fabrik stores issue history in SQLite:
 
 - Each write is versioned in store history
-- Use `fabrik sync` (pull then push) for remote sync
-- `fabrik dolt push` / `fabrik dolt pull` remain available as a git-compatible surface
+- Use `fabrik sync` (pull then push) or `fabrik sync push` / `fabrik sync pull` for remote sync
 
 ### Important Rules
 
@@ -177,7 +175,17 @@ This protocol applies when ending a Fabrik implementation workflow. It is subord
 
 ## Fabrik workflow
 
-Run `fabrik show workflow|skill|agent|prompt ...` for hub content — `.fabrik/` on disk holds only `config.yaml` + `docs/` + `specs/`. Apps: Cursor, OpenCode, Pi, Antigravity.
+Run `fabrik show workflow|skill|agent|prompt ...` for hub content — `.fabrik/` on disk holds only `config.yaml` + `docs/` + `specs/`. Apps: Cursor, OpenCode, Pi, Antigravity, Gemini, DeepSeek Harness.
+
+## GUI design & SolidJS UI
+
+Load the **`solidjs-ui`** skill (wins for all SolidJS/UI work) and read [DESIGN.md](DESIGN.md) before touching `gui/frontend`.
+
+- **Primitives first (`gui/frontend/src/components/ui/`)**: Compose `@kobalte/core` (dialog, select, combobox, tabs, tooltip, popover, dropdown-menu), `@corvu/drawer`, `cmdk-solid`, `solid-sonner`, and `@iconify/tailwind4` (`i-mdi-*`, decorative `aria-hidden="true"`, icon-only controls need `aria-label`) via repo primitives (`Button`, `Input`, `Textarea`, `SelectField`, `ComboboxField`, `Badge`, `Card`, `Dialog*`, `Tabs*`, `GlassHint`). Keep `components/ui/**` domain-agnostic (no `features/*`, storage, or fetching).
+- **Tooltips & disabled controls**: Use Kobalte `<Tooltip openDelay={400} closeDelay={0} gutter={6} flip>` (`ActionTipButton`, `FastTip`, `TruncateTip`, `GlassHint`, `ComposerTooltip`) — never stack native `title=` on an enabled Kobalte trigger. Instantiate `<Tooltip.Trigger>`/`<Tooltip.Content>` inline under `<Tooltip>` (never hoist into an outside `const`, or `useTooltipContext` throws). Never use `disabled:pointer-events-none` (kills hover); use `disabled:cursor-not-allowed` and wrap an outer `<span class="inline-flex shrink-0" title={...}>` **outside** `<Tooltip>`/`<Button>` (built into `Button`, `TabsTrigger`, `GlassHint`, `ActionTipButton`).
+- **Layout, tokens & SolidJS hygiene**: Max 1 container level (no card-in-card); `.chrome-*` glass on floating chrome only, scroll planes stay flat. Use `@theme inline` utilities from `gui/frontend/src/index.css` (`bg-base`, `text-fg`, `border-line`) + `cn()` from `src/lib/utils.ts`. Never destructure `props` (use `splitProps`), use `<For>`/`<Show>`, single return per component, `kebab-case` files.
+- **Decision state machines (`gui/frontend/src/lib/decision-machine/`)**: For async mutations, stale-request cancellation, retries/cooldowns, offline/degraded fallbacks, confirm/undo grace windows with optimistic rollback, multi-step conditional wizards, or Zod-validated storage/URL persistence, use `createDecisionMachine` + `invokeTask` (or `createAsyncDecisionPreset` / `createConfirmUndoPreset` / `createWizardDecisionPreset`) instead of ad-hoc `createSignal` + raw timers/fetch race guards.
+- **Gates (`gui/frontend`)**: `bun run guard` (class/token hygiene on touched TSX), `bun run check` (`oxlint` + `oxfmt`), and `bun test`.
 
 ## Session start
 

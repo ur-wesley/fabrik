@@ -23,7 +23,7 @@ Installed by `fabrik setup` (or added per-app):
 
 ```
 project-root/
-├── .beads/                 # Beads issue DB (embedded Dolt)
+├── .beads/                 # Beads issue DB (SQLite issue store)
 ├── .fabrik/
 │   ├── docs/PRD.md
 │   ├── specs/

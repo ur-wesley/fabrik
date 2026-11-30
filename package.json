@@ -29,7 +29,7 @@
   },
   "scripts": {
     "cli:test": "cd cli && go test ./...",
-    "cli:build": "cd cli && go build -trimpath -ldflags=\"-s -w\" -o fabrik ./cmd/fabrik",
+    "cli:build": "cd cli && go build -trimpath -buildvcs=false -ldflags=\"-s -w\" -o fabrik ./cmd/fabrik",
     "cli:build-cgo": "node scripts/build-cgo.mjs",
     "cli:version": "node scripts/sync-versions.mjs --print-version",
     "versions:sync": "node scripts/sync-versions.mjs",

@@ -59,11 +59,11 @@ function main() {
   }
 
   console.log(
-    `build-cgo: ${version} — CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o ${outName} ./cmd/fabrik`,
+    `build-cgo: ${version} — CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags="-s -w" -o ${outName} ./cmd/fabrik`,
   );
   const r = spawnSync(
     "go",
-    ["build", "-trimpath", "-ldflags", "-s -w", "-o", outName, "./cmd/fabrik"],
+    ["build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", outName, "./cmd/fabrik"],
     {
       cwd: CLI_DIR,
       stdio: "inherit",

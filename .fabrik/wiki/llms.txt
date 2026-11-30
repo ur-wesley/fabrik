@@ -1,0 +1,81 @@
+# fabrik
+
+> Fabrik is a pure-Go CLI plus Wails v3 SolidJS desktop app providing SQLite-backed issue tracking, persistent memory, code graph, thinking canvas, and generated wikis with MCP tools for AI agents.
+>
+> Version: `v2.1.0` | Git: `main@5e3fb54` | Generated: `2026-11-27T17:51:48Z` | Generator: `acp:opencode/commandcode/meta/muse-spark-1.3-contributor`
+
+## Wiki Pages
+
+- [Overview](index.md) (~4506 tokens): Learn what Fabrik does, who it serves, and how its CLI, stores, and desktop app fit together.
+- [Getting Started](getting-started.md) (~4233 tokens): Install the CLI, initialize stores, and run your first issue, memory, and graph commands.
+- [Core Concepts](core-concepts.md) (~4358 tokens): Understand issues, memory, graphs, canvas boards, flows, and wikis as one workflow.
+- [System Architecture](architecture.md) (~5106 tokens): See how the Go CLI, SQLite stores, MCP server, and SolidJS GUI compose into one system.
+- [Store Landscape](store-landscape.md) (~4157 tokens): Compare the issue, memory, graph, canvas, and wiki stores and their sync boundaries.
+- [MCP Server Tools](mcp-server.md) (~4507 tokens): Browse the MCP tool surface that exposes canvas, issues, memory, graph, and wiki to agents.
+- [CLI Command Surface](cli-entry.md) (~5171 tokens): Navigate the fabrik command tree from root through issue, graph, canvas, and wiki commands.
+- [Build Scheduling Engine](build-scheduling-engine.md) (~5182 tokens): Reader learns how the CLI scheduler coordinates builds, critical paths and improvement passes.
+- [Frontend State Stores](frontend-state-stores.md) (~4928 tokens): Reader learns how SolidJS stores hold chat activity, CLI status, flow blueprints and editor preferences.
+- [Async Decision Machines](async-decision-machines.md) (~5608 tokens): Reader learns how declarative state machines model async tasks, confirm gates and undo windows.
+- [Thinking Canvas](thinking-canvas.md) (~4493 tokens): Plan with global canvas boards, thoughts, decisions, and agent chats backed by SQLite.
+- [Using Thinking Canvas](using-thinking-canvas.md) (~6005 tokens): Create boards, capture thoughts, run decisions, and promote tasks from GUI or CLI end to end.
+- [Patch Protocol](canvas-patch-protocol.md) (~4948 tokens): Learn how canvas patches are proposed, validated, placed, and applied without overlap.
+- [Configuring Providers](configuring-providers.md) (~4651 tokens): Configure ACP providers like Claude, Cursor, and Antigravity and switch models per chat.
+- [Chat Streaming Sessions](chat-streaming-sessions.md) (~5664 tokens): Trace ACP chat sessions from start and streaming to token accounting and transcripts.
+- [Issue Tracking](issue-tracking.md) (~4883 tokens): Track work with SQLite issues, dependencies, claims, history, and git snapshot sync.
+- [Managing Issues](managing-issues.md) (~4757 tokens): Create, claim, note, close, and query ready work from CLI, MCP, or board UI.
+- [Git Issue Sync](git-issue-sync.md) (~4534 tokens): Sync issue snapshots through git for cross-machine collaboration and history replay.
+- [Board Task Interface](board-task-interface.md) (~5744 tokens): Work issues from the Kanban board, task tables, dependencies, and build queue previews.
+- [Persistent Memory](persistent-memory.md) (~4612 tokens): Save observations, sessions, and project context with full-text search across machines.
+- [Saving Recalling Memories](saving-recalling-memories.md) (~4494 tokens): Save decisions, recall context, and carry session handoffs forward with mem commands.
+- [Memory Search Context](memory-search-context.md) (~4279 tokens): Rank memories with FTS, topics, timelines, and assembled context prompts for agents.
+- [Code Graph](code-graph.md) (~4733 tokens): Index symbols, dependencies, and communities to answer architecture questions quickly.
+- [Exploring Code Graph](exploring-code-graph.md) (~5261 tokens): Browse symbols, lookup tables, and sigma canvases to navigate large codebases visually.
+- [Graph Build Index](graph-build-index.md) (~5014 tokens): Build, persist, and incrementally update the code graph index from source files.
+- [Context Impact Analysis](context-impact-analysis.md) (~5040 tokens): Use context360, communities, and Cypher queries to assess blast radius before changes.
+- [Generated Wiki](generated-wiki.md) (~5571 tokens): Generate numbered topic trees, static sites, and searchable docs from repo facts.
+- [Generating a Wiki](generating-a-wiki.md) (~5980 tokens): Run wiki builds, preview the overview site, and publish docs from CLI or GUI.
+- [Wiki Build Pipeline](wiki-build-pipeline.md) (~6371 tokens): Turn facts, subsystems, and synthesis into validated markdown pages with provenance.
+- [Wiki Site Search](wiki-site-search.md) (~5038 tokens): Serve static wiki sites, search pages, and answer questions with grounded citations.
+- [Development Guide](development.md) (~4216 tokens): Contribute to Fabrik with mise tasks, Go checks, lint gates, and release versioning.
+- [Building Testing Releases](building-testing-releases.md) (~3791 tokens): Build binaries, run Go and frontend checks, and sync versions for releases.
+- [Desktop GUI Shell](desktop-gui-shell.md) (~4128 tokens): Bridge Wails RPC, terminal sessions, schedulers, and SolidJS screens in the desktop app.
+- [Reusable UI Kit](reusable-ui-kit.md) (~4986 tokens): Reader learns the shared primitives for buttons, badges, tooltips and app icons.
+- [Lattice Layout System](lattice-layout-system.md) (~4853 tokens): Reader learns how the lattice camera, context, drag-drop and builders render the workspace grid.
+
+## Key Capabilities (What Can Be Done & How)
+
+- **Script: cli:build** (`task`): `bun run cli:build (or npm run cli:build)` — package.json
+- **Script: cli:build-cgo** (`task`): `bun run cli:build-cgo (or npm run cli:build-cgo)` — package.json
+- **Script: cli:test** (`task`): `bun run cli:test (or npm run cli:test)` — package.json
+- **Script: cli:version** (`task`): `bun run cli:version (or npm run cli:version)` — package.json
+- **Script: versions:check** (`task`): `bun run versions:check (or npm run versions:check)` — package.json
+- **Script: versions:sync** (`task`): `bun run versions:sync (or npm run versions:sync)` — package.json
+- **Script: build** (`task`): `cd gui/frontend && bun run build (or npm run build)` — gui/frontend/package.json
+- **Script: build:dev** (`task`): `cd gui/frontend && bun run build:dev (or npm run build:dev)` — gui/frontend/package.json
+- **Script: check** (`task`): `cd gui/frontend && bun run check (or npm run check)` — gui/frontend/package.json
+- **Script: dev** (`task`): `cd gui/frontend && bun run dev (or npm run dev)` — gui/frontend/package.json
+- **Script: fmt** (`task`): `cd gui/frontend && bun run fmt (or npm run fmt)` — gui/frontend/package.json
+- **Script: fmt:check** (`task`): `cd gui/frontend && bun run fmt:check (or npm run fmt:check)` — gui/frontend/package.json
+- **Script: guard** (`task`): `cd gui/frontend && bun run guard (or npm run guard)` — gui/frontend/package.json
+- **Script: lint** (`task`): `cd gui/frontend && bun run lint (or npm run lint)` — gui/frontend/package.json
+- **Script: lint:fix** (`task`): `cd gui/frontend && bun run lint:fix (or npm run lint:fix)` — gui/frontend/package.json
+- **Script: preview** (`task`): `cd gui/frontend && bun run preview (or npm run preview)` — gui/frontend/package.json
+- **Go test & vet (cli)** (`task`): `cd cli && go test ./... && go vet ./...` — cli/go.mod
+- **Go test & vet (gui)** (`task`): `cd gui && go test ./... && go vet ./...` — gui/go.mod
+- **Mise task: "cli:test"** (`task`): `mise run "cli:test"` — mise.toml:6
+- **Mise task: "cli:vet"** (`task`): `mise run "cli:vet"` — mise.toml:13
+- **Mise task: "cli:build"** (`task`): `mise run "cli:build"` — mise.toml:20
+- **Mise task: "cli:build-release"** (`task`): `mise run "cli:build-release"` — mise.toml:27
+- **Mise task: "cli:build-cgo"** (`task`): `mise run "cli:build-cgo"` — mise.toml:33
+- **Mise task: "cli:e2e"** (`task`): `mise run "cli:e2e"` — mise.toml:37
+- **Mise task: "cli:check"** (`task`): `mise run "cli:check"` — mise.toml:45
+- **Mise task: "gui:guard"** (`task`): `mise run "gui:guard"` — mise.toml:51
+- **Mise task: "gui:lint"** (`task`): `mise run "gui:lint"` — mise.toml:56
+- **Mise task: "gui:test:frontend"** (`task`): `mise run "gui:test:frontend"` — mise.toml:61
+- **Mise task: "gui:vet"** (`task`): `mise run "gui:vet"` — mise.toml:66
+- **Mise task: "gui:test:backend"** (`task`): `mise run "gui:test:backend"` — mise.toml:71
+
+## Machine Artifacts
+
+- [manifest.json](manifest.json): Full machine-readable catalog, file hashes, provenance, and capabilities
+- [llms-full.txt](llms-full.txt): Single-file concatenated markdown wiki corpus

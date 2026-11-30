@@ -1,62 +1,115 @@
 [tools]
 go = "1.27"
-"cargo:cargo-watch" = "8.5.3"
 
-[tasks.test]
-description = "Run Go CLI test suite (mirrors cli:test + cli.yml)"
-run = "cd cli && go test ./..."
+# --- CLI ---
 
-[tasks.vet]
-description = "Run go vet on the CLI (mirrors cli.yml)"
-run = "cd cli && go vet ./..."
+[tasks."cli:test"]
+alias = "test"
+description = "Run Go CLI test suite"
+dir = "cli"
+env = { CGO_ENABLED = "0" }
+run = "go test ./..."
 
-[tasks.build]
-description = "Build the Go CLI (mirrors cli:build + cli.yml)"
-run = "cd cli && go build ./..."
+[tasks."cli:vet"]
+alias = "vet"
+description = "Run go vet on the Go CLI"
+dir = "cli"
+env = { CGO_ENABLED = "0" }
+run = "go vet ./..."
+
+[tasks."cli:build"]
+alias = "build"
+description = "Build all Go CLI packages (pure Go, stripped)"
+dir = "cli"
+env = { CGO_ENABLED = "0" }
+run = 'go build -trimpath -buildvcs=false -ldflags="-s -w" ./...'
+
+[tasks."cli:build-release"]
+description = "Build stripped pure-Go CLI binary into cli/"
+dir = "cli"
+env = { CGO_ENABLED = "0" }
+run = 'go build -trimpath -buildvcs=false -ldflags="-s -w" ./cmd/fabrik'
+
+[tasks."cli:build-cgo"]
+description = "Build stripped CGO-enabled CLI binary into cli/ (requires gcc)"
+run = "node scripts/build-cgo.mjs"
+
+[tasks."cli:e2e"]
+alias = "e2e"
+description = "Smoke-test the CLI (--help and version) against this repo"
+dir = "cli"
+env = { CGO_ENABLED = "0" }
+depends = ["cli:build"]
+run = "go run ./cmd/fabrik --help && go run ./cmd/fabrik version"
+
+[tasks."cli:check"]
+description = "Run full CLI gate (vet, test, build)"
+depends = ["cli:vet", "cli:test", "cli:build"]
+
+# --- GUI ---
+
+[tasks."gui:guard"]
+description = "Run frontend class/token guard"
+dir = "gui/frontend"
+run = "bun run guard"
+
+[tasks."gui:lint"]
+description = "Run frontend typecheck, lint (oxlint), and format check (oxfmt)"
+dir = "gui/frontend"
+run = "bun run check"
+
+[tasks."gui:test:frontend"]
+description = "Run SolidJS frontend unit tests"
+dir = "gui/frontend"
+run = "bun test"
+
+[tasks."gui:vet"]
+description = "Run go vet on the Wails GUI backend"
+dir = "gui"
+run = "go vet ./..."
+
+[tasks."gui:test:backend"]
+description = "Run Go backend tests for the Wails GUI"
+dir = "gui"
+run = "go test ./..."
+
+[tasks."gui:test"]
+description = "Run all GUI tests (frontend + backend)"
+depends = ["gui:test:frontend", "gui:test:backend"]
+
+[tasks."gui:check"]
+description = "Run full GUI gate (guard, lint, vet, tests)"
+depends = ["gui:guard", "gui:lint", "gui:vet", "gui:test"]
+
+[tasks."gui:build"]
+description = "Build the Wails v3 SolidJS GUI binary"
+dir = "gui"
+run = "wails3 task build"
+
+[tasks."gui:package"]
+description = "Package a production GUI installer/bundle for the current OS"
+dir = "gui"
+run = "wails3 task package"
+
+[tasks."gui:dev"]
+alias = "dev:gui"
+description = "Rebuild checkout CLI, set FABRIK_BIN, and launch Wails v3 dev"
+run = "node scripts/dev-gui.mjs"
+
+# --- Versions & Release ---
 
 [tasks."versions:check"]
-description = "Verify package.json versions are in sync (mirrors release-cli.yml)"
+description = "Verify versions are in sync across package.json and GUI metadata"
 run = "node scripts/sync-versions.mjs --check"
 
 [tasks."versions:sync"]
-description = "Sync versions across package.json files"
+description = "Sync versions across package.json and GUI metadata"
 run = "node scripts/sync-versions.mjs"
 
-[tasks.e2e]
-description = "Real-repo smoke: run the built CLI (--help + version) against this repo"
-depends = "build"
-run = "cd cli && go run ./cmd/fabrik --help && go run ./cmd/fabrik version"
-
-[tasks."gui:check"]
-description = "Typecheck the Rust GUI"
-run = "cd gui && cargo check --all-targets"
-
-[tasks."gui:test"]
-description = "Run Rust GUI tests"
-run = "cd gui && cargo test"
-
-[tasks."cli:build-cgo"]
-description = "Stripped CGO build of the Go CLI into cli/fabrik (.exe on Windows): -trimpath + -ldflags=\"-s -w\", prints binary size; fails with a clear `gcc missing` error when no compiler is on PATH (CGO optional now — issue store is pure Go, CGO_ENABLED=1 kept for callers)"
-run = "node scripts/build-cgo.mjs"
-
-[tasks."gui:build-release"]
-description = "Release build of the Rust GUI (lto+strip profile in gui/Cargo.toml); GUI shells FABRIK_BIN else fabrik from PATH — version-gate idea: at startup verify `fabrik version` matches GUI version (sync-versions keeps both at 2.1.0)"
-run = "cd gui && cargo build --release"
-
-[tasks."gui:run"]
-description = "Run the Rust GUI against a fresh CGO CLI build (see cli:build-cgo)"
-depends = "cli:build-cgo"
-run = "cd gui && FABRIK_BIN=\"{{config_root}}/cli/fabrik\" cargo run"
-run_windows = "cd gui && set \"FABRIK_BIN={{config_root}}/cli/fabrik.exe\" && cargo run"
-# Fresh CLI for `graph overview`: the GUI shells FABRIK_BIN (else `fabrik`
-# from PATH, which may predate `graph overview`). Same output convention as
-# `npm run cli:build`, plus the platform extension: on Windows the build
-# lands in `cli/fabrik.exe` and FABRIK_BIN points at exactly that file.
-# An extensionless FABRIK_BIN must not be used on Windows — CreateProcess
-# appends `.exe` to extensionless spawn paths, so a stale `cli/fabrik.exe`
-# sitting next to a fresh `cli/fabrik` would silently hijack execution
-# (cli-umi). Both names are gitignored build artifacts.
+[tasks.check]
+description = "Run all code verification gates (CLI + GUI)"
+depends = ["cli:check", "gui:check"]
 
 [tasks."release:check"]
-description = "Pre-release gate: versions:check + vet + build (mirrors release-cli.yml matrix)"
-depends = ["versions:check", "vet", "build", "gui:check"]
+description = "Run pre-release gate (versions:check + check)"
+depends = ["versions:check", "check"]

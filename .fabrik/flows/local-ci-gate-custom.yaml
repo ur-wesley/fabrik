@@ -1,0 +1,62 @@
+id: flow-local-ci-gate
+slug: local-ci-gate-custom
+title: Local Machine CI (Custom)
+description: Auto-detects repo toolchains (Go, Bun/Node, Rust, Python) and runs test, vet/lint, and build gates locally with desktop notifications on pass or fail.
+category: Machine CI
+nodes:
+    - id: n_trigger
+      kind: trigger.manual
+      title: Repo CI Trigger
+      description: Starts a local CI run against the active repository working tree.
+      position:
+        x: 80
+        "y": 192
+    - id: n_gate
+      kind: control.quality_gate
+      title: Auto-Detect Stack Gates
+      description: Detects Go, Bun/Node, Rust, Python, or Taskfile/Makefile targets and runs test, lint, and build checks locally.
+      position:
+        x: 352
+        "y": 192
+      config:
+        auto_detect: true
+        max_retries: 0
+        profile: full
+    - id: n_notify_pass
+      kind: connector.notify
+      title: Notify CI Passed
+      description: Sends a desktop notification confirming all local CI checks succeeded.
+      position:
+        x: 704
+        "y": 96
+      config:
+        level: info
+        message: All detected test, lint, and build gates passed.
+        title: Local Machine CI Passed
+    - id: n_notify_fail
+      kind: connector.notify
+      title: Notify CI Failed
+      description: Alerts on desktop when any local CI gate fails so you can inspect step logs.
+      position:
+        x: 704
+        "y": 288
+      config:
+        level: error
+        message: One or more local CI gates failed. Inspect step output in Flows.
+        title: Local Machine CI Failed
+edges:
+    - id: e1
+      from: n_trigger
+      from_port: out
+      to: n_gate
+      to_port: in
+    - id: e2
+      from: n_gate
+      from_port: pass
+      to: n_notify_pass
+      to_port: in
+    - id: e3
+      from: n_gate
+      from_port: fail
+      to: n_notify_fail
+      to_port: in

@@ -1,0 +1,113 @@
+id: flow-fabrik-quality-gate
+slug: fabrik-quality-gate
+title: Fabrik Full Quality Gate
+description: Runs Fabrik's complete local CI gates across cli (Go test/vet/build), gui (Go vet/test), and gui/frontend (guard/check/test/build) with desktop notifications.
+category: Fabrik CI
+nodes:
+    - id: n_trigger
+      kind: trigger.manual
+      title: Fabrik Repo Trigger
+      description: Starts the full Fabrik multi-stack quality gate against the working tree.
+      position:
+        x: 64
+        "y": 192
+    - id: n_cli_gate
+      kind: control.quality_gate
+      title: CLI Go Gates
+      description: Runs Go tests, go vet, and builds the fabrik CLI binary in cli/.
+      position:
+        x: 336
+        "y": 192
+      config:
+        auto_detect: false
+        max_retries: 0
+        commands:
+            - cd cli && go test ./...
+            - cd cli && go vet ./...
+            - cd cli && go build ./cmd/fabrik
+    - id: n_gui_go_gate
+      kind: control.quality_gate
+      title: GUI Go Gates
+      description: Runs go vet and non-real-repo Go tests in gui/.
+      position:
+        x: 624
+        "y": 192
+      config:
+        auto_detect: false
+        max_retries: 0
+        commands:
+            - cd gui && go vet ./...
+            - cd gui && go test -count=1 -skip "TestParityGraph(Status|V3)ParsesRealRepo" . ./internal/...
+    - id: n_frontend_gate
+      kind: control.quality_gate
+      title: Frontend Bun Gates
+      description: Runs class-guard, oxlint/oxfmt check, bun test, and Vite production build in gui/frontend/.
+      position:
+        x: 912
+        "y": 192
+      config:
+        auto_detect: false
+        max_retries: 0
+        commands:
+            - cd gui/frontend && bun run guard
+            - cd gui/frontend && bun run check
+            - cd gui/frontend && bun test
+            - cd gui/frontend && bun run build
+    - id: n_notify_pass
+      kind: connector.notify
+      title: Fabrik Gates Passed
+      description: Sends a desktop notification when all CLI, GUI Go, and Frontend gates pass.
+      position:
+        x: 1200
+        "y": 96
+      config:
+        level: info
+        message: All Fabrik CLI, GUI Go, and Frontend gates passed.
+        title: Fabrik Full Quality Gate Passed
+    - id: n_notify_fail
+      kind: connector.notify
+      title: Fabrik Gate Failed
+      description: Alerts on desktop if any CLI, GUI Go, or Frontend gate fails.
+      position:
+        x: 1200
+        "y": 304
+      config:
+        level: error
+        message: One or more Fabrik quality gates failed. Inspect step logs in Flows.
+        title: Fabrik Full Quality Gate Failed
+edges:
+    - id: e1
+      from: n_trigger
+      from_port: out
+      to: n_cli_gate
+      to_port: in
+    - id: e2
+      from: n_cli_gate
+      from_port: pass
+      to: n_gui_go_gate
+      to_port: in
+    - id: e3
+      from: n_cli_gate
+      from_port: fail
+      to: n_notify_fail
+      to_port: in
+    - id: e4
+      from: n_gui_go_gate
+      from_port: pass
+      to: n_frontend_gate
+      to_port: in
+    - id: e5
+      from: n_gui_go_gate
+      from_port: fail
+      to: n_notify_fail
+      to_port: in
+    - id: e6
+      from: n_frontend_gate
+      from_port: pass
+      to: n_notify_pass
+      to_port: in
+    - id: e7
+      from: n_frontend_gate
+      from_port: fail
+      to: n_notify_fail
+      to_port: in

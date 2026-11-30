@@ -22,13 +22,13 @@ bd close <id>         # Complete work
 - Run `bd prime` for detailed command reference and session close protocol
 - Beads owns tasks/todos only. Use Engram (`mem_save`, `mem_session_summary`) for persistent memory — do NOT use `bd remember` for decisions or MEMORY.md files
 
-**Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
+**Architecture in one line:** issues live in a local SQLite store; sync uses `git-tracked export on current branch` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 
 ## Agent Context Profiles
 
 The managed Beads block is task-tracking guidance, not permission to override repository, user, or orchestrator instructions.
 
-- **Conservative (default)**: Use `bd` for task tracking. Do not run git commits, git pushes, or Dolt remote sync unless explicitly asked. At handoff, report changed files, validation, and suggested next commands.
+- **Conservative (default)**: Use `bd` for task tracking. Do not run git commits, git pushes, or remote sync unless explicitly asked. At handoff, report changed files, validation, and suggested next commands.
 - **Minimal**: Keep tool instruction files as pointers to `bd prime`; use the same conservative git policy unless active instructions say otherwise.
 - **Team-maintainer**: Only when the repository explicitly opts in, agents may close beads, run quality gates, commit, and push as part of session close. A current "do not commit" or "do not push" instruction still wins.
 
@@ -68,7 +68,7 @@ cd cli && go build ./cmd/fabrik
 
 ## Architecture Overview
 
-Fabrik is a standalone Go CLI (`cli/cmd/fabrik`) providing cross-platform AI agent workflows (Cursor, OpenCode, Pi, Antigravity).
+Fabrik is a standalone Go CLI (`cli/cmd/fabrik`) providing cross-platform AI agent workflows (Cursor, OpenCode, Pi, Antigravity, Gemini, DeepSeek Harness).
 Hub assets are embedded in the CLI binary and rendered on demand via `fabrik show <key>`. On disk, `.fabrik/` contains only `config.yaml`, `docs/`, and `specs/`.
 
 ## Conventions & Patterns

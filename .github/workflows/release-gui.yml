@@ -1,0 +1,180 @@
+# Release the Fabrik Wails v3 + SolidJS Desktop GUI across Windows, macOS, and Linux.
+#
+# Trigger: push a tag like v2.1.0 (must match package.json + cli + gui versions),
+# or manually via workflow_dispatch.
+# Builds and attaches desktop installers/bundles to the GitHub release:
+#   - Windows (win32-amd64): portable .exe + NSIS installer
+#   - macOS (darwin-arm64): .dmg + .app.zip
+#   - Linux (linux-amd64): binary + .AppImage + .deb
+name: release-gui
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag to verify/attach (defaults to v<package.json version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.tag.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, os_key: windows, arch: amd64 }
+          - { runner: macos-14, os_key: darwin, arch: arm64 }
+          - { runner: ubuntu-latest, os_key: linux, arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: gui/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: cache bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('gui/frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: version
+        id: version
+        run: echo "version=$(node scripts/sync-versions.mjs --print-version)" >> "$GITHUB_OUTPUT"
+
+      - name: check tag matches all versions
+        id: tag
+        run: |
+          node scripts/sync-versions.mjs --check
+          ver="${{ steps.version.outputs.version }}"
+          expected="v${ver}"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            target="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            target="${{ inputs.tag }}"
+          else
+            target="${expected}"
+          fi
+          test "${expected}" = "${target}" || {
+            echo "tag ${target} != ${expected} (package.json)"; exit 1
+          }
+          echo "tag=${target}" >> "$GITHUB_OUTPUT"
+
+      - name: install wails3 CLI
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: install Linux build dependencies
+        if: matrix.os_key == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev rpm desktop-file-utils libfuse2
+
+      - name: install Windows NSIS
+        if: matrix.os_key == 'windows'
+        run: |
+          if ! command -v makensis >/dev/null 2>&1; then
+            choco install nsis -y
+          fi
+
+      - name: verify frontend (guard, check, test)
+        working-directory: gui/frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run guard
+          bun run check
+          bun test
+
+      - name: verify Go backend (vet, test)
+        working-directory: gui
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: build & package Windows GUI
+        if: matrix.os_key == 'windows'
+        working-directory: gui
+        run: |
+          mkdir -p ../dist
+          wails3 task windows:package ARCH=amd64 FORMAT=nsis
+          cp bin/fabrik-gui.exe ../dist/fabrik-gui-windows-amd64.exe
+          cp bin/fabrik-gui-amd64-installer.exe ../dist/fabrik-gui-windows-amd64-installer.exe
+          cd ../dist
+          sha256sum fabrik-gui-windows-amd64.exe > fabrik-gui-windows-amd64.exe.sha256
+          sha256sum fabrik-gui-windows-amd64-installer.exe > fabrik-gui-windows-amd64-installer.exe.sha256
+
+      - name: build & package macOS GUI
+        if: matrix.os_key == 'darwin'
+        working-directory: gui
+        run: |
+          mkdir -p ../dist
+          wails3 task darwin:package:dmg ARCH=arm64
+          cp bin/fabrik-gui.dmg ../dist/fabrik-gui-darwin-arm64.dmg
+          ditto -c -k --keepParent bin/fabrik-gui.app ../dist/fabrik-gui-darwin-arm64.app.zip
+          cd ../dist
+          shasum -a 256 fabrik-gui-darwin-arm64.dmg > fabrik-gui-darwin-arm64.dmg.sha256
+          shasum -a 256 fabrik-gui-darwin-arm64.app.zip > fabrik-gui-darwin-arm64.app.zip.sha256
+
+      - name: build & package Linux GUI
+        if: matrix.os_key == 'linux'
+        working-directory: gui
+        env:
+          GIT_COMMITTER_NAME: Fabrik
+          GIT_COMMITTER_EMAIL: noreply@github.com
+        run: |
+          mkdir -p ../dist
+          wails3 task linux:create:appimage linux:create:deb ARCH=amd64
+          cp bin/fabrik-gui ../dist/fabrik-gui-linux-amd64
+          cp bin/fabrik-gui*.AppImage ../dist/fabrik-gui-linux-amd64.AppImage
+          cp bin/fabrik-gui*.deb ../dist/fabrik-gui-linux-amd64.deb
+          cd ../dist
+          sha256sum fabrik-gui-linux-amd64 > fabrik-gui-linux-amd64.sha256
+          sha256sum fabrik-gui-linux-amd64.AppImage > fabrik-gui-linux-amd64.AppImage.sha256
+          sha256sum fabrik-gui-linux-amd64.deb > fabrik-gui-linux-amd64.deb.sha256
+
+      - name: upload GUI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabrik-gui-${{ matrix.os_key }}-${{ matrix.arch }}
+          path: dist/fabrik-gui-*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: attach GUI bundles to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.release_tag }}
+          files: dist/fabrik-gui-*
+          generate_release_notes: true

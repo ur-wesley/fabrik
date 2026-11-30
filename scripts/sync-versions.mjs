@@ -1,6 +1,6 @@
 // Keep versions in sync: root package.json is the source of truth.
 // Mirrors into cli/package.json (Go ldflags version), cli/internal/version/package.json
-// (embedded fallback), gui/Cargo.toml + gui/Cargo.lock (neon package), and all npm
+// (embedded fallback), gui/frontend/package.json, gui/build/* metadata, and all npm
 // platform packages (including root optionalDependencies ranges).
 // Usage: node scripts/sync-versions.mjs [--check] [--set X.Y.Z] [--print-version]
 import fs from "node:fs";
@@ -12,8 +12,13 @@ const ROOT = path.resolve(__dirname, "..");
 const rootPkgPath = path.join(ROOT, "package.json");
 const cliPkgPath = path.join(ROOT, "cli", "package.json");
 const cliEmbeddedPkgPath = path.join(ROOT, "cli", "internal", "version", "package.json");
-const guiCargoTomlPath = path.join(ROOT, "gui", "Cargo.toml");
-const guiCargoLockPath = path.join(ROOT, "gui", "Cargo.lock");
+const guiFrontendPkgPath = path.join(ROOT, "gui", "frontend", "package.json");
+const guiConfigYmlPath = path.join(ROOT, "gui", "build", "config.yml");
+const guiWindowsInfoPath = path.join(ROOT, "gui", "build", "windows", "info.json");
+const guiWindowsManifestPath = path.join(ROOT, "gui", "build", "windows", "wails.exe.manifest");
+const guiDarwinPlistPath = path.join(ROOT, "gui", "build", "darwin", "Info.plist");
+const guiDarwinDevPlistPath = path.join(ROOT, "gui", "build", "darwin", "Info.dev.plist");
+const guiLinuxNfpmPath = path.join(ROOT, "gui", "build", "linux", "nfpm", "nfpm.yaml");
 const npmDir = path.join(ROOT, "npm");
 
 const PLATFORMS = [
@@ -29,24 +34,6 @@ function readJson(p) {
 
 function writeJson(p, obj) {
   fs.writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
-}
-
-function readGuiCargoVersion(tomlPath) {
-  const text = fs.readFileSync(tomlPath, "utf8");
-  const m = text.match(/^\[package\]\r?\n(?:[^\[]*\r?\n)*?^version = "([^"]+)"/m);
-  if (!m) {
-    throw new Error(`sync-versions: no [package] version in ${tomlPath}`);
-  }
-  return { text, version: m[1] };
-}
-
-function readGuiLockNeonVersion(lockPath) {
-  const text = fs.readFileSync(lockPath, "utf8");
-  const m = text.match(/^name = "neon"\r?\nversion = "([^"]+)"/m);
-  if (!m) {
-    throw new Error(`sync-versions: no neon package in ${lockPath}`);
-  }
-  return { text, version: m[1] };
 }
 
 function main() {
@@ -115,6 +102,65 @@ function main() {
   const cliEmbeddedPkg = readJson(cliEmbeddedPkgPath);
   ensureVersion("cli/internal/version/package.json", cliEmbeddedPkg);
 
+  const guiFrontendPkg = readJson(guiFrontendPkgPath);
+  ensureVersion("gui/frontend/package.json", guiFrontendPkg);
+
+  const textWrites = [];
+  function syncRegex(label, filePath, re, buildLine) {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const m = raw.match(re);
+    if (!m) {
+      problems.push(`${label}: expected version pattern not found`);
+      return;
+    }
+    if (m[2] !== sourceVersion) {
+      problems.push(`${label}: ${m[2]} != ${sourceVersion}`);
+      const next = raw.replace(re, (_, prefix, _ver, suffix) => buildLine(prefix, sourceVersion, suffix));
+      textWrites.push({ path: filePath, content: next });
+      updates.push(label);
+    }
+  }
+
+  syncRegex("gui/build/config.yml", guiConfigYmlPath, /^(\s*version:\s*")([^"]+)(")/m, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/linux/nfpm/nfpm.yaml", guiLinuxNfpmPath, /^(version:\s*")([^"]+)(")/m, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/windows/wails.exe.manifest", guiWindowsManifestPath, /(name="io\.fabrik\.gui"\s+version=")([^"]+)(")/, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/darwin/Info.plist (CFBundleShortVersionString)", guiDarwinPlistPath, /(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<]+)(<\/string>)/, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/darwin/Info.plist (CFBundleVersion)", guiDarwinPlistPath, /(<key>CFBundleVersion<\/key>\s*<string>)([^<]+)(<\/string>)/, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/darwin/Info.dev.plist (CFBundleShortVersionString)", guiDarwinDevPlistPath, /(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<]+)(<\/string>)/, (p, v, s) => `${p}${v}${s}`);
+  syncRegex("gui/build/darwin/Info.dev.plist (CFBundleVersion)", guiDarwinDevPlistPath, /(<key>CFBundleVersion<\/key>\s*<string>)([^<]+)(<\/string>)/, (p, v, s) => `${p}${v}${s}`);
+
+  const guiWindowsInfo = readJson(guiWindowsInfoPath);
+  let guiWindowsInfoDirty = false;
+  if (guiWindowsInfo.fixed?.file_version !== sourceVersion) {
+    problems.push(`gui/build/windows/info.json (fixed.file_version): ${guiWindowsInfo.fixed?.file_version} != ${sourceVersion}`);
+    guiWindowsInfo.fixed = guiWindowsInfo.fixed || {};
+    guiWindowsInfo.fixed.file_version = sourceVersion;
+    guiWindowsInfoDirty = true;
+  }
+  if (guiWindowsInfo.fixed?.product_version !== sourceVersion) {
+    problems.push(`gui/build/windows/info.json (fixed.product_version): ${guiWindowsInfo.fixed?.product_version} != ${sourceVersion}`);
+    guiWindowsInfo.fixed = guiWindowsInfo.fixed || {};
+    guiWindowsInfo.fixed.product_version = sourceVersion;
+    guiWindowsInfoDirty = true;
+  }
+  if (guiWindowsInfo.info?.["0409"]?.FileVersion !== sourceVersion) {
+    problems.push(`gui/build/windows/info.json (0409.FileVersion): ${guiWindowsInfo.info?.["0409"]?.FileVersion} != ${sourceVersion}`);
+    guiWindowsInfo.info = guiWindowsInfo.info || {};
+    guiWindowsInfo.info["0409"] = guiWindowsInfo.info["0409"] || {};
+    guiWindowsInfo.info["0409"].FileVersion = sourceVersion;
+    guiWindowsInfoDirty = true;
+  }
+  if (guiWindowsInfo.info?.["0409"]?.ProductVersion !== sourceVersion) {
+    problems.push(`gui/build/windows/info.json (0409.ProductVersion): ${guiWindowsInfo.info?.["0409"]?.ProductVersion} != ${sourceVersion}`);
+    guiWindowsInfo.info = guiWindowsInfo.info || {};
+    guiWindowsInfo.info["0409"] = guiWindowsInfo.info["0409"] || {};
+    guiWindowsInfo.info["0409"].ProductVersion = sourceVersion;
+    guiWindowsInfoDirty = true;
+  }
+  if (guiWindowsInfoDirty) {
+    updates.push("gui/build/windows/info.json");
+  }
+
   const platPkgs = PLATFORMS.map((plat) => {
     const p = path.join(npmDir, plat, "package.json");
     return { label: `npm/${plat}/package.json`, path: p, pkg: readJson(p) };
@@ -138,28 +184,6 @@ function main() {
       pkg.publishConfig = { access: "public" };
       updates.push(`${label} publishConfig`);
     }
-  }
-
-  const guiCargo = readGuiCargoVersion(guiCargoTomlPath);
-  let guiCargoText = guiCargo.text;
-  if (guiCargo.version !== sourceVersion) {
-    problems.push(`gui/Cargo.toml: ${guiCargo.version} != ${sourceVersion}`);
-    guiCargoText = guiCargo.text.replace(
-      /^(\[package\]\r?\n(?:[^\[]*\r?\n)*?^version = )"[^"]+"/m,
-      `$1"${sourceVersion}"`,
-    );
-    updates.push("gui/Cargo.toml");
-  }
-
-  const guiLock = readGuiLockNeonVersion(guiCargoLockPath);
-  let guiLockText = guiLock.text;
-  if (guiLock.version !== sourceVersion) {
-    problems.push(`gui/Cargo.lock (neon): ${guiLock.version} != ${sourceVersion}`);
-    guiLockText = guiLock.text.replace(
-      /^name = "neon"\r?\nversion = "[^"]+"/m,
-      `name = "neon"\nversion = "${sourceVersion}"`,
-    );
-    updates.push("gui/Cargo.lock");
   }
 
   const expectedRepo = "https://github.com/ur-wesley/fabrik";
@@ -187,13 +211,14 @@ function main() {
   writeJson(rootPkgPath, rootPkg);
   writeJson(cliPkgPath, cliPkg);
   writeJson(cliEmbeddedPkgPath, cliEmbeddedPkg);
+  writeJson(guiFrontendPkgPath, guiFrontendPkg);
+  if (guiWindowsInfoDirty) {
+    fs.writeFileSync(guiWindowsInfoPath, JSON.stringify(guiWindowsInfo, null, "\t"));
+  }
+  for (const { path: p, content } of textWrites) {
+    fs.writeFileSync(p, content);
+  }
   for (const { path: p, pkg } of platPkgs) writeJson(p, pkg);
-  if (guiCargo.version !== sourceVersion) {
-    fs.writeFileSync(guiCargoTomlPath, guiCargoText);
-  }
-  if (guiLock.version !== sourceVersion) {
-    fs.writeFileSync(guiCargoLockPath, guiLockText);
-  }
   console.log(updates.length ? `synced to ${sourceVersion}: ${updates.join(", ")}` : `already in sync (${sourceVersion})`);
 }
 

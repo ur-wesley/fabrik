@@ -1,20 +1,18 @@
-# Spec: Binary Split — `fabrik` + `fabrik-lookup` (`fabrik-issue` only if Dolt returns)
+# Spec: Binary Split — `fabrik` + `fabrik-lookup`
 
 **Issue:** `cli-wr4` · **Type:** plan-only spec · **No code, no build, no packaging changes in this issue.**
 
 ## 1. Background and context
 
-- Embedded Dolt is **gone**. Completed work in `cli-x3a` / `cli-a35` replaced it with a
-  pure-Go SQLite issue store at `.fabrik/issues.db` plus git + JSONL sync
-  (`cli/internal/issuestore`, `cli/internal/export`, `fabrik sync` / `fabrik dolt`
-  compatibility surface). `cli/go.mod` contains **no** `dolthub` / Dolt driver
-  dependency — verify with `grep -i dolt cli/go.mod` (expect no hits outside comments).
+- Issues live in pure-Go SQLite at `.fabrik/issues.db` plus git + JSONL sync
+  (`cli/internal/issuestore`, `cli/internal/export`, `fabrik sync`).
+  `cli/go.mod` uses `modernc.org/sqlite` only.
 - Binary size work in `cli-qf1` stripped the single binary from ~56.9 MiB to ~44.1 MiB
   (`-trimpath -ldflags="-s -w"`, see `scripts/build-cgo.mjs`).
 - Today there is exactly **one** binary: `cli/cmd/fabrik` (package `main`), whose cobra
   root in `cli/cmd/fabrik/root.go` wires ~21 top-level commands via `new*Cmd()`
   constructors (`setup init reset check updatedeps version selfupdate show list run loop
-  migrate listen mem issue graph mcp vc dolt sync history export`).
+  migrate listen mem issue graph mcp vc sync history export`).
 - Distribution today is single-file / single-asset:
   - `scripts/build-cgo.mjs` builds `./cmd/fabrik` (CGO optional now, pure-Go fallback
     `CGO_ENABLED=0 go build … ./cmd/fabrik`).
@@ -25,9 +23,9 @@
   - `cli/internal/selfupdate/selfupdate.go` downloads **one** asset resolved by the
     single source of truth `cli/internal/platform` (`SelfUpdateAssetName(key)` →
     `fabrik-<suffix>` / `fabrik-<suffix>.exe`, fail-closed on missing `.sha256`).
-  - GUI (`gui/src/fabrik/bin.rs`) and mise (`mise.toml` `gui:run`) shell
-    `FABRIK_BIN` else `fabrik` from PATH; on Windows `FABRIK_BIN` must carry the
-    `.exe` extension (CreateProcess semantics, cf. `cli-umi`).
+  - Desktop GUI (`gui/`) shells `FABRIK_BIN` else `fabrik` from PATH; on
+    Windows `FABRIK_BIN` must carry the `.exe` extension (CreateProcess semantics,
+    cf. `cli-umi`).
 
 This spec defines the **target** split. It does not implement it.
 
@@ -63,7 +61,7 @@ Human-run, often interactive or destructive. Commands:
 | lifecycle | `version`, `selfupdate` | version via `version.Get()` (ldflags → `cli/package.json` → `"dev"`); self-update swaps all N files (§6) |
 | hub | `show`, `list` | embedded hub content (`cli/internal/tmpl`) |
 | execution | `run`, `loop`, `listen` | agent loop runners, long-lived processes |
-| repo data (write) | `migrate`, `export`, `vc`, `sync`, `dolt` (+ `issue` **writes**: `create claim unclaim close dep note`) | `dolt` is the git-backed sync compatibility surface over the SQLite store, not embedded Dolt |
+| repo data (write) | `migrate`, `export`, `vc`, `sync`, `issues` (+ `issue` **writes**: `create claim unclaim close dep note`) | `issues` is the git-backed sync compatibility surface over the SQLite store, not SQLite issue store |
 | memory (write) | `mem save/update/delete/session/*`, `mem export` | Virtual memory backends (VP/MA/UB/TI) mount under `mem` |
 | graph (write) | `graph build` | index rebuild; reads move to lookup |
 
@@ -95,14 +93,14 @@ Constraints for `fabrik-lookup`:
 
 ### 3.3 `fabrik-issue` — GATED, do not build
 
-> **Dolt is gone** (`cli-x3a`/`cli-a35`: SQLite issue store + git+JSONL sync;
-> `go.mod` has no Dolt driver). There is therefore **no reason** to build
+> **SQLite issue store only** (`cli-x3a`/`cli-a35`: `.fabrik/issues.db` + git+JSONL sync;
+> `go.mod` is pure Go SQLite). There is therefore **no reason** to build
 > `fabrik-issue` today.
 
-Gate for ever reconsidering: **only if** embedded Dolt (or any CGO / JVM / native
+Gate for ever reconsidering: **only if** SQLite issue store (or any CGO / JVM / native
 issue backend) returns to the tree and its link cost would regress the lookup binary
 size/latency budget (§7). If that happens, `fabrik-issue` would own `issue`
-reads+writes and `dolt`/`sync` porcelain; until then the `issue` read subset stays in
+reads+writes and `issues`/`sync` porcelain; until then the `issue` read subset stays in
 `fabrik-lookup` (§3.2) and writes stay in `fabrik` (§3.1). Any proposal to add this
 binary must cite the commit that reintroduced the native dependency.
 
@@ -208,7 +206,7 @@ sibling directly when already resolved, else go through `fabrik mcp` routing (§
    assets, selfupdate dry-run + real swap on unix and Windows-locked path).
 5. `fabrik-lookup` links no network/self-update/prompt symbols (implementer defines
    the assertion, e.g. `go list` import closure check); size delta vs. today recorded.
-6. No `fabrik-issue` binary exists; `grep -ri dolt cli/go.mod` still clean.
+6. No `fabrik-issue` binary exists; `cli/go.mod` has no legacy SQL engine drivers.
 
 ## 9. Risks / open questions
 

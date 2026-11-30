@@ -1,103 +1,207 @@
 # Fabrik
 
-One cross-platform AI workflow for **Cursor**, **OpenCode**, **Pi**, and **Antigravity**: grill → land in **Beads** → build with backpressure → remember in **Engram** → map with **Graphify**.
+One cross-platform AI workflow for **Cursor**, **OpenCode**, **Pi**, **Antigravity**, **Gemini**, and **DeepSeek Harness** — with built-in SQLite stores for **issues**, **persistent memory**, **code graph**, **thinking canvas**, and **workflow blueprints** (`Flows`), all inside a single pure-Go binary (`fabrik`) and an optional Wails v3 + SolidJS desktop app (`fabrik-gui`).
 
-Models stay in each app's picker. All orchestration and hub content are handled by the standalone **Go CLI**.
+Models stay in each app's picker. All orchestration, MCP tools, stores, and hub content are handled by the standalone **Go CLI**.
 
-## Quick start
+## Quick start (2 release lanes)
+
+### 1. CLI + MCP only
 
 ```bash
 npm i -g @ur-wesley/fabrik
 # or: bun add -g @ur-wesley/fabrik
 # or: go install github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest
-cd /path/to/your-repo && fabrik setup   # inits repo first; prompts for apps; --dry-run to preview
+cd /path/to/your-repo && fabrik setup   # initializes stores + prompts for apps; --dry-run to preview
 ```
 
-No postinstall script — `npm`/`bun` install the prebuilt binary for your
-platform via `optionalDependencies` (`fabrik` on `PATH` comes from `bin/fabrik.js`).
+The single pure-Go `fabrik` binary includes all CLI commands and `fabrik mcp` (stdio MCP server).
+No postinstall script — `npm`/`bun` install the prebuilt binary for your platform via `optionalDependencies` (`fabrik` on `PATH` comes from `bin/fabrik.js`).
 
-Or download `fabrik-windows-amd64.exe` / `fabrik-linux-amd64` / `fabrik-linux-arm64` /
-`fabrik-darwin-arm64` from the GitHub release.
-Version lives in `package.json` (mirrored to `cli/package.json` + `npm/*/package.json`
-via `npm run versions:sync`); releases are tagged `v<version>`.
+Or download `fabrik-windows-amd64.exe`, `fabrik-linux-amd64`, `fabrik-linux-arm64`, or `fabrik-darwin-arm64` from the GitHub release, and update in-place anytime with `fabrik self-update`.
+
+### 2. Desktop GUI (`fabrik-gui`)
+
+Download the desktop bundle from the GitHub release:
+
+- **Windows (`windows-amd64`)**: `fabrik-gui-windows-amd64-installer.exe` (NSIS) or portable `fabrik-gui-windows-amd64.exe`
+- **macOS (`darwin-arm64`)**: `fabrik-gui-darwin-arm64.dmg` or `fabrik-gui-darwin-arm64.app.zip`
+- **Linux (`linux-amd64`)**: `fabrik-gui-linux-amd64.AppImage`, `fabrik-gui-linux-amd64.deb`, or `fabrik-gui-linux-amd64`
+
+The desktop app provides a multi-pane workbench with **Overview**, **Canvas** (spatial ideation + branching + decision matrix + issue promotion), **Flows** (visual workflow blueprints), **Chats**, **Tasks** (Kanban & table backed by `.fabrik/issues.db`), **Tracker**, **Next**, **Improve**, **Memory** (`~/.fabrik/memory.db`), **Lookup** (`.fabrik/graph.db`), a global **Drop** scratchpad drawer (`Ctrl+D`), an integrated terminal dock, and **Settings**.
+
+On startup, the GUI checks for the `fabrik` CLI (plus `fabrik mcp` / `graph snapshot` capability and semver parity). If missing or outdated, it displays a non-blocking banner and **Settings → CLI & MCP** diagnostics with one-click checksum-verified installation into `~/.fabrik/bin/`. See [gui/README.md](gui/README.md) for GUI development details.
+
+Version lives in `package.json` (mirrored to `cli/`, `gui/`, and `npm/*` via `npm run versions:sync`); releases are tagged `v<version>`.
+
+## Core CLI commands
+
+### Setup, health & hub content
 
 ```bash
-fabrik setup [--apps cursor,pi,antigravity,opencode] [--repo PATH]  # prompts for apps when omitted
-fabrik init [PATH] [--apps ...]          # per-repo .fabrik hub + selective app wiring
-fabrik check [--json]                   # probe bd, engram, graphify, pi, uv
-fabrik update-deps --deps install/deps.json  # refresh pins from GitHub/PyPI
-fabrik version
+fabrik setup [--apps cursor,pi,antigravity,gemini,opencode,deepseek] [--repo PATH]
+fabrik init [PATH] [--apps ...]          # per-repo .fabrik stores + selective app wiring
+fabrik check [--json]                   # check .fabrik/issues.db, .fabrik/graph.db, ~/.fabrik/memory.db
+fabrik reset [PATH]                     # remove Fabrik wiring from a repo
+fabrik self-update [--check]            # checksum-verified self-update from GitHub releases
+fabrik show <key> [name]                # print embedded hub content (workflow, readme, context, config, skills-index, styleguide, prompt <plan|build>, skill <name>, agent <name>)
+fabrik list <skills|agents|all>         # list keys available to `fabrik show`
+fabrik migrate [--prune] [--dry-run]    # import legacy Beads/Graphify/Engram data into Fabrik-native stores
 ```
 
-Dev: `cd cli && go test ./...`. Release targets: win32-x64, linux-x64, linux-arm64, darwin-arm64.
+`.fabrik/` on disk holds `config.yaml`, `docs/`, `specs/`, `flows/`, `issues.db`, and `graph.db`. All skills, agents, and prompts are embedded in the CLI and printed on demand via `fabrik show` — no shell scripts or external runtime dependencies required.
 
-## Per repo (Go CLI)
+### Issues, sync & version control (`.fabrik/issues.db`)
 
 ```bash
-fabrik init [/path/to/your-repo]      # thin .fabrik hub + selective app wiring (Cursor/OpenCode/Pi/Antigravity)
-fabrik show <key>                  # hub content: workflow, readme, prompt <plan|build>, skill <name>, agent <name>
-fabrik list <skills|agents|all>    # what `fabrik show` can print
-fabrik run [--auto -p "goals"]     # align → plan → build
-fabrik loop <plan|build> [--max N] # plan once, or build until no ready issues
-fabrik migrate --prune [--dry-run] # delete legacy generated dumps (keeps config.yaml, docs/, specs/)
+fabrik issue ready [--json]             # list unblocked issues
+fabrik issue create "Title" --kind task --priority 2
+fabrik issue show <id>                  # inspect issue, dependencies, and notes
+fabrik issue claim <id>                 # claim work atomically
+fabrik issue move <id> <status>         # transition status (backlog, open, active, in_review, needs_testing, blocked, done, cancelled)
+fabrik issue close <id> --reason "Done"
+fabrik issue dep <blocked> <blocker>    # add dependency
+fabrik issue note <id> "body"           # append note
+fabrik history <id>                     # show issue/note history
+fabrik export                           # export JSONL snapshot
+fabrik sync [push|pull|remote]          # git-backed snapshot sync (.fabrik/export/issues.jsonl)
+fabrik vc <status|log|diff|commit|branch|checkout|merge>
 ```
 
-`.fabrik/` on disk holds only `config.yaml` + `docs/` + `specs/`. All other hub
-content is embedded in the CLI and printed via `fabrik show` — no shell scripts or external dependencies.
+### Machine memory (`~/.fabrik/memory.db`)
+
+```bash
+fabrik mem check                        # report memory.db health
+fabrik mem context                      # load memory context for agents
+fabrik mem search "<query>"             # FTS5 search observations
+fabrik mem list                         # paged observation list
+fabrik mem save                         # save an observation
+fabrik mem get <id>                     # fetch observation by id
+fabrik mem export                       # export observations JSONL snapshot
+fabrik mem session <start|summary|end|update|delete|timeline|save-prompt|suggest-topic-key|stats|current-project>
+```
+
+### Repo code graph (`.fabrik/graph.db`)
+
+```bash
+fabrik graph build [--check]            # parse repo into graph.db (incremental; --check exits 2 when stale)
+fabrik graph status                     # index health
+fabrik graph smart "<question>"         # one-call lookup grouped by process + community
+fabrik graph context360 <symbol>        # callers, callees, community, processes, and routes
+fabrik graph impact <symbol>            # blast radius of a symbol
+fabrik graph trace <from> <to>          # directed call/reference path
+fabrik graph detect-changes             # map git diff to symbols + processes + communities
+fabrik graph rename <symbol>            # dry-run rename occurrences
+fabrik graph route-map                  # routes joined to handlers + processes
+fabrik graph cypher "<query>"           # read-only cypher-lite query (LIMIT mandatory)
+fabrik graph god-nodes                  # flagged hubs by degree + pagerank
+fabrik graph repair-fts                 # rebuild FTS5 + trigram seed tables
+```
+
+### Thinking Canvas (`~/.fabrik/canvas.db`) & Flow Studio
+
+```bash
+fabrik canvas project <list|create|link|unlink>
+fabrik canvas board <list|create|cluster|sort>
+fabrik canvas thought <list|create|update|delete|split|move>
+fabrik canvas edge <create|delete>
+fabrik canvas branch <list|create|compare|merge>
+fabrik canvas decide <classify|score|upsert|commit>
+fabrik canvas autolink                  # verify file refs against graph.db and auto-link thoughts
+fabrik canvas promote <plan|run>        # promote a branch to an Epic -> Features -> Tasks tree
+fabrik canvas chat send                 # agent chat on a board via ACP providers
+fabrik canvas handoff                   # build/dispatch execution context packet
+fabrik canvas sync-status               # map linked thoughts to Fabrik issue status
+fabrik flow <list|show|run|connectors>  # manage and run workflow blueprints
+```
+
+See [docs/CANVAS.md](docs/CANVAS.md) for the Canvas specification.
+
+### Orchestration, MCP & usage
+
+```bash
+fabrik run [--auto -p "goals"]          # align -> plan -> build
+fabrik loop <plan|build> [--max N]      # plan once, or build until no ready issues
+fabrik mcp                              # stdio MCP server (mem_*, issue_*, graph_*, canvas_*, mcp_*)
+fabrik listen                           # loopback SSE for local GUI refresh
+fabrik usage <summary|providers|record|hook>
+```
 
 ## Session loop (all apps)
 
-1. **Orient** — Engram `mem_context` / `mem_search`. Query Graphify if `graphify-out/` exists.
-2. **Align** — Grill (`/grill-with-docs`). Optional `/to-prd` → `.fabrik/docs/PRD.md`.
-3. **Land** — `bd create`, `bd dep add` for blockers.
-4. **Build** — `bd ready` → `bd update <id> --claim` → TDD/backpressure → `bd close <id>`.
-5. **Remember** — Engram `mem_save` / `mem_session_summary`.
+1. **Orient** — `mem_current_project`, `mem_context`, `mem_search` (`~/.fabrik/memory.db`); `graph_smart` / `graph_context360` when `.fabrik/graph.db` is indexed.
+2. **Align & Ideate** — Grill (`/grill-with-docs`), optional `/to-prd` → `.fabrik/docs/PRD.md`, or explore branches on **Fabrik Canvas** (`fabrik canvas` / GUI).
+3. **Land** — `fabrik issue create` and `fabrik issue dep` (or MCP `issue_create` / `issue_dep`).
+4. **Build** — `fabrik issue ready` → `fabrik issue claim <id>` → TDD/backpressure → `fabrik issue close <id>`.
+5. **Remember** — `mem_save` / `mem_session_summary` (never duplicate facts into issue notes).
+
+## DeepSeek Harness
+
+```bash
+fabrik init --apps deepseek
+```
+
+DeepSeek Harness (DSH) reads the same repo files as the other apps:
+
+- **Instructions** — the root `AGENTS.md` Fabrik writes is loaded by DSH (`CLAUDE.md` too). No extra DSH config file is needed for the workflow text.
+- **Skills** — `fabrik init` writes `.dsh/skills/<name>/SKILL.md` with the frontmatter DSH requires, and publishes the same skills to `~/.dsh/skills` so they are selectable from the `/` menu in every workspace. Existing user skills are never overwritten.
+- **MCP** — Fabrik maintains a managed `fabrik-mcp` insert block (serverName `fabrik`, stdio `fabrik mcp`, `cwd` = the initialized repo) inside `- insert:` in every installed `~/.dsh/profiles/*/cordis.patch.yml`, exposed as `mcp__fabrik__*`.
+- **Agent presets** — `fabrik init` declares one DSH preset per Fabrik agent inside a managed `fabrik-presets` insert block in every installed profile patch (pick `Fabrik Plan` or `Fabrik Build` when starting a DSH session). Do not hand-edit inside the managed markers; user patch entries outside them are preserved.
+- **Multiple repos** — the DSH profile is machine-wide, so the last repo you ran `fabrik init` in becomes the default `cwd`. In another workspace, pass `project_path` to `mcp__fabrik__*` tools (every tool accepts it). Re-running `init` updates the managed blocks in place.
+
+DSH presets are session compositions, not spawnable named subagents; inside a running session, delegation uses DSH's `subagent` tool. `fabrik reset` removes Fabrik's `.dsh/skills` bundles while leaving user skills and managed machine-level agent presets untouched.
 
 ## AFK factory (OpenCode)
 
 ```bash
-fabrik run --auto -p "your goals"  # grill → plan → build, non-interactive
-fabrik loop plan                   # plan wave only, then review before build
-fabrik loop build --max 5          # build wave, capped at 5 iterations
+fabrik run --auto -p "your goals"       # grill -> plan -> build, non-interactive
+fabrik loop plan                        # plan wave only, then review before build
+fabrik loop build --max 5               # build wave, capped at 5 iterations
 ```
 
-## Stack
+## Native SQLite stack
 
-Pinned in [`install/deps.json`](install/deps.json):
+All primary stores live inside the `fabrik` binary via pure-Go SQLite (`modernc.org/sqlite`, no CGO toolchain required):
 
-| Layer | Tool |
-|-------|------|
-| Issues | [Beads](https://github.com/gastownhall/beads) (`bd`) |
-| Memory | [Engram](https://github.com/Gentleman-Programming/engram) |
-| Code map | [Graphify](https://github.com/safishamsi/graphify) (`graphifyy`) |
-| Pi MCP | `@piarium/pi-mcp-adapter` |
+| Layer | Store | Scope |
+|-------|-------|-------|
+| Issues & VC | `.fabrik/issues.db` (+ `.fabrik/export/issues.jsonl`) | Per-repo |
+| Code graph | `.fabrik/graph.db` | Per-repo |
+| Memory | `~/.fabrik/memory.db` (`FABRIK_MEMORY_DIR` override) | Machine-wide |
+| Thinking Canvas | `~/.fabrik/canvas.db` (`FABRIK_CANVAS_DIR` override) | Machine-wide sidecar |
+| Flow blueprints | `.fabrik/flows/` & `~/.fabrik/flows/` | Repo + machine-wide |
 
-Beads owns tasks. Engram owns memory. Do not use `bd remember` for the same facts.
+Tasks live in `.fabrik/issues.db`; decisions and architecture live in `~/.fabrik/memory.db`. If migrating from an older setup (Beads `.beads/`, Graphify `graphify-out/`, or Engram `~/.engram/`), run `fabrik migrate --dry-run` to preview importing into the Fabrik-native stores.
 
 ## Files
 
 | Path | Role |
 |------|------|
-| `cli/` | Go CLI (`fabrik setup|init|check|update-deps|version|show|list|run|loop|migrate`), versioned via `cli/package.json` (synced from root) |
+| `cli/` | Pure-Go CLI & MCP server (`cli/cmd/fabrik`, `cli/internal/*`), versioned via `cli/package.json` |
+| `gui/` | Desktop GUI (Wails v3 + SolidJS) — see [gui/README.md](gui/README.md) |
 | `bin/fabrik.js` | npm/bun `fabrik` launcher (no postinstall, resolves platform package) |
-| `npm/fabrik-*/` | Per-platform packages with prebuilt binary (`optionalDependencies`) |
-| `scripts/sync-versions.mjs` | Keeps root + `cli/package.json` + `gui/Cargo.toml` + `npm/*/package.json` in sync |
-| `install/deps.json` | Pinned versions (embedded copy in CLI + sync test) |
+| `npm/fabrik-*/` | Per-platform npm packages (`win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`) |
+| `scripts/sync-versions.mjs` | Keeps root `package.json`, `cli/`, `gui/`, and `npm/*` versions in sync |
+| `scripts/dev-gui.mjs` | Rebuilds checkout CLI, sets `FABRIK_BIN`, and launches `wails3 dev` (`mise dev:gui`) |
 | `install/templates/` | Template sources embedded in the CLI (`fabrik show`, `fabrik init`) |
+| `docs/` | Architecture & product docs (`CANVAS.md`, `PRD.md`) |
+| `mise.toml` | Task runner definitions (`test`, `vet`, `build`, `gui:check`, `dev:gui`, `release:check`) |
 
-See [PLAYBOOK.md](PLAYBOOK.md) for the full method.
+See [PLAYBOOK.md](PLAYBOOK.md) for the workflow method and [AGENTS.md](AGENTS.md) for repo agent instructions.
 
-## Tests
+## Development & Tests
 
 ```bash
+# CLI (pure Go, no CGO required)
 cd cli && go test ./...
+cd cli && go vet ./...
 cd cli && go build ./cmd/fabrik
-```
 
-Issue commands (`fabrik issue …`) talk to the embedded Dolt store
-(`.fabrik/dolt`) and need a `CGO_ENABLED=1` build plus a C toolchain:
-`npm run cli:build-cgo` (or `mise run cli:build-cgo`) fails fast with a
-`gcc missing` error when no compiler is on PATH (Windows: `winget install
--e --id BrechtSanders.WinLibs.POSIX.UCRT`; releases build Windows via
-msys2 `mingw-w64-x86_64-toolchain mingw-w64-x86_64-icu`). Graph commands
-(`fabrik graph …`) are pure Go (`modernc.org/sqlite`) and work without gcc.
+# GUI
+cd gui/frontend && bun run guard && bun run check && bun test
+cd gui && go vet ./... && go test ./...
+
+# Or via mise
+mise run release:check
+mise run dev:gui
+```
