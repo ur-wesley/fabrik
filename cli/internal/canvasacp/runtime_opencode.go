@@ -1,0 +1,385 @@
+package canvasacp
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
+	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
+)
+
+func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm map[string]any) {
+	readSecretsRule := map[string]any{
+		"*":             "allow",
+		"*.env":         "ask",
+		"*.env.*":       "ask",
+		"*.env.example": "allow",
+	}
+	allowedSubagents := map[string]any{
+		"*":              "deny",
+		"canvas-planner": "allow",
+		"canvas-tasks":   "allow",
+		"canvas-fabrik":  "allow",
+		"canvas-writer":  "allow",
+		"canvas-context": "allow",
+		"canvas-queue":   "allow",
+		"visualize":      "allow",
+	}
+	primaryPerm = map[string]any{
+		"*":                  "allow",
+		"read":               readSecretsRule,
+		"glob":               "allow",
+		"grep":               "allow",
+		"list":               "allow",
+		"edit":               "deny",
+		"bash":               "deny",
+		"external_directory": "allow",
+		"task":               allowedSubagents,
+	}
+	subagentReadPerm = map[string]any{
+		"*":                  "allow",
+		"read":               readSecretsRule,
+		"glob":               "allow",
+		"grep":               "allow",
+		"list":               "allow",
+		"edit":               "deny",
+		"bash":               "deny",
+		"external_directory": "allow",
+		"task":               map[string]any{"*": "deny"},
+	}
+	subagentCanvasOnlyPerm = map[string]any{
+		"bash": "deny",
+		"edit": "deny",
+		"task": map[string]any{"*": "deny"},
+	}
+	return primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm
+}
+
+func openCodeQueueExecutorPermissions(editAllow bool, allowedDelegates []string) map[string]any {
+	readSecretsRule := map[string]any{
+		"*":             "allow",
+		"*.env":         "ask",
+		"*.env.*":       "ask",
+		"*.env.example": "allow",
+	}
+	edit := "deny"
+	if editAllow {
+		edit = "allow"
+	}
+	taskPerm := map[string]any{"*": "deny"}
+	for _, n := range allowedDelegates {
+		clean := strings.TrimSpace(n)
+		if clean != "" {
+			taskPerm[clean] = "allow"
+		}
+	}
+	return map[string]any{
+		"*":                  "allow",
+		"read":               readSecretsRule,
+		"glob":               "allow",
+		"grep":               "allow",
+		"list":               "allow",
+		"edit":               edit,
+		"bash":               "allow",
+		"external_directory": "allow",
+		"task":               taskPerm,
+	}
+}
+
+type openCodeAgentSpec struct {
+	name     string
+	desc     string
+	mode     string
+	perm     map[string]any
+	template string
+}
+
+func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCodeAgentSpec {
+	primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm := openCodeCanvasPermissions()
+	var queueBuildDelegates []string
+	if profile.HasAllowedSubagents {
+		queueBuildDelegates = filterScoutSubagents(profile.AllowedSubagents)
+	}
+	return []openCodeAgentSpec{
+		{
+			name:     "canvas",
+			desc:     "Canvas orchestrator & ideation partner for board " + boardID + " (non-code, routes to Canvas subagents).",
+			mode:     "primary",
+			perm:     primaryPerm,
+			template: "agents/canvas.md",
+		},
+		{
+			name:     "discuss",
+			desc:     "Canvas parallel tangent explorer & roll-up outcome distiller (non-code).",
+			mode:     "primary",
+			perm:     primaryPerm,
+			template: "agents/canvas-discuss.md",
+		},
+		{
+			name:     "architect",
+			desc:     "Canvas blueprint spec, constraint & task card architect (non-code).",
+			mode:     "primary",
+			perm:     primaryPerm,
+			template: "agents/canvas-architect.md",
+		},
+		{
+			name:     "dispatch",
+			desc:     "Canvas task promoter & sequential build-queue dispatcher (non-code).",
+			mode:     "primary",
+			perm:     primaryPerm,
+			template: "agents/canvas-dispatch.md",
+		},
+		{
+			name:     "queue-build",
+			desc:     "Headless Canvas sequential queue builder (edit + bash allowed).",
+			mode:     "primary",
+			perm:     openCodeQueueExecutorPermissions(true, queueBuildDelegates),
+			template: "agents/canvas-queue-build.md",
+		},
+		{
+			name:     "queue-verify",
+			desc:     "Headless Canvas sequential queue verifier (bash only, no edits).",
+			mode:     "primary",
+			perm:     openCodeQueueExecutorPermissions(false, nil),
+			template: "agents/canvas-queue-verify.md",
+		},
+		{
+			name:     "canvas-planner",
+			desc:     "Canvas blueprint & task card planner (spec, task, constraint nodes & deps).",
+			mode:     "subagent",
+			perm:     subagentReadPerm,
+			template: "agents/canvas-planner.md",
+		},
+		{
+			name:     "canvas-tasks",
+			desc:     "Canvas task promoter & decision bridge (canvas_promote, issue_*, canvas_decide).",
+			mode:     "subagent",
+			perm:     subagentCanvasOnlyPerm,
+			template: "agents/canvas-tasks.md",
+		},
+		{
+			name:     "canvas-fabrik",
+			desc:     "Canvas Fabrik bridge (canvas+graph+mem+issues; gated promote/decide).",
+			mode:     "subagent",
+			perm:     subagentCanvasOnlyPerm,
+			template: "agents/canvas-fabrik.md",
+		},
+		{
+			name:     "canvas-writer",
+			desc:     "Canvas graph writer (state/patch/think only).",
+			mode:     "subagent",
+			perm:     subagentCanvasOnlyPerm,
+			template: "agents/canvas-writer.md",
+		},
+		{
+			name:     "canvas-context",
+			desc:     "Canvas project-scope file, code-graph & memory scout (read-only).",
+			mode:     "subagent",
+			perm:     subagentReadPerm,
+			template: "agents/canvas-context.md",
+		},
+		{
+			name:     "canvas-queue",
+			desc:     "Canvas execution packet compiler & sequential build-queue dispatcher.",
+			mode:     "subagent",
+			perm:     subagentCanvasOnlyPerm,
+			template: "agents/canvas-queue.md",
+		},
+		{
+			name:     "visualize",
+			desc:     "GUI-only visual synthesis subagent: returns inline mermaid diagrams or fabrik-widget HTML/SVG elements and dashboards.",
+			mode:     "subagent",
+			perm:     subagentReadPerm,
+			template: "agents/visualize.md",
+		},
+	}
+}
+
+func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string]any, map[string]any, error) {
+	specs := openCodeCanvasAgentSpecs(boardID, profile)
+	fullAgents := make(map[string]any, len(specs)+len(agentdef.BuildSubagents)+2)
+	overrideAgents := make(map[string]any, len(CanvasPrimaryAgents)+4)
+
+	for _, spec := range specs {
+		body, err := tmpl.Read(spec.template)
+		if err != nil {
+			return nil, nil, err
+		}
+		entry := map[string]any{
+			"description": spec.desc,
+			"mode":        spec.mode,
+			"permission":  spec.perm,
+			"prompt":      strings.TrimSpace(body),
+		}
+		fullAgents[spec.name] = entry
+		if spec.mode == "primary" {
+			overrideAgents[spec.name] = map[string]any{
+				"description": spec.desc,
+				"mode":        spec.mode,
+				"permission":  spec.perm,
+			}
+		}
+	}
+
+	allowed := resolveAllowedBuildSubagents(profile)
+	buildScouts := filterScoutSubagents(allowed)
+	if !profile.HasAllowedSubagents {
+		buildScouts = []string{"explore", "researcher"}
+	}
+	for _, primary := range []struct {
+		name      string
+		delegates []string
+	}{
+		{name: agentdef.BuildOrchestratorOrchestrator, delegates: allowed},
+		{name: agentdef.BuildOrchestratorBuild, delegates: buildScouts},
+	} {
+		d, err := agentdef.Load(primary.name)
+		if err != nil {
+			return nil, nil, err
+		}
+		entry := d.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+			AllowedDelegates:  primary.delegates,
+			ExternalDirectory: true,
+		})
+		fullAgents[primary.name] = entry
+		compact := map[string]any{
+			"description": entry["description"],
+			"mode":        entry["mode"],
+			"permission":  entry["permission"],
+		}
+		if steps, ok := entry["steps"]; ok {
+			compact["steps"] = steps
+		}
+		overrideAgents[primary.name] = compact
+	}
+	for _, sub := range agentdef.BuildSubagents {
+		d, err := agentdef.Load(sub)
+		if err != nil {
+			return nil, nil, err
+		}
+		fullAgents[sub] = d.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+			FastModel:         profile.FastModel,
+			ModelOverride:     profile.SubagentModels[sub],
+			ExternalDirectory: true,
+		})
+	}
+	return fullAgents, overrideAgents, nil
+}
+
+func buildOpenCodeOverrideJSON(repoPath string) ([]byte, error) {
+	_, overrideAgents, err := openCodeCanvasAgentMaps("default", RuntimeProfile{})
+	if err != nil {
+		return nil, err
+	}
+	doc := map[string]any{
+		"default_agent": "canvas",
+		"agent":         overrideAgents,
+		"mcp": map[string]any{
+			"fabrik": fabrikMCPEntry(repoPath),
+		},
+	}
+	return json.Marshal(doc)
+}
+
+func openCodeConfigOverrideContent(dir string) ([]byte, error) {
+	if raw, err := os.ReadFile(filepath.Join(dir, "override.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		return bytes.TrimSpace(raw), nil
+	}
+	return buildOpenCodeOverrideJSON("")
+}
+
+func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimeProfile) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	fabrikMCP := fabrikMCPEntry(repoPath)
+	agentMap, overrideAgents, err := openCodeCanvasAgentMaps(boardID, profile)
+	if err != nil {
+		return err
+	}
+
+	cfg := map[string]any{
+		"$schema":       "https://opencode.ai/config.json",
+		"default_agent": "canvas",
+		"agent":         agentMap,
+		"mcp": map[string]any{
+			"fabrik": fabrikMCP,
+		},
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	if err := writeFileIfChanged(filepath.Join(dir, "opencode.json"), raw, 0o644); err != nil {
+		return err
+	}
+	overrideDoc := map[string]any{
+		"default_agent": "canvas",
+		"agent":         overrideAgents,
+		"mcp": map[string]any{
+			"fabrik": fabrikMCP,
+		},
+	}
+	overrideRaw, err := json.Marshal(overrideDoc)
+	if err != nil {
+		return err
+	}
+	if err := writeFileIfChanged(filepath.Join(dir, "override.json"), overrideRaw, 0o644); err != nil {
+		return err
+	}
+	agentsDir := filepath.Join(dir, ".opencode", "agents")
+	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+		return err
+	}
+	for _, spec := range openCodeCanvasAgentSpecs(boardID, profile) {
+		body, err := tmpl.Read(spec.template)
+		if err != nil {
+			return err
+		}
+		if err := writeOpenCodeAgentMarkdown(agentsDir, spec.name, spec.desc, spec.mode, "", body); err != nil {
+			return err
+		}
+	}
+	for _, name := range append([]string{agentdef.BuildOrchestratorOrchestrator, agentdef.BuildOrchestratorBuild}, agentdef.BuildSubagents...) {
+		d, err := agentdef.Load(name)
+		if err != nil {
+			return err
+		}
+		mode := "subagent"
+		model := ""
+		if d.Primary() {
+			mode = "primary"
+		} else {
+			model = agentdef.ResolveSubagentModel(d.Model, profile.SubagentModels[d.Name], profile.FastModel)
+		}
+		if err := writeOpenCodeAgentMarkdown(agentsDir, d.Name, d.Description, mode, model, d.Prompt()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeOpenCodeAgentMarkdown(agentsDir, name, description, mode, model, body string) error {
+	var sb strings.Builder
+	sb.WriteString("---\n")
+	sb.WriteString("description: ")
+	sb.WriteString(strconv.Quote(description))
+	sb.WriteString("\n")
+	sb.WriteString("mode: ")
+	sb.WriteString(mode)
+	sb.WriteString("\n")
+	if strings.TrimSpace(model) != "" {
+		sb.WriteString("model: ")
+		sb.WriteString(strconv.Quote(strings.TrimSpace(model)))
+		sb.WriteString("\n")
+	}
+	sb.WriteString("---\n\n")
+	sb.WriteString(strings.TrimSpace(body))
+	sb.WriteByte('\n')
+	return writeFileIfChanged(filepath.Join(agentsDir, name+".md"), []byte(sb.String()), 0o644)
+}

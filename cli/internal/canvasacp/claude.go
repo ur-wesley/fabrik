@@ -1,0 +1,655 @@
+package canvasacp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
+)
+
+// DefaultClaudeModels is the curated Claude Code model list returned by
+// ClaudeAdapter.ListModels (following t3code's ClaudeDriver manifest).
+var DefaultClaudeModels = withClaudeReasoning([]ModelInfo{
+	{ID: "default", Label: "Default (Claude Code)"},
+	{ID: "opus", Label: "Claude Opus (Latest)"},
+	{ID: "sonnet", Label: "Claude Sonnet (Latest)"},
+	{ID: "haiku", Label: "Claude Haiku (Latest)"},
+	{ID: "claude-fable-5-2", Label: "Claude Fable 5.2"},
+	{ID: "claude-opus-5-5", Label: "Claude Opus 5.5"},
+	{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5"},
+	{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5"},
+	{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6"},
+	{ID: "claude-opus-4-6", Label: "Claude Opus 4.6"},
+	{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5"},
+})
+
+// withClaudeReasoning returns a copy of models with the effort-mode reasoning
+// metadata from claudeReasoningLevels: ReasoningMode "effort" plus levels for
+// supported models, "none" otherwise.
+func withClaudeReasoning(models []ModelInfo) []ModelInfo {
+	out := make([]ModelInfo, len(models))
+	for i, m := range models {
+		out[i] = m
+		if levels := claudeReasoningLevels(m.ID); levels != nil {
+			out[i].ReasoningMode = ReasoningModeEffort
+			out[i].ReasoningLevels = levels
+		} else {
+			out[i].ReasoningMode = ReasoningModeNone
+			out[i].ReasoningLevels = nil
+		}
+	}
+	return out
+}
+
+type claudeActiveTurn struct {
+	cancel  context.CancelFunc
+	stdinMu sync.Mutex
+	stdin   io.WriteCloser
+	pending map[string]claudeControlMeta
+}
+
+func (t *claudeActiveTurn) writeJSON(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	t.stdinMu.Lock()
+	defer t.stdinMu.Unlock()
+	if t.stdin == nil {
+		return fmt.Errorf("fabrik: claude turn stdin closed")
+	}
+	_, err = t.stdin.Write(raw)
+	return err
+}
+
+func (t *claudeActiveTurn) closeStdin() {
+	t.stdinMu.Lock()
+	if t.stdin != nil {
+		_ = t.stdin.Close()
+		t.stdin = nil
+	}
+	t.stdinMu.Unlock()
+}
+
+// ClaudeAdapter is an ACPProvider that drives the local Claude Code CLI (`claude`)
+// in t3code-style NDJSON stream-json mode with bidirectional control requests.
+type ClaudeAdapter struct {
+	mu             sync.Mutex
+	runner         iexec.Runner
+	opts           AdapterOptions
+	useInteractive bool
+	nextID         int
+	sessions       map[string]SessionHandle
+	cancelled      map[string]bool
+	active         map[string]*claudeActiveTurn
+	runtime        map[string]runtimeSlot
+}
+
+// NewClaudeAdapter builds an adapter around runner (OSRunner when nil).
+func NewClaudeAdapter(runner iexec.Runner) *ClaudeAdapter {
+	return NewClaudeAdapterWithOptions(runner, AdapterOptions{})
+}
+
+// NewClaudeAdapterWithOptions builds a Claude adapter with binary/args/env overrides.
+func NewClaudeAdapterWithOptions(runner iexec.Runner, opts AdapterOptions) *ClaudeAdapter {
+	useInteractive := false
+	if runner == nil {
+		runner = iexec.OSRunner{}
+		useInteractive = true
+	} else if _, ok := runner.(iexec.OSRunner); ok {
+		useInteractive = true
+	}
+	return &ClaudeAdapter{
+		runner:         runner,
+		opts:           opts,
+		useInteractive: useInteractive,
+		sessions:       make(map[string]SessionHandle),
+		cancelled:      make(map[string]bool),
+		active:         make(map[string]*claudeActiveTurn),
+		runtime:        make(map[string]runtimeSlot),
+	}
+}
+
+// Name reports ProviderClaude.
+func (a *ClaudeAdapter) Name() Provider { return ProviderClaude }
+
+// SetOptions replaces runtime overrides (call after config save).
+func (a *ClaudeAdapter) SetOptions(opts AdapterOptions) {
+	a.mu.Lock()
+	a.opts = opts
+	a.mu.Unlock()
+}
+
+func (a *ClaudeAdapter) binName() string {
+	return a.opts.binaryName("claude")
+}
+
+// ListModels returns DefaultClaudeModels after validating context.
+func (a *ClaudeAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return append([]ModelInfo(nil), DefaultClaudeModels...), nil
+}
+
+// StartSession records board/model/scope and mints a deterministic handle.
+func (a *ClaudeAdapter) StartSession(ctx context.Context, boardID, model string, scope []string) (SessionHandle, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionHandle{}, err
+	}
+	boardID = strings.TrimSpace(boardID)
+	if boardID == "" {
+		return SessionHandle{}, fmt.Errorf("fabrik: board id is required")
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return SessionHandle{}, fmt.Errorf("fabrik: model is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextID++
+	h := SessionHandle{
+		ID:       fmt.Sprintf("claude-sess-%d", a.nextID),
+		Provider: ProviderClaude,
+		BoardID:  boardID,
+		Model:    model,
+		Scope:    append([]string(nil), scope...),
+	}
+	a.sessions[h.ID] = h
+	return h, nil
+}
+
+// SendWithAttachments stages attachments on disk and streams events from Claude Code.
+func (a *ClaudeAdapter) SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+	return a.sendInternal(ctx, handle, userMsg, attachments)
+}
+
+// Send executes one turn via Claude Code stream-json and streams PatchEvents.
+func (a *ClaudeAdapter) Send(ctx context.Context, handle SessionHandle, userMsg string) (<-chan PatchEvent, error) {
+	return a.sendInternal(ctx, handle, userMsg, nil)
+}
+
+func (a *ClaudeAdapter) sendInternal(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+	if strings.TrimSpace(userMsg) == "" && len(attachments) == 0 {
+		return nil, fmt.Errorf("fabrik: message is required")
+	}
+	if strings.TrimSpace(userMsg) == "" {
+		userMsg = "Analyze the attached files."
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stored, optsCopy, sendCtx, turn, err := a.beginSend(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
+	runtimeDir, workspace, env, err := a.runtimeFor(sendCtx, effectiveHandle)
+	if err != nil {
+		a.clearActive(handle.ID, turn)
+		return nil, err
+	}
+	ws := claudeWorkspace(effectiveHandle, workspace)
+	effectiveMsg := userMsg
+	var staged []Attachment
+	if len(attachments) > 0 {
+		var suffix string
+		var serr error
+		staged, suffix, serr = stageAttachments(runtimeDir, attachments)
+		if serr != nil {
+			a.clearActive(handle.ID, turn)
+			return nil, serr
+		}
+		if suffix != "" {
+			effectiveMsg = effectiveMsg + "\n\n" + suffix
+		}
+	}
+	interactive := a.useInteractive
+	args := claudeRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg, runtimeDir, interactive)
+	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
+	outCh := make(chan PatchEvent)
+	go a.streamClaudeRun(claudeStreamParams{
+		ctx: ctx, sendCtx: sendCtx, turn: turn, handle: effectiveHandle,
+		optsCopy: optsCopy, ws: ws, env: env, args: args,
+		prompt: buildClaudePrompt(effectiveHandle, effectiveMsg),
+		attachments: staged, interactive: interactive, enabled: enabled, outCh: outCh,
+	})
+	return outCh, nil
+}
+
+type claudeStreamParams struct {
+	ctx, sendCtx context.Context
+	turn         *claudeActiveTurn
+	handle       SessionHandle
+	optsCopy     AdapterOptions
+	ws           string
+	env, args    []string
+	prompt       string
+	attachments  []Attachment
+	interactive  bool
+	enabled      bool
+	outCh        chan<- PatchEvent
+}
+
+func (a *ClaudeAdapter) beginSend(ctx context.Context, handle SessionHandle) (SessionHandle, AdapterOptions, context.Context, *claudeActiveTurn, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	stored, ok := a.sessions[handle.ID]
+	if !ok {
+		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: unknown session %q", handle.ID)
+	}
+	if a.cancelled[handle.ID] {
+		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: session %q is cancelled", handle.ID)
+	}
+	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
+	turn := &claudeActiveTurn{
+		cancel:  stop,
+		pending: make(map[string]claudeControlMeta),
+	}
+	a.active[handle.ID] = turn
+	return stored, a.opts, sendCtx, turn, nil
+}
+
+func (a *ClaudeAdapter) clearActive(id string, turn *claudeActiveTurn) {
+	if turn != nil {
+		turn.closeStdin()
+		if turn.cancel != nil {
+			turn.cancel()
+		}
+	}
+	a.mu.Lock()
+	delete(a.active, id)
+	a.mu.Unlock()
+}
+
+func (a *ClaudeAdapter) streamClaudeRun(p claudeStreamParams) {
+	defer close(p.outCh)
+	defer a.clearActive(p.handle.ID, p.turn)
+	runArgs := append(append([]string(nil), p.optsCopy.ExtraArgs...), p.args...)
+	mergedEnv := append(append([]string(nil), p.env...), p.optsCopy.envSlice()...)
+	var err error
+	if p.interactive {
+		err = a.runInteractiveStdio(p, mergedEnv, runArgs)
+	} else {
+		err = parseACPStreamLive(streamExecRequest{
+			runner: a.runner, ctx: p.sendCtx, dir: p.ws, bin: a.binName(),
+			env: mergedEnv, args: runArgs,
+		}, func(ev PatchEvent) error {
+			return a.emitClaudeEvent(p, ev)
+		})
+	}
+	emitTerminalError(p.ctx, p.sendCtx, p.outCh, err, p.handle.Agent)
+}
+
+func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, runArgs []string) error {
+	cmd := exec.CommandContext(p.sendCtx, a.binName(), runArgs...)
+	iexec.HideWindow(cmd)
+	if p.ws != "" {
+		cmd.Dir = p.ws
+	}
+	if len(mergedEnv) > 0 {
+		cmd.Env = append(os.Environ(), mergedEnv...)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	p.turn.stdinMu.Lock()
+	p.turn.stdin = stdin
+	p.turn.stdinMu.Unlock()
+
+	if err := p.turn.writeJSON(buildClaudeUserInputEnvelope(p.prompt, p.attachments)); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+
+	err = a.consumeClaudePipe(p, stdout)
+	waitErr := cmd.Wait()
+	if err != nil {
+		return err
+	}
+	if waitErr != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		return &iexec.Error{Name: a.binName(), Msg: msg, Err: waitErr}
+	}
+	return nil
+}
+
+func (a *ClaudeAdapter) consumeClaudePipe(p claudeStreamParams, stdout io.Reader) error {
+	var dec LineDecoder
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		evs, ctrl := dec.decodeClaudeLine(line, p.handle.ID)
+		if ctrl != nil {
+			a.mu.Lock()
+			p.turn.pending[ctrl.RequestID] = *ctrl
+			a.mu.Unlock()
+		}
+		for _, ev := range evs {
+			if ev.Validate() != nil {
+				continue
+			}
+			if err := a.emitClaudeEvent(p, ev); err != nil {
+				return err
+			}
+		}
+		if isClaudeResultLine([]byte(line)) {
+			p.turn.closeStdin()
+		}
+	}
+	if err := scanner.Err(); err != nil && err != io.EOF {
+		return err
+	}
+	return nil
+}
+
+func isClaudeResultLine(raw []byte) bool {
+	var wire struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(wire.Type), "result")
+}
+
+func buildClaudeUserInputEnvelope(prompt string, attachments []Attachment) map[string]any {
+	content := []map[string]any{
+		{"type": "text", "text": prompt},
+	}
+	for _, att := range attachments {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(att.MimeType)), "image/") && att.DataBase64 != "" {
+			content = append(content, map[string]any{
+				"type": "image",
+				"source": map[string]any{
+					"type":       "base64",
+					"media_type": att.MimeType,
+					"data":       att.DataBase64,
+				},
+			})
+		}
+	}
+	return map[string]any{
+		"type": "user",
+		"message": map[string]any{
+			"role":    "user",
+			"content": content,
+		},
+	}
+}
+
+func (a *ClaudeAdapter) emitClaudeEvent(p claudeStreamParams, ev PatchEvent) error {
+	a.mu.Lock()
+	dead := a.cancelled[p.handle.ID]
+	if psid := strings.TrimSpace(ev.ProviderSessionID); psid != "" {
+		if cur, ok := a.sessions[p.handle.ID]; ok {
+			cur.ProviderSessionID = psid
+			a.sessions[p.handle.ID] = cur
+		}
+	}
+	a.mu.Unlock()
+	if dead || p.ctx.Err() != nil {
+		return p.ctx.Err()
+	}
+	if !p.enabled && ev.Kind == EventKindThinking {
+		return nil
+	}
+	select {
+	case <-p.ctx.Done():
+		return p.ctx.Err()
+	case p.outCh <- ev:
+		return nil
+	}
+}
+
+// ReplyPermission answers a pending Claude Code `can_use_tool` control_request.
+func (a *ClaudeAdapter) ReplyPermission(ctx context.Context, handle SessionHandle, requestID, decision, message string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	turn, meta, err := a.popPendingControl(handle.ID, requestID)
+	if err != nil {
+		return err
+	}
+	dec := strings.ToLower(strings.TrimSpace(decision))
+	if dec == "reject" || dec == "deny" {
+		msg := strings.TrimSpace(message)
+		if msg == "" {
+			msg = "User rejected tool execution."
+		}
+		return turn.writeJSON(buildClaudeControlDeny(requestID, msg))
+	}
+	var origInput map[string]any
+	if len(meta.Input) > 0 {
+		_ = json.Unmarshal(meta.Input, &origInput)
+	}
+	if origInput == nil {
+		origInput = map[string]any{}
+	}
+	resp := map[string]any{
+		"behavior":     "allow",
+		"updatedInput": origInput,
+	}
+	if dec == "always" && len(meta.PermissionSuggestions) > 0 {
+		resp["updatedPermissions"] = meta.PermissionSuggestions
+	}
+	return turn.writeJSON(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response":   resp,
+		},
+	})
+}
+
+// ReplyQuestion answers a pending Claude Code `AskUserQuestion` control_request.
+func (a *ClaudeAdapter) ReplyQuestion(ctx context.Context, handle SessionHandle, formID string, answer map[string]any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	turn, meta, err := a.popPendingControl(handle.ID, formID)
+	if err != nil {
+		return err
+	}
+	updatedInput := buildClaudeQuestionAnswerInput(meta.Input, answer)
+	return turn.writeJSON(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": formID,
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": updatedInput,
+			},
+		},
+	})
+}
+
+// RejectQuestion denies a pending Claude Code `AskUserQuestion` control_request.
+func (a *ClaudeAdapter) RejectQuestion(ctx context.Context, handle SessionHandle, formID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	turn, _, err := a.popPendingControl(handle.ID, formID)
+	if err != nil {
+		return err
+	}
+	return turn.writeJSON(buildClaudeControlDeny(formID, "User dismissed the question."))
+}
+
+func (a *ClaudeAdapter) popPendingControl(sessionID, requestID string) (*claudeActiveTurn, claudeControlMeta, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.sessions[sessionID]; !ok {
+		return nil, claudeControlMeta{}, fmt.Errorf("fabrik: unknown session %q", sessionID)
+	}
+	if a.cancelled[sessionID] {
+		return nil, claudeControlMeta{}, fmt.Errorf("fabrik: session %q is cancelled", sessionID)
+	}
+	turn, ok := a.active[sessionID]
+	if !ok || turn == nil {
+		return nil, claudeControlMeta{}, fmt.Errorf("fabrik: no active turn for session %q", sessionID)
+	}
+	meta, ok := turn.pending[requestID]
+	if !ok {
+		return nil, claudeControlMeta{}, fmt.Errorf("fabrik: unknown pending request %q", requestID)
+	}
+	delete(turn.pending, requestID)
+	return turn, meta, nil
+}
+
+func buildClaudeControlDeny(requestID, message string) map[string]any {
+	return map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response": map[string]any{
+				"behavior": "deny",
+				"message":  message,
+			},
+		},
+	}
+}
+
+func buildClaudeQuestionAnswerInput(rawInput json.RawMessage, answer map[string]any) map[string]any {
+	var orig map[string]any
+	_ = json.Unmarshal(rawInput, &orig)
+	if orig == nil {
+		orig = map[string]any{}
+	}
+	answers := make(map[string]string)
+	var questions []struct {
+		Question string `json:"question"`
+		Header   string `json:"header"`
+	}
+	if rawQ, ok := orig["questions"]; ok {
+		if b, err := json.Marshal(rawQ); err == nil {
+			_ = json.Unmarshal(b, &questions)
+		}
+	}
+	for i, q := range questions {
+		key := fmt.Sprintf("q%d", i)
+		if h := strings.TrimSpace(q.Header); h != "" {
+			key = h
+		}
+		if val, ok := answer[key]; ok {
+			answers[q.Question] = stringifyAnswerValue(val)
+		} else if val, ok := answer[q.Question]; ok {
+			answers[q.Question] = stringifyAnswerValue(val)
+		}
+	}
+	for k, v := range answer {
+		if _, exists := answers[k]; !exists && len(questions) == 0 {
+			answers[k] = stringifyAnswerValue(v)
+		}
+	}
+	orig["answers"] = answers
+	return orig
+}
+
+func stringifyAnswerValue(v any) string {
+	switch tv := v.(type) {
+	case string:
+		return tv
+	case []string:
+		return strings.Join(tv, ", ")
+	case []any:
+		parts := make([]string, 0, len(tv))
+		for _, item := range tv {
+			parts = append(parts, fmt.Sprint(item))
+		}
+		return strings.Join(parts, ", ")
+	default:
+		return fmt.Sprint(tv)
+	}
+}
+
+// Interrupt aborts the in-flight turn without permanently cancelling the session.
+func (a *ClaudeAdapter) Interrupt(handle SessionHandle) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.sessions[handle.ID]; !ok {
+		return fmt.Errorf("fabrik: unknown session %q", handle.ID)
+	}
+	if a.cancelled[handle.ID] {
+		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
+	}
+	if turn, ok := a.active[handle.ID]; ok && turn != nil {
+		_ = turn.writeJSON(map[string]any{
+			"type":       "control_request",
+			"request_id": "interrupt-" + handle.ID,
+			"request":    map[string]any{"subtype": "interrupt"},
+		})
+		if turn.cancel != nil {
+			turn.cancel()
+		}
+	}
+	return nil
+}
+
+// Cancel marks the session cancelled, aborts the active CLI call, and blocks sends.
+func (a *ClaudeAdapter) Cancel(handle SessionHandle) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.sessions[handle.ID]; !ok {
+		return fmt.Errorf("fabrik: unknown session %q", handle.ID)
+	}
+	if a.cancelled[handle.ID] {
+		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
+	}
+	a.cancelled[handle.ID] = true
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
+	}
+	return nil
+}
+
+func (a *ClaudeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (runtimeDir, workspace string, env []string, err error) {
+	profile := runtimeProfileFromHandle(h)
+	dir, _, err := MaterializeRuntimeWithProfile(ctx, ProviderClaude, h.BoardID, h.RepoPath, profile)
+	if err != nil {
+		return "", "", nil, err
+	}
+	workspace = claudeWorkspaceDir(dir)
+	env = runtimeEnv(ProviderClaude, dir)
+	a.mu.Lock()
+	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
+	a.mu.Unlock()
+	return dir, workspace, env, nil
+}
+
+var (
+	_ ACPProvider           = (*ClaudeAdapter)(nil)
+	_ AttachmentProvider    = (*ClaudeAdapter)(nil)
+	_ InterruptibleProvider = (*ClaudeAdapter)(nil)
+	_ InteractiveProvider   = (*ClaudeAdapter)(nil)
+)

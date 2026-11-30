@@ -1,0 +1,388 @@
+package canvasstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+func normalizeModelList(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, m := range in {
+		t := strings.TrimSpace(m)
+		if t == "" {
+			continue
+		}
+		lower := strings.ToLower(t)
+		if seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+func normalizeCanvasConfig(cfg *CanvasConfig) {
+	def := DefaultCanvasConfig()
+	if strings.TrimSpace(cfg.ACP.DefaultProvider) == "" {
+		cfg.ACP.DefaultProvider = def.ACP.DefaultProvider
+	}
+	if ag, err := NormalizeCanvasAgent(cfg.ACP.DefaultAgent); err == nil {
+		cfg.ACP.DefaultAgent = ag
+	} else {
+		cfg.ACP.DefaultAgent = def.ACP.DefaultAgent
+	}
+	if am, err := NormalizeAccessMode(cfg.ACP.DefaultAccessMode); err == nil {
+		cfg.ACP.DefaultAccessMode = am
+	} else {
+		cfg.ACP.DefaultAccessMode = def.ACP.DefaultAccessMode
+	}
+	if cfg.ACP.TimeoutSeconds <= 0 {
+		cfg.ACP.TimeoutSeconds = def.ACP.TimeoutSeconds
+	}
+	if cfg.ACP.Providers == nil {
+		cfg.ACP.Providers = map[string]ACPProviderConfig{}
+	}
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
+		cur, ok := cfg.ACP.Providers[k]
+		if !ok {
+			cur = def.ACP.Providers[k]
+		}
+		if strings.TrimSpace(cur.BinaryPath) == "" {
+			cur.BinaryPath = def.ACP.Providers[k].BinaryPath
+		}
+		if cur.Env == nil {
+			cur.Env = map[string]string{}
+		}
+		if cur.ExtraArgs == nil {
+			cur.ExtraArgs = []string{}
+		}
+		if lvl, err := NormalizeThinkingLevel(cur.ThinkingLevel); err == nil {
+			cur.ThinkingLevel = lvl
+		} else {
+			cur.ThinkingLevel = ThinkingAuto
+		}
+		cur.TitleModel = strings.TrimSpace(cur.TitleModel)
+		if strings.EqualFold(strings.TrimSpace(cur.ModelAccess), "allowlist") {
+			cur.ModelAccess = "allowlist"
+		} else {
+			cur.ModelAccess = "all"
+		}
+		cur.DisabledModels = normalizeModelList(cur.DisabledModels)
+		cur.EnabledModels = normalizeModelList(cur.EnabledModels)
+		cfg.ACP.Providers[k] = cur
+	}
+	normalizeBuildConfig(&cfg.Build, def.Build)
+	normalizeDecisionConfig(&cfg.Decision, def.Decision)
+	normalizeClassifierAndRubric(&cfg.Classifier, &cfg.Rubric, def)
+}
+
+func normalizeBuildConfig(b *BuildOrchestrationConfig, def BuildOrchestrationConfig) {
+	if orch, err := NormalizeDefaultBuildOrchestrator(b.DefaultOrchestrator); err == nil {
+		b.DefaultOrchestrator = orch
+	} else {
+		b.DefaultOrchestrator = def.DefaultOrchestrator
+	}
+	if b.DefaultSubagents == nil {
+		b.DefaultSubagents = append([]string(nil), def.DefaultSubagents...)
+	} else {
+		valid := make([]string, 0, len(b.DefaultSubagents))
+		seen := map[string]bool{}
+		for _, raw := range b.DefaultSubagents {
+			s := strings.ToLower(strings.TrimSpace(raw))
+			if s == "" || seen[s] {
+				continue
+			}
+			if norm, err := NormalizeAllowedSubagents([]string{s}); err == nil && len(norm) == 1 {
+				seen[s] = true
+				valid = append(valid, s)
+			}
+		}
+		b.DefaultSubagents = valid
+	}
+	b.FastSubagentModel = strings.TrimSpace(b.FastSubagentModel)
+	b.SubagentModels = SanitizeSubagentModels(b.SubagentModels)
+	if b.MaxRetries < 0 {
+		b.MaxRetries = 0
+	} else if b.MaxRetries > 5 {
+		b.MaxRetries = 5
+	}
+}
+
+func normalizeDecisionConfig(d *DecisionConfig, def DecisionConfig) {
+	if strings.TrimSpace(d.DefaultModel) == "" {
+		d.DefaultModel = def.DefaultModel
+	}
+	if d.Models == nil {
+		d.Models = map[string]DecisionModelConfig{}
+	}
+	for _, k := range []string{DecisionModelLocal, DecisionModelJev, DecisionModelGemini} {
+		cur, ok := d.Models[k]
+		if !ok {
+			cur = def.Models[k]
+		}
+		if k != DecisionModelLocal {
+			if strings.TrimSpace(cur.ModelID) == "" {
+				cur.ModelID = def.Models[k].ModelID
+			}
+			if strings.TrimSpace(cur.Endpoint) == "" {
+				cur.Endpoint = def.Models[k].Endpoint
+			}
+			if strings.TrimSpace(cur.APIKeyEnv) == "" {
+				cur.APIKeyEnv = def.Models[k].APIKeyEnv
+			}
+			if cur.NoulType1Threshold <= 0 {
+				cur.NoulType1Threshold = def.Models[k].NoulType1Threshold
+			}
+			if cur.ConfidenceFloor <= 0 {
+				cur.ConfidenceFloor = def.Models[k].ConfidenceFloor
+			}
+			if cur.TimeoutMS <= 0 {
+				cur.TimeoutMS = def.Models[k].TimeoutMS
+			}
+		}
+		d.Models[k] = cur
+	}
+}
+
+func normalizeClassifierAndRubric(c *LocalClassifierConfig, r *RubricConfig, def CanvasConfig) {
+	if c.FastPathConfidenceThreshold <= 0 {
+		c.FastPathConfidenceThreshold = def.Classifier.FastPathConfidenceThreshold
+	}
+	if c.GraphCommunitiesThreshold <= 0 {
+		c.GraphCommunitiesThreshold = def.Classifier.GraphCommunitiesThreshold
+	}
+	if c.GraphImpactedThreshold <= 0 {
+		c.GraphImpactedThreshold = def.Classifier.GraphImpactedThreshold
+	}
+	if len(c.Type1Keywords) == 0 {
+		c.Type1Keywords = def.Classifier.Type1Keywords
+	}
+	if len(c.Type2Keywords) == 0 {
+		c.Type2Keywords = def.Classifier.Type2Keywords
+	}
+	if len(c.MigrationPathPatterns) == 0 {
+		c.MigrationPathPatterns = def.Classifier.MigrationPathPatterns
+	}
+	if len(r.DefaultCriteria) == 0 {
+		r.DefaultCriteria = def.Rubric.DefaultCriteria
+	}
+	if r.ScoreScaleMin <= 0 {
+		r.ScoreScaleMin = def.Rubric.ScoreScaleMin
+	}
+	if r.ScoreScaleMax <= 0 {
+		r.ScoreScaleMax = def.Rubric.ScoreScaleMax
+	}
+}
+
+// ResolveDecisionAPIKey returns stored key or env var for a hosted decision model.
+func ResolveDecisionAPIKey(cfg DecisionModelConfig) string {
+	if s := strings.TrimSpace(cfg.APIKey); s != "" {
+		return s
+	}
+	if env := strings.TrimSpace(cfg.APIKeyEnv); env != "" {
+		return strings.TrimSpace(os.Getenv(env))
+	}
+	return ""
+}
+
+func apiKeyPreview(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if len(key) <= 8 {
+		return "••••"
+	}
+	return key[:4] + "••••" + key[len(key)-2:]
+}
+
+// ToPublic masks API keys for UI/export.
+func (c CanvasConfig) ToPublic() CanvasConfigPublic {
+	pub := CanvasConfigPublic{
+		ACP:        c.ACP,
+		Build:      c.Build,
+		Classifier: c.Classifier,
+		Rubric:     c.Rubric,
+		Decision: DecisionConfigPublic{
+			DefaultModel:        c.Decision.DefaultModel,
+			AutoFallbackToLocal: c.Decision.AutoFallbackToLocal,
+			Models:              map[string]DecisionModelConfigPublic{},
+		},
+	}
+	for k, m := range c.Decision.Models {
+		resolved := ResolveDecisionAPIKey(m)
+		pub.Decision.Models[k] = DecisionModelConfigPublic{
+			Enabled:            m.Enabled,
+			ModelID:            m.ModelID,
+			Endpoint:           m.Endpoint,
+			APIKeyEnv:          m.APIKeyEnv,
+			APIKeySet:          resolved != "",
+			APIKeyPreview:      apiKeyPreview(resolved),
+			NoulType1Threshold: m.NoulType1Threshold,
+			ConfidenceFloor:    m.ConfidenceFloor,
+			TimeoutMS:          m.TimeoutMS,
+		}
+	}
+	return pub
+}
+
+// GetCanvasConfig loads config from canvas.db (defaults when missing).
+func GetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	defer releaseDB(db)
+	row := db.QueryRowContext(ctx, `SELECT value_json FROM canvas_config WHERE key = ?`, configKeyDefault)
+	var raw string
+	err = row.Scan(&raw)
+	if err == sql.ErrNoRows {
+		return DefaultCanvasConfig(), nil
+	}
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	var cfg CanvasConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return CanvasConfig{}, fmt.Errorf("fabrik: canvas config corrupt: %w", err)
+	}
+	preserveLegacyThinkingEnabled(raw, &cfg)
+	normalizeCanvasConfig(&cfg)
+	return cfg, nil
+}
+
+func preserveLegacyThinkingEnabled(raw string, cfg *CanvasConfig) {
+	var envelope struct {
+		ACP struct {
+			Providers map[string]json.RawMessage `json:"providers"`
+		} `json:"acp"`
+		Build json.RawMessage `json:"build"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return
+	}
+	if len(bytesTrimSpace(envelope.Build)) == 0 {
+		cfg.Build = DefaultCanvasConfig().Build
+	} else {
+		var buildFields map[string]json.RawMessage
+		if err := json.Unmarshal(envelope.Build, &buildFields); err == nil {
+			if _, has := buildFields["max_retries"]; !has {
+				cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
+			}
+		}
+	}
+	if envelope.ACP.Providers == nil {
+		return
+	}
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
+		provRaw, ok := envelope.ACP.Providers[k]
+		if !ok || len(provRaw) == 0 {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(provRaw, &fields); err != nil {
+			continue
+		}
+		if _, has := fields["thinking_enabled"]; !has {
+			if pc, ok := cfg.ACP.Providers[k]; ok {
+				pc.ThinkingEnabled = true
+				cfg.ACP.Providers[k] = pc
+			}
+		}
+		if _, has := fields["title_enabled"]; !has {
+			if pc, ok := cfg.ACP.Providers[k]; ok {
+				pc.TitleEnabled = true
+				cfg.ACP.Providers[k] = pc
+			}
+		}
+	}
+}
+
+// SaveCanvasConfig persists the full config document, merging API keys when omitted.
+func SaveCanvasConfig(ctx context.Context, in SaveCanvasConfigInput) (CanvasConfig, error) {
+	normalizeCanvasConfig(&in.Config)
+	existing, _ := GetCanvasConfig(ctx)
+	for modelKey, m := range in.Config.Decision.Models {
+		if in.ClearAPIKey != nil && in.ClearAPIKey[modelKey] {
+			m.APIKey = ""
+			in.Config.Decision.Models[modelKey] = m
+			continue
+		}
+		if in.APIKeyUpdates != nil {
+			if upd, ok := in.APIKeyUpdates[modelKey]; ok && strings.TrimSpace(upd) != "" {
+				m.APIKey = strings.TrimSpace(upd)
+				in.Config.Decision.Models[modelKey] = m
+				continue
+			}
+		}
+		if strings.TrimSpace(m.APIKey) == "" {
+			if prev, ok := existing.Decision.Models[modelKey]; ok {
+				m.APIKey = prev.APIKey
+				in.Config.Decision.Models[modelKey] = m
+			}
+		}
+	}
+	raw, err := json.Marshal(in.Config)
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	defer releaseDB(db)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = db.ExecContext(ctx, `
+INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		configKeyDefault, string(raw), now)
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	return in.Config, nil
+}
+
+// ResetCanvasConfig deletes stored config and returns defaults.
+func ResetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return CanvasConfig{}, err
+	}
+	defer releaseDB(db)
+	_, _ = db.ExecContext(ctx, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault)
+	return DefaultCanvasConfig(), nil
+}
+
+// ACPProviderSettings resolves one provider from global config.
+func ACPProviderSettings(cfg CanvasConfig, provider string) (ACPProviderConfig, string, error) {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	pc, ok := cfg.ACP.Providers[p]
+	if !ok {
+		return ACPProviderConfig{}, "", fmt.Errorf("fabrik: unknown ACP provider %q", provider)
+	}
+	bin := strings.TrimSpace(pc.BinaryPath)
+	if bin == "" {
+		switch p {
+		case ACPProviderCursor:
+			bin = "cursor-agent"
+		case ACPProviderAntigravity:
+			bin = "agy"
+		case ACPProviderClaude:
+			bin = "claude"
+		default:
+			bin = "opencode"
+		}
+	}
+	return pc, bin, nil
+}
+
+func bytesTrimSpace(b []byte) []byte {
+	return []byte(strings.TrimSpace(string(b)))
+}

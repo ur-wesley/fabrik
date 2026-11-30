@@ -1,0 +1,1 @@
+ALTER TABLE canvas_queue_jobs ADD COLUMN title TEXT NOT NULL DEFAULT '';

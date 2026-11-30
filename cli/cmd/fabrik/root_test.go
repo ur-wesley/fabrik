@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/version"
 )
 
@@ -49,7 +51,7 @@ func TestCheckJSONShape(t *testing.T) {
 	require.GreaterOrEqual(t, idx, 0)
 	var m map[string]any
 	require.NoError(t, json.NewDecoder(strings.NewReader(out[idx:])).Decode(&m))
-	for _, k := range []string{"dolt", "dolt_path", "graph", "graph_path", "schema_dolt", "issues", "graph_files", "issues_store", "issues_path", "schema_issues"} {
+	for _, k := range []string{"graph", "graph_path", "schema_graph", "issues", "graph_files", "issues_store", "issues_path", "schema_issues"} {
 		assert.Contains(t, m, k)
 	}
 }
@@ -75,7 +77,10 @@ func TestResetCmdHelp(t *testing.T) {
 
 func TestResetDryRunViaCLI(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik", "dolt"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
+	st, err := issuestore.Open(context.Background(), repo)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".fabrik", "config.yaml"), []byte("version: 1\n"), 0o644))
 
 	out, err := run(t, "reset", repo, "--dry-run", "--yes")

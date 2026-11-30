@@ -1,0 +1,228 @@
+package canvasacp
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+func claudeWorkspaceDir(runtimeDir string) string {
+	parent := filepath.Dir(runtimeDir)
+	if filepath.Base(parent) == "claude-profiles" {
+		parent = filepath.Dir(parent)
+	}
+	return filepath.Join(parent, "claude-workspace")
+}
+
+func claudeWorkspace(h SessionHandle, fallback string) string {
+	if rp := strings.TrimSpace(h.RepoPath); rp != "" {
+		return rp
+	}
+	return fallback
+}
+
+// claudeCodeTools are Claude Code's code-changing tools, denied for non-code chat agents.
+var claudeCodeTools = []string{"Edit", "Write", "NotebookEdit", "Bash"}
+
+// claudeVerifyDeniedTools keep the queue-verify agent from editing files while it still runs Bash gates.
+var claudeVerifyDeniedTools = []string{"Edit", "Write", "NotebookEdit"}
+
+// claudeFabrikWriteTools are Fabrik MCP tools that change state. Read-only access denies
+// them while keeping read tools (canvas_state, issue_list, graph_*, mem_search, ...) usable.
+var claudeFabrikWriteTools = []string{
+	"canvas_patch", "canvas_think", "canvas_promote", "canvas_decide", "canvas_autolink",
+	"canvas_queue", "canvas_handoff", "canvas_chat",
+	"issue_create", "issue_claim", "issue_close", "issue_dep", "issue_note", "issue_transition", "issue_update",
+	"mem_save", "mem_save_prompt", "mem_update", "mem_delete", "mem_session_start", "mem_session_end", "mem_session_summary",
+	"flow_save", "flow_run", "flow_delete", "flow_sync",
+	"graph_build", "graph_rename", "wiki_build", "mcp_call_tool",
+}
+
+func claudeDisallowFlag(tools ...[]string) []string {
+	var all []string
+	for _, group := range tools {
+		all = append(all, group...)
+	}
+	return []string{"--disallowedTools", strings.Join(all, ",")}
+}
+
+func claudeFabrikWriteToolNames() []string {
+	out := make([]string, 0, len(claudeFabrikWriteTools))
+	for _, name := range claudeFabrikWriteTools {
+		out = append(out, "mcp__fabrik__"+name)
+	}
+	return out
+}
+
+// claudeAccessFlags maps a chat agent and access mode to Claude Code permission flags.
+// Claude's plan mode blocks every MCP tool (canvas_state included), so it is only used for
+// headless/reviewer agents. Chat agents stay non-code through a deny-list instead.
+func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
+	ag := strings.ToLower(strings.TrimSpace(agent))
+	if ag == "" {
+		ag = "canvas"
+	}
+	am := strings.ToLower(strings.TrimSpace(accessMode))
+	if am == "" || am == "default" {
+		am = "full"
+	}
+	if am == "readonly" {
+		am = "read-only"
+	}
+	switch ag {
+	case "queue-verify":
+		// Verify runs test/lint/build gates, which plan mode would block (Bash is denied there).
+		return append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
+			claudeDisallowFlag(claudeVerifyDeniedTools)...)
+	case "plan", "explore", "reviewer", "researcher":
+		return []string{"--permission-mode", "plan"}
+	}
+	var flags []string
+	switch am {
+	case "read-only":
+		return append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
+			claudeDisallowFlag(claudeCodeTools, claudeFabrikWriteToolNames())...)
+	case "auto":
+		flags = []string{"--permission-mode", "auto"}
+	case "ask":
+		if interactive {
+			flags = []string{"--permission-mode", "default", "--permission-prompt-tool", "stdio"}
+		} else {
+			flags = []string{"--permission-mode", "default"}
+		}
+	default:
+		flags = []string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"}
+	}
+	if ag == "architect" {
+		flags = append(flags, claudeDisallowFlag(claudeCodeTools)...)
+	}
+	return flags
+}
+
+// claudeReasoningLevels lists the --effort levels a Claude Code model accepts,
+// ascending. nil means the model has no effort support. An empty model is the
+// CLI default and is treated like "default".
+func claudeReasoningLevels(modelID string) []string {
+	id := strings.ToLower(strings.TrimSpace(modelID))
+	if id == "" {
+		id = "default"
+	}
+	all := []string{"low", "medium", "high", "xhigh", "max"}
+	switch id {
+	case "default", "opus", "sonnet", "haiku":
+		return all
+	}
+	for _, p := range []string{"claude-fable-", "claude-mythos-", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-haiku-5"} {
+		if strings.HasPrefix(id, p) {
+			return all
+		}
+	}
+	for _, p := range []string{"claude-opus-4-6", "claude-sonnet-4-6"} {
+		if strings.HasPrefix(id, p) {
+			return []string{"low", "medium", "high", "max"}
+		}
+	}
+	if strings.HasPrefix(id, "claude-opus-4-5") {
+		return []string{"low", "medium", "high"}
+	}
+	if strings.HasPrefix(id, "claude-") {
+		return nil
+	}
+	return all
+}
+
+// claudeEffortFlag maps a thinking level to the value for `claude --effort` on
+// the given model. A supported level passes through; minimal becomes low; an
+// unsupported level falls back to the highest supported level below it. It
+// returns "" when thinking is off, the level is unknown, or the model has no
+// effort support.
+func claudeEffortFlag(modelID string, thinkingEnabled bool, level string) string {
+	if !thinkingEnabled {
+		return ""
+	}
+	levels := claudeReasoningLevels(modelID)
+	if levels == nil {
+		return ""
+	}
+	l := strings.ToLower(strings.TrimSpace(level))
+	if l == "minimal" {
+		l = "low"
+	}
+	supported := func(x string) bool {
+		for _, s := range levels {
+			if s == x {
+				return true
+			}
+		}
+		return false
+	}
+	if supported(l) {
+		return l
+	}
+	// Walk the canonical order downward from the requested level.
+	canonical := []string{"low", "medium", "high", "xhigh", "max"}
+	idx := -1
+	for i, c := range canonical {
+		if c == l {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return ""
+	}
+	for i := idx - 1; i >= 0; i-- {
+		if supported(canonical[i]) {
+			return canonical[i]
+		}
+	}
+	return ""
+}
+
+func claudeRunArgs(h SessionHandle, userMsg, runtimeDir string, interactive bool) []string {
+	return claudeRunArgsWithOptions(h, AdapterOptions{}, userMsg, runtimeDir, interactive)
+}
+
+func claudeRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string, interactive bool) []string {
+	agent := resolveOpenCodeAgent(h.Agent, h.AccessMode)
+	enabled, level := ResolveThinking(h.ThinkingLevel, opts)
+	model := strings.TrimSpace(h.Model)
+
+	args := []string{
+		"--plugin-dir", runtimeDir,
+		"--mcp-config", filepath.Join(runtimeDir, "mcp.json"),
+		"--agent", agent,
+	}
+	if model != "" && !strings.EqualFold(model, "default") {
+		args = append(args, "--model", model)
+	}
+	if eff := claudeEffortFlag(model, enabled, level); eff != "" {
+		args = append(args, "--effort", eff)
+	}
+	args = append(args, claudeAccessFlags(h.Agent, h.AccessMode, interactive)...)
+	if sid := strings.TrimSpace(h.ProviderSessionID); sid != "" {
+		args = append(args, "--resume", sid)
+	}
+	args = append(args,
+		"--output-format", "stream-json",
+		"--verbose",
+		"--include-partial-messages",
+	)
+	if interactive {
+		args = append(args, "--input-format", "stream-json")
+		return args
+	}
+	prompt := buildClaudePrompt(h, userMsg)
+	return append(args, "-p", prompt)
+}
+
+func buildClaudePrompt(h SessionHandle, userMsg string) string {
+	if strings.TrimSpace(h.ProviderSessionID) != "" {
+		return buildResumePrompt(h, userMsg)
+	}
+	base := buildOpenCodePrompt(h, userMsg)
+	agent := strings.ToLower(strings.TrimSpace(h.Agent))
+	if agent != "" && agent != "agent" {
+		return fmt.Sprintf("Active primary agent mode: %s.\n\n%s", resolveOpenCodeAgent(agent, h.AccessMode), base)
+	}
+	return base
+}

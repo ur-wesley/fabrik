@@ -1,0 +1,335 @@
+package canvasstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// Thought kinds. Canvas NEVER owns open|active|done — those belong to issues.
+const (
+	ThoughtKindIdea      = "idea"
+	ThoughtKindDecision  = "decision"
+	ThoughtKindFeature   = "feature"
+	ThoughtKindTodoDraft = "todo-draft"
+
+	// Loop Factory CardTypes (docs/CANVAS.md §4): exploration, execution
+	// and production cards on top of the base four. Still canvas-local:
+	// open|active|done stay rejected (issues own them).
+	ThoughtKindRoot    = "root"
+	ThoughtKindThread  = "thread"
+	ThoughtKindDiscuss = "discuss"
+	ThoughtKindTask    = "task"
+	ThoughtKindBuild      = "build"
+	ThoughtKindSpec       = "spec"
+	ThoughtKindVerify     = "verify"
+	ThoughtKindContext    = "context"
+	ThoughtKindConstraint = "constraint"
+	ThoughtKindNote       = "note"
+)
+
+// Branch statuses.
+const (
+	BranchStatusDraft     = "draft"
+	BranchStatusCandidate = "candidate"
+	BranchStatusPromoted  = "promoted"
+	BranchStatusArchived  = "archived"
+)
+
+// Edge kinds. "blocks" is LOCAL-ONLY: never mirrored to issue_deps until promote.
+const (
+	EdgeKindLeadsTo    = "leads_to"
+	EdgeKindBranchOf   = "branch_of"
+	EdgeKindImplements = "implements"
+	EdgeKindRelates    = "relates"
+	EdgeKindBlocks     = "blocks"
+	// Loop Factory edges: rollup carries a Discuss outcome back into its
+	// parent thread/spec; context anchors a context card to a thread/build.
+	EdgeKindRollup  = "rollup"
+	EdgeKindContext = "context"
+)
+
+// ACP providers.
+const (
+	ACPProviderOpenCode    = "opencode"
+	ACPProviderCursor      = "cursor"
+	ACPProviderAntigravity = "antigravity"
+	ACPProviderClaude      = "claude"
+)
+
+// Default primary chat agent and directory access modes.
+const (
+	DefaultCanvasAgent = "canvas"
+
+	CanvasAgentCanvas    = "canvas"
+	CanvasAgentDiscuss   = "discuss"
+	CanvasAgentArchitect = "architect"
+	CanvasAgentDispatch  = "dispatch"
+
+	AccessModeFull     = "full"
+	AccessModeAuto     = "auto"
+	AccessModeAsk      = "ask"
+	AccessModeReadOnly = "read-only"
+)
+
+// Board is a canvas board inside a project.
+type Board struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Title     string `json:"title"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// Branch is a solution branch on a board.
+type Branch struct {
+	ID             string  `json:"id"`
+	BoardID        string  `json:"board_id"`
+	ParentBranchID *string `json:"parent_branch_id,omitempty"`
+	Name           string  `json:"name"`
+	Status         string  `json:"status"`
+	CommitRationale string `json:"commit_rationale"`
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      string  `json:"updated_at"`
+}
+
+// Thought is a single canvas node. Layout lives in a separate table so moves
+// never rewrite thought content.
+type Thought struct {
+	ID          string  `json:"id"`
+	BoardID     string  `json:"board_id"`
+	BranchID    *string `json:"branch_id,omitempty"`
+	Kind        string  `json:"kind"`
+	Title       string  `json:"title"`
+	Body        string  `json:"body"`
+	IssueID     *string `json:"issue_id,omitempty"`
+	IssueRepo   *string `json:"issue_repo,omitempty"`
+	FileRefsJSON string  `json:"file_refs_json"`
+	MetaJSON     string  `json:"meta_json"`
+	ArchivedAt   string  `json:"archived_at,omitempty"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
+}
+
+// Position is a thought's viewport coordinate (canvas_layout row).
+type Position struct {
+	ThoughtID string  `json:"thought_id"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+}
+
+// Edge links two thoughts on the same board.
+type Edge struct {
+	ID         string  `json:"id"`
+	BoardID    string  `json:"board_id"`
+	FromID     string  `json:"from_id"`
+	ToID       string  `json:"to_id"`
+	Kind       string  `json:"kind"`
+	AutoLinked bool    `json:"auto_linked"`
+	Confidence float64 `json:"confidence"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+// DecisionRecord is the Working Backwards / trade-off record for a decision thought.
+type DecisionRecord struct {
+	ThoughtID            string  `json:"thought_id"`
+	Reversibility        string  `json:"reversibility"`
+	InfoConfidence       int     `json:"info_confidence"`
+	WorkingBackwardsJSON string  `json:"working_backwards_json"`
+	CriteriaJSON         string  `json:"criteria_json"`
+	OptionsJSON          string  `json:"options_json"`
+	SelectedBranchID     *string `json:"selected_branch_id,omitempty"`
+	DisagreeAndCommit    string  `json:"disagree_and_commit"`
+	DecidedBy            string  `json:"decided_by"`
+	DecidedAt            *string `json:"decided_at,omitempty"`
+}
+
+// ACPSession is an agent chat session scoped to a board.
+type ACPSession struct {
+	ID                string `json:"id"`
+	BoardID           string `json:"board_id"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	ScopeJSON         string `json:"scope_json"`
+	ProviderSessionID string `json:"provider_session_id"`
+	ThinkingLevel     string `json:"thinking_level,omitempty"`
+	Agent             string `json:"agent,omitempty"`
+	AccessMode        string `json:"access_mode,omitempty"`
+	ArchivedAt        string `json:"archived_at,omitempty"`
+	Title             string `json:"title,omitempty"`
+	TokensIn          int    `json:"tokens_in"`
+	TokensOut         int    `json:"tokens_out"`
+	LastTurnAt        string `json:"last_turn_at,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	LastMessageAt     string `json:"last_message_at"`
+	MessageCount      int    `json:"message_count"`
+}
+
+// ChatMessage is one message inside an ACP session.
+type ChatMessage struct {
+	ID           string  `json:"id"`
+	SessionID    string  `json:"session_id"`
+	Role         string  `json:"role"`
+	Body         string  `json:"body"`
+	PatchJSON       *string `json:"patch_json,omitempty"`
+	ActivityJSON    *string `json:"activity_json,omitempty"`
+	AttachmentsJSON *string `json:"attachments_json,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+}
+
+// NormalizeThoughtKind lowercases/trims kind, defaults empty to idea, and
+// REJECTS open|active|done (those belong to issues, never to thoughts).
+func NormalizeThoughtKind(kind string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" {
+		return ThoughtKindIdea, nil
+	}
+	switch k {
+	case ThoughtKindIdea, ThoughtKindDecision, ThoughtKindFeature, ThoughtKindTodoDraft,
+		ThoughtKindRoot, ThoughtKindThread, ThoughtKindDiscuss, ThoughtKindTask,
+		ThoughtKindBuild, ThoughtKindSpec, ThoughtKindVerify, ThoughtKindContext,
+		ThoughtKindConstraint, ThoughtKindNote:
+		return k, nil
+	case "open", "active", "done":
+		return "", fmt.Errorf("fabrik: thought kind %q is rejected (open|active|done belong to issues, use idea|decision|feature|todo-draft|root|thread|discuss|task|build|spec|verify|context|constraint|note)", k)
+	default:
+		return "", fmt.Errorf("fabrik: invalid thought kind %q (want idea|decision|feature|todo-draft|root|thread|discuss|task|build|spec|verify|context|constraint|note)", k)
+	}
+}
+
+// NormalizeBranchStatus lowercases/trims status, defaulting empty to draft.
+func NormalizeBranchStatus(status string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(status))
+	if s == "" {
+		return BranchStatusDraft, nil
+	}
+	switch s {
+	case BranchStatusDraft, BranchStatusCandidate, BranchStatusPromoted, BranchStatusArchived:
+		return s, nil
+	default:
+		return "", fmt.Errorf("fabrik: invalid branch status %q (want draft|candidate|promoted|archived)", s)
+	}
+}
+
+// NormalizeEdgeKind lowercases/trims kind, defaulting empty to relates.
+func NormalizeEdgeKind(kind string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" {
+		return EdgeKindRelates, nil
+	}
+	switch k {
+	case EdgeKindLeadsTo, EdgeKindBranchOf, EdgeKindImplements, EdgeKindRelates, EdgeKindBlocks,
+		EdgeKindRollup, EdgeKindContext:
+		return k, nil
+	default:
+		return "", fmt.Errorf("fabrik: invalid edge kind %q (want leads_to|branch_of|implements|relates|blocks|rollup|context)", k)
+	}
+}
+
+// NormalizeACPProvider lowercases/trims provider; opencode|cursor|antigravity|claude exist.
+func NormalizeACPProvider(provider string) (string, error) {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	switch p {
+	case ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude:
+		return p, nil
+	default:
+		return "", fmt.Errorf("fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude)", provider)
+	}
+}
+
+// NormalizeCanvasAgent lowercases/trims a primary chat agent name, defaulting
+// empty to DefaultCanvasAgent ("canvas") and mapping legacy CLI agent IDs to
+// their dedicated non-code Canvas equivalents.
+func NormalizeCanvasAgent(agent string) (string, error) {
+	a := strings.ToLower(strings.TrimSpace(agent))
+	if a == "" {
+		return DefaultCanvasAgent, nil
+	}
+	switch a {
+	case CanvasAgentCanvas, "agent":
+		return CanvasAgentCanvas, nil
+	case CanvasAgentDiscuss, "explore", "reviewer", "researcher":
+		return CanvasAgentDiscuss, nil
+	case CanvasAgentArchitect, "plan":
+		return CanvasAgentArchitect, nil
+	case CanvasAgentDispatch, "build", "queue":
+		return CanvasAgentDispatch, nil
+	default:
+		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want canvas|discuss|architect|dispatch)", agent)
+	}
+}
+
+// NormalizeAccessMode canonicalizes a directory access mode.
+// Accepts ""/"default" -> "full", "full", "auto" (the provider's classifier-based
+// auto-approval; see canvasacp.SupportsAutoAccess), "ask", "read-only"/"readonly".
+// Input is trimmed and case-insensitive.
+func NormalizeAccessMode(mode string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	switch m {
+	case "", "default", AccessModeFull:
+		return AccessModeFull, nil
+	case AccessModeAuto:
+		return AccessModeAuto, nil
+	case AccessModeAsk:
+		return AccessModeAsk, nil
+	case AccessModeReadOnly, "readonly":
+		return AccessModeReadOnly, nil
+	default:
+		return "", fmt.Errorf("fabrik: invalid access mode %q (want full|auto|ask|read-only)", mode)
+	}
+}
+
+// NormalizeOptionalAccessMode canonicalizes a session access mode override.
+// "" means inherit the global default and is preserved as "".
+func NormalizeOptionalAccessMode(mode string) (string, error) {
+	if strings.TrimSpace(mode) == "" {
+		return "", nil
+	}
+	return NormalizeAccessMode(mode)
+}
+
+func normalizeJSONDoc(raw, def string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return def, nil
+	}
+	if !json.Valid([]byte(s)) {
+		return "", fmt.Errorf("fabrik: invalid JSON document")
+	}
+	return s, nil
+}
+
+func nullIfEmpty(s string) sql.NullString {
+	if strings.TrimSpace(s) == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: s, Valid: true}
+}
+
+func strPtr(ns sql.NullString) *string {
+	if !ns.Valid {
+		return nil
+	}
+	v := ns.String
+	return &v
+}
+
+func requireID(id, what string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", fmt.Errorf("fabrik: %s id is required", what)
+	}
+	return id, nil
+}
+
+// rowExists reports whether table has a row with the given id.
+func rowExists(ctx context.Context, db *sql.DB, table, id string) (bool, error) {
+	var n int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM "+table+" WHERE id = ?", id).Scan(&n); err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}

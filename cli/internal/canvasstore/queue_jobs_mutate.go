@@ -1,0 +1,378 @@
+package canvasstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type resolvedQueueUpdate struct {
+	title, kind, lane, provider, model, status string
+	pos, wave, tokensIn, tokensOut             int
+	depIDs                                     []string
+	depPrimary, failPolicy, isolation          string
+	worktreePath, blockedBy                    string
+	agent                                      string
+	allowedSubagents                           []string
+	subagentModels                             map[string]string
+	logText, diffText, errText                 string
+	started, finished                          sql.NullString
+}
+
+func validateQueueUpdateAllowed(cur QueueJob, in QueueJobUpdate) (string, bool, error) {
+	if isTerminalQueueStatus(cur.Status) {
+		return "", false, fmt.Errorf("fabrik: cannot update terminal queue job %s (status %s)", cur.ID, cur.Status)
+	}
+	status := cur.Status
+	if strings.TrimSpace(in.Status) != "" {
+		var err error
+		status, err = NormalizeQueueStatus(in.Status)
+		if err != nil {
+			return "", false, err
+		}
+		if cur.Status == QueueStatusRunning && status == QueueStatusQueued {
+			return "", false, fmt.Errorf("fabrik: cannot revert running queue job %s to queued", cur.ID)
+		}
+	}
+	depsProvided := in.HasDependsOn || strings.TrimSpace(in.DependsOnJobID) != "" || len(in.DependsOnJobIDs) > 0
+	subagentsProvided := in.HasAllowedSubagents || in.AllowedSubagents != nil
+	subagentModelsProvided := in.HasSubagentModels || in.SubagentModels != nil
+	agentProvided := in.HasAgent || strings.TrimSpace(in.Agent) != ""
+	if cur.Status != QueueStatusQueued {
+		if strings.TrimSpace(in.Kind) != "" ||
+			strings.TrimSpace(in.Lane) != "" ||
+			strings.TrimSpace(in.Provider) != "" ||
+			strings.TrimSpace(in.Model) != "" ||
+			agentProvided ||
+			subagentsProvided ||
+			subagentModelsProvided ||
+			in.HasPos ||
+			depsProvided ||
+			in.HasWave ||
+			strings.TrimSpace(in.FailPolicy) != "" ||
+			strings.TrimSpace(in.Isolation) != "" {
+			return "", false, fmt.Errorf("fabrik: cannot change queue job %s configuration while %s", cur.ID, cur.Status)
+		}
+	}
+	return status, depsProvided, nil
+}
+
+func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJobUpdate) (resolvedQueueUpdate, error) {
+	status, depsProvided, err := validateQueueUpdateAllowed(cur, in)
+	if err != nil {
+		return resolvedQueueUpdate{}, err
+	}
+	r := resolvedQueueUpdate{
+		title: cur.Title, kind: cur.Kind, lane: cur.Lane, provider: cur.Provider,
+		model: cur.Model, status: status, pos: cur.Position, wave: cur.Wave,
+		depIDs: cur.DependsOnJobIDs, depPrimary: cur.DependsOnJobID,
+		failPolicy: cur.FailPolicy, isolation: cur.Isolation,
+		worktreePath: cur.WorktreePath, blockedBy: cur.BlockedByJobID,
+		agent: cur.Agent, allowedSubagents: cur.AllowedSubagents, subagentModels: cur.SubagentModels,
+		logText: cur.LogText, diffText: cur.DiffText,
+		tokensIn: cur.TokensIn, tokensOut: cur.TokensOut, errText: cur.ErrorText,
+	}
+	if s := strings.TrimSpace(in.Title); s != "" {
+		r.title = s
+	}
+	if strings.TrimSpace(in.Kind) != "" {
+		if r.kind, err = NormalizeQueueKind(in.Kind); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if strings.TrimSpace(in.Lane) != "" {
+		if r.lane, err = NormalizeQueueLane(in.Lane); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if s := strings.TrimSpace(in.Provider); s != "" {
+		r.provider = s
+	}
+	if s := strings.TrimSpace(in.Model); s != "" {
+		r.model = s
+	}
+	if in.HasAgent || strings.TrimSpace(in.Agent) != "" {
+		if r.agent, err = NormalizeBuildAgent(in.Agent); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if in.HasAllowedSubagents || in.AllowedSubagents != nil {
+		if r.allowedSubagents, err = NormalizeAllowedSubagents(in.AllowedSubagents); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if in.HasSubagentModels || in.SubagentModels != nil {
+		if r.subagentModels, err = NormalizeSubagentModels(in.SubagentModels); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if strings.TrimSpace(in.FailPolicy) != "" {
+		if r.failPolicy, err = NormalizeQueueFailPolicy(in.FailPolicy); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if strings.TrimSpace(in.Isolation) != "" {
+		if r.isolation, err = NormalizeQueueIsolation(in.Isolation); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if cur.Status == QueueStatusQueued {
+		if err := validateQueueKindLane(r.kind, r.lane, r.isolation); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if in.HasPos {
+		r.pos = max(0, in.Position)
+	}
+	if in.HasWave {
+		r.wave = max(0, in.Wave)
+	}
+	if depsProvided {
+		r.depIDs, r.depPrimary = syncQueueDeps(in.DependsOnJobID, in.DependsOnJobIDs)
+		if err := validateQueueDepsTx(ctx, tx, cur.BoardID, cur.ID, r.depIDs); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if in.HasWorktreePath || strings.TrimSpace(in.WorktreePath) != "" {
+		r.worktreePath = strings.TrimSpace(in.WorktreePath)
+	}
+	if in.HasBlockedBy || strings.TrimSpace(in.BlockedByJobID) != "" {
+		r.blockedBy = strings.TrimSpace(in.BlockedByJobID)
+	}
+	if in.LogText != "" {
+		r.logText = in.LogText
+	}
+	if in.DiffText != "" {
+		r.diffText = in.DiffText
+	}
+	if in.HasTokens {
+		r.tokensIn = max(r.tokensIn, in.TokensIn)
+		r.tokensOut = max(r.tokensOut, in.TokensOut)
+	}
+	if in.ErrorText != "" {
+		r.errText = in.ErrorText
+	}
+	if cur.StartedAt != nil {
+		r.started = sql.NullString{String: *cur.StartedAt, Valid: true}
+	}
+	if s := nullTrimmed(in.StartedAt); s.Valid {
+		r.started = s
+	}
+	if cur.FinishedAt != nil {
+		r.finished = sql.NullString{String: *cur.FinishedAt, Valid: true}
+	}
+	if s := nullTrimmed(in.FinishedAt); s.Valid {
+		r.finished = s
+	}
+	return r, nil
+}
+
+// UpdateQueueJob patches kind/lane/status/position/logs/tokens/error/markers.
+func UpdateQueueJob(ctx context.Context, id string, in QueueJobUpdate) (QueueJob, error) {
+	id, err := requireID(id, "queue job")
+	if err != nil {
+		return QueueJob{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return QueueJob{}, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return QueueJob{}, err
+	}
+	defer cleanup()
+
+	cur, err := getQueueJobTx(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QueueJob{}, fmt.Errorf("fabrik: queue job %s not found", id)
+	}
+	if err != nil {
+		return QueueJob{}, err
+	}
+	r, err := resolveQueueUpdate(ctx, tx, cur, in)
+	if err != nil {
+		return QueueJob{}, err
+	}
+
+	now := nowRFC3339()
+	if r.status == QueueStatusRunning && !r.started.Valid {
+		r.started = sql.NullString{String: now, Valid: true}
+	}
+	if isTerminalQueueStatus(r.status) && !r.finished.Valid {
+		r.finished = sql.NullString{String: now, Valid: true}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE canvas_queue_jobs
+		SET title = ?, kind = ?, lane = ?, provider = ?, model = ?, status = ?, position = ?, log_text = ?, diff_text = ?,
+		    tokens_in = ?, tokens_out = ?, error_text = ?,
+		    depends_on_job_id = ?, depends_on_job_ids_json = ?, wave = ?, fail_policy = ?, isolation = ?,
+		    worktree_path = ?, blocked_by_job_id = ?,
+		    agent = ?, allowed_subagents_json = ?, subagent_models_json = ?,
+		    started_at = ?, finished_at = ?, updated_at = ?
+		WHERE id = ?`,
+		r.title, r.kind, r.lane, r.provider, r.model, r.status, r.pos, r.logText, r.diffText, r.tokensIn, r.tokensOut, r.errText,
+		r.depPrimary, encodeQueueDepsJSON(r.depIDs), r.wave, r.failPolicy, r.isolation, r.worktreePath, r.blockedBy,
+		r.agent, encodeQueueDepsJSON(r.allowedSubagents), encodeSubagentModelsJSON(r.subagentModels),
+		r.started, r.finished, now, id); err != nil {
+		return QueueJob{}, err
+	}
+	updated, err := getQueueJobTx(ctx, tx, id)
+	if err != nil {
+		return QueueJob{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueueJob{}, err
+	}
+	return updated, nil
+}
+
+// ClaimQueueJobForRun atomically claims a queued job for execution, stamping started_at and worktree_path.
+func ClaimQueueJobForRun(ctx context.Context, id, worktreePath string) (QueueJob, bool, error) {
+	id, err := requireID(id, "queue job")
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	defer cleanup()
+
+	now := nowRFC3339()
+	res, err := tx.ExecContext(ctx, `
+		UPDATE canvas_queue_jobs
+		SET status = ?, started_at = COALESCE(started_at, ?), worktree_path = ?, updated_at = ?
+		WHERE id = ? AND status = ?`,
+		QueueStatusRunning, now, strings.TrimSpace(worktreePath), now, id, QueueStatusQueued)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	if n == 0 {
+		if _, gerr := getQueueJobTx(ctx, tx, id); errors.Is(gerr, sql.ErrNoRows) {
+			return QueueJob{}, false, fmt.Errorf("fabrik: queue job %s not found", id)
+		} else if gerr != nil {
+			return QueueJob{}, false, gerr
+		}
+		return QueueJob{}, false, nil
+	}
+	job, err := getQueueJobTx(ctx, tx, id)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueueJob{}, false, err
+	}
+	return job, true, nil
+}
+
+// CheckpointQueueJob atomically persists incremental logs, diff, and monotonic tokens while running.
+func CheckpointQueueJob(ctx context.Context, id string, in CheckpointInput) error {
+	id, err := requireID(id, "queue job")
+	if err != nil {
+		return err
+	}
+	tokIn := max(0, in.TokensIn)
+	tokOut := max(0, in.TokensOut)
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE canvas_queue_jobs
+		SET log_text = CASE WHEN ? != '' THEN ? ELSE log_text END,
+		    diff_text = CASE WHEN ? != '' THEN ? ELSE diff_text END,
+		    tokens_in = MAX(tokens_in, ?),
+		    tokens_out = MAX(tokens_out, ?),
+		    updated_at = ?
+		WHERE id = ? AND status = ?`,
+		in.LogText, in.LogText, in.DiffText, in.DiffText, tokIn, tokOut, nowRFC3339(), id, QueueStatusRunning)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		ok, rerr := rowExistsTx(ctx, tx, "canvas_queue_jobs", id)
+		if rerr != nil {
+			return rerr
+		}
+		if !ok {
+			return fmt.Errorf("fabrik: queue job %s not found", id)
+		}
+	}
+	return tx.Commit()
+}
+
+// CancelQueueJobIfActive atomically cancels a queued or running job without overwriting terminal states.
+func CancelQueueJobIfActive(ctx context.Context, id, reason string) (QueueJob, bool, error) {
+	id, err := requireID(id, "queue job")
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	defer cleanup()
+
+	now := nowRFC3339()
+	trimmedReason := strings.TrimSpace(reason)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE canvas_queue_jobs
+		SET status = ?,
+		    error_text = CASE WHEN ? != '' THEN ? ELSE error_text END,
+		    finished_at = COALESCE(finished_at, ?),
+		    updated_at = ?
+		WHERE id = ? AND status IN (?, ?)`,
+		QueueStatusCancelled, trimmedReason, trimmedReason, now, now, id, QueueStatusQueued, QueueStatusRunning)
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	job, err := getQueueJobTx(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return QueueJob{}, false, fmt.Errorf("fabrik: queue job %s not found", id)
+	}
+	if err != nil {
+		return QueueJob{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueueJob{}, false, err
+	}
+	return job, n == 1, nil
+}

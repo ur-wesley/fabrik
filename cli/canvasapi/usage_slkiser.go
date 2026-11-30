@@ -1,0 +1,1300 @@
+package canvasapi
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// QuotaWindow is one live quota meter for a supported plan provider.
+type QuotaWindow struct {
+	Label       string `json:"label"`
+	PercentLeft int    `json:"percent_left"`
+	ResetsAt    string `json:"resets_at,omitempty"`
+	ValueLabel  string `json:"value_label,omitempty"`
+}
+
+// QuotaProvider groups live quota windows and status for one supported provider.
+type QuotaProvider struct {
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Supported bool          `json:"supported"`
+	Windows   []QuotaWindow `json:"windows"`
+	Note      string        `json:"note,omitempty"`
+}
+
+// Overridable URLs for httptest unit tests.
+var (
+	copilotInternalUserURL    = "https://api.github.com/copilot_internal/user"
+	minimaxIntlQuotaURL       = "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+	minimaxChinaQuotaURL      = "https://api.minimaxi.com/v1/token_plan/remains"
+	openaiUsageURL            = "https://chatgpt.com/backend-api/wham/usage"
+	anthropicUsageURL         = "https://api.anthropic.com/api/oauth/usage"
+	zaiQuotaURL               = "https://api.z.ai/api/monitor/usage/quota/limit"
+	zhipuQuotaURL             = "https://bigmodel.cn/api/monitor/usage/quota/limit"
+	kimiUsageURL              = "https://api.kimi.com/coding/v1/usages"
+	mistralBudgetURL          = "https://api.mistral.ai/v1/billing/budget"
+	syntheticQuotaURL         = "https://api.synthetic.new/v2/quotas"
+	chutesQuotaURL            = "https://api.chutes.ai/users/me/quota_usage/me"
+	antigravityFetchModelsURL = "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"
+)
+
+type opencodeAuthEntry struct {
+	Type      string          `json:"type"`
+	Access    string          `json:"access"`
+	Refresh   string          `json:"refresh"`
+	Expires   int64           `json:"expires"`
+	Key       string          `json:"key"`
+	AccountID string          `json:"accountId"`
+	Server    string          `json:"server"`
+	OrgID     string          `json:"orgID"`
+	Metadata  json.RawMessage `json:"metadata"`
+}
+
+func opencodeAuthFilePaths() []string {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_OPENCODE_AUTH_FILE")); p != "" {
+		return []string{p}
+	}
+	var paths []string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		paths = append(paths, filepath.Join(xdg, "opencode", "auth.json"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".local", "share", "opencode", "auth.json"))
+		if runtime.GOOS == "darwin" {
+			paths = append(paths, filepath.Join(home, "Library", "Application Support", "opencode", "auth.json"))
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			paths = append(paths, filepath.Join(appData, "opencode", "auth.json"))
+		}
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "opencode", "auth.json"))
+		}
+	}
+	return paths
+}
+
+func opencodeDBFilePaths() []string {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_OPENCODE_DB_FILE")); p != "" {
+		return []string{p}
+	}
+	// Keep auth.json-only unit tests isolated from the host OpenCode SQLite DB.
+	if strings.TrimSpace(os.Getenv("FABRIK_OPENCODE_AUTH_FILE")) != "" {
+		return nil
+	}
+	var paths []string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		paths = append(paths, filepath.Join(xdg, "opencode", "opencode.db"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".local", "share", "opencode", "opencode.db"))
+		if runtime.GOOS == "darwin" {
+			paths = append(paths, filepath.Join(home, "Library", "Application Support", "opencode", "opencode.db"))
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			paths = append(paths, filepath.Join(appData, "opencode", "opencode.db"))
+		}
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "opencode", "opencode.db"))
+		}
+	}
+	return paths
+}
+
+func readOpenCodeDBCredentials(out map[string]opencodeAuthEntry) {
+	for _, p := range opencodeDBFilePaths() {
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		db, err := sql.Open("sqlite", p)
+		if err != nil {
+			continue
+		}
+		db.SetMaxOpenConns(1)
+		_, _ = db.Exec("PRAGMA query_only = ON")
+		_, _ = db.Exec("PRAGMA busy_timeout = 2000")
+		rows, err := db.Query(`SELECT integration_id, value FROM credential WHERE integration_id IS NOT NULL AND integration_id != '' AND (active IS NULL OR active = 1) ORDER BY time_updated ASC`)
+		if err != nil {
+			_ = db.Close()
+			continue
+		}
+		found := false
+		for rows.Next() {
+			var integrationID, valJSON string
+			if err := rows.Scan(&integrationID, &valJSON); err != nil {
+				continue
+			}
+			var entry opencodeAuthEntry
+			if err := json.Unmarshal([]byte(valJSON), &entry); err != nil {
+				continue
+			}
+			id := strings.TrimSpace(integrationID)
+			if id != "" {
+				out[id] = entry
+				found = true
+			}
+		}
+		_ = rows.Close()
+		_ = db.Close()
+		if found {
+			return
+		}
+	}
+}
+
+func readOpenCodeAuthMap() map[string]opencodeAuthEntry {
+	merged := map[string]opencodeAuthEntry{}
+	for _, p := range opencodeAuthFilePaths() {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var out map[string]opencodeAuthEntry
+		if err := json.Unmarshal(b, &out); err == nil && len(out) > 0 {
+			for k, v := range out {
+				merged[k] = v
+			}
+			break
+		}
+	}
+	readOpenCodeDBCredentials(merged)
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+func firstNonEmptyEnv(names ...string) string {
+	for _, name := range names {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func firstAuthKey(auth map[string]opencodeAuthEntry, keys ...string) (opencodeAuthEntry, bool) {
+	for _, k := range keys {
+		if entry, ok := auth[k]; ok {
+			return entry, true
+		}
+	}
+	return opencodeAuthEntry{}, false
+}
+
+func authAPIKey(auth map[string]opencodeAuthEntry, authKeys []string, envNames []string) string {
+	if v := firstNonEmptyEnv(envNames...); v != "" {
+		return v
+	}
+	if entry, ok := firstAuthKey(auth, authKeys...); ok {
+		if v := strings.TrimSpace(entry.Key); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(entry.Access); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func clampPercentInt(v float64) int {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	r := int(math.Round(v))
+	if r < 0 {
+		return 0
+	}
+	if r > 100 {
+		return 100
+	}
+	return r
+}
+
+func doQuotaHTTP(ctx context.Context, method, url string, bodyBytes []byte, headers map[string]string) ([]byte, int, error) {
+	c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
+	defer cancel()
+	var bodyReader io.Reader
+	if len(bodyBytes) > 0 {
+		bodyReader = bytes.NewReader(bodyBytes)
+	}
+	req, err := http.NewRequestWithContext(c, method, url, bodyReader)
+	if err != nil {
+		return nil, 0, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return body, resp.StatusCode, nil
+}
+
+func doQuotaHTTPGet(ctx context.Context, url string, headers map[string]string) ([]byte, int, error) {
+	return doQuotaHTTP(ctx, http.MethodGet, url, nil, headers)
+}
+
+func probeCopilotQuotaNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	entry, ok := firstAuthKey(auth, "github-copilot", "copilot", "copilot-chat", "github-copilot-chat")
+	if !ok {
+		return QuotaProvider{}, false
+	}
+	tok := strings.TrimSpace(entry.Access)
+	if tok == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, copilotInternalUserURL, map[string]string{
+		"Accept":               "application/vnd.github+json",
+		"Authorization":        "Bearer " + tok,
+		"X-GitHub-Api-Version": "2022-11-28",
+		"User-Agent":           "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows, _ := parseCopilotInternalUserJSON(body)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{
+		ID:        "copilot",
+		Name:      "GitHub Copilot",
+		Supported: true,
+		Windows:   windows,
+	}, true
+}
+
+type copilotSnapshot struct {
+	HasQuota         bool     `json:"has_quota"`
+	Unlimited        bool     `json:"unlimited"`
+	Entitlement      float64  `json:"entitlement"`
+	Remaining        float64  `json:"remaining"`
+	QuotaRemaining   float64  `json:"quota_remaining"`
+	PercentRemaining *float64 `json:"percent_remaining"`
+}
+
+func parseCopilotInternalUserJSON(body []byte) ([]QuotaWindow, string) {
+	var payload struct {
+		CopilotPlan       string                     `json:"copilot_plan"`
+		AccessTypeSKU     string                     `json:"access_type_sku"`
+		QuotaResetDateUTC string                     `json:"quota_reset_date_utc"`
+		QuotaResetDate    string                     `json:"quota_reset_date"`
+		LimitedResetDate  string                     `json:"limited_user_reset_date"`
+		QuotaSnapshots    map[string]copilotSnapshot `json:"quota_snapshots"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "Failed to parse GitHub Copilot quota response"
+	}
+	plan := strings.ToLower(strings.TrimSpace(payload.CopilotPlan))
+	sku := strings.ToLower(strings.TrimSpace(payload.AccessTypeSKU))
+	if plan == "free" || strings.HasPrefix(sku, "free_") {
+		return nil, "Copilot Free tier (no paid plan)"
+	}
+	resetAt := normalizeCopilotResetISO(payload.QuotaResetDateUTC)
+	if resetAt == "" {
+		resetAt = normalizeCopilotResetISO(payload.QuotaResetDate)
+	}
+	if resetAt == "" {
+		resetAt = normalizeCopilotResetISO(payload.LimitedResetDate)
+	}
+	ordered := []struct {
+		key   string
+		label string
+	}{
+		{key: "premium_interactions", label: "Premium requests"},
+		{key: "chat", label: "Chat"},
+		{key: "completions", label: "Completions"},
+	}
+	var windows []QuotaWindow
+	for _, spec := range ordered {
+		snap, ok := payload.QuotaSnapshots[spec.key]
+		if !ok {
+			continue
+		}
+		if !snap.Unlimited && !snap.HasQuota && snap.Entitlement <= 0 {
+			continue
+		}
+		pctLeft := 100
+		if !snap.Unlimited {
+			if snap.PercentRemaining != nil {
+				pctLeft = clampPercentInt(*snap.PercentRemaining)
+			} else if snap.Entitlement > 0 {
+				rem := snap.Remaining
+				if rem == 0 && snap.QuotaRemaining > 0 {
+					rem = snap.QuotaRemaining
+				}
+				pctLeft = clampPercentInt((rem / snap.Entitlement) * 100)
+			}
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       spec.label,
+			PercentLeft: pctLeft,
+			ResetsAt:    resetAt,
+		})
+	}
+	if len(windows) == 0 {
+		return nil, "No active Copilot quota snapshots"
+	}
+	return windows, ""
+}
+
+func normalizeCopilotResetISO(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if len(raw) == 10 && raw[4] == '-' && raw[7] == '-' {
+		return raw + "T00:00:00Z"
+	}
+	return raw
+}
+
+func probeMiniMaxQuotaNative(ctx context.Context, auth map[string]opencodeAuthEntry, china bool) (QuotaProvider, bool) {
+	id := "minimax-coding-plan"
+	name := "MiniMax Coding Plan"
+	url := minimaxIntlQuotaURL
+	authKeys := []string{"minimax-coding-plan", "minimax"}
+	envNames := []string{"MINIMAX_CODING_PLAN_API_KEY", "MINIMAX_API_KEY"}
+	if china {
+		id = "minimax-china-coding-plan"
+		name = "MiniMax Coding Plan (CN)"
+		url = minimaxChinaQuotaURL
+		authKeys = []string{"minimax-china-coding-plan", "minimax-cn-coding-plan", "minimax-cn"}
+		envNames = []string{"MINIMAX_CHINA_CODING_PLAN_API_KEY"}
+	}
+	key := authAPIKey(auth, authKeys, envNames)
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, url, map[string]string{
+		"Authorization": "Bearer " + key,
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows, _ := parseMiniMaxQuotaJSON(body, china)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: id, Name: name, Supported: true, Windows: windows}, true
+}
+
+func parseMiniMaxQuotaJSON(body []byte, countIsUsed bool) ([]QuotaWindow, string) {
+	var payload struct {
+		BaseResp struct {
+			StatusCode int    `json:"status_code"`
+			StatusMsg  string `json:"status_msg"`
+		} `json:"base_resp"`
+		ModelRemains []struct {
+			ModelName            string `json:"model_name"`
+			CurrentIntervalTotal int    `json:"current_interval_total_count"`
+			CurrentIntervalCount int    `json:"current_interval_usage_count"`
+			RemainsTimeMs        int64  `json:"remains_time"`
+			CurrentWeeklyTotal   int    `json:"current_weekly_total_count"`
+			CurrentWeeklyCount   int    `json:"current_weekly_usage_count"`
+			WeeklyRemainsTimeMs  int64  `json:"weekly_remains_time"`
+		} `json:"model_remains"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "Failed to parse MiniMax quota response"
+	}
+	if payload.BaseResp.StatusCode != 0 {
+		msg := strings.TrimSpace(payload.BaseResp.StatusMsg)
+		if msg == "" {
+			msg = fmt.Sprintf("MiniMax status %d", payload.BaseResp.StatusCode)
+		}
+		return nil, msg
+	}
+	for _, m := range payload.ModelRemains {
+		lower := strings.ToLower(strings.TrimSpace(m.ModelName))
+		if !strings.HasPrefix(lower, "minimax-m") {
+			continue
+		}
+		var windows []QuotaWindow
+		if m.CurrentIntervalTotal > 0 {
+			rem := m.CurrentIntervalCount
+			if countIsUsed {
+				rem = m.CurrentIntervalTotal - m.CurrentIntervalCount
+			}
+			windows = append(windows, QuotaWindow{
+				Label:       "5h",
+				PercentLeft: clampPercentInt((float64(rem) / float64(m.CurrentIntervalTotal)) * 100),
+				ResetsAt:    msOffsetToISO(m.RemainsTimeMs),
+			})
+		}
+		if m.CurrentWeeklyTotal > 0 {
+			rem := m.CurrentWeeklyCount
+			if countIsUsed {
+				rem = m.CurrentWeeklyTotal - m.CurrentWeeklyCount
+			}
+			windows = append(windows, QuotaWindow{
+				Label:       "Weekly",
+				PercentLeft: clampPercentInt((float64(rem) / float64(m.CurrentWeeklyTotal)) * 100),
+				ResetsAt:    msOffsetToISO(m.WeeklyRemainsTimeMs),
+			})
+		}
+		if len(windows) > 0 {
+			return windows, ""
+		}
+	}
+	return nil, "No MiniMax coding plan quota windows"
+}
+
+func msOffsetToISO(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.Now().UTC().Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339)
+}
+
+func extractChatGPTAccountIDFromJWT(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Auth struct {
+			AccountID string `json:"chatgpt_account_id"`
+		} `json:"https://api.openai.com/auth"`
+	}
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.Auth.AccountID)
+}
+
+func probeOpenAIQuotaNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	var found *opencodeAuthEntry
+	for _, k := range []string{"openai", "codex", "chatgpt"} {
+		if e, ok := auth[k]; ok && e.Type == "oauth" && strings.TrimSpace(e.Access) != "" {
+			copyE := e
+			found = &copyE
+			break
+		}
+	}
+	if found == nil {
+		return QuotaProvider{}, false
+	}
+	if found.Expires > 0 && found.Expires < time.Now().UnixMilli() {
+		return QuotaProvider{}, false
+	}
+	headers := map[string]string{
+		"Authorization": "Bearer " + strings.TrimSpace(found.Access),
+		"User-Agent":    "fabrik-quota/1.0",
+	}
+	acctID := extractChatGPTAccountIDFromJWT(found.Access)
+	if acctID == "" {
+		acctID = strings.TrimSpace(found.AccountID)
+	}
+	if acctID != "" {
+		headers["ChatGPT-Account-Id"] = acctID
+	}
+	body, status, err := doQuotaHTTPGet(ctx, openaiUsageURL, headers)
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows, _ := parseOpenAIUsageJSON(body)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: "openai", Name: "OpenAI", Supported: true, Windows: windows}, true
+}
+
+type openaiRateWindow struct {
+	UsedPercent       float64 `json:"used_percent"`
+	ResetAt           int64   `json:"reset_at"`
+	ResetAfterSeconds int64   `json:"reset_after_seconds"`
+}
+
+func (w openaiRateWindow) resetISO() string {
+	if w.ResetAt > 0 {
+		return time.Unix(w.ResetAt, 0).UTC().Format(time.RFC3339)
+	}
+	if w.ResetAfterSeconds > 0 {
+		return time.Now().UTC().Add(time.Duration(w.ResetAfterSeconds) * time.Second).Format(time.RFC3339)
+	}
+	return ""
+}
+
+func parseOpenAIUsageJSON(body []byte) ([]QuotaWindow, string) {
+	var payload struct {
+		PlanType  string `json:"plan_type"`
+		RateLimit struct {
+			PrimaryWindow   *openaiRateWindow `json:"primary_window"`
+			SecondaryWindow *openaiRateWindow `json:"secondary_window"`
+		} `json:"rate_limit"`
+		CodeReviewRateLimit struct {
+			PrimaryWindow *openaiRateWindow `json:"primary_window"`
+		} `json:"code_review_rate_limit"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "Failed to parse OpenAI usage response"
+	}
+	if strings.EqualFold(strings.TrimSpace(payload.PlanType), "free") {
+		return nil, "OpenAI Free tier (no active plan)"
+	}
+	var windows []QuotaWindow
+	if p := payload.RateLimit.PrimaryWindow; p != nil {
+		windows = append(windows, QuotaWindow{Label: "5h", PercentLeft: clampPercentInt(100 - p.UsedPercent), ResetsAt: p.resetISO()})
+	}
+	if s := payload.RateLimit.SecondaryWindow; s != nil {
+		windows = append(windows, QuotaWindow{Label: "Weekly", PercentLeft: clampPercentInt(100 - s.UsedPercent), ResetsAt: s.resetISO()})
+	}
+	if c := payload.CodeReviewRateLimit.PrimaryWindow; c != nil {
+		windows = append(windows, QuotaWindow{Label: "Code Review", PercentLeft: clampPercentInt(100 - c.UsedPercent), ResetsAt: c.resetISO()})
+	}
+	if len(windows) == 0 {
+		return nil, "No OpenAI quota windows"
+	}
+	return windows, ""
+}
+
+func readClaudeOAuthToken(auth map[string]opencodeAuthEntry) string {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_CLAUDE_CREDENTIALS_FILE")); p != "" {
+		if tok := readClaudeCredentialsFile(p); tok != "" {
+			return tok
+		}
+	} else if home, err := os.UserHomeDir(); err == nil {
+		if tok := readClaudeCredentialsFile(filepath.Join(home, ".claude", ".credentials.json")); tok != "" {
+			return tok
+		}
+	}
+	if e, ok := auth["anthropic"]; ok && e.Type == "oauth" {
+		return strings.TrimSpace(e.Access)
+	}
+	return ""
+}
+
+type claudeCredentialsInfo struct {
+	AccessToken      string
+	SubscriptionType string
+}
+
+func readClaudeCredentialsInfo(path string) claudeCredentialsInfo {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return claudeCredentialsInfo{}
+	}
+	var raw struct {
+		ClaudeAiOauth struct {
+			AccessToken      string `json:"accessToken"`
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"claudeAiOauth"`
+		OAuth struct {
+			AccessToken      string `json:"accessToken"`
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"oauth"`
+		AccessToken      string `json:"accessToken"`
+		SubscriptionType string `json:"subscriptionType"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return claudeCredentialsInfo{}
+	}
+	sub := strings.TrimSpace(raw.ClaudeAiOauth.SubscriptionType)
+	if sub == "" {
+		sub = strings.TrimSpace(raw.OAuth.SubscriptionType)
+	}
+	if sub == "" {
+		sub = strings.TrimSpace(raw.SubscriptionType)
+	}
+	for _, s := range []string{raw.ClaudeAiOauth.AccessToken, raw.OAuth.AccessToken, raw.AccessToken} {
+		if t := strings.TrimSpace(s); t != "" {
+			return claudeCredentialsInfo{AccessToken: t, SubscriptionType: sub}
+		}
+	}
+	return claudeCredentialsInfo{}
+}
+
+func readClaudeCredentialsFile(path string) string {
+	return readClaudeCredentialsInfo(path).AccessToken
+}
+
+func readClaudeOAuthInfoForSources(auth map[string]opencodeAuthEntry, allowClaudeCLI, allowOpenCodeAuth bool) claudeCredentialsInfo {
+	if allowClaudeCLI {
+		if p := strings.TrimSpace(os.Getenv("FABRIK_CLAUDE_CREDENTIALS_FILE")); p != "" {
+			if info := readClaudeCredentialsInfo(p); info.AccessToken != "" {
+				return info
+			}
+		} else if home, err := os.UserHomeDir(); err == nil {
+			if info := readClaudeCredentialsInfo(filepath.Join(home, ".claude", ".credentials.json")); info.AccessToken != "" {
+				return info
+			}
+		}
+	}
+	if allowOpenCodeAuth {
+		if e, ok := auth["anthropic"]; ok && e.Type == "oauth" {
+			return claudeCredentialsInfo{AccessToken: strings.TrimSpace(e.Access)}
+		}
+	}
+	return claudeCredentialsInfo{}
+}
+
+func readClaudeOAuthTokenForSources(auth map[string]opencodeAuthEntry, allowClaudeCLI, allowOpenCodeAuth bool) string {
+	return readClaudeOAuthInfoForSources(auth, allowClaudeCLI, allowOpenCodeAuth).AccessToken
+}
+
+func probeAnthropicQuotaNative(ctx context.Context, auth map[string]opencodeAuthEntry, allowClaudeCLI, allowOpenCodeAuth bool) (QuotaProvider, bool) {
+	info := readClaudeOAuthInfoForSources(auth, allowClaudeCLI, allowOpenCodeAuth)
+	if info.AccessToken == "" {
+		return QuotaProvider{}, false
+	}
+	if strings.EqualFold(info.SubscriptionType, "free") {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, anthropicUsageURL, map[string]string{
+		"Authorization":  "Bearer " + info.AccessToken,
+		"anthropic-beta": "oauth-2025-04-20",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows, _ := parseAnthropicUsageJSON(body)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: "anthropic", Name: "Anthropic", Supported: true, Windows: windows}, true
+}
+
+type anthropicQuotaWindow struct {
+	Utilization *float64 `json:"utilization"`
+	ResetsAt    string   `json:"resets_at"`
+}
+
+func parseAnthropicUsageJSON(body []byte) ([]QuotaWindow, string) {
+	var payload struct {
+		FiveHour       *anthropicQuotaWindow `json:"five_hour"`
+		SevenDay       *anthropicQuotaWindow `json:"seven_day"`
+		SevenDaySonnet *anthropicQuotaWindow `json:"seven_day_sonnet"`
+		SevenDayOpus   *anthropicQuotaWindow `json:"seven_day_opus"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "Failed to parse Anthropic usage response"
+	}
+	specs := []struct {
+		label string
+		w     *anthropicQuotaWindow
+	}{
+		{"5h", payload.FiveHour},
+		{"Weekly", payload.SevenDay},
+		{"Weekly Sonnet", payload.SevenDaySonnet},
+		{"Weekly Opus", payload.SevenDayOpus},
+	}
+	var windows []QuotaWindow
+	for _, s := range specs {
+		if s.w == nil || s.w.Utilization == nil {
+			continue
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       s.label,
+			PercentLeft: clampPercentInt(100 - *s.w.Utilization),
+			ResetsAt:    strings.TrimSpace(s.w.ResetsAt),
+		})
+	}
+	if len(windows) == 0 {
+		return nil, "No Anthropic quota windows"
+	}
+	return windows, ""
+}
+
+func probeZaiOrZhipuNative(ctx context.Context, auth map[string]opencodeAuthEntry, zhipu bool) (QuotaProvider, bool) {
+	id, name, url := "zai", "Z.ai", zaiQuotaURL
+	authKeys := []string{"zai-coding-plan", "zai"}
+	envNames := []string{"ZAI_API_KEY", "ZAI_CODING_PLAN_API_KEY"}
+	if zhipu {
+		id, name, url = "zhipu", "Zhipu", zhipuQuotaURL
+		authKeys = []string{"zhipu-coding-plan", "zhipu"}
+		envNames = []string{"ZHIPU_API_KEY"}
+	}
+	key := authAPIKey(auth, authKeys, envNames)
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, url, map[string]string{
+		"Authorization": key,
+		"Content-Type":  "application/json",
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	var payload struct {
+		Data struct {
+			Limits []struct {
+				Type          string  `json:"type"`
+				Unit          int     `json:"unit"`
+				Percentage    float64 `json:"percentage"`
+				NextResetTime int64   `json:"nextResetTime"`
+			} `json:"limits"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return QuotaProvider{}, false
+	}
+	var windows []QuotaWindow
+	for _, l := range payload.Data.Limits {
+		label := ""
+		switch {
+		case l.Type == "TOKENS_LIMIT" && l.Unit == 3:
+			label = "5h"
+		case l.Type == "TOKENS_LIMIT" && l.Unit == 6:
+			label = "Weekly"
+		case l.Type == "TIME_LIMIT":
+			label = "MCP"
+		default:
+			continue
+		}
+		var resetISO string
+		if l.NextResetTime > 0 {
+			resetISO = time.UnixMilli(l.NextResetTime).UTC().Format(time.RFC3339)
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       label,
+			PercentLeft: clampPercentInt(100 - l.Percentage),
+			ResetsAt:    resetISO,
+		})
+	}
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: id, Name: name, Supported: true, Windows: windows}, true
+}
+
+type mistralBudgetDetail struct {
+	UsagePercentage float64  `json:"usage_percentage"`
+	InitialBudget   *float64 `json:"initial_budget"`
+	ResetAt         string   `json:"reset_at"`
+}
+
+func parseMistralBudgetJSON(body []byte) ([]QuotaWindow, string) {
+	var payload struct {
+		APIBudget  *mistralBudgetDetail `json:"api_budget"`
+		VibeBudget *mistralBudgetDetail `json:"vibe_budget"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "Failed to parse Mistral budget response"
+	}
+	var windows []QuotaWindow
+	appendBudget := func(label string, detail *mistralBudgetDetail) {
+		if detail == nil {
+			return
+		}
+		if detail.InitialBudget != nil && *detail.InitialBudget <= 0 && detail.UsagePercentage <= 0 {
+			return
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       label,
+			PercentLeft: clampPercentInt(100 - detail.UsagePercentage),
+			ResetsAt:    strings.TrimSpace(detail.ResetAt),
+		})
+	}
+	appendBudget("API", payload.APIBudget)
+	appendBudget("Vibe", payload.VibeBudget)
+	if len(windows) == 0 {
+		return nil, "No Mistral budget exposed for this account"
+	}
+	return windows, ""
+}
+
+func probeMistralQuotaNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	key := authAPIKey(auth, []string{"mistral"}, []string{"MISTRAL_API_KEY"})
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, mistralBudgetURL, map[string]string{
+		"Authorization": "Bearer " + key,
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows, _ := parseMistralBudgetJSON(body)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: "mistral", Name: "Mistral", Supported: true, Windows: windows}, true
+}
+
+func probeKimiNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	key := authAPIKey(auth, []string{"kimi-for-coding", "kimi-code", "kimi"}, []string{"KIMI_API_KEY", "KIMI_CODE_API_KEY"})
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, kimiUsageURL, map[string]string{
+		"Authorization": "Bearer " + key,
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	var payload struct {
+		Usage *struct {
+			Limit float64 `json:"limit"`
+			Used  float64 `json:"used"`
+			Reset string  `json:"reset_at"`
+		} `json:"usage"`
+		Limits []struct {
+			Name   string `json:"name"`
+			Detail *struct {
+				Limit float64 `json:"limit"`
+				Used  float64 `json:"used"`
+				Reset string  `json:"reset_at"`
+			} `json:"detail"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return QuotaProvider{}, false
+	}
+	var windows []QuotaWindow
+	if payload.Usage != nil && payload.Usage.Limit > 0 {
+		windows = append(windows, QuotaWindow{
+			Label:       "Weekly",
+			PercentLeft: clampPercentInt(((payload.Usage.Limit - payload.Usage.Used) / payload.Usage.Limit) * 100),
+			ResetsAt:    payload.Usage.Reset,
+		})
+	}
+	for _, l := range payload.Limits {
+		if l.Detail != nil && l.Detail.Limit > 0 {
+			label := strings.TrimSpace(l.Name)
+			if label == "" {
+				label = "Limit"
+			}
+			windows = append(windows, QuotaWindow{
+				Label:       label,
+				PercentLeft: clampPercentInt(((l.Detail.Limit - l.Detail.Used) / l.Detail.Limit) * 100),
+				ResetsAt:    l.Detail.Reset,
+			})
+		}
+	}
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: "kimi-for-coding", Name: "Kimi Code", Supported: true, Windows: windows}, true
+}
+
+func probeSyntheticNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	key := authAPIKey(auth, []string{"synthetic"}, []string{"SYNTHETIC_API_KEY"})
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, syntheticQuotaURL, map[string]string{
+		"Authorization": "Bearer " + key,
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	var payload struct {
+		RollingFiveHourLimit *struct {
+			Max       float64 `json:"max"`
+			Remaining float64 `json:"remaining"`
+			NextTick  string  `json:"nextTickAt"`
+		} `json:"rollingFiveHourLimit"`
+		WeeklyTokenLimit *struct {
+			PercentRemaining *float64 `json:"percentRemaining"`
+			NextTick         string   `json:"nextTickAt"`
+		} `json:"weeklyTokenLimit"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return QuotaProvider{}, false
+	}
+	var windows []QuotaWindow
+	if r := payload.RollingFiveHourLimit; r != nil && r.Max > 0 {
+		windows = append(windows, QuotaWindow{
+			Label:       "5h",
+			PercentLeft: clampPercentInt((r.Remaining / r.Max) * 100),
+			ResetsAt:    strings.TrimSpace(r.NextTick),
+		})
+	}
+	if w := payload.WeeklyTokenLimit; w != nil && w.PercentRemaining != nil {
+		windows = append(windows, QuotaWindow{
+			Label:       "Weekly",
+			PercentLeft: clampPercentInt(*w.PercentRemaining),
+			ResetsAt:    strings.TrimSpace(w.NextTick),
+		})
+	}
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{ID: "synthetic", Name: "Synthetic", Supported: true, Windows: windows}, true
+}
+
+func probeChutesNative(ctx context.Context, auth map[string]opencodeAuthEntry) (QuotaProvider, bool) {
+	key := authAPIKey(auth, []string{"chutes", "chutes-ai"}, []string{"CHUTES_API_KEY"})
+	if key == "" {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTPGet(ctx, chutesQuotaURL, map[string]string{
+		"Authorization": "Bearer " + key,
+		"User-Agent":    "fabrik-quota/1.0",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	var payload struct {
+		Used  float64 `json:"used"`
+		Quota float64 `json:"quota"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Quota <= 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{
+		ID:        "chutes",
+		Name:      "Chutes",
+		Supported: true,
+		Windows: []QuotaWindow{{
+			Label:       "Daily",
+			PercentLeft: clampPercentInt(((payload.Quota - payload.Used) / payload.Quota) * 100),
+		}},
+	}, true
+}
+
+func findACPUsage(acpProviders []ProviderUsage, provider string) (ProviderUsage, bool) {
+	for _, p := range acpProviders {
+		if strings.EqualFold(p.Provider, provider) {
+			return p, true
+		}
+	}
+	return ProviderUsage{}, false
+}
+
+func isClaudeNonPlanAuth(u ProviderUsage) bool {
+	tier := strings.ToLower(strings.TrimSpace(u.PlanTier))
+	if tier == "free" {
+		return true
+	}
+	if len(u.AuthProviders) > 0 && tier == "" {
+		method := strings.ToLower(strings.TrimSpace(u.AuthProviders[0]))
+		if method == "api_key" || method == "apikey" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildCursorQuotaProvider(acpProviders []ProviderUsage) (QuotaProvider, bool) {
+	p, ok := findACPUsage(acpProviders, "cursor")
+	if !ok || !p.Enabled || !p.Installed || !p.Authenticated {
+		return QuotaProvider{}, false
+	}
+	tier := strings.ToLower(strings.TrimSpace(p.PlanTier))
+	if p.PlanIncludedLimitCents <= 0 && (tier == "free" || tier == "hobby") {
+		return QuotaProvider{}, false
+	}
+	var windows []QuotaWindow
+	if p.PlanTotalPercentUsed > 0 || p.PlanIncludedLimitCents > 0 {
+		pctLeft := 100 - p.PlanTotalPercentUsed
+		if p.PlanTotalPercentUsed == 0 && p.PlanIncludedLimitCents > 0 {
+			pctLeft = (float64(p.PlanIncludedRemainingCents) / float64(p.PlanIncludedLimitCents)) * 100
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       "Included usage",
+			PercentLeft: clampPercentInt(pctLeft),
+			ResetsAt:    p.BillingCycleEnd,
+		})
+	}
+	if p.PlanAutoPercentUsed > 0 {
+		windows = append(windows, QuotaWindow{
+			Label:       "Auto models",
+			PercentLeft: clampPercentInt(100 - p.PlanAutoPercentUsed),
+			ResetsAt:    p.BillingCycleEnd,
+		})
+	}
+	if p.PlanAPIPercentUsed > 0 {
+		windows = append(windows, QuotaWindow{
+			Label:       "API models",
+			PercentLeft: clampPercentInt(100 - p.PlanAPIPercentUsed),
+			ResetsAt:    p.BillingCycleEnd,
+		})
+	}
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{
+		ID:        "cursor",
+		Name:      "Cursor",
+		Supported: true,
+		Windows:   windows,
+	}, true
+}
+
+func parseAntigravityTokenJSON(raw string) (accessToken string, expired bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	var payload struct {
+		AccessToken      string `json:"access_token"`
+		AccessTokenCamel string `json:"accessToken"`
+		Expiry           string `json:"expiry"`
+		Token            struct {
+			AccessToken string `json:"access_token"`
+			Expiry      string `json:"expiry"`
+		} `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return "", false
+	}
+	tok := strings.TrimSpace(payload.Token.AccessToken)
+	expStr := strings.TrimSpace(payload.Token.Expiry)
+	if tok == "" {
+		tok = strings.TrimSpace(payload.AccessToken)
+		expStr = strings.TrimSpace(payload.Expiry)
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(payload.AccessTokenCamel)
+	}
+	if tok == "" {
+		return "", false
+	}
+	if expStr != "" {
+		if t, err := time.Parse(time.RFC3339, expStr); err == nil && time.Now().After(t.Add(-30*time.Second)) {
+			return tok, true
+		}
+	}
+	return tok, false
+}
+
+func readAntigravityAccessToken() (string, bool) {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")); p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", false
+		}
+		return parseAntigravityTokenJSON(string(b))
+	}
+	raw := readSystemAntigravityKeyring()
+	return parseAntigravityTokenJSON(raw)
+}
+
+func antigravityQuotaBucket(modelID string) string {
+	id := strings.ToLower(strings.TrimSpace(modelID))
+	switch {
+	case strings.HasPrefix(id, "claude-") || strings.HasPrefix(id, "gpt-"):
+		return "Claude / GPT-OSS"
+	case strings.HasPrefix(id, "gemini-") && strings.Contains(id, "flash"):
+		return "Gemini Flash"
+	case strings.HasPrefix(id, "gemini-") && (strings.Contains(id, "pro") || strings.Contains(id, "hydrogen")):
+		return "Gemini Pro"
+	default:
+		return ""
+	}
+}
+
+func parseAntigravityModelsQuotaJSON(body []byte) []QuotaWindow {
+	var payload struct {
+		Models map[string]struct {
+			DisplayName string `json:"displayName"`
+			IsInternal  bool   `json:"isInternal"`
+			QuotaInfo   *struct {
+				RemainingFraction *float64 `json:"remainingFraction"`
+				ResetTime         string   `json:"resetTime"`
+			} `json:"quotaInfo"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || len(payload.Models) == 0 {
+		return nil
+	}
+	type bucketAgg struct {
+		minFraction float64
+		resetTime   string
+		seen        bool
+	}
+	buckets := map[string]*bucketAgg{}
+	for id, m := range payload.Models {
+		if m.IsInternal || strings.HasPrefix(strings.ToLower(id), "tab_") || strings.TrimSpace(m.DisplayName) == "" {
+			continue
+		}
+		if m.QuotaInfo == nil || m.QuotaInfo.RemainingFraction == nil {
+			continue
+		}
+		bucket := antigravityQuotaBucket(id)
+		if bucket == "" {
+			continue
+		}
+		frac := *m.QuotaInfo.RemainingFraction
+		if frac < 0 {
+			frac = 0
+		}
+		if frac > 1 {
+			frac = 1
+		}
+		reset := strings.TrimSpace(m.QuotaInfo.ResetTime)
+		agg, ok := buckets[bucket]
+		if !ok {
+			buckets[bucket] = &bucketAgg{minFraction: frac, resetTime: reset, seen: true}
+			continue
+		}
+		if frac < agg.minFraction {
+			agg.minFraction = frac
+		}
+		if agg.resetTime == "" && reset != "" {
+			agg.resetTime = reset
+		}
+	}
+	ordered := []string{"Gemini Pro", "Gemini Flash", "Claude / GPT-OSS"}
+	var windows []QuotaWindow
+	for _, label := range ordered {
+		agg, ok := buckets[label]
+		if !ok || !agg.seen {
+			continue
+		}
+		windows = append(windows, QuotaWindow{
+			Label:       label,
+			PercentLeft: clampPercentInt(agg.minFraction * 100),
+			ResetsAt:    agg.resetTime,
+		})
+	}
+	return windows
+}
+
+func probeAntigravityQuotaNative(ctx context.Context, acpProviders []ProviderUsage) (QuotaProvider, bool) {
+	ag, ok := findACPUsage(acpProviders, "antigravity")
+	if !ok || !ag.Enabled || !ag.Installed || !ag.Authenticated {
+		return QuotaProvider{}, false
+	}
+	tok, expired := readAntigravityAccessToken()
+	if tok == "" || expired {
+		return QuotaProvider{}, false
+	}
+	body, status, err := doQuotaHTTP(ctx, http.MethodPost, antigravityFetchModelsURL, []byte("{}"), map[string]string{
+		"Authorization": "Bearer " + tok,
+		"Content-Type":  "application/json",
+		"User-Agent":    "antigravity/1.15.8 windows/amd64",
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return QuotaProvider{}, false
+	}
+	windows := parseAntigravityModelsQuotaJSON(body)
+	if len(windows) == 0 {
+		return QuotaProvider{}, false
+	}
+	return QuotaProvider{
+		ID:        "antigravity",
+		Name:      "Antigravity",
+		Supported: true,
+		Windows:   windows,
+	}, true
+}
+
+func probeNativeQuotas(ctx context.Context, acpProviders []ProviderUsage) []QuotaProvider {
+	openCodeUsage, hasOpenCode := findACPUsage(acpProviders, "opencode")
+	openCodeEnabled := hasOpenCode && openCodeUsage.Enabled
+	claudeUsage, hasClaude := findACPUsage(acpProviders, "claude")
+	allowClaudeCLI := hasClaude && claudeUsage.Enabled && ((claudeUsage.Authenticated && !isClaudeNonPlanAuth(claudeUsage)) ||
+		(!claudeUsage.Installed || claudeUsage.Error != ""))
+
+	var auth map[string]opencodeAuthEntry
+	var policy openCodeProviderPolicy
+	if openCodeEnabled {
+		auth = readOpenCodeAuthMap()
+		policy = readOpenCodeProviderPolicy()
+	}
+
+	var probers []func(context.Context) (QuotaProvider, bool)
+	if openCodeEnabled {
+		if policy.isAllowed("github-copilot", "copilot", "copilot-chat", "github-copilot-chat") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeCopilotQuotaNative(c, auth) })
+		}
+		if policy.isAllowed("minimax-coding-plan", "minimax") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeMiniMaxQuotaNative(c, auth, false) })
+		}
+		if policy.isAllowed("minimax-china-coding-plan", "minimax-cn-coding-plan", "minimax-cn") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeMiniMaxQuotaNative(c, auth, true) })
+		}
+		if policy.isAllowed("openai", "codex", "chatgpt") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeOpenAIQuotaNative(c, auth) })
+		}
+		if policy.isAllowed("zai-coding-plan", "zai") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeZaiOrZhipuNative(c, auth, false) })
+		}
+		if policy.isAllowed("zhipu-coding-plan", "zhipu") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeZaiOrZhipuNative(c, auth, true) })
+		}
+		if policy.isAllowed("mistral") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeMistralQuotaNative(c, auth) })
+		}
+		if policy.isAllowed("kimi-for-coding", "kimi-code", "kimi") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeKimiNative(c, auth) })
+		}
+		if policy.isAllowed("synthetic") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeSyntheticNative(c, auth) })
+		}
+		if policy.isAllowed("chutes", "chutes-ai") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeChutesNative(c, auth) })
+		}
+		if policy.isAllowed("opencode-go") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeOpenCodeGoQuotaNative(c, auth) })
+		}
+		if policy.isAllowed("opencode", "opencode-zen") {
+			probers = append(probers, func(c context.Context) (QuotaProvider, bool) { return probeOpenCodeZenQuotaNative(c, auth) })
+		}
+	}
+
+	allowOpenCodeAnthropic := openCodeEnabled && policy.isAllowed("anthropic")
+	if allowClaudeCLI || allowOpenCodeAnthropic {
+		probers = append(probers, func(c context.Context) (QuotaProvider, bool) {
+			return probeAnthropicQuotaNative(c, auth, allowClaudeCLI, allowOpenCodeAnthropic)
+		})
+	}
+	probers = append(probers, func(_ context.Context) (QuotaProvider, bool) {
+		return buildCursorQuotaProvider(acpProviders)
+	})
+	probers = append(probers, func(c context.Context) (QuotaProvider, bool) {
+		return probeAntigravityQuotaNative(c, acpProviders)
+	})
+
+	results := make([]QuotaProvider, len(probers))
+	okFlags := make([]bool, len(probers))
+	var wg sync.WaitGroup
+	for i, fn := range probers {
+		wg.Add(1)
+		go func(idx int, probe func(context.Context) (QuotaProvider, bool)) {
+			defer wg.Done()
+			results[idx], okFlags[idx] = probe(ctx)
+		}(i, fn)
+	}
+	wg.Wait()
+
+	var out []QuotaProvider
+	for i, ok := range okFlags {
+		if ok && results[i].Supported && len(results[i].Windows) > 0 {
+			out = append(out, results[i])
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+	return out
+}

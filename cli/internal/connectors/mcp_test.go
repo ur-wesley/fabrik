@@ -1,0 +1,97 @@
+package connectors
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type logArgs struct {
+	App string `json:"app"`
+}
+
+type logOut struct {
+	Lines []string `json:"lines"`
+}
+
+func TestStreamableHTTPListCallReadAndPool(t *testing.T) {
+	t.Cleanup(ClosePooledSessions)
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "dokploy-test", Version: "1.0.0"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "application-readLogs",
+		Description: "Read app logs",
+		Annotations: &mcp.ToolAnnotations{
+			Title:        "Read Application Logs",
+			ReadOnlyHint: true,
+		},
+		Meta: mcp.Meta{
+			"ui": map[string]any{"resourceUri": "ui://dokploy/logs.html"},
+		},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in logArgs) (*mcp.CallToolResult, logOut, error) {
+		return nil, logOut{Lines: []string{"started " + in.App, "ready"}}, nil
+	})
+
+	srv.AddResource(&mcp.Resource{
+		URI:      "ui://dokploy/logs.html",
+		Name:     "Logs View",
+		MIMEType: "text/html;profile=mcp-app",
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      req.Params.URI,
+					MIMEType: "text/html;profile=mcp-app",
+					Text:     "<div>inline app</div>",
+				},
+			},
+		}, nil
+	})
+
+	var sawAuthHeader bool
+	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if r.Header.Get("X-Api-Key") == "tok-123" {
+			sawAuthHeader = true
+		}
+		return srv
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	ds := DiscoveredServer{
+		Name:      "dokploy-mcp",
+		Transport: "http",
+		Source:    "antigravity",
+		URL:       ts.URL,
+		Headers:   map[string]string{"X-Api-Key": "tok-123"},
+		Enabled:   true,
+	}
+
+	ctx := context.Background()
+	tools, err := ListTools(ctx, ds)
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Equal(t, "application-readLogs", tools[0].Name)
+	assert.Equal(t, "Read Application Logs", tools[0].Title)
+	assert.True(t, tools[0].ReadOnly)
+	assert.False(t, tools[0].Destructive)
+	assert.Equal(t, "ui://dokploy/logs.html", tools[0].ResourceURI)
+	assert.True(t, sawAuthHeader)
+
+	res, err := CallTool(ctx, ds, "application-readLogs", map[string]any{"app": "api"})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.NotEmpty(t, res.Content)
+	assert.NotNil(t, res.StructuredContent)
+
+	resContent, err := ReadResource(ctx, ds, "ui://dokploy/logs.html")
+	require.NoError(t, err)
+	assert.Equal(t, "<div>inline app</div>", resContent.Text)
+	assert.Equal(t, "text/html;profile=mcp-app", resContent.MIMEType)
+}

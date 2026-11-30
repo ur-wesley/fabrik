@@ -9,6 +9,17 @@ import (
 // execRunner is the process runner for run/loop; swapped for a fake in tests.
 var execRunner exec.Runner = exec.OSRunner{}
 
+// loopStoreOpener opens the repo issue store for run/loop; swapped in tests.
+var loopStoreOpener = openIssueLoopStore
+
+func newFlowDeps(cmd *cobra.Command) flow.Deps {
+	return flow.Deps{
+		Exec:      execRunner,
+		Out:       cmd.OutOrStdout(),
+		OpenStore: loopStoreOpener,
+	}
+}
+
 func newRunCmd() *cobra.Command {
 	var auto bool
 	var prompt string
@@ -20,8 +31,7 @@ func newRunCmd() *cobra.Command {
 via 'opencode run' or launches the TUI, then plans and pauses for APPROVE
 before the build wave (shared CTA agents/cta.md).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flow.Run(cmd.Context(), flow.RunConfig{RepoPath: repo, Auto: auto, Prompt: prompt},
-				flow.Deps{Exec: execRunner, Out: cmd.OutOrStdout()})
+			return flow.Run(cmd.Context(), flow.RunConfig{RepoPath: repo, Auto: auto, Prompt: prompt}, newFlowDeps(cmd))
 		},
 	}
 	cmd.Flags().BoolVarP(&auto, "auto", "a", false, "generate PRD non-interactively from -p/--prompt")
@@ -42,8 +52,7 @@ remain or --max iterations hit. Stdout only, no state files. Push is opt-in
 via --push (default: no push without explicit approval).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flow.Loop(cmd.Context(), flow.LoopConfig{RepoPath: repo, Mode: args[0], Max: max, AutoPush: push},
-				flow.Deps{Exec: execRunner, Out: cmd.OutOrStdout()})
+			return flow.Loop(cmd.Context(), flow.LoopConfig{RepoPath: repo, Mode: args[0], Max: max, AutoPush: push}, newFlowDeps(cmd))
 		},
 	}
 	cmd.Flags().IntVar(&max, "max", 0, "max iterations (0 = until no open/ready issues)")

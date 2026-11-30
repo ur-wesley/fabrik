@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/flow"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
@@ -23,16 +22,18 @@ func withFakeRunner(t *testing.T, f *exec.Fake) {
 
 func loopRepo(t *testing.T) string {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik", "dolt"), 0o755))
+	st, err := issuestore.Open(context.Background(), repo)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
 	return repo
 }
 
 func withCLILoopStore(t *testing.T, fake flow.LoopStore) {
-	old := flow.OpenLoopStore
-	flow.OpenLoopStore = func(ctx context.Context, repo string) (flow.LoopStore, error) {
+	old := loopStoreOpener
+	loopStoreOpener = func(ctx context.Context, repo string) (flow.LoopStore, error) {
 		return fake, nil
 	}
-	t.Cleanup(func() { flow.OpenLoopStore = old })
+	t.Cleanup(func() { loopStoreOpener = old })
 }
 
 func TestLoopRejectsBadMode(t *testing.T) {

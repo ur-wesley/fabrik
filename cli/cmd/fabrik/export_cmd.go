@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/export"
 )
 
@@ -23,7 +23,7 @@ func newExportCmd() *cobra.Command {
 			defer st.Close()
 			count, err := export.Issues(cmd.Context(), st)
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			path := filepath.Join(".fabrik", "export", "issues.jsonl")
 			if asJSON {

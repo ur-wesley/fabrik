@@ -1,0 +1,1 @@
+ALTER TABLE canvas_acp_sessions ADD COLUMN access_mode TEXT NOT NULL DEFAULT '';

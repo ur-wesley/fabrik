@@ -1,0 +1,275 @@
+package canvashandoff
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/graph"
+)
+
+type LineageThought struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+}
+
+type ArchivedBranch struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	CommitRationale string `json:"commit_rationale"`
+}
+
+type DecisionGuardrail struct {
+	ThoughtID         string  `json:"thought_id"`
+	Title             string  `json:"title"`
+	Reversibility     string  `json:"reversibility,omitempty"`
+	SelectedBranchID  *string `json:"selected_branch_id,omitempty"`
+	DisagreeAndCommit string  `json:"disagree_and_commit,omitempty"`
+}
+
+type FeatureContext struct {
+	ID      string  `json:"id"`
+	Title   string  `json:"title"`
+	Body    string  `json:"body"`
+	IssueID *string `json:"issue_id,omitempty"`
+}
+
+type TodoSpec struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Body       string   `json:"body"`
+	IssueID    *string  `json:"issue_id,omitempty"`
+	Acceptance string   `json:"acceptance,omitempty"`
+	FileRefs   []string `json:"file_refs"`
+}
+
+type VerifiedRef struct {
+	Ref        string             `json:"ref"`
+	Verified   bool               `json:"verified"`
+	Context360 *graph.C360Result  `json:"context360,omitempty"`
+	Smart      *graph.SmartResult `json:"smart,omitempty"`
+	SkipReason string             `json:"skip_reason,omitempty"`
+}
+
+type ContextPacket struct {
+	ThoughtID        string             `json:"thought_id"`
+	BoardID          string             `json:"board_id"`
+	ProjectID        string             `json:"project_id"`
+	RepoPath         string             `json:"repo_path,omitempty"`
+	Lineage          []LineageThought   `json:"lineage"`
+	Decision         *DecisionGuardrail `json:"decision,omitempty"`
+	ArchivedBranches []ArchivedBranch   `json:"archived_branches"`
+	ParentFeature    *FeatureContext    `json:"parent_feature,omitempty"`
+	Todo             TodoSpec           `json:"todo"`
+	VerifiedFileRefs []VerifiedRef      `json:"verified_file_refs"`
+	IssueStatus      string             `json:"issue_status,omitempty"`
+}
+
+type CompileOut struct {
+	Markdown string        `json:"markdown"`
+	Packet   ContextPacket `json:"packet"`
+}
+
+type ExecuteResult struct {
+	Markdown         string        `json:"markdown"`
+	Packet           ContextPacket `json:"packet"`
+	SuggestedCommand string        `json:"suggested_command"`
+	Dispatched       bool          `json:"dispatched"`
+	SessionID        string        `json:"session_id,omitempty"`
+	Provider         string        `json:"provider,omitempty"`
+	Model            string        `json:"model,omitempty"`
+}
+
+const (
+	defaultGraphBudget = 2000
+	defaultGraphNodes  = 40
+)
+
+func CompileContextPacket(ctx context.Context, thoughtID string) (string, ContextPacket, error) {
+	thoughtID = strings.TrimSpace(thoughtID)
+	if thoughtID == "" {
+		return "", ContextPacket{}, fmt.Errorf("fabrik: thought id is required")
+	}
+	todo, board, project, edges, thoughtByID, err := loadPacketGraph(ctx, thoughtID)
+	if err != nil {
+		return "", ContextPacket{}, err
+	}
+	lineage, err := walkLineage(ctx, thoughtID, edges, thoughtByID)
+	if err != nil {
+		return "", ContextPacket{}, err
+	}
+	decision, archived, err := collectDecisions(ctx, todo.BoardID)
+	if err != nil {
+		return "", ContextPacket{}, err
+	}
+	parent := findParentFeature(thoughtID, edges, thoughtByID)
+	repo := ""
+	if project.RepoPath != nil {
+		repo = strings.TrimSpace(*project.RepoPath)
+	}
+	fileRefs, err := parseFileRefs(todo.FileRefsJSON)
+	if err != nil {
+		return "", ContextPacket{}, err
+	}
+	verified, err := verifyFileRefs(ctx, repo, todo, fileRefs)
+	if err != nil {
+		return "", ContextPacket{}, err
+	}
+	pkt := buildContextPacket(ctx, contextPacketInput{
+		thoughtID: thoughtID, todo: todo, projectID: board.ProjectID, repo: repo,
+		lineage: lineage, decision: decision, archived: archived, parent: parent,
+		fileRefs: fileRefs, verified: verified,
+	})
+	return renderMarkdown(pkt), pkt, nil
+}
+
+func loadPacketGraph(ctx context.Context, thoughtID string) (canvasstore.Thought, canvasstore.Board, canvasstore.Project, []canvasstore.Edge, map[string]canvasstore.Thought, error) {
+	todo, err := canvasstore.GetThought(ctx, thoughtID)
+	if err != nil {
+		return canvasstore.Thought{}, canvasstore.Board{}, canvasstore.Project{}, nil, nil, err
+	}
+	board, err := canvasstore.GetBoard(ctx, todo.BoardID)
+	if err != nil {
+		return canvasstore.Thought{}, canvasstore.Board{}, canvasstore.Project{}, nil, nil, err
+	}
+	project, err := canvasstore.GetProject(ctx, board.ProjectID)
+	if err != nil {
+		return canvasstore.Thought{}, canvasstore.Board{}, canvasstore.Project{}, nil, nil, err
+	}
+	edges, err := canvasstore.ListEdges(ctx, todo.BoardID)
+	if err != nil {
+		return canvasstore.Thought{}, canvasstore.Board{}, canvasstore.Project{}, nil, nil, err
+	}
+	allThoughts, err := canvasstore.ListThoughts(ctx, todo.BoardID)
+	if err != nil {
+		return canvasstore.Thought{}, canvasstore.Board{}, canvasstore.Project{}, nil, nil, err
+	}
+	thoughtByID := make(map[string]canvasstore.Thought, len(allThoughts))
+	for _, th := range allThoughts {
+		thoughtByID[th.ID] = th
+	}
+	return todo, board, project, edges, thoughtByID, nil
+}
+
+type contextPacketInput struct {
+	thoughtID string
+	todo      canvasstore.Thought
+	projectID string
+	repo      string
+	lineage   []LineageThought
+	decision  *DecisionGuardrail
+	archived  []ArchivedBranch
+	parent    *canvasstore.Thought
+	fileRefs  []string
+	verified  []VerifiedRef
+}
+
+func buildContextPacket(ctx context.Context, in contextPacketInput) ContextPacket {
+	todoSpec := TodoSpec{ID: in.todo.ID, Title: in.todo.Title, Body: in.todo.Body, FileRefs: in.fileRefs, IssueID: in.todo.IssueID}
+	issueStatus := ""
+	if in.todo.IssueID != nil && in.todo.IssueRepo != nil && strings.TrimSpace(*in.todo.IssueID) != "" {
+		if acc, status, err := issueFields(ctx, strings.TrimSpace(*in.todo.IssueRepo), strings.TrimSpace(*in.todo.IssueID)); err == nil {
+			todoSpec.Acceptance = acc
+			issueStatus = status
+		}
+	}
+	var parentOut *FeatureContext
+	if in.parent != nil {
+		parentOut = &FeatureContext{ID: in.parent.ID, Title: in.parent.Title, Body: in.parent.Body, IssueID: in.parent.IssueID}
+	}
+	lineage := in.lineage
+	if lineage == nil {
+		lineage = []LineageThought{}
+	}
+	archived := in.archived
+	if archived == nil {
+		archived = []ArchivedBranch{}
+	}
+	verified := in.verified
+	if verified == nil {
+		verified = []VerifiedRef{}
+	}
+	return ContextPacket{
+		ThoughtID: in.thoughtID, BoardID: in.todo.BoardID, ProjectID: in.projectID, RepoPath: in.repo,
+		Lineage: lineage, Decision: in.decision, ArchivedBranches: archived,
+		ParentFeature: parentOut, Todo: todoSpec, VerifiedFileRefs: verified, IssueStatus: issueStatus,
+	}
+}
+
+func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryRun bool) (ExecuteResult, error) {
+	md, pkt, err := CompileContextPacket(ctx, thoughtID)
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = canvasstore.ACPProviderOpenCode
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = "default"
+	}
+	res := ExecuteResult{
+		Markdown:         md,
+		Packet:           pkt,
+		SuggestedCommand: fmt.Sprintf("fabrik canvas handoff --thought %s --provider %s --model %q --execute", strings.TrimSpace(thoughtID), provider, model),
+		Provider:         provider,
+		Model:            model,
+	}
+	if dryRun {
+		return res, nil
+	}
+	prov, err := canvasacp.NormalizeProvider(provider)
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	acp := handoffACPProvider(prov, model)
+	sess, err := canvasstore.CreateACPSession(ctx, pkt.BoardID, string(prov), model, "[]")
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	if _, err := canvasstore.AppendChatMessage(ctx, sess.ID, "user", md, "", ""); err != nil {
+		return ExecuteResult{}, err
+	}
+	handle, err := acp.StartSession(ctx, pkt.BoardID, model, nil)
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	ch, err := acp.Send(ctx, handle, md)
+	if err != nil {
+		return ExecuteResult{}, err
+	}
+	var replies []string
+	for ev := range ch {
+		if strings.TrimSpace(ev.Reply) != "" {
+			replies = append(replies, ev.Reply)
+		}
+	}
+	if len(replies) > 0 {
+		_, _ = canvasstore.AppendChatMessage(ctx, sess.ID, "assistant", strings.Join(replies, "\n"), "", "")
+	}
+	res.Dispatched = true
+	res.SessionID = sess.ID
+	return res, nil
+}
+
+func handoffACPProvider(prov canvasacp.Provider, model string) canvasacp.ACPProvider {
+	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
+		return canvasacp.NewFakeProvider(prov, canvasacp.ModelInfo{ID: model, Label: model})
+	}
+	switch prov {
+	case canvasacp.ProviderCursor:
+		return canvasacp.NewCursorAdapter(nil)
+	case canvasacp.ProviderAntigravity:
+		return canvasacp.NewAntigravityAdapter(nil)
+	case canvasacp.ProviderClaude:
+		return canvasacp.NewClaudeAdapter(nil)
+	default:
+		return canvasacp.NewOpenCodeAdapter(nil)
+	}
+}

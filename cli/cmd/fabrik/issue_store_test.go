@@ -10,7 +10,7 @@ import (
 
 // initIssueStore creates the SQLite issue store (.fabrik/issues.db) in dir so
 // CLI tests have a repo root to resolve. No CGO needed, unlike the legacy
-// embedded-Dolt store.
+// SQLite issue store.
 func initIssueStore(t *testing.T, dir string) {
 	t.Helper()
 	st, err := issuestore.Open(context.Background(), dir)

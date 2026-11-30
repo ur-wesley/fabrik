@@ -1,0 +1,242 @@
+package canvasacp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
+)
+
+func resolveOpenCodeAgent(agent, accessMode string) string {
+	_ = accessMode
+	ag := strings.ToLower(strings.TrimSpace(agent))
+	switch ag {
+	case "", "canvas", "agent":
+		return "canvas"
+	case "discuss", "explore", "reviewer", "researcher":
+		return "discuss"
+	case "architect", "plan":
+		return "architect"
+	case "dispatch", "queue":
+		return "dispatch"
+	case "orchestrator":
+		return "orchestrator"
+	case "build":
+		return "build"
+	case "queue-build":
+		return "queue-build"
+	case "verify", "queue-verify":
+		return "queue-verify"
+	default:
+		return "canvas"
+	}
+}
+
+func openCodeModelKey(ref *openCodeModelRef) string {
+	if ref == nil {
+		return ""
+	}
+	return ref.ProviderID + "/" + ref.ID + "#" + ref.Variant
+}
+
+type openCodeServerSendRequest struct {
+	ctx             context.Context
+	handle          SessionHandle
+	opts            AdapterOptions
+	cfgDir          string
+	workDir         string
+	env             []string
+	userMsg         string
+	attachments     []Attachment
+	thinkingEnabled bool
+	emit            func(PatchEvent) error
+}
+
+func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
+	srv, err := a.serverFor(req.ctx, req.cfgDir, req.workDir, req.env)
+	if err != nil {
+		return err
+	}
+	resolvedAgent := resolveOpenCodeAgent(req.handle.Agent, req.handle.AccessMode)
+	modelRef := parseOpenCodeModelRef(req.handle.Model, req.opts, req.handle.ThinkingLevel)
+	modelKey := openCodeModelKey(modelRef)
+	psid := strings.TrimSpace(req.handle.ProviderSessionID)
+	promptText := buildOpenCodePrompt(req.handle, req.userMsg)
+	if psid == "" {
+		psid, err = srv.createSession(req.ctx, modelRef, resolvedAgent, req.workDir)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		if cur, ok := a.sessions[req.handle.ID]; ok {
+			cur.ProviderSessionID = psid
+			a.sessions[req.handle.ID] = cur
+		}
+		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
+		a.mu.Unlock()
+		if err := req.emit(PatchEvent{ProviderSessionID: psid}); err != nil {
+			return err
+		}
+	} else {
+		a.mu.Lock()
+		prevState, hasState := a.sessionState[req.handle.ID]
+		a.mu.Unlock()
+		if !hasState || prevState.lastAgent != resolvedAgent {
+			_ = srv.updateAgent(req.ctx, psid, resolvedAgent)
+		}
+		if modelRef != nil && (!hasState || prevState.lastModelKey != modelKey) {
+			_ = srv.updateModel(req.ctx, psid, modelRef)
+		}
+		a.mu.Lock()
+		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
+		a.mu.Unlock()
+		promptText = buildResumePrompt(req.handle, req.userMsg)
+	}
+	var parts []map[string]any
+	if len(req.attachments) > 0 {
+		parts = openCodePromptParts(promptText, req.attachments)
+	}
+	return srv.sendPromptAndStreamWithParts(openCodePromptRequest{
+		ctx:             req.ctx,
+		sessionID:       psid,
+		text:            promptText,
+		parts:           parts,
+		thinkingEnabled: req.thinkingEnabled,
+		emit:            req.emit,
+	})
+}
+
+// buildResumePrompt re-sends the scoped canvas context on resumed turns: the provider
+// session already holds the agent instructions, but the board (plan cards, build
+// results) changes between turns.
+func buildResumePrompt(h SessionHandle, userMsg string) string {
+	sc := strings.TrimSpace(h.ScopeContext)
+	if sc == "" {
+		return userMsg
+	}
+	return "Scoped canvas context (current):\n" + sc + "\n\n" + userMsg
+}
+
+func openCodeRunArgs(h SessionHandle, userMsg string) []string {
+	return openCodeRunArgsWithOptions(h, AdapterOptions{}, userMsg)
+}
+
+func openCodeRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg string) []string {
+	prompt := buildOpenCodePrompt(h, userMsg)
+	agent := resolveOpenCodeAgent(h.Agent, h.AccessMode)
+	enabled, level := ResolveThinking(h.ThinkingLevel, opts)
+	model := strings.TrimSpace(h.Model)
+	if enabled && !strings.Contains(model, "#") {
+		switch level {
+		case "minimal", "low", "medium", "high", "xhigh", "max":
+			model = model + "#" + level
+		}
+	}
+	args := []string{
+		"run", "--standalone", "--agent", agent, "--format", "json",
+	}
+	if enabled {
+		args = append(args, "--thinking")
+	}
+	args = append(args, "--auto", "--archived", "--model", model)
+	if sid := strings.TrimSpace(h.ProviderSessionID); sid != "" {
+		args = append(args, "-s", sid)
+	}
+	args = append(args, prompt)
+	return args
+}
+
+func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Board %q.", h.BoardID)
+	if rp := strings.TrimSpace(h.RepoPath); rp != "" {
+		fmt.Fprintf(&sb, " Linked repo: %s.", rp)
+	}
+	if len(h.Scope) > 0 {
+		fmt.Fprintf(&sb, " Scope thought refs: %s.", strings.Join(h.Scope, ", "))
+	}
+	if sc := strings.TrimSpace(h.ScopeContext); sc != "" {
+		sb.WriteString("\n\nScoped canvas context:\n")
+		sb.WriteString(sc)
+	}
+	sb.WriteString("\n\n")
+	sb.WriteString(userMsg)
+	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
+	case "canvas":
+		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for gated operations.")
+	case "discuss":
+		sb.WriteString("\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill a roll-up Outcome summary without editing code.")
+	case "architect":
+		sb.WriteString("\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, and task cards with verified project file_refs on the Canvas board without editing code.")
+	case "dispatch":
+		sb.WriteString("\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues (canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential build jobs (canvas_queue) without editing code.")
+	case "orchestrator":
+		sb.WriteString("\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and independent verification, and never edit or commit directly.")
+	case "build":
+		sb.WriteString("\n\nFollow your Build agent instructions: implement the compiled execution context directly with TDD and minimal diffs, using only enabled scouting subagents when needed.")
+	case "queue-build":
+		sb.WriteString("\n\nFollow your Canvas Queue Build instructions: implement the compiled execution context directly in the linked repository.")
+	case "queue-verify":
+		sb.WriteString("\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and report evidence without editing files.")
+	}
+	appendBuildOrchestrationPrompt(&sb, h)
+	return sb.String()
+}
+
+func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
+	ag := strings.ToLower(strings.TrimSpace(h.Agent))
+	if ag != "orchestrator" && ag != "build" && ag != "queue-build" {
+		return
+	}
+	if !h.HasAllowedSubagents && ag != "orchestrator" && ag != "build" {
+		return
+	}
+	allowed := resolveAllowedBuildSubagents(runtimeProfileFromHandle(h))
+	if ag == "build" || ag == "queue-build" {
+		allowed = filterScoutSubagents(allowed)
+	}
+	allowedSet := make(map[string]bool, len(allowed))
+	for _, s := range allowed {
+		allowedSet[s] = true
+	}
+	var disabled []string
+	for _, s := range agentdef.BuildSubagents {
+		if !allowedSet[s] {
+			disabled = append(disabled, s)
+		}
+	}
+	sb.WriteString("\n\n## Active Build Orchestration\n")
+	sb.WriteString("- Execution Mode: Headless Build Queue (pre-approved execution packet; do not block waiting for interactive APPROVE).\n")
+	fmt.Fprintf(sb, "- Active Orchestrator: %s\n", ag)
+	if len(allowed) == 0 {
+		sb.WriteString("- Enabled Subagents: none (do not delegate; work directly or report blocked if read-only)\n")
+	} else {
+		fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(allowed, ", "))
+		var modelNotes []string
+		for _, s := range allowed {
+			defModel := ""
+			if d, err := agentdef.Load(s); err == nil {
+				defModel = d.Model
+			}
+			ov := strings.TrimSpace(h.SubagentModels[s])
+			resolved := agentdef.ResolveSubagentModel(defModel, ov, h.FastModel)
+			if resolved != "" {
+				modelNotes = append(modelNotes, s+"="+resolved)
+			} else if strings.EqualFold(ov, agentdef.SubagentModelFast) {
+				modelNotes = append(modelNotes, s+"=fast")
+			} else if strings.EqualFold(ov, agentdef.SubagentModelInherit) {
+				modelNotes = append(modelNotes, s+"=inherit")
+			}
+		}
+		if len(modelNotes) > 0 {
+			fmt.Fprintf(sb, "- Subagent Models: %s (all others inherit job model)\n", strings.Join(modelNotes, ", "))
+		}
+	}
+	if len(disabled) > 0 {
+		fmt.Fprintf(sb, "- Disabled Subagents (forbidden): %s\n", strings.Join(disabled, ", "))
+	}
+	if h.MaxRetries > 0 {
+		fmt.Fprintf(sb, "- Max Builder Retries: %d\n", h.MaxRetries)
+	}
+}

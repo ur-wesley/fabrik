@@ -1,0 +1,328 @@
+package canvasacp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/ur-wesley/fabrik/cli/internal/exec"
+)
+
+type runtimeSlot struct {
+	dir       string
+	env       []string
+	workspace string
+}
+
+type openCodeSessionState struct {
+	lastAgent    string
+	lastModelKey string
+}
+
+// OpenCodeAdapter is an ACPProvider that shells out to the opencode CLI.
+type OpenCodeAdapter struct {
+	mu           sync.Mutex
+	runner       exec.Runner
+	opts         AdapterOptions
+	useServe     bool
+	nextID       int
+	sessions     map[string]SessionHandle
+	cancelled    map[string]bool
+	active       map[string]context.CancelFunc
+	runtime      map[string]runtimeSlot
+	servers      map[string]*openCodeServerClient
+	sessionWork  map[string]string
+	sessionState map[string]openCodeSessionState
+}
+
+// NewOpenCodeAdapter builds an adapter around runner (OSRunner when nil).
+func NewOpenCodeAdapter(runner exec.Runner) *OpenCodeAdapter {
+	return NewOpenCodeAdapterWithOptions(runner, AdapterOptions{})
+}
+
+// NewOpenCodeAdapterWithOptions builds an adapter with binary/args/env overrides.
+func NewOpenCodeAdapterWithOptions(runner exec.Runner, opts AdapterOptions) *OpenCodeAdapter {
+	useServe := false
+	if runner == nil {
+		runner = exec.OSRunner{}
+		useServe = true
+	} else if _, ok := runner.(exec.OSRunner); ok {
+		useServe = true
+	}
+	return &OpenCodeAdapter{
+		runner:       runner,
+		opts:         opts,
+		useServe:     useServe,
+		sessions:     make(map[string]SessionHandle),
+		cancelled:    make(map[string]bool),
+		active:       make(map[string]context.CancelFunc),
+		runtime:      make(map[string]runtimeSlot),
+		servers:      make(map[string]*openCodeServerClient),
+		sessionWork:  make(map[string]string),
+		sessionState: make(map[string]openCodeSessionState),
+	}
+}
+
+// SetOptions replaces runtime overrides (call after config save).
+func (a *OpenCodeAdapter) SetOptions(opts AdapterOptions) {
+	a.mu.Lock()
+	a.opts = opts
+	a.mu.Unlock()
+}
+
+func (a *OpenCodeAdapter) binName() string {
+	return a.opts.binaryName("opencode")
+}
+
+// Name reports ProviderOpenCode.
+func (a *OpenCodeAdapter) Name() Provider { return ProviderOpenCode }
+
+// ListModels enumerates models via plain `opencode models`.
+func (a *OpenCodeAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	bin := a.binName()
+	if _, err := a.runner.LookPath(bin); err != nil {
+		return append([]ModelInfo(nil), DefaultOpenCodeModels...), nil
+	}
+	out, err := a.runner.Run(ctx, bin, "models")
+	if err != nil {
+		if isUnrecognizedFlagErr(err) {
+			out, err = a.runner.Run(ctx, bin, "models")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fabrik: opencode models: %w", err)
+		}
+	}
+	models, err := parseModelsOutput(out)
+	if err != nil {
+		return nil, fmt.Errorf("fabrik: opencode models: %w", err)
+	}
+	return models, nil
+}
+
+func isUnrecognizedFlagErr(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unrecognized flag")
+}
+
+// StartSession records board/model/scope and mints a deterministic handle.
+func (a *OpenCodeAdapter) StartSession(ctx context.Context, boardID, model string, scope []string) (SessionHandle, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionHandle{}, err
+	}
+	boardID = strings.TrimSpace(boardID)
+	if boardID == "" {
+		return SessionHandle{}, fmt.Errorf("fabrik: board id is required")
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return SessionHandle{}, fmt.Errorf("fabrik: model is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextID++
+	h := SessionHandle{
+		ID:       fmt.Sprintf("opencode-sess-%d", a.nextID),
+		Provider: ProviderOpenCode,
+		BoardID:  boardID,
+		Model:    model,
+		Scope:    append([]string(nil), scope...),
+	}
+	a.sessions[h.ID] = h
+	return h, nil
+}
+
+// SendWithAttachments stages attachments on disk and streams events using
+// multimodal parts when supported by the server.
+func (a *OpenCodeAdapter) SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+	return a.sendInternal(ctx, handle, userMsg, attachments)
+}
+
+// Send runs `opencode run --model <model> --format json` with the scoped prompt.
+func (a *OpenCodeAdapter) Send(ctx context.Context, handle SessionHandle, userMsg string) (<-chan PatchEvent, error) {
+	return a.sendInternal(ctx, handle, userMsg, nil)
+}
+
+func (a *OpenCodeAdapter) sendInternal(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+	if strings.TrimSpace(userMsg) == "" && len(attachments) == 0 {
+		return nil, fmt.Errorf("fabrik: message is required")
+	}
+	if strings.TrimSpace(userMsg) == "" {
+		userMsg = "Analyze the attached files."
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stored, optsCopy, sendCtx, stop, err := a.beginOpenCodeSend(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
+	cfgDir, env, err := a.runtimeFor(sendCtx, effectiveHandle)
+	if err != nil {
+		a.clearActive(handle.ID, stop)
+		return nil, err
+	}
+	workDir := cfgDir
+	if rp := strings.TrimSpace(effectiveHandle.RepoPath); rp != "" {
+		workDir = rp
+	}
+	var staged []Attachment
+	effectiveMsg := userMsg
+	if len(attachments) > 0 {
+		var suffix string
+		staged, suffix, err = stageAttachments(cfgDir, attachments)
+		if err != nil {
+			a.clearActive(handle.ID, stop)
+			return nil, err
+		}
+		if suffix != "" {
+			effectiveMsg = effectiveMsg + "\n\n" + suffix
+		}
+	}
+	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
+	outCh := make(chan PatchEvent)
+	emit := a.openCodeEmitter(ctx, handle.ID, enabled, outCh)
+
+	a.mu.Lock()
+	serverKey := openCodeServerKey(workDir, cfgDir)
+	useServe := a.useServe || a.servers[serverKey] != nil || a.servers[workDir] != nil
+	a.sessionWork[handle.ID] = serverKey
+	a.mu.Unlock()
+
+	go func() {
+		defer stop()
+		defer close(outCh)
+		defer a.clearActive(handle.ID, nil)
+
+		var runErr error
+		if useServe {
+			runErr = a.sendViaServer(openCodeServerSendRequest{
+				ctx: sendCtx, handle: effectiveHandle, opts: optsCopy, cfgDir: cfgDir,
+				workDir: workDir, env: env, userMsg: effectiveMsg, attachments: staged,
+				thinkingEnabled: enabled, emit: emit,
+			})
+		} else {
+			args := openCodeRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg)
+			runErr = parseACPStreamLive(streamExecRequest{
+				runner: a.runner, ctx: sendCtx, dir: workDir, bin: a.binName(),
+				env:  append(append([]string(nil), env...), a.opts.envSlice()...),
+				args: append(append([]string(nil), a.opts.ExtraArgs...), args...),
+			}, emit)
+		}
+		emitTerminalError(ctx, sendCtx, outCh, runErr, effectiveHandle.Agent)
+	}()
+	return outCh, nil
+}
+
+func (a *OpenCodeAdapter) beginOpenCodeSend(ctx context.Context, handle SessionHandle) (SessionHandle, AdapterOptions, context.Context, context.CancelFunc, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	stored, ok := a.sessions[handle.ID]
+	if !ok {
+		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: unknown session %q", handle.ID)
+	}
+	if a.cancelled[handle.ID] {
+		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: session %q is cancelled", handle.ID)
+	}
+	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
+	a.active[handle.ID] = stop
+	return stored, a.opts, sendCtx, stop, nil
+}
+
+func (a *OpenCodeAdapter) openCodeEmitter(ctx context.Context, sessionID string, enabled bool, outCh chan<- PatchEvent) func(PatchEvent) error {
+	return func(ev PatchEvent) error {
+		a.mu.Lock()
+		dead := a.cancelled[sessionID]
+		a.mu.Unlock()
+		if dead || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !enabled && ev.Kind == EventKindThinking {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case outCh <- ev:
+			return nil
+		}
+	}
+}
+
+func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
+	if s := strings.TrimSpace(override.ThinkingLevel); s != "" {
+		stored.ThinkingLevel = override.ThinkingLevel
+	}
+	if s := strings.TrimSpace(override.Agent); s != "" {
+		stored.Agent = override.Agent
+	}
+	if s := strings.TrimSpace(override.AccessMode); s != "" {
+		stored.AccessMode = override.AccessMode
+	}
+	if s := strings.TrimSpace(override.RepoPath); s != "" {
+		stored.RepoPath = override.RepoPath
+	}
+	if s := strings.TrimSpace(override.ProviderSessionID); s != "" {
+		stored.ProviderSessionID = override.ProviderSessionID
+	}
+	if override.HasAllowedSubagents || override.AllowedSubagents != nil {
+		stored.AllowedSubagents = append([]string(nil), override.AllowedSubagents...)
+		stored.HasAllowedSubagents = true
+	}
+	if s := strings.TrimSpace(override.FastModel); s != "" {
+		stored.FastModel = s
+	}
+	if len(override.SubagentModels) > 0 {
+		if stored.SubagentModels == nil {
+			stored.SubagentModels = make(map[string]string, len(override.SubagentModels))
+		}
+		for k, v := range override.SubagentModels {
+			stored.SubagentModels[k] = v
+		}
+	}
+	if override.MaxRetries > 0 {
+		stored.MaxRetries = override.MaxRetries
+	}
+	return stored
+}
+
+func (a *OpenCodeAdapter) clearActive(id string, stop context.CancelFunc) {
+	if stop != nil {
+		stop()
+	}
+	a.mu.Lock()
+	delete(a.active, id)
+	a.mu.Unlock()
+}
+
+func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, runErr error, agent string) {
+	if runErr == nil {
+		return
+	}
+	var ev PatchEvent
+	if ctx.Err() != nil || sendCtx.Err() != nil {
+		ev = PatchEvent{
+			Kind:   EventKindActivity,
+			Title:  "Cancelled",
+			Status: "cancelled",
+			Detail: activityCancelDetail(ctx, sendCtx, runErr, agent),
+		}
+	} else {
+		ev = PatchEvent{
+			Kind:   EventKindError,
+			Status: "error",
+			Title:  "Agent run failed",
+			Detail: runErr.Error(),
+		}
+	}
+	select {
+	case <-ctx.Done():
+	case outCh <- ev:
+	}
+}
+
+// Compile-time check: OpenCodeAdapter implements ACPProvider.
+var _ ACPProvider = (*OpenCodeAdapter)(nil)

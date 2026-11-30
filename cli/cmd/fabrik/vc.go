@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/ur-wesley/fabrik/cli/internal/clierr"
-	"github.com/ur-wesley/fabrik/cli/internal/doltstore"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
 func newVcCmd() *cobra.Command {
@@ -34,7 +34,7 @@ func newVcStatusCmd() *cobra.Command {
 			defer st.Close()
 			res, err := st.VCStatus(cmd.Context())
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
@@ -69,7 +69,7 @@ func newVcLogCmd() *cobra.Command {
 			defer st.Close()
 			res, err := st.VCLog(cmd.Context(), limit)
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
@@ -96,7 +96,7 @@ func newVcDiffCmd() *cobra.Command {
 				return err
 			}
 			defer st.Close()
-			var res doltstore.VCDiff
+			var res issuestore.VCDiff
 			switch len(args) {
 			case 0:
 				res, err = st.VCDiffWorking(cmd.Context())
@@ -106,11 +106,11 @@ func newVcDiffCmd() *cobra.Command {
 				return clierr.Usage("fabrik: usage: fabrik vc diff [commit-a commit-b]")
 			}
 			if err != nil {
-				var unknown *doltstore.ErrUnknownCommit
+				var unknown *issuestore.ErrUnknownCommit
 				if errors.As(err, &unknown) {
 					return err
 				}
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
@@ -148,11 +148,11 @@ func newVcCommitCmd() *cobra.Command {
 			}
 			defer st.Close()
 			res, err := st.VCCommitMessage(cmd.Context(), message)
-			if doltstore.IsNothingToCommit(err) {
+			if issuestore.IsNothingToCommit(err) {
 				return fmt.Errorf("fabrik: nothing to commit")
 			}
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
@@ -182,7 +182,7 @@ func newVcBranchCmd() *cobra.Command {
 					return clierr.Usage("fabrik: usage: fabrik vc branch create <name>")
 				}
 				if err := st.VCBranchCreate(cmd.Context(), args[1]); err != nil {
-					return doltstore.StoreErr(err)
+					return issuestore.StoreErr(err)
 				}
 				if asJSON {
 					return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"branch": args[1]})
@@ -195,7 +195,7 @@ func newVcBranchCmd() *cobra.Command {
 			}
 			res, err := st.VCBranchList(cmd.Context())
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
@@ -229,11 +229,11 @@ func newVcCheckoutCmd() *cobra.Command {
 			}
 			defer st.Close()
 			if err := st.VCCheckout(cmd.Context(), args[0]); err != nil {
-				var nf *doltstore.ErrBranchNotFound
+				var nf *issuestore.ErrBranchNotFound
 				if errors.As(err, &nf) {
 					return err
 				}
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"branch": args[0]})
@@ -263,7 +263,7 @@ func newVcMergeCmd() *cobra.Command {
 			defer st.Close()
 			res, err := st.VCMerge(cmd.Context(), args[0], strategy)
 			if err != nil {
-				return doltstore.StoreErr(err)
+				return issuestore.StoreErr(err)
 			}
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())

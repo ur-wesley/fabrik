@@ -1,0 +1,85 @@
+package canvasapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseCursorPeriodUsageJSON(t *testing.T) {
+	raw := `{
+		"billingCycleEnd": "1771077734000",
+		"displayMessage": "You've used 46% of your usage limit",
+		"planUsage": {
+			"includedSpend": 23222,
+			"remaining": 16778,
+			"limit": 40000,
+			"autoPercentUsed": 0,
+			"apiPercentUsed": "46.444",
+			"totalPercentUsed": 15.48
+		},
+		"spendLimitUsage": {
+			"individualLimit": 10000,
+			"individualUsed": 1200,
+			"individualRemaining": 8800
+		}
+	}`
+	got, err := parseCursorPeriodUsageJSON([]byte(raw))
+	require.NoError(t, err)
+	var u ProviderUsage
+	applyCursorPeriodPayload(&u, got)
+	assert.Equal(t, 40000, u.PlanIncludedLimitCents)
+	assert.Equal(t, 23222, u.PlanIncludedUsedCents)
+	assert.Equal(t, 16778, u.PlanIncludedRemainingCents)
+	assert.InDelta(t, 15.48, u.PlanTotalPercentUsed, 0.001)
+	assert.InDelta(t, 46.444, u.PlanAPIPercentUsed, 0.001)
+	assert.Equal(t, 10000, u.OnDemandLimitCents)
+	assert.Equal(t, 8800, u.OnDemandRemainingCents)
+	assert.Contains(t, u.BillingCycleEnd, "T")
+	assert.Equal(t, "You've used 46% of your usage limit", u.PlanDisplayMessage)
+}
+
+func TestReadCursorAccessTokenFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"accessToken":"tok-test-123"}`), 0o600))
+	tok, ok := readCursorAccessTokenFile(path)
+	assert.True(t, ok)
+	assert.Equal(t, "tok-test-123", tok)
+}
+
+func TestFetchCursorPeriodUsageHttptest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
+		assert.Equal(t, "1", r.Header.Get("Connect-Protocol-Version"))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"billingCycleEnd": "1771077734000",
+			"displayMessage":  "15% used",
+			"planUsage": map[string]any{
+				"limit":              50000,
+				"includedSpend":      7500,
+				"remaining":          42500,
+				"totalPercentUsed":   15,
+				"autoPercentUsed":    10,
+				"apiPercentUsed":     5,
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("FABRIK_CURSOR_GET_PERIOD_USAGE_URL", srv.URL)
+	ctx := t.Context()
+	payload, err := fetchCursorPeriodUsage(ctx, "secret")
+	require.NoError(t, err)
+	var u ProviderUsage
+	applyCursorPeriodPayload(&u, payload)
+	assert.Equal(t, 42500, u.PlanIncludedRemainingCents)
+	assert.Equal(t, 15.0, u.PlanTotalPercentUsed)
+}

@@ -1,0 +1,309 @@
+package canvasapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ur-wesley/fabrik/cli/homeapi"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+)
+
+func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle SessionHandle) SessionHandle {
+	handle.ProviderSessionID = strings.TrimSpace(sess.ProviderSessionID)
+	handle.ThinkingLevel = strings.TrimSpace(sess.ThinkingLevel)
+	handle.Agent = strings.TrimSpace(sess.Agent)
+	handle.AccessMode = strings.TrimSpace(sess.AccessMode)
+	if handle.AccessMode == "" {
+		if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil && strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
+			handle.AccessMode = cfg.ACP.DefaultAccessMode
+		} else {
+			handle.AccessMode = canvasstore.AccessModeFull
+		}
+	}
+	lookupOK := false
+	repo := ""
+	if board, err := canvasstore.GetBoard(ctx, sess.BoardID); err == nil {
+		if proj, err := canvasstore.GetProject(ctx, board.ProjectID); err == nil {
+			lookupOK = true
+			if proj.RepoPath != nil {
+				repo = strings.TrimSpace(*proj.RepoPath)
+			}
+		}
+	}
+	handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
+	if !lookupOK {
+		return handle
+	}
+	if repo != "" {
+		handle.RepoPath = repo
+	} else {
+		handle.RepoPath, _ = homeapi.ScratchDir()
+		if scope := strings.TrimSpace(handle.ScopeContext); scope != "" {
+			handle.ScopeContext = homeapi.Primer() + "\n\n" + scope
+		} else {
+			handle.ScopeContext = homeapi.Primer()
+		}
+	}
+	return handle
+}
+
+const maxScopedContextRunes = 4000
+
+const (
+	maxScopedBuildRows       = 8
+	maxScopedBuildErrorRunes = 160
+)
+
+// buildScopedContext formats the scoped thoughts, their immediate canvas
+// neighbors (constraints/contexts/parents/children), and rolled-up outcomes
+// so ACP agents start with live board grounding.
+func buildScopedContext(ctx context.Context, boardID string, scopeIDs []string) string {
+	if strings.TrimSpace(boardID) == "" || len(scopeIDs) == 0 {
+		return ""
+	}
+	thoughts, err := canvasstore.ListThoughts(ctx, boardID)
+	if err != nil || len(thoughts) == 0 {
+		return ""
+	}
+	byID := make(map[string]canvasstore.Thought, len(thoughts))
+	for _, t := range thoughts {
+		byID[t.ID] = t
+	}
+	scoped, scopedSet := collectScopedThoughts(byID, scopeIDs)
+	if len(scoped) == 0 {
+		return ""
+	}
+	posByID := make(map[string]canvasstore.Position)
+	if layout, lerr := canvasstore.ListLayout(ctx, boardID); lerr == nil {
+		for _, pos := range layout {
+			posByID[pos.ThoughtID] = pos
+		}
+	}
+
+	var sb strings.Builder
+	// Builds come right after the targets: the context is cut at maxScopedContextRunes,
+	// and the newest build results matter more than neighbors or outcomes.
+	writeScopedTargets(&sb, scoped, posByID)
+	writeScopedBuilds(ctx, &sb, boardID, thoughts, scopedSet)
+	writeScopedNeighbors(ctx, &sb, boardID, byID, posByID, scopedSet)
+	writeScopedOutcomes(ctx, &sb, boardID, scopedSet)
+	if summary, serr := canvasstore.BoardLayoutSummary(ctx, boardID); serr == nil {
+		writeBoardLayoutSummary(&sb, summary)
+	}
+
+	out := strings.TrimSpace(sb.String())
+	if utf8.RuneCountInString(out) > maxScopedContextRunes {
+		runes := []rune(out)
+		return strings.TrimSpace(string(runes[:maxScopedContextRunes])) + "…"
+	}
+	return out
+}
+
+func collectScopedThoughts(byID map[string]canvasstore.Thought, scopeIDs []string) ([]canvasstore.Thought, map[string]bool) {
+	scopedSet := make(map[string]bool, len(scopeIDs))
+	var scoped []canvasstore.Thought
+	for _, id := range scopeIDs {
+		clean := strings.TrimSpace(id)
+		if clean == "" || scopedSet[clean] {
+			continue
+		}
+		if t, ok := byID[clean]; ok {
+			scopedSet[clean] = true
+			scoped = append(scoped, t)
+		}
+	}
+	return scoped, scopedSet
+}
+
+func writeScopedTargets(sb *strings.Builder, scoped []canvasstore.Thought, posByID map[string]canvasstore.Position) {
+	for _, t := range scoped {
+		title := strings.TrimSpace(t.Title)
+		if title == "" {
+			title = t.ID
+		}
+		fmt.Fprintf(sb, "- Target [%s] %s (%q)", t.Kind, t.ID, title)
+		if t.IssueID != nil && strings.TrimSpace(*t.IssueID) != "" {
+			fmt.Fprintf(sb, " [issue:%s]", strings.TrimSpace(*t.IssueID))
+		}
+		if pos, ok := posByID[t.ID]; ok {
+			fmt.Fprintf(sb, " @ (%.0f, %.0f)", pos.X, pos.Y)
+		}
+		sb.WriteByte('\n')
+		if body := strings.TrimSpace(t.Body); body != "" {
+			fmt.Fprintf(sb, "  Body: %s\n", body)
+		}
+		if refs := strings.TrimSpace(t.FileRefsJSON); refs != "" && refs != "[]" && refs != "null" {
+			fmt.Fprintf(sb, "  File refs: %s\n", refs)
+		}
+	}
+}
+
+func writeScopedNeighbors(ctx context.Context, sb *strings.Builder, boardID string, byID map[string]canvasstore.Thought, posByID map[string]canvasstore.Position, scopedSet map[string]bool) {
+	edges, err := canvasstore.ListEdges(ctx, boardID)
+	if err != nil || len(edges) == 0 {
+		return
+	}
+	var relLines []string
+	for _, e := range edges {
+		var line string
+		if scopedSet[e.FromID] {
+			if peer, ok := byID[e.ToID]; ok {
+				line = formatNeighborLine(e.FromID, e.Kind, peer, posByID, true)
+			}
+		} else if scopedSet[e.ToID] {
+			if peer, ok := byID[e.FromID]; ok {
+				line = formatNeighborLine(e.ToID, e.Kind, peer, posByID, false)
+			}
+		}
+		if line != "" {
+			relLines = append(relLines, line)
+		}
+	}
+	if len(relLines) > 0 {
+		sb.WriteString("Connected nodes:\n")
+		for _, line := range relLines {
+			sb.WriteString(line)
+			sb.WriteByte('\n')
+		}
+	}
+}
+
+func formatNeighborLine(anchorID, edgeKind string, peer canvasstore.Thought, posByID map[string]canvasstore.Position, outgoing bool) string {
+	coord := ""
+	if pos, ok := posByID[peer.ID]; ok {
+		coord = fmt.Sprintf(" @ (%.0f, %.0f)", pos.X, pos.Y)
+	}
+	var line string
+	if outgoing {
+		line = fmt.Sprintf("  - %s --[%s]--> %s (%s: %q)%s", anchorID, edgeKind, peer.ID, peer.Kind, peer.Title, coord)
+	} else {
+		line = fmt.Sprintf("  - %s (%s: %q)%s --[%s]--> %s", peer.ID, peer.Kind, peer.Title, coord, edgeKind, anchorID)
+	}
+	if (peer.Kind == canvasstore.ThoughtKindContext || peer.Kind == canvasstore.ThoughtKindConstraint) && strings.TrimSpace(peer.Body) != "" {
+		line += fmt.Sprintf(" :: %s", strings.TrimSpace(peer.Body))
+	}
+	return line
+}
+
+func writeBoardLayoutSummary(sb *strings.Builder, summary canvasstore.BoardLayoutBounds) {
+	if summary.OccupiedCount == 0 {
+		fmt.Fprintf(sb, "Board layout: 0 active cards (~%.0fx%.0f), next free slot (%.0f, %.0f).\n",
+			summary.CardWidth, summary.CardHeight, summary.SuggestedNextX, summary.SuggestedNextY)
+		return
+	}
+	fmt.Fprintf(sb, "Board layout: %d active cards (~%.0fx%.0f), bounds x=[%.0f..%.0f] y=[%.0f..%.0f], next free slot (%.0f, %.0f). Pass parent_id or non-overlapping x/y (spacing >=%.0fx%.0f) when creating cards.\n",
+		summary.OccupiedCount, summary.CardWidth, summary.CardHeight,
+		summary.MinX, summary.MaxX, summary.MinY, summary.MaxY,
+		summary.SuggestedNextX, summary.SuggestedNextY,
+		canvasstore.PlacementStepX, canvasstore.PlacementStepY)
+}
+
+func writeScopedOutcomes(ctx context.Context, sb *strings.Builder, boardID string, scopedSet map[string]bool) {
+	outcomes, err := canvasstore.ListOutcomes(ctx, boardID)
+	if err != nil || len(outcomes) == 0 {
+		return
+	}
+	var outLines []string
+	for _, o := range outcomes {
+		tid := ""
+		if o.ThoughtID != nil {
+			tid = *o.ThoughtID
+		}
+		targetID := ""
+		if o.TargetThoughtID != nil {
+			targetID = *o.TargetThoughtID
+		}
+		if (tid != "" && scopedSet[tid]) || (targetID != "" && scopedSet[targetID]) {
+			outLines = append(outLines, fmt.Sprintf("  - [%s] %s", o.Status, strings.TrimSpace(o.Summary)))
+		}
+	}
+	if len(outLines) > 0 {
+		sb.WriteString("Outcomes:\n")
+		for _, line := range outLines {
+			sb.WriteString(line)
+			sb.WriteByte('\n')
+		}
+	}
+}
+
+// writeScopedBuilds appends the most recent queue jobs whose thought lies in
+// the scoped subtree. Best effort: any load error skips the section.
+func writeScopedBuilds(ctx context.Context, sb *strings.Builder, boardID string, thoughts []canvasstore.Thought, scopedSet map[string]bool) {
+	jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
+	if err != nil || len(jobs) == 0 {
+		return
+	}
+	edges, err := canvasstore.ListEdges(ctx, boardID)
+	if err != nil {
+		return
+	}
+	subtree := make(map[string]bool)
+	for id := range scopedSet {
+		for _, tid := range canvasstore.CollectPlanSubtreeIDs(thoughts, edges, id) {
+			subtree[tid] = true
+		}
+	}
+	sb.WriteString(formatScopedBuilds(jobs, subtree, maxScopedBuildRows))
+}
+
+// formatScopedBuilds renders jobs attached to thoughts in subtree, newest
+// first, capped at limit rows. Returns "" when no job qualifies.
+func formatScopedBuilds(jobs []canvasstore.QueueJob, subtree map[string]bool, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	var picked []canvasstore.QueueJob
+	for _, j := range jobs {
+		if j.ThoughtID == nil || !subtree[*j.ThoughtID] {
+			continue
+		}
+		picked = append(picked, j)
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	sort.SliceStable(picked, func(a, b int) bool {
+		return picked[a].CreatedAt > picked[b].CreatedAt
+	})
+	if len(picked) > limit {
+		picked = picked[:limit]
+	}
+	var sb strings.Builder
+	sb.WriteString("Recent builds for scoped work (newest first):\n")
+	for _, j := range picked {
+		fmt.Fprintf(&sb, "- [%s] %s %q job=%s run=%s\n",
+			j.Status, j.Kind, strings.TrimSpace(j.Title), j.ID, j.RunID)
+		if j.Status == canvasstore.QueueStatusFailed {
+			if msg := firstLineRunes(j.ErrorText, maxScopedBuildErrorRunes); msg != "" {
+				fmt.Fprintf(&sb, "    error: %s\n", msg)
+			}
+		}
+	}
+	return sb.String()
+}
+
+// firstLineRunes returns the trimmed first line of text, truncated to max runes.
+func firstLineRunes(text string, max int) string {
+	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(text), "\n", 2)[0])
+	if utf8.RuneCountInString(line) > max {
+		return string([]rune(line)[:max])
+	}
+	return line
+}
+
+// scopeList parses a scope JSON array; ""/invalid => nil.
+func scopeList(scopeJSON string) []string {
+	s := strings.TrimSpace(scopeJSON)
+	if s == "" {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(s), &list); err == nil {
+		return list
+	}
+	return nil
+}

@@ -86,3 +86,62 @@ func TestIssueReadyClaimClose(t *testing.T) {
 	assert.Equal(t, "open", shown["status"])
 	time.Sleep(400 * time.Millisecond)
 }
+
+func TestIssueCreateTemplateMoveEditAndListFilters(t *testing.T) {
+	dir := t.TempDir()
+	initIssueStore(t, dir)
+	t.Chdir(dir)
+
+	out, err := run(t, "issue", "create", "Login crash on blank token", "--template", "bug", "--label", "auth,Urgent", "--reporter", "alice", "--json")
+	require.NoError(t, err)
+	var bug map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &bug))
+	bugID := bug["id"].(string)
+	assert.Equal(t, "bug", bug["kind"])
+	assert.Equal(t, "backlog", bug["status"])
+	assert.Equal(t, []any{"auth", "urgent"}, bug["labels"])
+
+	out, err = run(t, "issue", "create", "Validate token before decode", "--parent", bugID, "--json")
+	require.NoError(t, err)
+	var task map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &task))
+	taskID := task["id"].(string)
+
+	// Backlog bug does not appear in ready; child task does.
+	out, err = run(t, "issue", "ready", "--json")
+	require.NoError(t, err)
+	var ready []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &ready))
+	require.Len(t, ready, 1)
+	assert.Equal(t, taskID, ready[0]["id"])
+
+	// Claim and transition to in_review -> needs_testing -> done.
+	_, err = run(t, "issue", "claim", taskID, "--by", "builder")
+	require.NoError(t, err)
+	out, err = run(t, "issue", "move", taskID, "in_review", "--by", "builder", "--note", "PR ready", "--json")
+	require.NoError(t, err)
+	var moved map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &moved))
+	assert.Equal(t, "in_review", moved["status"])
+
+	out, err = run(t, "issue", "move", taskID, "needs_testing", "--json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(out), &moved))
+	assert.Equal(t, "needs_testing", moved["status"])
+
+	// Edit labels and priority.
+	out, err = run(t, "issue", "edit", bugID, "--add-label", "p0-hotfix", "--priority", "1", "--json")
+	require.NoError(t, err)
+	var edited map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &edited))
+	assert.Equal(t, float64(1), edited["priority"])
+	assert.Equal(t, []any{"auth", "urgent", "p0-hotfix"}, edited["labels"])
+
+	// List tier filters.
+	out, err = run(t, "issue", "list", "--tier", "human", "--json")
+	require.NoError(t, err)
+	var humanList []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &humanList))
+	require.Len(t, humanList, 1)
+	assert.Equal(t, bugID, humanList[0]["id"])
+}

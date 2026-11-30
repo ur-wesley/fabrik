@@ -1,0 +1,448 @@
+package canvasacp
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/ur-wesley/fabrik/cli/internal/exec"
+)
+
+func TestCursorName(t *testing.T) {
+	a := NewCursorAdapter(nil)
+	assert.Equal(t, ProviderCursor, a.Name())
+}
+
+func TestCursorListModelsFallback(t *testing.T) {
+	// No cursor-agent on PATH: static fallback, no error, CI never crashes.
+	a := NewCursorAdapter(&exec.Fake{})
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, DefaultCursorModels, models)
+	require.NotEmpty(t, models)
+}
+
+func TestCursorListModelsParses(t *testing.T) {
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent models": `[{"id":"gpt-x","label":"GPT X"},{"model":"claude-y"}]`,
+		},
+	}
+	a := NewCursorAdapter(f)
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "gpt-x", models[0].ID)
+	assert.Equal(t, "GPT X", models[0].Label)
+	assert.Equal(t, "claude-y", models[1].ID)
+	assert.Equal(t, "claude-y", models[1].Label)
+}
+
+func TestCursorListModelsEnvelope(t *testing.T) {
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent models": `{"models": ["m1", "m2"]}`,
+		},
+	}
+	a := NewCursorAdapter(f)
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "m1", models[0].ID)
+	assert.Equal(t, "m2", models[1].ID)
+}
+
+func TestCursorListModelsGarbage(t *testing.T) {
+	// Neither the plain parser (multi-word lines are noise) nor the
+	// JSON paths accept this, so ListModels must fail — not silently
+	// return a junk single-token model.
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent models":        `not json at all`,
+			"cursor-agent --list-models": `not json at all`,
+		},
+	}
+	a := NewCursorAdapter(f)
+	_, err := a.ListModels(context.Background())
+	require.Error(t, err)
+}
+
+func TestCursorListModelsPlainLines(t *testing.T) {
+	// Real cursor-agent shape: one model ID per line, no flags.
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent models": "auto\ncomposer-1\n",
+		},
+	}
+	a := NewCursorAdapter(f)
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "auto", models[0].ID)
+	assert.Equal(t, "composer-1", models[1].ID)
+}
+
+func TestCursorListModelsIdLabel(t *testing.T) {
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent models": "Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n\nTip: use --model <id>\n",
+		},
+	}
+	a := NewCursorAdapter(f)
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "auto", models[0].ID)
+	assert.Equal(t, "Auto (default)", models[0].Label)
+	assert.Equal(t, "composer-2.5", models[1].ID)
+	assert.Equal(t, "Composer 2.5", models[1].Label)
+}
+
+func TestCursorListModelsFallbackFlag(t *testing.T) {
+	// First command fails (no `models` subcommand), fallback
+	// `cursor-agent --list-models` returns the plain lines.
+	f := &exec.Fake{
+		Path: map[string]bool{"cursor-agent": true},
+		Outputs: map[string]string{
+			"cursor-agent --list-models": "auto\n",
+		},
+		Errors: map[string]error{
+			"cursor-agent models": assert.AnError,
+		},
+	}
+	a := NewCursorAdapter(f)
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "auto", models[0].ID)
+	assert.True(t, f.Called("cursor-agent models"))
+	assert.True(t, f.Called("cursor-agent --list-models"))
+}
+
+func TestCursorStartSessionValidation(t *testing.T) {
+	a := NewCursorAdapter(&exec.Fake{})
+	_, err := a.StartSession(context.Background(), "", "m", nil)
+	require.Error(t, err)
+	_, err = a.StartSession(context.Background(), "b", "  ", nil)
+	require.Error(t, err)
+	h, err := a.StartSession(context.Background(), "board-9", "auto", []string{"thought-a"})
+	require.NoError(t, err)
+	assert.Equal(t, "cursor-sess-1", h.ID)
+	assert.Equal(t, ProviderCursor, h.Provider)
+	assert.Equal(t, "board-9", h.BoardID)
+	assert.Equal(t, []string{"thought-a"}, h.Scope)
+}
+
+// scriptedCursorRun builds an adapter whose Send prompt key returns stdout.
+func scriptedCursorRun(t *testing.T, session SessionHandle, userMsg, stdout string) (*CursorAdapter, *exec.Fake) {
+	t.Helper()
+	canvasTestHome(t)
+	dir, _, err := MaterializeRuntime(context.Background(), ProviderCursor, session.BoardID, session.RepoPath)
+	require.NoError(t, err)
+	f := &exec.Fake{Path: map[string]bool{"cursor-agent": true}}
+	ws := cursorWorkspace(session, cursorWorkspaceDir(dir))
+	args := cursorRunArgs(session, userMsg, dir, ws)
+	f.Outputs = map[string]string{fakeCmdKey("cursor-agent", args): stdout}
+	return NewCursorAdapter(f), f
+}
+
+func TestCursorPromptScopesBoard(t *testing.T) {
+	h := SessionHandle{ID: "x", Provider: ProviderCursor, BoardID: "board-7", Model: "m", Scope: []string{"t1"}}
+	p := buildCursorPrompt(h, "split this")
+	assert.Contains(t, p, "board-7")
+	assert.Contains(t, p, "t1")
+	assert.Contains(t, p, "split this")
+	assert.NotContains(t, p, "canvas-writer")
+	assert.NotContains(t, p, "canvas-fabrik")
+	assert.NotContains(t, p, "Active primary agent mode")
+
+	ch := h
+	ch.Agent = "canvas"
+	cp := buildCursorPrompt(ch, "split this")
+	assert.Contains(t, cp, "Active primary agent mode: canvas.")
+	assert.Contains(t, cp, "canvas-writer")
+	assert.Contains(t, cp, "canvas-fabrik")
+}
+
+func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("canvas", "full"))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("dispatch", ""))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("canvas", "ask"))
+	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("canvas", "read-only"))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("architect", "full"))
+	assert.Equal(t, []string{"--mode", "plan"}, cursorAccessFlags("plan", "full"))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("discuss", "full"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("discuss", "ask"))
+	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("discuss", "read-only"))
+	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("explore", "full"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("canvas", "auto"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("discuss", " AUTO "))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("architect", "auto"))
+	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("explore", "auto"))
+
+	canvasTestHome(t)
+	ctx := context.Background()
+	repo := t.TempDir()
+	h := SessionHandle{
+		ID:                "cur-1",
+		Provider:          ProviderCursor,
+		BoardID:           "board-1",
+		Model:             "auto",
+		Agent:             "agent",
+		AccessMode:        "full",
+		RepoPath:          repo,
+		ProviderSessionID: "cursor-chat-99",
+	}
+	dir, _, err := MaterializeRuntime(ctx, ProviderCursor, h.BoardID, h.RepoPath)
+	require.NoError(t, err)
+	wantArgs := cursorRunArgsWithOptions(h, AdapterOptions{}, "check repo", dir, repo)
+	assert.Contains(t, wantArgs, "--force")
+	assert.Contains(t, wantArgs, "--sandbox")
+	assert.Contains(t, wantArgs, "disabled")
+	assert.Contains(t, wantArgs, "--resume")
+	assert.Contains(t, wantArgs, "cursor-chat-99")
+
+	r := &dirCaptureRunner{
+		Fake: exec.Fake{
+			Path:    map[string]bool{"cursor-agent": true},
+			Outputs: map[string]string{fakeCmdKey("cursor-agent", wantArgs): `{"result":"done"}`},
+		},
+	}
+	a := NewCursorAdapter(r)
+	a.sessions[h.ID] = SessionHandle{ID: h.ID, Provider: ProviderCursor, BoardID: "board-1", Model: "auto"}
+
+	ch, err := a.Send(ctx, h, "check repo")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		got = append(got, ev)
+	}
+	require.Len(t, got, 1)
+	assert.Equal(t, "done", got[0].Reply)
+	require.Len(t, r.dirs, 1)
+	assert.Equal(t, repo, r.dirs[0], "Cursor Send must use handle.RepoPath as working directory")
+}
+
+func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
+	// Bracketed model gets effort updated.
+	h := SessionHandle{BoardID: "b", Model: "composer-1[effort=low]"}
+	args := cursorRunArgsWithOptions(h, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
+	found := ""
+	for i, a := range args {
+		if a == "--model" && i+1 < len(args) {
+			found = args[i+1]
+		}
+	}
+	assert.Equal(t, "composer-1[effort=high]", found)
+	// Bracketed without effort gets it inserted.
+	h2 := SessionHandle{BoardID: "b", Model: "m[foo=bar]"}
+	args = cursorRunArgsWithOptions(h2, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "medium"}, "hi", "/plug", "/ws")
+	for i, a := range args {
+		if a == "--model" && i+1 < len(args) {
+			assert.Contains(t, args[i+1], "effort=medium")
+			assert.Contains(t, args[i+1], "foo=bar")
+		}
+	}
+	// Non-bracketed slugs are never mutated.
+	for _, m := range []string{"auto", "composer-2.5"} {
+		h3 := SessionHandle{BoardID: "b", Model: m}
+		args = cursorRunArgsWithOptions(h3, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
+		for i, a := range args {
+			if a == "--model" && i+1 < len(args) {
+				assert.Equal(t, m, args[i+1])
+			}
+		}
+	}
+	// auto level does not touch brackets.
+	h4 := SessionHandle{BoardID: "b", Model: "m[effort=low]"}
+	args = cursorRunArgsWithOptions(h4, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "auto"}, "hi", "/plug", "/ws")
+	for i, a := range args {
+		if a == "--model" && i+1 < len(args) {
+			assert.Equal(t, "m[effort=low]", args[i+1])
+		}
+	}
+}
+
+func TestCursorSendDropsThinkingWhenOff(t *testing.T) {
+	canvasTestHome(t)
+	ctx := context.Background()
+	handle := SessionHandle{ID: "sess-1", Provider: ProviderCursor, BoardID: "b", Model: "auto", ThinkingLevel: "off"}
+	a := NewCursorAdapterWithOptions(&exec.Fake{}, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"})
+	a.sessions[handle.ID] = handle
+	dir, _, err := MaterializeRuntime(ctx, ProviderCursor, handle.BoardID, "")
+	require.NoError(t, err)
+	f := &exec.Fake{Path: map[string]bool{"cursor-agent": true}}
+	ws := cursorWorkspace(handle, cursorWorkspaceDir(dir))
+	wantArgs := cursorRunArgsWithOptions(handle, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", dir, ws)
+	f.Outputs = map[string]string{fakeCmdKey("cursor-agent", wantArgs): "{\"kind\":\"thinking\",\"detail\":\"hmm\"}\n{\"reply\":\"done\"}\n"}
+	a.runner = f
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		got = append(got, ev)
+	}
+	for _, ev := range got {
+		assert.NotEqual(t, EventKindThinking, ev.Kind)
+	}
+}
+
+func TestCursorSendParsesSampleJSON(t *testing.T) {
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "board-1", "m1", []string{"thought-a"})
+	require.NoError(t, err)
+
+	a, f := scriptedCursorRun(t, handle, "hello board", `[{"reply":"working on it"},{"op":"create","payload":{"title":"t"},"reply":"created"}]`)
+	// Move the recorded session into the scripted adapter.
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hello board")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		require.NoError(t, ev.Validate())
+		got = append(got, ev)
+	}
+	require.Len(t, got, 2)
+	assert.Equal(t, "working on it", got[0].Reply)
+	assert.Equal(t, PatchOpCreate, got[1].Op)
+	assert.JSONEq(t, `{"title":"t"}`, string(got[1].Payload))
+	assert.True(t, f.Called("cursor-agent --trust"))
+}
+
+func TestCursorSendResultEnvelope(t *testing.T) {
+	// cursor-agent -p --output-format json wraps chat text in {"result": ...}.
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "board-1", "m1", nil)
+	require.NoError(t, err)
+
+	a, _ := scriptedCursorRun(t, handle, "hi", `{"result":"all done"}`)
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		require.NoError(t, ev.Validate())
+		got = append(got, ev)
+	}
+	require.Len(t, got, 1)
+	assert.Equal(t, "all done", got[0].Reply)
+}
+
+func TestCursorSendNDJSONLines(t *testing.T) {
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "b", "m", nil)
+	require.NoError(t, err)
+
+	stdout := "{\"reply\":\"chunk one\"}\n" +
+		"{\"op\":\"link\",\"payload\":{\"from\":\"a\",\"to\":\"b\",\"kind\":\"relates\"}}\n" +
+		"{\"text\":\"envelope style\"}"
+	a, _ := scriptedCursorRun(t, handle, "hi", stdout)
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		require.NoError(t, ev.Validate())
+		got = append(got, ev)
+	}
+	require.Len(t, got, 3)
+	assert.Equal(t, "chunk one", got[0].Reply)
+	assert.Equal(t, PatchOpLink, got[1].Op)
+	assert.Equal(t, "envelope style", got[2].Reply)
+}
+
+func TestCursorSendResultWithProtocolFields(t *testing.T) {
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "board-1", "m1", nil)
+	require.NoError(t, err)
+
+	stdout := `{"type":"step_start","result":"ignored"}
+{"result":"all done","type":"step_finish"}`
+	a, _ := scriptedCursorRun(t, handle, "hi", stdout)
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		got = append(got, ev)
+	}
+	var replies []string
+	for _, ev := range got {
+		if strings.TrimSpace(ev.Reply) != "" {
+			replies = append(replies, ev.Reply)
+		}
+	}
+	assert.Contains(t, replies, "all done")
+}
+
+func TestCursorSendRawTextFallback(t *testing.T) {
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "b", "m", nil)
+	require.NoError(t, err)
+
+	a, _ := scriptedCursorRun(t, handle, "hi", "just some plain text")
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		got = append(got, ev)
+	}
+	require.Len(t, got, 1)
+	assert.Equal(t, "just some plain text", got[0].Reply)
+}
+
+func TestCursorSendErrors(t *testing.T) {
+	ctx := context.Background()
+	a := NewCursorAdapter(&exec.Fake{})
+	h, err := a.StartSession(ctx, "b", "m", nil)
+	require.NoError(t, err)
+
+	_, err = a.Send(ctx, h, "   ")
+	require.Error(t, err)
+	_, err = a.Send(ctx, SessionHandle{ID: "missing"}, "hi")
+	require.Error(t, err)
+
+	dead, stop := context.WithCancel(ctx)
+	stop()
+	_, err = a.Send(dead, h, "hi")
+	require.Error(t, err)
+}
+
+func TestCursorCancelKillsInFlight(t *testing.T) {
+	canvasTestHome(t)
+	ctx := context.Background()
+	g := &gateRunner{started: make(chan struct{})}
+	a := NewCursorAdapter(g)
+	handle, err := a.StartSession(ctx, "board-1", "m1", nil)
+	require.NoError(t, err)
+
+	ch, err := a.Send(ctx, handle, "long task")
+	require.NoError(t, err)
+	<-g.started
+	require.NoError(t, a.Cancel(handle))
+	for range ch {
+	}
+
+	_, err = a.Send(ctx, handle, "after cancel")
+	require.Error(t, err)
+	require.Error(t, a.Cancel(handle))
+	require.Error(t, a.Cancel(SessionHandle{ID: "missing"}))
+}

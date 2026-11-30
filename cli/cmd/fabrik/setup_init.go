@@ -22,8 +22,8 @@ func newSetupCmd() *cobra.Command {
 			return installer.Setup(cmd.Context(), cfg, installer.Deps{
 				Exec: exec.OSRunner{},
 				Out:  cmd.OutOrStdout(),
-				InitRepo: func(repo string) error {
-					return initer.Init(context.Background(), initer.Config{RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: cfg.Apps}, initer.Deps{
+				InitRepo: func(repo string, apps []string) error {
+					return initer.Init(context.Background(), initer.Config{RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: apps}, initer.Deps{
 						Exec:  exec.OSRunner{},
 						Out:   cmd.OutOrStdout(),
 						Check: func(ctx context.Context) error { return nil }, // already set up
@@ -37,7 +37,7 @@ func newSetupCmd() *cobra.Command {
 	f.BoolVar(&cfg.SkipEngramSetup, "skip-engram-setup", false, "deprecated: no-op")
 	f.BoolVar(&cfg.SkipPiPackages, "skip-pi-packages", false, "deprecated: no-op")
 	f.StringVar(&cfg.RepoPath, "repo", "", "repo to initialize (default: current directory)")
-	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode)")
+	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek)")
 	f.BoolVar(&cfg.Yes, "yes", false, "answer yes to all prompts (interactive by default)")
 	f.BoolVar(&nonInteractive, "non-interactive", false, "alias for --yes (CI)")
 	f.BoolVar(&cfg.DryRun, "dry-run", false, "print actions without changing anything")
@@ -69,7 +69,7 @@ func newInitCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&cfg.SkipChecks, "skip-checks", false, "skip advisory tool check")
-	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode)")
+	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek)")
 	f.BoolVar(&cfg.Yes, "yes", false, "answer yes to all prompts (interactive by default)")
 	f.BoolVar(&nonInteractive, "non-interactive", false, "alias for --yes (CI)")
 	f.BoolVar(&cfg.DryRun, "dry-run", false, "print actions without changing anything")

@@ -1,0 +1,271 @@
+package canvasstore
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCanvasConfigRoundtripAndMasking(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	req := SaveCanvasConfigInput{
+		Config: DefaultCanvasConfig(),
+		APIKeyUpdates: map[string]string{
+			DecisionModelJev: "test-secret-key-abcdefghij",
+		},
+	}
+	saved, err := SaveCanvasConfig(ctx, req)
+	require.NoError(t, err)
+	pub := saved.ToPublic()
+	jev, ok := pub.Decision.Models[DecisionModelJev]
+	require.True(t, ok)
+	assert.True(t, jev.APIKeySet)
+	assert.NotContains(t, jev.APIKeyPreview, "test-secret")
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "test-secret-key-abcdefghij", loaded.Decision.Models[DecisionModelJev].APIKey)
+}
+
+func TestResetCanvasConfig(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	_, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{
+		Config: DefaultCanvasConfig(),
+		APIKeyUpdates: map[string]string{DecisionModelJev: "k"},
+	})
+	require.NoError(t, err)
+	reset, err := ResetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "", reset.Decision.Models[DecisionModelJev].APIKey)
+}
+
+func TestDefaultCanvasConfigThinkingDefaults(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
+		pc := cfg.ACP.Providers[k]
+		assert.True(t, pc.ThinkingEnabled)
+		assert.Equal(t, "auto", pc.ThinkingLevel)
+		assert.Equal(t, "all", pc.ModelAccess)
+		assert.NotNil(t, pc.DisabledModels)
+		assert.NotNil(t, pc.EnabledModels)
+		assert.Empty(t, pc.DisabledModels)
+		assert.Empty(t, pc.EnabledModels)
+	}
+	assert.Equal(t, "agy", cfg.ACP.Providers[ACPProviderAntigravity].BinaryPath)
+	assert.Equal(t, "claude", cfg.ACP.Providers[ACPProviderClaude].BinaryPath)
+}
+
+func TestACPProviderConfigRoundtrip(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	cfg := DefaultCanvasConfig()
+	op := cfg.ACP.Providers[ACPProviderOpenCode]
+	op.ThinkingEnabled = false
+	op.ThinkingLevel = "high"
+	op.ModelAccess = "allowlist"
+	op.EnabledModels = []string{"a/1", "b/2"}
+	op.DisabledModels = []string{"c/3"}
+	op.DefaultModel = "a/1"
+	op.BinaryPath = "opencode-test"
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+	pc := saved.ACP.Providers[ACPProviderOpenCode]
+	assert.False(t, pc.ThinkingEnabled)
+	assert.Equal(t, "high", pc.ThinkingLevel)
+	assert.Equal(t, "allowlist", pc.ModelAccess)
+	assert.Equal(t, []string{"a/1", "b/2"}, pc.EnabledModels)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	pc2 := loaded.ACP.Providers[ACPProviderOpenCode]
+	assert.False(t, pc2.ThinkingEnabled, "explicit false must be honored")
+	assert.Equal(t, "high", pc2.ThinkingLevel)
+	assert.Equal(t, "allowlist", pc2.ModelAccess)
+}
+
+func TestIsModelEnabledAllVsAllowlist(t *testing.T) {
+	all := ACPProviderConfig{ModelAccess: "all", DisabledModels: []string{"X/Y "}}
+	assert.True(t, all.IsModelEnabled("a/b"))
+	assert.False(t, all.IsModelEnabled("x/y"))
+	assert.False(t, all.IsModelEnabled("X/Y"))
+	assert.False(t, all.IsModelEnabled("  "))
+	assert.False(t, all.IsModelEnabled(""))
+
+	allow := ACPProviderConfig{ModelAccess: "allowlist", EnabledModels: []string{"A/1", " b/2 "}}
+	assert.True(t, allow.IsModelEnabled("a/1"))
+	assert.True(t, allow.IsModelEnabled("B/2"))
+	assert.False(t, allow.IsModelEnabled("c/3"))
+
+	emptyAllow := ACPProviderConfig{ModelAccess: "allowlist", EnabledModels: []string{}}
+	assert.False(t, emptyAllow.IsModelEnabled("anything"))
+	assert.False(t, emptyAllow.IsModelEnabled("fake-default"))
+
+	// Case-insensitive allowlist key variant.
+	upper := ACPProviderConfig{ModelAccess: "ALLOWLIST", EnabledModels: []string{"m"}}
+	assert.True(t, upper.IsModelEnabled("M"))
+	assert.False(t, upper.IsModelEnabled("other"))
+}
+
+func TestNormalizeThinkingLevel(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "auto", "auto": "auto", "default": "auto", "DEFAULT": "auto",
+		"off": "off", "none": "off", "disabled": "off", "OFF": "off",
+		"minimal": "minimal", "low": "low", "medium": "medium",
+		"high": "high", "xhigh": "xhigh", "extra-high": "xhigh",
+		"extra_high": "xhigh", "max": "max",
+	} {
+		got, err := NormalizeThinkingLevel(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	_, err := NormalizeThinkingLevel("bogus")
+	require.Error(t, err)
+	_, err = NormalizeThinkingLevel("ultra")
+	require.Error(t, err)
+
+	// Optional variant preserves "" for inherit.
+	got, err := NormalizeOptionalThinkingLevel("")
+	require.NoError(t, err)
+	assert.Equal(t, "", got)
+	got, err = NormalizeOptionalThinkingLevel("high")
+	require.NoError(t, err)
+	assert.Equal(t, "high", got)
+	_, err = NormalizeOptionalThinkingLevel("bogus")
+	require.Error(t, err)
+}
+
+func TestNormalizeCanvasConfigThinkingAndModels(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	op := cfg.ACP.Providers[ACPProviderOpenCode]
+	op.ThinkingLevel = "EXTRA-HIGH"
+	op.ModelAccess = "allowlist"
+	op.DisabledModels = []string{" a ", "A", "", "b"}
+	op.EnabledModels = nil
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	normalizeCanvasConfig(&cfg)
+	pc := cfg.ACP.Providers[ACPProviderOpenCode]
+	assert.Equal(t, "xhigh", pc.ThinkingLevel)
+	assert.Equal(t, "allowlist", pc.ModelAccess)
+	assert.Equal(t, []string{"a", "b"}, pc.DisabledModels)
+	assert.NotNil(t, pc.EnabledModels)
+	// Invalid level falls back to auto; unknown access falls back to all.
+	op2 := cfg.ACP.Providers[ACPProviderCursor]
+	op2.ThinkingLevel = "bogus"
+	op2.ModelAccess = "weird"
+	cfg.ACP.Providers[ACPProviderCursor] = op2
+	normalizeCanvasConfig(&cfg)
+	assert.Equal(t, "auto", cfg.ACP.Providers[ACPProviderCursor].ThinkingLevel)
+	assert.Equal(t, "all", cfg.ACP.Providers[ACPProviderCursor].ModelAccess)
+}
+
+func TestGetCanvasConfigLegacyThinkingEnabled(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	// Stored JSON without "thinking_enabled" must load as true (legacy default).
+	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{"opencode":{"enabled":true,"binary_path":"opencode","default_model":"","extra_args":[],"env":{}},"cursor":{"enabled":true,"binary_path":"cursor-agent","thinking_enabled":false,"extra_args":[],"env":{}}}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}},"classifier":{"fast_path_confidence_threshold":70,"require_working_backwards_for_type1":true,"graph_communities_threshold":3,"graph_impacted_threshold":25,"type1_keywords":["a"],"type2_keywords":["b"],"migration_path_patterns":["c"]},"rubric":{"default_criteria":[{"name":"x","weight":1}],"score_scale_min":1,"score_scale_max":5,"auto_score_options_with_model":true}}`
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	releaseDB(db)
+	require.NoError(t, err)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.True(t, loaded.ACP.Providers[ACPProviderOpenCode].ThinkingEnabled, "legacy missing key preserves true")
+	assert.False(t, loaded.ACP.Providers[ACPProviderCursor].ThinkingEnabled, "explicit false honored")
+	assert.Equal(t, DefaultCanvasAgent, loaded.ACP.DefaultAgent)
+	assert.Equal(t, AccessModeFull, loaded.ACP.DefaultAccessMode)
+}
+
+func TestNormalizeCanvasAgentAndAccessMode(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	assert.Equal(t, DefaultCanvasAgent, cfg.ACP.DefaultAgent)
+	assert.Equal(t, AccessModeFull, cfg.ACP.DefaultAccessMode)
+
+	for in, want := range map[string]string{
+		"": "canvas", "  ": "canvas", "CANVAS": "canvas",
+		"discuss": "discuss", "architect": "architect", "dispatch": "dispatch",
+		"agent": "canvas", "AGENT": "canvas",
+		"plan": "architect", "build": "dispatch", "queue": "dispatch",
+		"explore": "discuss", "reviewer": "discuss", "researcher": "discuss",
+	} {
+		got, err := NormalizeCanvasAgent(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	_, err := NormalizeCanvasAgent("bogus")
+	require.Error(t, err)
+
+	for in, want := range map[string]string{
+		"": "full", "default": "full", "FULL": "full",
+		"ask": "ask", "read-only": "read-only", "readonly": "read-only",
+		"auto": "auto", " AUTO ": "auto",
+	} {
+		got, err := NormalizeAccessMode(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	_, err = NormalizeAccessMode("bogus")
+	require.Error(t, err)
+
+	opt, err := NormalizeOptionalAccessMode("")
+	require.NoError(t, err)
+	assert.Equal(t, "", opt)
+	opt, err = NormalizeOptionalAccessMode("readonly")
+	require.NoError(t, err)
+	assert.Equal(t, AccessModeReadOnly, opt)
+}
+
+func TestBuildOrchestrationConfigDefaultsAndExplicitZero(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+
+	def := DefaultCanvasConfig()
+	assert.Equal(t, BuildAgentOrchestrator, def.Build.DefaultOrchestrator)
+	assert.Equal(t, []string{"explore", "builder", "tester", "reviewer"}, def.Build.DefaultSubagents)
+	assert.Equal(t, 2, def.Build.MaxRetries)
+
+	// Legacy JSON without "build" gets Standard Wave defaults.
+	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}},"classifier":{"fast_path_confidence_threshold":70,"require_working_backwards_for_type1":true,"graph_communities_threshold":3,"graph_impacted_threshold":25,"type1_keywords":["a"],"type2_keywords":["b"],"migration_path_patterns":["c"]},"rubric":{"default_criteria":[{"name":"x","weight":1}],"score_scale_min":1,"score_scale_max":5,"auto_score_options_with_model":true}}`
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	releaseDB(db)
+	require.NoError(t, err)
+
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, BuildAgentOrchestrator, loaded.Build.DefaultOrchestrator)
+	assert.Equal(t, []string{"explore", "builder", "tester", "reviewer"}, loaded.Build.DefaultSubagents)
+	assert.Equal(t, 2, loaded.Build.MaxRetries)
+
+	// Explicit empty subagents and max_retries=0 must be preserved.
+	custom := DefaultCanvasConfig()
+	custom.Build.DefaultOrchestrator = BuildAgentBuild
+	custom.Build.DefaultSubagents = []string{}
+	custom.Build.FastSubagentModel = "fast-m"
+	custom.Build.SubagentModels = map[string]string{
+		"Explore":  "inherit",
+		"builder":  "claude-sonnet-4-5",
+		"bogus":    "ignored",
+		"reviewer": "  ",
+	}
+	custom.Build.MaxRetries = 0
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: custom})
+	require.NoError(t, err)
+	assert.Equal(t, BuildAgentBuild, saved.Build.DefaultOrchestrator)
+	assert.Empty(t, saved.Build.DefaultSubagents)
+	assert.Equal(t, map[string]string{"explore": "inherit", "builder": "claude-sonnet-4-5"}, saved.Build.SubagentModels)
+	assert.Equal(t, 0, saved.Build.MaxRetries)
+
+	reloaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, BuildAgentBuild, reloaded.Build.DefaultOrchestrator)
+	assert.NotNil(t, reloaded.Build.DefaultSubagents)
+	assert.Empty(t, reloaded.Build.DefaultSubagents)
+	assert.Equal(t, "fast-m", reloaded.Build.FastSubagentModel)
+	assert.Equal(t, map[string]string{"explore": "inherit", "builder": "claude-sonnet-4-5"}, reloaded.Build.SubagentModels)
+	assert.Equal(t, 0, reloaded.Build.MaxRetries)
+}

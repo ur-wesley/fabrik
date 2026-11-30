@@ -1,17 +1,19 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 func TestRepoStartDirUsesFlag(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik", "dolt"), 0o755))
+	st, err := issuestore.Open(context.Background(), repo)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
 	repoDirFlag = repo
 	defer func() { repoDirFlag = "" }()
 

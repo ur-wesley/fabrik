@@ -1,0 +1,231 @@
+package canvasapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+)
+
+func liveEntry(ctx context.Context, sess ACPSession) (chatEntry, error) {
+	if entry, ok := defaultChatStore.get(sess.ID); ok {
+		entry.handle = hydrateHandle(ctx, sess, entry.handle)
+		return entry, nil
+	}
+	prov, err := providerFor(sess.Provider, sess.Model)
+	if err != nil {
+		return chatEntry{}, err
+	}
+	handle, err := prov.StartSession(ctx, sess.BoardID, sess.Model, scopeList(sess.ScopeJSON))
+	if err != nil {
+		return chatEntry{}, err
+	}
+	handle = hydrateHandle(ctx, sess, handle)
+	entry := chatEntry{provider: prov, handle: handle}
+	defaultChatStore.set(sess.ID, entry)
+	return entry, nil
+}
+
+// SendChat sends a message synchronously without a streaming emit callback.
+func SendChat(sessionID, message string) (ChatSendOut, error) {
+	return StreamChat(sessionID, message, nil)
+}
+
+// StreamChat appends the user message, drains provider events invoking emit
+// per event, persists the assistant message, and returns everything.
+func StreamChat(sessionID, message string, emit func(ev PatchEvent, index int)) (ChatSendOut, error) {
+	return StreamChatWithAttachments(sessionID, message, "", emit)
+}
+
+// StreamChatWithAttachments is like StreamChat but also handles JSON attachments.
+func StreamChatWithAttachments(sessionID, message, attachmentsJSON string, emit func(ev PatchEvent, index int)) (ChatSendOut, error) {
+	ctx := background()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ChatSendOut{}, fmt.Errorf("fabrik: session id is required")
+	}
+	attachments, persistedAttJSON, err := parseAndCompactAttachments(attachmentsJSON)
+	if err != nil {
+		return ChatSendOut{}, err
+	}
+	if strings.TrimSpace(message) == "" && len(attachments) == 0 {
+		return ChatSendOut{}, fmt.Errorf("fabrik: message is required")
+	}
+	sess, err := canvasstore.GetACPSession(ctx, sid)
+	if err != nil {
+		return ChatSendOut{}, err
+	}
+	entry, err := liveEntry(ctx, sess)
+	if err != nil {
+		return ChatSendOut{}, err
+	}
+	entry.handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
+	if _, err := canvasstore.AppendChatMessageWithAttachments(ctx, sid, "user", message, "", "", persistedAttJSON); err != nil {
+		return ChatSendOut{}, err
+	}
+	sess = ensureSessionTitle(ctx, sess, message, attachments)
+
+	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running"}
+	if emit != nil {
+		emit(startEv, 0)
+	}
+	ch, err := sendChatToProvider(ctx, entry, message, attachments)
+	if err != nil {
+		return ChatSendOut{}, err
+	}
+	events, activity, streamErr := drainChatEvents(ctx, sid, ch, startEv, emit)
+	replies, body, patchJSON, activityJSON := collectRepliesAndPatches(events, activity)
+	if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); err != nil {
+		return ChatSendOut{}, err
+	}
+	if turnIn, turnOut := computeChatTurnTokens(message, body, events); turnIn > 0 || turnOut > 0 {
+		if updatedSess, tokErr := canvasstore.AddACPSessionTokens(ctx, sid, turnIn, turnOut); tokErr == nil {
+			sess = updatedSess
+		}
+	}
+	out := ChatSendOut{Session: sess, Events: events, Replies: replies}
+	if streamErr != nil {
+		return out, streamErr
+	}
+	return out, nil
+}
+
+func parseAndCompactAttachments(attachmentsJSON string) ([]canvasacp.Attachment, string, error) {
+	if strings.TrimSpace(attachmentsJSON) == "" {
+		return nil, "", nil
+	}
+	var attachments []canvasacp.Attachment
+	if err := json.Unmarshal([]byte(attachmentsJSON), &attachments); err != nil {
+		return nil, "", fmt.Errorf("fabrik: invalid attachments JSON: %w", err)
+	}
+	if len(attachments) == 0 {
+		return attachments, "", nil
+	}
+	meta := make([]canvasacp.Attachment, 0, len(attachments))
+	for _, att := range attachments {
+		cp := att
+		cp.TextContent = ""
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cp.MimeType)), "image/") || len(cp.DataBase64) > 90*1024 {
+			cp.DataBase64 = ""
+		}
+		meta = append(meta, cp)
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return attachments, "", nil
+	}
+	return attachments, string(raw), nil
+}
+
+func ensureSessionTitle(ctx context.Context, sess ACPSession, message string, attachments []canvasacp.Attachment) ACPSession {
+	if strings.TrimSpace(sess.Title) != "" {
+		return sess
+	}
+	titleSeed := message
+	if strings.TrimSpace(titleSeed) == "" && len(attachments) > 0 {
+		titleSeed = attachments[0].Name
+	}
+	derived := deriveChatTitle(titleSeed)
+	if derived == "" {
+		return sess
+	}
+	if updated, err := canvasstore.RenameACPSession(ctx, sess.ID, derived); err == nil {
+		sess = updated
+	}
+	promptSeed := strings.TrimSpace(message)
+	if promptSeed == "" {
+		promptSeed = strings.TrimSpace(titleSeed)
+	}
+	maybeGenerateTitleAsync(sess.ID, promptSeed, derived)
+	return sess
+}
+
+func sendChatToProvider(ctx context.Context, entry chatEntry, message string, attachments []canvasacp.Attachment) (<-chan PatchEvent, error) {
+	if len(attachments) > 0 {
+		if ap, ok := entry.provider.(canvasacp.AttachmentProvider); ok {
+			return ap.SendWithAttachments(ctx, entry.handle, message, attachments)
+		}
+	}
+	return entry.provider.Send(ctx, entry.handle, message)
+}
+
+func drainChatEvents(ctx context.Context, sid string, ch <-chan PatchEvent, startEv PatchEvent, emit func(ev PatchEvent, index int)) ([]PatchEvent, []PatchEvent, error) {
+	events := []PatchEvent{startEv}
+	activity := []PatchEvent{startEv}
+	var streamErr error
+	for ev := range ch {
+		if psid := strings.TrimSpace(ev.ProviderSessionID); psid != "" {
+			_ = canvasstore.UpdateACPSessionProviderID(ctx, sid, psid)
+			defaultChatStore.update(sid, func(h *SessionHandle) {
+				h.ProviderSessionID = psid
+			})
+		}
+		if emit != nil {
+			emit(ev, len(events))
+		}
+		if ev.Kind == canvasacp.EventKindError && streamErr == nil {
+			detail := strings.TrimSpace(ev.Detail)
+			if detail == "" {
+				detail = strings.TrimSpace(ev.Title)
+			}
+			if detail == "" {
+				detail = "agent run failed"
+			}
+			streamErr = fmt.Errorf("%s", detail)
+		}
+		if ev.Kind != "" || ev.BoardDirty {
+			if ev.Kind == canvasacp.EventKindText && len(activity) > 0 && activity[len(activity)-1].Kind == canvasacp.EventKindText && !activity[len(activity)-1].BoardDirty {
+				activity[len(activity)-1].Reply += ev.Reply
+			} else {
+				activity = append(activity, ev)
+			}
+		}
+		events = append(events, ev)
+	}
+	return events, activity, streamErr
+}
+
+func collectRepliesAndPatches(events, activity []PatchEvent) (replies []string, body, patchJSON, activityJSON string) {
+	var bodyBuf strings.Builder
+	var prevWasText bool
+	var patches []PatchEvent
+	for _, ev := range events {
+		if ev.Kind == canvasacp.EventKindText && ev.Reply != "" {
+			if bodyBuf.Len() > 0 && !prevWasText {
+				bodyBuf.WriteByte('\n')
+			}
+			bodyBuf.WriteString(ev.Reply)
+			prevWasText = true
+			if strings.TrimSpace(ev.Reply) != "" {
+				replies = append(replies, ev.Reply)
+			}
+		} else if strings.TrimSpace(ev.Reply) != "" {
+			if bodyBuf.Len() > 0 {
+				bodyBuf.WriteByte('\n')
+			}
+			bodyBuf.WriteString(ev.Reply)
+			prevWasText = false
+			replies = append(replies, ev.Reply)
+		}
+		if ev.Op != "" {
+			patches = append(patches, ev)
+		}
+	}
+	if len(patches) > 0 {
+		if raw, err := json.Marshal(patches); err == nil {
+			patchJSON = string(raw)
+		}
+	}
+	if len(activity) > 0 {
+		if raw, err := json.Marshal(activity); err == nil {
+			activityJSON = string(raw)
+		}
+	}
+	if replies == nil {
+		replies = []string{}
+	}
+	return replies, bodyBuf.String(), patchJSON, activityJSON
+}

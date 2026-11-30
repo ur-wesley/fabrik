@@ -14,12 +14,14 @@ func newResetCmd() *cobra.Command {
 		Aliases: []string{"deinit", "uninit"},
 		Short:   "Reset and remove Fabrik configuration from a repo",
 		Long: `Reset and remove Fabrik configuration from the local project so default
-behavior is restored across Cursor, OpenCode, and Pi.
+behavior is restored across Cursor, OpenCode, Pi, Antigravity, Gemini, and
+DeepSeek Harness.
 
 Removes opencode.json (Fabrik agents), .cursor rules & agents, .opencode skills,
-.pi skills & agents, strips Fabrik workflow instructions from AGENTS.md, and removes
-the entire .fabrik/ directory. Empty directories are pruned. Prompts to remove
-Beads integration and .beads as well (or use --beads / --no-beads).`,
+.pi skills & agents, .dsh skill bundles, strips Fabrik workflow instructions from
+AGENTS.md, and removes the entire .fabrik/ directory. Empty directories are
+pruned. Prompts to remove Beads integration and .beads as well (or use --beads /
+--no-beads).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {

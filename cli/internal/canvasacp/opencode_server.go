@@ -1,0 +1,444 @@
+package canvasacp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
+)
+
+// openCodeServerClient talks to a running `opencode serve` HTTP+SSE instance.
+// Separated from subprocess management so httptest.Server can test it directly.
+type openCodeServerClient struct {
+	baseURL string
+	authHdr string
+	http    *http.Client
+	sseHTTP *http.Client
+	cmd     *exec.Cmd
+	workDir string
+	cfgDir  string
+	mu      sync.Mutex
+	closed  bool
+}
+
+func newOpenCodeServerClient(baseURL, password string) *openCodeServerClient {
+	auth := ""
+	if password != "" {
+		auth = "Basic " + base64.StdEncoding.EncodeToString([]byte("opencode:"+password))
+	}
+	return &openCodeServerClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		authHdr: auth,
+		http:    &http.Client{Timeout: 30 * time.Second},
+		sseHTTP: &http.Client{}, // no overall timeout for long-lived SSE streams
+	}
+}
+
+func startOpenCodeServer(ctx context.Context, bin, cfgDir, workDir string, env []string) (*openCodeServerClient, error) {
+	port, err := freeLocalPort()
+	if err != nil {
+		return nil, fmt.Errorf("fabrik: allocate opencode port: %w", err)
+	}
+	pw, err := randomHex(16)
+	if err != nil {
+		return nil, fmt.Errorf("fabrik: generate opencode password: %w", err)
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	baseURL := "http://" + addr
+
+	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port))
+	iexec.HideWindow(cmd)
+	cmd.Dir = workDir
+	merged := append(os.Environ(), env...)
+	merged = append(merged, "OPENCODE_SERVER_PASSWORD="+pw)
+	cmd.Env = merged
+
+	var stderr bytes.Buffer
+	cmd.Stdout = io.Discard
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("fabrik: start opencode serve: %w", err)
+	}
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
+
+	client := newOpenCodeServerClient(baseURL, pw)
+	client.cmd = cmd
+	client.workDir = workDir
+	client.cfgDir = cfgDir
+
+	if err := client.waitReady(ctx, waitDone, &stderr); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return client, nil
+}
+
+func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan error, stderr *bytes.Buffer) error {
+	deadline := time.Now().Add(15 * time.Second)
+	backoff := []time.Duration{
+		25 * time.Millisecond,
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		150 * time.Millisecond,
+	}
+	attempt := 0
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-waitDone:
+			msg := strings.TrimSpace(stderr.String())
+			if msg != "" {
+				return fmt.Errorf("fabrik: opencode serve exited: %s", msg)
+			}
+			return fmt.Errorf("fabrik: opencode serve exited: %w", err)
+		default:
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/session?limit=1", nil)
+		if err == nil {
+			c.applyAuth(req)
+			resp, err := c.http.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					return nil
+				}
+			}
+		}
+		delay := backoff[len(backoff)-1]
+		if attempt < len(backoff) {
+			delay = backoff[attempt]
+		}
+		attempt++
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case err := <-waitDone:
+			timer.Stop()
+			msg := strings.TrimSpace(stderr.String())
+			if msg != "" {
+				return fmt.Errorf("fabrik: opencode serve exited: %s", msg)
+			}
+			return fmt.Errorf("fabrik: opencode serve exited: %w", err)
+		case <-timer.C:
+		}
+	}
+	return fmt.Errorf("fabrik: opencode serve readiness timeout (%s)", strings.TrimSpace(stderr.String()))
+}
+
+func (c *openCodeServerClient) Close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	cmd := c.cmd
+	c.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}
+
+func (c *openCodeServerClient) alive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	if c.cmd != nil && c.cmd.ProcessState != nil && c.cmd.ProcessState.Exited() {
+		return false
+	}
+	return true
+}
+
+func (c *openCodeServerClient) applyAuth(req *http.Request) {
+	if c.authHdr != "" {
+		req.Header.Set("Authorization", c.authHdr)
+	}
+}
+
+func (c *openCodeServerClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	c.applyAuth(req)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(rawResp))
+		if msg == "" {
+			msg = resp.Status
+		}
+		return fmt.Errorf("fabrik: opencode %s %s: %s", method, path, msg)
+	}
+	if out != nil && len(rawResp) > 0 {
+		if err := json.Unmarshal(rawResp, out); err != nil {
+			return fmt.Errorf("fabrik: decode opencode %s %s: %w", method, path, err)
+		}
+	}
+	return nil
+}
+
+type openCodeModelRef struct {
+	ProviderID string `json:"providerID"`
+	ID         string `json:"id"`
+	Variant    string `json:"variant,omitempty"`
+}
+
+func parseOpenCodeModelRef(model string, opts AdapterOptions, thinkingLevel string) *openCodeModelRef {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		return nil
+	}
+	variant := ""
+	if idx := strings.Index(m, "#"); idx >= 0 {
+		variant = strings.TrimSpace(m[idx+1:])
+		m = strings.TrimSpace(m[:idx])
+	} else {
+		enabled, level := ResolveThinking(thinkingLevel, opts)
+		if enabled {
+			switch level {
+			case "minimal", "low", "medium", "high", "xhigh", "max":
+				variant = level
+			}
+		}
+	}
+	parts := strings.SplitN(m, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil
+	}
+	return &openCodeModelRef{
+		ProviderID: parts[0],
+		ID:         parts[1],
+		Variant:    variant,
+	}
+}
+
+func (c *openCodeServerClient) createSession(ctx context.Context, modelRef *openCodeModelRef, agent, workDir string) (string, error) {
+	payload := map[string]any{}
+	if strings.TrimSpace(agent) != "" {
+		payload["agent"] = strings.TrimSpace(agent)
+	}
+	if modelRef != nil {
+		payload["model"] = modelRef
+	}
+	if strings.TrimSpace(workDir) != "" {
+		payload["location"] = map[string]string{"directory": workDir}
+	}
+	var resp struct {
+		ID   string `json:"id"`
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/session", payload, &resp); err != nil {
+		return "", err
+	}
+	sid := firstNonEmpty(resp.Data.ID, resp.ID)
+	if sid == "" {
+		return "", fmt.Errorf("fabrik: opencode create session returned empty id")
+	}
+	return sid, nil
+}
+
+func (c *openCodeServerClient) updateAgent(ctx context.Context, sessionID, agent string) error {
+	if strings.TrimSpace(agent) == "" {
+		return nil
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/agent", map[string]any{
+		"agent": strings.TrimSpace(agent),
+	}, nil)
+}
+
+func (c *openCodeServerClient) updateModel(ctx context.Context, sessionID string, modelRef *openCodeModelRef) error {
+	if modelRef == nil {
+		return nil
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/model", map[string]any{
+		"model": modelRef,
+	}, nil)
+}
+
+func (c *openCodeServerClient) replyForm(ctx context.Context, sessionID, formID string, answer map[string]any) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/form/"+formID+"/reply", map[string]any{
+		"answer": answer,
+	}, nil)
+}
+
+func (c *openCodeServerClient) cancelForm(ctx context.Context, sessionID, formID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/session/"+sessionID+"/form/"+formID, nil, nil)
+}
+
+func (c *openCodeServerClient) replyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {
+	payload := map[string]any{
+		"decision": decision,
+	}
+	if strings.TrimSpace(message) != "" {
+		payload["message"] = strings.TrimSpace(message)
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/permission/"+requestID+"/reply", payload, nil)
+}
+
+func (c *openCodeServerClient) interruptSession(ctx context.Context, sessionID string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/interrupt", nil, nil)
+}
+
+type openCodePromptRequest struct {
+	ctx             context.Context
+	sessionID       string
+	text            string
+	parts           []map[string]any
+	thinkingEnabled bool
+	emit            func(PatchEvent) error
+}
+
+func (c *openCodeServerClient) sendPromptAndStream(
+	ctx context.Context,
+	sessionID string,
+	text string,
+	thinkingEnabled bool,
+	emit func(PatchEvent) error,
+) error {
+	return c.sendPromptAndStreamWithParts(openCodePromptRequest{
+		ctx:             ctx,
+		sessionID:       sessionID,
+		text:            text,
+		thinkingEnabled: thinkingEnabled,
+		emit:            emit,
+	})
+}
+
+func (c *openCodeServerClient) sendPromptAndStreamWithParts(p openCodePromptRequest) error {
+	sseCtx, cancelSSE := context.WithCancel(p.ctx)
+	defer cancelSSE()
+
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, c.baseURL+"/api/event", nil)
+	if err != nil {
+		return err
+	}
+	c.applyAuth(req)
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := c.sseHTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("fabrik: subscribe opencode events: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("fabrik: subscribe opencode events: HTTP %d", resp.StatusCode)
+	}
+
+	payload := map[string]any{"text": p.text}
+	if len(p.parts) > 0 {
+		payload["parts"] = p.parts
+	}
+	if err := c.doJSON(p.ctx, http.MethodPost, "/api/session/"+p.sessionID+"/prompt", payload, nil); err != nil {
+		return err
+	}
+
+	state := newOpenCodeSSEState(p.sessionID)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	var dataLines []string
+	flushEvent := func() (done bool, err error) {
+		if len(dataLines) == 0 {
+			return false, nil
+		}
+		raw := strings.Join(dataLines, "\n")
+		dataLines = dataLines[:0]
+		return handleOpenCodeSSEData([]byte(raw), p.sessionID, p.thinkingEnabled, state, p.emit)
+	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			done, err := flushEvent()
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		}
+	}
+	if len(dataLines) > 0 {
+		done, err := flushEvent()
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+	if err := scanner.Err(); err != nil && sseCtx.Err() == nil {
+		return fmt.Errorf("fabrik: read opencode events: %w", err)
+	}
+	return p.ctx.Err()
+}
+
+func freeLocalPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func randomHex(nBytes int) (string, error) {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}

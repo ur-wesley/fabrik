@@ -1,0 +1,380 @@
+package canvasacp
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// rawToDisplayString converts a JSON value to a display string:
+// strings unquote, objects prefer text/output/result/summary/content keys,
+// otherwise compact JSON.
+func rawToDisplayString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return str
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		for _, k := range []string{"text", "thinking", "reasoning", "output", "result", "summary", "content", "message", "detail", "delta"} {
+			if v, ok := obj[k]; ok {
+				if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
+					return inner
+				}
+			}
+		}
+		if len(obj) == 1 {
+			for _, v := range obj {
+				if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
+					return inner
+				}
+			}
+		}
+		return ""
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		var parts []string
+		for _, item := range arr {
+			if inner := rawToDisplayString(item); strings.TrimSpace(inner) != "" {
+				parts = append(parts, inner)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	if json.Valid(raw) {
+		return s
+	}
+	return ""
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "…"
+}
+
+func capitalizeTool(name string) string {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return n
+	}
+	// Humanize underscores for titles: "canvas_patch" -> "Canvas patch".
+	n = strings.ReplaceAll(n, "_", " ")
+	if len(n) == 1 {
+		return strings.ToUpper(n)
+	}
+	return strings.ToUpper(n[:1]) + n[1:]
+}
+
+func isSubagentTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "task", "agent", "subagent", "invoke_subagent", "spawn_agent", "call_agent":
+		return true
+	default:
+		return false
+	}
+}
+
+func getJSONString(m map[string]json.RawMessage, keys ...string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	for _, k := range keys {
+		raw, ok := m[k]
+		if !ok {
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			if strings.TrimSpace(s) != "" {
+				return s
+			}
+			continue
+		}
+		t := strings.TrimSpace(string(raw))
+		if t == "" || t == "null" || t == "{}" || t == "[]" || t == `""` {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err == nil {
+			switch vv := v.(type) {
+			case float64:
+				if vv == float64(int64(vv)) {
+					return fmt.Sprintf("%d", int64(vv))
+				}
+				return fmt.Sprintf("%v", vv)
+			case bool:
+				if vv {
+					return "true"
+				}
+				return "false"
+			}
+		}
+	}
+	return ""
+}
+
+func parseInputMap(raw json.RawMessage) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err == nil {
+		return m
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		if strings.TrimSpace(str) == "" {
+			return nil
+		}
+		return map[string]json.RawMessage{"description": raw}
+	}
+	return nil
+}
+
+func detectAgent(tool string, input map[string]json.RawMessage) string {
+	if len(input) > 0 {
+		if v := getJSONString(input, "subagent_type", "subagentType"); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		if v := getJSONString(input, "agent"); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		if v := getJSONString(input, "role"); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		if isSubagentTool(tool) {
+			if v := getJSONString(input, "type"); strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	if isSubagentTool(tool) {
+		return "subagent"
+	}
+	return ""
+}
+
+// buildToolTitle synthesizes a crisp human-readable title.
+func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.RawMessage) string {
+	if s := strings.TrimSpace(stateTitle); s != "" && !strings.EqualFold(s, tool) {
+		return truncateRunes(s, 200)
+	}
+	if s := strings.TrimSpace(metaTitle); s != "" && !strings.EqualFold(s, tool) {
+		return truncateRunes(s, 200)
+	}
+	desc := getJSONString(input, "description")
+	path := getJSONString(input, "path", "filePath", "file", "filename", "filepath", "target", "uri", "notebook")
+	pattern := getJSONString(input, "pattern", "query", "search", "term")
+	command := getJSONString(input, "command", "cmd", "script")
+	prompt := getJSONString(input, "prompt", "task", "goal", "objective")
+
+	if isSubagentTool(tool) {
+		if first := firstNonEmpty(desc, prompt, command); first != "" {
+			return truncateRunes(first, 80)
+		}
+		if path != "" {
+			return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(path, 120))
+		}
+		if pattern != "" {
+			return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(pattern, 80))
+		}
+		if strings.TrimSpace(stateTitle) != "" {
+			return strings.TrimSpace(stateTitle)
+		}
+		return tool
+	}
+	if path != "" {
+		return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(path, 120))
+	}
+	if pattern != "" {
+		return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(pattern, 80))
+	}
+	if command != "" {
+		if desc != "" {
+			return truncateRunes(desc, 80)
+		}
+		return truncateRunes(command, 80)
+	}
+	if desc != "" {
+		return truncateRunes(desc, 80)
+	}
+	if prompt != "" {
+		return truncateRunes(prompt, 80)
+	}
+	if s := strings.TrimSpace(stateTitle); s != "" {
+		return s
+	}
+	return tool
+}
+
+// inputSummaryForDetail returns a concise input summary for Detail.
+func inputSummaryForDetail(input map[string]json.RawMessage) string {
+	if len(input) == 0 {
+		return ""
+	}
+	if p := getJSONString(input, "path", "filePath", "file", "filename", "filepath", "target", "uri"); p != "" {
+		if d := getJSONString(input, "description"); d != "" {
+			return truncateRunes(p+" · "+truncateRunes(d, 120), 300)
+		}
+		return truncateRunes(p, 300)
+	}
+	if pat := getJSONString(input, "pattern", "query", "search", "term"); pat != "" {
+		return truncateRunes(pat, 300)
+	}
+	if cmd := getJSONString(input, "command", "cmd", "script"); cmd != "" {
+		if d := getJSONString(input, "description"); d != "" {
+			return truncateRunes(d+" · "+cmd, 300)
+		}
+		return truncateRunes(cmd, 300)
+	}
+	if d := getJSONString(input, "description"); d != "" {
+		return truncateRunes(d, 300)
+	}
+	if p := getJSONString(input, "prompt", "task", "goal", "text", "content"); p != "" {
+		return truncateRunes(p, 300)
+	}
+	var pairs []string
+	for _, k := range []string{"url", "file", "mode", "filter", "symbol", "cmd", "input"} {
+		if v := getJSONString(input, k); v != "" {
+			pairs = append(pairs, k+"="+truncateRunes(v, 80))
+			if len(pairs) >= 3 {
+				break
+			}
+		}
+	}
+	if len(pairs) > 0 {
+		return truncateRunes(strings.Join(pairs, " "), 300)
+	}
+	return ""
+}
+
+// outputSnippetString truncates output text to ~1000 chars and strips
+// internal background subagent boilerplate meant for the LLM.
+func outputSnippetString(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "The subagent is working in the background") {
+		if idx := strings.Index(s, "You will receive a <subagent> message"); idx > 0 {
+			s = strings.TrimSpace(s[:idx])
+		} else if idx := strings.Index(s, "\nDO NOT sleep"); idx > 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+	}
+	return truncateRunes(s, 1000)
+}
+
+func decodeProtocolErrorMessage(raw []byte) string {
+	var wire struct {
+		Text   string `json:"text"`
+		Result string `json:"result"`
+		Error  struct {
+			Message string `json:"message"`
+			Data    struct {
+				Message string `json:"message"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return ""
+	}
+	return firstNonEmpty(wire.Error.Data.Message, wire.Error.Message, wire.Text, wire.Result)
+}
+
+func suppressReplyOnProtocolLine(raw []byte) bool {
+	var wire struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return false
+	}
+	switch strings.TrimSpace(wire.Type) {
+	case "step_start", "tool_use", "tool_result", "step", "snapshot":
+		return true
+	default:
+		return false
+	}
+}
+
+func isProtocolNoise(line string) bool {
+	var wire struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal([]byte(line), &wire); err != nil {
+		return false
+	}
+	switch strings.TrimSpace(wire.Type) {
+	case "step_start", "step_finish", "tool_use", "tool_result", "step", "snapshot":
+		return true
+	default:
+		return false
+	}
+}
+
+func openCodeTextLine(raw []byte) (string, bool) {
+	var wire struct {
+		Type string `json:"type"`
+		Part struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"part"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return "", false
+	}
+	if strings.EqualFold(wire.Type, "text") && strings.TrimSpace(wire.Part.Text) != "" {
+		return strings.TrimSpace(wire.Part.Text), true
+	}
+	if strings.TrimSpace(wire.Part.Text) != "" && strings.EqualFold(wire.Part.Type, "text") {
+		return strings.TrimSpace(wire.Part.Text), true
+	}
+	return "", false
+}
+
+func parseNestedPatchArray(text string) ([]PatchEvent, bool) {
+	s := strings.TrimSpace(text)
+	if !strings.HasPrefix(s, "[") {
+		return nil, false
+	}
+	var arr []PatchEvent
+	if err := json.Unmarshal([]byte(s), &arr); err != nil {
+		return nil, false
+	}
+	valid := filterValidPatchEvents(arr)
+	if len(valid) == 0 {
+		return nil, false
+	}
+	return valid, true
+}
