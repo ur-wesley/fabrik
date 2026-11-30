@@ -58,7 +58,7 @@ func SetPositions(ctx context.Context, positions []Position) ([]Position, error)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO canvas_layout (thought_id, x, y)
@@ -67,7 +67,7 @@ func SetPositions(ctx context.Context, positions []Position) ([]Position, error)
 	if err != nil {
 		return nil, err
 	}
-	defer stmt.Close()
+	defer closeQuiet(stmt)
 
 	saved := make([]Position, 0, len(clean))
 	for _, pos := range clean {
@@ -98,11 +98,12 @@ func GetPosition(ctx context.Context, thoughtID string) (Position, error) {
 	defer releaseDB(db)
 
 	var p Position
-	if err := db.QueryRowContext(ctx, `
-		SELECT thought_id, x, y FROM canvas_layout WHERE thought_id = ?`, thoughtID).Scan(&p.ThoughtID, &p.X, &p.Y); errors.Is(err, sql.ErrNoRows) {
+	const layoutByThoughtID = `SELECT thought_id, x, y FROM canvas_layout WHERE thought_id = ?`
+	scanErr := db.QueryRowContext(ctx, layoutByThoughtID, thoughtID).Scan(&p.ThoughtID, &p.X, &p.Y)
+	if errors.Is(scanErr, sql.ErrNoRows) {
 		return Position{}, fmt.Errorf("fabrik: no layout for thought %s", thoughtID)
-	} else if err != nil {
-		return Position{}, err
+	} else if scanErr != nil {
+		return Position{}, scanErr
 	}
 	return p, nil
 }
@@ -127,7 +128,7 @@ func ListLayout(ctx context.Context, boardID string) ([]Position, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Position
 	for rows.Next() {
 		var p Position

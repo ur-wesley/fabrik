@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
@@ -49,7 +50,10 @@ func TestParseOpenCodeStatsAndAuth(t *testing.T) {
 		"sessions": 3,
 		"tokens": {"input": 1000, "output": 250, "reasoning": 50, "cache": {"read": 400, "write": 0}},
 		"cost": 0.42,
-		"models": [{"id": "anthropic/claude-sonnet-4", "sessions": 3, "cost": 0.42, "tokens": {"input": 1000, "output": 250, "reasoning": 50, "cache": {"read": 400}}}]
+		"models": [
+			{"id": "anthropic/claude-sonnet-4", "sessions": 3, "cost": 0.42,
+				"tokens": {"input": 1000, "output": 250, "reasoning": 50, "cache": {"read": 400}}}
+		]
 	}`
 	st, err := parseOpenCodeStatsJSON(raw)
 	require.NoError(t, err)
@@ -60,7 +64,10 @@ func TestParseOpenCodeStatsAndAuth(t *testing.T) {
 	require.Len(t, st.Models, 1)
 	assert.Equal(t, "anthropic/claude-sonnet-4", st.Models[0].ID)
 
-	authOut := "\x1b[1mCredentials\x1b[0m\nGitHub Copilot                   OAuth                       stored\nOpenCode                         Default                     stored\nOpenCode                         Default                     stored\n"
+	authOut := "\x1b[1mCredentials\x1b[0m\n" +
+		"GitHub Copilot                   OAuth                       stored\n" +
+		"OpenCode                         Default                     stored\n" +
+		"OpenCode                         Default                     stored\n"
 	auths := parseOpenCodeAuthOutput(authOut)
 	assert.Equal(t, []string{"GitHub Copilot", "OpenCode"}, auths)
 }
@@ -90,13 +97,21 @@ func TestGetACPProviderUsageWithRunnerAndStoreTotals(t *testing.T) {
 	runner := stubUsageRunner{
 		bins: map[string]bool{"opencode": true, "cursor-agent": true, "agy": true, "claude": true},
 		outputs: map[string]string{
-			"opencode stats --days 0 --models --json": `{"sessions":2,"tokens":{"input":200,"output":50,"reasoning":10,"cache":{"read":100}},"cost":0.11,"models":[]}`,
-			"opencode stats --days 7 --models --json": `{"sessions":5,"tokens":{"input":800,"output":200,"reasoning":20,"cache":{"read":300}},"cost":0.55,"models":[{"id":"anthropic/claude-sonnet-4","sessions":5,"cost":0.55,"tokens":{"input":800,"output":200,"reasoning":20,"cache":{"read":300}}}]}`,
-			"opencode auth list":                      "OpenCode                         Default                     stored\n",
-			"cursor-agent status --format json":       `{"status":"authenticated","isAuthenticated":true,"userInfo":{"email":"wes@example.com"}}`,
-			"cursor-agent about --format json":        `{"cliVersion":"2026.11.22","model":"Composer 2.5","subscriptionTier":"Pro","userEmail":"wes@example.com"}`,
-			"agy plugin list --json":                  `[{"name":"fabrik","enabled":true}]`,
-			"claude auth status":                      `{"loggedIn":true,"authMethod":"oauth","email":"claude@example.com","subscriptionType":"Max"}`,
+			"opencode stats --days 0 --models --json": `{"sessions":2,` +
+				`"tokens":{"input":200,"output":50,"reasoning":10,"cache":{"read":100}},` +
+				`"cost":0.11,"models":[]}`,
+			"opencode stats --days 7 --models --json": `{"sessions":5,` +
+				`"tokens":{"input":800,"output":200,"reasoning":20,"cache":{"read":300}},` +
+				`"cost":0.55,"models":[{"id":"anthropic/claude-sonnet-4","sessions":5,"cost":0.55,` +
+				`"tokens":{"input":800,"output":200,"reasoning":20,"cache":{"read":300}}}]}`,
+			"opencode auth list": "OpenCode                         Default                     stored\n",
+			"cursor-agent status --format json": `{"status":"authenticated",` +
+				`"isAuthenticated":true,"userInfo":{"email":"wes@example.com"}}`,
+			"cursor-agent about --format json": `{"cliVersion":"2026.11.22",` +
+				`"model":"Composer 2.5","subscriptionTier":"Pro","userEmail":"wes@example.com"}`,
+			"agy plugin list --json": `[{"name":"fabrik","enabled":true}]`,
+			"claude auth status": `{"loggedIn":true,"authMethod":"oauth",` +
+				`"email":"claude@example.com","subscriptionType":"Max"}`,
 		},
 	}
 

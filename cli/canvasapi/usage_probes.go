@@ -14,17 +14,6 @@ import (
 )
 
 type openCodeStatsPayload struct {
-	Sessions int `json:"sessions"`
-	Tokens   struct {
-		Input     int `json:"input"`
-		Output    int `json:"output"`
-		Reasoning int `json:"reasoning"`
-		Cache     struct {
-			Read  int `json:"read"`
-			Write int `json:"write"`
-		} `json:"cache"`
-	} `json:"tokens"`
-	Cost   float64 `json:"cost"`
 	Models []struct {
 		ID       string  `json:"id"`
 		Model    string  `json:"model"`
@@ -40,6 +29,17 @@ type openCodeStatsPayload struct {
 			} `json:"cache"`
 		} `json:"tokens"`
 	} `json:"models"`
+	Tokens struct {
+		Input     int `json:"input"`
+		Output    int `json:"output"`
+		Reasoning int `json:"reasoning"`
+		Cache     struct {
+			Read  int `json:"read"`
+			Write int `json:"write"`
+		} `json:"cache"`
+	} `json:"tokens"`
+	Sessions int     `json:"sessions"`
+	Cost     float64 `json:"cost"`
 }
 
 func parseOpenCodeStatsJSON(raw string) (openCodeStatsPayload, error) {
@@ -89,12 +89,12 @@ func parseOpenCodeAuthOutput(raw string) []string {
 }
 
 type cursorStatusPayload struct {
-	Status          string `json:"status"`
-	IsAuthenticated bool   `json:"isAuthenticated"`
-	UserInfo        struct {
+	UserInfo struct {
 		Email     string `json:"email"`
 		FirstName string `json:"firstName"`
 	} `json:"userInfo"`
+	Status          string `json:"status"`
+	IsAuthenticated bool   `json:"isAuthenticated"`
 }
 
 type cursorAboutPayload struct {
@@ -164,7 +164,9 @@ func probeOpenCodeUsage(ctx context.Context, runner exec.Runner, bin string, u *
 		defer wg.Done()
 		c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
 		defer cancel()
-		authRaw, _ = runner.Run(c, bin, "auth", "list")
+		if raw, aerr := runner.Run(c, bin, "auth", "list"); aerr == nil {
+			authRaw = raw
+		}
 	}()
 	wg.Wait()
 
@@ -308,7 +310,8 @@ func probeAntigravityUsage(ctx context.Context, runner exec.Runner, bin string, 
 		if _, isOS := runner.(exec.OSRunner); isOS {
 			if tok, expired := readAntigravityAccessToken(); tok == "" || expired {
 				mc, mcancel := context.WithTimeout(ctx, usageProbeTimeout)
-				_, _ = runner.Run(mc, bin, "models")
+				//nolint:errcheck,gosec // best-effort: refresh attempt; failure surfaces as missing quota below.
+				runner.Run(mc, bin, "models")
 				mcancel()
 			}
 		}
@@ -332,11 +335,11 @@ func hasAntigravityLocalState() bool {
 }
 
 type claudeAuthStatusPayload struct {
-	LoggedIn         bool   `json:"loggedIn"`
 	AuthMethod       string `json:"authMethod"`
 	APIProvider      string `json:"apiProvider"`
 	Email            string `json:"email"`
 	SubscriptionType string `json:"subscriptionType"`
+	LoggedIn         bool   `json:"loggedIn"`
 }
 
 func probeClaudeUsage(ctx context.Context, runner exec.Runner, bin string, u *ProviderUsage) {
@@ -349,39 +352,59 @@ func probeClaudeUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 	c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
 	defer cancel()
 	raw, err := runner.Run(c, bin, "auth", "status")
-	if err == nil {
-		var st claudeAuthStatusPayload
-		if json.Unmarshal([]byte(extractJSONObject(raw)), &st) == nil {
-			u.Authenticated = st.LoggedIn
-			if st.LoggedIn {
-				method := strings.TrimSpace(st.AuthMethod)
-				if method == "" {
-					method = "anthropic"
-				}
-				u.AuthProviders = []string{method}
-				u.AccountLabel = strings.TrimSpace(st.Email)
-				if u.AccountLabel == "" {
-					u.AccountLabel = "Claude Code (" + method + ")"
-				}
-				u.PlanTier = strings.TrimSpace(st.SubscriptionType)
-			}
-			return
-		}
+	if applyClaudeAuthStatus(u, raw, err) {
+		return
 	}
-	if _, ok := runner.(exec.OSRunner); ok {
-		if info := readClaudeOAuthInfoForSources(nil, true, false); info.AccessToken != "" {
-			u.Authenticated = true
-			u.AuthProviders = []string{"oauth"}
-			if u.AccountLabel == "" {
-				u.AccountLabel = "Claude Code (OAuth)"
-			}
-			if u.PlanTier == "" && info.SubscriptionType != "" {
-				u.PlanTier = info.SubscriptionType
-			}
-			return
-		}
+	if applyClaudeOAuthFallback(u, runner) {
+		return
 	}
 	if err != nil && !u.Authenticated {
 		u.Error = err.Error()
 	}
+}
+
+// applyClaudeAuthStatus folds `auth status` output into u, reporting whether it handled auth.
+func applyClaudeAuthStatus(u *ProviderUsage, raw string, runErr error) bool {
+	if runErr != nil {
+		return false
+	}
+	var st claudeAuthStatusPayload
+	if json.Unmarshal([]byte(extractJSONObject(raw)), &st) != nil {
+		return false
+	}
+	u.Authenticated = st.LoggedIn
+	if !st.LoggedIn {
+		return true
+	}
+	method := strings.TrimSpace(st.AuthMethod)
+	if method == "" {
+		method = "anthropic"
+	}
+	u.AuthProviders = []string{method}
+	u.AccountLabel = strings.TrimSpace(st.Email)
+	if u.AccountLabel == "" {
+		u.AccountLabel = "Claude Code (" + method + ")"
+	}
+	u.PlanTier = strings.TrimSpace(st.SubscriptionType)
+	return true
+}
+
+// applyClaudeOAuthFallback folds OAuth token-file auth into u when the CLI probe failed.
+func applyClaudeOAuthFallback(u *ProviderUsage, runner exec.Runner) bool {
+	if _, ok := runner.(exec.OSRunner); !ok {
+		return false
+	}
+	info := readClaudeOAuthInfoForSources(nil, true, false)
+	if info.AccessToken == "" {
+		return false
+	}
+	u.Authenticated = true
+	u.AuthProviders = []string{"oauth"}
+	if u.AccountLabel == "" {
+		u.AccountLabel = "Claude Code (OAuth)"
+	}
+	if u.PlanTier == "" && info.SubscriptionType != "" {
+		u.PlanTier = info.SubscriptionType
+	}
+	return true
 }

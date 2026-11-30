@@ -97,7 +97,8 @@ func NormalizeAllowedSubagents(in []string) ([]string, error) {
 			continue
 		}
 		if !agentdef.IsBuildSubagent(v) {
-			return nil, fmt.Errorf("fabrik: invalid build subagent %q (want %s)", raw, strings.Join(agentdef.BuildSubagents, "|"))
+			want := strings.Join(agentdef.BuildSubagents, "|")
+			return nil, fmt.Errorf("fabrik: invalid build subagent %q (want %s)", raw, want)
 		}
 		if _, ok := seen[v]; ok {
 			continue
@@ -118,7 +119,8 @@ func NormalizeSubagentModels(in map[string]string) (map[string]string, error) {
 	for rawKey, rawVal := range in {
 		k := strings.ToLower(strings.TrimSpace(rawKey))
 		if !agentdef.IsBuildSubagent(k) {
-			return nil, fmt.Errorf("fabrik: invalid subagent model key %q (want %s)", rawKey, strings.Join(agentdef.BuildSubagents, "|"))
+			want := strings.Join(agentdef.BuildSubagents, "|")
+			return nil, fmt.Errorf("fabrik: invalid subagent model key %q (want %s)", rawKey, want)
 		}
 		if v := normalizeSubagentModelValue(rawVal); v != "" {
 			out[k] = v
@@ -207,12 +209,15 @@ func NormalizeDropStatus(s string) (string, error) {
 
 // NormalizeOutcomeStatus validates and canonicalizes an outcome status.
 func NormalizeOutcomeStatus(s string) (string, error) {
-	return normalizeEnum(s, OutcomeStatusPending, "outcome status", OutcomeStatusPending, OutcomeStatusRolledUp, OutcomeStatusDiscarded)
+	return normalizeEnum(s, OutcomeStatusPending, "outcome status",
+		OutcomeStatusPending, OutcomeStatusRolledUp, OutcomeStatusDiscarded)
 }
 
 // NormalizeQueueKind validates and canonicalizes a queue job kind.
 func NormalizeQueueKind(s string) (string, error) {
-	return normalizeEnum(s, QueueKindBuild, "queue kind", QueueKindBuild, QueueKindVerify, QueueKindDiscuss, QueueKindThread, QueueKindImprove, QueueKindDropTriage)
+	return normalizeEnum(s, QueueKindBuild, "queue kind",
+		QueueKindBuild, QueueKindVerify, QueueKindDiscuss,
+		QueueKindThread, QueueKindImprove, QueueKindDropTriage)
 }
 
 // NormalizeQueueLane validates and canonicalizes a queue lane.
@@ -264,17 +269,22 @@ func isTerminalQueueStatus(status string) bool {
 
 // NormalizeQueueStatus validates and canonicalizes a queue job status.
 func NormalizeQueueStatus(s string) (string, error) {
-	return normalizeEnum(s, QueueStatusQueued, "queue status", QueueStatusQueued, QueueStatusRunning, QueueStatusDone, QueueStatusFailed, QueueStatusCancelled)
+	return normalizeEnum(s, QueueStatusQueued, "queue status",
+		QueueStatusQueued, QueueStatusRunning, QueueStatusDone,
+		QueueStatusFailed, QueueStatusCancelled)
 }
 
 // NormalizeImproveCategory validates and canonicalizes an improve category.
 func NormalizeImproveCategory(s string) (string, error) {
-	return normalizeEnum(s, ImproveCategoryTechDebt, "improve category", ImproveCategoryTests, ImproveCategorySecurity, ImproveCategoryTechDebt, ImproveCategoryPerformance)
+	return normalizeEnum(s, ImproveCategoryTechDebt, "improve category",
+		ImproveCategoryTests, ImproveCategorySecurity,
+		ImproveCategoryTechDebt, ImproveCategoryPerformance)
 }
 
 // NormalizeImproveStatus validates and canonicalizes an improve status.
 func NormalizeImproveStatus(s string) (string, error) {
-	return normalizeEnum(s, ImproveStatusOpen, "improve status", ImproveStatusOpen, ImproveStatusImported, ImproveStatusDismissed)
+	return normalizeEnum(s, ImproveStatusOpen, "improve status",
+		ImproveStatusOpen, ImproveStatusImported, ImproveStatusDismissed)
 }
 
 type sqlQuerier interface {

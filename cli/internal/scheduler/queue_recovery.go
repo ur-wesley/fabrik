@@ -11,11 +11,30 @@ import (
 )
 
 type cascadeSpec struct {
-	rootJob        canvasstore.QueueJob
+	byID           map[string]canvasstore.QueueJob
 	targetStatus   string
 	cause          string
+	rootJob        canvasstore.QueueJob
 	includeSameRun bool
-	byID           map[string]canvasstore.QueueJob
+}
+
+// includeSameRunQueued adds queued same-run jobs to the cascade set.
+func includeSameRunQueued(sp cascadeSpec, affected map[string]string) {
+	runID := strings.TrimSpace(sp.rootJob.RunID)
+	if runID == "" {
+		return
+	}
+	for _, cand := range sp.byID {
+		if cand.ID == sp.rootJob.ID || cand.Status != canvasstore.QueueStatusQueued {
+			continue
+		}
+		if strings.TrimSpace(cand.RunID) != runID {
+			continue
+		}
+		if _, seen := affected[cand.ID]; !seen {
+			affected[cand.ID] = sp.rootJob.ID
+		}
+	}
 }
 
 func (q *SequentialQueue) cascadeDependents(ctx context.Context, sp cascadeSpec) {
@@ -41,15 +60,7 @@ func (q *SequentialQueue) cascadeDependents(ctx context.Context, sp cascadeSpec)
 		}
 	}
 	if sp.includeSameRun {
-		if runID := strings.TrimSpace(sp.rootJob.RunID); runID != "" {
-			for _, cand := range sp.byID {
-				if cand.ID != sp.rootJob.ID && cand.Status == canvasstore.QueueStatusQueued && strings.TrimSpace(cand.RunID) == runID {
-					if _, seen := affected[cand.ID]; !seen {
-						affected[cand.ID] = sp.rootJob.ID
-					}
-				}
-			}
-		}
+		includeSameRunQueued(sp, affected)
 	}
 	evType, msg := QueueEventFailed, fmt.Sprintf("blocked: upstream step %q failed: %s", sp.rootJob.Title, sp.cause)
 	if sp.targetStatus == canvasstore.QueueStatusCancelled {
@@ -67,7 +78,8 @@ func (q *SequentialQueue) cascadeDependents(ctx context.Context, sp cascadeSpec)
 	}
 }
 
-func (q *SequentialQueue) recoverOrphanedRunning(ctx context.Context, jobs []canvasstore.QueueJob, byID map[string]canvasstore.QueueJob) int {
+func (q *SequentialQueue) recoverOrphanedRunning(ctx context.Context, jobs []canvasstore.QueueJob,
+	byID map[string]canvasstore.QueueJob) int {
 	count := 0
 	for _, j := range jobs {
 		if j.Status != canvasstore.QueueStatusRunning || !q.coord.isOrphanRunning(j.ID) {
@@ -84,12 +96,14 @@ func (q *SequentialQueue) recoverOrphanedRunning(ctx context.Context, jobs []can
 		byID[j.ID] = failed
 		q.emit(jobQueueEvent(failed, QueueEventFailed, reason, 0, 0))
 		failFast := strings.EqualFold(strings.TrimSpace(failed.FailPolicy), canvasstore.QueueFailPolicyFailFast)
-		q.cascadeDependents(ctx, cascadeSpec{failed, canvasstore.QueueStatusFailed, reason, failFast, byID})
+		q.cascadeDependents(ctx, cascadeSpec{byID: byID, targetStatus: canvasstore.QueueStatusFailed,
+			cause: reason, rootJob: failed, includeSameRun: failFast})
 	}
 	return count
 }
 
-func (q *SequentialQueue) resolveBlockedQueuedJobs(ctx context.Context, jobs []canvasstore.QueueJob, byID map[string]canvasstore.QueueJob) int {
+func (q *SequentialQueue) resolveBlockedQueuedJobs(ctx context.Context, jobs []canvasstore.QueueJob,
+	byID map[string]canvasstore.QueueJob) int {
 	resolved := 0
 	for _, j := range jobs {
 		if j.Status != canvasstore.QueueStatusQueued {
@@ -133,7 +147,8 @@ func (q *SequentialQueue) resolveBlockedQueuedJobs(ctx context.Context, jobs []c
 	return resolved
 }
 
-func findBlockingDependency(j canvasstore.QueueJob, byID map[string]canvasstore.QueueJob) (status, blockerID, msg string) {
+func findBlockingDependency(j canvasstore.QueueJob,
+	byID map[string]canvasstore.QueueJob) (status, blockerID, msg string) {
 	for _, dep := range effectiveJobDeps(j) {
 		parent, ok := byID[dep]
 		if !ok {
@@ -201,9 +216,11 @@ func RetryFromJob(ctx context.Context, boardID, jobID string, skipSelf bool) (Su
 	}
 	if skipSelf {
 		if root.Status != canvasstore.QueueStatusFailed && root.Status != canvasstore.QueueStatusCancelled {
-			return SubtreeBuildResult{}, fmt.Errorf("fabrik: only failed or cancelled jobs can be skipped (got %s)", root.Status)
+			return SubtreeBuildResult{}, fmt.Errorf("fabrik: only failed or cancelled jobs can be skipped (got %s)",
+				root.Status)
 		}
-	} else if root.Status != canvasstore.QueueStatusFailed && root.Status != canvasstore.QueueStatusCancelled && root.Status != canvasstore.QueueStatusDone {
+	} else if root.Status != canvasstore.QueueStatusFailed && root.Status != canvasstore.QueueStatusCancelled &&
+		root.Status != canvasstore.QueueStatusDone {
 		return SubtreeBuildResult{}, fmt.Errorf("fabrik: cannot retry job %s while %s", jobID, root.Status)
 	}
 

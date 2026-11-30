@@ -38,32 +38,32 @@ type BoardQueueState struct {
 
 // QueueEvent is one status/log/diff/stream update for a Tracker queue job.
 type QueueEvent struct {
-	JobID           string                `json:"job_id"`
-	BoardID         string                `json:"board_id"`
-	RepoPath        string                `json:"repo_path"`
-	Kind            string                `json:"kind"`
-	Lane            string                `json:"lane,omitempty"`
-	Status          string                `json:"status"`
-	Event           string                `json:"event"`
-	Message         string                `json:"message,omitempty"`
+	SubagentModels   map[string]string     `json:"subagent_models,omitempty"`
+	StreamEvent      *canvasacp.PatchEvent `json:"stream_event,omitempty"`
+	Event            string                `json:"event"`
 	Provider         string                `json:"provider,omitempty"`
+	Lane             string                `json:"lane,omitempty"`
+	Status           string                `json:"status"`
+	JobID            string                `json:"job_id"`
+	Message          string                `json:"message,omitempty"`
+	RunID            string                `json:"run_id,omitempty"`
 	Model            string                `json:"model,omitempty"`
 	Agent            string                `json:"agent,omitempty"`
+	BoardID          string                `json:"board_id"`
+	Kind             string                `json:"kind"`
+	RepoPath         string                `json:"repo_path"`
+	Phase            string                `json:"phase,omitempty"`
+	BlockedByJobID   string                `json:"blocked_by_job_id,omitempty"`
+	DependsOnJobIDs  []string              `json:"depends_on_job_ids,omitempty"`
 	AllowedSubagents []string              `json:"allowed_subagents,omitempty"`
-	SubagentModels   map[string]string     `json:"subagent_models,omitempty"`
-	RunID            string                `json:"run_id,omitempty"`
-	Wave            int                   `json:"wave,omitempty"`
-	BlockedByJobID  string                `json:"blocked_by_job_id,omitempty"`
-	DependsOnJobIDs []string              `json:"depends_on_job_ids,omitempty"`
-	Paused          bool                  `json:"paused,omitempty"`
-	QueueIndex      int                   `json:"queue_index,omitempty"`
-	QueueTotal      int                   `json:"queue_total,omitempty"`
-	Phase           string                `json:"phase,omitempty"`
-	StreamEvent     *canvasacp.PatchEvent `json:"stream_event,omitempty"`
-	StreamIndex     int                   `json:"stream_index,omitempty"`
-	TokensIn        int                   `json:"tokens_in,omitempty"`
-	TokensOut       int                   `json:"tokens_out,omitempty"`
-	Job             canvasstore.QueueJob  `json:"job"`
+	Job              canvasstore.QueueJob  `json:"job"`
+	Wave             int                   `json:"wave,omitempty"`
+	QueueTotal       int                   `json:"queue_total,omitempty"`
+	QueueIndex       int                   `json:"queue_index,omitempty"`
+	StreamIndex      int                   `json:"stream_index,omitempty"`
+	TokensIn         int                   `json:"tokens_in,omitempty"`
+	TokensOut        int                   `json:"tokens_out,omitempty"`
+	Paused           bool                  `json:"paused,omitempty"`
 }
 
 type queueEmitterKey struct{}
@@ -138,7 +138,7 @@ func ResolveQueueJobTitle(ctx context.Context, in ResolveTitleInput) string {
 	if iid != "" && repo != "" {
 		if st, err := issuestore.Open(ctx, repo); err == nil {
 			iss, gerr := st.Get(ctx, iid)
-			st.Close()
+			closeQuiet(st)
 			if gerr == nil && strings.TrimSpace(iss.Title) != "" {
 				return strings.TrimSpace(iss.Title)
 			}

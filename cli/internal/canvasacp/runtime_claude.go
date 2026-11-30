@@ -8,27 +8,31 @@ import (
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
-	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
 func writeClaudeCanvasRuntime(dir, repoPath string, profile RuntimeProfile) error {
 	pluginDir := filepath.Join(dir, ".claude-plugin")
 	agentsDir := filepath.Join(dir, "agents")
-	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+	if err := os.MkdirAll(pluginDir, 0o750); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentsDir, 0o750); err != nil {
 		return err
 	}
-	if err := writeFileIfChanged(filepath.Join(pluginDir, "plugin.json"), []byte(claudeCanvasPluginJSON()), 0o644); err != nil {
+	if err := writeFileIfChanged(
+		filepath.Join(pluginDir, "plugin.json"), []byte(claudeCanvasPluginJSON()), 0o644,
+	); err != nil {
 		return err
 	}
-	mcpJSON := []byte(claudeCanvasMCPJSON(repoPath))
+	mcpJSON := []byte(claudeCanvasMCPJSON(repoPath, profile))
 	if err := writeFileIfChanged(filepath.Join(dir, "mcp.json"), mcpJSON, 0o644); err != nil {
 		return err
 	}
 	if err := writeFileIfChanged(filepath.Join(dir, ".mcp.json"), mcpJSON, 0o644); err != nil {
+		return err
+	}
+	if err := syncRuntimeSkills(filepath.Join(dir, "skills"), profile, true); err != nil {
 		return err
 	}
 	for _, spec := range openCodeCanvasAgentSpecs("default", profile) {
@@ -75,7 +79,9 @@ func writeClaudeBuildAgents(agentsDir string, profile RuntimeProfile) error {
 	for _, name := range agentdef.BuildSubagents {
 		target := filepath.Join(agentsDir, name+".md")
 		if !enabled[name] {
-			_ = os.Remove(target)
+			if err := removeDisabledAgent(target); err != nil {
+				return err
+			}
 			continue
 		}
 		d, err := agentdef.Load(name)
@@ -110,27 +116,13 @@ func claudeCanvasPluginJSON() string {
 `
 }
 
-func claudeCanvasMCPJSON(repoPath string) string {
-	bin := resolveFabrikMCPBin(repoPath)
-	envMap := map[string]string{
-		"FABRIK_MCP_TOOLS": "all",
-		FabrikMCPAgentEnv:  "1",
-	}
-	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
-		envMap["FABRIK_CANVAS_DIR"] = canvasDir
-	}
+func claudeCanvasMCPJSON(repoPath string, profile RuntimeProfile) string {
 	doc := map[string]any{
-		"mcpServers": map[string]any{
-			"fabrik": map[string]any{
-				"command": bin,
-				"args":    []string{"mcp"},
-				"env":     envMap,
-			},
-		},
+		"mcpServers": buildStandardMCPServersMap(repoPath, profile),
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return `{"mcpServers":{"fabrik":{"command":"fabrik","args":["mcp"],"env":{"FABRIK_MCP_TOOLS":"all","FABRIK_MCP_AGENT":"1"}}}}` + "\n"
+		return fallbackCanvasMCPJSON
 	}
 	return string(raw) + "\n"
 }

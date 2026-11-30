@@ -130,7 +130,8 @@ func detectJSCommands(repo, profile string) []string {
 			}
 		}
 		// Include bun test if bun.lock exists alongside test files even without a "test" script.
-		if _, hasTest := scripts["test"]; !hasTest && runner == "bun" && (profile == "fast" || profile == "full") && hasTestFiles(pkgDir) {
+		_, hasTest := scripts["test"]
+		if !hasTest && runner == "bun" && (profile == "fast" || profile == "full") && hasTestFiles(pkgDir) {
 			cmds = append(cmds, prefix+"bun test")
 		}
 	}
@@ -182,6 +183,7 @@ func detectPythonCommands(repo, profile string) []string {
 }
 
 func readPackageScripts(path string) map[string]string {
+	// #nosec G304 -- path is a repo-joined package.json built by DetectRepoGateCommands, not user input.
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -197,9 +199,10 @@ func readPackageScripts(path string) map[string]string {
 
 func hasTestFiles(dir string) bool {
 	found := false
-	_ = filepath.WalkDir(filepath.Join(dir, "src"), func(path string, d os.DirEntry, err error) error {
+	// The callback swallows per-entry errors by design; partial results stand.
+	if werr := filepath.WalkDir(filepath.Join(dir, "src"), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || found {
-			return nil
+			return nil //nolint:nilerr // best-effort scan: skip unreadable entries.
 		}
 		name := d.Name()
 		if strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") {
@@ -207,7 +210,9 @@ func hasTestFiles(dir string) bool {
 			return filepath.SkipAll
 		}
 		return nil
-	})
+	}); werr != nil {
+		return found
+	}
 	return found
 }
 
@@ -216,7 +221,9 @@ func hasTestFiles(dir string) bool {
 func RunGitHygieneCheck(ctx context.Context, repoPath string, node flowcatalog.PresetNode) (StepOutput, string, error) {
 	repo := strings.TrimSpace(repoPath)
 	if repo == "" || !isGitRepository(ctx, repo) {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Stdout: "Not a git repository; hygiene check skipped."}, "pass", nil
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed,
+			Stdout:   "Not a git repository; hygiene check skipped.",
+		}, "pass", nil
 	}
 
 	files, err := collectDirtyAndUntrackedFiles(ctx, repo)
@@ -240,6 +247,7 @@ func RunGitHygieneCheck(ctx context.Context, repoPath string, node flowcatalog.P
 		if info.Size() > maxScanBytes {
 			continue
 		}
+		// #nosec G304 -- abs is repo-joined with a git-status relative path; validated working tree.
 		data, readErr := os.ReadFile(abs)
 		if readErr != nil || bytes.IndexByte(data, 0) >= 0 {
 			continue
@@ -260,7 +268,7 @@ func RunGitHygieneCheck(ctx context.Context, repoPath string, node flowcatalog.P
 		}
 	}
 
-	payload, _ := json.Marshal(map[string]any{
+	payload := marshalPayload(map[string]any{
 		"checked_files": len(files),
 		"findings":      findings,
 	})
@@ -281,11 +289,13 @@ func RunGitHygieneCheck(ctx context.Context, repoPath string, node flowcatalog.P
 		Kind:    node.Kind,
 		Status:  StepStatusPassed,
 		Payload: payload,
-		Stdout:  fmt.Sprintf("Checked %d changed/untracked file(s): no conflict markers, secrets, or oversized files.", len(files)),
+		Stdout: fmt.Sprintf("Checked %d changed/untracked file(s): no conflict markers, secrets, or oversized files.",
+			len(files)),
 	}, "pass", nil
 }
 
 func collectDirtyAndUntrackedFiles(ctx context.Context, repo string) ([]string, error) {
+	// #nosec G204 -- fixed "git" binary; repo is a validated working-tree path, flags are constants.
 	statusCmd := exec.CommandContext(ctx, "git", "-C", repo, "status", "--porcelain", "-uall")
 	iexec.HideWindow(statusCmd)
 	out, err := statusCmd.Output()
@@ -324,6 +334,7 @@ func isGitDir(repo string) bool {
 }
 
 func fileContains(path, substr string) bool {
+	// #nosec G304 -- path is a repo-joined config filename built by DetectRepoGateCommands.
 	b, err := os.ReadFile(path)
 	return err == nil && strings.Contains(string(b), substr)
 }

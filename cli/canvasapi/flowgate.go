@@ -28,11 +28,12 @@ type FlowGateInput struct {
 // flowClassification is the cached risk classification of a plan root.
 type flowClassification struct {
 	Reversibility string
-	Confidence    int
-	Reasons       []string
 	Model         string
+	Reasons       []string
+	Confidence    int
 }
 
+//nolint:gochecknoglobals // classification cache is intentionally process-wide and mutex-guarded.
 var (
 	flowClassifyMu    sync.Mutex
 	flowClassifyCache = map[string]flowClassification{}
@@ -104,6 +105,17 @@ func FlowEvaluateGate(in FlowGateInput) (canvasflow.Verdict, error) {
 	for _, id := range canvasstore.CollectPlanSubtreeIDs(thoughts, edges, rootID) {
 		subtree[id] = true
 	}
+	countPlanTasks(&facts, thoughts, rootID, subtree)
+	applyJobFacts(&facts, jobs, subtree)
+
+	if gate == "approve" || gate == "build" || gate == "ship" {
+		applyClassification(&facts, root)
+	}
+	return canvasflow.Evaluate(facts), nil
+}
+
+// countPlanTasks tallies open plan-subtree tasks and bodies for gate facts.
+func countPlanTasks(facts *canvasflow.Facts, thoughts []canvasstore.Thought, rootID string, subtree map[string]bool) {
 	for _, th := range thoughts {
 		if !subtree[th.ID] || th.ID == rootID || th.ArchivedAt != "" {
 			continue
@@ -116,12 +128,6 @@ func FlowEvaluateGate(in FlowGateInput) (canvasflow.Verdict, error) {
 			facts.TasksWithoutBody++
 		}
 	}
-	applyJobFacts(&facts, jobs, subtree)
-
-	if gate == "approve" || gate == "build" || gate == "ship" {
-		applyClassification(&facts, root)
-	}
-	return canvasflow.Evaluate(facts), nil
 }
 
 // applyJobFacts derives queue facts for jobs whose thought is in the plan subtree.

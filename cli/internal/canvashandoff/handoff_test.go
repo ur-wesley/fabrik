@@ -110,8 +110,10 @@ func TestSyncBoardIssueStatus(t *testing.T) {
 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
-	iss, err := st.Create(ctx, issuestore.CreateInput{Title: "Wire handoff task", Kind: "task", Acceptance: "packet builds"})
+	defer closeQuiet(st)
+	iss, err := st.Create(ctx, issuestore.CreateInput{
+		Title: "Wire handoff task", Kind: "task", Acceptance: "packet builds",
+	})
 	require.NoError(t, err)
 
 	_, err = canvasstore.LinkThoughtIssue(ctx, todo.ID, iss.ID, repo)

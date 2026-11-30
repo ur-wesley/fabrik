@@ -30,6 +30,7 @@ type ClusterSuggestion struct {
 	ThoughtIDs []string `json:"thought_ids"`
 }
 
+//nolint:gochecknoglobals // static keyword stopword set for clustering.
 var clusterStopwords = map[string]bool{
 	"with": true, "from": true, "that": true, "this": true, "into": true,
 	"your": true, "have": true, "more": true, "will": true, "what": true,
@@ -110,7 +111,11 @@ func ClusterThoughts(ctx context.Context, boardID string) ([]Cluster, []canvasst
 }
 
 // SuggestClusters asks an ACP provider for cluster labels and merge hints WITHOUT writing anything.
-func SuggestClusters(ctx context.Context, p canvasacp.ACPProvider, boardID, model, instruction string) ([]ClusterSuggestion, error) {
+func SuggestClusters(
+	ctx context.Context,
+	p canvasacp.ACPProvider,
+	boardID, model, instruction string,
+) ([]ClusterSuggestion, error) {
 	if p == nil {
 		return nil, fmt.Errorf("fabrik: ACP provider is required")
 	}
@@ -153,7 +158,11 @@ func SuggestClusters(ctx context.Context, p canvasacp.ACPProvider, boardID, mode
 	return applyClusterEventHints(local, known, events)
 }
 
-func applyClusterEventHints(local []Cluster, known map[string]bool, events []canvasacp.PatchEvent) ([]ClusterSuggestion, error) {
+func applyClusterEventHints(
+	local []Cluster,
+	known map[string]bool,
+	events []canvasacp.PatchEvent,
+) ([]ClusterSuggestion, error) {
 	out := make([]ClusterSuggestion, len(local))
 	for i, c := range local {
 		out[i] = ClusterSuggestion{Label: c.Label, ThoughtIDs: append([]string(nil), c.ThoughtIDs...)}
@@ -186,6 +195,10 @@ func applyClusterEventHints(local []Cluster, known map[string]bool, events []can
 			if known[from] && known[to] && from != to {
 				merge[to] = from
 			}
+		case canvasacp.PatchOpSplit, canvasacp.PatchOpMerge, canvasacp.PatchOpMove,
+			canvasacp.PatchOpUpdate, canvasacp.PatchOpDelete,
+			canvasacp.PatchOpBranch, canvasacp.PatchOpCluster, canvasacp.PatchOpSort:
+			// Not cluster hints; ignore.
 		}
 	}
 	if len(merge) > 0 {
@@ -242,7 +255,12 @@ func mergeClusters(in []ClusterSuggestion, merge map[string]string) []ClusterSug
 }
 
 // ClusterThoughtsWithProvider applies provider-suggested clusters locally.
-func ClusterThoughtsWithProvider(ctx context.Context, boardID string, p canvasacp.ACPProvider, model, instruction string) ([]ClusterSuggestion, []canvasstore.Position, error) {
+func ClusterThoughtsWithProvider(
+	ctx context.Context,
+	boardID string,
+	p canvasacp.ACPProvider,
+	model, instruction string,
+) ([]ClusterSuggestion, []canvasstore.Position, error) {
 	suggestions, err := SuggestClusters(ctx, p, boardID, model, instruction)
 	if err != nil {
 		return nil, nil, err

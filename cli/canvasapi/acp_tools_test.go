@@ -1,0 +1,278 @@
+package canvasapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/connectors"
+)
+
+func setupToolsTestBoard(t *testing.T) (string, Board) {
+	t.Helper()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_CANVAS_FAKE", "1")
+	clearMCPProbeCache()
+	canvasstore.ResetSharedPoolForTest()
+	repo := t.TempDir()
+	// Seed a workspace skill and a workspace MCP config using a real existing executable.
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	skillDir := filepath.Join(repo, ".agents", "skills", "custom-ws")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	skillMD := []byte("---\nname: custom-ws\ndescription: Workspace skill\n---\nAlways check tests.")
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), skillMD, 0o644))
+	mcpPayload, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			"repo-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+
+	proj, err := CreateProject("ToolsProj", repo)
+	require.NoError(t, err)
+	b, err := CreateBoard(proj.ID, "ToolsBoard")
+	require.NoError(t, err)
+	return repo, b
+}
+
+func TestGetAndSetChatSessionToolsDefaultsAndOverrides(t *testing.T) {
+	repo, b := setupToolsTestBoard(t)
+
+	// Draft defaults: workspace skill enabled, fabrik + repo-mcp enabled, non-workspace embedded skill disabled.
+	draftState, err := GetChatSessionTools("", repo)
+	require.NoError(t, err)
+	assert.False(t, draftState.HasOverrides)
+
+	bySkill := map[string]ChatSkillStatus{}
+	for _, s := range draftState.Skills {
+		bySkill[s.ID] = s
+	}
+	require.Contains(t, bySkill, "custom-ws")
+	assert.Equal(t, "workspace", bySkill["custom-ws"].Scope)
+	assert.True(t, bySkill["custom-ws"].DefaultEnabled)
+	assert.True(t, bySkill["custom-ws"].Enabled)
+	assert.False(t, bySkill["custom-ws"].Overridden)
+
+	require.Contains(t, bySkill, "tdd")
+	assert.False(t, bySkill["tdd"].DefaultEnabled)
+	assert.False(t, bySkill["tdd"].Enabled)
+
+	byMCP := map[string]ChatMCPStatus{}
+	for _, m := range draftState.MCP {
+		byMCP[m.Name] = m
+	}
+	require.Contains(t, byMCP, "fabrik")
+	assert.True(t, byMCP["fabrik"].Enabled)
+	require.Contains(t, byMCP, "repo-mcp")
+	assert.True(t, byMCP["repo-mcp"].Enabled)
+
+	// Start session with overrides and toggle via SetChatTools.
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{
+		ToolsConfigJSON: `{"skills":{"tdd":true,"custom-ws":false},"mcp":{"repo-mcp":false}}`,
+	})
+	require.NoError(t, err)
+
+	activeState, err := GetChatSessionTools(sess.ID, "")
+	require.NoError(t, err)
+	assert.True(t, activeState.HasOverrides)
+
+	bySkill = map[string]ChatSkillStatus{}
+	for _, s := range activeState.Skills {
+		bySkill[s.ID] = s
+	}
+	assert.True(t, bySkill["tdd"].Enabled)
+	assert.True(t, bySkill["tdd"].Overridden)
+	assert.False(t, bySkill["custom-ws"].Enabled)
+	assert.True(t, bySkill["custom-ws"].Overridden)
+
+	byMCP = map[string]ChatMCPStatus{}
+	for _, m := range activeState.MCP {
+		byMCP[m.Name] = m
+	}
+	assert.False(t, byMCP["repo-mcp"].Enabled)
+	assert.True(t, byMCP["repo-mcp"].Overridden)
+
+	// Resetting overrides via SetChatTools updates persisted state and cached handle.
+	updated, err := SetChatTools(sess.ID, "", `{}`)
+	require.NoError(t, err)
+	assert.Equal(t, `{}`, updated.ToolsConfigJSON)
+
+	resetState, err := GetChatSessionTools(sess.ID, "")
+	require.NoError(t, err)
+	assert.False(t, resetState.HasOverrides)
+}
+
+func TestComputeChatTurnUsageAndPersist(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	usage := computeChatTurnUsage("hello", "world", []PatchEvent{
+		{
+			Kind:             canvasacp.EventKindActivity,
+			Status:           "finish",
+			TokensIn:         1500,
+			TokensOut:        100,
+			ContextTokens:    1500,
+			ReasoningTokens:  20,
+			CacheReadTokens:  500,
+			CacheWriteTokens: 100,
+			CostUSD:          0.01,
+		},
+		{
+			Kind:             canvasacp.EventKindActivity,
+			Status:           "finish",
+			TokensIn:         2200,
+			TokensOut:        150,
+			ContextTokens:    2200,
+			ReasoningTokens:  30,
+			CacheReadTokens:  1200,
+			CacheWriteTokens: 0,
+			CostUSD:          0.02,
+		},
+	})
+	assert.Equal(t, 3700, usage.TokensIn)
+	assert.Equal(t, 250, usage.TokensOut)
+	assert.Equal(t, 50, usage.ReasoningTokens)
+	assert.Equal(t, 1700, usage.CacheReadTokens)
+	assert.Equal(t, 100, usage.CacheWriteTokens)
+	assert.InDelta(t, 0.03, usage.CostUSD, 1e-9)
+	assert.Equal(t, 2200, usage.LastContextTokens)
+	assert.Equal(t, 1000, usage.LastInputTokens)
+	assert.Equal(t, 120, usage.LastOutputTokens)
+	assert.Equal(t, 30, usage.LastReasoning)
+	assert.Equal(t, 1200, usage.LastCacheRead)
+
+	persisted, err := canvasstore.RecordACPSessionUsage(background(), sess.ID, usage)
+	require.NoError(t, err)
+	assert.Equal(t, 2200, persisted.LastContextTokens)
+	assert.Equal(t, 3700, persisted.TokensIn)
+	assert.InDelta(t, 0.03, persisted.CostUSD, 1e-9)
+}
+
+func TestChatToolsStableOrderAcrossToggles(t *testing.T) {
+	repo, b := setupToolsTestBoard(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	mcpPayload, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			"zeta-mcp":  map[string]any{"command": exe, "args": []string{"--version"}},
+			"alpha-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
+			"mu-mcp":    map[string]any{"command": exe, "args": []string{"--version"}},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	expectedOrder := []string{"fabrik", "alpha-mcp", "mu-mcp", "zeta-mcp"}
+	namesOf := func(st ChatSessionToolsState) []string {
+		out := make([]string, len(st.MCP))
+		for i, m := range st.MCP {
+			out[i] = m.Name
+		}
+		return out
+	}
+
+	initial, err := GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+	assert.Equal(t, expectedOrder, namesOf(initial))
+
+	_, err = SetChatTools(sess.ID, repo, `{"mcp":{"mu-mcp":false,"fabrik":false}}`)
+	require.NoError(t, err)
+	afterDisable, err := GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+	assert.Equal(t, expectedOrder, namesOf(afterDisable))
+
+	_, err = SetChatTools(sess.ID, repo, `{"mcp":{"alpha-mcp":false,"mu-mcp":true}}`)
+	require.NoError(t, err)
+	afterReenable, err := GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+	assert.Equal(t, expectedOrder, namesOf(afterReenable))
+}
+
+func TestChatToolsUnavailableMCPCannotBeEnabled(t *testing.T) {
+	repo, b := setupToolsTestBoard(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	mcpPayload, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			"working-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
+			"missing-mcp": map[string]any{"command": "definitely-missing-fabrik-mcp-bin"},
+			"failing-mcp": map[string]any{"url": "https://mcp.invalid.local/mcp"},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+
+	origProber := mcpHealthProber
+	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
+		if strings.EqualFold(srv.Name, "failing-mcp") {
+			return errors.New("dial tcp: connection refused")
+		}
+		return origProber(ctx, srv)
+	}
+	t.Cleanup(func() {
+		mcpHealthProber = origProber
+		clearMCPProbeCache()
+	})
+	clearMCPProbeCache()
+
+	// Even if persisted overrides request missing/failing MCP servers enabled, they stay disabled.
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{
+		ToolsConfigJSON: `{"mcp":{"missing-mcp":true,"failing-mcp":true}}`,
+	})
+	require.NoError(t, err)
+
+	st, err := GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+
+	byMCP := map[string]ChatMCPStatus{}
+	for _, m := range st.MCP {
+		byMCP[m.Name] = m
+	}
+
+	assert.True(t, byMCP["working-mcp"].Available)
+	assert.True(t, byMCP["working-mcp"].DefaultEnabled)
+	assert.True(t, byMCP["working-mcp"].Enabled)
+	assert.Empty(t, byMCP["working-mcp"].Error)
+
+	assert.False(t, byMCP["missing-mcp"].Available)
+	assert.False(t, byMCP["missing-mcp"].DefaultEnabled)
+	assert.False(t, byMCP["missing-mcp"].Enabled)
+	assert.Contains(t, byMCP["missing-mcp"].Error, "command not found")
+
+	assert.False(t, byMCP["failing-mcp"].Available)
+	assert.False(t, byMCP["failing-mcp"].DefaultEnabled)
+	assert.False(t, byMCP["failing-mcp"].Enabled)
+	assert.Contains(t, byMCP["failing-mcp"].Error, "connection refused")
+
+	// Runtime handle also forces unavailable MCP servers disabled.
+	handle := applySessionToolsToHandle(t.Context(), SessionHandle{}, repo, sess.ToolsConfigJSON)
+	assert.Equal(t, false, handle.MCPOverrides["missing-mcp"])
+	assert.Equal(t, false, handle.MCPOverrides["failing-mcp"])
+	for _, srv := range handle.MCPServers {
+		if srv.Name == "missing-mcp" || srv.Name == "failing-mcp" {
+			assert.False(t, srv.Enabled)
+		}
+		if srv.Name == "working-mcp" {
+			assert.True(t, srv.Enabled)
+		}
+	}
+}

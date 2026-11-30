@@ -70,15 +70,42 @@ func SetACPSessionAccessMode(ctx context.Context, id, accessMode string) (ACPSes
 	return GetACPSession(ctx, id)
 }
 
-// AddACPSessionTokens increments cumulative tokens_in / tokens_out on a
-// session and stamps last_turn_at.
-func AddACPSessionTokens(ctx context.Context, id string, tokensIn, tokensOut int) (ACPSession, error) {
+// ACPSessionTurnUsage holds cumulative deltas and latest-turn context metrics for one chat turn.
+type ACPSessionTurnUsage struct {
+	TokensIn          int
+	TokensOut         int
+	ReasoningTokens   int
+	CacheReadTokens   int
+	CacheWriteTokens  int
+	CostUSD           float64
+	LastContextTokens int
+	LastInputTokens   int
+	LastOutputTokens  int
+	LastReasoning     int
+	LastCacheRead     int
+	LastCacheWrite    int
+}
+
+// RecordACPSessionUsage increments cumulative token/cost totals and records
+// the latest turn's context window footprint on a session.
+func RecordACPSessionUsage(ctx context.Context, id string, usage ACPSessionTurnUsage) (ACPSession, error) {
 	id, err := requireID(id, "acp session")
 	if err != nil {
 		return ACPSession{}, err
 	}
-	tokensIn = max(0, tokensIn)
-	tokensOut = max(0, tokensOut)
+	tokensIn := max(0, usage.TokensIn)
+	tokensOut := max(0, usage.TokensOut)
+	reasoning := max(0, usage.ReasoningTokens)
+	cacheRead := max(0, usage.CacheReadTokens)
+	cacheWrite := max(0, usage.CacheWriteTokens)
+	costUSD := max(0.0, usage.CostUSD)
+	lastCtx := max(0, usage.LastContextTokens)
+	lastIn := max(0, usage.LastInputTokens)
+	lastOut := max(0, usage.LastOutputTokens)
+	lastReason := max(0, usage.LastReasoning)
+	lastCR := max(0, usage.LastCacheRead)
+	lastCW := max(0, usage.LastCacheWrite)
+
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return ACPSession{}, err
@@ -88,8 +115,69 @@ func AddACPSessionTokens(ctx context.Context, id string, tokensIn, tokensOut int
 	ts := nowRFC3339()
 	res, err := db.ExecContext(ctx, `
 		UPDATE canvas_acp_sessions
-		SET tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, last_turn_at = ?
-		WHERE id = ?`, tokensIn, tokensOut, ts, id)
+		SET tokens_in = tokens_in + ?,
+			tokens_out = tokens_out + ?,
+			reasoning_tokens = reasoning_tokens + ?,
+			cache_read_tokens = cache_read_tokens + ?,
+			cache_write_tokens = cache_write_tokens + ?,
+			cost_usd = cost_usd + ?,
+			last_context_tokens = CASE WHEN ? > 0 THEN ? ELSE last_context_tokens END,
+			last_input_tokens = ?,
+			last_output_tokens = ?,
+			last_reasoning_tokens = ?,
+			last_cache_read_tokens = ?,
+			last_cache_write_tokens = ?,
+			last_turn_at = ?
+		WHERE id = ?`,
+		tokensIn, tokensOut, reasoning, cacheRead, cacheWrite, costUSD,
+		lastCtx, lastCtx, lastIn, lastOut, lastReason, lastCR, lastCW, ts, id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return GetACPSession(ctx, id)
+}
+
+// AddACPSessionTokens increments cumulative tokens_in / tokens_out on a
+// session and stamps last_turn_at.
+func AddACPSessionTokens(ctx context.Context, id string, tokensIn, tokensOut int) (ACPSession, error) {
+	return RecordACPSessionUsage(ctx, id, ACPSessionTurnUsage{
+		TokensIn:          tokensIn,
+		TokensOut:         tokensOut,
+		LastContextTokens: max(0, tokensIn),
+		LastInputTokens:   max(0, tokensIn),
+		LastOutputTokens:  max(0, tokensOut),
+	})
+}
+
+// SetACPSessionToolsConfig validates toolsConfigJSON as a JSON object, stores
+// it on the session, and returns the updated row.
+func SetACPSessionToolsConfig(ctx context.Context, id, toolsConfigJSON string) (ACPSession, error) {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	cfg, err := normalizeJSONDoc(toolsConfigJSON, "{}")
+	if err != nil {
+		return ACPSession{}, fmt.Errorf("fabrik: invalid tools_config_json: %w", err)
+	}
+	if !strings.HasPrefix(cfg, "{") {
+		return ACPSession{}, fmt.Errorf("fabrik: tools_config_json must be a JSON object")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := db.ExecContext(ctx, `
+		UPDATE canvas_acp_sessions SET tools_config_json = ? WHERE id = ?`, cfg, id)
 	if err != nil {
 		return ACPSession{}, err
 	}
@@ -174,9 +262,9 @@ func AggregateTokenTotalsByProvider(ctx context.Context) (map[string]ProviderTok
 	for chatRows.Next() {
 		var p string
 		var cnt, tin, tout int
-		if err := chatRows.Scan(&p, &cnt, &tin, &tout); err != nil {
-			chatRows.Close()
-			return nil, err
+		if scanErr := chatRows.Scan(&p, &cnt, &tin, &tout); scanErr != nil {
+			closeQuiet(chatRows)
+			return nil, scanErr
 		}
 		cur := ensure(p)
 		cur.ChatSessions += cnt
@@ -184,11 +272,11 @@ func AggregateTokenTotalsByProvider(ctx context.Context) (map[string]ProviderTok
 		cur.ChatTokensOut += tout
 		out[cur.Provider] = cur
 	}
-	if err := chatRows.Err(); err != nil {
-		chatRows.Close()
-		return nil, err
+	if rowsErr := chatRows.Err(); rowsErr != nil {
+		closeQuiet(chatRows)
+		return nil, rowsErr
 	}
-	chatRows.Close()
+	closeQuiet(chatRows)
 
 	queueRows, err := db.QueryContext(ctx, `
 		SELECT provider, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0)
@@ -200,9 +288,9 @@ func AggregateTokenTotalsByProvider(ctx context.Context) (map[string]ProviderTok
 	for queueRows.Next() {
 		var p string
 		var cnt, tin, tout int
-		if err := queueRows.Scan(&p, &cnt, &tin, &tout); err != nil {
-			queueRows.Close()
-			return nil, err
+		if scanErr := queueRows.Scan(&p, &cnt, &tin, &tout); scanErr != nil {
+			closeQuiet(queueRows)
+			return nil, scanErr
 		}
 		cur := ensure(p)
 		cur.QueueJobs += cnt
@@ -210,10 +298,10 @@ func AggregateTokenTotalsByProvider(ctx context.Context) (map[string]ProviderTok
 		cur.QueueTokensOut += tout
 		out[cur.Provider] = cur
 	}
-	if err := queueRows.Err(); err != nil {
-		queueRows.Close()
-		return nil, err
+	if rowsErr := queueRows.Err(); rowsErr != nil {
+		closeQuiet(queueRows)
+		return nil, rowsErr
 	}
-	queueRows.Close()
+	closeQuiet(queueRows)
 	return out, nil
 }

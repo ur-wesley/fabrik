@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
@@ -34,7 +35,7 @@ func TestArchiveThoughtCascadesIssuesAndChats(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = st.CloseIssueBy(ctx, alreadyDone.ID, "Previously done", "tester", true)
-	st.Close()
+	require.NoError(t, st.Close())
 	require.NoError(t, err)
 
 	proj, err := CreateProject("RepoProject", repo)
@@ -82,7 +83,7 @@ func TestArchiveThoughtCascadesIssuesAndChats(t *testing.T) {
 	gotIss, err := st2.Get(ctx, iss.ID)
 	require.NoError(t, err)
 	gotJobIss, err := st2.Get(ctx, jobIss.ID)
-	st2.Close()
+	require.NoError(t, st2.Close())
 	require.NoError(t, err)
 	assert.Equal(t, "done", gotIss.Status)
 	assert.Equal(t, "done", gotJobIss.Status)
@@ -122,7 +123,7 @@ func TestDeleteThoughtClosesLinkedIssues(t *testing.T) {
 	cancelledIss, err := st.Create(ctx, issuestore.CreateInput{Title: "Cancelled task", Kind: "task"})
 	require.NoError(t, err)
 	_, err = st.Transition(ctx, cancelledIss.ID, "cancelled", "tester", "dropped", true)
-	st.Close()
+	require.NoError(t, st.Close())
 	require.NoError(t, err)
 
 	proj, err := CreateProject("DeleteProject", repo)
@@ -149,7 +150,7 @@ func TestDeleteThoughtClosesLinkedIssues(t *testing.T) {
 
 	st2, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st2.Close()
+	defer func() { require.NoError(t, st2.Close()) }()
 
 	gotOpen, err := st2.Get(ctx, openIss.ID)
 	require.NoError(t, err)
@@ -180,7 +181,7 @@ func TestDeleteBoardClosesLinkedIssues(t *testing.T) {
 	reviewIss, err := st.Create(ctx, issuestore.CreateInput{Title: "Board review feature", Kind: "feature"})
 	require.NoError(t, err)
 	_, err = st.Transition(ctx, reviewIss.ID, "in_review", "tester", "ready", true)
-	st.Close()
+	require.NoError(t, st.Close())
 	require.NoError(t, err)
 
 	proj, err := CreateProject("DeleteBoardProject", repo)
@@ -200,7 +201,7 @@ func TestDeleteBoardClosesLinkedIssues(t *testing.T) {
 
 	st2, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st2.Close()
+	defer func() { require.NoError(t, st2.Close()) }()
 
 	gotOpen, err := st2.Get(ctx, openIss.ID)
 	require.NoError(t, err)

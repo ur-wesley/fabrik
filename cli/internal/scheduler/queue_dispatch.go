@@ -11,23 +11,23 @@ import (
 )
 
 type workerResult struct {
-	job      canvasstore.QueueJob
-	repoKey  string
-	parallel bool
 	err      error
+	repoKey  string
+	job      canvasstore.QueueJob
+	parallel bool
 }
 
 type boardRunState struct {
-	boardID             string
 	boardCtx            context.Context
+	firstErr            error
 	boardCancel         context.CancelFunc
 	pool                *ParallelPool
 	workerDoneCh        chan workerResult
-	activeWorkers       int
 	activeSeqRepos      map[string]bool
+	boardID             string
+	activeWorkers       int
 	activeParCount      int
 	dispatchedInSession int
-	firstErr            error
 }
 
 // ProcessBoard drains ready queued sequential and parallel jobs for boardID.
@@ -133,7 +133,8 @@ func (q *SequentialQueue) drainActiveWorkers(ctx context.Context, rs *boardRunSt
 	}
 }
 
-func partitionReadyJobs(jobs []canvasstore.QueueJob, byID map[string]canvasstore.QueueJob) (readySeq, readyPar []canvasstore.QueueJob, queuedTotal int) {
+func partitionReadyJobs(jobs []canvasstore.QueueJob,
+	byID map[string]canvasstore.QueueJob) (readySeq, readyPar []canvasstore.QueueJob, queuedTotal int) {
 	for _, j := range jobs {
 		if j.Status != canvasstore.QueueStatusQueued {
 			continue
@@ -163,7 +164,7 @@ func (q *SequentialQueue) handleWorkerDone(ctx context.Context, rs *boardRunStat
 	if res.err == nil {
 		return
 	}
-	latestJobs, lerr := canvasstore.ListQueueJobs(context.Background(), rs.boardID)
+	latestJobs, lerr := canvasstore.ListQueueJobs(ctx, rs.boardID)
 	if lerr != nil {
 		return
 	}
@@ -174,8 +175,9 @@ func (q *SequentialQueue) handleWorkerDone(ctx context.Context, rs *boardRunStat
 	}
 	if errors.Is(res.err, context.Canceled) {
 		if !q.coord.isBoardPaused(rs.boardID) && ctx.Err() == nil {
-			q.cascadeDependents(context.Background(), cascadeSpec{
-				latestJob, canvasstore.QueueStatusCancelled, "cancelled", false, latestByID,
+			q.cascadeDependents(ctx, cascadeSpec{
+				byID: latestByID, targetStatus: canvasstore.QueueStatusCancelled,
+				cause: "cancelled", rootJob: latestJob, includeSameRun: false,
 			})
 		}
 		return
@@ -184,12 +186,14 @@ func (q *SequentialQueue) handleWorkerDone(ctx context.Context, rs *boardRunStat
 		rs.firstErr = res.err
 	}
 	failFast := strings.EqualFold(strings.TrimSpace(latestJob.FailPolicy), canvasstore.QueueFailPolicyFailFast)
-	q.cascadeDependents(context.Background(), cascadeSpec{
-		latestJob, canvasstore.QueueStatusFailed, res.err.Error(), failFast, latestByID,
+	q.cascadeDependents(ctx, cascadeSpec{
+		byID: latestByID, targetStatus: canvasstore.QueueStatusFailed,
+		cause: res.err.Error(), rootJob: latestJob, includeSameRun: failFast,
 	})
 }
 
-func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRunState, readyPar []canvasstore.QueueJob, batchTotal int) bool {
+func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRunState,
+	readyPar []canvasstore.QueueJob, batchTotal int) bool {
 	dispatched := false
 	for _, pj := range readyPar {
 		if rs.activeParCount >= rs.pool.Concurrency() {
@@ -206,6 +210,7 @@ func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRu
 		dispatched = true
 
 		jobCopy := claimed
+		//nolint:contextcheck // rs.boardCtx derives from the request ctx in ProcessBoard; struct storage breaks traceability.
 		serr := rs.pool.Submit(rs.boardCtx, jobCopy.Kind, func(pCtx context.Context) error {
 			rerr := q.executeClaimedJob(pCtx, execJobRequest{
 				job: jobCopy, queueIndex: idx, queueTotal: batchTotal, isParallel: true,
@@ -216,9 +221,11 @@ func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRu
 		if serr != nil {
 			rs.activeWorkers--
 			rs.activeParCount--
-			_, _ = canvasstore.UpdateQueueJob(context.Background(), jobCopy.ID, canvasstore.QueueJobUpdate{
+			if _, uerr := canvasstore.UpdateQueueJob(ctx, jobCopy.ID, canvasstore.QueueJobUpdate{
 				Status: canvasstore.QueueStatusFailed, ErrorText: serr.Error(),
-			})
+			}); uerr != nil {
+				_ = uerr // Fall through; the submit error remains primary.
+			}
 			if rs.firstErr == nil {
 				rs.firstErr = serr
 			}
@@ -227,7 +234,8 @@ func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRu
 	return dispatched
 }
 
-func (q *SequentialQueue) dispatchSequentialBatch(ctx context.Context, rs *boardRunState, readySeq []canvasstore.QueueJob, batchTotal int) bool {
+func (q *SequentialQueue) dispatchSequentialBatch(ctx context.Context, rs *boardRunState,
+	readySeq []canvasstore.QueueJob, batchTotal int) bool {
 	dispatched := false
 	for _, sj := range readySeq {
 		isWorktree := strings.EqualFold(strings.TrimSpace(sj.Isolation), canvasstore.QueueIsolationWorktree)

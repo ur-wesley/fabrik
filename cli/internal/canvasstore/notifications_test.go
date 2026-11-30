@@ -124,13 +124,13 @@ func TestNotificationsCRUDDedupeScopeAndPrune(t *testing.T) {
 
 	// Auto-prune beyond 200 entries.
 	for i := 0; i < 210; i++ {
-		_, err := CreateNotification(ctx, NotificationInput{
+		_, cerr := CreateNotification(ctx, NotificationInput{
 			Kind:   NotificationKindTaskDone,
 			Source: NotificationSourceQueue,
 			Title:  fmt.Sprintf("Job %d", i),
 			Screen: "tracker",
 		})
-		require.NoError(t, err)
+		require.NoError(t, cerr)
 	}
 	list, err = ListNotifications(ctx, 250)
 	require.NoError(t, err)

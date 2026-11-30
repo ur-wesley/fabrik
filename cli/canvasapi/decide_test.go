@@ -24,7 +24,7 @@ func TestDecideWithModelScoreAndCommit(t *testing.T) {
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{
 				"is_type1":  map[string]any{"noul": 0.91},
 				"door_type": map[string]any{"choice": "type1", "confidence": 0.93},
@@ -36,7 +36,9 @@ func TestDecideWithModelScoreAndCommit(t *testing.T) {
 					},
 				},
 			},
-		})
+		}); err != nil {
+			assert.NoError(t, err)
+		}
 	}))
 	defer srv.Close()
 

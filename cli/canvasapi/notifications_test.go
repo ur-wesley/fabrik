@@ -97,13 +97,13 @@ func TestNotificationsSQLiteRoundtrip(t *testing.T) {
 	assert.Empty(t, list)
 
 	for i := 0; i < 205; i++ {
-		_, err := CreateNotification(CanvasNotificationInput{
+		_, cerr := CreateNotification(CanvasNotificationInput{
 			Kind:   "taskDone",
 			Source: "queue",
 			Title:  fmt.Sprintf("Job %d", i),
 			Screen: "tracker",
 		})
-		require.NoError(t, err)
+		require.NoError(t, cerr)
 	}
 	list, err = ListNotifications(250)
 	require.NoError(t, err)

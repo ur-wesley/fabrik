@@ -6,13 +6,33 @@ import (
 )
 
 // LineDecoder buffers partial stdout lines for streaming parses (every ACP).
+// Provider is the ACP backend being decoded; cursor-agent and antigravity reuse
+// wire shapes handled by the Claude decoder, so it decides provider-specific
+// labels (e.g. the session-start title).
 type LineDecoder struct {
+	claudeTools            map[string]claudeTrackedTool
+	Provider               Provider
 	buf                    strings.Builder
 	sawAntigravityText     bool
 	sawClaudeStreamText    bool
 	sawClaudeStreamThink   bool
 	sawClaudeAssistantText bool
-	claudeTools            map[string]claudeTrackedTool
+}
+
+// sessionStartTitle labels the activity row for a stream init line. The wire
+// format is Claude stream-json even for cursor, so without the provider a
+// cursor session would be labeled "Claude Code session".
+func (d *LineDecoder) sessionStartTitle() string {
+	switch d.Provider {
+	case ProviderCursor:
+		return "Cursor session"
+	case ProviderAntigravity:
+		return "Antigravity session"
+	case ProviderOpenCode, ProviderClaude:
+		return "Claude Code session"
+	default:
+		return "Claude Code session"
+	}
 }
 
 // Push appends a stdout chunk and returns PatchEvents for complete lines.
@@ -85,7 +105,8 @@ func (d *LineDecoder) parseLine(line string) []PatchEvent {
 	if reply, ok := replyField(raw); ok && !suppressReplyOnProtocolLine(raw) {
 		return textOrNestedPatches(reply)
 	}
-	if isProtocolNoise(line) || isAntigravityProtocolNoise(raw) || strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[") {
+	if isProtocolNoise(line) || isAntigravityProtocolNoise(raw) ||
+		strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[") {
 		return nil
 	}
 	return []PatchEvent{{Kind: EventKindText, Reply: line}}
@@ -143,31 +164,25 @@ func canvasBoardDirtyToolCall(name, input string) bool {
 // streamProtocolWire captures the overlapping fields across opencode and cursor
 // streaming protocol lines so protocol/tool decoders share one layout.
 type streamProtocolWire struct {
-	Type              string          `json:"type"`
-	Subtype           string          `json:"subtype"`
-	Name              string          `json:"name"`
-	Text              string          `json:"text"`
-	Result            string          `json:"result"`
-	Reason            string          `json:"reason"`
-	StopReason        string          `json:"stop_reason"`
-	StopReasonCamel   string          `json:"stopReason"`
-	Delta             json.RawMessage `json:"delta"`
-	Reasoning         json.RawMessage `json:"reasoning"`
-	IsError           bool            `json:"is_error"`
-	SessionID         string          `json:"session_id"`
-	ProviderSessionID string          `json:"provider_session_id"`
-	CallID            string          `json:"call_id"`
-	ID                string          `json:"id"`
-	Args              json.RawMessage `json:"args"`
-	Input             json.RawMessage `json:"input"`
-	Arguments         json.RawMessage `json:"arguments"`
-	Output            json.RawMessage `json:"output"`
-	Tokens            json.RawMessage `json:"tokens"`
-	Usage             json.RawMessage `json:"usage"`
-	Message           struct {
-		Content []assistantContentBlock `json:"content"`
-	} `json:"message"`
-	ToolCall struct {
+	Error struct {
+		Message string `json:"message"`
+		Data    struct {
+			Message string `json:"message"`
+		} `json:"data"`
+	} `json:"error"`
+	ProviderSessionID string `json:"provider_session_id"`
+	CallID            string `json:"call_id"`
+	Text              string `json:"text"`
+	Result            string `json:"result"`
+	Reason            string `json:"reason"`
+	StopReason        string `json:"stop_reason"`
+	StopReasonCamel   string `json:"stopReason"`
+	Subtype           string `json:"subtype"`
+	ID                string `json:"id"`
+	SessionID         string `json:"session_id"`
+	Type              string `json:"type"`
+	Name              string `json:"name"`
+	ToolCall          struct {
 		Name        string          `json:"name"`
 		CallID      string          `json:"call_id"`
 		CallIDCamel string          `json:"callID"`
@@ -176,30 +191,31 @@ type streamProtocolWire struct {
 		Input       json.RawMessage `json:"input"`
 		Arguments   json.RawMessage `json:"arguments"`
 	} `json:"tool_call"`
-	Part struct {
-		ID         string          `json:"id"`
-		CallID     string          `json:"callID"`
-		CallIDSn   string          `json:"call_id"`
-		Type       string          `json:"type"`
-		Text       string          `json:"text"`
-		Delta      json.RawMessage `json:"delta"`
-		Reasoning  json.RawMessage `json:"reasoning"`
-		Thinking   json.RawMessage `json:"thinking"`
-		Tool       string          `json:"tool"`
-		Reason     string          `json:"reason"`
-		StopReason string          `json:"stop_reason"`
-		ReasonAlt  string          `json:"stopReason"`
-		Tokens     json.RawMessage `json:"tokens"`
+	Message struct {
+		Content []assistantContentBlock `json:"content"`
+	} `json:"message"`
+	Args      json.RawMessage `json:"args"`
+	Input     json.RawMessage `json:"input"`
+	Arguments json.RawMessage `json:"arguments"`
+	Output    json.RawMessage `json:"output"`
+	Tokens    json.RawMessage `json:"tokens"`
+	Usage     json.RawMessage `json:"usage"`
+	Reasoning json.RawMessage `json:"reasoning"`
+	Delta     json.RawMessage `json:"delta"`
+	Part      struct {
+		Reason     string `json:"reason"`
+		StopReason string `json:"stop_reason"`
+		CallIDSn   string `json:"call_id"`
+		Type       string `json:"type"`
+		Text       string `json:"text"`
+		ReasonAlt  string `json:"stopReason"`
+		CallID     string `json:"callID"`
+		Tool       string `json:"tool"`
+		ID         string `json:"id"`
 		State      struct {
-			Status   string          `json:"status"`
-			Title    string          `json:"title"`
-			Error    string          `json:"error"`
-			Input    json.RawMessage `json:"input"`
-			Output   json.RawMessage `json:"output"`
-			Time     struct {
-				Start json.RawMessage `json:"start"`
-				End   json.RawMessage `json:"end"`
-			} `json:"time"`
+			Status   string `json:"status"`
+			Title    string `json:"title"`
+			Error    string `json:"error"`
 			Metadata struct {
 				Title       string          `json:"title"`
 				SessionID   string          `json:"sessionId"`
@@ -207,14 +223,21 @@ type streamProtocolWire struct {
 				Summary     string          `json:"summary"`
 				Extra       json.RawMessage `json:"-"`
 			} `json:"metadata"`
+			Time struct {
+				Start json.RawMessage `json:"start"`
+				End   json.RawMessage `json:"end"`
+			} `json:"time"`
+			Input  json.RawMessage `json:"input"`
+			Output json.RawMessage `json:"output"`
 		} `json:"state"`
+		Reasoning json.RawMessage `json:"reasoning"`
+		Thinking  json.RawMessage `json:"thinking"`
+		Delta     json.RawMessage `json:"delta"`
+		Tokens    json.RawMessage `json:"tokens"`
+		Cost      float64         `json:"cost"`
 	} `json:"part"`
-	Error struct {
-		Message string `json:"message"`
-		Data    struct {
-			Message string `json:"message"`
-		} `json:"data"`
-	} `json:"error"`
+	Cost    float64 `json:"cost"`
+	IsError bool    `json:"is_error"`
 }
 
 type assistantContentBlock struct {
@@ -267,7 +290,10 @@ func decodeStreamProtocolLine(raw []byte) []PatchEvent {
 		}
 		return out
 	case "thinking", "reasoning":
-		detail := extractThinkingDetail(raw, wire.Part.Text, wire.Text, wire.Part.Delta, wire.Delta, wire.Part.Reasoning, wire.Reasoning, wire.Part.Thinking)
+		detail := extractThinkingDetail(
+			raw, wire.Part.Text, wire.Text, wire.Part.Delta, wire.Delta,
+			wire.Part.Reasoning, wire.Reasoning, wire.Part.Thinking,
+		)
 		if strings.TrimSpace(detail) == "" {
 			return nil
 		}

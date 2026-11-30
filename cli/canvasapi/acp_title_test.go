@@ -41,7 +41,8 @@ func TestDeriveChatTitle(t *testing.T) {
 		},
 		{
 			name: "truncates long prompt at word boundary",
-			in:   "Refactor the entire authentication middleware to support OAuth2 PKCE and refresh token rotation across all services",
+			in: "Refactor the entire authentication middleware to support OAuth2 PKCE" +
+				" and refresh token rotation across all services",
 			want: "Refactor the entire authentication middleware to…",
 		},
 	}

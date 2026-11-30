@@ -17,12 +17,12 @@ import (
 )
 
 type stubVersionRunner struct {
-	mu      sync.Mutex
 	bins    map[string]string
 	outputs map[string]string
 	errs    map[string]error
-	calls   []string
 	onRun   func(key string)
+	calls   []string
+	mu      sync.Mutex
 }
 
 func (r *stubVersionRunner) LookPath(bin string) (string, error) {
@@ -95,13 +95,13 @@ func TestCheckProviderVersionsWithDeps(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/opencode/latest":
-			_, _ = w.Write([]byte(`{"version":"2.4.2"}`))
+			writeTestStub(t, w, `{"version":"2.4.2"}`)
 		case "/claude/latest":
-			_, _ = w.Write([]byte("2.1.332\n"))
+			writeTestStub(t, w, "2.1.332\n")
 		case "/cursor/install":
-			_, _ = w.Write([]byte(`$version = '2026.11.22-e9042b2'`))
+			writeTestStub(t, w, `$version = '2026.11.22-e9042b2'`)
 		case "/agy/manifests/linux_amd64.json":
-			_, _ = w.Write([]byte(`{"version":"1.5.19"}`))
+			writeTestStub(t, w, `{"version":"1.5.19"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -176,13 +176,13 @@ func TestInstallAndUpdateProviderWithDeps(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/opencode/latest":
-			_, _ = w.Write([]byte(`{"version":"2.4.2"}`))
+			writeTestStub(t, w, `{"version":"2.4.2"}`)
 		case "/claude/latest":
-			_, _ = w.Write([]byte("2.1.332\n"))
+			writeTestStub(t, w, "2.1.332\n")
 		case "/cursor/install":
-			_, _ = w.Write([]byte(`$version = '2026.11.22-e9042b2'`))
+			writeTestStub(t, w, `$version = '2026.11.22-e9042b2'`)
 		case "/agy/manifests/windows_amd64.json":
-			_, _ = w.Write([]byte(`{"version":"1.5.18"}`))
+			writeTestStub(t, w, `{"version":"1.5.18"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -195,8 +195,8 @@ func TestInstallAndUpdateProviderWithDeps(t *testing.T) {
 			"bun":      `C:\Users\u\.bun\bin\bun.exe`,
 		},
 		outputs: map[string]string{
-			"opencode --version":              "opencode v2.4.1",
-			"opencode upgrade --method bun":   "upgraded to 2.4.2",
+			"opencode --version":            "opencode v2.4.1",
+			"opencode upgrade --method bun": "upgraded to 2.4.2",
 		},
 	}
 	runner.onRun = func(key string) {
@@ -250,13 +250,13 @@ func TestUpdateAllProvidersWithDeps(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/opencode/latest":
-			_, _ = w.Write([]byte(`{"version":"2.4.2"}`))
+			writeTestStub(t, w, `{"version":"2.4.2"}`)
 		case "/claude/latest":
-			_, _ = w.Write([]byte("2.1.332\n"))
+			writeTestStub(t, w, "2.1.332\n")
 		case "/cursor/install":
-			_, _ = w.Write([]byte(`$version = '2026.11.22-e9042b2'`))
+			writeTestStub(t, w, `$version = '2026.11.22-e9042b2'`)
 		case "/agy/manifests/linux_amd64.json":
-			_, _ = w.Write([]byte(`{"version":"1.5.19"}`))
+			writeTestStub(t, w, `{"version":"1.5.19"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -325,13 +325,13 @@ func TestClaudeWinGetAndSilentNoOpFailsClosed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/opencode/latest":
-			_, _ = w.Write([]byte(`{"version":"2.4.2"}`))
+			writeTestStub(t, w, `{"version":"2.4.2"}`)
 		case "/claude/latest":
-			_, _ = w.Write([]byte("2.1.332\n"))
+			writeTestStub(t, w, "2.1.332\n")
 		case "/cursor/install":
-			_, _ = w.Write([]byte(`$version = '2026.11.22-e9042b2'`))
+			writeTestStub(t, w, `$version = '2026.11.22-e9042b2'`)
 		case "/agy/manifests/windows_amd64.json":
-			_, _ = w.Write([]byte(`{"version":"1.5.18"}`))
+			writeTestStub(t, w, `{"version":"1.5.18"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -339,7 +339,8 @@ func TestClaudeWinGetAndSilentNoOpFailsClosed(t *testing.T) {
 	defer srv.Close()
 
 	// Case 1: Claude installed via WinGet runs winget upgrade directly.
-	wingetCmd := "winget upgrade --id Anthropic.ClaudeCode -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity"
+	wingetCmd := "winget upgrade --id Anthropic.ClaudeCode -e --silent " +
+		"--accept-source-agreements --accept-package-agreements --disable-interactivity"
 	runner1 := &stubVersionRunner{
 		bins: map[string]string{
 			"claude": `C:\Users\u\AppData\Local\Microsoft\WinGet\Links\claude.exe`,
@@ -407,9 +408,9 @@ func TestClaudeWinGetAndSilentNoOpFailsClosed(t *testing.T) {
 			"bun":      `C:\Users\u\.bun\bin\bun.exe`,
 		},
 		outputs: map[string]string{
-			"opencode --version":                "opencode v2.4.1",
-			"opencode upgrade --method bun":     "no change",
-			"bun add -g @opencode/cli@latest":   "installed @opencode/cli@2.4.2",
+			"opencode --version":              "opencode v2.4.1",
+			"opencode upgrade --method bun":   "no change",
+			"bun add -g @opencode/cli@latest": "installed @opencode/cli@2.4.2",
 		},
 	}
 	runner3.onRun = func(key string) {

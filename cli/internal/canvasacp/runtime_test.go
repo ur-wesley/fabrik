@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -39,8 +40,8 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	}
 	var parsed struct {
 		Agent map[string]struct {
-			Mode       string         `json:"mode"`
 			Permission map[string]any `json:"permission"`
+			Mode       string         `json:"mode"`
 		} `json:"agent"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &parsed))
@@ -198,11 +199,13 @@ func TestOpenCodeSendUsesEnvStreamer(t *testing.T) {
 }
 
 type envFake struct {
-	exec.Fake
 	onEnv func([]string)
+	exec.Fake
 }
 
-func (f *envFake) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+func (f *envFake) RunStreamEnv(
+	ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string,
+) (string, error) {
 	if f.onEnv != nil {
 		f.onEnv(env)
 	}
@@ -230,12 +233,13 @@ func TestMaterializeRuntimeWithProfileOpenCodeCursorAntigravity(t *testing.T) {
 	require.NoError(t, err)
 	var ocParsed struct {
 		Agent map[string]struct {
-			Model      string         `json:"model"`
 			Permission map[string]any `json:"permission"`
+			Model      string         `json:"model"`
 		} `json:"agent"`
 	}
 	require.NoError(t, json.Unmarshal(ocRaw, &ocParsed))
-	orchTask := ocParsed.Agent["orchestrator"].Permission["task"].(map[string]any)
+	orchTask, ok := ocParsed.Agent["orchestrator"].Permission["task"].(map[string]any)
+	require.True(t, ok, "orchestrator task permission should be an object")
 	assert.Equal(t, "deny", orchTask["*"])
 	assert.Equal(t, "allow", orchTask["explore"])
 	assert.Equal(t, "allow", orchTask["builder"])
@@ -276,7 +280,9 @@ func TestMaterializeRuntimeWithProfileOpenCodeCursorAntigravity(t *testing.T) {
 	assert.Contains(t, string(agBldr), `model: "anthropic/claude-sonnet-4-5"`)
 	assert.NoFileExists(t, filepath.Join(agDir, ".agents", "agents", "security.md"))
 	assert.Equal(t, filepath.Join(home, "canvas-runtime", "antigravity-workspace"), antigravityWorkspaceDir(agDir))
-	assert.NotEqual(t, openCodeServerKey("/repo", filepath.Join(home, "canvas-runtime", "opencode")), openCodeServerKey("/repo", ocDir))
+	assert.NotEqual(t,
+		openCodeServerKey("/repo", filepath.Join(home, "canvas-runtime", "opencode")),
+		openCodeServerKey("/repo", ocDir))
 
 	clDir, _, err := MaterializeRuntimeWithProfile(context.Background(), ProviderClaude, "board-p", "", profile)
 	require.NoError(t, err)

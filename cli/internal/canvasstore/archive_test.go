@@ -58,7 +58,8 @@ func TestSetThoughtArchivedSingleSubtreeAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gCheck.ArchivedAt)
 
-	// Subtree archive from root archives root, preserves child's existing timestamp, and archives grandchild; skips rollup target.
+	// Subtree archive from root archives root, preserves child's existing
+	// timestamp, and archives grandchild; skips rollup target.
 	tree, err := SetThoughtArchived(ctx, root.ID, true, true)
 	require.NoError(t, err)
 	require.Len(t, tree, 3)

@@ -20,22 +20,25 @@ func cleanFacts(gate string) Facts {
 
 // blocker breaks one block check for a gate.
 type blocker struct {
+	mutate func(*Facts)
 	name   string
 	gate   string
-	mutate func(*Facts)
 }
 
 var blockers = []blocker{
-	{"no root", "plan", func(f *Facts) { f.HasRoot = false }},
-	{"no root approve", "approve", func(f *Facts) { f.HasRoot = false }},
-	{"no tasks approve", "approve", func(f *Facts) { f.TaskCount = 0 }},
-	{"no repo build", "build", func(f *Facts) { f.HasRepo = false }},
-	{"paused build", "build", func(f *Facts) { f.BoardPaused = true }},
-	{"active build", "build", func(f *Facts) { f.ActiveJobs = 1 }},
-	{"no tasks build", "build", func(f *Facts) { f.TaskCount = 0 }},
-	{"active verify", "verify", func(f *Facts) { f.ActiveJobs = 1 }},
-	{"failed verify", "verify", func(f *Facts) { f.FailedJobs = 2 }},
-	{"not verified ship", "ship", func(f *Facts) { f.VerifyPassed = false; f.VerifySkipped = false }},
+	{mutate: func(f *Facts) { f.HasRoot = false }, name: "no root", gate: "plan"},
+	{mutate: func(f *Facts) { f.HasRoot = false }, name: "no root approve", gate: "approve"},
+	{mutate: func(f *Facts) { f.TaskCount = 0 }, name: "no tasks approve", gate: "approve"},
+	{mutate: func(f *Facts) { f.HasRepo = false }, name: "no repo build", gate: "build"},
+	{mutate: func(f *Facts) { f.BoardPaused = true }, name: "paused build", gate: "build"},
+	{mutate: func(f *Facts) { f.ActiveJobs = 1 }, name: "active build", gate: "build"},
+	{mutate: func(f *Facts) { f.TaskCount = 0 }, name: "no tasks build", gate: "build"},
+	{mutate: func(f *Facts) { f.ActiveJobs = 1 }, name: "active verify", gate: "verify"},
+	{mutate: func(f *Facts) { f.FailedJobs = 2 }, name: "failed verify", gate: "verify"},
+	{
+		mutate: func(f *Facts) { f.VerifyPassed = false; f.VerifySkipped = false },
+		name:   "not verified ship", gate: "ship",
+	},
 }
 
 // reversibilityCases covers type1, type2 above and below the threshold, and unknown.

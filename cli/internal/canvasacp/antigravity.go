@@ -11,6 +11,8 @@ import (
 
 // DefaultAntigravityModels is the static fallback list returned by
 // AntigravityAdapter.ListModels when the agy binary is not on PATH.
+//
+//nolint:gochecknoglobals // curated model catalog, intentionally package-level and read-only.
 var DefaultAntigravityModels = finalizeCLIReasoning([]ModelInfo{
 	{ID: "gemini-4-hydrogen-high", Label: "Gemini 4 Hydrogen (High)"},
 	{ID: "gemini-4-hydrogen-medium", Label: "Gemini 4 Hydrogen (Medium)"},
@@ -20,14 +22,14 @@ var DefaultAntigravityModels = finalizeCLIReasoning([]ModelInfo{
 
 // AntigravityAdapter is an ACPProvider that shells out to the agy CLI.
 type AntigravityAdapter struct {
-	mu        sync.Mutex
 	runner    exec.Runner
-	opts      AdapterOptions
-	nextID    int
 	sessions  map[string]SessionHandle
 	cancelled map[string]bool
-	active    map[string]context.CancelFunc
+	active    map[string]*activeTurn
 	runtime   map[string]runtimeSlot
+	opts      AdapterOptions
+	nextID    int
+	mu        sync.Mutex
 }
 
 // NewAntigravityAdapter builds an adapter around runner (OSRunner when nil).
@@ -45,7 +47,7 @@ func NewAntigravityAdapterWithOptions(runner exec.Runner, opts AdapterOptions) *
 		opts:      opts,
 		sessions:  make(map[string]SessionHandle),
 		cancelled: make(map[string]bool),
-		active:    make(map[string]context.CancelFunc),
+		active:    make(map[string]*activeTurn),
 		runtime:   make(map[string]runtimeSlot),
 	}
 }
@@ -71,9 +73,13 @@ func (a *AntigravityAdapter) ListModels(ctx context.Context) ([]ModelInfo, error
 		return nil, err
 	}
 	bin := a.binName()
-	if _, err := a.runner.LookPath(bin); err != nil {
-		return append([]ModelInfo(nil), DefaultAntigravityModels...), nil
+	if _, err := a.runner.LookPath(bin); err == nil {
+		return a.listModelsViaCLI(ctx, bin)
 	}
+	return append([]ModelInfo(nil), DefaultAntigravityModels...), nil
+}
+
+func (a *AntigravityAdapter) listModelsViaCLI(ctx context.Context, bin string) ([]ModelInfo, error) {
 	out, err := a.runner.Run(ctx, bin, "models")
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: agy models: %w", err)
@@ -86,7 +92,9 @@ func (a *AntigravityAdapter) ListModels(ctx context.Context) ([]ModelInfo, error
 }
 
 // StartSession records board/model/scope and mints a deterministic handle.
-func (a *AntigravityAdapter) StartSession(ctx context.Context, boardID, model string, scope []string) (SessionHandle, error) {
+func (a *AntigravityAdapter) StartSession(
+	ctx context.Context, boardID, model string, scope []string,
+) (SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return SessionHandle{}, err
 	}
@@ -113,16 +121,22 @@ func (a *AntigravityAdapter) StartSession(ctx context.Context, boardID, model st
 }
 
 // SendWithAttachments stages attachments on disk and references them in the prompt.
-func (a *AntigravityAdapter) SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+func (a *AntigravityAdapter) SendWithAttachments(
+	ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+) (<-chan PatchEvent, error) {
 	return a.sendInternal(ctx, handle, userMsg, attachments)
 }
 
 // Send runs `agy --print=... --output-format stream-json` with the scoped prompt.
-func (a *AntigravityAdapter) Send(ctx context.Context, handle SessionHandle, userMsg string) (<-chan PatchEvent, error) {
+func (a *AntigravityAdapter) Send(
+	ctx context.Context, handle SessionHandle, userMsg string,
+) (<-chan PatchEvent, error) {
 	return a.sendInternal(ctx, handle, userMsg, nil)
 }
 
-func (a *AntigravityAdapter) sendInternal(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+func (a *AntigravityAdapter) sendInternal(
+	ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+) (<-chan PatchEvent, error) {
 	if strings.TrimSpace(userMsg) == "" && len(attachments) == 0 {
 		return nil, fmt.Errorf("fabrik: message is required")
 	}
@@ -132,14 +146,14 @@ func (a *AntigravityAdapter) sendInternal(ctx context.Context, handle SessionHan
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	stored, optsCopy, sendCtx, stop, err := a.beginSend(ctx, handle)
+	stored, optsCopy, sendCtx, turn, err := a.beginSend(ctx, handle)
 	if err != nil {
 		return nil, err
 	}
 	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
 	runtimeDir, workspace, env, err := a.runtimeFor(sendCtx, effectiveHandle)
 	if err != nil {
-		a.clearActive(handle.ID, stop)
+		a.clearActive(handle.ID, turn)
 		return nil, err
 	}
 	ws := antigravityWorkspace(effectiveHandle, workspace)
@@ -147,7 +161,7 @@ func (a *AntigravityAdapter) sendInternal(ctx context.Context, handle SessionHan
 	if len(attachments) > 0 {
 		_, suffix, serr := stageAttachments(runtimeDir, attachments)
 		if serr != nil {
-			a.clearActive(handle.ID, stop)
+			a.clearActive(handle.ID, turn)
 			return nil, serr
 		}
 		if suffix != "" {
@@ -158,7 +172,7 @@ func (a *AntigravityAdapter) sendInternal(ctx context.Context, handle SessionHan
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
 	go a.streamAntigravityRun(antigravityStreamParams{
-		ctx: ctx, sendCtx: sendCtx, stop: stop, handle: effectiveHandle,
+		ctx: ctx, sendCtx: sendCtx, turn: turn, handle: effectiveHandle,
 		optsCopy: optsCopy, ws: ws, env: env, args: args, enabled: enabled, outCh: outCh,
 	})
 	return outCh, nil
@@ -166,48 +180,33 @@ func (a *AntigravityAdapter) sendInternal(ctx context.Context, handle SessionHan
 
 type antigravityStreamParams struct {
 	ctx, sendCtx context.Context
-	stop         context.CancelFunc
-	handle       SessionHandle
-	optsCopy     AdapterOptions
-	ws           string
-	env, args    []string
-	enabled      bool
+	turn         *activeTurn
 	outCh        chan<- PatchEvent
+	ws           string
+	optsCopy     AdapterOptions
+	env, args    []string
+	handle       SessionHandle
+	enabled      bool
 }
 
-func (a *AntigravityAdapter) beginSend(ctx context.Context, handle SessionHandle) (SessionHandle, AdapterOptions, context.Context, context.CancelFunc, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	stored, ok := a.sessions[handle.ID]
-	if !ok {
-		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: unknown session %q", handle.ID)
-	}
-	if a.cancelled[handle.ID] {
-		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: session %q is cancelled", handle.ID)
-	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
-	a.active[handle.ID] = stop
-	return stored, a.opts, sendCtx, stop, nil
+func (a *AntigravityAdapter) beginSend(
+	ctx context.Context, handle SessionHandle,
+) (SessionHandle, AdapterOptions, context.Context, *activeTurn, error) {
+	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, a.opts, handle)
 }
 
-func (a *AntigravityAdapter) clearActive(id string, stop context.CancelFunc) {
-	if stop != nil {
-		stop()
-	}
-	a.mu.Lock()
-	delete(a.active, id)
-	a.mu.Unlock()
+func (a *AntigravityAdapter) clearActive(id string, turn *activeTurn) {
+	clearTurnActive(&a.mu, a.active, id, turn)
 }
 
 func (a *AntigravityAdapter) streamAntigravityRun(p antigravityStreamParams) {
-	defer p.stop()
 	defer close(p.outCh)
-	defer a.clearActive(p.handle.ID, nil)
+	defer a.clearActive(p.handle.ID, p.turn)
 	runArgs := append(append([]string(nil), p.optsCopy.ExtraArgs...), p.args...)
 	mergedEnv := append(append([]string(nil), p.env...), p.optsCopy.envSlice()...)
 	err := parseACPStreamLive(streamExecRequest{
 		runner: a.runner, ctx: p.sendCtx, dir: p.ws, bin: a.binName(),
-		env: mergedEnv, args: runArgs,
+		env: mergedEnv, args: runArgs, provider: ProviderAntigravity,
 	}, func(ev PatchEvent) error {
 		return a.emitAntigravityEvent(p, ev)
 	})
@@ -248,8 +247,8 @@ func (a *AntigravityAdapter) Interrupt(handle SessionHandle) error {
 	if a.cancelled[handle.ID] {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	return nil
 }
@@ -265,13 +264,15 @@ func (a *AntigravityAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	return nil
 }
 
-func (a *AntigravityAdapter) runtimeFor(ctx context.Context, h SessionHandle) (runtimeDir, workspace string, env []string, err error) {
+func (a *AntigravityAdapter) runtimeFor(
+	ctx context.Context, h SessionHandle,
+) (runtimeDir, workspace string, env []string, err error) {
 	profile := runtimeProfileFromHandle(h)
 	dir, _, err := MaterializeRuntimeWithProfile(ctx, ProviderAntigravity, h.BoardID, h.RepoPath, profile)
 	if err != nil {

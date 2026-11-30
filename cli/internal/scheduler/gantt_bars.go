@@ -56,7 +56,8 @@ func (gd *ganttData) appendExecutedBars() time.Time {
 			StartAt: formatTimeUTC(stTime), EndAt: formatTimeUTC(enTime), DurationSec: durSec,
 			IsLive: isLive, IsMilestone: isMilestone, DurationSource: durSrc,
 			TokensIn: j.TokensIn, TokensOut: j.TokensOut, ErrorText: j.ErrorText,
-			HasDiff: strings.TrimSpace(j.DiffText) != "", DependsOnJobID: strings.TrimSpace(j.DependsOnJobID), Archived: isArchived,
+			HasDiff: strings.TrimSpace(j.DiffText) != "",
+			DependsOnJobID: strings.TrimSpace(j.DependsOnJobID), Archived: isArchived,
 		}
 		gd.bars = append(gd.bars, bar)
 		gd.barByID[bar.ID] = bar
@@ -73,35 +74,46 @@ func (gd *ganttData) appendExecutedBars() time.Time {
 	return runningEnd
 }
 
-func resolveExecutedBarTiming(j canvasstore.QueueJob, now time.Time) (stTime, enTime time.Time, status string, isLive, isMilestone bool, durSrc string) {
-	status, durSrc = j.Status, "actual"
+func resolveExecutedBarTiming(j canvasstore.QueueJob, now time.Time) (
+	stTime, enTime time.Time, status string, isLive, isMilestone bool, durSrc string,
+) {
 	if j.Status == canvasstore.QueueStatusRunning {
-		isLive, durSrc = true, "running"
-		var okS bool
-		if stTime, okS = parseTimeAny(derefStr(j.StartedAt)); !okS {
-			if stTime, okS = parseTimeAny(j.UpdatedAt); !okS {
-				if stTime, okS = parseTimeAny(j.CreatedAt); !okS {
-					stTime = now
-				}
-			}
-		}
-		enTime = now
-		if !enTime.After(stTime) {
-			enTime = stTime.Add(time.Second)
-		}
-		return
+		return resolveRunningBarTiming(j, now)
 	}
+	return resolveFinishedBarTiming(j, now, j.Status)
+}
+
+// firstValidTime returns the first parseable timestamp, falling back to now.
+func firstValidTime(now time.Time, candidates ...string) time.Time {
+	for _, c := range candidates {
+		if t, ok := parseTimeAny(c); ok {
+			return t
+		}
+	}
+	return now
+}
+
+func resolveRunningBarTiming(j canvasstore.QueueJob, now time.Time) (
+	time.Time, time.Time, string, bool, bool, string,
+) {
+	stTime := firstValidTime(now, derefStr(j.StartedAt), j.UpdatedAt, j.CreatedAt)
+	enTime := now
+	if !enTime.After(stTime) {
+		enTime = stTime.Add(time.Second)
+	}
+	return stTime, enTime, j.Status, true, false, "running"
+}
+
+func resolveFinishedBarTiming(j canvasstore.QueueJob, now time.Time, status string) (
+	time.Time, time.Time, string, bool, bool, string,
+) {
 	stParsed, okS := parseTimeAny(derefStr(j.StartedAt))
 	enParsed, okE := parseTimeAny(derefStr(j.FinishedAt))
 	if !okS && okE {
 		return enParsed, enParsed, "blocked_instant", false, true, "actual"
 	}
 	if !okS {
-		if cr, okC := parseTimeAny(j.CreatedAt); okC {
-			stParsed = cr
-		} else {
-			stParsed = now
-		}
+		stParsed = firstValidTime(now, j.CreatedAt)
 	}
 	if !okE {
 		if up, okU := parseTimeAny(j.UpdatedAt); okU {
@@ -170,7 +182,8 @@ func (gd *ganttData) appendPlannedBarsAndDeps(queueCursor time.Time) (bool, stri
 			allBuildable = append(allBuildable, th)
 		}
 	}
-	orderedAll, blockerMap, hasCycle, cycleWarn := topoSortTasksCycleSafe(allBuildable, gd.edges, gd.issueDeps, gd.layoutMap)
+	orderedAll, blockerMap, hasCycle, cycleWarn := topoSortTasksCycleSafe(allBuildable, gd.edges,
+		gd.issueDeps, gd.layoutMap)
 	plannedTasks := gd.filterPlannedTasks(orderedAll, laneCompletedOrActive)
 
 	var lastPlannedBarID string
@@ -217,14 +230,16 @@ func (gd *ganttData) collectLaneStates() (map[string]bool, map[string]string) {
 	laneLatestBarID := map[string]string{}
 	for _, b := range gd.bars {
 		laneLatestBarID[b.LaneID] = b.ID
-		if b.Status == canvasstore.QueueStatusDone || b.Status == canvasstore.QueueStatusRunning || b.Status == canvasstore.QueueStatusQueued {
+		switch b.Status {
+		case canvasstore.QueueStatusDone, canvasstore.QueueStatusRunning, canvasstore.QueueStatusQueued:
 			laneCompletedOrActive[b.LaneID] = true
 		}
 	}
 	return laneCompletedOrActive, laneLatestBarID
 }
 
-func (gd *ganttData) filterPlannedTasks(orderedAll []canvasstore.Thought, laneCompletedOrActive map[string]bool) []canvasstore.Thought {
+func (gd *ganttData) filterPlannedTasks(orderedAll []canvasstore.Thought,
+	laneCompletedOrActive map[string]bool) []canvasstore.Thought {
 	var plannedTasks []canvasstore.Thought
 	for _, th := range orderedAll {
 		if laneCompletedOrActive[th.ID] {

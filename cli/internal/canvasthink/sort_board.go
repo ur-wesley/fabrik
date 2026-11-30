@@ -79,7 +79,11 @@ func applySortLayout(ctx context.Context, ids []string, mode string) ([]canvasst
 }
 
 // SuggestSortOrder asks an ACP provider for a thought order WITHOUT writing anything.
-func SuggestSortOrder(ctx context.Context, p canvasacp.ACPProvider, boardID, model, instruction string) ([]string, error) {
+func SuggestSortOrder(
+	ctx context.Context,
+	p canvasacp.ACPProvider,
+	boardID, model, instruction string,
+) ([]string, error) {
 	if p == nil {
 		return nil, fmt.Errorf("fabrik: ACP provider is required")
 	}
@@ -121,7 +125,11 @@ func SuggestSortOrder(ctx context.Context, p canvasacp.ACPProvider, boardID, mod
 	return rankSortSuggestions(thoughts, order, events)
 }
 
-func rankSortSuggestions(thoughts []canvasstore.Thought, order []string, events []canvasacp.PatchEvent) ([]string, error) {
+func rankSortSuggestions(
+	thoughts []canvasstore.Thought,
+	order []string,
+	events []canvasacp.PatchEvent,
+) ([]string, error) {
 	matched := map[string]bool{}
 	var ranked []string
 	for _, ev := range events {

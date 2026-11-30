@@ -37,7 +37,7 @@ type ThinkSplitOut struct {
 // ThinkClusterOut is the result of clustering a board (labels + layout).
 type ThinkClusterOut struct {
 	Clusters  []ThinkClusterGroup `json:"clusters"`
-	Positions []Position     `json:"positions"`
+	Positions []Position          `json:"positions"`
 }
 
 // ThinkSplit breaks one thought into len(parts) children on the same board
@@ -148,7 +148,7 @@ func ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction string) 
 		model = strings.TrimSpace(pc.DefaultModel)
 	}
 	if model == "" {
-		models, merr := ListModels(string(pNorm))
+		models, merr := ListModels(ctx, string(pNorm))
 		if merr != nil {
 			return nil, merr
 		}
@@ -157,7 +157,7 @@ func ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction string) 
 		}
 		model = models[0].ID
 	}
-	prov, err := providerFor(string(pNorm), model)
+	prov, err := providerFor(ctx, string(pNorm), model)
 	if err != nil {
 		return nil, err
 	}

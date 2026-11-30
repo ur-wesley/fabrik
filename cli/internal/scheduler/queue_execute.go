@@ -10,61 +10,75 @@ import (
 
 type seqWorkerTask struct {
 	boardCtx  context.Context
-	job       canvasstore.QueueJob
+	doneCh    chan<- workerResult
 	repoKey   string
+	job       canvasstore.QueueJob
 	idx       int
 	total     int
 	prepareWT bool
-	doneCh    chan<- workerResult
 }
 
 type execJobRequest struct {
+	wt         *jobWorktree
 	job        canvasstore.QueueJob
 	queueIndex int
 	queueTotal int
 	isParallel bool
-	wt         *jobWorktree
 }
 
 type jobOutcomeInput struct {
-	job        canvasstore.QueueJob
+	runCtx     context.Context
+	runErr     error
 	logText    string
 	diffText   string
+	job        canvasstore.QueueJob
 	tokIn      int
 	tokOut     int
 	idx        int
 	total      int
 	isParallel bool
-	runCtx     context.Context
-	runErr     error
 }
 
 func (q *SequentialQueue) runSequentialWorker(task seqWorkerTask) {
 	job := task.job
-	var wt *jobWorktree
-	if task.prepareWT {
-		prepared, werr := prepareJobWorktree(task.boardCtx, job.RepoPath, job.ID)
-		if werr != nil {
-			failed, _ := canvasstore.UpdateQueueJob(context.Background(), job.ID, canvasstore.QueueJobUpdate{
-				Status: canvasstore.QueueStatusFailed, ErrorText: werr.Error(),
-			})
-			q.emit(jobQueueEvent(failed, QueueEventFailed, werr.Error(), task.idx, task.total))
-			task.doneCh <- workerResult{job: failed, repoKey: task.repoKey, err: werr}
-			return
-		}
-		wt = prepared
-		if updated, uerr := canvasstore.UpdateQueueJob(context.Background(), job.ID, canvasstore.QueueJobUpdate{
-			WorktreePath: wt.worktreePath, HasWorktreePath: true,
-		}); uerr == nil {
-			job = updated
-		} else {
-			job.WorktreePath = wt.worktreePath
-		}
+	wt, job, stop := q.prepareWorkerWorktree(task, job)
+	if stop {
+		return
 	}
 	rerr := q.executeClaimedJob(task.boardCtx, execJobRequest{
 		job: job, queueIndex: task.idx, queueTotal: task.total, isParallel: false, wt: wt,
 	})
 	task.doneCh <- workerResult{job: job, repoKey: task.repoKey, err: rerr}
+}
+
+// prepareWorkerWorktree sets up the job worktree. stop=true means the worker
+// already reported a fatal result and must return.
+func (q *SequentialQueue) prepareWorkerWorktree(task seqWorkerTask,
+	job canvasstore.QueueJob) (*jobWorktree, canvasstore.QueueJob, bool) {
+	if !task.prepareWT {
+		return nil, job, false
+	}
+	prepared, werr := prepareJobWorktree(task.boardCtx, job.RepoPath, job.ID)
+	if werr != nil {
+		failed, uerr := canvasstore.UpdateQueueJob(task.boardCtx, job.ID, canvasstore.QueueJobUpdate{
+			Status: canvasstore.QueueStatusFailed, ErrorText: werr.Error(),
+		})
+		if uerr != nil {
+			failed = job
+		}
+		q.emit(jobQueueEvent(failed, QueueEventFailed, werr.Error(), task.idx, task.total))
+		task.doneCh <- workerResult{job: failed, repoKey: task.repoKey, err: werr}
+		return nil, job, true
+	}
+	wt := prepared
+	if updated, uerr := canvasstore.UpdateQueueJob(task.boardCtx, job.ID, canvasstore.QueueJobUpdate{
+		WorktreePath: wt.worktreePath, HasWorktreePath: true,
+	}); uerr == nil {
+		job = updated
+	} else {
+		job.WorktreePath = wt.worktreePath
+	}
+	return wt, job, false
 }
 
 func (q *SequentialQueue) executeClaimedJob(ctx context.Context, req execJobRequest) error {
@@ -125,7 +139,8 @@ func (q *SequentialQueue) executeClaimedJob(ctx context.Context, req execJobRequ
 	return q.persistJobOutcome(ctx, outcome)
 }
 
-func (q *SequentialQueue) maybeClaimBuildIssue(ctx context.Context, job canvasstore.QueueJob, idx, total int, isParallel bool) {
+func (q *SequentialQueue) maybeClaimBuildIssue(ctx context.Context, job canvasstore.QueueJob,
+	idx, total int, isParallel bool) {
 	if isParallel || job.Kind != canvasstore.QueueKindBuild {
 		return
 	}
@@ -140,7 +155,8 @@ func (q *SequentialQueue) maybeClaimBuildIssue(ctx context.Context, job canvasst
 	q.emit(jobQueueEvent(job, QueueEventIssueClaimed, iid, idx, total))
 }
 
-func (q *SequentialQueue) invokeExecutor(runCtx context.Context, job canvasstore.QueueJob, isParallel bool, wt *jobWorktree) (string, string, error) {
+func (q *SequentialQueue) invokeExecutor(runCtx context.Context, job canvasstore.QueueJob,
+	isParallel bool, wt *jobWorktree) (string, string, error) {
 	q.mu.Lock()
 	seqExec, parExec := q.exec, q.parallelExec
 	q.mu.Unlock()
@@ -158,19 +174,25 @@ func (q *SequentialQueue) invokeExecutor(runCtx context.Context, job canvasstore
 		logText, diffText, runErr = seqExec(runCtx, job)
 	}
 	if wt != nil {
-		wtDiff, branchNote := wt.finalize(context.Background())
-		if strings.TrimSpace(diffText) == "" && strings.TrimSpace(wtDiff) != "" {
-			diffText = wtDiff
-		}
-		if branchNote != "" {
-			if strings.TrimSpace(logText) != "" {
-				logText = strings.TrimSpace(logText) + "\n" + branchNote
-			} else {
-				logText = branchNote
-			}
-		}
+		diffText, logText = finalizeWorktreeDiff(runCtx, wt, diffText, logText)
 	}
 	return logText, diffText, runErr
+}
+
+// finalizeWorktreeDiff captures the worktree diff and branch note into outputs.
+func finalizeWorktreeDiff(runCtx context.Context, wt *jobWorktree, diffText, logText string) (string, string) {
+	wtDiff, branchNote := wt.finalize(runCtx)
+	if strings.TrimSpace(diffText) == "" && strings.TrimSpace(wtDiff) != "" {
+		diffText = wtDiff
+	}
+	if branchNote != "" {
+		if strings.TrimSpace(logText) != "" {
+			logText = strings.TrimSpace(logText) + "\n" + branchNote
+		} else {
+			logText = branchNote
+		}
+	}
+	return diffText, logText
 }
 
 func (q *SequentialQueue) emitJobArtifacts(in jobOutcomeInput) {
@@ -190,7 +212,7 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 	hasTokens := in.tokIn > 0 || in.tokOut > 0
 	if in.runErr != nil {
 		if errors.Is(in.runErr, context.Canceled) || in.runCtx.Err() == context.Canceled {
-			cancelled, uerr := canvasstore.UpdateQueueJob(context.Background(), in.job.ID, canvasstore.QueueJobUpdate{
+			cancelled, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
 				Status: canvasstore.QueueStatusCancelled, LogText: in.logText, DiffText: in.diffText,
 				HasTokens: hasTokens, TokensIn: in.tokIn, TokensOut: in.tokOut,
 			})
@@ -200,7 +222,7 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 			q.emit(jobQueueEvent(cancelled, QueueEventCancelled, "cancelled", in.idx, in.total))
 			return in.runErr
 		}
-		failed, uerr := canvasstore.UpdateQueueJob(context.Background(), in.job.ID, canvasstore.QueueJobUpdate{
+		failed, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
 			Status: canvasstore.QueueStatusFailed, LogText: in.logText, DiffText: in.diffText, ErrorText: in.runErr.Error(),
 			HasTokens: hasTokens, TokensIn: in.tokIn, TokensOut: in.tokOut,
 		})
@@ -210,7 +232,7 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 		q.emit(jobQueueEvent(failed, QueueEventFailed, in.runErr.Error(), in.idx, in.total))
 		return in.runErr
 	}
-	done, uerr := canvasstore.UpdateQueueJob(context.Background(), in.job.ID, canvasstore.QueueJobUpdate{
+	done, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
 		Status: canvasstore.QueueStatusDone, LogText: in.logText, DiffText: in.diffText,
 		HasTokens: hasTokens, TokensIn: in.tokIn, TokensOut: in.tokOut,
 	})
@@ -219,17 +241,25 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 	}
 	q.emit(jobQueueEvent(done, QueueEventDone, "", in.idx, in.total))
 
-	if !in.isParallel && derefStr(done.IssueID) != "" && strings.TrimSpace(done.RepoPath) != "" {
-		iid := derefStr(done.IssueID)
-		if done.Kind == canvasstore.QueueKindVerify {
-			if cerr := CloseIssueForJob(ctx, done.RepoPath, iid, "verify passed", "canvas-queue"); cerr != nil {
-				q.emit(jobQueueEvent(done, QueueEventLog, "close: "+cerr.Error(), in.idx, in.total))
-			} else {
-				q.emit(jobQueueEvent(done, QueueEventIssueClosed, iid, in.idx, in.total))
-			}
-		} else {
-			_ = NoteIssueForJob(ctx, done.RepoPath, iid, "build "+done.ID+" done")
-		}
-	}
+	q.recordDoneIssue(ctx, in, done)
 	return nil
+}
+
+// recordDoneIssue closes verify issues or notes build completion on the linked issue.
+func (q *SequentialQueue) recordDoneIssue(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
+	if in.isParallel || derefStr(done.IssueID) == "" || strings.TrimSpace(done.RepoPath) == "" {
+		return
+	}
+	iid := derefStr(done.IssueID)
+	if done.Kind == canvasstore.QueueKindVerify {
+		if cerr := CloseIssueForJob(ctx, done.RepoPath, iid, "verify passed", "canvas-queue"); cerr != nil {
+			q.emit(jobQueueEvent(done, QueueEventLog, "close: "+cerr.Error(), in.idx, in.total))
+		} else {
+			q.emit(jobQueueEvent(done, QueueEventIssueClosed, iid, in.idx, in.total))
+		}
+		return
+	}
+	if cerr := NoteIssueForJob(ctx, done.RepoPath, iid, "build "+done.ID+" done"); cerr != nil {
+		q.emit(jobQueueEvent(done, QueueEventLog, "note: "+cerr.Error(), in.idx, in.total))
+	}
 }

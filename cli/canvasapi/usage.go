@@ -28,64 +28,59 @@ type ModelUsageStat struct {
 // totals for one configured ACP provider.
 type ProviderUsage struct {
 	// Identity & auth state
-	Provider      string   `json:"provider"`
-	Enabled       bool     `json:"enabled"`
-	IsDefault     bool     `json:"is_default"`
-	Installed     bool     `json:"installed"`
-	Authenticated bool     `json:"authenticated"`
-	AccountLabel  string   `json:"account_label,omitempty"`
-	PlanTier      string   `json:"plan_tier,omitempty"`
-	ActiveModel   string   `json:"active_model,omitempty"`
-	AuthProviders []string `json:"auth_providers,omitempty"`
-
-	// CLI token/cost stats
-	TodayTokensIn  int              `json:"today_tokens_in"`
-	TodayTokensOut int              `json:"today_tokens_out"`
-	TodayCostUSD   float64          `json:"today_cost_usd"`
-	WeekTokensIn   int              `json:"week_tokens_in"`
-	WeekTokensOut  int              `json:"week_tokens_out"`
-	WeekCostUSD    float64          `json:"week_cost_usd"`
-	SessionsToday  int              `json:"sessions_today"`
-	SessionsWeek   int              `json:"sessions_week"`
-	TopModels      []ModelUsageStat `json:"top_models,omitempty"`
-
-	// Fabrik local token totals
-	FabrikChatSessions   int `json:"fabrik_chat_sessions"`
-	FabrikChatTokensIn   int `json:"fabrik_chat_tokens_in"`
-	FabrikChatTokensOut  int `json:"fabrik_chat_tokens_out"`
-	FabrikQueueJobs      int `json:"fabrik_queue_jobs"`
-	FabrikQueueTokensIn  int `json:"fabrik_queue_tokens_in"`
-	FabrikQueueTokensOut int `json:"fabrik_queue_tokens_out"`
-
-	// Cursor plan quota
-	PlanIncludedLimitCents     int     `json:"plan_included_limit_cents,omitempty"`
-	PlanIncludedUsedCents      int     `json:"plan_included_used_cents,omitempty"`
-	PlanIncludedRemainingCents int     `json:"plan_included_remaining_cents,omitempty"`
-	PlanTotalPercentUsed       float64 `json:"plan_total_percent_used,omitempty"`
-	PlanAutoPercentUsed        float64 `json:"plan_auto_percent_used,omitempty"`
-	PlanAPIPercentUsed         float64 `json:"plan_api_percent_used,omitempty"`
-	OnDemandLimitCents         int     `json:"on_demand_limit_cents,omitempty"`
-	OnDemandUsedCents          int     `json:"on_demand_used_cents,omitempty"`
-	OnDemandRemainingCents     int     `json:"on_demand_remaining_cents,omitempty"`
-	BillingCycleEnd            string  `json:"billing_cycle_end,omitempty"`
-	PlanDisplayMessage         string  `json:"plan_display_message,omitempty"`
-	Error                      string  `json:"error,omitempty"`
+	Error                      string           `json:"error,omitempty"`
+	PlanDisplayMessage         string           `json:"plan_display_message,omitempty"`
+	BillingCycleEnd            string           `json:"billing_cycle_end,omitempty"`
+	Provider                   string           `json:"provider"`
+	AccountLabel               string           `json:"account_label,omitempty"`
+	PlanTier                   string           `json:"plan_tier,omitempty"`
+	ActiveModel                string           `json:"active_model,omitempty"`
+	TopModels                  []ModelUsageStat `json:"top_models,omitempty"`
+	AuthProviders              []string         `json:"auth_providers,omitempty"`
+	FabrikChatSessions         int              `json:"fabrik_chat_sessions"`
+	FabrikQueueTokensIn        int              `json:"fabrik_queue_tokens_in"`
+	TodayCostUSD               float64          `json:"today_cost_usd"`
+	WeekTokensIn               int              `json:"week_tokens_in"`
+	WeekTokensOut              int              `json:"week_tokens_out"`
+	WeekCostUSD                float64          `json:"week_cost_usd"`
+	SessionsToday              int              `json:"sessions_today"`
+	SessionsWeek               int              `json:"sessions_week"`
+	TodayTokensIn              int              `json:"today_tokens_in"`
+	OnDemandRemainingCents     int              `json:"on_demand_remaining_cents,omitempty"`
+	FabrikChatTokensIn         int              `json:"fabrik_chat_tokens_in"`
+	FabrikChatTokensOut        int              `json:"fabrik_chat_tokens_out"`
+	FabrikQueueJobs            int              `json:"fabrik_queue_jobs"`
+	TodayTokensOut             int              `json:"today_tokens_out"`
+	FabrikQueueTokensOut       int              `json:"fabrik_queue_tokens_out"`
+	PlanIncludedLimitCents     int              `json:"plan_included_limit_cents,omitempty"`
+	PlanIncludedUsedCents      int              `json:"plan_included_used_cents,omitempty"`
+	PlanIncludedRemainingCents int              `json:"plan_included_remaining_cents,omitempty"`
+	PlanTotalPercentUsed       float64          `json:"plan_total_percent_used,omitempty"`
+	PlanAutoPercentUsed        float64          `json:"plan_auto_percent_used,omitempty"`
+	PlanAPIPercentUsed         float64          `json:"plan_api_percent_used,omitempty"`
+	OnDemandLimitCents         int              `json:"on_demand_limit_cents,omitempty"`
+	OnDemandUsedCents          int              `json:"on_demand_used_cents,omitempty"`
+	Authenticated              bool             `json:"authenticated"`
+	Installed                  bool             `json:"installed"`
+	IsDefault                  bool             `json:"is_default"`
+	Enabled                    bool             `json:"enabled"`
 }
 
 // ProviderUsageReport aggregates usage across all configured ACP providers.
 type ProviderUsageReport struct {
+	CheckedAt      string          `json:"checked_at"`
 	Providers      []ProviderUsage `json:"providers"`
 	QuotaProviders []QuotaProvider `json:"quota_providers,omitempty"`
-	CheckedAt      string          `json:"checked_at"`
 }
 
 type usageReportCache struct {
-	mu       sync.Mutex
 	at       time.Time
-	hasQuota bool
 	data     ProviderUsageReport
+	mu       sync.Mutex
+	hasQuota bool
 }
 
+//nolint:gochecknoglobals // usage cache is intentionally process-wide and mutex-guarded.
 var defaultUsageCache = &usageReportCache{}
 
 func (c *usageReportCache) clear() {
@@ -96,7 +91,9 @@ func (c *usageReportCache) clear() {
 	c.mu.Unlock()
 }
 
-func (c *usageReportCache) snapshot(includeQuota bool) (fresh ProviderUsageReport, ok bool, cachedQuota []QuotaProvider) {
+func (c *usageReportCache) snapshot(
+	includeQuota bool,
+) (fresh ProviderUsageReport, ok bool, cachedQuota []QuotaProvider) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cachedQuota = append([]QuotaProvider(nil), c.data.QuotaProviders...)
@@ -125,33 +122,122 @@ func clearUsageCache() {
 	defaultUsageCache.clear()
 }
 
-// computeChatTurnTokens derives turn input/output tokens from streamed events
-// with a deterministic rune/4 fallback when a backend does not emit usage.
-func computeChatTurnTokens(userMsg, replyBody string, events []PatchEvent) (int, int) {
-	stepIn, stepOut := 0, 0
-	sumIn, sumOut := 0, 0
+// computeChatTurnUsage derives cumulative turn usage deltas and latest-step
+// context footprint from streamed events, falling back to rune/4 estimates
+// when a provider does not emit telemetry.
+func computeChatTurnUsage(userMsg, replyBody string, events []PatchEvent) canvasstore.ACPSessionTurnUsage {
+	var acc turnUsageAcc
 	for _, ev := range events {
-		if ev.Kind == canvasacp.EventKindActivity && ev.Status == "finish" {
-			stepIn += ev.TokensIn
-			stepOut += ev.TokensOut
-		} else {
-			if ev.TokensIn > sumIn {
-				sumIn = ev.TokensIn
-			}
-			if ev.TokensOut > sumOut {
-				sumOut = ev.TokensOut
-			}
-		}
+		acc.add(ev)
 	}
-	inTok := max(stepIn, sumIn)
-	outTok := max(stepOut, sumOut)
+
+	inTok := max(acc.stepIn, acc.sumIn)
+	outTok := max(acc.stepOut, acc.sumOut)
 	if inTok == 0 && strings.TrimSpace(userMsg) != "" {
 		inTok = max(1, (len(userMsg)+3)/4)
+		acc.lastCtx = inTok
+		acc.lastIn = inTok
 	}
 	if outTok == 0 && strings.TrimSpace(replyBody) != "" {
 		outTok = max(1, (len(replyBody)+3)/4)
+		acc.lastOut = outTok
 	}
-	return inTok, outTok
+	return canvasstore.ACPSessionTurnUsage{
+		TokensIn:          inTok,
+		TokensOut:         outTok,
+		ReasoningTokens:   max(acc.stepReason, acc.sumReason),
+		CacheReadTokens:   max(acc.stepCR, acc.sumCR),
+		CacheWriteTokens:  max(acc.stepCW, acc.sumCW),
+		CostUSD:           max(acc.stepCost, acc.sumCost),
+		LastContextTokens: acc.lastCtx,
+		LastInputTokens:   acc.lastIn,
+		LastOutputTokens:  acc.lastOut,
+		LastReasoning:     acc.lastReason,
+		LastCacheRead:     acc.lastCR,
+		LastCacheWrite:    acc.lastCW,
+	}
+}
+
+// turnUsageAcc accumulates streamed usage telemetry into turn totals.
+type turnUsageAcc struct {
+	stepIn, stepOut, stepReason, stepCR, stepCW int
+	stepCost                                    float64
+	sumIn, sumOut, sumReason, sumCR, sumCW      int
+	sumCost                                     float64
+	lastCtx, lastIn, lastOut                    int
+	lastReason, lastCR, lastCW                  int
+	hasStepFinish                               bool
+}
+
+func (a *turnUsageAcc) add(ev PatchEvent) {
+	if ev.Kind == canvasacp.EventKindActivity && ev.Status == "finish" {
+		a.addFinish(ev)
+		return
+	}
+	a.addRunning(ev)
+}
+
+func (a *turnUsageAcc) addFinish(ev PatchEvent) {
+	a.hasStepFinish = true
+	a.stepIn += ev.TokensIn
+	a.stepOut += ev.TokensOut
+	a.stepReason += ev.ReasoningTokens
+	a.stepCR += ev.CacheReadTokens
+	a.stepCW += ev.CacheWriteTokens
+	a.stepCost += ev.CostUSD
+
+	ctxTok := ev.ContextTokens
+	if ctxTok <= 0 {
+		ctxTok = ev.TokensIn
+	}
+	if ctxTok > 0 || ev.TokensOut > 0 {
+		applyEventFootprint(a, ev, ctxTok)
+	}
+}
+
+func (a *turnUsageAcc) addRunning(ev PatchEvent) {
+	if ev.TokensIn > a.sumIn {
+		a.sumIn = ev.TokensIn
+	}
+	if ev.TokensOut > a.sumOut {
+		a.sumOut = ev.TokensOut
+	}
+	if ev.ReasoningTokens > a.sumReason {
+		a.sumReason = ev.ReasoningTokens
+	}
+	if ev.CacheReadTokens > a.sumCR {
+		a.sumCR = ev.CacheReadTokens
+	}
+	if ev.CacheWriteTokens > a.sumCW {
+		a.sumCW = ev.CacheWriteTokens
+	}
+	if ev.CostUSD > a.sumCost {
+		a.sumCost = ev.CostUSD
+	}
+	if !a.hasStepFinish && (ev.ContextTokens > 0 || ev.TokensIn > 0) {
+		ctxTok := ev.ContextTokens
+		if ctxTok <= 0 {
+			ctxTok = ev.TokensIn
+		}
+		applyEventFootprint(a, ev, ctxTok)
+	}
+}
+
+// applyEventFootprint records the latest context footprint from one event.
+func applyEventFootprint(a *turnUsageAcc, ev PatchEvent, ctxTok int) {
+	a.lastCtx = ctxTok
+	a.lastCR = ev.CacheReadTokens
+	a.lastCW = ev.CacheWriteTokens
+	a.lastReason = ev.ReasoningTokens
+	a.lastOut = max(0, ev.TokensOut-ev.ReasoningTokens)
+	a.lastIn = max(0, ctxTok-a.lastCR-a.lastCW)
+}
+
+// computeChatTurnTokens derives turn input/output tokens from streamed events
+// with a deterministic rune/4 fallback when a backend does not emit usage.
+func computeChatTurnTokens(userMsg, replyBody string, events []PatchEvent) (int, int) {
+	u := computeChatTurnUsage(userMsg, replyBody, events)
+	return u.TokensIn, u.TokensOut
 }
 
 // GetACPProviderUsage probes configured ACP providers (opencode, cursor,
@@ -161,7 +247,11 @@ func GetACPProviderUsage(force bool, includeQuota bool) (ProviderUsageReport, er
 	return getACPProviderUsageWithRunner(background(), exec.OSRunner{}, force, includeQuota)
 }
 
-func getACPProviderUsageWithRunner(ctx context.Context, runner exec.Runner, force, includeQuota bool) (ProviderUsageReport, error) {
+func getACPProviderUsageWithRunner(
+	ctx context.Context,
+	runner exec.Runner,
+	force, includeQuota bool,
+) (ProviderUsageReport, error) {
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return fakeProviderUsageReport(), nil
 	}
@@ -174,14 +264,24 @@ func getACPProviderUsageWithRunner(ctx context.Context, runner exec.Runner, forc
 	if err != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}
-	totals, _ := canvasstore.AggregateTokenTotalsByProvider(ctx)
+	totals, terr := canvasstore.AggregateTokenTotalsByProvider(ctx)
+	if terr != nil {
+		totals = map[string]canvasstore.ProviderTokenTotals{}
+	}
 
-	list := []canvasacp.Provider{canvasacp.ProviderOpenCode, canvasacp.ProviderCursor, canvasacp.ProviderAntigravity, canvasacp.ProviderClaude}
+	list := []canvasacp.Provider{
+		canvasacp.ProviderOpenCode, canvasacp.ProviderCursor,
+		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
+	}
 	results := make([]ProviderUsage, len(list))
 	var wg sync.WaitGroup
 	for i, p := range list {
 		key := string(p)
-		pc, bin, _ := canvasstore.ACPProviderSettings(cfg, key)
+		pc, bin, serr := canvasstore.ACPProviderSettings(cfg, key)
+		if serr != nil {
+			pc = canvasstore.ACPProviderConfig{}
+			bin = ""
+		}
 		if bin == "" {
 			bin = binaryFor(p)
 		}
@@ -211,6 +311,8 @@ func getACPProviderUsageWithRunner(ctx context.Context, runner exec.Runner, forc
 				probeAntigravityUsage(ctx, runner, binary, &results[idx])
 			case canvasacp.ProviderClaude:
 				probeClaudeUsage(ctx, runner, binary, &results[idx])
+			case canvasacp.ProviderOpenCode:
+				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
 			default:
 				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
 			}

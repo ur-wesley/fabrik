@@ -64,7 +64,8 @@ func TestTopoSortAllowsFailRetryLoop(t *testing.T) {
 func TestDetectRepoGateCommands(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/test\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"test":"bun test","lint":"oxlint","build":"vite build"}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"),
+		[]byte(`{"scripts":{"test":"bun test","lint":"oxlint","build":"vite build"}}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(""), 0o644))
 
 	cmds := DetectRepoGateCommands(dir, "full")
@@ -82,8 +83,9 @@ func TestDetectRepoGateCommands(t *testing.T) {
 
 func TestRunGitHygieneCheckDetectsConflictMarker(t *testing.T) {
 	dir := t.TempDir()
+	ctx := context.Background()
 	runGit := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
@@ -94,12 +96,14 @@ func TestRunGitHygieneCheckDetectsConflictMarker(t *testing.T) {
 	runGit("add", "ok.txt")
 	runGit("commit", "-m", "init")
 
-	_, port, err := RunGitHygieneCheck(context.Background(), dir, flowcatalog.PresetNode{ID: "n_h", Kind: "control.quality_gate"})
+	hygieneNode := flowcatalog.PresetNode{ID: "n_h", Kind: "control.quality_gate"}
+	_, port, err := RunGitHygieneCheck(context.Background(), dir, hygieneNode)
 	require.NoError(t, err)
 	require.Equal(t, "pass", port)
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.txt"), []byte("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n"), 0o644))
-	out, port, err := RunGitHygieneCheck(context.Background(), dir, flowcatalog.PresetNode{ID: "n_h", Kind: "control.quality_gate"})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.txt"),
+		[]byte("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n"), 0o644))
+	out, port, err := RunGitHygieneCheck(context.Background(), dir, hygieneNode)
 	require.Error(t, err)
 	require.Equal(t, "fail", port)
 	require.Contains(t, out.Stderr, "conflict marker")
@@ -111,7 +115,9 @@ func TestWorkflowConditionalRoutingAndNotify(t *testing.T) {
 		Slug: "cond-test",
 		Nodes: []flowcatalog.PresetNode{
 			{ID: "t", Kind: "trigger.manual", Title: "Start"},
-			{ID: "c", Kind: "control.condition", Title: "Check", Config: map[string]any{"field": "trigger.issue", "op": "contains", "value": "fab-1"}},
+			{ID: "c", Kind: "control.condition", Title: "Check", Config: map[string]any{
+				"field": "trigger.issue", "op": "contains", "value": "fab-1",
+			}},
 			{ID: "ok", Kind: "connector.notify", Title: "True Branch", Config: map[string]any{"title": "Matched"}},
 			{ID: "no", Kind: "connector.notify", Title: "False Branch", Config: map[string]any{"title": "Missed"}},
 		},
@@ -135,6 +141,7 @@ func TestWorkflowConditionalRoutingAndNotify(t *testing.T) {
 
 func TestWorkflowBoundedRetryLoopHealsOnSecondAttempt(t *testing.T) {
 	dir := t.TempDir()
+	ctx := context.Background()
 	marker := filepath.Join(dir, "healed.txt")
 	var diagCalls atomic.Int32
 	def := flowcatalog.PresetDefinition{
@@ -157,15 +164,23 @@ func TestWorkflowBoundedRetryLoopHealsOnSecondAttempt(t *testing.T) {
 			{ID: "e5", From: "d", FromPort: "out", To: "b", ToPort: "in"},
 		},
 	}
-	// On Windows `test -f` may not exist, so use `go version` vs missing file via Go-written file check using `connector.app_cli`?
-	// Better: use `go test`? Wait - let's use a cross-platform command: `go env GOROOT` always passes, or create marker in SubagentRunner!
-	// Let's use `git -C <dir> rev-parse --verify HEAD`? Even simpler: `go run` or check a file with powershell/sh?
-	// Let's replace command with cross-platform `git -C <dir> status` or `fabrik`? Wait: `runCondition` or `SubagentRunner`!
-	// Let's use `git -C <dir> rev-parse --verify HEAD` which fails before commit and passes after Diagnose writes + commits? No, simpler: use `gofmt -l <dir>` or `git -C <dir> diff --exit-code`!
-	// Wait: `git -C <dir> diff --exit-code` exits 1 when a file is modified and 0 after `Diagnose` restores it! Let's test with `go`? Actually `connectors.RunShell` runs `sh` or `powershell`, or single-binary commands. Let's use `git` which is installed everywhere!
-	_ = marker
+	// On Windows `test -f` may not exist, so use `go version` vs missing file
+	// via Go-written file check using `connector.app_cli`?
+	// Better: use `go test`? Wait - let's use a cross-platform command:
+	// `go env GOROOT` always passes, or create marker in SubagentRunner!
+	// Let's use `git -C <dir> rev-parse --verify HEAD`? Even simpler:
+	// `go run` or check a file with powershell/sh?
+	// Let's replace command with cross-platform `git -C <dir> status`
+	// or `fabrik`? Wait: `runCondition` or `SubagentRunner`!
+	// Let's use `git -C <dir> rev-parse --verify HEAD` which fails before
+	// commit and passes after Diagnose writes + commits? No, simpler:
+	// use `gofmt -l <dir>` or `git -C <dir> diff --exit-code`!
+	// Wait: `git -C <dir> diff --exit-code` exits 1 when a file is modified
+	// and 0 after `Diagnose` restores it! Let's test with `go`? Actually
+	// `connectors.RunShell` runs `sh` or `powershell`, or single-binary
+	// commands. Let's use `git` which is installed everywhere!
 	runGit := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 		require.NoError(t, cmd.Run())
 	}
 	runGit("init")
@@ -184,7 +199,7 @@ func TestWorkflowBoundedRetryLoopHealsOnSecondAttempt(t *testing.T) {
 		SubagentRunner: func(_ context.Context, req SubagentRunRequest) (StepOutput, error) {
 			if req.Node.ID == "d" {
 				diagCalls.Add(1)
-				_ = os.WriteFile(filepath.Join(dir, "f.txt"), []byte("clean\n"), 0o644)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("clean\n"), 0o644))
 			}
 			return StepOutput{Status: StepStatusPassed, Stdout: "ok"}, nil
 		},
@@ -223,7 +238,7 @@ func TestTriggerIssueReadyAutoPicksTopReadyIssue(t *testing.T) {
 
 	db2, err := issuestore.Open(ctx, dir)
 	require.NoError(t, err)
-	defer db2.Close()
+	defer closeQuiet(db2)
 	updated, err := db2.Get(ctx, iss.ID)
 	require.NoError(t, err)
 	require.Equal(t, "active", updated.Status)
@@ -257,7 +272,9 @@ func TestForEachIssueIterateMode(t *testing.T) {
 		Title: "Foreach Iter",
 		Nodes: []flowcatalog.PresetNode{
 			{ID: "t", Kind: "trigger.manual", Title: "Start"},
-			{ID: "fe", Kind: "control.foreach_issue", Title: "Each Task", Config: map[string]any{"mode": "iterate", "kind": "task"}},
+			{ID: "fe", Kind: "control.foreach_issue", Title: "Each Task", Config: map[string]any{
+				"mode": "iterate", "kind": "task",
+			}},
 			{ID: "c", Kind: "fabrik.issue_ops", Title: "Claim", Config: map[string]any{"op": "claim"}},
 		},
 		Edges: []flowcatalog.PresetEdge{
@@ -271,11 +288,47 @@ func TestForEachIssueIterateMode(t *testing.T) {
 
 	db2, err := issuestore.Open(ctx, dir)
 	require.NoError(t, err)
-	defer db2.Close()
+	defer closeQuiet(db2)
 	g1, err := db2.Get(ctx, i1.ID)
 	require.NoError(t, err)
 	g2, err := db2.Get(ctx, i2.ID)
 	require.NoError(t, err)
 	require.Equal(t, "active", g1.Status)
 	require.Equal(t, "active", g2.Status)
+}
+
+func TestWorkflowEngineExecutesParallelFanOutBatch(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	def := flowcatalog.PresetDefinition{
+		ID:    "flow-par",
+		Slug:  "flow-par",
+		Title: "Parallel Fan-Out",
+		Nodes: []flowcatalog.PresetNode{
+			{ID: "t", Kind: "trigger.manual", Title: "Start"},
+			{ID: "a", Kind: "subagent.explore", Title: "Scout A"},
+			{ID: "b", Kind: "subagent.researcher", Title: "Scout B"},
+		},
+		Edges: []flowcatalog.PresetEdge{
+			{ID: "e1", From: "t", FromPort: "out", To: "a", ToPort: "in"},
+			{ID: "e2", From: "t", FromPort: "out", To: "b", ToPort: "in"},
+		},
+	}
+
+	var ranA, ranB atomic.Bool
+	engine := &WorkflowEngine{
+		Pool: NewParallelPool(2),
+		Emit: func(ev WorkflowEvent) {
+			if ev.Status == "passed" && ev.NodeID == "a" {
+				ranA.Store(true)
+			}
+			if ev.Status == "passed" && ev.NodeID == "b" {
+				ranB.Store(true)
+			}
+		},
+	}
+	require.NoError(t, engine.Run(ctx, def, WorkflowRunOptions{RunID: "wr-par", RepoPath: dir, DryRun: true}))
+	require.True(t, ranA.Load(), "parallel node a should pass")
+	require.True(t, ranB.Load(), "parallel node b should pass")
 }

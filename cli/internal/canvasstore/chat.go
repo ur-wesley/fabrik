@@ -10,25 +10,16 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-func scanChatMessage(row *sql.Row) (ChatMessage, error) {
-	var m ChatMessage
-	var patch, activity, attachments sql.NullString
-	if err := row.Scan(&m.ID, &m.SessionID, &m.Role, &m.Body, &patch, &activity, &attachments, &m.CreatedAt); err != nil {
-		return ChatMessage{}, err
-	}
-	m.PatchJSON = strPtr(patch)
-	m.ActivityJSON = strPtr(activity)
-	m.AttachmentsJSON = strPtr(attachments)
-	return m, nil
-}
-
 func scanChatMessageRows(rows *sql.Rows) ([]ChatMessage, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []ChatMessage
 	for rows.Next() {
 		var m ChatMessage
 		var patch, activity, attachments sql.NullString
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Body, &patch, &activity, &attachments, &m.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&m.ID, &m.SessionID, &m.Role, &m.Body,
+			&patch, &activity, &attachments, &m.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		m.PatchJSON = strPtr(patch)
@@ -41,13 +32,19 @@ func scanChatMessageRows(rows *sql.Rows) ([]ChatMessage, error) {
 
 // AppendChatMessage appends one message to a session. role is required
 // (e.g. user|assistant|system); patchJSON empty => NULL, else must be valid JSON.
-func AppendChatMessage(ctx context.Context, sessionID, role, body, patchJSON, activityJSON string) (ChatMessage, error) {
+func AppendChatMessage(
+	ctx context.Context,
+	sessionID, role, body, patchJSON, activityJSON string,
+) (ChatMessage, error) {
 	return AppendChatMessageWithAttachments(ctx, sessionID, role, body, patchJSON, activityJSON, "")
 }
 
 // AppendChatMessageWithAttachments appends one message with optional attachment
 // metadata JSON to a session.
-func AppendChatMessageWithAttachments(ctx context.Context, sessionID, role, body, patchJSON, activityJSON, attachmentsJSON string) (ChatMessage, error) {
+func AppendChatMessageWithAttachments(
+	ctx context.Context,
+	sessionID, role, body, patchJSON, activityJSON, attachmentsJSON string,
+) (ChatMessage, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return ChatMessage{}, errors.New("fabrik: session id is required")
@@ -84,8 +81,8 @@ func AppendChatMessageWithAttachments(ctx context.Context, sessionID, role, body
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_acp_sessions", sessionID); err != nil {
-		return ChatMessage{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_acp_sessions", sessionID); existsErr != nil {
+		return ChatMessage{}, existsErr
 	} else if !ok {
 		return ChatMessage{}, fmt.Errorf("fabrik: acp session %s not found", sessionID)
 	}
@@ -99,7 +96,11 @@ func AppendChatMessageWithAttachments(ctx context.Context, sessionID, role, body
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, role, body, patch, activity, attachments, ts); err != nil {
 		return ChatMessage{}, err
 	}
-	m := ChatMessage{ID: id, SessionID: sessionID, Role: role, Body: body, PatchJSON: strPtr(patch), ActivityJSON: strPtr(activity), AttachmentsJSON: strPtr(attachments), CreatedAt: ts}
+	m := ChatMessage{
+		ID: id, SessionID: sessionID, Role: role, Body: body,
+		PatchJSON: strPtr(patch), ActivityJSON: strPtr(activity),
+		AttachmentsJSON: strPtr(attachments), CreatedAt: ts,
+	}
 	return m, nil
 }
 

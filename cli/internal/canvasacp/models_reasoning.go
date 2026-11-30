@@ -13,7 +13,8 @@ var (
 	zeroWidthRE = regexp.MustCompile(`[\x{200b}\x{200c}\x{200d}\x{2060}\x{feff}]`)
 	fastTailRE  = regexp.MustCompile(`(?i)\s+fast$`)
 	// Alternatives are ordered so "extra high" wins over "high" at the same position.
-	levelTailRE = regexp.MustCompile(`(?i)\s*\(\s*(?:minimal|low|medium|extra high|x-?high|high|max)\s*\)$|\s+(?:minimal|low|medium|extra high|x-?high|high|max)$`)
+	levelTailRE = regexp.MustCompile(`(?i)\s*\(\s*(?:minimal|low|medium|extra high|x-?high|high|max)\s*\)$` +
+		`|\s+(?:minimal|low|medium|extra high|x-?high|high|max)$`)
 )
 
 // cleanModelLabel removes zero-width characters and collapses whitespace.

@@ -9,13 +9,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
-func derefTrimmed(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return strings.TrimSpace(*s)
-}
-
 func resolveBoardRepoPath(ctx context.Context, boardID, fallbackRepo string) string {
 	if repo := strings.TrimSpace(fallbackRepo); repo != "" {
 		return repo
@@ -70,7 +63,7 @@ func createTrackedIssueForBuild(ctx context.Context, repoPath, title, body, thou
 	if err != nil {
 		return ""
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 
 	issueTitle := strings.TrimSpace(title)
 	if issueTitle == "" {
@@ -105,20 +98,8 @@ func findReusableBuildThought(
 	for _, th := range thoughts {
 		byID[th.ID] = th
 	}
-	if srcThoughtID != "" {
-		if edges, eerr := canvasstore.ListEdges(ctx, boardID); eerr == nil {
-			for _, edge := range edges {
-				if edge.FromID != srcThoughtID {
-					continue
-				}
-				if edge.Kind != canvasstore.EdgeKindLeadsTo && edge.Kind != canvasstore.EdgeKindImplements {
-					continue
-				}
-				if target, ok := byID[edge.ToID]; ok && strings.EqualFold(target.Kind, canvasstore.ThoughtKindBuild) {
-					return target, true
-				}
-			}
-		}
+	if target, ok := findLinkedBuildThought(ctx, boardID, byID, srcThoughtID); ok {
+		return target, true
 	}
 	if issueID != "" {
 		for _, th := range thoughts {
@@ -133,12 +114,38 @@ func findReusableBuildThought(
 	return canvasstore.Thought{}, false
 }
 
+// findLinkedBuildThought returns the build thought linked from a source thought.
+func findLinkedBuildThought(ctx context.Context, boardID string,
+	byID map[string]canvasstore.Thought, srcThoughtID string) (canvasstore.Thought, bool) {
+	if srcThoughtID == "" {
+		return canvasstore.Thought{}, false
+	}
+	edges, err := canvasstore.ListEdges(ctx, boardID)
+	if err != nil {
+		return canvasstore.Thought{}, false
+	}
+	for _, edge := range edges {
+		if edge.FromID != srcThoughtID {
+			continue
+		}
+		if edge.Kind != canvasstore.EdgeKindLeadsTo && edge.Kind != canvasstore.EdgeKindImplements {
+			continue
+		}
+		if target, ok := byID[edge.ToID]; ok && strings.EqualFold(target.Kind, canvasstore.ThoughtKindBuild) {
+			return target, true
+		}
+	}
+	return canvasstore.Thought{}, false
+}
+
 func placeBuildThought(ctx context.Context, boardID string, parentThoughtID *string, buildThoughtID string) {
 	hint := canvasstore.PlacementHint{Direction: "right"}
 	if parentThoughtID != nil {
 		hint.AnchorThoughtID = strings.TrimSpace(*parentThoughtID)
 	}
-	_, _ = canvasstore.PlaceThought(ctx, boardID, buildThoughtID, hint)
+	if _, err := canvasstore.PlaceThought(ctx, boardID, buildThoughtID, hint); err != nil {
+		return
+	}
 }
 
 func ensureThoughtByIssue(ctx context.Context, boardID, repoPath, issueID string) (canvasstore.Thought, bool) {
@@ -176,52 +183,12 @@ func ensureQueueBuildLinks(ctx context.Context, boardID string, in *canvasstore.
 	issueID := strings.TrimSpace(in.IssueID)
 
 	if thoughtID != "" {
-		srcTh, err := canvasstore.GetThought(ctx, thoughtID)
-		if err != nil || srcTh.BoardID != boardID {
-			return
-		}
-		if issueID == "" && srcTh.IssueID != nil {
-			issueID = strings.TrimSpace(*srcTh.IssueID)
-		}
-		if issueID == "" && repo != "" && !strings.EqualFold(in.Kind, canvasstore.QueueKindVerify) {
-			titleHint := strings.TrimSpace(in.Title)
-			if titleHint == "" {
-				titleHint = srcTh.Title
-			}
-			issueID = createTrackedIssueForBuild(ctx, repo, titleHint, srcTh.Body, srcTh.Kind, in.Kind)
-			if issueID != "" && (srcTh.IssueID == nil || strings.TrimSpace(*srcTh.IssueID) == "") {
-				_, _ = canvasstore.LinkThoughtIssue(ctx, srcTh.ID, issueID, repo)
-			}
-		}
-		if strings.TrimSpace(in.Title) == "" {
-			in.Title = ResolveQueueJobTitle(ctx, ResolveTitleInput{
-				BoardID: boardID, RepoPath: repo, ThoughtID: srcTh.ID, IssueID: issueID, Kind: in.Kind,
-			})
-		}
-		if issueID != "" && (srcTh.IssueID == nil || strings.TrimSpace(*srcTh.IssueID) == "") {
-			_, _ = canvasstore.LinkThoughtIssue(ctx, srcTh.ID, issueID, repo)
-		}
-		in.ThoughtID = srcTh.ID
-		in.IssueID = issueID
+		linkBuildThoughtByID(ctx, boardID, repo, in, thoughtID, issueID)
 		return
 	}
-
 	if issueID != "" {
-		if strings.TrimSpace(in.Title) == "" {
-			in.Title = ResolveQueueJobTitle(ctx, ResolveTitleInput{
-				BoardID: boardID, RepoPath: repo, IssueID: issueID, Kind: in.Kind,
-			})
-		}
-		if existingBuild, found := findReusableBuildThought(ctx, boardID, "", issueID); found {
-			in.ThoughtID = existingBuild.ID
-			in.IssueID = issueID
-			return
-		}
-		if srcTh, ok := ensureThoughtByIssue(ctx, boardID, repo, issueID); ok {
-			in.ThoughtID = srcTh.ID
-			in.IssueID = issueID
-			return
-		}
+		linkBuildThoughtByIssue(ctx, boardID, repo, in, issueID)
+		return
 	}
 
 	resolvedTitle := strings.TrimSpace(in.Title)
@@ -237,12 +204,75 @@ func ensureQueueBuildLinks(ctx context.Context, boardID string, in *canvasstore.
 		Kind:  canvasstore.ThoughtKindBuild,
 		Title: formatBuildNodeTitle("", resolvedTitle, in.Kind),
 	})
-	if err == nil {
-		if issueID != "" {
-			_, _ = canvasstore.LinkThoughtIssue(ctx, buildTh.ID, issueID, repo)
-		}
-		placeBuildThought(ctx, boardID, nil, buildTh.ID)
-		in.ThoughtID = buildTh.ID
+	if err != nil {
+		in.IssueID = issueID
+		return
 	}
+	if issueID != "" {
+		if _, lerr := canvasstore.LinkThoughtIssue(ctx, buildTh.ID, issueID, repo); lerr != nil {
+			_ = lerr // Best-effort link; the new thought is tracked regardless.
+		}
+	}
+	placeBuildThought(ctx, boardID, nil, buildTh.ID)
+	in.ThoughtID = buildTh.ID
 	in.IssueID = issueID
+}
+
+// linkBuildThoughtByID links a queue job to an explicit source thought.
+func linkBuildThoughtByID(ctx context.Context, boardID, repo string, in *canvasstore.QueueJobInput,
+	thoughtID, issueID string) {
+	srcTh, err := canvasstore.GetThought(ctx, thoughtID)
+	if err != nil || srcTh.BoardID != boardID {
+		return
+	}
+	if issueID == "" && srcTh.IssueID != nil {
+		issueID = strings.TrimSpace(*srcTh.IssueID)
+	}
+	if issueID == "" && repo != "" && !strings.EqualFold(in.Kind, canvasstore.QueueKindVerify) {
+		issueID = createTrackedIssueForBuild(ctx, repo, buildTitleHint(in.Title, srcTh.Title),
+			srcTh.Body, srcTh.Kind, in.Kind)
+		if issueID != "" && (srcTh.IssueID == nil || strings.TrimSpace(*srcTh.IssueID) == "") {
+			if _, lerr := canvasstore.LinkThoughtIssue(ctx, srcTh.ID, issueID, repo); lerr != nil {
+				_ = lerr // Best-effort link; the job still tracks the issue ID below.
+			}
+		}
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		in.Title = ResolveQueueJobTitle(ctx, ResolveTitleInput{
+			BoardID: boardID, RepoPath: repo, ThoughtID: srcTh.ID, IssueID: issueID, Kind: in.Kind,
+		})
+	}
+	if issueID != "" && (srcTh.IssueID == nil || strings.TrimSpace(*srcTh.IssueID) == "") {
+		if _, lerr := canvasstore.LinkThoughtIssue(ctx, srcTh.ID, issueID, repo); lerr != nil {
+			_ = lerr // Best-effort backfill; in.IssueID below still tracks the issue.
+		}
+	}
+	in.ThoughtID = srcTh.ID
+	in.IssueID = issueID
+}
+
+// linkBuildThoughtByIssue reuses or creates a thought for an issue-linked job.
+func linkBuildThoughtByIssue(ctx context.Context, boardID, repo string, in *canvasstore.QueueJobInput, issueID string) {
+	if strings.TrimSpace(in.Title) == "" {
+		in.Title = ResolveQueueJobTitle(ctx, ResolveTitleInput{
+			BoardID: boardID, RepoPath: repo, IssueID: issueID, Kind: in.Kind,
+		})
+	}
+	if existingBuild, found := findReusableBuildThought(ctx, boardID, "", issueID); found {
+		in.ThoughtID = existingBuild.ID
+		in.IssueID = issueID
+		return
+	}
+	if srcTh, ok := ensureThoughtByIssue(ctx, boardID, repo, issueID); ok {
+		in.ThoughtID = srcTh.ID
+		in.IssueID = issueID
+	}
+}
+
+// buildTitleHint prefers an explicit title, falling back to the thought title.
+func buildTitleHint(explicit, thought string) string {
+	if titleHint := strings.TrimSpace(explicit); titleHint != "" {
+		return titleHint
+	}
+	return thought
 }

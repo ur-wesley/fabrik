@@ -9,7 +9,8 @@ import (
 )
 
 // CompileSubagentPrompt merges agent template, attached skills, and upstream JSON constraints.
-func CompileSubagentPrompt(agentKind string, skillIDs []string, upstream map[string]json.RawMessage, userPrompt string) (string, error) {
+func CompileSubagentPrompt(agentKind string, skillIDs []string, upstream map[string]json.RawMessage,
+	userPrompt string) (string, error) {
 	agentID := strings.TrimPrefix(strings.TrimSpace(agentKind), "subagent.")
 	if agentID == "" {
 		return "", fmt.Errorf("fabrik: invalid subagent kind %q", agentKind)
@@ -32,7 +33,10 @@ func CompileSubagentPrompt(agentKind string, skillIDs []string, upstream map[str
 		parts = append(parts, "\n---\n## Skill: "+sid+"\n"+body)
 	}
 	if len(upstream) > 0 {
-		b, _ := json.MarshalIndent(upstream, "", "  ")
+		b, merr := json.MarshalIndent(upstream, "", "  ")
+		if merr != nil {
+			return "", merr
+		}
 		parts = append(parts, "\n---\n## Upstream context (JSON)\n```json\n"+string(b)+"\n```")
 	}
 	if strings.TrimSpace(userPrompt) != "" {

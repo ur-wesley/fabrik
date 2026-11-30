@@ -23,9 +23,7 @@ func isGitRepository(ctx context.Context, repoPath string) bool {
 	if repo == "" {
 		return false
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--is-inside-work-tree")
-	iexec.HideWindow(cmd)
-	out, err := cmd.Output()
+	out, err := gitCmd(ctx, repo, "rev-parse", "--is-inside-work-tree").Output()
 	if err != nil {
 		return false
 	}
@@ -55,27 +53,27 @@ func prepareJobWorktree(ctx context.Context, repoPath, jobID string) (*jobWorktr
 	if !isGitRepository(ctx, repo) {
 		return nil, fmt.Errorf("fabrik: worktree isolation requires a git repository (%q)", repo)
 	}
-	headCmd := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--verify", "HEAD")
-	iexec.HideWindow(headCmd)
+	headCmd := gitCmd(ctx, repo, "rev-parse", "--verify", "HEAD")
 	if out, err := headCmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("fabrik: worktree isolation requires a HEAD commit: %s", strings.TrimSpace(string(out)))
 	}
 
 	safeID := sanitizeBranchSegment(jobID)
 	wtRoot := filepath.Join(repo, ".fabrik", "worktrees")
-	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
+	if err := os.MkdirAll(wtRoot, 0o750); err != nil {
 		return nil, err
 	}
 	wtPath := filepath.Join(wtRoot, safeID)
 	if _, err := os.Stat(wtPath); err == nil {
-		rmCmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "remove", "--force", wtPath)
-		iexec.HideWindow(rmCmd)
-		_, _ = rmCmd.CombinedOutput()
-		_ = os.RemoveAll(wtPath)
+		if _, rerr := gitCmd(ctx, repo, "worktree", "remove", "--force", wtPath).CombinedOutput(); rerr != nil {
+			_ = rerr // Best-effort stale cleanup; RemoveAll below is the real fallback.
+		}
+		if rerr := os.RemoveAll(wtPath); rerr != nil {
+			_ = rerr // Best-effort; worktree add reports a conflict if the path persists.
+		}
 	}
 	branchName := fmt.Sprintf("fabrik-wt-%s-%d", safeID, time.Now().UnixNano()%100000)
-	addCmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "add", "-b", branchName, wtPath, "HEAD")
-	iexec.HideWindow(addCmd)
+	addCmd := gitCmd(ctx, repo, "worktree", "add", "-b", branchName, wtPath, "HEAD")
 	if out, err := addCmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("fabrik: git worktree add failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
@@ -92,43 +90,53 @@ func (w *jobWorktree) finalize(ctx context.Context) (capturedDiff string, branch
 	if w == nil {
 		return "", ""
 	}
-	cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if ctx == nil {
+		return "", ""
+	}
+	// Detach cancellation so cleanup completes even if the parent was
+	// cancelled, while still inheriting request values.
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if ctx != nil && ctx.Err() == nil {
+	if ctx.Err() == nil {
 		cleanCtx = ctx
 	}
 
-	diffCmd := exec.CommandContext(cleanCtx, "git", "-C", w.worktreePath, "diff", "--no-color", "HEAD")
-	iexec.HideWindow(diffCmd)
-	if out, err := diffCmd.Output(); err == nil {
+	if out, err := gitCmd(cleanCtx, w.worktreePath, "diff", "--no-color", "HEAD").Output(); err == nil {
 		capturedDiff = string(out)
 	}
 
-	statusCmd := exec.CommandContext(cleanCtx, "git", "-C", w.worktreePath, "status", "--porcelain")
-	iexec.HideWindow(statusCmd)
-	statusOut, _ := statusCmd.Output()
-	hasDirty := strings.TrimSpace(string(statusOut)) != ""
+	statusOut, serr := gitCmd(cleanCtx, w.worktreePath, "status", "--porcelain").Output()
+	hasDirty := serr == nil && strings.TrimSpace(string(statusOut)) != ""
 
-	revCmd := exec.CommandContext(cleanCtx, "git", "-C", w.repoPath, "rev-list", "--count", "HEAD.."+w.branchName)
-	iexec.HideWindow(revCmd)
-	revOut, _ := revCmd.Output()
-	hasCommits := strings.TrimSpace(string(revOut)) != "" && strings.TrimSpace(string(revOut)) != "0"
+	revOut, rerr := gitCmd(cleanCtx, w.repoPath, "rev-list", "--count", "HEAD.."+w.branchName).Output()
+	hasCommits := rerr == nil && strings.TrimSpace(string(revOut)) != "" && strings.TrimSpace(string(revOut)) != "0"
 
-	rmCmd := exec.CommandContext(cleanCtx, "git", "-C", w.repoPath, "worktree", "remove", "--force", w.worktreePath)
-	iexec.HideWindow(rmCmd)
-	if _, err := rmCmd.CombinedOutput(); err != nil {
-		_ = os.RemoveAll(w.worktreePath)
+	if _, err := gitCmd(cleanCtx, w.repoPath, "worktree", "remove", "--force",
+		w.worktreePath).CombinedOutput(); err != nil {
+		if rerr := os.RemoveAll(w.worktreePath); rerr != nil {
+			_ = rerr // Best-effort fallback; prune below still runs.
+		}
 	}
-	pruneCmd := exec.CommandContext(cleanCtx, "git", "-C", w.repoPath, "worktree", "prune")
-	iexec.HideWindow(pruneCmd)
-	_, _ = pruneCmd.CombinedOutput()
+	if _, perr := gitCmd(cleanCtx, w.repoPath, "worktree", "prune").CombinedOutput(); perr != nil {
+		_ = perr // Best-effort prune; a stale entry harms nothing.
+	}
 
 	if hasCommits || hasDirty {
 		branchNote = "worktree branch: " + w.branchName
 	} else {
-		delCmd := exec.CommandContext(cleanCtx, "git", "-C", w.repoPath, "branch", "-D", w.branchName)
-		iexec.HideWindow(delCmd)
-		_, _ = delCmd.CombinedOutput()
+		if _, derr := gitCmd(cleanCtx, w.repoPath, "branch", "-D", w.branchName).CombinedOutput(); derr != nil {
+			_ = derr // Best-effort; the branch is a temporary artifact.
+		}
 	}
 	return capturedDiff, branchNote
+}
+
+// gitCmd builds a `git -C <repo> ...` command with a hidden window.
+// The binary is fixed and args are internally constructed from validated
+// repo paths and sanitized branch segments, never raw user input.
+func gitCmd(ctx context.Context, repo string, args ...string) *exec.Cmd {
+	// #nosec G204 -- fixed "git" binary; args come from validated internal paths.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+	iexec.HideWindow(cmd)
+	return cmd
 }

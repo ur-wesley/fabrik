@@ -18,10 +18,10 @@ const (
 	// Loop Factory CardTypes (docs/CANVAS.md §4): exploration, execution
 	// and production cards on top of the base four. Still canvas-local:
 	// open|active|done stay rejected (issues own them).
-	ThoughtKindRoot    = "root"
-	ThoughtKindThread  = "thread"
-	ThoughtKindDiscuss = "discuss"
-	ThoughtKindTask    = "task"
+	ThoughtKindRoot       = "root"
+	ThoughtKindThread     = "thread"
+	ThoughtKindDiscuss    = "discuss"
+	ThoughtKindTask       = "task"
 	ThoughtKindBuild      = "build"
 	ThoughtKindSpec       = "spec"
 	ThoughtKindVerify     = "verify"
@@ -85,27 +85,27 @@ type Board struct {
 
 // Branch is a solution branch on a board.
 type Branch struct {
-	ID             string  `json:"id"`
-	BoardID        string  `json:"board_id"`
-	ParentBranchID *string `json:"parent_branch_id,omitempty"`
-	Name           string  `json:"name"`
-	Status         string  `json:"status"`
-	CommitRationale string `json:"commit_rationale"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
+	ID              string  `json:"id"`
+	BoardID         string  `json:"board_id"`
+	ParentBranchID  *string `json:"parent_branch_id,omitempty"`
+	Name            string  `json:"name"`
+	Status          string  `json:"status"`
+	CommitRationale string  `json:"commit_rationale"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
 }
 
 // Thought is a single canvas node. Layout lives in a separate table so moves
 // never rewrite thought content.
 type Thought struct {
-	ID          string  `json:"id"`
-	BoardID     string  `json:"board_id"`
-	BranchID    *string `json:"branch_id,omitempty"`
-	Kind        string  `json:"kind"`
-	Title       string  `json:"title"`
-	Body        string  `json:"body"`
-	IssueID     *string `json:"issue_id,omitempty"`
-	IssueRepo   *string `json:"issue_repo,omitempty"`
+	ID           string  `json:"id"`
+	BoardID      string  `json:"board_id"`
+	BranchID     *string `json:"branch_id,omitempty"`
+	Kind         string  `json:"kind"`
+	Title        string  `json:"title"`
+	Body         string  `json:"body"`
+	IssueID      *string `json:"issue_id,omitempty"`
+	IssueRepo    *string `json:"issue_repo,omitempty"`
 	FileRefsJSON string  `json:"file_refs_json"`
 	MetaJSON     string  `json:"meta_json"`
 	ArchivedAt   string  `json:"archived_at,omitempty"`
@@ -127,52 +127,63 @@ type Edge struct {
 	FromID     string  `json:"from_id"`
 	ToID       string  `json:"to_id"`
 	Kind       string  `json:"kind"`
-	AutoLinked bool    `json:"auto_linked"`
-	Confidence float64 `json:"confidence"`
 	CreatedAt  string  `json:"created_at"`
+	Confidence float64 `json:"confidence"`
+	AutoLinked bool    `json:"auto_linked"`
 }
 
 // DecisionRecord is the Working Backwards / trade-off record for a decision thought.
 type DecisionRecord struct {
+	SelectedBranchID     *string `json:"selected_branch_id,omitempty"`
+	DecidedAt            *string `json:"decided_at,omitempty"`
 	ThoughtID            string  `json:"thought_id"`
 	Reversibility        string  `json:"reversibility"`
-	InfoConfidence       int     `json:"info_confidence"`
 	WorkingBackwardsJSON string  `json:"working_backwards_json"`
 	CriteriaJSON         string  `json:"criteria_json"`
 	OptionsJSON          string  `json:"options_json"`
-	SelectedBranchID     *string `json:"selected_branch_id,omitempty"`
 	DisagreeAndCommit    string  `json:"disagree_and_commit"`
 	DecidedBy            string  `json:"decided_by"`
-	DecidedAt            *string `json:"decided_at,omitempty"`
+	InfoConfidence       int     `json:"info_confidence"`
 }
 
 // ACPSession is an agent chat session scoped to a board.
 type ACPSession struct {
-	ID                string `json:"id"`
-	BoardID           string `json:"board_id"`
-	Provider          string `json:"provider"`
-	Model             string `json:"model"`
-	ScopeJSON         string `json:"scope_json"`
-	ProviderSessionID string `json:"provider_session_id"`
-	ThinkingLevel     string `json:"thinking_level,omitempty"`
-	Agent             string `json:"agent,omitempty"`
-	AccessMode        string `json:"access_mode,omitempty"`
-	ArchivedAt        string `json:"archived_at,omitempty"`
-	Title             string `json:"title,omitempty"`
-	TokensIn          int    `json:"tokens_in"`
-	TokensOut         int    `json:"tokens_out"`
-	LastTurnAt        string `json:"last_turn_at,omitempty"`
-	CreatedAt         string `json:"created_at"`
-	LastMessageAt     string `json:"last_message_at"`
-	MessageCount      int    `json:"message_count"`
+	ThinkingLevel        string  `json:"thinking_level,omitempty"`
+	Title                string  `json:"title,omitempty"`
+	Provider             string  `json:"provider"`
+	Model                string  `json:"model"`
+	ScopeJSON            string  `json:"scope_json"`
+	ProviderSessionID    string  `json:"provider_session_id"`
+	BoardID              string  `json:"board_id"`
+	AccessMode           string  `json:"access_mode,omitempty"`
+	ToolsConfigJSON      string  `json:"tools_config_json"`
+	ArchivedAt           string  `json:"archived_at,omitempty"`
+	Agent                string  `json:"agent,omitempty"`
+	LastMessageAt        string  `json:"last_message_at"`
+	CreatedAt            string  `json:"created_at"`
+	LastTurnAt           string  `json:"last_turn_at,omitempty"`
+	ID                   string  `json:"id"`
+	CacheReadTokens      int     `json:"cache_read_tokens"`
+	CostUSD              float64 `json:"cost_usd"`
+	LastContextTokens    int     `json:"last_context_tokens"`
+	LastInputTokens      int     `json:"last_input_tokens"`
+	LastOutputTokens     int     `json:"last_output_tokens"`
+	LastReasoningTokens  int     `json:"last_reasoning_tokens"`
+	LastCacheReadTokens  int     `json:"last_cache_read_tokens"`
+	LastCacheWriteTokens int     `json:"last_cache_write_tokens"`
+	CacheWriteTokens     int     `json:"cache_write_tokens"`
+	ReasoningTokens      int     `json:"reasoning_tokens"`
+	TokensOut            int     `json:"tokens_out"`
+	TokensIn             int     `json:"tokens_in"`
+	MessageCount         int     `json:"message_count"`
 }
 
 // ChatMessage is one message inside an ACP session.
 type ChatMessage struct {
-	ID           string  `json:"id"`
-	SessionID    string  `json:"session_id"`
-	Role         string  `json:"role"`
-	Body         string  `json:"body"`
+	ID              string  `json:"id"`
+	SessionID       string  `json:"session_id"`
+	Role            string  `json:"role"`
+	Body            string  `json:"body"`
 	PatchJSON       *string `json:"patch_json,omitempty"`
 	ActivityJSON    *string `json:"activity_json,omitempty"`
 	AttachmentsJSON *string `json:"attachments_json,omitempty"`
@@ -193,9 +204,17 @@ func NormalizeThoughtKind(kind string) (string, error) {
 		ThoughtKindConstraint, ThoughtKindNote:
 		return k, nil
 	case "open", "active", "done":
-		return "", fmt.Errorf("fabrik: thought kind %q is rejected (open|active|done belong to issues, use idea|decision|feature|todo-draft|root|thread|discuss|task|build|spec|verify|context|constraint|note)", k)
+		return "", fmt.Errorf(
+			"fabrik: thought kind %q is rejected (open|active|done belong to issues, "+
+				"use idea|decision|feature|todo-draft|root|thread|discuss|task|build|spec|verify|context|constraint|note)",
+			k,
+		)
 	default:
-		return "", fmt.Errorf("fabrik: invalid thought kind %q (want idea|decision|feature|todo-draft|root|thread|discuss|task|build|spec|verify|context|constraint|note)", k)
+		return "", fmt.Errorf(
+			"fabrik: invalid thought kind %q (want idea|decision|feature|todo-draft|"+
+				"root|thread|discuss|task|build|spec|verify|context|constraint|note)",
+			k,
+		)
 	}
 }
 
@@ -224,7 +243,10 @@ func NormalizeEdgeKind(kind string) (string, error) {
 		EdgeKindRollup, EdgeKindContext:
 		return k, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid edge kind %q (want leads_to|branch_of|implements|relates|blocks|rollup|context)", k)
+		return "", fmt.Errorf(
+			"fabrik: invalid edge kind %q (want leads_to|branch_of|implements|relates|blocks|rollup|context)",
+			k,
+		)
 	}
 }
 

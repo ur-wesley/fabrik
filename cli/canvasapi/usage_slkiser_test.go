@@ -61,14 +61,17 @@ func TestParseMiniMaxAndOpenAIAndAnthropicJSON(t *testing.T) {
 	assert.Empty(t, mmNone)
 	assert.Equal(t, "no active token plan subscription", mmErr)
 
-	oa := `{"rate_limit":{"primary_window":{"used_percent":25,"reset_after_seconds":1800},"secondary_window":{"used_percent":60,"reset_at":1800000000}}}`
+	oa := `{"rate_limit":{"primary_window":{"used_percent":25,"reset_after_seconds":1800},` +
+		`"secondary_window":{"used_percent":60,"reset_at":1800000000}}}`
 	oaWindows, oaNote := parseOpenAIUsageJSON([]byte(oa))
 	assert.Empty(t, oaNote)
 	require.Len(t, oaWindows, 2)
 	assert.Equal(t, 75, oaWindows[0].PercentLeft)
 	assert.Equal(t, 40, oaWindows[1].PercentLeft)
 
-	ant := `{"five_hour":{"utilization":30,"resets_at":"2026-12-01T00:00:00Z"},"seven_day":{"utilization":85,"resets_at":"2026-12-07T00:00:00Z"},"limits":[{"kind":"session"}],"member_dashboard_available":false}`
+	ant := `{"five_hour":{"utilization":30,"resets_at":"2026-12-01T00:00:00Z"},` +
+		`"seven_day":{"utilization":85,"resets_at":"2026-12-07T00:00:00Z"},` +
+		`"limits":[{"kind":"session"}],"member_dashboard_available":false}`
 	antWindows, antNote := parseAnthropicUsageJSON([]byte(ant))
 	assert.Empty(t, antNote)
 	require.Len(t, antWindows, 2)
@@ -95,7 +98,8 @@ func TestParseMistralBudgetJSON(t *testing.T) {
 }
 
 func TestParseCopilotAndOpenAIFreeTierRejected(t *testing.T) {
-	copFree := `{"copilot_plan":"free","access_type_sku":"free_limited_copilot","quota_snapshots":{"chat":{"has_quota":true,"entitlement":50,"remaining":40}}}`
+	copFree := `{"copilot_plan":"free","access_type_sku":"free_limited_copilot",` +
+		`"quota_snapshots":{"chat":{"has_quota":true,"entitlement":50,"remaining":40}}}`
 	w, note := parseCopilotInternalUserJSON([]byte(copFree))
 	assert.Empty(t, w)
 	assert.Contains(t, note, "Free")
@@ -126,7 +130,8 @@ func TestOpenCodeConfigPolicyJSONCAndDisabledEnabled(t *testing.T) {
 
 	// When enabled_providers is set, only listed and non-disabled providers pass.
 	cfgEnabled := filepath.Join(dir, "opencode-enabled.json")
-	require.NoError(t, os.WriteFile(cfgEnabled, []byte(`{"enabled_providers":["opencode-go","openai"],"disabled_providers":["openai"]}`), 0o600))
+	require.NoError(t, os.WriteFile(cfgEnabled,
+		[]byte(`{"enabled_providers":["opencode-go","openai"],"disabled_providers":["openai"]}`), 0o600))
 	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", cfgEnabled)
 
 	policy2 := readOpenCodeProviderPolicy()
@@ -139,7 +144,8 @@ func TestProbeNativeQuotasHttptest(t *testing.T) {
 	dir := t.TempDir()
 	authPath := filepath.Join(dir, "auth.json")
 
-	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct-123"}}`))
+	claims := base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct-123"}}`))
 	jwt := "hdr." + claims + ".sig"
 
 	authJSON, err := json.Marshal(map[string]any{
@@ -160,24 +166,32 @@ func TestProbeNativeQuotasHttptest(t *testing.T) {
 		switch r.URL.Path {
 		case "/copilot":
 			assert.Equal(t, "Bearer gh-tok", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"quota_snapshots":{"premium_interactions":{"has_quota":true,"entitlement":300,"remaining":216,"percent_remaining":72}}}`))
+			writeTestStub(t, w,
+				`{"quota_snapshots":{"premium_interactions":{"has_quota":true,`+
+					`"entitlement":300,"remaining":216,"percent_remaining":72}}}`)
 		case "/minimax":
 			assert.Equal(t, "Bearer mm-key", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"model_remains":null,"base_resp":{"status_code":2062,"status_msg":"no active token plan subscription"}}`))
+			writeTestStub(t, w,
+				`{"model_remains":null,"base_resp":{"status_code":2062,`+
+					`"status_msg":"no active token plan subscription"}}`)
 		case "/openai":
 			assert.Equal(t, "Bearer "+jwt, r.Header.Get("Authorization"))
 			assert.Equal(t, "acct-123", r.Header.Get("ChatGPT-Account-Id"))
-			_, _ = w.Write([]byte(`{"rate_limit":{"primary_window":{"used_percent":10}}}`))
+			writeTestStub(t, w,
+				`{"rate_limit":{"primary_window":{"used_percent":10}}}`)
 		case "/mistral":
 			assert.Equal(t, "Bearer ms-key", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"api_budget":{"usage_percentage":25,"reset_at":"2026-08-01T00:00:00Z"},"vibe_budget":{"usage_percentage":50,"reset_at":"2026-08-01T00:00:00Z"}}`))
+			writeTestStub(t, w,
+				`{"api_budget":{"usage_percentage":25,"reset_at":"2026-08-01T00:00:00Z"},`+
+					`"vibe_budget":{"usage_percentage":50,"reset_at":"2026-08-01T00:00:00Z"}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(srv.Close)
 
-	origCopilot, origMM, origOpenAI, origMistral := copilotInternalUserURL, minimaxIntlQuotaURL, openaiUsageURL, mistralBudgetURL
+	origCopilot, origMM, origOpenAI := copilotInternalUserURL, minimaxIntlQuotaURL, openaiUsageURL
+	origMistral := mistralBudgetURL
 	copilotInternalUserURL = srv.URL + "/copilot"
 	minimaxIntlQuotaURL = srv.URL + "/minimax"
 	openaiUsageURL = srv.URL + "/openai"
@@ -251,7 +265,7 @@ func TestProbeNativeQuotasSkipsDisabledClaudeAndFreeCursor(t *testing.T) {
 	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", filepath.Join(dir, "missing-config.json"))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"five_hour":{"utilization":20,"resets_at":"2026-12-01T00:00:00Z"}}`))
+		writeTestStub(t, w, `{"five_hour":{"utilization":20,"resets_at":"2026-12-01T00:00:00Z"}}`)
 	}))
 	t.Cleanup(srv.Close)
 	origAnthropic := anthropicUsageURL
@@ -271,7 +285,10 @@ func TestProbeNativeQuotasSkipsDisabledClaudeAndFreeCursor(t *testing.T) {
 	// Enabled + authenticated Claude with Max plan -> anthropic quota included.
 	outEnabled := probeNativeQuotas(context.Background(), []ProviderUsage{
 		{Provider: "opencode", Enabled: false},
-		{Provider: "claude", Enabled: true, Installed: true, Authenticated: true, PlanTier: "Max", AuthProviders: []string{"oauth"}},
+		{
+			Provider: "claude", Enabled: true, Installed: true, Authenticated: true,
+			PlanTier: "Max", AuthProviders: []string{"oauth"},
+		},
 	})
 	require.Len(t, outEnabled, 1)
 	assert.Equal(t, "anthropic", outEnabled[0].ID)
@@ -283,7 +300,7 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 	dbPath := filepath.Join(dir, "opencode.db")
 	db, err := sql.Open("sqlite", dbPath)
 	require.NoError(t, err)
-	_, err = db.Exec(`
+	_, err = db.ExecContext(context.Background(), `
 		CREATE TABLE credential (
 			id TEXT PRIMARY KEY,
 			integration_id TEXT,
@@ -299,7 +316,8 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 	require.NoError(t, db.Close())
 
 	agyAuthPath := filepath.Join(dir, "agy-auth.json")
-	require.NoError(t, os.WriteFile(agyAuthPath, []byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+	require.NoError(t, os.WriteFile(agyAuthPath,
+		[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
 
 	t.Setenv("FABRIK_OPENCODE_AUTH_FILE", filepath.Join(dir, "missing-auth.json"))
 	t.Setenv("FABRIK_OPENCODE_DB_FILE", dbPath)
@@ -311,14 +329,20 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 		switch r.URL.Path {
 		case "/mistral":
 			assert.Equal(t, "Bearer ms-db-key", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"vibe_budget":{"usage_percentage":0.0,"initial_budget":127.5,"reset_at":"2026-12-01T00:00:00Z"},"api_budget":{"usage_percentage":10.0,"initial_budget":12.75,"reset_at":"2026-12-01T00:00:00Z"}}`))
+			writeTestStub(t, w,
+				`{"vibe_budget":{"usage_percentage":0.0,"initial_budget":127.5,`+
+					`"reset_at":"2026-12-01T00:00:00Z"},`+
+					`"api_budget":{"usage_percentage":10.0,"initial_budget":12.75,`+
+					`"reset_at":"2026-12-01T00:00:00Z"}}`)
 		case "/agy":
 			assert.Equal(t, "Bearer agy-tok", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"models":{
-				"gemini-3-flash":{"displayName":"Gemini 3 Flash","quotaInfo":{"remainingFraction":0.96,"resetTime":"2026-11-26T21:21:53Z"}},
-				"claude-sonnet-5-5-high":{"displayName":"Claude Sonnet 5.5 (High)","quotaInfo":{"remainingFraction":0.50,"resetTime":"2026-11-30T14:52:38Z"}},
+			writeTestStub(t, w, `{"models":{
+				"gemini-3-flash":{"displayName":"Gemini 3 Flash",`+
+				`"quotaInfo":{"remainingFraction":0.96,"resetTime":"2026-11-26T21:21:53Z"}},
+				"claude-sonnet-5-5-high":{"displayName":"Claude Sonnet 5.5 (High)",`+
+				`"quotaInfo":{"remainingFraction":0.50,"resetTime":"2026-11-30T14:52:38Z"}},
 				"tab_flash_lite_preview":{"quotaInfo":{"remainingFraction":1}}
-			}}`))
+			}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -351,6 +375,7 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 	assert.Equal(t, 100, out[1].Windows[1].PercentLeft)
 
 	// Zero-budget inactive Mistral response must be omitted.
-	zeroW, _ := parseMistralBudgetJSON([]byte(`{"api_budget":{"usage_percentage":0,"initial_budget":0},"vibe_budget":{"usage_percentage":0,"initial_budget":0}}`))
+	zeroW, _ := parseMistralBudgetJSON([]byte(`{"api_budget":{"usage_percentage":0,` +
+		`"initial_budget":0},"vibe_budget":{"usage_percentage":0,"initial_budget":0}}`))
 	assert.Empty(t, zeroW)
 }

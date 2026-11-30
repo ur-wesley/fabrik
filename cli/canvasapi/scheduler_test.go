@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"context"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -45,7 +46,9 @@ func TestSchedulerEnqueueResolvesDefaultsAndPreview(t *testing.T) {
 		Acceptance: "Preview includes acceptance text",
 		Kind:       "feature",
 	})
-	st.Close()
+	if cerr := st.Close(); cerr != nil {
+		t.Fatalf("issuestore.Close: %v", cerr)
+	}
 	if err != nil {
 		t.Fatalf("issuestore.Create: %v", err)
 	}
@@ -110,8 +113,8 @@ func TestSchedulerProcessBoardStreamsFakeACPAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchedulerEnqueue j2: %v", err)
 	}
-	if err := SchedulerCancelJob(j2.ID); err != nil {
-		t.Fatalf("SchedulerCancelJob queued: %v", err)
+	if cerr := SchedulerCancelJob(j2.ID); cerr != nil {
+		t.Fatalf("SchedulerCancelJob queued: %v", cerr)
 	}
 	got2, err := GetQueueJob(j2.ID)
 	if err != nil {
@@ -123,12 +126,12 @@ func TestSchedulerProcessBoardStreamsFakeACPAndCancel(t *testing.T) {
 
 	var mu sync.Mutex
 	var events []SchedulerQueueEvent
-	if err := SchedulerProcessBoard(b.ID, func(ev SchedulerQueueEvent) {
+	if perr := SchedulerProcessBoard(b.ID, func(ev SchedulerQueueEvent) {
 		mu.Lock()
 		events = append(events, ev)
 		mu.Unlock()
-	}); err != nil {
-		t.Fatalf("SchedulerProcessBoard: %v", err)
+	}); perr != nil {
+		t.Fatalf("SchedulerProcessBoard: %v", perr)
 	}
 
 	got1, err := GetQueueJob(j1.ID)
@@ -191,7 +194,7 @@ func TestCaptureRepoDiffIncludesTrackedAndUntracked(t *testing.T) {
 	repo := t.TempDir()
 	runGit := func(args ...string) {
 		t.Helper()
-		cmd := osexec.Command("git", args...)
+		cmd := osexec.CommandContext(context.Background(), "git", args...)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, string(out))
@@ -209,7 +212,8 @@ func TestCaptureRepoDiffIncludesTrackedAndUntracked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("line1\nline2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "brand_new.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+	brandCode := []byte("package main\nfunc main() {}\n")
+	if err := os.WriteFile(filepath.Join(repo, "brand_new.go"), brandCode, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -233,8 +237,8 @@ func TestSchedulerEnqueueAndPrepareHandleOrchestration(t *testing.T) {
 	cfg.Build.FastSubagentModel = "fast-scout-1"
 	cfg.Build.SubagentModels = map[string]string{"builder": "sonnet-builder"}
 	cfg.Build.MaxRetries = 3
-	if _, err := canvasstore.SaveCanvasConfig(background(), canvasstore.SaveCanvasConfigInput{Config: cfg}); err != nil {
-		t.Fatalf("SaveCanvasConfig: %v", err)
+	if _, serr := canvasstore.SaveCanvasConfig(background(), canvasstore.SaveCanvasConfigInput{Config: cfg}); serr != nil {
+		t.Fatalf("SaveCanvasConfig: %v", serr)
 	}
 
 	job, err := SchedulerEnqueue(b.ID, canvasstore.QueueJobInput{
@@ -258,13 +262,16 @@ func TestSchedulerEnqueueAndPrepareHandleOrchestration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchedulerPreviewJob: %v", err)
 	}
-	if prev.Agent != canvasstore.BuildAgentOrchestrator || prev.FastSubagentModel != "fast-scout-1" || prev.MaxRetries != 3 || prev.SubagentModels["builder"] != "sonnet-builder" {
+	if prev.Agent != canvasstore.BuildAgentOrchestrator ||
+		prev.FastSubagentModel != "fast-scout-1" ||
+		prev.MaxRetries != 3 ||
+		prev.SubagentModels["builder"] != "sonnet-builder" {
 		t.Fatalf("unexpected preview orchestration: %+v", prev)
 	}
 	if !strings.Contains(prev.PromptMarkdown, "Orchestrator") {
 		t.Fatalf("expected Orchestrator guidance in PromptMarkdown, got:\n%s", prev.PromptMarkdown)
 	}
-	prov, err := providerFor(prev.Provider, prev.Model)
+	prov, err := providerFor(background(), prev.Provider, prev.Model)
 	if err != nil {
 		t.Fatalf("providerFor: %v", err)
 	}
@@ -277,7 +284,11 @@ func TestSchedulerEnqueueAndPrepareHandleOrchestration(t *testing.T) {
 	if isPar {
 		t.Fatal("build job must not be parallel read-only")
 	}
-	if handle.Agent != canvasstore.BuildAgentOrchestrator || !handle.HasAllowedSubagents || handle.FastModel != "fast-scout-1" || handle.MaxRetries != 3 || handle.SubagentModels["builder"] != "sonnet-builder" {
+	if handle.Agent != canvasstore.BuildAgentOrchestrator ||
+		!handle.HasAllowedSubagents ||
+		handle.FastModel != "fast-scout-1" ||
+		handle.MaxRetries != 3 ||
+		handle.SubagentModels["builder"] != "sonnet-builder" {
 		t.Fatalf("unexpected SessionHandle orchestration fields: %+v", handle)
 	}
 }
@@ -296,7 +307,7 @@ func TestSchedulerDiscussHandleAllowsCanvasAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchedulerPreviewJob discuss: %v", err)
 	}
-	prov, err := providerFor(prev.Provider, prev.Model)
+	prov, err := providerFor(background(), prev.Provider, prev.Model)
 	if err != nil {
 		t.Fatalf("providerFor: %v", err)
 	}

@@ -7,6 +7,7 @@
 package canvasdecide
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,26 +26,31 @@ const (
 // deterministic; Signals carries the machine-readable breakdown for
 // signals_json storage by later D02/commit steps.
 type Classification struct {
-	Reversibility string         `json:"reversibility"`
-	Confidence    int            `json:"confidence"`
-	Reasons       []string       `json:"reasons"`
 	Signals       map[string]any `json:"signals"`
+	Reversibility string         `json:"reversibility"`
+	Reasons       []string       `json:"reasons"`
+	Confidence    int            `json:"confidence"`
 }
 
 // ClassifyThought classifies a thought as type1 (one-way door) or type2
 // (two-way door) and returns reversibility, confidence (0..100), and reasons.
-func ClassifyThought(thought canvasstore.Thought, repoPath string) (string, int, []string) {
-	c := ClassifyDetailed(thought, repoPath)
+func ClassifyThought(ctx context.Context, thought canvasstore.Thought, repoPath string) (string, int, []string) {
+	c := ClassifyDetailed(ctx, thought, repoPath)
 	return c.Reversibility, c.Confidence, c.Reasons
 }
 
 // ClassifyDetailed runs the same classification and additionally reports signals.
-func ClassifyDetailed(thought canvasstore.Thought, repoPath string) Classification {
-	return ClassifyWithConfig(thought, repoPath, canvasstore.DefaultCanvasConfig().Classifier)
+func ClassifyDetailed(ctx context.Context, thought canvasstore.Thought, repoPath string) Classification {
+	return ClassifyWithConfig(ctx, thought, repoPath, canvasstore.DefaultCanvasConfig().Classifier)
 }
 
 // ClassifyWithConfig runs D01 using configurable thresholds and keyword lists.
-func ClassifyWithConfig(thought canvasstore.Thought, repoPath string, cfg canvasstore.LocalClassifierConfig) Classification {
+func ClassifyWithConfig(
+	ctx context.Context,
+	thought canvasstore.Thought,
+	repoPath string,
+	cfg canvasstore.LocalClassifierConfig,
+) Classification {
 	paths, symbols := parseFileRefs(thought.FileRefsJSON)
 	lower := strings.ToLower(strings.TrimSpace(thought.Title + "\n" + thought.Body))
 	t1hits := matchedKeywords(lower, cfg.Type1Keywords)
@@ -79,16 +85,19 @@ func ClassifyWithConfig(thought canvasstore.Thought, repoPath string, cfg canvas
 			ungroundedReasons(heuristicType1, dbPath, t1hits, migrationPaths), signals)
 	}
 
-	sig, ok := groundedSignals(strings.TrimSpace(repoPath), paths, symbols)
+	sig, ok := groundedSignals(ctx, strings.TrimSpace(repoPath), paths, symbols)
 	if !ok {
-		reasons := append([]string{"graph.db unreadable; heuristic only"}, heuristicReasons(heuristicType1, t1hits, migrationPaths)...)
+		heuristic := heuristicReasons(heuristicType1, t1hits, migrationPaths)
+		reasons := append([]string{"graph.db unreadable; heuristic only"}, heuristic...)
 		return classifyHeuristicResult(heuristicType1, 70, 60, reasons, signals)
 	}
 
 	return classifyFromGraphSignals(sig, cfg, t1hits, t2hits, migrationPaths, signals)
 }
 
-func classifyHeuristicResult(isType1 bool, t1Conf, t2Conf int, reasons []string, signals map[string]any) Classification {
+func classifyHeuristicResult(
+	isType1 bool, t1Conf, t2Conf int, reasons []string, signals map[string]any,
+) Classification {
 	if isType1 {
 		return Classification{Reversibility: Type1, Confidence: t1Conf, Reasons: reasons, Signals: signals}
 	}
@@ -160,14 +169,4 @@ func classifyFromGraphSignals(
 		reasons = append(reasons, "no irreversible signals")
 	}
 	return Classification{Reversibility: Type2, Confidence: 75, Reasons: reasons, Signals: signals}
-}
-
-var type1Keywords = []string{
-	"schema", "migrat", "auth", "public api", "api-break",
-	"api break", "breaking change", "breaking", "security", ".sql",
-}
-
-var type2Keywords = []string{
-	"layout", "refactor", "css", "button", "color", "colour",
-	"copy", "typo", "frontend", "style", "theme", "ui",
 }

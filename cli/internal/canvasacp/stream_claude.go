@@ -8,28 +8,20 @@ import (
 
 type claudeTrackedTool struct {
 	name         string
-	inputRaw     json.RawMessage
 	inputSummary string
 	title        string
 	agent        string
+	inputRaw     json.RawMessage
 }
 
 type claudeWireLine struct {
-	Type      string          `json:"type"`
-	Subtype   string          `json:"subtype"`
-	SessionID string          `json:"session_id"`
-	IsError   bool            `json:"is_error"`
-	Result    string          `json:"result"`
-	Errors    []string        `json:"errors"`
-	Usage     json.RawMessage `json:"usage"`
-	RequestID string          `json:"request_id"`
-	Event     *struct {
-		Type  string `json:"type"`
+	Event *struct {
 		Delta *struct {
 			Type     string `json:"type"`
 			Text     string `json:"text"`
 			Thinking string `json:"thinking"`
 		} `json:"delta"`
+		Type string `json:"type"`
 	} `json:"event"`
 	Message *struct {
 		Content []claudeContentBlock `json:"content"`
@@ -43,6 +35,15 @@ type claudeWireLine struct {
 		DecisionReason        string            `json:"decision_reason"`
 		PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 	} `json:"request"`
+	Type         string          `json:"type"`
+	Subtype      string          `json:"subtype"`
+	SessionID    string          `json:"session_id"`
+	Result       string          `json:"result"`
+	RequestID    string          `json:"request_id"`
+	Errors       []string        `json:"errors"`
+	Usage        json.RawMessage `json:"usage"`
+	TotalCostUSD float64         `json:"total_cost_usd"`
+	IsError      bool            `json:"is_error"`
 }
 
 type claudeContentBlock struct {
@@ -89,14 +90,17 @@ func isKnownClaudeLineType(raw []byte) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(wire.Type)) {
-	case "system", "stream_event", "assistant", "user", "control_request", "control_response", "result", "rate_limit_event":
+	case "system", "stream_event", "assistant", "user", "control_request", "control_response",
+		"result", "rate_limit_event":
 		return true
 	default:
 		return false
 	}
 }
 
-func (d *LineDecoder) decodeClaudeStreamLineWithMeta(raw []byte, localSessionID string) ([]PatchEvent, *claudeControlMeta) {
+func (d *LineDecoder) decodeClaudeStreamLineWithMeta(
+	raw []byte, localSessionID string,
+) ([]PatchEvent, *claudeControlMeta) {
 	var wire claudeWireLine
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return nil, nil
@@ -119,7 +123,7 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(raw []byte, localSessionID 
 			return []PatchEvent{withSession(PatchEvent{
 				Kind:   EventKindActivity,
 				Status: "start",
-				Title:  "Claude Code session",
+				Title:  d.sessionStartTitle(),
 			})}, nil
 		}
 		return nil, nil
@@ -144,7 +148,9 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(raw []byte, localSessionID 
 	}
 }
 
-func (d *LineDecoder) decodeClaudeStreamEvent(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+func (d *LineDecoder) decodeClaudeStreamEvent(
+	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	if wire.Event == nil || wire.Event.Delta == nil {
 		return nil
 	}
@@ -180,7 +186,9 @@ func (d *LineDecoder) decodeClaudeStreamEvent(wire *claudeWireLine, withSession 
 	}
 }
 
-func (d *LineDecoder) decodeClaudeAssistantMessage(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+func (d *LineDecoder) decodeClaudeAssistantMessage(
+	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	if wire.Message == nil || len(wire.Message.Content) == 0 {
 		return nil
 	}
@@ -246,7 +254,9 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(wire *claudeWireLine, withSes
 	return out
 }
 
-func (d *LineDecoder) decodeClaudeUserMessage(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+func (d *LineDecoder) decodeClaudeUserMessage(
+	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	if wire.Message == nil || len(wire.Message.Content) == 0 {
 		return nil
 	}
@@ -288,7 +298,9 @@ func (d *LineDecoder) decodeClaudeUserMessage(wire *claudeWireLine, withSession 
 	return out
 }
 
-func decodeClaudeControlRequest(wire *claudeWireLine, localSessionID string, withSession func(PatchEvent) PatchEvent) ([]PatchEvent, *claudeControlMeta) {
+func decodeClaudeControlRequest(
+	wire *claudeWireLine, localSessionID string, withSession func(PatchEvent) PatchEvent,
+) ([]PatchEvent, *claudeControlMeta) {
 	if wire.Request == nil || strings.TrimSpace(wire.RequestID) == "" {
 		return nil, nil
 	}
@@ -347,13 +359,13 @@ func decodeClaudeControlRequest(wire *claudeWireLine, localSessionID string, wit
 func buildClaudeQuestionRequest(reqID, sessionID string, rawInput json.RawMessage) *QuestionRequest {
 	var payload struct {
 		Questions []struct {
-			Question    string `json:"question"`
-			Header      string `json:"header"`
-			MultiSelect bool   `json:"multiSelect"`
-			Options     []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Options  []struct {
 				Label       string `json:"label"`
 				Description string `json:"description"`
 			} `json:"options"`
+			MultiSelect bool `json:"multiSelect"`
 		} `json:"questions"`
 	}
 	if err := json.Unmarshal(rawInput, &payload); err != nil || len(payload.Questions) == 0 {
@@ -403,61 +415,81 @@ func buildClaudeQuestionRequest(reqID, sessionID string, rawInput json.RawMessag
 	}
 }
 
+// claudeFallbackTextEvents builds text events from a result payload when no
+// streamed text was seen, attributing usage to a lone reply. It reports done
+// when that lone reply completes the response.
+func claudeFallbackTextEvents(
+	result string, usage PatchEvent, withSession func(PatchEvent) PatchEvent,
+) (out []PatchEvent, done bool) {
+	r := strings.TrimSpace(result)
+	if r == "" {
+		return nil, false
+	}
+	evs := textOrNestedPatches(r)
+	if len(evs) == 1 && evs[0].Op == "" {
+		evs[0].Kind = EventKindText
+		evs[0].TokensIn = usage.TokensIn
+		evs[0].TokensOut = usage.TokensOut
+		evs[0].ContextTokens = usage.ContextTokens
+		evs[0].ReasoningTokens = usage.ReasoningTokens
+		evs[0].CacheReadTokens = usage.CacheReadTokens
+		evs[0].CacheWriteTokens = usage.CacheWriteTokens
+		evs[0].CostUSD = usage.CostUSD
+		return []PatchEvent{withSession(evs[0])}, true
+	}
+	for i := range evs {
+		if evs[i].Kind == "" {
+			evs[i].Kind = EventKindText
+		}
+		out = append(out, withSession(evs[i]))
+	}
+	return out, false
+}
+
 func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
-	tokIn, tokOut := extractClaudeTokenCounts(wire.Usage)
+	var usageEv PatchEvent
+	applyUsageToPatchEvent(&usageEv, wire.Usage, wire.TotalCostUSD)
 	tokDetail := formatClaudeTokensDetail(wire.Usage)
 	if wire.IsError {
 		detail := firstNonEmpty(strings.TrimSpace(wire.Result), strings.Join(wire.Errors, "; "), "claude run failed")
 		return []PatchEvent{withSession(PatchEvent{
-			Kind:      EventKindError,
-			Status:    "error",
-			Title:     "Agent error",
-			Detail:    detail,
-			TokensIn:  tokIn,
-			TokensOut: tokOut,
+			Kind:             EventKindError,
+			Status:           "error",
+			Title:            "Agent error",
+			Detail:           detail,
+			TokensIn:         usageEv.TokensIn,
+			TokensOut:        usageEv.TokensOut,
+			ContextTokens:    usageEv.ContextTokens,
+			ReasoningTokens:  usageEv.ReasoningTokens,
+			CacheReadTokens:  usageEv.CacheReadTokens,
+			CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD:          usageEv.CostUSD,
 		})}
 	}
 	var out []PatchEvent
 	if !d.sawClaudeStreamText && !d.sawClaudeAssistantText {
-		if r := strings.TrimSpace(wire.Result); r != "" {
-			evs := textOrNestedPatches(r)
-			if len(evs) == 1 && evs[0].Op == "" {
-				evs[0].Kind = EventKindText
-				evs[0].TokensIn = tokIn
-				evs[0].TokensOut = tokOut
-				return []PatchEvent{withSession(evs[0])}
-			}
-			for i := range evs {
-				if evs[i].Kind == "" {
-					evs[i].Kind = EventKindText
-				}
-				out = append(out, withSession(evs[i]))
-			}
+		if evs, done := claudeFallbackTextEvents(wire.Result, usageEv, withSession); done {
+			return evs
+		} else {
+			out = append(out, evs...)
 		}
 	}
-	if tokIn > 0 || tokOut > 0 {
+	if usageEv.TokensIn > 0 || usageEv.TokensOut > 0 || usageEv.CostUSD > 0 {
 		out = append(out, withSession(PatchEvent{
-			Kind:      EventKindActivity,
-			Status:    "finish",
-			Title:     "Step finished",
-			Detail:    tokDetail,
-			TokensIn:  tokIn,
-			TokensOut: tokOut,
+			Kind:             EventKindActivity,
+			Status:           "finish",
+			Title:            "Step finished",
+			Detail:           tokDetail,
+			TokensIn:         usageEv.TokensIn,
+			TokensOut:        usageEv.TokensOut,
+			ContextTokens:    usageEv.ContextTokens,
+			ReasoningTokens:  usageEv.ReasoningTokens,
+			CacheReadTokens:  usageEv.CacheReadTokens,
+			CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD:          usageEv.CostUSD,
 		}))
 	}
 	return out
-}
-
-func extractClaudeTokenCounts(raw json.RawMessage) (int, int) {
-	tm, ok := parseTokenMetrics(raw)
-	if !ok {
-		return 0, 0
-	}
-	var extra struct {
-		CacheCreation float64 `json:"cache_creation_input_tokens"`
-	}
-	_ = json.Unmarshal(raw, &extra)
-	return int(tm.in + tm.cacheRead + extra.CacheCreation), int(tm.out + tm.think)
 }
 
 func formatClaudeTokensDetail(raw json.RawMessage) string {

@@ -49,7 +49,6 @@ func TestParallelPoolConcurrency(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[int]bool{}
 	for i := 0; i < 6; i++ {
-		i := i
 		require.NoError(t, p.Submit(ctx, "discuss", func(_ context.Context) error {
 			c := cur.Add(1)
 			for {
@@ -106,14 +105,14 @@ func initIssueRepo(t *testing.T) string {
 	created, err := st.Create(ctx, issuestore.CreateInput{Title: "Build me", Body: "body", Kind: "task"})
 	require.NoError(t, err)
 	require.NotEmpty(t, created.ID)
-	st.Close()
+	closeQuiet(st)
 	// Keep repo path; return repo + issue id via lookup.
 	issues, err := func() ([]issuestore.Issue, error) {
-		s2, err := issuestore.Open(ctx, repo)
-		if err != nil {
-			return nil, err
+		s2, serr := issuestore.Open(ctx, repo)
+		if serr != nil {
+			return nil, serr
 		}
-		defer s2.Close()
+		defer closeQuiet(s2)
 		return s2.List(ctx, "")
 	}()
 	require.NoError(t, err)
@@ -134,7 +133,7 @@ func TestSequentialQueueFIFOAndClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, list)
 	issueID := list[0].ID
-	st.Close()
+	closeQuiet(st)
 
 	th, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "task", Title: "T"})
 	require.NoError(t, err)
@@ -151,16 +150,18 @@ func TestSequentialQueueFIFOAndClaim(t *testing.T) {
 	var events []QueueEvent
 	q := NewSequentialQueue(func(ev QueueEvent) { events = append(events, ev) }, exec)
 
-	j1, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID, IssueID: issueID, Kind: "build"})
+	j1, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID,
+		IssueID: issueID, Kind: "build"})
 	require.NoError(t, err)
 	j2, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID, Kind: "build"})
 	require.NoError(t, err)
-	j3, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID, IssueID: issueID, Kind: "verify"})
+	j3, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID,
+		IssueID: issueID, Kind: "verify"})
 	require.NoError(t, err)
 
 	require.Error(t, func() error {
-		_, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{Kind: "discuss", Lane: "parallel"})
-		return err
+		_, cerr := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{Kind: "discuss", Lane: "parallel"})
+		return cerr
 	}())
 
 	require.NoError(t, q.ProcessBoard(ctx, b.ID))
@@ -170,8 +171,8 @@ func TestSequentialQueueFIFOAndClaim(t *testing.T) {
 	mu.Unlock()
 
 	for _, id := range []string{j1.ID, j2.ID, j3.ID} {
-		got, err := canvasstore.GetQueueJob(ctx, id)
-		require.NoError(t, err)
+		got, gerr := canvasstore.GetQueueJob(ctx, id)
+		require.NoError(t, gerr)
 		assert.Equal(t, canvasstore.QueueStatusDone, got.Status)
 		require.Contains(t, got.LogText, "log-")
 	}
@@ -181,7 +182,7 @@ func TestSequentialQueueFIFOAndClaim(t *testing.T) {
 	iss, err := st2.Get(ctx, issueID)
 	require.NoError(t, err)
 	assert.Equal(t, "done", iss.Status, "verify success closes the issue")
-	st2.Close()
+	closeQuiet(st2)
 
 	// Events cover running/done + issue claim/close.
 	kinds := map[string]int{}
@@ -235,7 +236,7 @@ func TestSequentialQueueOneActivePerRepo(t *testing.T) {
 		return "ok", "", nil
 	})
 	for i := 0; i < 4; i++ {
-		_, err := Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID, Kind: "build"})
+		_, err = Enqueue(ctx, b.ID, canvasstore.QueueJobInput{RepoPath: repo, ThoughtID: th.ID, Kind: "build"})
 		require.NoError(t, err)
 	}
 	// Concurrent drains on the same repo must never overlap.
@@ -244,7 +245,9 @@ func TestSequentialQueueOneActivePerRepo(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = q.ProcessBoard(context.Background(), b.ID)
+			if perr := q.ProcessBoard(context.Background(), b.ID); perr != nil {
+				t.Error(perr)
+			}
 		}()
 	}
 	wg.Wait()
@@ -348,12 +351,17 @@ func TestRollupOutcomeWithMemory(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
 	_, b := setupBoard(t, ctx)
-	discuss, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "discuss", Title: "Auth design", Body: "use JWT with rotation"})
+	discuss, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "discuss", Title: "Auth design", Body: "use JWT with rotation",
+	})
 	require.NoError(t, err)
-	target, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "thread", Title: "Main thread", Body: "base"})
+	target, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "thread", Title: "Main thread", Body: "base",
+	})
 	require.NoError(t, err)
 
-	out, err := RollupOutcome(ctx, b.ID, discuss.ID, target.ID, RollupOptions{Summary: "decided JWT", PersistMemory: true, MemoryTitle: "Auth decision"})
+	out, err := RollupOutcome(ctx, b.ID, discuss.ID, target.ID,
+		RollupOptions{Summary: "decided JWT", PersistMemory: true, MemoryTitle: "Auth decision"})
 	require.NoError(t, err)
 	require.NotEmpty(t, out.ID)
 	assert.Equal(t, canvasstore.OutcomeStatusRolledUp, out.Status)
@@ -395,8 +403,14 @@ func TestRollupOutcomeValidation(t *testing.T) {
 	_, b := setupBoard(t, ctx)
 	a, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "discuss", Title: "A", Body: "x"})
 	require.NoError(t, err)
-	require.Error(t, func() error { _, err := RollupOutcome(ctx, b.ID, a.ID, a.ID, RollupOptions{Summary: "s"}); return err }())
-	require.Error(t, func() error { _, err := RollupOutcome(ctx, b.ID, "missing", a.ID, RollupOptions{Summary: "s"}); return err }())
+	require.Error(t, func() error {
+		_, rerr := RollupOutcome(ctx, b.ID, a.ID, a.ID, RollupOptions{Summary: "s"})
+		return rerr
+	}())
+	require.Error(t, func() error {
+		_, rerr := RollupOutcome(ctx, b.ID, "missing", a.ID, RollupOptions{Summary: "s"})
+		return rerr
+	}())
 	empty, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "discuss", Title: "E", Body: ""})
 	require.NoError(t, err)
 	_ = empty
@@ -408,16 +422,23 @@ func TestTriageDropItems(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
 	projectID, b := setupBoard(t, ctx)
-	th, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "thread", Title: "Auth service", Body: "JWT rotation redis"})
+	th, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "thread", Title: "Auth service", Body: "JWT rotation redis",
+	})
 	require.NoError(t, err)
 	_, err = canvasstore.CreateBranch(ctx, b.ID, "auth", "", "")
 	require.NoError(t, err)
 
-	d1, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID, Body: "Auth must never store passwords in plain text", Status: "unsorted"})
+	d1, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID,
+		Body: "Auth must never store passwords in plain text", Status: "unsorted"})
 	require.NoError(t, err)
-	d2, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID, Body: "completely unrelated cooking recipe pasta", Status: "unsorted"})
+	d2, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID,
+		Body: "completely unrelated cooking recipe pasta", Status: "unsorted"})
 	require.NoError(t, err)
-	d3, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID, Body: "JWT rotation needs refresh token handling in auth service", Status: "unsorted"})
+	d3, err := canvasstore.CreateDropItem(ctx, projectID, canvasstore.DropItemInput{BoardID: b.ID,
+		Body:   "JWT rotation needs refresh token handling in auth service",
+		Status: "unsorted",
+	})
 	require.NoError(t, err)
 
 	sugs, err := TriageDropItems(ctx, b.ID)
@@ -437,8 +458,8 @@ func TestTriageDropItems(t *testing.T) {
 
 	require.NoError(t, ApplyTriageSuggestions(ctx, b.ID, sugs))
 	for _, id := range []string{d1.ID, d2.ID, d3.ID} {
-		got, err := canvasstore.GetDropItem(ctx, id)
-		require.NoError(t, err)
+		got, gerr := canvasstore.GetDropItem(ctx, id)
+		require.NoError(t, gerr)
 		assert.Equal(t, canvasstore.DropStatusTriaged, got.Status)
 	}
 	// new_root created a thought.
@@ -455,8 +476,15 @@ func TestScanImproveItems(t *testing.T) {
 	_, b := setupBoard(t, ctx)
 	repo := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n// TODO: refactor this\nfunc main() {}\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "secret.go"), []byte("package main\nvar password = \"123\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "main.go"),
+		[]byte("package main\n// TODO: refactor this\nfunc main() {}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "secret.go"),
+		[]byte("package main\nvar password = \"123\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "clean.go"),
+		[]byte("package main\n// perform perfect check\nfunc perform() {}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "widget.tsx"),
+		[]byte("export function Widget() { return <div dangerouslySetInnerHTML={{ __html: 'x' }} />; }\n"),
+		0o644))
 
 	items, err := ScanImproveItems(ctx, b.ID, repo)
 	require.NoError(t, err)
@@ -464,18 +492,57 @@ func TestScanImproveItems(t *testing.T) {
 	cats := map[string]bool{}
 	for _, it := range items {
 		cats[it.Category] = true
+		if it.FilePath != "" {
+			assert.NotEmpty(t, it.CodeSnippet, "expected non-empty snippet for %s", it.Title)
+			assert.GreaterOrEqual(t, it.LineStart, 1)
+			assert.GreaterOrEqual(t, it.LineEnd, it.LineStart)
+		}
+		if it.Category == canvasstore.ImproveCategoryPerformance {
+			assert.NotContains(t, it.Title, "clean.go", "perform/perfect words must not trigger performance false positive")
+		}
 	}
 	require.True(t, cats["tests"] || cats["tech-debt"], "expected tests or tech-debt, got %v", cats)
+	require.True(t, cats["security"], "expected security findings for password and dangerouslySetInnerHTML, got %v", cats)
 
-	// Import as root.
-	th, err := ImportImproveAsRoot(ctx, b.ID, items[0].ID, false, "")
+	// Re-scanning the same repo must deduplicate (0 net-new rows).
+	rescan, err := ScanImproveItems(ctx, b.ID, repo)
+	require.NoError(t, err)
+	assert.Empty(t, rescan, "re-scan must not duplicate existing items")
+
+	// Dismissing an item and re-scanning must NOT resurrect it.
+	dismissTarget := items[0]
+	_, err = canvasstore.UpdateImproveItem(ctx, dismissTarget.ID, canvasstore.ImproveItemInput{
+		RepoPath: dismissTarget.RepoPath, Category: dismissTarget.Category, Title: dismissTarget.Title,
+		Rationale: dismissTarget.Rationale, FilePath: dismissTarget.FilePath,
+		LineStart: dismissTarget.LineStart, LineEnd: dismissTarget.LineEnd,
+		CodeSnippet: dismissTarget.CodeSnippet, Status: canvasstore.ImproveStatusDismissed,
+	})
+	require.NoError(t, err)
+	rescanAfterDismiss, err := ScanImproveItems(ctx, b.ID, repo)
+	require.NoError(t, err)
+	assert.Empty(t, rescanAfterDismiss, "dismissed item must not be resurrected by scan")
+
+	// Import as root + idempotency check.
+	importTarget := items[1]
+	th, err := ImportImproveAsRoot(ctx, b.ID, importTarget.ID, false, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, th.ID)
 	assert.Equal(t, canvasstore.ThoughtKindRoot, th.Kind)
-	stored, err := canvasstore.GetImproveItem(ctx, items[0].ID)
+	stored, err := canvasstore.GetImproveItem(ctx, importTarget.ID)
 	require.NoError(t, err)
 	assert.Equal(t, canvasstore.ImproveStatusImported, stored.Status)
 	require.NotNil(t, stored.RootThoughtID)
+
+	// Calling ImportImproveAsRoot a second time without createIssue must return the same thought.
+	thAgain, err := ImportImproveAsRoot(ctx, b.ID, importTarget.ID, false, "")
+	require.NoError(t, err)
+	assert.Equal(t, th.ID, thAgain.ID)
+
+	// Calling ImportImproveAsRoot with createIssue=true on an already-imported item attaches issue to existing thought.
+	thWithIssue, err := ImportImproveAsRoot(ctx, b.ID, importTarget.ID, true, repo)
+	require.NoError(t, err)
+	assert.Equal(t, th.ID, thWithIssue.ID)
+	require.NotNil(t, thWithIssue.IssueID)
 
 	// Nested backslash/special-char file_path must still produce valid JSON file_refs.
 	nested, err := canvasstore.CreateImproveItem(ctx, b.ID, canvasstore.ImproveItemInput{
@@ -497,6 +564,10 @@ func TestScanImproveFallback(t *testing.T) {
 	items, err := ScanImproveItems(ctx, b.ID, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, items, "fallback must emit items for empty repo")
+
+	again, err := ScanImproveItems(ctx, b.ID, "")
+	require.NoError(t, err)
+	assert.Empty(t, again, "fallback scan must also deduplicate on repeat")
 }
 
 // --- OpenIssueAsRoot -------------------------------------------------------
@@ -508,9 +579,10 @@ func TestOpenIssueAsRoot(t *testing.T) {
 	repo := t.TempDir()
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	created, err := st.Create(ctx, issuestore.CreateInput{Title: "Explore auth", Body: "deep dive", Acceptance: "done when JWT works", Kind: "task"})
+	created, err := st.Create(ctx, issuestore.CreateInput{Title: "Explore auth", Body: "deep dive",
+		Acceptance: "done when JWT works", Kind: "task"})
 	require.NoError(t, err)
-	st.Close()
+	closeQuiet(st)
 
 	th, err := OpenIssueAsRoot(ctx, b.ID, repo, created.ID)
 	require.NoError(t, err)
@@ -582,7 +654,7 @@ func TestSequentialQueueCancelActiveJobAndProgressEvents(t *testing.T) {
 	require.Equal(t, j1.ID, activeID)
 	require.True(t, CancelActiveJob(j1.ID))
 
-	_ = <-doneCh
+	require.NoError(t, <-doneCh)
 
 	got1, err := canvasstore.GetQueueJob(ctx, j1.ID)
 	require.NoError(t, err)
@@ -626,7 +698,7 @@ func TestEnqueueLinksCanvasBuildNodeAndIssue(t *testing.T) {
 	require.NoError(t, err)
 	issues, err := st.List(ctx, "")
 	require.NoError(t, err)
-	st.Close()
+	closeQuiet(st)
 	require.NotEmpty(t, issues)
 	existingIssueID := issues[0].ID
 
@@ -684,7 +756,8 @@ func TestEnqueueLinksCanvasBuildNodeAndIssue(t *testing.T) {
 	assert.Equal(t, unlinkedFeature.ID, *vOnly.ThoughtID)
 	assert.Nil(t, vOnly.IssueID, "verify alone must not spawn an auto-tracked task issue")
 
-	// 5. Enqueue build from Graph spec without issue -> attaches job directly to spec and smart-creates feature issue with spec body.
+	// 5. Enqueue build from Graph spec without issue -> attaches job directly to spec
+	// and smart-creates feature issue with spec body.
 	specTh, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
 		Kind:  canvasstore.ThoughtKindSpec,
 		Title: "Checkout Spec",
@@ -704,7 +777,7 @@ func TestEnqueueLinksCanvasBuildNodeAndIssue(t *testing.T) {
 	stCheck, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
 	createdSpecIssue, err := stCheck.Get(ctx, *gBuild1.IssueID)
-	stCheck.Close()
+	closeQuiet(stCheck)
 	require.NoError(t, err)
 	assert.Equal(t, "feature", createdSpecIssue.Kind)
 	assert.Equal(t, "Implement checkout flow", createdSpecIssue.Body)
@@ -808,7 +881,7 @@ func TestProcessBoardWorktreeIsolationParallelBuilds(t *testing.T) {
 	repo := t.TempDir()
 	runGit := func(args ...string) {
 		t.Helper()
-		cmd := osexec.Command("git", args...)
+		cmd := osexec.CommandContext(ctx, "git", args...)
 		cmd.Dir = repo
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "git %v: %s", args, string(out))
@@ -820,7 +893,8 @@ func TestProcessBoardWorktreeIsolationParallelBuilds(t *testing.T) {
 	runGit("add", "base.txt")
 	runGit("commit", "-m", "init")
 
-	var cur, maxSeen atomic.Int32
+	var cur, maxSeen, arrived atomic.Int32
+	bothArrived := make(chan struct{})
 	q := NewSequentialQueue(nil, func(_ context.Context, job canvasstore.QueueJob) (string, string, error) {
 		c := cur.Add(1)
 		for {
@@ -830,8 +904,15 @@ func TestProcessBoardWorktreeIsolationParallelBuilds(t *testing.T) {
 			}
 		}
 		require.NotEmpty(t, job.WorktreePath, "isolated build must receive worktree path")
-		require.NoError(t, os.WriteFile(filepath.Join(job.WorktreePath, "base.txt"), []byte("changed by "+job.ID+"\n"), 0o644))
-		time.Sleep(200 * time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(job.WorktreePath, "base.txt"),
+			[]byte("changed by "+job.ID+"\n"), 0o644))
+		if arrived.Add(1) == 2 {
+			close(bothArrived)
+		}
+		select {
+		case <-bothArrived:
+		case <-time.After(5 * time.Second):
+		}
 		cur.Add(-1)
 		return "done in wt", "", nil
 	})
@@ -899,9 +980,12 @@ func TestBoardPauseResumeMidRunWakeAndOrphanRecovery(t *testing.T) {
 	close(release1)
 	require.NoError(t, <-doneCh)
 
-	got1, _ := canvasstore.GetQueueJob(ctx, j1.ID)
-	got2, _ := canvasstore.GetQueueJob(ctx, j2.ID)
-	got3, _ := canvasstore.GetQueueJob(ctx, j3.ID)
+	got1, gerr1 := canvasstore.GetQueueJob(ctx, j1.ID)
+	require.NoError(t, gerr1)
+	got2, gerr2 := canvasstore.GetQueueJob(ctx, j2.ID)
+	require.NoError(t, gerr2)
+	got3, gerr3 := canvasstore.GetQueueJob(ctx, j3.ID)
+	require.NoError(t, gerr3)
 	assert.Equal(t, canvasstore.QueueStatusDone, got1.Status)
 	assert.Equal(t, canvasstore.QueueStatusQueued, got2.Status, "paused board must not dispatch j2")
 	assert.Equal(t, canvasstore.QueueStatusQueued, got3.Status, "paused board must not dispatch j3")
@@ -911,18 +995,22 @@ func TestBoardPauseResumeMidRunWakeAndOrphanRecovery(t *testing.T) {
 	assert.False(t, st.Paused)
 	require.NoError(t, q.ProcessBoard(ctx, b.ID))
 
-	got2, _ = canvasstore.GetQueueJob(ctx, j2.ID)
-	got3, _ = canvasstore.GetQueueJob(ctx, j3.ID)
+	got2, gerr := canvasstore.GetQueueJob(ctx, j2.ID)
+	require.NoError(t, gerr)
+	got3, gerr = canvasstore.GetQueueJob(ctx, j3.ID)
+	require.NoError(t, gerr)
 	assert.Equal(t, canvasstore.QueueStatusDone, got2.Status)
 	assert.Equal(t, canvasstore.QueueStatusDone, got3.Status)
 
 	// Startup orphan recovery test.
-	orphan, err := canvasstore.CreateQueueJob(ctx, b.ID, canvasstore.QueueJobInput{Kind: "build", Status: "running", Title: "Orphan"})
+	orphan, err := canvasstore.CreateQueueJob(ctx, b.ID,
+		canvasstore.QueueJobInput{Kind: "build", Status: "running", Title: "Orphan"})
 	require.NoError(t, err)
 	recovered, err := RecoverOrphanedRunningJobs(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, recovered)
-	gotOrphan, _ := canvasstore.GetQueueJob(ctx, orphan.ID)
+	gotOrphan, oerr := canvasstore.GetQueueJob(ctx, orphan.ID)
+	require.NoError(t, oerr)
 	assert.Equal(t, canvasstore.QueueStatusFailed, gotOrphan.Status)
 	assert.Contains(t, gotOrphan.ErrorText, "interrupted:")
 }

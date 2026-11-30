@@ -373,7 +373,7 @@ func TestBuildFeatureGantt_IssueLifecycleMilestones(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.CloseIssue(ctx, iss.ID, "done")
 	require.NoError(t, err)
-	st.Close()
+	closeQuiet(st)
 
 	proj, err := canvasstore.CreateProject(ctx, "IssueProj", repoDir)
 	require.NoError(t, err)

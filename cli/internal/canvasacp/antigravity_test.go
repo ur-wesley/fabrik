@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -27,7 +28,9 @@ func TestAntigravityListModelsParsesTabSeparated(t *testing.T) {
 	f := &exec.Fake{
 		Path: map[string]bool{"agy": true},
 		Outputs: map[string]string{
-			"agy models": "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n",
+			"agy models": "Fetching available models...\n" +
+				"gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n" +
+				"claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n",
 		},
 	}
 	a := NewAntigravityAdapter(f)
@@ -84,7 +87,8 @@ func TestAntigravityAccessEffortAndResumeArgs(t *testing.T) {
 		AccessMode:        "full",
 		ProviderSessionID: "conv-99",
 	}
-	args := antigravityRunArgsWithOptions(h, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "check repo", "/rt")
+	args := antigravityRunArgsWithOptions(h,
+		AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "check repo", "/rt")
 	assert.Contains(t, args, "--add-dir")
 	assert.Contains(t, args, "/rt")
 	assert.Contains(t, args, "--agent")
@@ -119,11 +123,24 @@ func TestAntigravitySendStreamsAndTracksSessionID(t *testing.T) {
 	wantArgs := antigravityRunArgsWithOptions(h, AdapterOptions{}, "check repo", dir)
 	streamOut := strings.Join([]string{
 		`{"event":"init","conversation_id":"conv-abc-123","init":{"model":"gemini-3.8-flash-high"}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Checking "}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"board.","usage":{"input_tokens":1200,"output_tokens":45,"thinking_tokens":10,"cache_read_tokens":300,"total_tokens":1245}}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"fabrik","ToolName":"canvas_patch","Arguments":{"board_id":"board-1"}}}}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123","step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool","duration_seconds":0.25,"tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"fabrik","ToolName":"canvas_patch","Arguments":{"board_id":"board-1"}},"output":"ok"}}}`,
-		`{"event":"result","result":{"conversation_id":"conv-abc-123","status":"SUCCESS","response":"Checking board.","duration_seconds":1.2,"usage":{"input_tokens":1200,"output_tokens":45}}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123",` +
+			`"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Checking "}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123",` +
+			`"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"board.",` +
+			`"usage":{"input_tokens":1200,"output_tokens":45,"thinking_tokens":10,` +
+			`"cache_read_tokens":300,"total_tokens":1245}}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123",` +
+			`"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool",` +
+			`"tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"fabrik",` +
+			`"ToolName":"canvas_patch","Arguments":{"board_id":"board-1"}}}}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-abc-123",` +
+			`"step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool",` +
+			`"duration_seconds":0.25,"tool_info":{"name":"call_mcp_tool",` +
+			`"parameters":{"ServerName":"fabrik","ToolName":"canvas_patch",` +
+			`"Arguments":{"board_id":"board-1"}},"output":"ok"}}}`,
+		`{"event":"result","result":{"conversation_id":"conv-abc-123","status":"SUCCESS",` +
+			`"response":"Checking board.","duration_seconds":1.2,` +
+			`"usage":{"input_tokens":1200,"output_tokens":45}}}`,
 	}, "\n")
 
 	r := &dirCaptureRunner{
@@ -133,7 +150,9 @@ func TestAntigravitySendStreamsAndTracksSessionID(t *testing.T) {
 		},
 	}
 	a := NewAntigravityAdapter(r)
-	a.sessions[h.ID] = SessionHandle{ID: h.ID, Provider: ProviderAntigravity, BoardID: "board-1", Model: "gemini-3.8-flash-high"}
+	a.sessions[h.ID] = SessionHandle{
+		ID: h.ID, Provider: ProviderAntigravity, BoardID: "board-1", Model: "gemini-3.8-flash-high",
+	}
 
 	ch, err := a.Send(ctx, h, "check repo")
 	require.NoError(t, err)
@@ -166,7 +185,8 @@ func TestAntigravitySendStreamsAndTracksSessionID(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, []string{"Checking ", "board."}, textReplies, "result.response must not duplicate streamed text_deltas")
+	assert.Equal(t, []string{"Checking ", "board."}, textReplies,
+		"result.response must not duplicate streamed text_deltas")
 	assert.True(t, sawDirty)
 	assert.True(t, sawFinish)
 	assert.True(t, sawToolStart)

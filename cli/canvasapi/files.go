@@ -24,6 +24,7 @@ const (
 	maxWalkedProjectFiles   = 12000
 )
 
+//nolint:gochecknoglobals // ignore-lists are intentionally package-level and read-only.
 var ignoredProjectDirs = map[string]bool{
 	".git":         true,
 	"node_modules": true,
@@ -43,6 +44,7 @@ var ignoredProjectDirs = map[string]bool{
 	"obj":          true,
 }
 
+//nolint:gochecknoglobals // ignore-lists are intentionally package-level and read-only.
 var ignoredProjectExts = map[string]bool{
 	".exe":    true,
 	".dll":    true,
@@ -86,6 +88,25 @@ func resolveProjectRepoPath(boardID, repoPath string) string {
 		return ""
 	}
 	return strings.TrimSpace(*proj.RepoPath)
+}
+
+// scoredFile pairs a project file with its match score.
+type scoredFile struct {
+	file  ProjectFile
+	score int
+}
+
+// sortScoredFiles orders matches by score, then path length, then path.
+func sortScoredFiles(matches []scoredFile) {
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		if len(matches[i].file.Path) != len(matches[j].file.Path) {
+			return len(matches[i].file.Path) < len(matches[j].file.Path)
+		}
+		return matches[i].file.Path < matches[j].file.Path
+	})
 }
 
 func scoreProjectFile(relLower, nameLower, q string) int {
@@ -153,6 +174,7 @@ func ListProjectFiles(boardID, repoPath, query string, limit int) ([]ProjectFile
 		return []ProjectFile{}, nil
 	}
 	info, err := os.Stat(root)
+	//nolint:nilerr // missing or unreadable directories yield empty results by contract.
 	if err != nil || !info.IsDir() {
 		return []ProjectFile{}, nil
 	}
@@ -162,15 +184,12 @@ func ListProjectFiles(boardID, repoPath, query string, limit int) ([]ProjectFile
 	q = strings.ReplaceAll(q, "\\", "/")
 	q = strings.TrimPrefix(q, "./")
 
-	type scoredFile struct {
-		file  ProjectFile
-		score int
-	}
 	var matches []scoredFile
 	walked := 0
 
-	_ = filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
+	werr := filepath.WalkDir(root, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			//nolint:nilerr // unreadable entries are skipped so one bad path cannot abort listing.
 			return nil
 		}
 		if fullPath == root {
@@ -196,6 +215,7 @@ func ListProjectFiles(boardID, repoPath, query string, limit int) ([]ProjectFile
 		}
 		relOS, err := filepath.Rel(root, fullPath)
 		if err != nil {
+			//nolint:nilerr // unresolvable paths are skipped so one bad entry cannot abort listing.
 			return nil
 		}
 		rel := filepath.ToSlash(relOS)
@@ -222,16 +242,11 @@ func ListProjectFiles(boardID, repoPath, query string, limit int) ([]ProjectFile
 		})
 		return nil
 	})
+	if werr != nil {
+		return []ProjectFile{}, werr
+	}
 
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		if len(matches[i].file.Path) != len(matches[j].file.Path) {
-			return len(matches[i].file.Path) < len(matches[j].file.Path)
-		}
-		return matches[i].file.Path < matches[j].file.Path
-	})
+	sortScoredFiles(matches)
 
 	if len(matches) > limit {
 		matches = matches[:limit]

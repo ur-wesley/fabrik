@@ -259,8 +259,8 @@ func TestClusterSortOnlyMoveLayout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, edges, "cluster must not create edges")
 	for _, want := range []canvasstore.Thought{beforeA, beforeB, beforeC} {
-		got, err := canvasstore.GetThought(ctx, want.ID)
-		require.NoError(t, err)
+		got, gerr := canvasstore.GetThought(ctx, want.ID)
+		require.NoError(t, gerr)
 		assert.Equal(t, want.Title, got.Title)
 		assert.Equal(t, want.Body, got.Body)
 		assert.Equal(t, want.Kind, got.Kind)
@@ -347,13 +347,16 @@ func TestProviderAssistedSuggestAndApply(t *testing.T) {
 	// SuggestSplit is read-only: thought count unchanged.
 	nBefore, err := canvasstore.ListThoughts(ctx, boardID)
 	require.NoError(t, err)
-	parts, err := SuggestSplit(ctx, SplitSuggestRequest{Provider: fake, BoardID: boardID, ThoughtID: x.ID, Model: model, Instruction: "break it down"})
+	parts, err := SuggestSplit(ctx, SplitSuggestRequest{
+		Provider: fake, BoardID: boardID, ThoughtID: x.ID, Model: model,
+		Instruction: "break it down",
+	})
 	require.NoError(t, err)
 	require.NotEmpty(t, parts)
 	for _, p := range parts {
 		assert.NotEmpty(t, p.Title)
-		_, err := canvasstore.NormalizeThoughtKind(p.Kind)
-		require.NoError(t, err, "suggested kind must be a thought kind")
+		_, kerr := canvasstore.NormalizeThoughtKind(p.Kind)
+		require.NoError(t, kerr, "suggested kind must be a thought kind")
 	}
 	nAfter, err := canvasstore.ListThoughts(ctx, boardID)
 	require.NoError(t, err)
@@ -401,7 +404,10 @@ func TestProviderAssistedSuggestAndApply(t *testing.T) {
 	}
 	assert.True(t, seen[x.ID] && seen[y.ID])
 
-	spatch, err := SortBoardWithProvider(ctx, SortBoardRequest{BoardID: boardID, Provider: fake, Model: model, Instruction: "order them", Mode: "flow"})
+	spatch, err := SortBoardWithProvider(ctx, SortBoardRequest{
+		BoardID: boardID, Provider: fake, Model: model,
+		Instruction: "order them", Mode: "flow",
+	})
 	require.NoError(t, err)
 	require.Len(t, spatch, len(parts)+2)
 	for i, p := range spatch {
@@ -425,23 +431,33 @@ func TestProviderValidation(t *testing.T) {
 	th := mkThought(t, ctx, boardID, "idea", "Solo", "s")
 	fake := canvasacp.NewFakeProvider("")
 
-	_, err := SuggestSplit(ctx, SplitSuggestRequest{Provider: nil, BoardID: boardID, ThoughtID: th.ID, Model: "fake-default"})
+	_, err := SuggestSplit(ctx, SplitSuggestRequest{
+		Provider: nil, BoardID: boardID, ThoughtID: th.ID, Model: "fake-default",
+	})
 	require.Error(t, err)
-	_, err = SuggestSplit(ctx, SplitSuggestRequest{Provider: fake, BoardID: boardID, ThoughtID: th.ID, Model: "unknown-model"})
+	_, err = SuggestSplit(ctx, SplitSuggestRequest{
+		Provider: fake, BoardID: boardID, ThoughtID: th.ID, Model: "unknown-model",
+	})
 	require.Error(t, err, "unknown model rejected")
-	_, err = SuggestSplit(ctx, SplitSuggestRequest{Provider: fake, BoardID: boardID, ThoughtID: "missing", Model: "fake-default"})
+	_, err = SuggestSplit(ctx, SplitSuggestRequest{
+		Provider: fake, BoardID: boardID, ThoughtID: "missing", Model: "fake-default",
+	})
 	require.Error(t, err)
 
 	_, err = SuggestClusters(ctx, nil, boardID, "fake-default", "")
 	require.Error(t, err)
 	_, err = SuggestSortOrder(ctx, nil, boardID, "fake-default", "")
 	require.Error(t, err)
-	_, err = SortBoardWithProvider(ctx, SortBoardRequest{BoardID: boardID, Provider: fake, Model: "fake-default", Mode: "spiral"})
+	_, err = SortBoardWithProvider(ctx, SortBoardRequest{
+		BoardID: boardID, Provider: fake, Model: "fake-default", Mode: "spiral",
+	})
 	require.Error(t, err)
 }
 
 func TestParseSplitReplyPartsFallbacks(t *testing.T) {
-	jsonReply := "Here are the tasks:\n```json\n[{\"kind\":\"task\",\"title\":\"Add API\",\"body\":\"Expose endpoint\"},{\"title\":\"Add UI\",\"body\":\"Wire button\"}]\n```"
+	jsonReply := "Here are the tasks:\n```json\n" +
+		`[{"kind":"task","title":"Add API","body":"Expose endpoint"},` +
+		`{"title":"Add UI","body":"Wire button"}]` + "\n```"
 	parts := parseSplitReplyParts(jsonReply, canvasstore.ThoughtKindTask)
 	require.Len(t, parts, 2)
 	assert.Equal(t, canvasstore.ThoughtKindTask, parts[0].Kind)

@@ -190,8 +190,9 @@ func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCode
 			template: "agents/canvas-queue.md",
 		},
 		{
-			name:     "visualize",
-			desc:     "GUI-only visual synthesis subagent: returns inline mermaid diagrams or fabrik-widget HTML/SVG elements and dashboards.",
+			name: "visualize",
+			desc: "GUI-only visual synthesis subagent: returns inline mermaid diagrams or " +
+				"fabrik-widget HTML/SVG elements and dashboards.",
 			mode:     "subagent",
 			perm:     subagentReadPerm,
 			template: "agents/visualize.md",
@@ -286,17 +287,65 @@ func buildOpenCodeOverrideJSON(repoPath string) ([]byte, error) {
 }
 
 func openCodeConfigOverrideContent(dir string) ([]byte, error) {
-	if raw, err := os.ReadFile(filepath.Join(dir, "override.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+	//nolint:gosec // G304: override.json is read from our own runtime dir.
+	clean := filepath.Clean(filepath.Join(dir, "override.json"))
+	if raw, err := os.ReadFile(clean); err == nil && len(bytes.TrimSpace(raw)) > 0 {
 		return bytes.TrimSpace(raw), nil
 	}
 	return buildOpenCodeOverrideJSON("")
 }
 
+func openCodeMCPMaps(repoPath string, profile RuntimeProfile) (fullMCP, overrideMCP map[string]any) {
+	fabrikEntry := fabrikMCPEntryWithEnabled(repoPath, isFabrikMCPEnabled(profile))
+	fullMCP = map[string]any{"fabrik": fabrikEntry}
+	overrideMCP = map[string]any{"fabrik": fabrikEntry}
+	for _, srv := range profile.MCPServers {
+		name := strings.TrimSpace(srv.Name)
+		if name == "" || strings.EqualFold(name, "fabrik") {
+			continue
+		}
+		ov, hasOv := profile.MCPOverrides[name]
+		enabled := srv.Enabled
+		if hasOv {
+			enabled = ov
+		}
+		if !enabled {
+			if hasOv {
+				disabledEntry := map[string]any{"enabled": false}
+				fullMCP[name] = disabledEntry
+				overrideMCP[name] = disabledEntry
+			}
+			continue
+		}
+		entry := map[string]any{"enabled": true}
+		if strings.TrimSpace(srv.URL) != "" {
+			entry["type"] = "remote"
+			entry["url"] = strings.TrimSpace(srv.URL)
+			if len(srv.Headers) > 0 {
+				entry["headers"] = srv.Headers
+			}
+		} else if len(srv.Command) > 0 {
+			entry["type"] = "local"
+			entry["command"] = srv.Command
+			if len(srv.Env) > 0 {
+				entry["environment"] = srv.Env
+			}
+		} else {
+			continue
+		}
+		fullMCP[name] = entry
+		if hasOv {
+			overrideMCP[name] = entry
+		}
+	}
+	return fullMCP, overrideMCP
+}
+
 func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimeProfile) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	fabrikMCP := fabrikMCPEntry(repoPath)
+	fullMCP, overrideMCP := openCodeMCPMaps(repoPath, profile)
 	agentMap, overrideAgents, err := openCodeCanvasAgentMaps(boardID, profile)
 	if err != nil {
 		return err
@@ -306,24 +355,20 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		"$schema":       "https://opencode.ai/config.json",
 		"default_agent": "canvas",
 		"agent":         agentMap,
-		"mcp": map[string]any{
-			"fabrik": fabrikMCP,
-		},
+		"mcp":           fullMCP,
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
-	if err := writeFileIfChanged(filepath.Join(dir, "opencode.json"), raw, 0o644); err != nil {
-		return err
+	if serr := writeFileIfChanged(filepath.Join(dir, "opencode.json"), raw, 0o644); serr != nil {
+		return serr
 	}
 	overrideDoc := map[string]any{
 		"default_agent": "canvas",
 		"agent":         overrideAgents,
-		"mcp": map[string]any{
-			"fabrik": fabrikMCP,
-		},
+		"mcp":           overrideMCP,
 	}
 	overrideRaw, err := json.Marshal(overrideDoc)
 	if err != nil {
@@ -332,8 +377,11 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 	if err := writeFileIfChanged(filepath.Join(dir, "override.json"), overrideRaw, 0o644); err != nil {
 		return err
 	}
+	if err := syncRuntimeSkills(filepath.Join(dir, ".opencode", "skills"), profile, false); err != nil {
+		return err
+	}
 	agentsDir := filepath.Join(dir, ".opencode", "agents")
-	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentsDir, 0o750); err != nil {
 		return err
 	}
 	for _, spec := range openCodeCanvasAgentSpecs(boardID, profile) {
@@ -345,7 +393,11 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 			return err
 		}
 	}
-	for _, name := range append([]string{agentdef.BuildOrchestratorOrchestrator, agentdef.BuildOrchestratorBuild}, agentdef.BuildSubagents...) {
+	names := append(
+		[]string{agentdef.BuildOrchestratorOrchestrator, agentdef.BuildOrchestratorBuild},
+		agentdef.BuildSubagents...,
+	)
+	for _, name := range names {
 		d, err := agentdef.Load(name)
 		if err != nil {
 			return err

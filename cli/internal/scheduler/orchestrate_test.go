@@ -83,15 +83,25 @@ func TestPlanAndEnqueueSubtreeBuildDiamondDAGAndFailurePolicies(t *testing.T) {
 	ctx := context.Background()
 	_, board := setupBoard(t, ctx)
 
-	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindSpec, Title: "Diamond Feature"})
+	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Diamond Feature",
+	})
 	require.NoError(t, err)
-	tA, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task A"})
+	tA, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task A",
+	})
 	require.NoError(t, err)
-	tB, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task B"})
+	tB, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task B",
+	})
 	require.NoError(t, err)
-	tC, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task C"})
+	tC, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task C",
+	})
 	require.NoError(t, err)
-	tD, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task D"})
+	tD, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task D",
+	})
 	require.NoError(t, err)
 
 	for _, child := range []string{tA.ID, tB.ID, tC.ID, tD.ID} {
@@ -143,11 +153,16 @@ func TestPlanAndEnqueueSubtreeBuildDiamondDAGAndFailurePolicies(t *testing.T) {
 	})
 	require.Error(t, q.ProcessBoard(ctx, board.ID))
 
-	gotA, _ := canvasstore.GetQueueJob(ctx, jA.ID)
-	gotB, _ := canvasstore.GetQueueJob(ctx, jB.ID)
-	gotC, _ := canvasstore.GetQueueJob(ctx, jC.ID)
-	gotD, _ := canvasstore.GetQueueJob(ctx, jD.ID)
-	gotV, _ := canvasstore.GetQueueJob(ctx, verifyJob.ID)
+	gotA, gerrA := canvasstore.GetQueueJob(ctx, jA.ID)
+	require.NoError(t, gerrA)
+	gotB, gerrB := canvasstore.GetQueueJob(ctx, jB.ID)
+	require.NoError(t, gerrB)
+	gotC, gerrC := canvasstore.GetQueueJob(ctx, jC.ID)
+	require.NoError(t, gerrC)
+	gotD, gerrD := canvasstore.GetQueueJob(ctx, jD.ID)
+	require.NoError(t, gerrD)
+	gotV, gerrV := canvasstore.GetQueueJob(ctx, verifyJob.ID)
+	require.NoError(t, gerrV)
 
 	assert.Equal(t, canvasstore.QueueStatusFailed, gotA.Status)
 	assert.Equal(t, canvasstore.QueueStatusDone, gotB.Status)
@@ -186,24 +201,34 @@ func TestPlanAndEnqueueSubtreeBuildResumesSkippingDoneAndClosed(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.CloseIssue(ctx, issClosed.ID, "already implemented")
 	require.NoError(t, err)
-	st.Close()
+	closeQuiet(st)
 
 	p, err := canvasstore.CreateProject(ctx, "ResumeProj", repo)
 	require.NoError(t, err)
 	board, err := canvasstore.CreateBoard(ctx, p.ID, "Resume Board")
 	require.NoError(t, err)
 
-	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindSpec, Title: "Sidebar"})
+	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Sidebar",
+	})
 	require.NoError(t, err)
-	tDone, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "General Sidebar component"})
+	tDone, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "General Sidebar component",
+	})
 	require.NoError(t, err)
-	tClosed, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Closed Issue Task"})
+	tClosed, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Closed Issue Task",
+	})
 	require.NoError(t, err)
 	_, err = canvasstore.LinkThoughtIssue(ctx, tClosed.ID, issClosed.ID, repo)
 	require.NoError(t, err)
-	tCancelled, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Smooth open/close animation"})
+	tCancelled, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Smooth open/close animation",
+	})
 	require.NoError(t, err)
-	tNext, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Keyboard shortcut"})
+	tNext, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Keyboard shortcut",
+	})
 	require.NoError(t, err)
 
 	for _, child := range []string{tDone.ID, tClosed.ID, tCancelled.ID, tNext.ID} {
@@ -229,7 +254,8 @@ func TestPlanAndEnqueueSubtreeBuildResumesSkippingDoneAndClosed(t *testing.T) {
 		Status: canvasstore.QueueStatusQueued, RunID: "cqr-prev",
 	})
 	require.NoError(t, err)
-	_, err = canvasstore.UpdateQueueJob(ctx, jCancel.ID, canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusCancelled})
+	_, err = canvasstore.UpdateQueueJob(ctx, jCancel.ID,
+		canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusCancelled})
 	require.NoError(t, err)
 
 	// Re-building subtree from spec must skip tDone and tClosed, queuing only tCancelled -> tNext -> Verify.
@@ -251,25 +277,32 @@ func TestPlanAndEnqueueSubtreeBuildAllTasksDoneRequeuesVerify(t *testing.T) {
 	ctx := context.Background()
 	_, board := setupBoard(t, ctx)
 
-	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindSpec, Title: "Sidebar"})
+	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Sidebar",
+	})
 	require.NoError(t, err)
-	t1, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task 1"})
+	t1, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task 1",
+	})
 	require.NoError(t, err)
 	_, err = canvasstore.CreateEdge(ctx, board.ID, spec.ID, t1.ID, canvasstore.EdgeKindImplements, false, 1)
 	require.NoError(t, err)
 
 	j1, err := Enqueue(ctx, board.ID, canvasstore.QueueJobInput{
-		ThoughtID: t1.ID, Title: t1.Title, Kind: canvasstore.QueueKindBuild, Status: canvasstore.QueueStatusQueued, RunID: "cqr-v1",
+		ThoughtID: t1.ID, Title: t1.Title, Kind: canvasstore.QueueKindBuild,
+		Status: canvasstore.QueueStatusQueued, RunID: "cqr-v1",
 	})
 	require.NoError(t, err)
 	_, err = canvasstore.UpdateQueueJob(ctx, j1.ID, canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusDone})
 	require.NoError(t, err)
 
 	jV, err := Enqueue(ctx, board.ID, canvasstore.QueueJobInput{
-		ThoughtID: spec.ID, Title: "Verify: Sidebar", Kind: canvasstore.QueueKindVerify, Status: canvasstore.QueueStatusQueued, RunID: "cqr-v1",
+		ThoughtID: spec.ID, Title: "Verify: Sidebar", Kind: canvasstore.QueueKindVerify,
+		Status: canvasstore.QueueStatusQueued, RunID: "cqr-v1",
 	})
 	require.NoError(t, err)
-	_, err = canvasstore.UpdateQueueJob(ctx, jV.ID, canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusCancelled})
+	_, err = canvasstore.UpdateQueueJob(ctx, jV.ID,
+		canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusCancelled})
 	require.NoError(t, err)
 
 	res, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
@@ -353,9 +386,13 @@ func TestPlanAndEnqueueSubtreeBuildAndRetryPreserveOrchestration(t *testing.T) {
 	ctx := context.Background()
 	_, board := setupBoard(t, ctx)
 
-	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindSpec, Title: "Orch Feature"})
+	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Orch Feature",
+	})
 	require.NoError(t, err)
-	t1, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{Kind: canvasstore.ThoughtKindTask, Title: "Task 1"})
+	t1, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task 1",
+	})
 	require.NoError(t, err)
 	_, err = canvasstore.CreateEdge(ctx, board.ID, spec.ID, t1.ID, canvasstore.EdgeKindImplements, false, 1)
 	require.NoError(t, err)
@@ -372,10 +409,12 @@ func TestPlanAndEnqueueSubtreeBuildAndRetryPreserveOrchestration(t *testing.T) {
 	require.Len(t, out.Jobs, 2)
 	assert.Equal(t, canvasstore.BuildAgentOrchestrator, out.Jobs[0].Agent)
 	assert.Equal(t, []string{"explore", "builder", "security"}, out.Jobs[0].AllowedSubagents)
-	assert.Equal(t, map[string]string{"explore": "fast", "security": "claude-opus-4-1"}, out.Jobs[0].SubagentModels)
+	assert.Equal(t, map[string]string{"explore": "fast", "security": "claude-opus-4-1"},
+		out.Jobs[0].SubagentModels)
 	assert.Equal(t, "", out.Jobs[1].Agent)
 
-	_, err = canvasstore.UpdateQueueJob(ctx, out.Jobs[0].ID, canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusFailed, ErrorText: "boom"})
+	_, err = canvasstore.UpdateQueueJob(ctx, out.Jobs[0].ID,
+		canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusFailed, ErrorText: "boom"})
 	require.NoError(t, err)
 	retried, err := RetryFromJob(ctx, board.ID, out.Jobs[0].ID, false)
 	require.NoError(t, err)
@@ -432,7 +471,7 @@ func TestPlanAndEnqueueSubtreeBuildTracksInPlaceWithoutBuildNodes(t *testing.T) 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
 	allIssues, err := st.List(ctx, "")
-	st.Close()
+	closeQuiet(st)
 	require.NoError(t, err)
 	for _, iss := range allIssues {
 		assert.NotContains(t, iss.Title, "Verify:", "verify must not create an issue")

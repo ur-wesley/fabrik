@@ -29,12 +29,13 @@ type (
 	WorkflowNotifyEvent   = scheduler.WorkflowNotifyEvent
 )
 
+//nolint:gochecknoglobals // flow runtime wiring is intentionally process-wide and mutex-guarded.
 var (
-	flowSandboxBridge  = scheduler.NewSandboxBridge(nil)
-	flowEventEmitter   func(event string, data any)
-	flowNotifyHandler  func(scheduler.WorkflowNotifyEvent)
-	activeFlowRunsMu   sync.Mutex
-	activeFlowRuns     = map[string]context.CancelFunc{}
+	flowSandboxBridge = scheduler.NewSandboxBridge(nil)
+	flowEventEmitter  func(event string, data any)
+	flowNotifyHandler func(scheduler.WorkflowNotifyEvent)
+	activeFlowRunsMu  sync.Mutex
+	activeFlowRuns    = map[string]context.CancelFunc{}
 )
 
 // SetFlowSandboxEmitter wires Wails event emission for sandbox steps and live workflow progress.
@@ -142,8 +143,8 @@ type FlowStartInput struct {
 }
 
 type FlowStartResult struct {
-	Run      CanvasWorkflowRun `json:"run"`
 	Workflow CanvasWorkflow    `json:"workflow"`
+	Run      CanvasWorkflowRun `json:"run"`
 }
 
 func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
@@ -229,8 +230,12 @@ func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts sch
 		Emit: func(ev scheduler.WorkflowEvent) {
 			emitWorkflowEvent("canvas-workflow-step-stream", ev)
 			if ev.Status != scheduler.StepStatusRunning {
-				outJSON, _ := json.Marshal(ev.Output)
-				_ = canvasstore.UpsertWorkflowStepRun(context.Background(), canvasstore.WorkflowStepRun{
+				outJSON, merr := json.Marshal(ev.Output)
+				if merr != nil {
+					outJSON = []byte("null")
+				}
+				//nolint:errcheck,gosec // best-effort: step history persistence; the emitted event above carries progress.
+				canvasstore.UpsertWorkflowStepRun(context.Background(), canvasstore.WorkflowStepRun{
 					RunID:      run.ID,
 					NodeID:     ev.NodeID,
 					NodeKind:   ev.NodeKind,
@@ -244,7 +249,8 @@ func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts sch
 				})
 			}
 			if ev.Status == scheduler.StepStatusRunning || ev.Status == scheduler.StepStatusWaitingHuman {
-				_ = canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, "running", ev.NodeID, false)
+				//nolint:errcheck,gosec // best-effort: run status persistence; engine state carries truth.
+				canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, "running", ev.NodeID, false)
 			}
 		},
 	}
@@ -261,7 +267,8 @@ func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts sch
 			delete(activeFlowRuns, run.ID)
 			activeFlowRunsMu.Unlock()
 		}()
-		_ = canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, "running", opts.ResumeNode, false)
+		//nolint:errcheck,gosec // best-effort: run status persistence; the terminal emit below carries completion.
+		canvasstore.UpdateWorkflowRunStatus(runCtx, run.ID, "running", opts.ResumeNode, false)
 		runErr := engine.Run(runCtx, def, opts)
 		status := "passed"
 		lastNode := ""
@@ -275,7 +282,8 @@ func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts sch
 				status = "failed"
 			}
 		}
-		_ = canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, status, lastNode, status != "waiting_human")
+		//nolint:errcheck,gosec // best-effort: run status persistence; the terminal emit below carries completion.
+		canvasstore.UpdateWorkflowRunStatus(runCtx, run.ID, status, lastNode, status != "waiting_human")
 		emitWorkflowEvent("canvas-workflow-updated", map[string]string{
 			"id":          run.ID,
 			"status":      status,
@@ -304,7 +312,7 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 		rawProv = ""
 	}
 	provider, model := resolveQueueProviderAndModel(ctx, rawProv, "")
-	prov, err := providerFor(provider, model)
+	prov, err := providerFor(ctx, provider, model)
 	if err != nil {
 		return scheduler.StepOutput{}, err
 	}
@@ -329,6 +337,7 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	if err != nil {
 		return scheduler.StepOutput{}, err
 	}
+	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
 	var logBuf strings.Builder
 	var streamErr error
@@ -355,11 +364,14 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 		}
 	}
 	reply := strings.TrimSpace(logBuf.String())
-	payload, _ := json.Marshal(map[string]string{
+	payload, merr := json.Marshal(map[string]string{
 		"provider":        provider,
 		"model":           model,
 		"compiled_prompt": req.CompiledPrompt,
 	})
+	if merr != nil {
+		payload = []byte("{}")
+	}
 	return scheduler.StepOutput{
 		NodeID:  req.Node.ID,
 		Kind:    req.Node.Kind,

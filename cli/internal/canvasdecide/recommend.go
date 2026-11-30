@@ -12,18 +12,18 @@ import (
 // FieldRecommendation holds Jev's (or another hosted decision model's)
 // recommended answer and confidence for one QuestionField.
 type FieldRecommendation struct {
+	Probabilities     map[string]float64 `json:"probabilities,omitempty"`
 	Key               string             `json:"key"`
 	RecommendedValue  string             `json:"recommended_value,omitempty"`
 	RecommendedValues []string           `json:"recommended_values,omitempty"`
 	Confidence        float64            `json:"confidence,omitempty"`
-	Probabilities     map[string]float64 `json:"probabilities,omitempty"`
 }
 
 // QuestionRecommendation holds per-field recommendations for a QuestionRequest.
 type QuestionRecommendation struct {
+	Fields     map[string]FieldRecommendation `json:"fields"`
 	QuestionID string                         `json:"question_id"`
 	ModelKey   string                         `json:"model_key,omitempty"`
-	Fields     map[string]FieldRecommendation `json:"fields"`
 }
 
 // RecommendQuestion evaluates a QuestionRequest's choice and boolean fields
@@ -48,64 +48,7 @@ func RecommendQuestion(
 	questions := map[string]any{}
 	fieldKinds := map[string]string{}
 	for _, field := range question.Fields {
-		if field.Hidden || strings.TrimSpace(field.Key) == "" {
-			continue
-		}
-		instr := strings.TrimSpace(field.Title)
-		if instr == "" {
-			instr = field.Key
-		}
-		if desc := strings.TrimSpace(field.Description); desc != "" {
-			instr = instr + "\n" + desc
-		}
-		switch field.Type {
-		case "boolean":
-			q := map[string]any{
-				"type":         "noul",
-				"instructions": instr,
-			}
-			if modelKey == canvasstore.DecisionModelGemini {
-				q["criteria"] = map[string]string{
-					"true_description":  "Yes / enable / confirm",
-					"false_description": "No / skip / disable",
-				}
-			}
-			questions[field.Key] = q
-			fieldKinds[field.Key] = "boolean"
-
-		case "string", "multiselect":
-			if len(field.Options) < 2 {
-				continue
-			}
-			criteria := make(map[string]string, len(field.Options))
-			for _, opt := range field.Options {
-				val := strings.TrimSpace(opt.Value)
-				if val == "" {
-					continue
-				}
-				label := strings.TrimSpace(opt.Label)
-				if desc := strings.TrimSpace(opt.Description); desc != "" {
-					if label != "" {
-						label = label + " — " + desc
-					} else {
-						label = desc
-					}
-				}
-				if label == "" {
-					label = val
-				}
-				criteria[val] = label
-			}
-			if len(criteria) < 2 {
-				continue
-			}
-			questions[field.Key] = map[string]any{
-				"type":         "choice",
-				"instructions": instr,
-				"criteria":     criteria,
-			}
-			fieldKinds[field.Key] = field.Type
-		}
+		addFieldQuestions(modelKey, field, questions, fieldKinds)
 	}
 	if len(questions) == 0 {
 		return out, nil
@@ -158,10 +101,7 @@ func RecommendQuestion(
 }
 
 func selectRecommendationModel(full canvasstore.CanvasConfig) (string, canvasstore.DecisionModelConfig, string, bool) {
-	candidates := []string{canvasstore.DecisionModelJev, canvasstore.DecisionModelGemini}
-	if def := strings.TrimSpace(full.Decision.DefaultModel); def != "" && def != canvasstore.DecisionModelLocal && def != canvasstore.DecisionModelJev {
-		candidates = []string{canvasstore.DecisionModelJev, def, canvasstore.DecisionModelGemini}
-	}
+	candidates := recommendationCandidates(full)
 	for _, key := range candidates {
 		mc, ok := full.Decision.Models[key]
 		if !ok || !mc.Enabled || strings.TrimSpace(mc.Endpoint) == "" {
@@ -174,6 +114,86 @@ func selectRecommendationModel(full canvasstore.CanvasConfig) (string, canvassto
 		return key, mc, apiKey, true
 	}
 	return "", canvasstore.DecisionModelConfig{}, "", false
+}
+
+// addFieldQuestions appends the hosted questions for one form field,
+// skipping hidden, keyless, and under-specified fields.
+func addFieldQuestions(
+	modelKey string, field canvasacp.QuestionField, questions map[string]any, fieldKinds map[string]string,
+) {
+	if field.Hidden || strings.TrimSpace(field.Key) == "" {
+		return
+	}
+	instr := strings.TrimSpace(field.Title)
+	if instr == "" {
+		instr = field.Key
+	}
+	if desc := strings.TrimSpace(field.Description); desc != "" {
+		instr = instr + "\n" + desc
+	}
+	switch field.Type {
+	case "boolean":
+		q := map[string]any{
+			"type":         "noul",
+			"instructions": instr,
+		}
+		if modelKey == canvasstore.DecisionModelGemini {
+			q["criteria"] = map[string]string{
+				"true_description":  "Yes / enable / confirm",
+				"false_description": "No / skip / disable",
+			}
+		}
+		questions[field.Key] = q
+		fieldKinds[field.Key] = "boolean"
+	case "string", "multiselect":
+		criteria := choiceCriteria(field)
+		if len(criteria) < 2 {
+			return
+		}
+		questions[field.Key] = map[string]any{
+			"type":         "choice",
+			"instructions": instr,
+			"criteria":     criteria,
+		}
+		fieldKinds[field.Key] = field.Type
+	}
+}
+
+// choiceCriteria maps option values to display labels, dropping blanks.
+func choiceCriteria(field canvasacp.QuestionField) map[string]string {
+	if len(field.Options) < 2 {
+		return nil
+	}
+	criteria := make(map[string]string, len(field.Options))
+	for _, opt := range field.Options {
+		val := strings.TrimSpace(opt.Value)
+		if val == "" {
+			continue
+		}
+		label := strings.TrimSpace(opt.Label)
+		if desc := strings.TrimSpace(opt.Description); desc != "" {
+			if label != "" {
+				label = label + " — " + desc
+			} else {
+				label = desc
+			}
+		}
+		if label == "" {
+			label = val
+		}
+		criteria[val] = label
+	}
+	return criteria
+}
+
+// recommendationCandidates prefers Jev, then a custom configured default,
+// then Gemini. A bare local/empty default keeps the standard order.
+func recommendationCandidates(full canvasstore.CanvasConfig) []string {
+	def := strings.TrimSpace(full.Decision.DefaultModel)
+	if def != "" && def != canvasstore.DecisionModelLocal && def != canvasstore.DecisionModelJev {
+		return []string{canvasstore.DecisionModelJev, def, canvasstore.DecisionModelGemini}
+	}
+	return []string{canvasstore.DecisionModelJev, canvasstore.DecisionModelGemini}
 }
 
 func parseFieldRecommendation(key, kind string, raw map[string]any) FieldRecommendation {
@@ -190,8 +210,10 @@ func parseFieldRecommendation(key, kind string, raw map[string]any) FieldRecomme
 		return rec
 	}
 
-	choice, _ := raw["choice"].(string)
-	choice = strings.TrimSpace(choice)
+	choice, ok := raw["choice"].(string)
+	if ok {
+		choice = strings.TrimSpace(choice)
+	}
 	conf := floatVal(raw["confidence"])
 	probs := map[string]float64{}
 	if probsRaw, ok := raw["probabilities"].(map[string]any); ok {

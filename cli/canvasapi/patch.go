@@ -20,17 +20,17 @@ import (
 
 // createPayload is the PatchOpCreate schema: a new thought on the board.
 type createPayload struct {
+	Meta           any      `json:"meta"`
+	X              *float64 `json:"x,omitempty"`
+	Y              *float64 `json:"y,omitempty"`
 	BranchID       string   `json:"branch_id"`
 	ParentID       string   `json:"parent_id,omitempty"`
 	NearThoughtID  string   `json:"near_thought_id,omitempty"`
 	AfterThoughtID string   `json:"after_thought_id,omitempty"`
-	X              *float64 `json:"x,omitempty"`
-	Y              *float64 `json:"y,omitempty"`
 	Kind           string   `json:"kind"`
 	Title          string   `json:"title"`
 	Body           string   `json:"body"`
 	FileRefs       []string `json:"file_refs"`
-	Meta           any      `json:"meta"`
 }
 
 // splitPayload is the PatchOpSplit schema: child parts for one thought.
@@ -66,13 +66,13 @@ type linkPayload struct {
 }
 
 type updatePayload struct {
-	ThoughtID string   `json:"thought_id"`
+	Meta      any      `json:"meta"`
 	BranchID  *string  `json:"branch_id"`
 	Kind      *string  `json:"kind"`
 	Title     *string  `json:"title"`
 	Body      *string  `json:"body"`
+	ThoughtID string   `json:"thought_id"`
 	FileRefs  []string `json:"file_refs"`
-	Meta      any      `json:"meta"`
 }
 
 type deletePayload struct {
@@ -136,7 +136,10 @@ func ApplyPatchEvent(boardID, eventJSON string) (string, error) {
 	case canvasacp.PatchOpSort:
 		return applyPatchSort(ctx, boardID, ev.Payload)
 	default:
-		return "", fmt.Errorf("fabrik: invalid patch op %q (want create|split|merge|move|link|update|delete|branch|cluster|sort)", string(ev.Op))
+		return "", fmt.Errorf(
+			"fabrik: invalid patch op %q (want create|split|merge|move|link|update|delete|branch|cluster|sort)",
+			string(ev.Op),
+		)
 	}
 }
 
@@ -186,19 +189,19 @@ func applyPatchCreate(ctx context.Context, boardID string, raw json.RawMessage) 
 		anchor = strings.TrimSpace(p.AfterThoughtID)
 	}
 	if anchor != "" {
-		if _, err := loadBoardThought(ctx, boardID, anchor); err != nil {
-			return "", err
+		if _, lerr := loadBoardThought(ctx, boardID, anchor); lerr != nil {
+			return "", lerr
 		}
 	}
 	fileRefs := ""
 	if len(p.FileRefs) > 0 {
-		if b, err := json.Marshal(p.FileRefs); err == nil {
+		if b, merr := json.Marshal(p.FileRefs); merr == nil {
 			fileRefs = string(b)
 		}
 	}
 	meta := ""
 	if p.Meta != nil {
-		if b, err := json.Marshal(p.Meta); err == nil {
+		if b, merr := json.Marshal(p.Meta); merr == nil {
 			meta = string(b)
 		}
 	}

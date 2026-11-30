@@ -34,7 +34,9 @@ func TestListProjectFilesVirtualAndLinked(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "docs", "CANVAS.md"), []byte("# canvas"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "docs", "spec.pdf"), []byte("%PDF-1.4"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "docs", "diagram.png"), []byte{0x89, 'P', 'N', 'G'}, 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "src", "features", "chat-composer.tsx"), []byte("export {}"), 0o644))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(repo, "src", "features", "chat-composer.tsx"), []byte("export {}"), 0o644,
+	))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "node_modules", "pkg", "index.js"), []byte("ignored"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("ignored"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "app.exe"), []byte("binary"), 0o644))

@@ -256,23 +256,45 @@ func decodeGenericToolCall(raw []byte, withSession func(PatchEvent) PatchEvent) 
 	}
 }
 
-func deriveGenericCallTitle(tool, rawName string, inputRaw json.RawMessage, inputMap map[string]json.RawMessage, inputSummary string) string {
+func deriveGenericCallTitle(
+	tool, rawName string,
+	inputRaw json.RawMessage,
+	inputMap map[string]json.RawMessage,
+	inputSummary string,
+) string {
 	title := buildToolTitle(tool, "", "", inputMap)
-	if (title == tool || title == "") && len(inputRaw) > 0 {
-		if s := truncateRunes(rawToDisplayString(inputRaw), 80); strings.TrimSpace(s) != "" {
-			if inputSummary == "" {
-				title = fmt.Sprintf("%s %s", capitalizeTool(tool), s)
-			} else if title == tool && len([]rune(inputSummary)) <= 80 {
-				if isSubagentTool(tool) {
-					title = truncateRunes(inputSummary, 80)
-				} else if getJSONString(inputMap, "path", "filePath", "file", "pattern", "query", "command", "cmd") == "" {
-					title = fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(inputSummary, 60))
-				}
-			}
-		}
-	}
+	title = refineGenericTitle(tool, title, inputRaw, inputMap, inputSummary)
 	if title == "" {
 		return rawName
+	}
+	return title
+}
+
+// refineGenericTitle derives a title from raw input when the built title is
+// missing or just the tool name.
+func refineGenericTitle(
+	tool, title string,
+	inputRaw json.RawMessage,
+	inputMap map[string]json.RawMessage,
+	inputSummary string,
+) string {
+	if title != tool && title != "" || len(inputRaw) == 0 {
+		return title
+	}
+	s := truncateRunes(rawToDisplayString(inputRaw), 80)
+	if strings.TrimSpace(s) == "" {
+		return title
+	}
+	if inputSummary == "" {
+		return fmt.Sprintf("%s %s", capitalizeTool(tool), s)
+	}
+	if title == tool && len([]rune(inputSummary)) <= 80 {
+		if isSubagentTool(tool) {
+			return truncateRunes(inputSummary, 80)
+		}
+		if getJSONString(inputMap, "path", "filePath", "file", "pattern", "query", "command", "cmd") == "" {
+			return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(inputSummary, 60))
+		}
 	}
 	return title
 }

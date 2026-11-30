@@ -9,29 +9,30 @@ import (
 )
 
 const (
-	SandboxEventExec       = "canvas-workflow-sandbox-exec"
-	SandboxErrGUIRequired  = "fabrik: sandbox.unkernel requires Fabrik GUI (WebView2 JSPI); use fallback: host or run from gui"
+	SandboxEventExec = "canvas-workflow-sandbox-exec"
+	SandboxErrGUIRequired = "fabrik: sandbox.unkernel requires Fabrik GUI (WebView2 JSPI); " +
+		"use fallback: host or run from gui"
 )
 
 // SandboxExecRequest is sent to the WebView2 frontend.
 type SandboxExecRequest struct {
+	Config     map[string]any    `json:"config"`
+	Files      map[string]string `json:"files,omitempty"`
 	RunID      string            `json:"run_id"`
 	StepID     string            `json:"step_id"`
 	NodeID     string            `json:"node_id"`
 	RepoPath   string            `json:"repo_path"`
-	Config     map[string]any    `json:"config"`
 	MountPaths []string          `json:"mount_paths,omitempty"`
-	Files      map[string]string `json:"files,omitempty"`
 }
 
 // SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep.
 type SandboxExecResult struct {
-	StepID   string `json:"step_id"`
-	ExitCode int    `json:"exit_code"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	Error    string `json:"error,omitempty"`
 	Files    map[string]string `json:"files,omitempty"`
+	StepID   string            `json:"step_id"`
+	Stdout   string            `json:"stdout"`
+	Stderr   string            `json:"stderr"`
+	Error    string            `json:"error,omitempty"`
+	ExitCode int               `json:"exit_code"`
 }
 
 type sandboxWait struct {
@@ -40,9 +41,9 @@ type sandboxWait struct {
 
 // SandboxBridge coordinates sandbox steps between Go and the Wails UI.
 type SandboxBridge struct {
-	mu      sync.Mutex
 	waiters map[string]*sandboxWait
 	emit    func(event string, data any)
+	mu      sync.Mutex
 }
 
 func NewSandboxBridge(emit func(event string, data any)) *SandboxBridge {

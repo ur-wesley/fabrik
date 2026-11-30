@@ -16,15 +16,19 @@ type workingBackwards struct {
 	ReversalCost    string `json:"reversal_cost"`
 }
 
-func preparePromoteBranch(ctx context.Context, boardID, winnerBranchID string, spec PromoteSpec) (repo, disagreeFallback string, blocksPlan [][2]string, err error) {
+func preparePromoteBranch(
+	ctx context.Context,
+	boardID, winnerBranchID string,
+	spec PromoteSpec,
+) (repo, disagreeFallback string, blocksPlan [][2]string, err error) {
 	if boardID == "" {
 		return "", "", nil, fmt.Errorf("fabrik: board id is required")
 	}
 	if winnerBranchID == "" {
 		return "", "", nil, fmt.Errorf("fabrik: winner branch id is required")
 	}
-	if err := validateSpec(spec); err != nil {
-		return "", "", nil, err
+	if serr := validateSpec(spec); serr != nil {
+		return "", "", nil, serr
 	}
 	board, err := canvasstore.GetBoard(ctx, boardID)
 	if err != nil {
@@ -34,8 +38,8 @@ func preparePromoteBranch(ctx context.Context, boardID, winnerBranchID string, s
 	if err != nil {
 		return "", "", nil, err
 	}
-	if err := canvasstore.RequireRepo(project); err != nil {
-		return "", "", nil, err
+	if rerr := canvasstore.RequireRepo(project); rerr != nil {
+		return "", "", nil, rerr
 	}
 	repo = strings.TrimSpace(*project.RepoPath)
 	winner, err := canvasstore.GetBranch(ctx, winnerBranchID)
@@ -45,8 +49,8 @@ func preparePromoteBranch(ctx context.Context, boardID, winnerBranchID string, s
 	if winner.BoardID != boardID {
 		return "", "", nil, fmt.Errorf("fabrik: branch %s belongs to another board", winnerBranchID)
 	}
-	if err := validateThoughtRefs(ctx, boardID, spec); err != nil {
-		return "", "", nil, err
+	if verr := validateThoughtRefs(ctx, boardID, spec); verr != nil {
+		return "", "", nil, verr
 	}
 	disagreeFallback, err = checkType1Gate(ctx, boardID)
 	if err != nil {
@@ -153,14 +157,16 @@ func checkType1Gate(ctx context.Context, boardID string) (string, error) {
 		var wb workingBackwards
 		if s := strings.TrimSpace(rec.WorkingBackwardsJSON); s != "" && s != "null" && s != "{}" {
 			if err := json.Unmarshal([]byte(s), &wb); err != nil {
-				return "", fmt.Errorf("fabrik: type1 decision on thought %s has invalid Working Backwards: %v", th.ID, err)
+				return "", fmt.Errorf(
+					"fabrik: type1 decision on thought %s has invalid Working Backwards: %w", th.ID, err)
 			}
 		}
 		if err := validateWorkingBackwardsFields(th.ID, wb); err != nil {
 			return "", err
 		}
 		if rec.SelectedBranchID == nil || strings.TrimSpace(*rec.SelectedBranchID) == "" {
-			return "", fmt.Errorf("fabrik: type1 decision on thought %s requires a commit (selected branch) before promote", th.ID)
+			return "", fmt.Errorf(
+			"fabrik: type1 decision on thought %s requires a commit (selected branch) before promote", th.ID)
 		}
 		if fallback == "" && strings.TrimSpace(rec.DisagreeAndCommit) != "" {
 			fallback = strings.TrimSpace(rec.DisagreeAndCommit)
@@ -184,7 +190,9 @@ func validateWorkingBackwardsFields(thoughtID string, wb workingBackwards) error
 		missing = append(missing, "reversal_cost")
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("fabrik: type1 decisions require Working Backwards (%s) before promote (thought %s)", strings.Join(missing, ", "), thoughtID)
+		return fmt.Errorf(
+			"fabrik: type1 decisions require Working Backwards (%s) before promote (thought %s)",
+			strings.Join(missing, ", "), thoughtID)
 	}
 	return nil
 }

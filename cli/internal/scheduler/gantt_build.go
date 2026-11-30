@@ -11,35 +11,34 @@ import (
 )
 
 type ganttData struct {
-	boardID     string
-	now         time.Time
-	root        canvasstore.Thought
-	thoughts    []canvasstore.Thought
-	edges       []canvasstore.Edge
-	jobs        []canvasstore.QueueJob
-	layoutMap   map[string]canvasstore.Position
-	outcomes    []canvasstore.Outcome
-	sessions    []canvasstore.ACPSession
-	thoughtByID map[string]canvasstore.Thought
-	trav        subtreeTraverseResult
-	subtreeSet  map[string]bool
-	buildParent map[string]string
-	issuesByID  map[string]issuestore.Issue
-	issueDeps   []issuestore.Dep
-
-	featureJobs   []canvasstore.QueueJob
-	featureJobSet map[string]bool
-
-	estBuildSec, estVerifySec         int
-	buildFromMedian, verifyFromMedian bool
-
-	nodes      []FeatureGanttNode
-	nodeSeen   map[string]bool
-	bars       []FeatureGanttBar
-	barEndByID map[string]time.Time
-	barByID    map[string]FeatureGanttBar
-	deps       []FeatureGanttDep
-	depSeen    map[string]bool
+	trav             subtreeTraverseResult
+	now              time.Time
+	layoutMap        map[string]canvasstore.Position
+	depSeen          map[string]bool
+	barByID          map[string]FeatureGanttBar
+	barEndByID       map[string]time.Time
+	nodeSeen         map[string]bool
+	featureJobSet    map[string]bool
+	thoughtByID      map[string]canvasstore.Thought
+	subtreeSet       map[string]bool
+	buildParent      map[string]string
+	issuesByID       map[string]issuestore.Issue
+	root             canvasstore.Thought
+	boardID          string
+	issueDeps        []issuestore.Dep
+	jobs             []canvasstore.QueueJob
+	sessions         []canvasstore.ACPSession
+	thoughts         []canvasstore.Thought
+	deps             []FeatureGanttDep
+	edges            []canvasstore.Edge
+	featureJobs      []canvasstore.QueueJob
+	nodes            []FeatureGanttNode
+	outcomes         []canvasstore.Outcome
+	bars             []FeatureGanttBar
+	estVerifySec     int
+	estBuildSec      int
+	verifyFromMedian bool
+	buildFromMedian  bool
 }
 
 func (gd *ganttData) resolveLaneID(thoughtID string) string {
@@ -116,7 +115,8 @@ func (gd *ganttData) laneForJob(j canvasstore.QueueJob) string {
 	return synthID
 }
 
-func loadGanttBoardData(ctx context.Context, boardID, rootThoughtID string, now time.Time) (*ganttData, *FeatureGanttSnapshot, error) {
+func loadGanttBoardData(ctx context.Context, boardID, rootThoughtID string,
+	now time.Time) (*ganttData, *FeatureGanttSnapshot, error) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return nil, nil, fmt.Errorf("fabrik: board id is required")
@@ -152,13 +152,25 @@ func loadGanttBoardData(ctx context.Context, boardID, rootThoughtID string, now 
 	}
 	jobs = EnrichQueueJobTitles(ctx, jobs)
 
-	layoutRows, _ := canvasstore.ListLayout(ctx, boardID)
+	layoutRows, lerr := canvasstore.ListLayout(ctx, boardID)
+	if lerr != nil {
+		// Best-effort enrichment; an empty layout is usable.
+		layoutRows = nil
+	}
 	layoutMap := map[string]canvasstore.Position{}
 	for _, p := range layoutRows {
 		layoutMap[p.ThoughtID] = p
 	}
-	outcomes, _ := canvasstore.ListOutcomes(ctx, boardID)
-	sessions, _ := canvasstore.ListACPSessions(ctx, boardID)
+	outcomes, oerr := canvasstore.ListOutcomes(ctx, boardID)
+	if oerr != nil {
+		// Best-effort enrichment; empty outcomes are usable.
+		outcomes = nil
+	}
+	sessions, serr := canvasstore.ListACPSessions(ctx, boardID)
+	if serr != nil {
+		// Best-effort enrichment; empty sessions are usable.
+		sessions = nil
+	}
 
 	thoughtByID := map[string]canvasstore.Thought{}
 	for _, th := range thoughts {
@@ -183,7 +195,8 @@ func loadGanttBoardData(ctx context.Context, boardID, rootThoughtID string, now 
 	return gd, nil, nil
 }
 
-func indexSubtreeSets(trav subtreeTraverseResult, edges []canvasstore.Edge, thoughtByID map[string]canvasstore.Thought) (map[string]bool, map[string]bool, map[string]string) {
+func indexSubtreeSets(trav subtreeTraverseResult, edges []canvasstore.Edge,
+	thoughtByID map[string]canvasstore.Thought) (map[string]bool, map[string]bool, map[string]string) {
 	subtreeSet := map[string]bool{}
 	subtreeIssueSet := map[string]bool{}
 	for _, id := range trav.order {
@@ -199,7 +212,8 @@ func indexSubtreeSets(trav subtreeTraverseResult, edges []canvasstore.Edge, thou
 		if e.Kind != canvasstore.EdgeKindLeadsTo && e.Kind != canvasstore.EdgeKindImplements {
 			continue
 		}
-		if toTh, ok := thoughtByID[e.ToID]; ok && strings.EqualFold(toTh.Kind, canvasstore.ThoughtKindBuild) && subtreeSet[e.FromID] {
+		if toTh, ok := thoughtByID[e.ToID]; ok && strings.EqualFold(toTh.Kind, canvasstore.ThoughtKindBuild) &&
+			subtreeSet[e.FromID] {
 			if _, exists := buildParent[toTh.ID]; !exists {
 				buildParent[toTh.ID] = e.FromID
 			}
@@ -211,21 +225,28 @@ func indexSubtreeSets(trav subtreeTraverseResult, edges []canvasstore.Edge, thou
 func loadGanttIssueData(ctx context.Context, boardID string) (map[string]issuestore.Issue, []issuestore.Dep) {
 	issuesByID := map[string]issuestore.Issue{}
 	var issueDeps []issuestore.Dep
-	if repoPath := resolveBoardRepoPath(ctx, boardID, ""); repoPath != "" {
-		if st, oerr := issuestore.Open(ctx, repoPath); oerr == nil {
-			if list, lerr := st.List(ctx, ""); lerr == nil {
-				for _, iss := range list {
-					issuesByID[iss.ID] = iss
-				}
-			}
-			issueDeps, _ = st.IssueDeps(ctx)
-			st.Close()
+	repoPath := resolveBoardRepoPath(ctx, boardID, "")
+	if repoPath == "" {
+		return issuesByID, issueDeps
+	}
+	st, oerr := issuestore.Open(ctx, repoPath)
+	if oerr != nil {
+		return issuesByID, issueDeps
+	}
+	defer closeQuiet(st)
+	if list, lerr := st.List(ctx, ""); lerr == nil {
+		for _, iss := range list {
+			issuesByID[iss.ID] = iss
 		}
+	}
+	if deps, derr := st.IssueDeps(ctx); derr == nil {
+		issueDeps = deps
 	}
 	return issuesByID, issueDeps
 }
 
-func matchFeatureJobs(jobs []canvasstore.QueueJob, subtreeSet, subtreeIssueSet map[string]bool) ([]canvasstore.QueueJob, map[string]bool) {
+func matchFeatureJobs(jobs []canvasstore.QueueJob, subtreeSet, subtreeIssueSet map[string]bool) (
+	[]canvasstore.QueueJob, map[string]bool) {
 	matchedRuns := map[string]bool{}
 	directMatched := map[string]bool{}
 	for _, j := range jobs {
@@ -268,7 +289,8 @@ func (gd *ganttData) initNodes() {
 	gd.bars = make([]FeatureGanttBar, 0, len(gd.featureJobs)+8)
 }
 
-func buildFeatureGanttAt(ctx context.Context, boardID, rootThoughtID string, now time.Time) (FeatureGanttSnapshot, error) {
+func buildFeatureGanttAt(ctx context.Context, boardID, rootThoughtID string,
+	now time.Time) (FeatureGanttSnapshot, error) {
 	gd, empty, err := loadGanttBoardData(ctx, boardID, rootThoughtID, now)
 	if err != nil {
 		return FeatureGanttSnapshot{}, err
@@ -288,7 +310,7 @@ func buildFeatureGanttAt(ctx context.Context, boardID, rootThoughtID string, now
 	return FeatureGanttSnapshot{
 		BoardID: gd.boardID, RootThought: gd.root,
 		AvailableRoots: buildAvailableRoots(gd.thoughts, gd.root.ID),
-		Nodes: gd.nodes, Bars: gd.bars, Milestones: milestones, Dependencies: gd.deps, Runs: runs,
+		Nodes:          gd.nodes, Bars: gd.bars, Milestones: milestones, Dependencies: gd.deps, Runs: runs,
 		EstimatedBuildSec: gd.estBuildSec, EstimatedVerifySec: gd.estVerifySec,
 		AheadInQueueCount: aheadCount, AheadEstimatedSec: aheadSec,
 		CriticalPathSec: criticalPathSec, ProjectedFinishAt: projectedFinishAt,

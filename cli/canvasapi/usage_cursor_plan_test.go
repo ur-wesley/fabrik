@@ -59,18 +59,20 @@ func TestFetchCursorPeriodUsageHttptest(t *testing.T) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
 		assert.Equal(t, "1", r.Header.Get("Connect-Protocol-Version"))
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"billingCycleEnd": "1771077734000",
 			"displayMessage":  "15% used",
 			"planUsage": map[string]any{
-				"limit":              50000,
-				"includedSpend":      7500,
-				"remaining":          42500,
-				"totalPercentUsed":   15,
-				"autoPercentUsed":    10,
-				"apiPercentUsed":     5,
+				"limit":            50000,
+				"includedSpend":    7500,
+				"remaining":        42500,
+				"totalPercentUsed": 15,
+				"autoPercentUsed":  10,
+				"apiPercentUsed":   5,
 			},
-		})
+		}); err != nil {
+			assert.NoError(t, err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

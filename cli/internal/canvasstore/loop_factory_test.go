@@ -23,7 +23,11 @@ func setupLoopBoard(t *testing.T) (context.Context, string, Board) {
 }
 
 func TestLoopThoughtEdgeKinds(t *testing.T) {
-	for _, k := range []string{"root", "thread", "discuss", "task", "build", "spec", "verify", "context", "constraint", "note", "idea", "decision", "feature", "todo-draft"} {
+	loopKinds := []string{
+		"root", "thread", "discuss", "task", "build", "spec", "verify",
+		"context", "constraint", "note", "idea", "decision", "feature", "todo-draft",
+	}
+	for _, k := range loopKinds {
 		got, err := NormalizeThoughtKind(k)
 		require.NoError(t, err, "kind %q", k)
 		assert.Equal(t, k, got)
@@ -104,7 +108,9 @@ func TestLoopNormalizeHelpers(t *testing.T) {
 func TestLoopDropItemsRoundtrip(t *testing.T) {
 	ctx, projectID, b := setupLoopBoard(t)
 
-	d, err := CreateDropItem(ctx, projectID, DropItemInput{Body: "raw idea", Kind: "note", Source: "hotkey", TagsJSON: `["a"]`})
+	d, err := CreateDropItem(ctx, projectID, DropItemInput{
+		Body: "raw idea", Kind: "note", Source: "hotkey", TagsJSON: `["a"]`,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, DropStatusUnsorted, d.Status)
 	require.NotNil(t, d.ID)
@@ -121,7 +127,9 @@ func TestLoopDropItemsRoundtrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, byBoard, "board-less drop must not show under a board")
 
-	upd, err := UpdateDropItem(ctx, d.ID, DropItemInput{BoardID: b.ID, Body: "triaged idea", Status: "triaged", TagsJSON: `[]`})
+	upd, err := UpdateDropItem(ctx, d.ID, DropItemInput{
+		BoardID: b.ID, Body: "triaged idea", Status: "triaged", TagsJSON: `[]`,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, DropStatusTriaged, upd.Status)
 	require.NotNil(t, upd.BoardID)
@@ -226,7 +234,9 @@ func TestLoopQueueJobsRoundtripAndReorder(t *testing.T) {
 	th, err := CreateThought(ctx, b.ID, ThoughtInput{Kind: "task", Title: "T"})
 	require.NoError(t, err)
 
-	j1, err := CreateQueueJob(ctx, b.ID, QueueJobInput{ThoughtID: th.ID, Kind: "build", Lane: "sequential", Status: "queued"})
+	j1, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		ThoughtID: th.ID, Kind: "build", Lane: "sequential", Status: "queued",
+	})
 	require.NoError(t, err)
 	j2, err := CreateQueueJob(ctx, b.ID, QueueJobInput{ThoughtID: th.ID, Kind: "verify", Status: "queued"})
 	require.NoError(t, err)
@@ -272,7 +282,9 @@ func TestLoopQueueJobsRoundtripAndReorder(t *testing.T) {
 	assert.Equal(t, "cursor", modelUpd.Provider)
 	assert.Equal(t, "sonnet-4", modelUpd.Model)
 
-	upd, err := UpdateQueueJob(ctx, j1.ID, QueueJobUpdate{Status: "running", LogText: "start", HasTokens: true, TokensIn: 10, TokensOut: 20})
+	upd, err := UpdateQueueJob(ctx, j1.ID, QueueJobUpdate{
+		Status: "running", LogText: "start", HasTokens: true, TokensIn: 10, TokensOut: 20,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, QueueStatusRunning, upd.Status)
 	require.NotNil(t, upd.StartedAt)
@@ -354,7 +366,9 @@ func TestLoopQueueKindLanePolicyAndStatusGuards(t *testing.T) {
 	// Sequential kinds reject parallel lane when isolation is shared, but permit it when isolation is worktree.
 	_, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Lane: QueueLaneParallel})
 	require.Error(t, err)
-	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindVerify, Lane: QueueLaneParallel, Isolation: QueueIsolationShared})
+	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindVerify, Lane: QueueLaneParallel, Isolation: QueueIsolationShared,
+	})
 	require.Error(t, err)
 
 	wtJob, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
@@ -400,7 +414,9 @@ func TestLoopQueueKindLanePolicyAndStatusGuards(t *testing.T) {
 	// while allowing Status == "" log/diff/monotonic token checkpoints.
 	qRun, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "running-guards"})
 	require.NoError(t, err)
-	_, err = UpdateQueueJob(ctx, qRun.ID, QueueJobUpdate{Status: QueueStatusRunning, HasTokens: true, TokensIn: 50, TokensOut: 25})
+	_, err = UpdateQueueJob(ctx, qRun.ID, QueueJobUpdate{
+		Status: QueueStatusRunning, HasTokens: true, TokensIn: 50, TokensOut: 25,
+	})
 	require.NoError(t, err)
 
 	_, err = UpdateQueueJob(ctx, qRun.ID, QueueJobUpdate{Status: QueueStatusQueued})
@@ -508,7 +524,9 @@ func TestLoopQueueReorderDependencyGuardAndSubsetSlots(t *testing.T) {
 	require.NoError(t, err)
 	par, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindDiscuss, Title: "Parallel"})
 	require.NoError(t, err)
-	bJob, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "B", DependsOnJobIDs: []string{a.ID}})
+	bJob, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, Title: "B", DependsOnJobIDs: []string{a.ID},
+	})
 	require.NoError(t, err)
 	indep, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "Independent"})
 	require.NoError(t, err)
@@ -553,7 +571,9 @@ func TestLoopQueueDeleteDependencySafe(t *testing.T) {
 	_, err = UpdateQueueJob(ctx, p1.ID, QueueJobUpdate{Status: QueueStatusDone})
 	require.NoError(t, err)
 
-	child, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindVerify, Title: "Child", DependsOnJobIDs: []string{p1.ID, p2.ID}})
+	child, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindVerify, Title: "Child", DependsOnJobIDs: []string{p1.ID, p2.ID},
+	})
 	require.NoError(t, err)
 
 	require.NoError(t, DeleteQueueJob(ctx, p1.ID))
@@ -572,7 +592,9 @@ func TestLoopQueueDeleteDependencySafe(t *testing.T) {
 	require.NoError(t, err)
 
 	// Case 3: deleting a failed parent prunes terminal dependent (Clear finished) and marks queued dependent failed.
-	queuedDep, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "QueuedDep", DependsOnJobIDs: []string{p2.ID}})
+	queuedDep, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, Title: "QueuedDep", DependsOnJobIDs: []string{p2.ID},
+	})
 	require.NoError(t, err)
 	_, err = UpdateQueueJob(ctx, p2.ID, QueueJobUpdate{Status: QueueStatusFailed, ErrorText: "err"})
 	require.NoError(t, err)
@@ -594,7 +616,9 @@ func TestLoopQueueDeleteDependencySafe(t *testing.T) {
 	// Case 4: deleting a cancelled parent marks queued dependent cancelled.
 	cParent, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "CancelledParent"})
 	require.NoError(t, err)
-	cChild, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindVerify, Title: "CancelledChild", DependsOnJobIDs: []string{cParent.ID}})
+	cChild, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindVerify, Title: "CancelledChild", DependsOnJobIDs: []string{cParent.ID},
+	})
 	require.NoError(t, err)
 	_, err = UpdateQueueJob(ctx, cParent.ID, QueueJobUpdate{Status: QueueStatusCancelled})
 	require.NoError(t, err)
@@ -610,7 +634,9 @@ func TestLoopQueueDeleteDependencySafe(t *testing.T) {
 func TestLoopQueueAtomicPrimitives(t *testing.T) {
 	ctx, _, b := setupLoopBoard(t)
 
-	j, err := CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Title: "Atomic", Isolation: QueueIsolationWorktree})
+	j, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, Title: "Atomic", Isolation: QueueIsolationWorktree,
+	})
 	require.NoError(t, err)
 
 	// ClaimQueueJobForRun: first succeeds, second loses race cleanly.
@@ -629,7 +655,9 @@ func TestLoopQueueAtomicPrimitives(t *testing.T) {
 	require.Error(t, err)
 
 	// CheckpointQueueJob: preserves non-empty logs/diffs when blank passed, monotonic tokens.
-	require.NoError(t, CheckpointQueueJob(ctx, j.ID, CheckpointInput{LogText: "log-1", DiffText: "diff-1", TokensIn: 100, TokensOut: 50}))
+	require.NoError(t, CheckpointQueueJob(ctx, j.ID, CheckpointInput{
+		LogText: "log-1", DiffText: "diff-1", TokensIn: 100, TokensOut: 50,
+	}))
 	require.NoError(t, CheckpointQueueJob(ctx, j.ID, CheckpointInput{TokensIn: 40, TokensOut: 80}))
 	got, err := GetQueueJob(ctx, j.ID)
 	require.NoError(t, err)
@@ -637,7 +665,9 @@ func TestLoopQueueAtomicPrimitives(t *testing.T) {
 	assert.Equal(t, "diff-1", got.DiffText)
 	assert.Equal(t, 100, got.TokensIn)
 	assert.Equal(t, 80, got.TokensOut)
-	require.Error(t, CheckpointQueueJob(ctx, "cq-missing", CheckpointInput{LogText: "x", TokensIn: 1, TokensOut: 1}))
+	require.Error(t, CheckpointQueueJob(ctx, "cq-missing", CheckpointInput{
+		LogText: "x", TokensIn: 1, TokensOut: 1,
+	}))
 
 	// CancelQueueJobIfActive: cancels running job, then becomes no-op without clobbering done/cancelled.
 	cancelled, didCancel, err := CancelQueueJobIfActive(ctx, j.ID, "user cancelled")
@@ -648,7 +678,9 @@ func TestLoopQueueAtomicPrimitives(t *testing.T) {
 	require.NotNil(t, cancelled.FinishedAt)
 
 	// Checkpoint on terminal job is a safe no-op.
-	require.NoError(t, CheckpointQueueJob(ctx, j.ID, CheckpointInput{LogText: "late-log", DiffText: "late-diff", TokensIn: 999, TokensOut: 999}))
+	require.NoError(t, CheckpointQueueJob(ctx, j.ID, CheckpointInput{
+		LogText: "late-log", DiffText: "late-diff", TokensIn: 999, TokensOut: 999,
+	}))
 	gotAfter, err := GetQueueJob(ctx, j.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "log-1", gotAfter.LogText)
@@ -685,19 +717,25 @@ func TestLoopQueueSharedPoolConcurrencyAndNoDeadlock(t *testing.T) {
 	// Also exercise UpdateDropItem, UpdateOutcome, UpdateImproveItem under shared pool (SetMaxOpenConns(1)).
 	drop, err := CreateDropItem(ctx, p.ID, DropItemInput{Body: "initial"})
 	require.NoError(t, err)
-	drop, err = UpdateDropItem(ctx, drop.ID, DropItemInput{BoardID: b.ID, Body: "updated", Status: DropStatusTriaged})
+	drop, err = UpdateDropItem(ctx, drop.ID, DropItemInput{
+		BoardID: b.ID, Body: "updated", Status: DropStatusTriaged,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, DropStatusTriaged, drop.Status)
 
 	outc, err := CreateOutcome(ctx, b.ID, OutcomeInput{Summary: "s1"})
 	require.NoError(t, err)
-	outc, err = UpdateOutcome(ctx, outc.ID, OutcomeInput{Summary: "s2", Status: OutcomeStatusRolledUp})
+	outc, err = UpdateOutcome(ctx, outc.ID, OutcomeInput{
+		Summary: "s2", Status: OutcomeStatusRolledUp,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, OutcomeStatusRolledUp, outc.Status)
 
 	imp, err := CreateImproveItem(ctx, b.ID, ImproveItemInput{Title: "i1"})
 	require.NoError(t, err)
-	imp, err = UpdateImproveItem(ctx, imp.ID, ImproveItemInput{Title: "i2", Category: ImproveCategoryTests, Status: ImproveStatusImported})
+	imp, err = UpdateImproveItem(ctx, imp.ID, ImproveItemInput{
+		Title: "i2", Category: ImproveCategoryTests, Status: ImproveStatusImported,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, ImproveStatusImported, imp.Status)
 
@@ -722,7 +760,9 @@ func TestLoopQueueSharedPoolConcurrencyAndNoDeadlock(t *testing.T) {
 				errs <- cerr
 				return
 			} else if ok {
-				if cerr := CheckpointQueueJob(ctx, j.ID, CheckpointInput{LogText: "log", DiffText: "diff", TokensIn: 10 + idx, TokensOut: 5 + idx}); cerr != nil {
+				if cerr := CheckpointQueueJob(ctx, j.ID, CheckpointInput{
+					LogText: "log", DiffText: "diff", TokensIn: 10 + idx, TokensOut: 5 + idx,
+				}); cerr != nil {
 					errs <- cerr
 					return
 				}
@@ -779,7 +819,9 @@ func TestQueueJobOrchestrationAndSubagentsCRUD(t *testing.T) {
 		Title:            "Orchestrated build",
 		Agent:            BuildAgentOrchestrator,
 		AllowedSubagents: []string{"Explore", "builder", "explore", "tester"},
-		SubagentModels:   map[string]string{"Explore": "Fast", "builder": "anthropic/claude-sonnet-4-5", "tester": "  "},
+		SubagentModels: map[string]string{
+			"Explore": "Fast", "builder": "anthropic/claude-sonnet-4-5", "tester": "  ",
+		},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, BuildAgentOrchestrator, job.Agent)
@@ -795,9 +837,13 @@ func TestQueueJobOrchestrationAndSubagentsCRUD(t *testing.T) {
 	// Invalid agent or subagent fails.
 	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, Agent: "bogus"})
 	require.Error(t, err)
-	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, AllowedSubagents: []string{"not-real"}})
+	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, AllowedSubagents: []string{"not-real"},
+	})
 	require.Error(t, err)
-	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{Kind: QueueKindBuild, SubagentModels: map[string]string{"not-real": "m1"}})
+	_, err = CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, SubagentModels: map[string]string{"not-real": "m1"},
+	})
 	require.Error(t, err)
 
 	// Update while queued allows changing agent, subagents, and subagent models.
@@ -819,8 +865,12 @@ func TestQueueJobOrchestrationAndSubagentsCRUD(t *testing.T) {
 	require.NoError(t, err)
 	_, err = UpdateQueueJob(ctx, job.ID, QueueJobUpdate{Agent: BuildAgentOrchestrator, HasAgent: true})
 	require.Error(t, err)
-	_, err = UpdateQueueJob(ctx, job.ID, QueueJobUpdate{AllowedSubagents: []string{"builder"}, HasAllowedSubagents: true})
+	_, err = UpdateQueueJob(ctx, job.ID, QueueJobUpdate{
+		AllowedSubagents: []string{"builder"}, HasAllowedSubagents: true,
+	})
 	require.Error(t, err)
-	_, err = UpdateQueueJob(ctx, job.ID, QueueJobUpdate{SubagentModels: map[string]string{"builder": "m2"}, HasSubagentModels: true})
+	_, err = UpdateQueueJob(ctx, job.ID, QueueJobUpdate{
+		SubagentModels: map[string]string{"builder": "m2"}, HasSubagentModels: true,
+	})
 	require.Error(t, err)
 }

@@ -34,7 +34,7 @@ func scanThought(row *sql.Row) (Thought, error) {
 }
 
 func scanThoughtRows(rows *sql.Rows) ([]Thought, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Thought
 	for rows.Next() {
 		var t Thought
@@ -64,10 +64,12 @@ func validateThoughtRefs(ctx context.Context, db *sql.DB, boardID, branchID stri
 	}
 	bid := strings.TrimSpace(branchID)
 	var branchBoard string
-	if err := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_branches WHERE id = ?`, bid).Scan(&branchBoard); errors.Is(err, sql.ErrNoRows) {
+	const branchBoardQuery = `SELECT board_id FROM canvas_branches WHERE id = ?`
+	scanErr := db.QueryRowContext(ctx, branchBoardQuery, bid).Scan(&branchBoard)
+	if errors.Is(scanErr, sql.ErrNoRows) {
 		return sql.NullString{}, fmt.Errorf("fabrik: canvas branch %s not found", bid)
-	} else if err != nil {
-		return sql.NullString{}, err
+	} else if scanErr != nil {
+		return sql.NullString{}, scanErr
 	}
 	if branchBoard != boardID {
 		return sql.NullString{}, fmt.Errorf("fabrik: branch %s belongs to another board", bid)
@@ -280,10 +282,12 @@ func MoveThoughtToBranch(ctx context.Context, id, branchID string) (Thought, err
 	defer releaseDB(db)
 
 	var boardID string
-	if err := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, id).Scan(&boardID); errors.Is(err, sql.ErrNoRows) {
+	const thoughtBoardQuery = `SELECT board_id FROM canvas_thoughts WHERE id = ?`
+	scanErr := db.QueryRowContext(ctx, thoughtBoardQuery, id).Scan(&boardID)
+	if errors.Is(scanErr, sql.ErrNoRows) {
 		return Thought{}, fmt.Errorf("fabrik: canvas thought %s not found", id)
-	} else if err != nil {
-		return Thought{}, err
+	} else if scanErr != nil {
+		return Thought{}, scanErr
 	}
 	branch, err := validateThoughtRefs(ctx, db, boardID, branchID)
 	if err != nil {

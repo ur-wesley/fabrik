@@ -35,7 +35,11 @@ const (
 // board and branch. Each child is linked parent->child with a leads_to edge
 // and positioned on the row below the parent via canvas_layout. The parent
 // itself is never rewritten (content, branch and issue linkage untouched).
-func SplitThought(ctx context.Context, thoughtID string, parts []SplitPart) ([]canvasstore.Thought, []canvasstore.Edge, error) {
+func SplitThought(
+	ctx context.Context,
+	thoughtID string,
+	parts []SplitPart,
+) ([]canvasstore.Thought, []canvasstore.Edge, error) {
 	thoughtID = strings.TrimSpace(thoughtID)
 	if thoughtID == "" {
 		return nil, nil, fmt.Errorf("fabrik: thought id is required")
@@ -167,7 +171,8 @@ func SuggestSplit(ctx context.Context, req SplitSuggestRequest) ([]SplitPart, er
 	msg := strings.TrimSpace(req.Instruction)
 	if msg == "" {
 		msg = fmt.Sprintf(
-			"Split thought %q (kind=%s) into concrete buildable child parts.\nBody:\n%s\n\nReturn ONLY a JSON array of objects: [{\"kind\":\"task\",\"title\":\"...\",\"body\":\"...\"}].",
+			"Split thought %q (kind=%s) into concrete buildable child parts.\nBody:\n%s\n\n"+
+				`Return ONLY a JSON array of objects: [{"kind":"task","title":"...","body":"..."}].`,
 			th.Title, th.Kind, th.Body,
 		)
 	}
@@ -179,40 +184,61 @@ func SuggestSplit(ctx context.Context, req SplitSuggestRequest) ([]SplitPart, er
 	if err != nil {
 		return nil, err
 	}
-	var parts []SplitPart
-	var replyBuf strings.Builder
-	for _, ev := range events {
-		if ev.Kind == canvasacp.EventKindText || ev.Op == "" {
-			if ev.Reply != "" {
+	parts, err := partsFromCreateEvents(events)
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) == 0 {
+		var replyBuf strings.Builder
+		for _, ev := range events {
+			if ev.Kind == canvasacp.EventKindText || ev.Op == "" {
 				replyBuf.WriteString(ev.Reply)
 			}
 		}
-		if ev.Op != canvasacp.PatchOpCreate {
-			continue
-		}
-		if err := ev.Validate(); err != nil {
-			return nil, err
-		}
-		var s splitSuggestion
-		if err := json.Unmarshal(ev.Payload, &s); err != nil {
-			return nil, fmt.Errorf("fabrik: invalid split suggestion payload: %w", err)
-		}
-		if strings.TrimSpace(s.Title) == "" {
-			continue
-		}
-		kind, err := canvasstore.NormalizeThoughtKind(s.Kind)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, SplitPart{Kind: kind, Title: strings.TrimSpace(s.Title), Body: s.Body})
-	}
-	if len(parts) == 0 {
 		parts = parseSplitReplyParts(replyBuf.String(), defaultSplitChildKind(th.Kind))
 	}
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("fabrik: provider suggested no split parts")
 	}
 	return parts, nil
+}
+
+func partsFromCreateEvents(events []canvasacp.PatchEvent) ([]SplitPart, error) {
+	var parts []SplitPart
+	for _, ev := range events {
+		if ev.Op != canvasacp.PatchOpCreate {
+			continue
+		}
+		part, ok, err := partFromCreateEvent(ev)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		parts = append(parts, part)
+	}
+	return parts, nil
+}
+
+func partFromCreateEvent(ev canvasacp.PatchEvent) (SplitPart, bool, error) {
+	if err := ev.Validate(); err != nil {
+		return SplitPart{}, false, err
+	}
+	var s splitSuggestion
+	if err := json.Unmarshal(ev.Payload, &s); err != nil {
+		return SplitPart{}, false, fmt.Errorf("fabrik: invalid split suggestion payload: %w", err)
+	}
+	if strings.TrimSpace(s.Title) == "" {
+		return SplitPart{}, false, nil
+	}
+	kind, err := canvasstore.NormalizeThoughtKind(s.Kind)
+	if err != nil {
+		return SplitPart{}, false, err
+	}
+	return SplitPart{
+		Kind: kind, Title: strings.TrimSpace(s.Title), Body: s.Body,
+	}, true, nil
 }
 
 func defaultSplitChildKind(parentKind string) string {
@@ -232,65 +258,90 @@ func parseSplitReplyParts(raw, fallbackKind string) []SplitPart {
 	if trimmed == "" {
 		return nil
 	}
-	if start := strings.Index(trimmed, "["); start >= 0 {
-		if end := strings.LastIndex(trimmed, "]"); end > start {
-			candidate := trimmed[start : end+1]
-			var items []splitSuggestion
-			if err := json.Unmarshal([]byte(candidate), &items); err == nil {
-				var out []SplitPart
-				for _, item := range items {
-					title := strings.TrimSpace(item.Title)
-					if title == "" {
-						continue
-					}
-					kind := fallbackKind
-					if strings.TrimSpace(item.Kind) != "" {
-						if norm, kerr := canvasstore.NormalizeThoughtKind(item.Kind); kerr == nil {
-							kind = norm
-						}
-					}
-					out = append(out, SplitPart{Kind: kind, Title: title, Body: strings.TrimSpace(item.Body)})
-				}
-				if len(out) > 0 {
-					return out
-				}
-			}
-		}
+	if out := parseSplitJSONCandidate(trimmed, fallbackKind); len(out) > 0 {
+		return out
+	}
+	return parseSplitListLines(trimmed, fallbackKind)
+}
+
+func parseSplitJSONCandidate(trimmed, fallbackKind string) []SplitPart {
+	start := strings.Index(trimmed, "[")
+	if start < 0 {
+		return nil
+	}
+	end := strings.LastIndex(trimmed, "]")
+	if end <= start {
+		return nil
+	}
+	var items []splitSuggestion
+	if err := json.Unmarshal([]byte(trimmed[start:end+1]), &items); err != nil {
+		return nil
 	}
 	var out []SplitPart
-	for _, line := range strings.Split(trimmed, "\n") {
-		clean := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(clean, "- "):
-			clean = strings.TrimSpace(strings.TrimPrefix(clean, "- "))
-		case strings.HasPrefix(clean, "* "):
-			clean = strings.TrimSpace(strings.TrimPrefix(clean, "* "))
-		default:
-			dot := strings.Index(clean, ". ")
-			if dot <= 0 || dot > 3 {
-				continue
-			}
-			digitsOnly := true
-			for _, r := range clean[:dot] {
-				if r < '0' || r > '9' {
-					digitsOnly = false
-					break
-				}
-			}
-			if !digitsOnly {
-				continue
-			}
-			clean = strings.TrimSpace(clean[dot+2:])
+	for _, item := range items {
+		title := strings.TrimSpace(item.Title)
+		if title == "" {
+			continue
 		}
+		kind := normalizeSplitKind(item.Kind, fallbackKind)
+		out = append(out, SplitPart{
+			Kind: kind, Title: title, Body: strings.TrimSpace(item.Body),
+		})
+	}
+	return out
+}
+
+func normalizeSplitKind(raw, fallback string) string {
+	if strings.TrimSpace(raw) == "" {
+		return fallback
+	}
+	if norm, err := canvasstore.NormalizeThoughtKind(raw); err == nil {
+		return norm
+	}
+	return fallback
+}
+
+func parseSplitListLines(trimmed, fallbackKind string) []SplitPart {
+	var out []SplitPart
+	for _, line := range strings.Split(trimmed, "\n") {
+		clean := cleanSplitListLine(strings.TrimSpace(line))
 		if clean == "" {
 			continue
 		}
 		title, body, hasSep := strings.Cut(clean, ":")
 		if hasSep && strings.TrimSpace(title) != "" {
-			out = append(out, SplitPart{Kind: fallbackKind, Title: strings.TrimSpace(title), Body: strings.TrimSpace(body)})
+			out = append(out, SplitPart{
+				Kind: fallbackKind,
+				Title: strings.TrimSpace(title),
+				Body: strings.TrimSpace(body),
+			})
 		} else {
 			out = append(out, SplitPart{Kind: fallbackKind, Title: clean})
 		}
 	}
 	return out
+}
+
+func cleanSplitListLine(clean string) string {
+	switch {
+	case strings.HasPrefix(clean, "- "):
+		return strings.TrimSpace(strings.TrimPrefix(clean, "- "))
+	case strings.HasPrefix(clean, "* "):
+		return strings.TrimSpace(strings.TrimPrefix(clean, "* "))
+	default:
+		return cleanSplitNumberedLine(clean)
+	}
+}
+
+func cleanSplitNumberedLine(clean string) string {
+	dot := strings.Index(clean, ". ")
+	if dot <= 0 || dot > 3 {
+		return ""
+	}
+	for _, r := range clean[:dot] {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return strings.TrimSpace(clean[dot+2:])
 }

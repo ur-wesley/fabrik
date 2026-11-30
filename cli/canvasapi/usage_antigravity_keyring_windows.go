@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+//nolint:govet // field order mirrors the Windows CREDENTIALW ABI; reordering misreads keyring memory.
 type winCredentialW struct {
 	Flags              uint32
 	Type               uint32
@@ -24,6 +25,7 @@ type winCredentialW struct {
 	UserName           *uint16
 }
 
+//nolint:gochecknoglobals // lazy-loaded Windows API handles, intentionally package-level.
 var (
 	advapi32DLL  = windows.NewLazySystemDLL("advapi32.dll")
 	procCredRead = advapi32DLL.NewProc("CredReadW")
@@ -36,6 +38,7 @@ func readSystemAntigravityKeyring() string {
 		return ""
 	}
 	var cred *winCredentialW
+	//nolint:errcheck,gosec // r1/cred carry the failure signal; Call's errno duplicates r1==0.
 	r1, _, _ := procCredRead.Call(
 		uintptr(unsafe.Pointer(targetPtr)),
 		1, // CRED_TYPE_GENERIC
@@ -45,10 +48,14 @@ func readSystemAntigravityKeyring() string {
 	if r1 == 0 || cred == nil {
 		return ""
 	}
-	defer procCredFree.Call(uintptr(unsafe.Pointer(cred)))
+	defer func() {
+		//nolint:errcheck,gosec // best-effort: freeing keyring memory; nothing to do on failure.
+		procCredFree.Call(uintptr(unsafe.Pointer(cred)))
+	}()
 	if cred.CredentialBlob == nil || cred.CredentialBlobSize == 0 {
 		return ""
 	}
+	//nolint:gosec // G103: Windows CREDENTIALW blob read; length comes from CredentialBlobSize.
 	blob := unsafe.Slice(cred.CredentialBlob, cred.CredentialBlobSize)
 	return string(blob)
 }

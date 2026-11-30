@@ -3,6 +3,7 @@ package canvasacp
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -22,18 +23,25 @@ func claudeWorkspace(h SessionHandle, fallback string) string {
 }
 
 // claudeCodeTools are Claude Code's code-changing tools, denied for non-code chat agents.
+//
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var claudeCodeTools = []string{"Edit", "Write", "NotebookEdit", "Bash"}
 
 // claudeVerifyDeniedTools keep the queue-verify agent from editing files while it still runs Bash gates.
+//
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var claudeVerifyDeniedTools = []string{"Edit", "Write", "NotebookEdit"}
 
 // claudeFabrikWriteTools are Fabrik MCP tools that change state. Read-only access denies
 // them while keeping read tools (canvas_state, issue_list, graph_*, mem_search, ...) usable.
+//
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var claudeFabrikWriteTools = []string{
 	"canvas_patch", "canvas_think", "canvas_promote", "canvas_decide", "canvas_autolink",
 	"canvas_queue", "canvas_handoff", "canvas_chat",
 	"issue_create", "issue_claim", "issue_close", "issue_dep", "issue_note", "issue_transition", "issue_update",
-	"mem_save", "mem_save_prompt", "mem_update", "mem_delete", "mem_session_start", "mem_session_end", "mem_session_summary",
+	"mem_save", "mem_save_prompt", "mem_update", "mem_delete",
+	"mem_session_start", "mem_session_end", "mem_session_summary",
 	"flow_save", "flow_run", "flow_delete", "flow_sync",
 	"graph_build", "graph_rename", "wiki_build", "mcp_call_tool",
 }
@@ -46,11 +54,27 @@ func claudeDisallowFlag(tools ...[]string) []string {
 	return []string{"--disallowedTools", strings.Join(all, ",")}
 }
 
+func claudeDisabledMCPTools(overrides map[string]bool) []string {
+	if len(overrides) == 0 {
+		return nil
+	}
+	var out []string
+	for name, enabled := range overrides {
+		clean := strings.TrimSpace(name)
+		if clean != "" && !enabled {
+			out = append(out, "mcp__"+clean+"__*")
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func claudeFabrikWriteToolNames() []string {
 	out := make([]string, 0, len(claudeFabrikWriteTools))
 	for _, name := range claudeFabrikWriteTools {
 		out = append(out, "mcp__fabrik__"+name)
 	}
+	sort.Strings(out)
 	return out
 }
 
@@ -112,7 +136,10 @@ func claudeReasoningLevels(modelID string) []string {
 	case "default", "opus", "sonnet", "haiku":
 		return all
 	}
-	for _, p := range []string{"claude-fable-", "claude-mythos-", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-haiku-5"} {
+	for _, p := range []string{
+		"claude-fable-", "claude-mythos-", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
+		"claude-sonnet-5", "claude-haiku-5",
+	} {
 		if strings.HasPrefix(id, p) {
 			return all
 		}
@@ -182,7 +209,9 @@ func claudeRunArgs(h SessionHandle, userMsg, runtimeDir string, interactive bool
 	return claudeRunArgsWithOptions(h, AdapterOptions{}, userMsg, runtimeDir, interactive)
 }
 
-func claudeRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string, interactive bool) []string {
+func claudeRunArgsWithOptions(
+	h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string, interactive bool,
+) []string {
 	agent := resolveOpenCodeAgent(h.Agent, h.AccessMode)
 	enabled, level := ResolveThinking(h.ThinkingLevel, opts)
 	model := strings.TrimSpace(h.Model)
@@ -199,6 +228,9 @@ func claudeRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg, run
 		args = append(args, "--effort", eff)
 	}
 	args = append(args, claudeAccessFlags(h.Agent, h.AccessMode, interactive)...)
+	if disabled := claudeDisabledMCPTools(h.MCPOverrides); len(disabled) > 0 {
+		args = append(args, claudeDisallowFlag(disabled)...)
+	}
 	if sid := strings.TrimSpace(h.ProviderSessionID); sid != "" {
 		args = append(args, "--resume", sid)
 	}

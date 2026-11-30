@@ -81,7 +81,8 @@ func loadBranchPair(ctx context.Context, branchAID, branchBID string) (canvassto
 		return canvasstore.Branch{}, canvasstore.Branch{}, err
 	}
 	if a.BoardID != b.BoardID {
-		return canvasstore.Branch{}, canvasstore.Branch{}, fmt.Errorf("fabrik: branches %s and %s belong to different boards", a.ID, b.ID)
+		return canvasstore.Branch{}, canvasstore.Branch{}, fmt.Errorf(
+			"fabrik: branches %s and %s belong to different boards", a.ID, b.ID)
 	}
 	return a, b, nil
 }
@@ -214,7 +215,7 @@ func MergeBranch(ctx context.Context, winnerID, loserID, rationale string) (Merg
 			available[fp]--
 			continue
 		}
-		dup, err := canvasstore.CreateThought(ctx, winner.BoardID, canvasstore.ThoughtInput{
+		dup, derr := canvasstore.CreateThought(ctx, winner.BoardID, canvasstore.ThoughtInput{
 			BranchID:     winner.ID,
 			Kind:         orig.Kind,
 			Title:        orig.Title,
@@ -222,17 +223,17 @@ func MergeBranch(ctx context.Context, winnerID, loserID, rationale string) (Merg
 			FileRefsJSON: orig.FileRefsJSON,
 			MetaJSON:     orig.MetaJSON,
 		})
-		if err != nil {
-			return MergeResult{}, err
+		if derr != nil {
+			return MergeResult{}, derr
 		}
 		if pos, perr := canvasstore.GetPosition(ctx, orig.ID); perr == nil {
-			if _, perr := canvasstore.SetPosition(ctx, dup.ID, pos.X+mergeCopyDX, pos.Y+mergeCopyDY); perr != nil {
-				return MergeResult{}, perr
+			if _, serr := canvasstore.SetPosition(ctx, dup.ID, pos.X+mergeCopyDX, pos.Y+mergeCopyDY); serr != nil {
+				return MergeResult{}, serr
 			}
 		}
-		link, err := canvasstore.CreateEdge(ctx, winner.BoardID, dup.ID, orig.ID, canvasstore.EdgeKindRelates, false, 1.0)
-		if err != nil {
-			return MergeResult{}, err
+		link, lerr := canvasstore.CreateEdge(ctx, winner.BoardID, dup.ID, orig.ID, canvasstore.EdgeKindRelates, false, 1.0)
+		if lerr != nil {
+			return MergeResult{}, lerr
 		}
 		res.Copied = append(res.Copied, dup)
 		res.Links = append(res.Links, link)

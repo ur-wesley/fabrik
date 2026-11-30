@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -81,6 +82,7 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	normalizeBuildConfig(&cfg.Build, def.Build)
 	normalizeDecisionConfig(&cfg.Decision, def.Decision)
 	normalizeClassifierAndRubric(&cfg.Classifier, &cfg.Rubric, def)
+	cfg.RTK.BinaryPath = strings.TrimSpace(cfg.RTK.BinaryPath)
 }
 
 func normalizeBuildConfig(b *BuildOrchestrationConfig, def BuildOrchestrationConfig) {
@@ -127,27 +129,33 @@ func normalizeDecisionConfig(d *DecisionConfig, def DecisionConfig) {
 		if !ok {
 			cur = def.Models[k]
 		}
-		if k != DecisionModelLocal {
-			if strings.TrimSpace(cur.ModelID) == "" {
-				cur.ModelID = def.Models[k].ModelID
-			}
-			if strings.TrimSpace(cur.Endpoint) == "" {
-				cur.Endpoint = def.Models[k].Endpoint
-			}
-			if strings.TrimSpace(cur.APIKeyEnv) == "" {
-				cur.APIKeyEnv = def.Models[k].APIKeyEnv
-			}
-			if cur.NoulType1Threshold <= 0 {
-				cur.NoulType1Threshold = def.Models[k].NoulType1Threshold
-			}
-			if cur.ConfidenceFloor <= 0 {
-				cur.ConfidenceFloor = def.Models[k].ConfidenceFloor
-			}
-			if cur.TimeoutMS <= 0 {
-				cur.TimeoutMS = def.Models[k].TimeoutMS
-			}
+		if k == DecisionModelLocal {
+			d.Models[k] = cur
+			continue
 		}
+		normalizeHostedDecisionModel(&cur, def.Models[k])
 		d.Models[k] = cur
+	}
+}
+
+func normalizeHostedDecisionModel(cur *DecisionModelConfig, def DecisionModelConfig) {
+	if strings.TrimSpace(cur.ModelID) == "" {
+		cur.ModelID = def.ModelID
+	}
+	if strings.TrimSpace(cur.Endpoint) == "" {
+		cur.Endpoint = def.Endpoint
+	}
+	if strings.TrimSpace(cur.APIKeyEnv) == "" {
+		cur.APIKeyEnv = def.APIKeyEnv
+	}
+	if cur.NoulType1Threshold <= 0 {
+		cur.NoulType1Threshold = def.NoulType1Threshold
+	}
+	if cur.ConfidenceFloor <= 0 {
+		cur.ConfidenceFloor = def.ConfidenceFloor
+	}
+	if cur.TimeoutMS <= 0 {
+		cur.TimeoutMS = def.TimeoutMS
 	}
 }
 
@@ -206,10 +214,12 @@ func apiKeyPreview(key string) string {
 // ToPublic masks API keys for UI/export.
 func (c CanvasConfig) ToPublic() CanvasConfigPublic {
 	pub := CanvasConfigPublic{
-		ACP:        c.ACP,
-		Build:      c.Build,
-		Classifier: c.Classifier,
-		Rubric:     c.Rubric,
+		ACP:         c.ACP,
+		Build:       c.Build,
+		Classifier:  c.Classifier,
+		Rubric:      c.Rubric,
+		Compression: c.Compression,
+		RTK:         c.RTK,
 		Decision: DecisionConfigPublic{
 			DefaultModel:        c.Decision.DefaultModel,
 			AutoFallbackToLocal: c.Decision.AutoFallbackToLocal,
@@ -243,7 +253,7 @@ func GetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 	row := db.QueryRowContext(ctx, `SELECT value_json FROM canvas_config WHERE key = ?`, configKeyDefault)
 	var raw string
 	err = row.Scan(&raw)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultCanvasConfig(), nil
 	}
 	if err != nil {
@@ -264,25 +274,53 @@ func preserveLegacyThinkingEnabled(raw string, cfg *CanvasConfig) {
 			Providers map[string]json.RawMessage `json:"providers"`
 		} `json:"acp"`
 		Build json.RawMessage `json:"build"`
+		RTK   json.RawMessage `json:"rtk"`
 	}
 	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
 		return
 	}
-	if len(bytesTrimSpace(envelope.Build)) == 0 {
-		cfg.Build = DefaultCanvasConfig().Build
-	} else {
-		var buildFields map[string]json.RawMessage
-		if err := json.Unmarshal(envelope.Build, &buildFields); err == nil {
-			if _, has := buildFields["max_retries"]; !has {
-				cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
-			}
-		}
+	preserveLegacyRTK(envelope.RTK, cfg)
+	preserveLegacyBuild(envelope.Build, cfg)
+	preserveLegacyProviders(envelope.ACP.Providers, cfg)
+}
+
+func preserveLegacyRTK(raw json.RawMessage, cfg *CanvasConfig) {
+	if len(bytesTrimSpace(raw)) == 0 {
+		cfg.RTK = DefaultCanvasConfig().RTK
+		return
 	}
-	if envelope.ACP.Providers == nil {
+	var rtkFields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rtkFields); err != nil {
+		return
+	}
+	if _, has := rtkFields["enabled"]; !has {
+		cfg.RTK.Enabled = DefaultCanvasConfig().RTK.Enabled
+	}
+	if _, has := rtkFields["auto_rewrite_workflows"]; !has {
+		cfg.RTK.AutoRewriteWorkflows = DefaultCanvasConfig().RTK.AutoRewriteWorkflows
+	}
+}
+
+func preserveLegacyBuild(raw json.RawMessage, cfg *CanvasConfig) {
+	if len(bytesTrimSpace(raw)) == 0 {
+		cfg.Build = DefaultCanvasConfig().Build
+		return
+	}
+	var buildFields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &buildFields); err != nil {
+		return
+	}
+	if _, has := buildFields["max_retries"]; !has {
+		cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
+	}
+}
+
+func preserveLegacyProviders(providers map[string]json.RawMessage, cfg *CanvasConfig) {
+	if providers == nil {
 		return
 	}
 	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
-		provRaw, ok := envelope.ACP.Providers[k]
+		provRaw, ok := providers[k]
 		if !ok || len(provRaw) == 0 {
 			continue
 		}
@@ -308,7 +346,10 @@ func preserveLegacyThinkingEnabled(raw string, cfg *CanvasConfig) {
 // SaveCanvasConfig persists the full config document, merging API keys when omitted.
 func SaveCanvasConfig(ctx context.Context, in SaveCanvasConfigInput) (CanvasConfig, error) {
 	normalizeCanvasConfig(&in.Config)
-	existing, _ := GetCanvasConfig(ctx)
+	existing, cerr := GetCanvasConfig(ctx)
+	if cerr != nil {
+		return CanvasConfig{}, cerr
+	}
 	for modelKey, m := range in.Config.Decision.Models {
 		if in.ClearAPIKey != nil && in.ClearAPIKey[modelKey] {
 			m.APIKey = ""
@@ -339,11 +380,10 @@ func SaveCanvasConfig(ctx context.Context, in SaveCanvasConfigInput) (CanvasConf
 	}
 	defer releaseDB(db)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = db.ExecContext(ctx, `
+	if _, err := db.ExecContext(ctx, `
 INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-		configKeyDefault, string(raw), now)
-	if err != nil {
+		configKeyDefault, string(raw), now); err != nil {
 		return CanvasConfig{}, err
 	}
 	return in.Config, nil
@@ -356,7 +396,9 @@ func ResetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 		return CanvasConfig{}, err
 	}
 	defer releaseDB(db)
-	_, _ = db.ExecContext(ctx, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault)
+	if _, err := db.ExecContext(ctx, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault); err != nil {
+		return CanvasConfig{}, err
+	}
 	return DefaultCanvasConfig(), nil
 }
 

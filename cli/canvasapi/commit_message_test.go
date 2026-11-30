@@ -13,7 +13,11 @@ func TestSanitizeCommitMessage(t *testing.T) {
 		name, in, want string
 	}{
 		{"plain subject", "feat: add git workbench.\n", "feat: add git workbench"},
-		{"preamble and fence", "Here is the commit message:\n\n```text\nfix(gui): handle empty repo\n\n- guard nil status\n```", "fix(gui): handle empty repo\n\n- guard nil status"},
+		{
+			"preamble and fence",
+			"Here is the commit message:\n\n```text\nfix(gui): handle empty repo\n\n- guard nil status\n```",
+			"fix(gui): handle empty repo\n\n- guard nil status",
+		},
 		{"quoted", "\"chore: bump deps\"", "chore: bump deps"},
 		{"label", "Commit message: docs: update readme", "docs: update readme"},
 		{"missing blank line", "feat: x\n- one\n- two", "feat: x\n\n- one\n- two"},
@@ -42,7 +46,10 @@ func TestCommitMessagePrompt(t *testing.T) {
 		DiffTruncated:  true,
 		RecentSubjects: subjects,
 	})
-	for _, want := range []string{"Branch: feature/x", "- feat: change a", " a.go | 2 +-", "+new", "(truncated", "Conventional Commits"} {
+	for _, want := range []string{
+		"Branch: feature/x", "- feat: change a", " a.go | 2 +-",
+		"+new", "(truncated", "Conventional Commits",
+	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q", want)
 		}
@@ -84,7 +91,10 @@ func TestGenerateCommitMessageCancelled(t *testing.T) {
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := GenerateCommitMessage(ctx, CommitMessageInput{Diff: "+x"}, string(canvasacp.ProviderOpenCode), canvasacp.DefaultFakeModels[0].ID)
+	_, err := GenerateCommitMessage(
+		ctx, CommitMessageInput{Diff: "+x"},
+		string(canvasacp.ProviderOpenCode), canvasacp.DefaultFakeModels[0].ID,
+	)
 	if err == nil {
 		t.Fatal("expected an error for a cancelled context")
 	}

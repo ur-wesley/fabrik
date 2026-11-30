@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -92,7 +93,8 @@ func TestCursorListModelsIdLabel(t *testing.T) {
 	f := &exec.Fake{
 		Path: map[string]bool{"cursor-agent": true},
 		Outputs: map[string]string{
-			"cursor-agent models": "Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n\nTip: use --model <id>\n",
+			"cursor-agent models": "Available models\n\nauto - Auto (default)\n" +
+				"composer-2.5 - Composer 2.5\n\nTip: use --model <id>\n",
 		},
 	}
 	a := NewCursorAdapter(f)
@@ -233,7 +235,8 @@ func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
 func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
 	// Bracketed model gets effort updated.
 	h := SessionHandle{BoardID: "b", Model: "composer-1[effort=low]"}
-	args := cursorRunArgsWithOptions(h, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
+	args := cursorRunArgsWithOptions(h,
+		AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
 	found := ""
 	for i, a := range args {
 		if a == "--model" && i+1 < len(args) {
@@ -243,7 +246,8 @@ func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
 	assert.Equal(t, "composer-1[effort=high]", found)
 	// Bracketed without effort gets it inserted.
 	h2 := SessionHandle{BoardID: "b", Model: "m[foo=bar]"}
-	args = cursorRunArgsWithOptions(h2, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "medium"}, "hi", "/plug", "/ws")
+	args = cursorRunArgsWithOptions(h2,
+		AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "medium"}, "hi", "/plug", "/ws")
 	for i, a := range args {
 		if a == "--model" && i+1 < len(args) {
 			assert.Contains(t, args[i+1], "effort=medium")
@@ -253,7 +257,8 @@ func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
 	// Non-bracketed slugs are never mutated.
 	for _, m := range []string{"auto", "composer-2.5"} {
 		h3 := SessionHandle{BoardID: "b", Model: m}
-		args = cursorRunArgsWithOptions(h3, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
+		args = cursorRunArgsWithOptions(h3,
+			AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", "/plug", "/ws")
 		for i, a := range args {
 			if a == "--model" && i+1 < len(args) {
 				assert.Equal(t, m, args[i+1])
@@ -262,7 +267,8 @@ func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
 	}
 	// auto level does not touch brackets.
 	h4 := SessionHandle{BoardID: "b", Model: "m[effort=low]"}
-	args = cursorRunArgsWithOptions(h4, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "auto"}, "hi", "/plug", "/ws")
+	args = cursorRunArgsWithOptions(h4,
+		AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "auto"}, "hi", "/plug", "/ws")
 	for i, a := range args {
 		if a == "--model" && i+1 < len(args) {
 			assert.Equal(t, "m[effort=low]", args[i+1])
@@ -280,8 +286,11 @@ func TestCursorSendDropsThinkingWhenOff(t *testing.T) {
 	require.NoError(t, err)
 	f := &exec.Fake{Path: map[string]bool{"cursor-agent": true}}
 	ws := cursorWorkspace(handle, cursorWorkspaceDir(dir))
-	wantArgs := cursorRunArgsWithOptions(handle, AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", dir, ws)
-	f.Outputs = map[string]string{fakeCmdKey("cursor-agent", wantArgs): "{\"kind\":\"thinking\",\"detail\":\"hmm\"}\n{\"reply\":\"done\"}\n"}
+	wantArgs := cursorRunArgsWithOptions(handle,
+		AdapterOptions{ThinkingEnabled: boolPtr(true), ThinkingLevel: "high"}, "hi", dir, ws)
+	f.Outputs = map[string]string{
+		fakeCmdKey("cursor-agent", wantArgs): "{\"kind\":\"thinking\",\"detail\":\"hmm\"}\n{\"reply\":\"done\"}\n",
+	}
 	a.runner = f
 	ch, err := a.Send(ctx, handle, "hi")
 	require.NoError(t, err)
@@ -300,7 +309,8 @@ func TestCursorSendParsesSampleJSON(t *testing.T) {
 	handle, err := probe.StartSession(ctx, "board-1", "m1", []string{"thought-a"})
 	require.NoError(t, err)
 
-	a, f := scriptedCursorRun(t, handle, "hello board", `[{"reply":"working on it"},{"op":"create","payload":{"title":"t"},"reply":"created"}]`)
+	a, f := scriptedCursorRun(t, handle, "hello board",
+		`[{"reply":"working on it"},{"op":"create","payload":{"title":"t"},"reply":"created"}]`)
 	// Move the recorded session into the scripted adapter.
 	a.sessions[handle.ID] = handle
 
@@ -445,4 +455,32 @@ func TestCursorCancelKillsInFlight(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, a.Cancel(handle))
 	require.Error(t, a.Cancel(SessionHandle{ID: "missing"}))
+}
+
+func TestCursorSendLabelsSessionStartAsCursor(t *testing.T) {
+	// cursor-agent reuses the Claude stream-json wire format; the system/init
+	// line must still be labeled "Cursor session", not "Claude Code session".
+	ctx := context.Background()
+	probe := NewCursorAdapter(&exec.Fake{})
+	handle, err := probe.StartSession(ctx, "board-1", "composer-2.5", nil)
+	require.NoError(t, err)
+
+	a, _ := scriptedCursorRun(t, handle, "hi", strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"cur-1"}`,
+		`{"type":"result","subtype":"success","session_id":"cur-1","result":"done"}`,
+	}, "\n"))
+	a.sessions[handle.ID] = handle
+
+	ch, err := a.Send(ctx, handle, "hi")
+	require.NoError(t, err)
+	var got []PatchEvent
+	for ev := range ch {
+		require.NoError(t, ev.Validate())
+		got = append(got, ev)
+	}
+	require.NotEmpty(t, got)
+	assert.Equal(t, EventKindActivity, got[0].Kind)
+	assert.Equal(t, "start", got[0].Status)
+	assert.Equal(t, "Cursor session", got[0].Title)
+	assert.Equal(t, "cur-1", got[0].ProviderSessionID)
 }

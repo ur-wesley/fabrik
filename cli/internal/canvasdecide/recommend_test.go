@@ -19,9 +19,9 @@ func TestRecommendQuestionWithJev(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
+		_, err := w.Write([]byte(`{
 			"answers": {
 				"loc": {
 					"choice": "fabrik_wiki",
@@ -33,6 +33,7 @@ func TestRecommendQuestionWithJev(t *testing.T) {
 				}
 			}
 		}`))
+		assert.NoError(t, err)
 	}))
 	defer srv.Close()
 

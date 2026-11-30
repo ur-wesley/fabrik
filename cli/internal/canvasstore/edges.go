@@ -21,7 +21,7 @@ func scanEdge(row *sql.Row) (Edge, error) {
 }
 
 func scanEdgeRows(rows *sql.Rows) ([]Edge, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Edge
 	for rows.Next() {
 		var e Edge
@@ -44,7 +44,12 @@ func boolToInt(b bool) int {
 
 // CreateEdge links two thoughts on the same board. Both endpoints must belong
 // to boardID; self-loops are rejected.
-func CreateEdge(ctx context.Context, boardID, fromID, toID, kind string, autoLinked bool, confidence float64) (Edge, error) {
+func CreateEdge(
+	ctx context.Context,
+	boardID, fromID, toID, kind string,
+	autoLinked bool,
+	confidence float64,
+) (Edge, error) {
 	boardID = strings.TrimSpace(boardID)
 	fromID = strings.TrimSpace(fromID)
 	toID = strings.TrimSpace(toID)
@@ -67,14 +72,16 @@ func CreateEdge(ctx context.Context, boardID, fromID, toID, kind string, autoLin
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_boards", boardID); err != nil {
-		return Edge{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_boards", boardID); existsErr != nil {
+		return Edge{}, existsErr
 	} else if !ok {
 		return Edge{}, fmt.Errorf("fabrik: canvas board %s not found", boardID)
 	}
 	for _, tid := range []string{fromID, toID} {
 		var owner string
-		if qerr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, tid).Scan(&owner); errors.Is(qerr, sql.ErrNoRows) {
+		const ownerByThoughtID = `SELECT board_id FROM canvas_thoughts WHERE id = ?`
+		qerr := db.QueryRowContext(ctx, ownerByThoughtID, tid).Scan(&owner)
+		if errors.Is(qerr, sql.ErrNoRows) {
 			return Edge{}, fmt.Errorf("fabrik: canvas thought %s not found", tid)
 		} else if qerr != nil {
 			return Edge{}, qerr
@@ -106,7 +113,10 @@ func CreateEdge(ctx context.Context, boardID, fromID, toID, kind string, autoLin
 		id, boardID, fromID, toID, k, boolToInt(autoLinked), confidence, ts); err != nil {
 		return Edge{}, err
 	}
-	return Edge{ID: id, BoardID: boardID, FromID: fromID, ToID: toID, Kind: k, AutoLinked: autoLinked, Confidence: confidence, CreatedAt: ts}, nil
+	return Edge{
+		ID: id, BoardID: boardID, FromID: fromID, ToID: toID,
+		Kind: k, AutoLinked: autoLinked, Confidence: confidence, CreatedAt: ts,
+	}, nil
 }
 
 type edgeLookup struct {

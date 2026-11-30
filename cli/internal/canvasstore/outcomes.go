@@ -37,7 +37,10 @@ type OutcomeInput struct {
 func scanOutcome(scan func(dest ...any) error) (Outcome, error) {
 	var o Outcome
 	var thought, session, target, memObs sql.NullString
-	if err := scan(&o.ID, &o.BoardID, &thought, &session, &o.Summary, &o.Status, &target, &memObs, &o.CreatedAt, &o.UpdatedAt); err != nil {
+	if err := scan(
+		&o.ID, &o.BoardID, &thought, &session, &o.Summary,
+		&o.Status, &target, &memObs, &o.CreatedAt, &o.UpdatedAt,
+	); err != nil {
 		return Outcome{}, err
 	}
 	o.ThoughtID = optStr(thought)
@@ -48,7 +51,7 @@ func scanOutcome(scan func(dest ...any) error) (Outcome, error) {
 }
 
 func scanOutcomeRows(rows *sql.Rows) ([]Outcome, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Outcome
 	for rows.Next() {
 		o, err := scanOutcome(rows.Scan)
@@ -97,17 +100,18 @@ func CreateOutcome(ctx context.Context, boardID string, in OutcomeInput) (Outcom
 	}
 	defer releaseDB(db)
 
-	if err := requireNullExists(ctx, db, "canvas_boards", "canvas board", sql.NullString{String: boardID, Valid: true}); err != nil {
-		return Outcome{}, err
+	boardRef := sql.NullString{String: boardID, Valid: true}
+	if reqErr := requireNullExists(ctx, db, "canvas_boards", "canvas board", boardRef); reqErr != nil {
+		return Outcome{}, reqErr
 	}
-	if err := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", thought); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", thought); reqErr != nil {
+		return Outcome{}, reqErr
 	}
-	if err := requireNullExists(ctx, db, "canvas_acp_sessions", "acp session", session); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_acp_sessions", "acp session", session); reqErr != nil {
+		return Outcome{}, reqErr
 	}
-	if err := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", target); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", target); reqErr != nil {
+		return Outcome{}, reqErr
 	}
 	id, err := store.NewHashID("co-")
 	if err != nil {
@@ -188,7 +192,7 @@ func UpdateOutcome(ctx context.Context, id string, in OutcomeInput) (Outcome, er
 	if err != nil {
 		return Outcome{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
 	cur, err := getOutcomeQ(ctx, tx, id)
 	if err != nil {
@@ -200,14 +204,14 @@ func UpdateOutcome(ctx context.Context, id string, in OutcomeInput) (Outcome, er
 	if !session.Valid && cur.SessionID != nil {
 		session = sql.NullString{String: *cur.SessionID, Valid: true}
 	}
-	if err := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", thought); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", thought); reqErr != nil {
+		return Outcome{}, reqErr
 	}
-	if err := requireNullExists(ctx, tx, "canvas_acp_sessions", "acp session", session); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_acp_sessions", "acp session", session); reqErr != nil {
+		return Outcome{}, reqErr
 	}
-	if err := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", target); err != nil {
-		return Outcome{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", target); reqErr != nil {
+		return Outcome{}, reqErr
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE canvas_outcomes
@@ -217,8 +221,8 @@ func UpdateOutcome(ctx context.Context, id string, in OutcomeInput) (Outcome, er
 	if err != nil {
 		return Outcome{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return Outcome{}, err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return Outcome{}, rowsErr
 	} else if n == 0 {
 		return Outcome{}, fmt.Errorf("fabrik: outcome %s not found", id)
 	}
@@ -248,8 +252,8 @@ func DeleteOutcome(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return rowsErr
 	} else if n == 0 {
 		return fmt.Errorf("fabrik: outcome %s not found", id)
 	}

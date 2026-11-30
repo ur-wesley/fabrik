@@ -16,24 +16,24 @@ import (
 // ModelTestResult is a health-check outcome for a hosted decision model.
 type ModelTestResult struct {
 	ModelKey  string `json:"model_key"`
-	OK        bool   `json:"ok"`
-	LatencyMS int    `json:"latency_ms"`
 	Message   string `json:"message,omitempty"`
+	LatencyMS int    `json:"latency_ms"`
+	OK        bool   `json:"ok"`
 }
 
 // OptionScoreSuggestion is one suggested criterion score from a decision model.
 type OptionScoreSuggestion struct {
+	Scores   map[string]float64 `json:"scores"`
 	BranchID string             `json:"branch_id"`
 	Label    string             `json:"label"`
-	Scores   map[string]float64 `json:"scores"`
 }
 
 // DecisionPostRequest configures hosted JSON calls to decision endpoints.
 type DecisionPostRequest struct {
+	Body      map[string]any
 	Endpoint  string
 	APIKey    string
 	Flavor    string
-	Body      map[string]any
 	TimeoutMS int
 }
 
@@ -41,25 +41,25 @@ type DecisionPostRequest struct {
 type EvaluateInput struct {
 	Thought       canvasstore.Thought
 	RepoPath      string
-	Config        canvasstore.CanvasConfig
 	ModelOverride string
 	Options       []OptionInput
+	Config        canvasstore.CanvasConfig
 }
 
 // ScoreOptionsInput configures ScoreOptionsWithModel.
 type ScoreOptionsInput struct {
 	Thought  canvasstore.Thought
 	RepoPath string
-	Config   canvasstore.CanvasConfig
 	ModelKey string
 	Options  []OptionInput
+	Config   canvasstore.CanvasConfig
 }
 
 type hostedAnswers struct {
-	IsType1Prob  float64
-	DoorChoice   string
-	Confidence   float64
 	OptionScores map[string]map[string]float64
+	DoorChoice   string
+	IsType1Prob  float64
+	Confidence   float64
 }
 
 func buildDecisionState(thought canvasstore.Thought, local Classification) string {
@@ -79,7 +79,9 @@ func buildDecisionState(thought canvasstore.Thought, local Classification) strin
 	return b.String()
 }
 
-func addOptionScoreQuestions(questions map[string]any, scoreOptions []OptionInput, criteria []Criterion, withSuffix bool) {
+func addOptionScoreQuestions(
+	questions map[string]any, scoreOptions []OptionInput, criteria []Criterion, withSuffix bool,
+) {
 	levels := make([]string, 0, len(criteria))
 	for _, c := range criteria {
 		levels = append(levels, c.Name)
@@ -100,7 +102,10 @@ func addOptionScoreQuestions(questions map[string]any, scoreOptions []OptionInpu
 	}
 }
 
-func callJev(ctx context.Context, cfg canvasstore.DecisionModelConfig, state string, scoreOptions []OptionInput, criteria []Criterion) (hostedAnswers, error) {
+func callJev(
+	ctx context.Context, cfg canvasstore.DecisionModelConfig, state string,
+	scoreOptions []OptionInput, criteria []Criterion,
+) (hostedAnswers, error) {
 	key := canvasstore.ResolveDecisionAPIKey(cfg)
 	if key == "" {
 		return hostedAnswers{}, fmt.Errorf("jev: missing API key (%s)", cfg.APIKeyEnv)
@@ -133,7 +138,10 @@ func callJev(ctx context.Context, cfg canvasstore.DecisionModelConfig, state str
 	})
 }
 
-func callGeminiDecision(ctx context.Context, cfg canvasstore.DecisionModelConfig, state string, scoreOptions []OptionInput, criteria []Criterion) (hostedAnswers, error) {
+func callGeminiDecision(
+	ctx context.Context, cfg canvasstore.DecisionModelConfig, state string,
+	scoreOptions []OptionInput, criteria []Criterion,
+) (hostedAnswers, error) {
 	key := canvasstore.ResolveDecisionAPIKey(cfg)
 	if key == "" {
 		return hostedAnswers{}, fmt.Errorf("gemini-decision-1: missing API key (%s)", cfg.APIKeyEnv)
@@ -195,8 +203,13 @@ func postDecisionJSON(ctx context.Context, post DecisionPostRequest) (map[string
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
+	if cerr := resp.Body.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("decision API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
@@ -204,8 +217,8 @@ func postDecisionJSON(ctx context.Context, post DecisionPostRequest) (map[string
 	if err := json.Unmarshal(respBody, &doc); err != nil {
 		return nil, fmt.Errorf("decision API: invalid JSON: %w", err)
 	}
-	answersRaw, _ := doc["answers"].(map[string]any)
-	if answersRaw == nil {
+	answersRaw, ok := doc["answers"].(map[string]any)
+	if !ok || answersRaw == nil {
 		answersRaw = doc
 	}
 	return answersRaw, nil
@@ -235,7 +248,10 @@ func postHostedDecision(ctx context.Context, post DecisionPostRequest) (hostedAn
 			continue
 		}
 		score := floatVal(m["score"])
-		probs, _ := m["probabilities"].(map[string]any)
+		probs, ok := m["probabilities"].(map[string]any)
+		if !ok {
+			probs = nil
+		}
 		row := map[string]float64{}
 		if len(probs) > 0 {
 			for name, p := range probs {
@@ -255,14 +271,17 @@ func floatVal(vals ...any) float64 {
 		case float64:
 			return t
 		case json.Number:
-			f, _ := t.Float64()
-			return f
+			if f, err := t.Float64(); err == nil {
+				return f
+			}
 		}
 	}
 	return 0
 }
 
-func mergeHostedClassification(local Classification, hosted hostedAnswers, cfg canvasstore.DecisionModelConfig, modelKey string) Classification {
+func mergeHostedClassification(
+	local Classification, hosted hostedAnswers, cfg canvasstore.DecisionModelConfig, modelKey string,
+) Classification {
 	rev := Type2
 	conf := local.Confidence
 	if hosted.DoorChoice == Type1 || hosted.DoorChoice == Type2 {
@@ -294,7 +313,7 @@ func mergeHostedClassification(local Classification, hosted hostedAnswers, cfg c
 
 // EvaluateThought runs local grounding then optional hosted decision models.
 func EvaluateThought(ctx context.Context, input EvaluateInput) (Classification, error) {
-	local := ClassifyWithConfig(input.Thought, input.RepoPath, input.Config.Classifier)
+	local := ClassifyWithConfig(ctx, input.Thought, input.RepoPath, input.Config.Classifier)
 	modelKey := strings.TrimSpace(input.ModelOverride)
 	if modelKey == "" {
 		modelKey = input.Config.Decision.DefaultModel
@@ -378,7 +397,7 @@ func ScoreOptionsWithModel(ctx context.Context, input ScoreOptionsInput) ([]Opti
 		return nil, fmt.Errorf("fabrik: decision model %q is disabled", modelKey)
 	}
 	criteria := rubricFromConfig(input.Config.Rubric)
-	local := ClassifyWithConfig(input.Thought, input.RepoPath, input.Config.Classifier)
+	local := ClassifyWithConfig(ctx, input.Thought, input.RepoPath, input.Config.Classifier)
 	state := buildDecisionState(input.Thought, local)
 	hosted, known, err := invokeDecisionModel(ctx, modelKey, mc, state, input.Options, criteria)
 	if !known {
@@ -426,14 +445,17 @@ func TestDecisionModel(ctx context.Context, full canvasstore.CanvasConfig, model
 	if !ok {
 		return res, fmt.Errorf("fabrik: unknown decision model %q", modelKey)
 	}
-	_, known, err := invokeDecisionModel(ctx, modelKey, mc, "Test ping from Fabrik Canvas configuration panel.", nil, nil)
+	_, known, merr := invokeDecisionModel(ctx, modelKey, mc, "Test ping from Fabrik Canvas configuration panel.", nil, nil)
+	errMsg := ""
 	if !known {
-		err = fmt.Errorf("fabrik: model %q is not testable", modelKey)
+		errMsg = fmt.Sprintf("fabrik: model %q is not testable", modelKey)
+	} else if merr != nil {
+		errMsg = merr.Error()
 	}
 	res.LatencyMS = int(time.Since(start).Milliseconds())
-	if err != nil {
+	if errMsg != "" {
 		res.OK = false
-		res.Message = err.Error()
+		res.Message = errMsg
 		return res, nil
 	}
 	res.OK = true

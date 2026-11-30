@@ -95,7 +95,7 @@ func TestPromoteCreatesEpicFeatureTaskChain(t *testing.T) {
 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 
 	epic := mustShow(t, ctx, st, res.EpicIssueID)
 	assert.Equal(t, "epic", epic.Kind)
@@ -115,8 +115,8 @@ func TestPromoteCreatesEpicFeatureTaskChain(t *testing.T) {
 
 	// Backlinks written (thought.issue_id + issue_repo).
 	for _, tid := range []string{epicTh.ID, featTh.ID, task1Th.ID, task2Th.ID} {
-		th, err := canvasstore.GetThought(ctx, tid)
-		require.NoError(t, err)
+		th, terr := canvasstore.GetThought(ctx, tid)
+		require.NoError(t, terr)
 		require.NotNil(t, th.IssueID, "thought %s backlink set", tid)
 		assert.NotEmpty(t, strings.TrimSpace(*th.IssueID))
 		require.NotNil(t, th.IssueRepo, "thought %s issue_repo set", tid)
@@ -192,7 +192,7 @@ func TestPromoteDryRunWritesNothing(t *testing.T) {
 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 	all, err := st.List(ctx, "")
 	require.NoError(t, err)
 	assert.Empty(t, all, "dry-run writes nothing")

@@ -13,6 +13,7 @@ import (
 
 // SubtreeBuildInput enqueues a dependency-ordered build batch for one Canvas node.
 type SubtreeBuildInput struct {
+	SubagentModels   map[string]string `json:"subagent_models,omitempty"`
 	RepoPath         string            `json:"repo_path"`
 	ThoughtID        string            `json:"thought_id"`
 	Provider         string            `json:"provider"`
@@ -21,7 +22,6 @@ type SubtreeBuildInput struct {
 	FailPolicy       string            `json:"fail_policy,omitempty"`
 	Agent            string            `json:"agent,omitempty"`
 	AllowedSubagents []string          `json:"allowed_subagents,omitempty"`
-	SubagentModels   map[string]string `json:"subagent_models,omitempty"`
 }
 
 // SubtreeBuildResult is the ordered batch written to the queue.
@@ -31,13 +31,20 @@ type SubtreeBuildResult struct {
 }
 
 type preparedSubtree struct {
-	boardID, thoughtID, repo, isolation, failPolicy string
-	thoughts, buildable, ordered, filtered            []canvasstore.Thought
-	filteredSet                                       map[string]bool
-	activeJobByThought                                map[string]string
-	doneThoughts                                      map[string]bool
-	needsVerify                                       bool
-	fullPlan                                          buildableDAGPlan
+	fullPlan           buildableDAGPlan
+	filteredSet        map[string]bool
+	doneThoughts       map[string]bool
+	activeJobByThought map[string]string
+	isolation          string
+	failPolicy         string
+	boardID            string
+	repo               string
+	thoughtID          string
+	thoughts           []canvasstore.Thought
+	buildable          []canvasstore.Thought
+	ordered            []canvasstore.Thought
+	filtered           []canvasstore.Thought
+	needsVerify        bool
 }
 
 // PlanAndEnqueueSubtreeBuild topologically enqueues build steps preserving true
@@ -104,23 +111,9 @@ func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildI
 	if repo == "" {
 		repo = resolveBoardRepoPath(ctx, boardID, "")
 	}
-	var issueDeps []issuestore.Dep
-	issueDoneByID := map[string]bool{}
-	if repo != "" {
-		if st, oerr := issuestore.Open(ctx, repo); oerr == nil {
-			issueDeps, _ = st.IssueDeps(ctx)
-			if issues, lerr := st.List(ctx, ""); lerr == nil {
-				for _, iss := range issues {
-					s := strings.ToLower(strings.TrimSpace(iss.Status))
-					if s == "done" || s == "closed" || s == "verified" {
-						issueDoneByID[iss.ID] = true
-					}
-				}
-			}
-			st.Close()
-		}
-	}
-	activeJobByThought, doneThoughts, needsVerify := mapSubtreeThoughtQueueStates(thoughtID, thoughts, edges, existing, issueDoneByID)
+	issueDeps, issueDoneByID := loadIssueDoneMap(ctx, repo)
+	activeJobByThought, doneThoughts, needsVerify := mapSubtreeThoughtQueueStates(thoughtID, thoughts,
+		edges, existing, issueDoneByID)
 	var filtered []canvasstore.Thought
 	for _, th := range buildable {
 		if activeJobByThought[th.ID] == "" && !doneThoughts[th.ID] {
@@ -130,7 +123,11 @@ func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildI
 	if len(filtered) == 0 && !needsVerify {
 		return preparedSubtree{}, fmt.Errorf("fabrik: all subtree tasks are already done or active")
 	}
-	layoutRows, _ := canvasstore.ListLayout(ctx, boardID)
+	layoutRows, lerr := canvasstore.ListLayout(ctx, boardID)
+	if lerr != nil {
+		// Best-effort enrichment; an empty layout is usable.
+		layoutRows = nil
+	}
 	layout := map[string]canvasstore.Position{}
 	for _, p := range layoutRows {
 		layout[p.ThoughtID] = p
@@ -156,15 +153,36 @@ func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildI
 	}, nil
 }
 
-func mapSubtreeThoughtQueueStates(
-	rootThoughtID string,
-	thoughts []canvasstore.Thought,
-	edges []canvasstore.Edge,
-	existing []canvasstore.QueueJob,
-	issueDoneByID map[string]bool,
-) (activeJobByThought map[string]string, doneThoughts map[string]bool, needsVerify bool) {
-	activeJobByThought = map[string]string{}
-	doneThoughts = map[string]bool{}
+// loadIssueDoneMap returns issue deps and done-issue IDs for repo.
+// An empty repo or unreadable store yields empty results.
+func loadIssueDoneMap(ctx context.Context, repo string) ([]issuestore.Dep, map[string]bool) {
+	issueDoneByID := map[string]bool{}
+	if repo == "" {
+		return nil, issueDoneByID
+	}
+	st, oerr := issuestore.Open(ctx, repo)
+	if oerr != nil {
+		return nil, issueDoneByID
+	}
+	defer closeQuiet(st)
+	var issueDeps []issuestore.Dep
+	if deps, derr := st.IssueDeps(ctx); derr == nil {
+		issueDeps = deps
+	}
+	if issues, lerr := st.List(ctx, ""); lerr == nil {
+		for _, iss := range issues {
+			if s := strings.ToLower(strings.TrimSpace(iss.Status)); s == "done" || s == "closed" || s == "verified" {
+				issueDoneByID[iss.ID] = true
+			}
+		}
+	}
+	return issueDeps, issueDoneByID
+}
+
+// indexSubtreeThoughts builds lookup indexes and seeds doneThoughts from done issues.
+func indexSubtreeThoughts(thoughts []canvasstore.Thought, edges []canvasstore.Edge, issueDoneByID map[string]bool,
+	doneThoughts map[string]bool) (map[string]canvasstore.Thought, map[string][]string,
+	map[string][]string, map[string]map[string]bool) {
 	thoughtByID := map[string]canvasstore.Thought{}
 	thoughtsByIssue := map[string][]string{}
 	for _, th := range thoughts {
@@ -192,6 +210,20 @@ func mapSubtreeThoughtQueueStates(
 			buildTargets[e.FromID][toTh.ID] = true
 		}
 	}
+	return thoughtByID, thoughtsByIssue, buildSources, buildTargets
+}
+
+func mapSubtreeThoughtQueueStates(
+	rootThoughtID string,
+	thoughts []canvasstore.Thought,
+	edges []canvasstore.Edge,
+	existing []canvasstore.QueueJob,
+	issueDoneByID map[string]bool,
+) (activeJobByThought map[string]string, doneThoughts map[string]bool, needsVerify bool) {
+	activeJobByThought = map[string]string{}
+	doneThoughts = map[string]bool{}
+	thoughtByID, thoughtsByIssue, buildSources, buildTargets := indexSubtreeThoughts(thoughts, edges,
+		issueDoneByID, doneThoughts)
 
 	chronological := append([]canvasstore.QueueJob(nil), existing...)
 	sort.SliceStable(chronological, func(i, k int) bool {
@@ -209,54 +241,78 @@ func mapSubtreeThoughtQueueStates(
 		tid := derefStr(j.ThoughtID)
 		iid := derefStr(j.IssueID)
 		if j.Kind == canvasstore.QueueKindVerify {
-			matchesRoot := tid == rootThoughtID || buildTargets[rootThoughtID][tid]
-			if !matchesRoot && iid != "" {
-				if rootTh, ok := thoughtByID[rootThoughtID]; ok && derefStr(rootTh.IssueID) == iid {
-					matchesRoot = true
-				}
-			}
-			if matchesRoot {
-				if j.Status == canvasstore.QueueStatusQueued || j.Status == canvasstore.QueueStatusRunning || j.Status == canvasstore.QueueStatusDone {
-					rootVerifyDoneOrActive = true
-				} else {
-					rootVerifyDoneOrActive = false
-				}
-			}
+			rootVerifyDoneOrActive = trackVerifyJob(j, rootThoughtID, thoughtByID, buildTargets,
+				rootVerifyDoneOrActive)
 			continue
 		}
-
-		matchedSet := map[string]bool{}
-		if tid != "" {
-			matchedSet[tid] = true
-			for _, srcID := range buildSources[tid] {
-				matchedSet[srcID] = true
-			}
-		}
-		if iid != "" {
-			for _, linkedThID := range thoughtsByIssue[iid] {
-				matchedSet[linkedThID] = true
-			}
-		}
-		for matchedID := range matchedSet {
-			switch j.Status {
-			case canvasstore.QueueStatusQueued, canvasstore.QueueStatusRunning:
-				activeJobByThought[matchedID] = j.ID
-				delete(doneThoughts, matchedID)
-			case canvasstore.QueueStatusDone:
-				if activeJobByThought[matchedID] == "" {
-					doneThoughts[matchedID] = true
-				}
-			default:
-				if activeJobByThought[matchedID] == "" && !issueDoneByID[derefStr(thoughtByID[matchedID].IssueID)] {
-					delete(doneThoughts, matchedID)
-				}
-			}
-		}
+		applyBuildJobState(j, tid, iid, buildSources, thoughtsByIssue, thoughtByID, issueDoneByID,
+			activeJobByThought, doneThoughts)
 	}
 	return activeJobByThought, doneThoughts, !rootVerifyDoneOrActive
 }
 
-func enqueueSubtreeBuildJobs(ctx context.Context, prep preparedSubtree, in SubtreeBuildInput, runID string) ([]canvasstore.QueueJob, map[string]string, int, error) {
+// trackVerifyJob folds a verify job into the root verify state.
+func trackVerifyJob(j canvasstore.QueueJob, rootThoughtID string, thoughtByID map[string]canvasstore.Thought,
+	buildTargets map[string]map[string]bool, current bool) bool {
+	tid, iid := derefStr(j.ThoughtID), derefStr(j.IssueID)
+	matchesRoot := tid == rootThoughtID || buildTargets[rootThoughtID][tid]
+	if !matchesRoot && iid != "" {
+		if rootTh, ok := thoughtByID[rootThoughtID]; ok && derefStr(rootTh.IssueID) == iid {
+			matchesRoot = true
+		}
+	}
+	if !matchesRoot {
+		return current
+	}
+	switch j.Status {
+	case canvasstore.QueueStatusQueued, canvasstore.QueueStatusRunning, canvasstore.QueueStatusDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// applyBuildJobState folds a build job into active/done thought sets.
+func applyBuildJobState(j canvasstore.QueueJob, tid, iid string, buildSources map[string][]string,
+	thoughtsByIssue map[string][]string, thoughtByID map[string]canvasstore.Thought, issueDoneByID map[string]bool,
+	activeJobByThought map[string]string, doneThoughts map[string]bool) {
+	matchedSet := map[string]bool{}
+	if tid != "" {
+		matchedSet[tid] = true
+		for _, srcID := range buildSources[tid] {
+			matchedSet[srcID] = true
+		}
+	}
+	if iid != "" {
+		for _, linkedThID := range thoughtsByIssue[iid] {
+			matchedSet[linkedThID] = true
+		}
+	}
+	for matchedID := range matchedSet {
+		switch j.Status {
+		case canvasstore.QueueStatusQueued, canvasstore.QueueStatusRunning:
+			activeJobByThought[matchedID] = j.ID
+			delete(doneThoughts, matchedID)
+		case canvasstore.QueueStatusDone:
+			if activeJobByThought[matchedID] == "" {
+				doneThoughts[matchedID] = true
+			}
+		default:
+			clearStaleDone(matchedID, thoughtByID, issueDoneByID, activeJobByThought, doneThoughts)
+		}
+	}
+}
+
+// clearStaleDone drops done markers not backed by an active job or done issue.
+func clearStaleDone(matchedID string, thoughtByID map[string]canvasstore.Thought, issueDoneByID map[string]bool,
+	activeJobByThought map[string]string, doneThoughts map[string]bool) {
+	if activeJobByThought[matchedID] == "" && !issueDoneByID[derefStr(thoughtByID[matchedID].IssueID)] {
+		delete(doneThoughts, matchedID)
+	}
+}
+
+func enqueueSubtreeBuildJobs(ctx context.Context, prep preparedSubtree, in SubtreeBuildInput,
+	runID string) ([]canvasstore.QueueJob, map[string]string, int, error) {
 	var out []canvasstore.QueueJob
 	jobIDByThought := map[string]string{}
 	maxBuildWave := 0
@@ -295,7 +351,9 @@ func enqueueSubtreeBuildJobs(ctx context.Context, prep preparedSubtree, in Subtr
 	return out, jobIDByThought, maxBuildWave, nil
 }
 
-func enqueueSubtreeVerifyJob(ctx context.Context, prep preparedSubtree, in SubtreeBuildInput, runID string, built []canvasstore.QueueJob, jobIDByThought map[string]string, maxBuildWave int) (canvasstore.QueueJob, error) {
+func enqueueSubtreeVerifyJob(ctx context.Context, prep preparedSubtree, in SubtreeBuildInput, runID string,
+	built []canvasstore.QueueJob, jobIDByThought map[string]string,
+	maxBuildWave int) (canvasstore.QueueJob, error) {
 	var leafJobIDs []string
 	seenLeaf := map[string]bool{}
 	addLeaf := func(id string) {
@@ -339,10 +397,11 @@ func enqueueSubtreeVerifyJob(ctx context.Context, prep preparedSubtree, in Subtr
 	verifyIn := canvasstore.QueueJobInput{
 		RepoPath: prep.repo, ThoughtID: prep.thoughtID,
 		Title: "Verify: " + fallbackTitle,
-		Kind: canvasstore.QueueKindVerify, Lane: canvasstore.QueueLaneSequential,
+		Kind:  canvasstore.QueueKindVerify, Lane: canvasstore.QueueLaneSequential,
 		Provider: in.Provider, Model: in.Model, Status: canvasstore.QueueStatusQueued,
 		RunID: runID, DependsOnJobID: verifyPrimaryDep, DependsOnJobIDs: leafJobIDs,
-		StepIndex: len(prep.ordered), Wave: maxBuildWave + 1, FailPolicy: prep.failPolicy, Isolation: canvasstore.QueueIsolationShared,
+		StepIndex: len(prep.ordered), Wave: maxBuildWave + 1, FailPolicy: prep.failPolicy,
+		Isolation: canvasstore.QueueIsolationShared,
 	}
 	if root, ok := findThoughtByID(prep.thoughts, prep.thoughtID); ok {
 		verifyIn.Title = fmt.Sprintf("Verify: %s", strings.TrimSpace(root.Title))

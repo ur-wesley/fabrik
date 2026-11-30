@@ -7,25 +7,29 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasdecide"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 )
 
 // CanvasConfigPublic re-exports the masked config document for Wails/CLI.
 type CanvasConfigPublic = canvasstore.CanvasConfigPublic
+
+// CompressionStatus re-exports live compression proxy status for Wails/CLI.
+type CompressionStatus = trimproxy.Status
 
 // DecisionModelTestResult is the connection test payload.
 type DecisionModelTestResult = canvasdecide.ModelTestResult
 
 // DecideScoreSuggestions is option scoring output from a hosted model.
 type DecideScoreSuggestions struct {
-	ModelKey string                              `json:"model_key"`
+	ModelKey string                               `json:"model_key"`
 	Options  []canvasdecide.OptionScoreSuggestion `json:"options"`
 }
 
 // SaveCanvasConfigRequest is the write payload from the GUI (secrets optional).
 type SaveCanvasConfigRequest struct {
-	Config        canvasstore.CanvasConfig `json:"config"`
 	APIKeyUpdates map[string]string        `json:"api_key_updates,omitempty"`
 	ClearAPIKeys  map[string]bool          `json:"clear_api_keys,omitempty"`
+	Config        canvasstore.CanvasConfig `json:"config"`
 }
 
 // GetCanvasConfig returns the persisted config with API keys masked.
@@ -34,7 +38,19 @@ func GetCanvasConfig() (CanvasConfigPublic, error) {
 	if err != nil {
 		return CanvasConfigPublic{}, err
 	}
+	//nolint:errcheck,gosec // best-effort: config read succeeds regardless; proxy failure surfaces on use.
+	trimproxy.DefaultManager.Apply(trimproxy.Config{
+		InEnabled:  cfg.Compression.InEnabled,
+		InMode:     cfg.Compression.InMode,
+		OutEnabled: cfg.Compression.OutEnabled,
+		OutMode:    cfg.Compression.OutMode,
+	})
 	return cfg.ToPublic(), nil
+}
+
+// GetCompressionStatus returns live compression proxy status and session savings.
+func GetCompressionStatus() CompressionStatus {
+	return trimproxy.DefaultManager.Status()
 }
 
 // GetCanvasConfigFull returns the full config including stored API keys (host only).
@@ -93,8 +109,8 @@ func DecideScoreOptions(thoughtID, modelKey, optionsJSON string) (DecideScoreSug
 	if strings.TrimSpace(optionsJSON) == "" {
 		return DecideScoreSuggestions{}, fmt.Errorf("fabrik: options JSON is required")
 	}
-	if err := json.Unmarshal([]byte(optionsJSON), &options); err != nil {
-		return DecideScoreSuggestions{}, fmt.Errorf("fabrik: invalid options JSON: %w", err)
+	if uerr := json.Unmarshal([]byte(optionsJSON), &options); uerr != nil {
+		return DecideScoreSuggestions{}, fmt.Errorf("fabrik: invalid options JSON: %w", uerr)
 	}
 	modelKey = strings.TrimSpace(modelKey)
 	if modelKey == "" {

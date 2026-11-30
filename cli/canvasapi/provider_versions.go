@@ -32,9 +32,10 @@ const (
 	providerActionTimeout      = 3 * time.Minute
 	maxProviderOutputBytes     = 8192
 
-	defaultOpenCodeLatestURL   = "https://opencode.ai/update/api/latest/cli/npm"
-	defaultOpenCodeNPMURL      = "https://registry.npmjs.org/@opencode/cli/latest"
-	defaultClaudeLatestURL     = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest"
+	defaultOpenCodeLatestURL = "https://opencode.ai/update/api/latest/cli/npm"
+	defaultOpenCodeNPMURL    = "https://registry.npmjs.org/@opencode/cli/latest"
+	defaultClaudeLatestURL   = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/" +
+		"claude-code-releases/latest"
 	defaultClaudeNPMURL        = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
 	defaultCursorInstallWinURL = "https://cursor.com/install?win32=true"
 	defaultCursorInstallURL    = "https://cursor.com/install"
@@ -44,34 +45,34 @@ const (
 // ProviderVersionInfo describes installed vs upstream version status and install/update metadata
 // for one configured ACP provider.
 type ProviderVersionInfo struct {
-	Provider         string `json:"provider"`
-	Binary           string `json:"binary"`
-	ResolvedPath     string `json:"resolved_path,omitempty"`
-	Installed        bool   `json:"installed"`
-	InstalledVersion string `json:"installed_version,omitempty"`
-	InstalledRaw     string `json:"installed_raw,omitempty"`
-	LatestVersion    string `json:"latest_version,omitempty"`
-	UpdateAvailable  bool   `json:"update_available"`
 	Status           string `json:"status"` // "up_to_date" | "update_available" | "not_installed" | "unknown"
 	InstallSource    string `json:"install_source,omitempty"`
+	ResolvedPath     string `json:"resolved_path,omitempty"`
+	CheckedAt        string `json:"checked_at"`
+	InstalledVersion string `json:"installed_version,omitempty"`
+	InstalledRaw     string `json:"installed_raw,omitempty"`
+	Binary           string `json:"binary"`
+	LatestVersion    string `json:"latest_version,omitempty"`
+	Provider         string `json:"provider"`
+	Error            string `json:"error,omitempty"`
 	InstallMethod    string `json:"install_method,omitempty"`
 	ManualCommand    string `json:"manual_command,omitempty"`
 	CanInstall       bool   `json:"can_install"`
 	CanUpdate        bool   `json:"can_update"`
-	Error            string `json:"error,omitempty"`
-	CheckedAt        string `json:"checked_at"`
+	UpdateAvailable  bool   `json:"update_available"`
+	Installed        bool   `json:"installed"`
 }
 
 // ProviderActionResult describes the outcome of installing or updating one provider CLI.
 type ProviderActionResult struct {
 	Provider        string              `json:"provider"`
 	Action          string              `json:"action"` // "install" | "update"
-	Success         bool                `json:"success"`
 	PreviousVersion string              `json:"previous_version,omitempty"`
 	CurrentVersion  string              `json:"current_version,omitempty"`
 	Output          string              `json:"output,omitempty"`
 	Error           string              `json:"error,omitempty"`
 	Status          ProviderVersionInfo `json:"status"`
+	Success         bool                `json:"success"`
 }
 
 type providerVersionDeps struct {
@@ -91,7 +92,10 @@ type providerVersionDeps struct {
 }
 
 func defaultProviderVersionDeps() providerVersionDeps {
-	home, _ := os.UserHomeDir()
+	home, herr := os.UserHomeDir()
+	if herr != nil {
+		home = ""
+	}
 	goos := runtime.GOOS
 	cursorURL := defaultCursorInstallURL
 	if goos == "windows" {
@@ -163,11 +167,12 @@ func (d providerVersionDeps) withDefaults() providerVersionDeps {
 }
 
 type providerVersionCache struct {
-	mu   sync.Mutex
 	at   time.Time
 	data []ProviderVersionInfo
+	mu   sync.Mutex
 }
 
+//nolint:gochecknoglobals // version cache is intentionally process-wide and mutex-guarded.
 var defaultProviderVersionCache = &providerVersionCache{}
 
 func (c *providerVersionCache) clear() {
@@ -200,9 +205,10 @@ func clearProviderVersionCache() {
 	defaultProviderVersionCache.clear()
 }
 
+//nolint:gochecknoglobals // action locks are intentionally process-wide and mutex-guarded.
 var providerActionLocks = struct {
-	mu    sync.Mutex
 	locks map[canvasacp.Provider]*sync.Mutex
+	mu    sync.Mutex
 }{
 	locks: map[canvasacp.Provider]*sync.Mutex{},
 }
@@ -242,6 +248,13 @@ const (
 	originYarn   installOrigin = "yarn"
 )
 
+// isBrewPath reports whether a binary path sits in a Homebrew prefix.
+func isBrewPath(lower string) bool {
+	return strings.Contains(lower, "/homebrew/") ||
+		strings.Contains(lower, "/cellar/") ||
+		strings.Contains(lower, "/linuxbrew/")
+}
+
 func detectInstallOrigin(resolvedPath string, runner exec.Runner) installOrigin {
 	p := strings.TrimSpace(resolvedPath)
 	if p == "" {
@@ -258,7 +271,7 @@ func detectInstallOrigin(resolvedPath string, runner exec.Runner) installOrigin 
 		return originWinGet
 	case strings.Contains(lower, "/scoop/"):
 		return originScoop
-	case strings.Contains(lower, "/homebrew/") || strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/linuxbrew/"):
+	case isBrewPath(lower):
 		return originBrew
 	case strings.Contains(lower, "/.bun/"):
 		return originBun
@@ -289,6 +302,8 @@ func installOriginLabel(origin installOrigin) string {
 		return "pnpm"
 	case originYarn:
 		return "yarn"
+	case originNative:
+		return "Official CLI"
 	default:
 		return "Official CLI"
 	}
@@ -335,7 +350,10 @@ func parseCursorDateTuple(v string) (y, m, d int, ok bool) {
 	return y, m, d, true
 }
 
-func compareProviderVersions(provider canvasacp.Provider, installed, latest string) (updateAvailable bool, comparable bool) {
+func compareProviderVersions(
+	provider canvasacp.Provider,
+	installed, latest string,
+) (updateAvailable bool, comparable bool) {
 	inst := strings.TrimSpace(installed)
 	lat := strings.TrimSpace(latest)
 	if inst == "" || lat == "" {
@@ -372,46 +390,7 @@ func candidateBinaryPaths(provider canvasacp.Provider, deps providerVersionDeps)
 	appData := strings.TrimSpace(deps.AppData)
 	var out []string
 	if deps.GOOS == "windows" {
-		switch provider {
-		case canvasacp.ProviderOpenCode:
-			if home != "" {
-				out = append(out,
-					filepath.Join(home, ".bun", "bin", "opencode.exe"),
-					filepath.Join(home, ".opencode", "bin", "opencode.exe"),
-				)
-			}
-			if appData != "" {
-				out = append(out, filepath.Join(appData, "npm", "opencode.cmd"))
-			}
-			if localApp != "" {
-				out = append(out, filepath.Join(localApp, "Programs", "opencode", "opencode.exe"))
-			}
-		case canvasacp.ProviderClaude:
-			if home != "" {
-				out = append(out, filepath.Join(home, ".local", "bin", "claude.exe"))
-			}
-			if localApp != "" {
-				out = append(out, filepath.Join(localApp, "Microsoft", "WinGet", "Links", "claude.exe"))
-			}
-			if appData != "" {
-				out = append(out, filepath.Join(appData, "npm", "claude.cmd"))
-			}
-		case canvasacp.ProviderCursor:
-			if localApp != "" {
-				out = append(out,
-					filepath.Join(localApp, "cursor-agent", "cursor-agent.cmd"),
-					filepath.Join(localApp, "cursor-agent", "cursor-agent.ps1"),
-				)
-			}
-		case canvasacp.ProviderAntigravity:
-			if localApp != "" {
-				out = append(out, filepath.Join(localApp, "agy", "bin", "agy.exe"))
-			}
-			if home != "" {
-				out = append(out, filepath.Join(home, ".antigravity", "bin", "agy.exe"))
-			}
-		}
-		return out
+		return append(out, windowsBinaryPaths(provider, home, localApp, appData)...)
 	}
 
 	switch provider {
@@ -449,7 +428,57 @@ func candidateBinaryPaths(provider canvasacp.Provider, deps providerVersionDeps)
 	return out
 }
 
-func resolveProviderBinary(runner exec.Runner, provider canvasacp.Provider, configuredBin string, deps providerVersionDeps) (effectiveBin string, resolvedPath string, installed bool) {
+// windowsBinaryPaths lists Windows install locations for one provider.
+func windowsBinaryPaths(provider canvasacp.Provider, home, localApp, appData string) []string {
+	var out []string
+	switch provider {
+	case canvasacp.ProviderOpenCode:
+		if home != "" {
+			out = append(out,
+				filepath.Join(home, ".bun", "bin", "opencode.exe"),
+				filepath.Join(home, ".opencode", "bin", "opencode.exe"),
+			)
+		}
+		if appData != "" {
+			out = append(out, filepath.Join(appData, "npm", "opencode.cmd"))
+		}
+		if localApp != "" {
+			out = append(out, filepath.Join(localApp, "Programs", "opencode", "opencode.exe"))
+		}
+	case canvasacp.ProviderClaude:
+		if home != "" {
+			out = append(out, filepath.Join(home, ".local", "bin", "claude.exe"))
+		}
+		if localApp != "" {
+			out = append(out, filepath.Join(localApp, "Microsoft", "WinGet", "Links", "claude.exe"))
+		}
+		if appData != "" {
+			out = append(out, filepath.Join(appData, "npm", "claude.cmd"))
+		}
+	case canvasacp.ProviderCursor:
+		if localApp != "" {
+			out = append(out,
+				filepath.Join(localApp, "cursor-agent", "cursor-agent.cmd"),
+				filepath.Join(localApp, "cursor-agent", "cursor-agent.ps1"),
+			)
+		}
+	case canvasacp.ProviderAntigravity:
+		if localApp != "" {
+			out = append(out, filepath.Join(localApp, "agy", "bin", "agy.exe"))
+		}
+		if home != "" {
+			out = append(out, filepath.Join(home, ".antigravity", "bin", "agy.exe"))
+		}
+	}
+	return out
+}
+
+func resolveProviderBinary(
+	runner exec.Runner,
+	provider canvasacp.Provider,
+	configuredBin string,
+	deps providerVersionDeps,
+) (effectiveBin string, resolvedPath string, installed bool) {
 	bin := strings.TrimSpace(configuredBin)
 	if bin == "" {
 		bin = binaryFor(provider)
@@ -476,6 +505,18 @@ func resolveProviderBinary(runner exec.Runner, provider canvasacp.Provider, conf
 	return bin, "", false
 }
 
+// windowsPS1Command resolves a PowerShell script to its .cmd sibling when
+// present, else wraps it for powershell -File execution.
+func windowsPS1Command(runner exec.Runner, bin string, args []string) (string, []string) {
+	if _, isOS := runner.(exec.OSRunner); isOS {
+		cmdSibling := strings.TrimSuffix(bin, filepath.Ext(bin)) + ".cmd"
+		if info, err := os.Stat(cmdSibling); err == nil && !info.IsDir() {
+			return cmdSibling, args
+		}
+	}
+	return "powershell", append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin}, args...)
+}
+
 func runProviderCommand(ctx context.Context, runner exec.Runner, goos, bin string, args ...string) (string, error) {
 	if goos == "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(bin)), ".ps1") {
 		if _, isOS := runner.(exec.OSRunner); isOS {
@@ -492,34 +533,26 @@ func runProviderCommand(ctx context.Context, runner exec.Runner, goos, bin strin
 
 func runCommandCombined(ctx context.Context, runner exec.Runner, goos, bin string, args ...string) (string, error) {
 	if goos == "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(bin)), ".ps1") {
-		if _, isOS := runner.(exec.OSRunner); isOS {
-			cmdSibling := strings.TrimSuffix(bin, filepath.Ext(bin)) + ".cmd"
-			if info, err := os.Stat(cmdSibling); err == nil && !info.IsDir() {
-				bin = cmdSibling
-			} else {
-				args = append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin}, args...)
-				bin = "powershell"
-			}
-		} else {
-			args = append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin}, args...)
-			bin = "powershell"
-		}
+		bin, args = windowsPS1Command(runner, bin, args)
 	}
 	if _, isOS := runner.(exec.OSRunner); !isOS {
 		return runner.Run(ctx, bin, args...)
 	}
+	//nolint:gosec // G204: no shell involved; binary comes from provider config and args are built internally.
 	cmd := osexec.CommandContext(ctx, bin, args...)
 	exec.HideWindow(cmd)
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		return "", err
 	}
-	defer null.Close()
-	cmd.Stdin = null
 	var combined bytes.Buffer
+	cmd.Stdin = null
 	cmd.Stdout = &combined
 	cmd.Stderr = &combined
 	runErr := cmd.Run()
+	if cerr := null.Close(); cerr != nil && runErr == nil {
+		return "", cerr
+	}
 	return combined.String(), runErr
 }
 
@@ -533,11 +566,16 @@ func httpGetBody(ctx context.Context, client *http.Client, url string) (string, 
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if cerr := resp.Body.Close(); cerr != nil {
+			return "", cerr
+		}
 		return "", fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if cerr := resp.Body.Close(); cerr != nil && err == nil {
+		return "", cerr
+	}
 	if err != nil {
 		return "", err
 	}
@@ -578,7 +616,11 @@ func antigravityPlatformKey(goos, goarch string) (string, error) {
 	return osPart + "_" + archPart, nil
 }
 
-func fetchLatestProviderVersion(ctx context.Context, deps providerVersionDeps, provider canvasacp.Provider) (string, error) {
+func fetchLatestProviderVersion(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, providerVersionHTTPTimeout)
 	defer cancel()
 
@@ -633,74 +675,117 @@ func fetchLatestProviderVersion(ctx context.Context, deps providerVersionDeps, p
 	}
 }
 
-func providerInstallPlan(provider canvasacp.Provider, installed bool, installedVer, resolvedPath string, deps providerVersionDeps) (installSource, methodLabel, manualCmd string, canInstall, canUpdate bool) {
+func providerInstallPlan(
+	provider canvasacp.Provider,
+	installed bool,
+	installedVer, resolvedPath string,
+	deps providerVersionDeps,
+) (installSource, methodLabel, manualCmd string, canInstall, canUpdate bool) {
 	if installed {
-		canUpdate = true
-		origin := detectInstallOrigin(resolvedPath, deps.Runner)
-		installSource = installOriginLabel(origin)
-		switch provider {
-		case canvasacp.ProviderOpenCode:
-			methodLabel = "opencode upgrade"
-			manualCmd = "opencode upgrade"
-			if strings.HasPrefix(installedVer, "1.") {
-				methodLabel = "opencode upgrade --major"
-				manualCmd = "opencode upgrade --major"
-			}
-			switch origin {
-			case originBun:
-				manualCmd += " --method bun"
-				methodLabel = "Bun (opencode upgrade --method bun)"
-			case originNPM:
-				manualCmd += " --method npm"
-				methodLabel = "npm (opencode upgrade --method npm)"
-			case originPNPM:
-				manualCmd += " --method pnpm"
-				methodLabel = "pnpm (opencode upgrade --method pnpm)"
-			case originYarn:
-				manualCmd += " --method yarn"
-				methodLabel = "yarn (opencode upgrade --method yarn)"
-			case originBrew:
-				manualCmd = "brew upgrade opencode"
-				methodLabel = "Homebrew (opencode)"
-			case originWinGet:
-				manualCmd += " --method winget"
-				methodLabel = "WinGet (opencode)"
-			}
-		case canvasacp.ProviderClaude:
-			switch origin {
-			case originWinGet:
-				methodLabel = "WinGet (Anthropic.ClaudeCode)"
-				manualCmd = "winget upgrade --id Anthropic.ClaudeCode -e --accept-source-agreements --accept-package-agreements"
-			case originScoop:
-				methodLabel = "Scoop (claude-code)"
-				manualCmd = "scoop update claude-code"
-			case originBrew:
-				methodLabel = "Homebrew (claude-code)"
-				manualCmd = "brew upgrade --cask claude-code"
-			case originBun:
-				methodLabel = "Bun (@anthropic-ai/claude-code)"
-				manualCmd = "bun add -g @anthropic-ai/claude-code@latest"
-			case originNPM:
-				methodLabel = "npm (@anthropic-ai/claude-code)"
-				manualCmd = "npm install -g @anthropic-ai/claude-code@latest"
-			case originPNPM:
-				methodLabel = "pnpm (@anthropic-ai/claude-code)"
-				manualCmd = "pnpm add -g @anthropic-ai/claude-code@latest"
-			default:
-				methodLabel = "claude update"
-				manualCmd = "claude update"
-			}
-		case canvasacp.ProviderCursor:
-			methodLabel = "cursor-agent update"
-			manualCmd = "cursor-agent update"
-		case canvasacp.ProviderAntigravity:
-			methodLabel = "agy update"
-			manualCmd = "agy update"
-		}
-		return installSource, methodLabel, manualCmd, false, canUpdate
+		return installedProviderPlan(provider, installedVer, resolvedPath, deps)
 	}
+	return freshProviderPlan(provider, deps)
+}
 
-	canInstall = true
+// openCodeUpdatePlan describes the opencode upgrade command for an install origin.
+func openCodeUpdatePlan(installedVer string, origin installOrigin) (methodLabel, manualCmd string) {
+	methodLabel = "opencode upgrade"
+	manualCmd = "opencode upgrade"
+	if strings.HasPrefix(installedVer, "1.") {
+		methodLabel = "opencode upgrade --major"
+		manualCmd = "opencode upgrade --major"
+	}
+	switch origin {
+	case originBun:
+		manualCmd += " --method bun"
+		methodLabel = "Bun (opencode upgrade --method bun)"
+	case originNPM:
+		manualCmd += " --method npm"
+		methodLabel = "npm (opencode upgrade --method npm)"
+	case originPNPM:
+		manualCmd += " --method pnpm"
+		methodLabel = "pnpm (opencode upgrade --method pnpm)"
+	case originYarn:
+		manualCmd += " --method yarn"
+		methodLabel = "yarn (opencode upgrade --method yarn)"
+	case originBrew:
+		manualCmd = "brew upgrade opencode"
+		methodLabel = "Homebrew (opencode)"
+	case originWinGet:
+		manualCmd += " --method winget"
+		methodLabel = "WinGet (opencode)"
+	case originNative, originScoop:
+		break
+	default:
+		break
+	}
+	return methodLabel, manualCmd
+}
+
+// claudeUpdatePlan describes the claude upgrade command for an install origin.
+func claudeUpdatePlan(origin installOrigin) (methodLabel, manualCmd string) {
+	switch origin {
+	case originWinGet:
+		methodLabel = "WinGet (Anthropic.ClaudeCode)"
+		manualCmd = "winget upgrade --id Anthropic.ClaudeCode -e " +
+			"--accept-source-agreements --accept-package-agreements"
+	case originScoop:
+		methodLabel = "Scoop (claude-code)"
+		manualCmd = "scoop update claude-code"
+	case originBrew:
+		methodLabel = "Homebrew (claude-code)"
+		manualCmd = "brew upgrade --cask claude-code"
+	case originBun:
+		methodLabel = "Bun (@anthropic-ai/claude-code)"
+		manualCmd = "bun add -g @anthropic-ai/claude-code@latest"
+	case originNPM:
+		methodLabel = "npm (@anthropic-ai/claude-code)"
+		manualCmd = "npm install -g @anthropic-ai/claude-code@latest"
+	case originPNPM:
+		methodLabel = "pnpm (@anthropic-ai/claude-code)"
+		manualCmd = "pnpm add -g @anthropic-ai/claude-code@latest"
+	case originYarn:
+		methodLabel = "claude update"
+		manualCmd = "claude update"
+	case originNative:
+		methodLabel = "claude update"
+		manualCmd = "claude update"
+	default:
+		methodLabel = "claude update"
+		manualCmd = "claude update"
+	}
+	return methodLabel, manualCmd
+}
+
+// installedProviderPlan describes the update path for an installed provider CLI.
+func installedProviderPlan(
+	provider canvasacp.Provider,
+	installedVer, resolvedPath string,
+	deps providerVersionDeps,
+) (installSource, methodLabel, manualCmd string, canInstall, canUpdate bool) {
+	canUpdate = true
+	origin := detectInstallOrigin(resolvedPath, deps.Runner)
+	installSource = installOriginLabel(origin)
+	switch provider {
+	case canvasacp.ProviderOpenCode:
+		methodLabel, manualCmd = openCodeUpdatePlan(installedVer, origin)
+	case canvasacp.ProviderClaude:
+		methodLabel, manualCmd = claudeUpdatePlan(origin)
+	case canvasacp.ProviderCursor:
+		methodLabel = "cursor-agent update"
+		manualCmd = "cursor-agent update"
+	case canvasacp.ProviderAntigravity:
+		methodLabel = "agy update"
+		manualCmd = "agy update"
+	}
+	return installSource, methodLabel, manualCmd, false, canUpdate
+}
+
+// freshProviderPlan describes fresh installs (Windows managers first, then POSIX scripts).
+func freshProviderPlan(
+	provider canvasacp.Provider,
+	deps providerVersionDeps,
+) (installSource, methodLabel, manualCmd string, canInstall, canUpdate bool) {
 	if deps.GOOS == "windows" {
 		switch provider {
 		case canvasacp.ProviderOpenCode:
@@ -712,30 +797,68 @@ func providerInstallPlan(provider canvasacp.Provider, installed bool, installedV
 			}
 			return "Bun / npm", "bun or npm required", "bun add -g @opencode/cli", false, false
 		case canvasacp.ProviderClaude:
-			return "Official installer", "Official PowerShell installer", "irm https://claude.ai/install.ps1 | iex", true, false
+			return "Official installer", "Official PowerShell installer",
+				"irm https://claude.ai/install.ps1 | iex", true, false
 		case canvasacp.ProviderCursor:
-			return "Official installer", "Official PowerShell installer", "irm 'https://cursor.com/install?win32=true' | iex", true, false
+			return "Official installer", "Official PowerShell installer",
+				"irm 'https://cursor.com/install?win32=true' | iex", true, false
 		case canvasacp.ProviderAntigravity:
-			return "Official installer", "Official PowerShell installer", "irm https://antigravity.google/cli/install.ps1 | iex", true, false
+			return "Official installer", "Official PowerShell installer",
+				"irm https://antigravity.google/cli/install.ps1 | iex", true, false
 		}
 	}
 
 	switch provider {
 	case canvasacp.ProviderOpenCode:
-		return "Official installer", "Official install script", "curl -fsSL https://opencode.ai/v2/install | bash", true, false
+		return "Official installer", "Official install script",
+			"curl -fsSL https://opencode.ai/v2/install | bash", true, false
 	case canvasacp.ProviderClaude:
 		return "Official installer", "Official install script", "curl -fsSL https://claude.ai/install.sh | bash", true, false
 	case canvasacp.ProviderCursor:
 		return "Official installer", "Official install script", "curl -fsSL https://cursor.com/install | bash", true, false
 	case canvasacp.ProviderAntigravity:
-		return "Official installer", "Official install script", "curl -fsSL https://antigravity.google/cli/install.sh | bash", true, false
+		return "Official installer", "Official install script",
+			"curl -fsSL https://antigravity.google/cli/install.sh | bash", true, false
 	}
 	return "", "", "", false, false
 }
 
-func checkOneProviderVersion(ctx context.Context, deps providerVersionDeps, provider canvasacp.Provider, cfg canvasstore.CanvasConfig) ProviderVersionInfo {
+// probeInstalledProviderVersion fills InstalledRaw/InstalledVersion via
+// `<bin> --version`, recording probe failures on info.
+func probeInstalledProviderVersion(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+	effectiveBin string,
+	info *ProviderVersionInfo,
+) {
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	raw, err := runProviderCommand(cctx, deps.Runner, deps.GOOS, effectiveBin, "--version")
+	if err != nil {
+		info.Error = fmt.Sprintf("version probe failed: %v", err)
+		return
+	}
+	if first := strings.TrimSpace(raw); first != "" {
+		if idx := strings.IndexByte(first, '\n'); idx >= 0 {
+			first = strings.TrimSpace(first[:idx])
+		}
+		info.InstalledRaw = first
+	}
+	info.InstalledVersion = normalizeProviderVersion(provider, raw)
+}
+
+func checkOneProviderVersion(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+	cfg canvasstore.CanvasConfig,
+) ProviderVersionInfo {
 	key := string(provider)
-	_, configuredBin, _ := canvasstore.ACPProviderSettings(cfg, key)
+	_, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, key)
+	if serr != nil {
+		configuredBin = ""
+	}
 	effectiveBin, resolvedPath, installed := resolveProviderBinary(deps.Runner, provider, configuredBin, deps)
 
 	info := ProviderVersionInfo{
@@ -748,20 +871,7 @@ func checkOneProviderVersion(ctx context.Context, deps providerVersionDeps, prov
 	}
 
 	if installed {
-		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		raw, err := runProviderCommand(cctx, deps.Runner, deps.GOOS, effectiveBin, "--version")
-		cancel()
-		if err == nil {
-			if first := strings.TrimSpace(raw); first != "" {
-				if idx := strings.IndexByte(first, '\n'); idx >= 0 {
-					first = strings.TrimSpace(first[:idx])
-				}
-				info.InstalledRaw = first
-			}
-			info.InstalledVersion = normalizeProviderVersion(provider, raw)
-		} else {
-			info.Error = fmt.Sprintf("version probe failed: %v", err)
-		}
+		probeInstalledProviderVersion(ctx, deps, provider, effectiveBin, &info)
 	}
 
 	latest, latErr := fetchLatestProviderVersion(ctx, deps, provider)
@@ -773,7 +883,9 @@ func checkOneProviderVersion(ctx context.Context, deps providerVersionDeps, prov
 		info.LatestVersion = latest
 	}
 
-	source, method, manualCmd, canInstall, canUpdate := providerInstallPlan(provider, info.Installed, info.InstalledVersion, info.ResolvedPath, deps)
+	source, method, manualCmd, canInstall, canUpdate := providerInstallPlan(
+		provider, info.Installed, info.InstalledVersion, info.ResolvedPath, deps,
+	)
 	info.InstallSource = source
 	info.InstallMethod = method
 	info.ManualCommand = manualCmd
@@ -832,17 +944,17 @@ func fakeProviderVersions() []ProviderVersionInfo {
 			CheckedAt:        now,
 		},
 		{
-			Provider:         "antigravity",
-			Binary:           "agy",
-			Installed:        false,
-			LatestVersion:    "1.5.18",
-			UpdateAvailable:  false,
-			Status:           "not_installed",
-			InstallSource:    "Official installer",
-			InstallMethod:    "Official install script",
-			ManualCommand:    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-			CanInstall:       true,
-			CheckedAt:        now,
+			Provider:        "antigravity",
+			Binary:          "agy",
+			Installed:       false,
+			LatestVersion:   "1.5.18",
+			UpdateAvailable: false,
+			Status:          "not_installed",
+			InstallSource:   "Official installer",
+			InstallMethod:   "Official install script",
+			ManualCommand:   "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+			CanInstall:      true,
+			CheckedAt:       now,
 		},
 		{
 			Provider:         "claude",
@@ -856,9 +968,10 @@ func fakeProviderVersions() []ProviderVersionInfo {
 			Status:           "update_available",
 			InstallSource:    "WinGet",
 			InstallMethod:    "WinGet (Anthropic.ClaudeCode)",
-			ManualCommand:    "winget upgrade --id Anthropic.ClaudeCode -e --accept-source-agreements --accept-package-agreements",
-			CanUpdate:        true,
-			CheckedAt:        now,
+			ManualCommand: "winget upgrade --id Anthropic.ClaudeCode -e " +
+				"--accept-source-agreements --accept-package-agreements",
+			CanUpdate: true,
+			CheckedAt: now,
 		},
 	}
 }
@@ -868,7 +981,11 @@ func CheckProviderVersions(force bool) ([]ProviderVersionInfo, error) {
 	return checkProviderVersionsWithDeps(background(), force, defaultProviderVersionDeps())
 }
 
-func checkProviderVersionsWithDeps(ctx context.Context, force bool, deps providerVersionDeps) ([]ProviderVersionInfo, error) {
+func checkProviderVersionsWithDeps(
+	ctx context.Context,
+	force bool,
+	deps providerVersionDeps,
+) ([]ProviderVersionInfo, error) {
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return fakeProviderVersions(), nil
 	}
@@ -947,7 +1064,11 @@ func combineOutputs(parts ...string) string {
 	return strings.Join(nonEmpty, "\n\n")
 }
 
-func installMissingProvider(ctx context.Context, deps providerVersionDeps, provider canvasacp.Provider) (string, error) {
+func installMissingProvider(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+) (string, error) {
 	if deps.GOOS == "windows" {
 		switch provider {
 		case canvasacp.ProviderOpenCode:
@@ -959,11 +1080,17 @@ func installMissingProvider(ctx context.Context, deps providerVersionDeps, provi
 			}
 			return "", errors.New("neither bun nor npm found on PATH; install Bun or Node.js, or run `bun add -g @opencode/cli`")
 		case canvasacp.ProviderClaude:
-			return runCommandCombined(ctx, deps.Runner, deps.GOOS, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex")
+			return runCommandCombined(ctx, deps.Runner, deps.GOOS,
+				"powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+				"-Command", "irm https://claude.ai/install.ps1 | iex")
 		case canvasacp.ProviderCursor:
-			return runCommandCombined(ctx, deps.Runner, deps.GOOS, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm 'https://cursor.com/install?win32=true' | iex")
+			return runCommandCombined(ctx, deps.Runner, deps.GOOS,
+				"powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+				"-Command", "irm 'https://cursor.com/install?win32=true' | iex")
 		case canvasacp.ProviderAntigravity:
-			return runCommandCombined(ctx, deps.Runner, deps.GOOS, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://antigravity.google/cli/install.ps1 | iex")
+			return runCommandCombined(ctx, deps.Runner, deps.GOOS,
+				"powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+				"-Command", "irm https://antigravity.google/cli/install.ps1 | iex")
 		}
 	}
 	var scriptURL string
@@ -980,13 +1107,24 @@ func installMissingProvider(ctx context.Context, deps providerVersionDeps, provi
 	return runCommandCombined(ctx, deps.Runner, deps.GOOS, "bash", "-c", fmt.Sprintf("curl -fsSL %s | bash", scriptURL))
 }
 
-func updateViaPackageManager(ctx context.Context, deps providerVersionDeps, origin installOrigin, pkg string, wingetID string, scoopPkg string, brewFormula string, brewCask bool) (string, error) {
+func updateViaPackageManager(
+	ctx context.Context,
+	deps providerVersionDeps,
+	origin installOrigin,
+	pkg string,
+	wingetID string,
+	scoopPkg string,
+	brewFormula string,
+	brewCask bool,
+) (string, error) {
 	switch origin {
 	case originWinGet:
 		if _, err := deps.Runner.LookPath("winget"); err != nil {
 			return "", fmt.Errorf("winget not found on PATH: %w", err)
 		}
-		return runCommandCombined(ctx, deps.Runner, deps.GOOS, "winget", "upgrade", "--id", wingetID, "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity")
+		return runCommandCombined(ctx, deps.Runner, deps.GOOS,
+			"winget", "upgrade", "--id", wingetID, "-e", "--silent",
+			"--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity")
 	case originScoop:
 		return runCommandCombined(ctx, deps.Runner, deps.GOOS, "scoop", "update", scoopPkg)
 	case originBrew:
@@ -1007,12 +1145,20 @@ func updateViaPackageManager(ctx context.Context, deps providerVersionDeps, orig
 		return runCommandCombined(ctx, deps.Runner, deps.GOOS, "pnpm", "add", "-g", pkg+"@latest")
 	case originYarn:
 		return runCommandCombined(ctx, deps.Runner, deps.GOOS, "yarn", "global", "add", pkg+"@latest")
+	case originNative:
+		return "", fmt.Errorf("no package manager handler for origin %q", origin)
 	default:
 		return "", fmt.Errorf("no package manager handler for origin %q", origin)
 	}
 }
 
-func probeNeedsFurtherUpdate(ctx context.Context, deps providerVersionDeps, prov canvasacp.Provider, cfg canvasstore.CanvasConfig, before ProviderVersionInfo) bool {
+func probeNeedsFurtherUpdate(
+	ctx context.Context,
+	deps providerVersionDeps,
+	prov canvasacp.Provider,
+	cfg canvasstore.CanvasConfig,
+	before ProviderVersionInfo,
+) bool {
 	if !before.UpdateAvailable {
 		return false
 	}
@@ -1036,7 +1182,13 @@ func detectOriginFromOutput(out string) (installOrigin, bool) {
 	}
 }
 
-func updateOpenCodeCLI(ctx context.Context, deps providerVersionDeps, cfg canvasstore.CanvasConfig, before ProviderVersionInfo, effectiveBin, resolvedPath string) (string, error) {
+func updateOpenCodeCLI(
+	ctx context.Context,
+	deps providerVersionDeps,
+	cfg canvasstore.CanvasConfig,
+	before ProviderVersionInfo,
+	effectiveBin, resolvedPath string,
+) (string, error) {
 	origin := detectInstallOrigin(resolvedPath, deps.Runner)
 	args := []string{"upgrade"}
 	if strings.HasPrefix(before.InstalledVersion, "1.") {
@@ -1045,9 +1197,15 @@ func updateOpenCodeCLI(ctx context.Context, deps providerVersionDeps, cfg canvas
 	switch origin {
 	case originBun, originNPM, originPNPM, originYarn, originBrew, originWinGet:
 		args = append(args, "--method", string(origin))
+	case originNative, originScoop:
+		break
+	default:
+		break
 	}
 	out, rerr := runCommandCombined(ctx, deps.Runner, deps.GOOS, effectiveBin, args...)
-	if origin != originNative && (rerr != nil || probeNeedsFurtherUpdate(ctx, deps, canvasacp.ProviderOpenCode, cfg, before)) {
+	if origin != originNative && (rerr != nil || probeNeedsFurtherUpdate(
+		ctx, deps, canvasacp.ProviderOpenCode, cfg, before,
+	)) {
 		pkg := "@opencode/cli"
 		if strings.HasPrefix(before.LatestVersion, "1.") {
 			pkg = "opencode-ai"
@@ -1058,20 +1216,32 @@ func updateOpenCodeCLI(ctx context.Context, deps providerVersionDeps, cfg canvas
 	return out, rerr
 }
 
-func updateClaudeCLI(ctx context.Context, deps providerVersionDeps, effectiveBin, resolvedPath string) (string, error) {
+func updateClaudeCLI(
+	ctx context.Context,
+	deps providerVersionDeps,
+	effectiveBin, resolvedPath string,
+) (string, error) {
 	origin := detectInstallOrigin(resolvedPath, deps.Runner)
 	if origin != originNative {
-		return updateViaPackageManager(ctx, deps, origin, "@anthropic-ai/claude-code", "Anthropic.ClaudeCode", "claude-code", "claude-code", true)
+		return updateViaPackageManager(ctx, deps, origin,
+			"@anthropic-ai/claude-code", "Anthropic.ClaudeCode", "claude-code", "claude-code", true)
 	}
 	out, rerr := runCommandCombined(ctx, deps.Runner, deps.GOOS, effectiveBin, "update")
 	if hinted, ok := detectOriginFromOutput(out); ok {
-		out2, rerr2 := updateViaPackageManager(ctx, deps, hinted, "@anthropic-ai/claude-code", "Anthropic.ClaudeCode", "claude-code", "claude-code", true)
+		out2, rerr2 := updateViaPackageManager(ctx, deps, hinted,
+			"@anthropic-ai/claude-code", "Anthropic.ClaudeCode", "claude-code", "claude-code", true)
 		return combineOutputs(out, out2), rerr2
 	}
 	return out, rerr
 }
 
-func updateCursorCLI(ctx context.Context, deps providerVersionDeps, cfg canvasstore.CanvasConfig, before ProviderVersionInfo, effectiveBin string) (string, error) {
+func updateCursorCLI(
+	ctx context.Context,
+	deps providerVersionDeps,
+	cfg canvasstore.CanvasConfig,
+	before ProviderVersionInfo,
+	effectiveBin string,
+) (string, error) {
 	out, rerr := runCommandCombined(ctx, deps.Runner, deps.GOOS, effectiveBin, "update")
 	if rerr != nil || probeNeedsFurtherUpdate(ctx, deps, canvasacp.ProviderCursor, cfg, before) {
 		out2, rerr2 := installMissingProvider(ctx, deps, canvasacp.ProviderCursor)
@@ -1083,14 +1253,23 @@ func updateCursorCLI(ctx context.Context, deps providerVersionDeps, cfg canvasst
 	return out, rerr
 }
 
-func runProviderInstallOrUpdate(ctx context.Context, deps providerVersionDeps, provider canvasacp.Provider, cfg canvasstore.CanvasConfig, before ProviderVersionInfo) (action string, output string, err error) {
+func runProviderInstallOrUpdate(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+	cfg canvasstore.CanvasConfig,
+	before ProviderVersionInfo,
+) (action string, output string, err error) {
 	if !before.Installed {
 		out, rerr := installMissingProvider(ctx, deps, provider)
 		return "install", out, rerr
 	}
 
 	action = "update"
-	_, configuredBin, _ := canvasstore.ACPProviderSettings(cfg, string(provider))
+	_, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, string(provider))
+	if serr != nil {
+		configuredBin = ""
+	}
 	effectiveBin, resolvedPath, _ := resolveProviderBinary(deps.Runner, provider, configuredBin, deps)
 
 	switch provider {
@@ -1116,38 +1295,53 @@ func InstallOrUpdateProvider(provider string) (ProviderActionResult, error) {
 	return installOrUpdateProviderWithDeps(background(), provider, defaultProviderVersionDeps())
 }
 
-func installOrUpdateProviderWithDeps(ctx context.Context, provider string, deps providerVersionDeps) (ProviderActionResult, error) {
+// fakeInstallOrUpdate emulates install/update when FABRIK_CANVAS_FAKE=1.
+// The second return reports whether the provider matched a fake entry.
+func fakeInstallOrUpdate(prov canvasacp.Provider) (ProviderActionResult, bool) {
+	if os.Getenv("FABRIK_CANVAS_FAKE") != "1" {
+		return ProviderActionResult{}, false
+	}
+	for _, item := range fakeProviderVersions() {
+		if item.Provider != string(prov) {
+			continue
+		}
+		action := "update"
+		if !item.Installed {
+			action = "install"
+		}
+		prev := item.InstalledVersion
+		item.Installed = true
+		if item.LatestVersion != "" {
+			item.InstalledVersion = item.LatestVersion
+		}
+		item.UpdateAvailable = false
+		item.Status = "up_to_date"
+		item.CanInstall = false
+		item.CanUpdate = true
+		return ProviderActionResult{
+			Provider:        string(prov),
+			Action:          action,
+			Success:         true,
+			PreviousVersion: prev,
+			CurrentVersion:  item.InstalledVersion,
+			Output:          fmt.Sprintf("mock %s %s -> %s", action, prov, item.InstalledVersion),
+			Status:          item,
+		}, true
+	}
+	return ProviderActionResult{}, false
+}
+
+func installOrUpdateProviderWithDeps(
+	ctx context.Context,
+	provider string,
+	deps providerVersionDeps,
+) (ProviderActionResult, error) {
 	prov, err := canvasacp.NormalizeProvider(provider)
 	if err != nil {
 		return ProviderActionResult{}, err
 	}
-	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
-		for _, item := range fakeProviderVersions() {
-			if item.Provider == string(prov) {
-				action := "update"
-				if !item.Installed {
-					action = "install"
-				}
-				prev := item.InstalledVersion
-				item.Installed = true
-				if item.LatestVersion != "" {
-					item.InstalledVersion = item.LatestVersion
-				}
-				item.UpdateAvailable = false
-				item.Status = "up_to_date"
-				item.CanInstall = false
-				item.CanUpdate = true
-				return ProviderActionResult{
-					Provider:        string(prov),
-					Action:          action,
-					Success:         true,
-					PreviousVersion: prev,
-					CurrentVersion:  item.InstalledVersion,
-					Output:          fmt.Sprintf("mock %s %s -> %s", action, prov, item.InstalledVersion),
-					Status:          item,
-				}, nil
-			}
-		}
+	if res, ok := fakeInstallOrUpdate(prov); ok {
+		return res, nil
 	}
 
 	deps = deps.withDefaults()
@@ -1168,7 +1362,7 @@ func installOrUpdateProviderWithDeps(ctx context.Context, provider string, deps 
 	clearModelCache()
 	clearUsageCache()
 	clearProviderVersionCache()
-	RefreshACPFromConfig(cfg)
+	RefreshACPFromConfigContext(ctx, cfg)
 
 	after := checkOneProviderVersion(ctx, deps, prov, cfg)
 	res := ProviderActionResult{
@@ -1186,12 +1380,19 @@ func installOrUpdateProviderWithDeps(ctx context.Context, provider string, deps 
 	}
 	if action == "install" && !after.Installed {
 		res.Success = false
-		res.Error = fmt.Sprintf("installer completed, but %s binary was not detected; run `%s` manually", prov, after.ManualCommand)
+		res.Error = fmt.Sprintf(
+			"installer completed, but %s binary was not detected; run `%s` manually",
+			prov, after.ManualCommand,
+		)
 		return res, nil
 	}
-	if action == "update" && after.UpdateAvailable && before.UpdateAvailable && after.InstalledVersion == before.InstalledVersion {
+	if action == "update" && after.UpdateAvailable && before.UpdateAvailable &&
+		after.InstalledVersion == before.InstalledVersion {
 		res.Success = false
-		res.Error = fmt.Sprintf("%s is still at v%s (latest: v%s); update did not apply — check output or run `%s`", prov, after.InstalledVersion, after.LatestVersion, after.ManualCommand)
+		res.Error = fmt.Sprintf(
+			"%s is still at v%s (latest: v%s); update did not apply — check output or run `%s`",
+			prov, after.InstalledVersion, after.LatestVersion, after.ManualCommand,
+		)
 		return res, nil
 	}
 	return res, nil

@@ -106,8 +106,8 @@ func TestThoughtsKindValidation(t *testing.T) {
 	_, err = NormalizeBranchStatus("bogus")
 	require.Error(t, err)
 	for _, p := range []string{"opencode", "cursor", "antigravity", "Claude"} {
-		got, err := NormalizeACPProvider(p)
-		require.NoError(t, err)
+		got, perr := NormalizeACPProvider(p)
+		require.NoError(t, perr)
 		assert.NotEmpty(t, got)
 	}
 	_, err = NormalizeACPProvider("bogus")

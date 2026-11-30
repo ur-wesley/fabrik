@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -23,56 +24,56 @@ const (
 )
 
 type Workflow struct {
-	ID              string  `json:"id"`
-	ProjectID       *string `json:"project_id,omitempty"`
-	Slug            string  `json:"slug"`
-	Title           string  `json:"title"`
-	Description     string  `json:"description"`
-	Scope           string  `json:"scope"`
-	YAMLPath        string  `json:"yaml_path"`
-	DefinitionJSON  string  `json:"definition_json"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	ID             string  `json:"id"`
+	ProjectID      *string `json:"project_id,omitempty"`
+	Slug           string  `json:"slug"`
+	Title          string  `json:"title"`
+	Description    string  `json:"description"`
+	Scope          string  `json:"scope"`
+	YAMLPath       string  `json:"yaml_path"`
+	DefinitionJSON string  `json:"definition_json"`
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      string  `json:"updated_at"`
 }
 
 type WorkflowRun struct {
-	ID            string `json:"id"`
-	WorkflowID    string `json:"workflow_id"`
+	Status        string `json:"status"`
+	CurrentNodeID string `json:"current_node_id"`
 	BoardID       string `json:"board_id,omitempty"`
 	RepoPath      string `json:"repo_path"`
 	TriggerKind   string `json:"trigger_kind"`
 	TriggerRef    string `json:"trigger_ref"`
-	Status        string `json:"status"`
-	CurrentNodeID string `json:"current_node_id"`
+	WorkflowID    string `json:"workflow_id"`
+	UpdatedAt     string `json:"updated_at"`
+	ID            string `json:"id"`
+	CreatedAt     string `json:"created_at"`
 	ContextJSON   string `json:"context_json"`
-	TokensIn      int    `json:"tokens_in"`
-	TokensOut     int    `json:"tokens_out"`
 	StartedAt     string `json:"started_at,omitempty"`
 	FinishedAt    string `json:"finished_at,omitempty"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	TokensIn      int    `json:"tokens_in"`
+	TokensOut     int    `json:"tokens_out"`
 }
 
 type WorkflowStepRun struct {
-	ID          string `json:"id"`
-	RunID       string `json:"run_id"`
-	NodeID      string `json:"node_id"`
-	NodeKind    string `json:"node_kind"`
-	Title       string `json:"title"`
-	Status      string `json:"status"`
-	Attempt     int    `json:"attempt"`
-	QueueJobID  string `json:"queue_job_id,omitempty"`
-	SessionID   string `json:"session_id,omitempty"`
-	InputJSON   string `json:"input_json"`
-	OutputJSON  string `json:"output_json"`
-	DiffText    string `json:"diff_text"`
-	ErrorText   string `json:"error_text"`
-	TokensIn    int    `json:"tokens_in"`
-	TokensOut   int    `json:"tokens_out"`
-	StartedAt   string `json:"started_at,omitempty"`
-	FinishedAt  string `json:"finished_at,omitempty"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	SessionID  string `json:"session_id,omitempty"`
+	OutputJSON string `json:"output_json"`
+	NodeID     string `json:"node_id"`
+	InputJSON  string `json:"input_json"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	UpdatedAt  string `json:"updated_at"`
+	QueueJobID string `json:"queue_job_id,omitempty"`
+	RunID      string `json:"run_id"`
+	ID         string `json:"id"`
+	NodeKind   string `json:"node_kind"`
+	DiffText   string `json:"diff_text"`
+	ErrorText  string `json:"error_text"`
+	CreatedAt  string `json:"created_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
+	TokensOut  int    `json:"tokens_out"`
+	TokensIn   int    `json:"tokens_in"`
+	Attempt    int    `json:"attempt"`
 }
 
 type MCPConnector struct {
@@ -83,20 +84,20 @@ type MCPConnector struct {
 	URL             string `json:"url"`
 	EnvJSON         string `json:"env_json"`
 	Source          string `json:"source"`
-	Enabled         bool   `json:"enabled"`
 	CachedToolsJSON string `json:"cached_tools_json"`
 	UpdatedAt       string `json:"updated_at"`
+	Enabled         bool   `json:"enabled"`
 }
 
 type WorkflowSaveInput struct {
-	ProjectID      string
-	Slug           string
-	Title          string
-	Description    string
-	Scope          string
-	RepoRoot       string
-	Definition     flowcatalog.PresetDefinition
-	WriteYAML      bool
+	ProjectID   string
+	Slug        string
+	Title       string
+	Description string
+	Scope       string
+	RepoRoot    string
+	Definition  flowcatalog.PresetDefinition
+	WriteYAML   bool
 }
 
 func scanWorkflow(row *sql.Row) (Workflow, error) {
@@ -120,24 +121,35 @@ func encodeDefinition(def flowcatalog.PresetDefinition) (string, error) {
 
 func workflowYAMLPath(scope, repoRoot, slug string) (string, error) {
 	slug = strings.TrimSpace(slug)
-	if slug == "" {
-		return "", errors.New("fabrik: workflow slug required")
+	if err := flowcatalog.ValidateSlug(slug); err != nil {
+		return "", fmt.Errorf("fabrik: %w", err)
 	}
+	var baseDir string
 	switch strings.TrimSpace(scope) {
 	case WorkflowScopeGlobal:
 		dir, err := store.GlobalFlowsDir()
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join(dir, slug+".yaml"), nil
+		baseDir = dir
 	case WorkflowScopeRepo:
 		if strings.TrimSpace(repoRoot) == "" {
 			return "", errors.New("fabrik: repo root required for repo-scoped workflow")
 		}
-		return filepath.Join(store.RepoFlowsDir(repoRoot), slug+".yaml"), nil
+		baseDir = store.RepoFlowsDir(repoRoot)
 	default:
 		return "", nil
 	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(absBase, slug+".yaml")
+	rel, err := filepath.Rel(absBase, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("fabrik: workflow path %q escapes flows directory", slug)
+	}
+	return target, nil
 }
 
 func writeWorkflowYAML(path string, def flowcatalog.PresetDefinition) error {
@@ -157,8 +169,8 @@ func writeWorkflowYAML(path string, def flowcatalog.PresetDefinition) error {
 // SaveWorkflow upserts a workflow and optionally writes YAML alongside SQLite.
 func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 	slug := strings.TrimSpace(in.Slug)
-	if slug == "" {
-		return Workflow{}, errors.New("fabrik: workflow slug required")
+	if err := flowcatalog.ValidateSlug(slug); err != nil {
+		return Workflow{}, fmt.Errorf("fabrik: %w", err)
 	}
 	scope := strings.TrimSpace(in.Scope)
 	if scope == "" {
@@ -173,8 +185,8 @@ func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 		return Workflow{}, err
 	}
 	if in.WriteYAML && yamlPath != "" {
-		if err := writeWorkflowYAML(yamlPath, in.Definition); err != nil {
-			return Workflow{}, err
+		if yamlErr := writeWorkflowYAML(yamlPath, in.Definition); yamlErr != nil {
+			return Workflow{}, yamlErr
 		}
 	}
 	db, err := ensureDB(ctx)
@@ -190,8 +202,9 @@ func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 	}
 	var existingID string
 	q := `SELECT id FROM canvas_workflows WHERE slug = ? AND COALESCE(project_id,'') = COALESCE(?, '')`
-	if err := db.QueryRowContext(ctx, q, slug, nullString(project)).Scan(&existingID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Workflow{}, err
+	queryErr := db.QueryRowContext(ctx, q, slug, nullString(project)).Scan(&existingID)
+	if queryErr != nil && !errors.Is(queryErr, sql.ErrNoRows) {
+		return Workflow{}, queryErr
 	}
 	if existingID != "" {
 		_, err = db.ExecContext(ctx, `
@@ -202,19 +215,22 @@ func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 		if err != nil {
 			return Workflow{}, err
 		}
-		return GetWorkflowByID(ctx, existingID)
+		return getWorkflowByIDWithDB(ctx, db, existingID)
 	}
 	id, err := store.NewHashID("fw-")
 	if err != nil {
 		return Workflow{}, err
 	}
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO canvas_workflows (id, project_id, slug, title, description, scope, yaml_path, definition_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, project, slug, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), scope, yamlPath, defJSON, ts, ts); err != nil {
+	const insertWorkflow = `INSERT INTO canvas_workflows
+		(id, project_id, slug, title, description, scope, yaml_path, definition_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	if _, err := db.ExecContext(ctx, insertWorkflow,
+		id, project, slug,
+		strings.TrimSpace(in.Title), strings.TrimSpace(in.Description),
+		scope, yamlPath, defJSON, ts, ts); err != nil {
 		return Workflow{}, err
 	}
-	return GetWorkflowByID(ctx, id)
+	return getWorkflowByIDWithDB(ctx, db, id)
 }
 
 func nullString(v sql.NullString) any {
@@ -230,6 +246,10 @@ func GetWorkflowByID(ctx context.Context, id string) (Workflow, error) {
 		return Workflow{}, err
 	}
 	defer releaseDB(db)
+	return getWorkflowByIDWithDB(ctx, db, id)
+}
+
+func getWorkflowByIDWithDB(ctx context.Context, db *sql.DB, id string) (Workflow, error) {
 	return scanWorkflow(db.QueryRowContext(ctx, `
 		SELECT id, project_id, slug, title, description, scope, yaml_path, definition_json, created_at, updated_at
 		FROM canvas_workflows WHERE id = ?`, strings.TrimSpace(id)))
@@ -269,13 +289,15 @@ func ListWorkflows(ctx context.Context, projectID string) ([]Workflow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Workflow
 	for rows.Next() {
 		var w Workflow
 		var project sql.NullString
-		if err := rows.Scan(&w.ID, &project, &w.Slug, &w.Title, &w.Description, &w.Scope,
-			&w.YAMLPath, &w.DefinitionJSON, &w.CreatedAt, &w.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&w.ID, &project, &w.Slug, &w.Title, &w.Description, &w.Scope,
+			&w.YAMLPath, &w.DefinitionJSON, &w.CreatedAt, &w.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		w.ProjectID = strPtr(project)
@@ -294,7 +316,10 @@ func DeleteWorkflow(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, rowsErr := res.RowsAffected()
+	if rowsErr != nil {
+		return rowsErr
+	}
 	if n == 0 {
 		return fmt.Errorf("fabrik: workflow %s not found", id)
 	}
@@ -324,7 +349,9 @@ func SeedPresetWorkflows(ctx context.Context) error {
 		return err
 	}
 	defer releaseDB(db)
-	rows, err := db.QueryContext(ctx, `SELECT id, slug FROM canvas_workflows WHERE scope = ? AND project_id IS NULL`, WorkflowScopePreset)
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, slug FROM canvas_workflows WHERE scope = ? AND project_id IS NULL`,
+		WorkflowScopePreset)
 	if err != nil {
 		return err
 	}
@@ -335,16 +362,23 @@ func SeedPresetWorkflows(ctx context.Context) error {
 			staleIDs = append(staleIDs, id)
 		}
 	}
-	_ = rows.Close()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		closeQuiet(rows)
+		return rowsErr
+	}
+	closeQuiet(rows)
 	for _, id := range staleIDs {
-		_, _ = db.ExecContext(ctx, `DELETE FROM canvas_workflows WHERE id = ?`, id)
+		if _, execErr := db.ExecContext(ctx, `DELETE FROM canvas_workflows WHERE id = ?`, id); execErr != nil {
+			return execErr
+		}
 	}
 	return nil
 }
 
 // SyncWorkflowFromYAML loads a repo or global YAML file into SQLite.
 func SyncWorkflowFromYAML(ctx context.Context, path, projectID, scope, repoRoot string) (Workflow, error) {
-	b, err := os.ReadFile(path)
+	//nolint:gosec // G304: path is resolved by repo/global flow sync callers, never raw user input.
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return Workflow{}, err
 	}
@@ -391,7 +425,10 @@ func SyncRepoWorkflows(ctx context.Context, repoRoot, projectID string) ([]Workf
 	return out, nil
 }
 
-func CreateWorkflowRun(ctx context.Context, workflowID, repoPath, triggerKind, triggerRef, boardID string) (WorkflowRun, error) {
+func CreateWorkflowRun(
+	ctx context.Context,
+	workflowID, repoPath, triggerKind, triggerRef, boardID string,
+) (WorkflowRun, error) {
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return WorkflowRun{}, err
@@ -407,12 +444,14 @@ func CreateWorkflowRun(ctx context.Context, workflowID, repoPath, triggerKind, t
 		board = sql.NullString{String: boardID, Valid: true}
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO canvas_workflow_runs (id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status, current_node_id, context_json, started_at, created_at, updated_at)
+		INSERT INTO canvas_workflow_runs
+			(id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status,
+			current_node_id, context_json, started_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 'queued', '', '{}', ?, ?, ?)`,
 		id, workflowID, board, strings.TrimSpace(repoPath), triggerKind, triggerRef, ts, ts, ts); err != nil {
 		return WorkflowRun{}, err
 	}
-	return GetWorkflowRun(ctx, id)
+	return getWorkflowRunWithDB(ctx, db, id)
 }
 
 func GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, error) {
@@ -421,10 +460,14 @@ func GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, error) {
 		return WorkflowRun{}, err
 	}
 	defer releaseDB(db)
+	return getWorkflowRunWithDB(ctx, db, id)
+}
+
+func getWorkflowRunWithDB(ctx context.Context, db *sql.DB, id string) (WorkflowRun, error) {
 	var r WorkflowRun
 	var board sql.NullString
 	var started, finished sql.NullString
-	err = db.QueryRowContext(ctx, `
+	err := db.QueryRowContext(ctx, `
 		SELECT id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status, current_node_id, context_json,
 			tokens_in, tokens_out, started_at, finished_at, created_at, updated_at
 		FROM canvas_workflow_runs WHERE id = ?`, id).Scan(
@@ -487,21 +530,25 @@ func ListWorkflowRuns(ctx context.Context, workflowID string, limit int) ([]Work
 			FROM canvas_workflow_runs ORDER BY created_at DESC LIMIT ?`, limit)
 	} else {
 		rows, err = db.QueryContext(ctx, `
-			SELECT id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status, current_node_id, context_json,
+			SELECT id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status,
+				current_node_id, context_json,
 				tokens_in, tokens_out, started_at, finished_at, created_at, updated_at
-			FROM canvas_workflow_runs WHERE workflow_id = ? ORDER BY created_at DESC LIMIT ?`, strings.TrimSpace(workflowID), limit)
+			FROM canvas_workflow_runs WHERE workflow_id = ? ORDER BY created_at DESC LIMIT ?`,
+			strings.TrimSpace(workflowID), limit)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []WorkflowRun
 	for rows.Next() {
 		var r WorkflowRun
 		var board, started, finished sql.NullString
 		if err := rows.Scan(
-			&r.ID, &r.WorkflowID, &board, &r.RepoPath, &r.TriggerKind, &r.TriggerRef, &r.Status, &r.CurrentNodeID, &r.ContextJSON,
-			&r.TokensIn, &r.TokensOut, &started, &finished, &r.CreatedAt, &r.UpdatedAt,
+			&r.ID, &r.WorkflowID, &board, &r.RepoPath, &r.TriggerKind,
+			&r.TriggerRef, &r.Status, &r.CurrentNodeID, &r.ContextJSON,
+			&r.TokensIn, &r.TokensOut, &started, &finished,
+			&r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -569,7 +616,9 @@ func UpsertWorkflowStepRun(ctx context.Context, step WorkflowStepRun) error {
 	}
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO canvas_workflow_step_runs
-			(id, run_id, node_id, node_kind, title, status, attempt, input_json, output_json, diff_text, error_text, tokens_in, tokens_out, started_at, finished_at, created_at, updated_at)
+			(id, run_id, node_id, node_kind, title, status, attempt, input_json,
+			output_json, diff_text, error_text, tokens_in, tokens_out,
+			started_at, finished_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, step.RunID, step.NodeID, step.NodeKind, step.Title, step.Status, step.Attempt,
 		step.InputJSON, step.OutputJSON, step.DiffText, step.ErrorText, step.TokensIn, step.TokensOut,
@@ -591,7 +640,7 @@ func ListWorkflowStepRuns(ctx context.Context, runID string) ([]WorkflowStepRun,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []WorkflowStepRun
 	for rows.Next() {
 		var s WorkflowStepRun

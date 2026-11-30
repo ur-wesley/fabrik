@@ -31,40 +31,40 @@ type FeatureGanttNode struct {
 	Kind       string `json:"kind"`
 	Title      string `json:"title"`
 	IssueID    string `json:"issue_id,omitempty"`
-	Archived   bool   `json:"archived"`
 	ArchivedAt string `json:"archived_at,omitempty"`
-	Depth      int    `json:"depth"`
 	CreatedAt  string `json:"created_at,omitempty"`
+	Depth      int    `json:"depth"`
+	Archived   bool   `json:"archived"`
 }
 
 // FeatureGanttBar represents a past, live, queued, planned, or instant-blocked
 // execution bar on the feature Gantt timeline.
 type FeatureGanttBar struct {
-	ID             string `json:"id"`
-	LaneID         string `json:"lane_id"`
+	ThoughtID      string `json:"thought_id,omitempty"`
+	IssueID        string `json:"issue_id,omitempty"`
 	Title          string `json:"title"`
 	Kind           string `json:"kind"`
 	Status         string `json:"status"`
 	RunID          string `json:"run_id,omitempty"`
-	StepIndex      int    `json:"step_index"`
+	LaneID         string `json:"lane_id"`
+	ID             string `json:"id"`
+	DurationSource string `json:"duration_source"`
 	JobID          string `json:"job_id,omitempty"`
-	ThoughtID      string `json:"thought_id,omitempty"`
-	IssueID        string `json:"issue_id,omitempty"`
 	Provider       string `json:"provider,omitempty"`
 	Model          string `json:"model,omitempty"`
 	StartAt        string `json:"start_at"`
 	EndAt          string `json:"end_at"`
-	DurationSec    int    `json:"duration_sec"`
-	IsLive         bool   `json:"is_live"`
-	IsProjected    bool   `json:"is_projected"`
-	IsMilestone    bool   `json:"is_milestone"`
-	IsCritical     bool   `json:"is_critical"`
-	DurationSource string `json:"duration_source"`
+	DependsOnJobID string `json:"depends_on_job_id,omitempty"`
+	ErrorText      string `json:"error_text,omitempty"`
+	StepIndex      int    `json:"step_index"`
 	TokensIn       int    `json:"tokens_in"`
 	TokensOut      int    `json:"tokens_out"`
-	ErrorText      string `json:"error_text,omitempty"`
+	DurationSec    int    `json:"duration_sec"`
+	IsMilestone    bool   `json:"is_milestone"`
+	IsCritical     bool   `json:"is_critical"`
+	IsProjected    bool   `json:"is_projected"`
+	IsLive         bool   `json:"is_live"`
 	HasDiff        bool   `json:"has_diff"`
-	DependsOnJobID string `json:"depends_on_job_id,omitempty"`
 	Archived       bool   `json:"archived"`
 }
 
@@ -93,25 +93,28 @@ type FeatureGanttDep struct {
 
 // FeatureGanttRunSummary aggregates a run_id batch (or ad-hoc/planned group).
 type FeatureGanttRunSummary struct {
-	RunID        string `json:"run_id"`
+	StartAt      string `json:"start_at,omitempty"`
 	Label        string `json:"label"`
 	Status       string `json:"status"`
+	RunID        string `json:"run_id"`
+	EndAt        string `json:"end_at,omitempty"`
 	StepCount    int    `json:"step_count"`
-	DoneCount    int    `json:"done_count"`
-	FailedCount  int    `json:"failed_count"`
 	RunningCount int    `json:"running_count"`
 	QueuedCount  int    `json:"queued_count"`
 	PlannedCount int    `json:"planned_count"`
-	StartAt      string `json:"start_at,omitempty"`
-	EndAt        string `json:"end_at,omitempty"`
+	FailedCount  int    `json:"failed_count"`
+	DoneCount    int    `json:"done_count"`
 	TokensIn     int    `json:"tokens_in"`
 	TokensOut    int    `json:"tokens_out"`
 }
 
 // FeatureGanttSnapshot is the complete backend payload for FeatureGanttView.
 type FeatureGanttSnapshot struct {
-	BoardID            string                   `json:"board_id"`
 	RootThought        canvasstore.Thought      `json:"root_thought"`
+	ProjectedFinishAt  string                   `json:"projected_finish_at,omitempty"`
+	BoardID            string                   `json:"board_id"`
+	GeneratedAt        string                   `json:"generated_at"`
+	CycleWarning       string                   `json:"cycle_warning,omitempty"`
 	AvailableRoots     []FeatureRootOption      `json:"available_roots"`
 	Nodes              []FeatureGanttNode       `json:"nodes"`
 	Bars               []FeatureGanttBar        `json:"bars"`
@@ -119,14 +122,11 @@ type FeatureGanttSnapshot struct {
 	Dependencies       []FeatureGanttDep        `json:"dependencies"`
 	Runs               []FeatureGanttRunSummary `json:"runs"`
 	EstimatedBuildSec  int                      `json:"estimated_build_sec"`
-	EstimatedVerifySec int                      `json:"estimated_verify_sec"`
-	AheadInQueueCount  int                      `json:"ahead_in_queue_count"`
-	AheadEstimatedSec  int                      `json:"ahead_estimated_sec"`
 	CriticalPathSec    int                      `json:"critical_path_sec"`
-	ProjectedFinishAt  string                   `json:"projected_finish_at,omitempty"`
+	AheadEstimatedSec  int                      `json:"ahead_estimated_sec"`
+	AheadInQueueCount  int                      `json:"ahead_in_queue_count"`
+	EstimatedVerifySec int                      `json:"estimated_verify_sec"`
 	HasDependencyCycle bool                     `json:"has_dependency_cycle"`
-	CycleWarning       string                   `json:"cycle_warning,omitempty"`
-	GeneratedAt        string                   `json:"generated_at"`
 }
 
 // BuildFeatureGantt aggregates past, live, queued, and planned build

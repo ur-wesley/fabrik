@@ -9,16 +9,30 @@ import (
 )
 
 type resolvedQueueUpdate struct {
-	title, kind, lane, provider, model, status string
-	pos, wave, tokensIn, tokensOut             int
-	depIDs                                     []string
-	depPrimary, failPolicy, isolation          string
-	worktreePath, blockedBy                    string
-	agent                                      string
-	allowedSubagents                           []string
-	subagentModels                             map[string]string
-	logText, diffText, errText                 string
-	started, finished                          sql.NullString
+	subagentModels   map[string]string
+	failPolicy       string
+	isolation        string
+	provider         string
+	model            string
+	status           string
+	diffText         string
+	depPrimary       string
+	agent            string
+	title            string
+	logText          string
+	lane             string
+	kind             string
+	errText          string
+	worktreePath     string
+	blockedBy        string
+	finished         sql.NullString
+	allowedSubagents []string
+	started          sql.NullString
+	depIDs           []string
+	wave             int
+	tokensIn         int
+	tokensOut        int
+	pos              int
 }
 
 func validateQueueUpdateAllowed(cur QueueJob, in QueueJobUpdate) (string, bool, error) {
@@ -64,7 +78,25 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 	if err != nil {
 		return resolvedQueueUpdate{}, err
 	}
-	r := resolvedQueueUpdate{
+	r := seedResolvedQueueUpdate(cur, status)
+	if err := applyQueueTaxonomyUpdate(&r, in); err != nil {
+		return resolvedQueueUpdate{}, err
+	}
+	if cur.Status == QueueStatusQueued {
+		if err := validateQueueKindLane(r.kind, r.lane, r.isolation); err != nil {
+			return resolvedQueueUpdate{}, err
+		}
+	}
+	if err := applyQueueRefsUpdate(ctx, tx, cur, in, depsProvided, &r); err != nil {
+		return resolvedQueueUpdate{}, err
+	}
+	applyQueueProgressUpdate(cur, in, &r)
+	return r, nil
+}
+
+// seedResolvedQueueUpdate copies current values into the update accumulator.
+func seedResolvedQueueUpdate(cur QueueJob, status string) resolvedQueueUpdate {
+	return resolvedQueueUpdate{
 		title: cur.Title, kind: cur.Kind, lane: cur.Lane, provider: cur.Provider,
 		model: cur.Model, status: status, pos: cur.Position, wave: cur.Wave,
 		depIDs: cur.DependsOnJobIDs, depPrimary: cur.DependsOnJobID,
@@ -74,18 +106,26 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 		logText: cur.LogText, diffText: cur.DiffText,
 		tokensIn: cur.TokensIn, tokensOut: cur.TokensOut, errText: cur.ErrorText,
 	}
+}
+
+// applyQueueTaxonomyUpdate overlays kind/lane/agent/model taxonomy fields.
+func applyQueueTaxonomyUpdate(r *resolvedQueueUpdate, in QueueJobUpdate) error {
 	if s := strings.TrimSpace(in.Title); s != "" {
 		r.title = s
 	}
 	if strings.TrimSpace(in.Kind) != "" {
-		if r.kind, err = NormalizeQueueKind(in.Kind); err != nil {
-			return resolvedQueueUpdate{}, err
+		kind, err := NormalizeQueueKind(in.Kind)
+		if err != nil {
+			return err
 		}
+		r.kind = kind
 	}
 	if strings.TrimSpace(in.Lane) != "" {
-		if r.lane, err = NormalizeQueueLane(in.Lane); err != nil {
-			return resolvedQueueUpdate{}, err
+		lane, err := NormalizeQueueLane(in.Lane)
+		if err != nil {
+			return err
 		}
+		r.lane = lane
 	}
 	if s := strings.TrimSpace(in.Provider); s != "" {
 		r.provider = s
@@ -94,35 +134,52 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 		r.model = s
 	}
 	if in.HasAgent || strings.TrimSpace(in.Agent) != "" {
-		if r.agent, err = NormalizeBuildAgent(in.Agent); err != nil {
-			return resolvedQueueUpdate{}, err
+		agent, err := NormalizeBuildAgent(in.Agent)
+		if err != nil {
+			return err
 		}
+		r.agent = agent
 	}
 	if in.HasAllowedSubagents || in.AllowedSubagents != nil {
-		if r.allowedSubagents, err = NormalizeAllowedSubagents(in.AllowedSubagents); err != nil {
-			return resolvedQueueUpdate{}, err
+		allowed, err := NormalizeAllowedSubagents(in.AllowedSubagents)
+		if err != nil {
+			return err
 		}
+		r.allowedSubagents = allowed
 	}
 	if in.HasSubagentModels || in.SubagentModels != nil {
-		if r.subagentModels, err = NormalizeSubagentModels(in.SubagentModels); err != nil {
-			return resolvedQueueUpdate{}, err
+		models, err := NormalizeSubagentModels(in.SubagentModels)
+		if err != nil {
+			return err
 		}
+		r.subagentModels = models
 	}
 	if strings.TrimSpace(in.FailPolicy) != "" {
-		if r.failPolicy, err = NormalizeQueueFailPolicy(in.FailPolicy); err != nil {
-			return resolvedQueueUpdate{}, err
+		failPolicy, err := NormalizeQueueFailPolicy(in.FailPolicy)
+		if err != nil {
+			return err
 		}
+		r.failPolicy = failPolicy
 	}
 	if strings.TrimSpace(in.Isolation) != "" {
-		if r.isolation, err = NormalizeQueueIsolation(in.Isolation); err != nil {
-			return resolvedQueueUpdate{}, err
+		isolation, err := NormalizeQueueIsolation(in.Isolation)
+		if err != nil {
+			return err
 		}
+		r.isolation = isolation
 	}
-	if cur.Status == QueueStatusQueued {
-		if err := validateQueueKindLane(r.kind, r.lane, r.isolation); err != nil {
-			return resolvedQueueUpdate{}, err
-		}
-	}
+	return nil
+}
+
+// applyQueueRefsUpdate overlays position/wave/dependency/worktree references.
+func applyQueueRefsUpdate(
+	ctx context.Context,
+	tx *sql.Tx,
+	cur QueueJob,
+	in QueueJobUpdate,
+	depsProvided bool,
+	r *resolvedQueueUpdate,
+) error {
 	if in.HasPos {
 		r.pos = max(0, in.Position)
 	}
@@ -132,7 +189,7 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 	if depsProvided {
 		r.depIDs, r.depPrimary = syncQueueDeps(in.DependsOnJobID, in.DependsOnJobIDs)
 		if err := validateQueueDepsTx(ctx, tx, cur.BoardID, cur.ID, r.depIDs); err != nil {
-			return resolvedQueueUpdate{}, err
+			return err
 		}
 	}
 	if in.HasWorktreePath || strings.TrimSpace(in.WorktreePath) != "" {
@@ -141,6 +198,11 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 	if in.HasBlockedBy || strings.TrimSpace(in.BlockedByJobID) != "" {
 		r.blockedBy = strings.TrimSpace(in.BlockedByJobID)
 	}
+	return nil
+}
+
+// applyQueueProgressUpdate overlays logs/tokens/error/markers onto the accumulator.
+func applyQueueProgressUpdate(cur QueueJob, in QueueJobUpdate, r *resolvedQueueUpdate) {
 	if in.LogText != "" {
 		r.logText = in.LogText
 	}
@@ -166,7 +228,6 @@ func resolveQueueUpdate(ctx context.Context, tx *sql.Tx, cur QueueJob, in QueueJ
 	if s := nullTrimmed(in.FinishedAt); s.Valid {
 		r.finished = s
 	}
-	return r, nil
 }
 
 // UpdateQueueJob patches kind/lane/status/position/logs/tokens/error/markers.
@@ -207,20 +268,23 @@ func UpdateQueueJob(ctx context.Context, id string, in QueueJobUpdate) (QueueJob
 		r.finished = sql.NullString{String: now, Valid: true}
 	}
 
-	if _, err := tx.ExecContext(ctx, `
+	if _, execErr := tx.ExecContext(ctx, `
 		UPDATE canvas_queue_jobs
-		SET title = ?, kind = ?, lane = ?, provider = ?, model = ?, status = ?, position = ?, log_text = ?, diff_text = ?,
+		SET title = ?, kind = ?, lane = ?, provider = ?, model = ?,
+		    status = ?, position = ?, log_text = ?, diff_text = ?,
 		    tokens_in = ?, tokens_out = ?, error_text = ?,
-		    depends_on_job_id = ?, depends_on_job_ids_json = ?, wave = ?, fail_policy = ?, isolation = ?,
-		    worktree_path = ?, blocked_by_job_id = ?,
+		    depends_on_job_id = ?, depends_on_job_ids_json = ?, wave = ?,
+		    fail_policy = ?, isolation = ?, worktree_path = ?, blocked_by_job_id = ?,
 		    agent = ?, allowed_subagents_json = ?, subagent_models_json = ?,
 		    started_at = ?, finished_at = ?, updated_at = ?
 		WHERE id = ?`,
-		r.title, r.kind, r.lane, r.provider, r.model, r.status, r.pos, r.logText, r.diffText, r.tokensIn, r.tokensOut, r.errText,
-		r.depPrimary, encodeQueueDepsJSON(r.depIDs), r.wave, r.failPolicy, r.isolation, r.worktreePath, r.blockedBy,
+		r.title, r.kind, r.lane, r.provider, r.model, r.status, r.pos, r.logText, r.diffText,
+		r.tokensIn, r.tokensOut, r.errText,
+		r.depPrimary, encodeQueueDepsJSON(r.depIDs), r.wave, r.failPolicy, r.isolation,
+		r.worktreePath, r.blockedBy,
 		r.agent, encodeQueueDepsJSON(r.allowedSubagents), encodeSubagentModelsJSON(r.subagentModels),
-		r.started, r.finished, now, id); err != nil {
-		return QueueJob{}, err
+		r.started, r.finished, now, id); execErr != nil {
+		return QueueJob{}, execErr
 	}
 	updated, err := getQueueJobTx(ctx, tx, id)
 	if err != nil {

@@ -11,7 +11,9 @@ func openCodeServerKey(workDir, cfgDir string) string {
 	return workDir + "\x00" + cfgDir
 }
 
-func (a *OpenCodeAdapter) serverFor(ctx context.Context, cfgDir, workDir string, env []string) (*openCodeServerClient, error) {
+func (a *OpenCodeAdapter) serverFor(
+	ctx context.Context, cfgDir, workDir string, env []string,
+) (*openCodeServerClient, error) {
 	serverKey := openCodeServerKey(workDir, cfgDir)
 	a.mu.Lock()
 	srv := a.servers[serverKey]
@@ -94,7 +96,9 @@ func (a *OpenCodeAdapter) interactiveTarget(handle SessionHandle) (*openCodeServ
 }
 
 // ReplyQuestion submits the user's answers for a pending OpenCode form.
-func (a *OpenCodeAdapter) ReplyQuestion(ctx context.Context, handle SessionHandle, formID string, answer map[string]any) error {
+func (a *OpenCodeAdapter) ReplyQuestion(
+	ctx context.Context, handle SessionHandle, formID string, answer map[string]any,
+) error {
 	srv, psid, err := a.interactiveTarget(handle)
 	if err != nil {
 		return err
@@ -112,7 +116,9 @@ func (a *OpenCodeAdapter) RejectQuestion(ctx context.Context, handle SessionHand
 }
 
 // ReplyPermission submits the user's decision (once|always|reject) for a pending permission prompt.
-func (a *OpenCodeAdapter) ReplyPermission(ctx context.Context, handle SessionHandle, requestID, decision, message string) error {
+func (a *OpenCodeAdapter) ReplyPermission(
+	ctx context.Context, handle SessionHandle, requestID, decision, message string,
+) error {
 	srv, psid, err := a.interactiveTarget(handle)
 	if err != nil {
 		return err
@@ -146,8 +152,8 @@ func (a *OpenCodeAdapter) Interrupt(handle SessionHandle) error {
 		a.mu.Unlock()
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	psid := firstNonEmpty(stored.ProviderSessionID, handle.ProviderSessionID)
 	srv := a.servers[a.sessionWork[handle.ID]]
@@ -155,7 +161,8 @@ func (a *OpenCodeAdapter) Interrupt(handle SessionHandle) error {
 	if srv != nil && psid != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = srv.interruptSession(ctx, psid)
+		//nolint:errcheck,gosec // best effort: the turn is already stopped locally; teardown continues regardless.
+		srv.interruptSession(ctx, psid)
 	}
 	return nil
 }
@@ -173,8 +180,8 @@ func (a *OpenCodeAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	psid := firstNonEmpty(stored.ProviderSessionID, handle.ProviderSessionID)
 	srv := a.servers[a.sessionWork[handle.ID]]
@@ -183,7 +190,8 @@ func (a *OpenCodeAdapter) Cancel(handle SessionHandle) error {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = srv.interruptSession(ctx, psid)
+			//nolint:errcheck,gosec // best effort: the session is marked cancelled locally; the server reaps idle sessions.
+			srv.interruptSession(ctx, psid)
 		}()
 	}
 	return nil

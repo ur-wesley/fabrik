@@ -12,12 +12,12 @@ type openCodeSSEEnvelope struct {
 }
 
 type sseEventContext struct {
+	state           *openCodeSSEState
+	emit            func(PatchEvent) error
 	sessionID       string
 	eventSession    string
 	parentID        string
 	thinkingEnabled bool
-	state           *openCodeSSEState
-	emit            func(PatchEvent) error
 }
 
 func handleOpenCodeSSEData(
@@ -31,7 +31,8 @@ func handleOpenCodeSSEData(
 		state = newOpenCodeSSEState(sessionID)
 	}
 	var env openCodeSSEEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	ok := json.Unmarshal(raw, &env) == nil
+	if !ok {
 		return false, nil
 	}
 	var base struct {
@@ -39,7 +40,8 @@ func handleOpenCodeSSEData(
 		ParentID  string `json:"parentID"`
 	}
 	if len(env.Data) > 0 {
-		_ = json.Unmarshal(env.Data, &base)
+		//nolint:errcheck,gosec // best effort: keeps fields decoded before a syntax error; blanks are treated as absent.
+		json.Unmarshal(env.Data, &base)
 	}
 	eventSession := strings.TrimSpace(base.SessionID)
 	parentID := strings.TrimSpace(base.ParentID)
@@ -51,17 +53,22 @@ func handleOpenCodeSSEData(
 		}
 	}
 	ctx := sseEventContext{
+		state:           state,
+		emit:            emit,
 		sessionID:       sessionID,
 		eventSession:    eventSession,
 		parentID:        parentID,
 		thinkingEnabled: thinkingEnabled,
-		state:           state,
-		emit:            emit,
 	}
+	return dispatchOpenCodeSSEEvent(env, ctx)
+}
+
+// dispatchOpenCodeSSEEvent routes one parsed SSE envelope to its handler.
+func dispatchOpenCodeSSEEvent(env openCodeSSEEnvelope, ctx sseEventContext) (bool, error) {
 	switch env.Type {
 	case "session.created":
-		if parentID == state.parentSessionID && eventSession != "" {
-			state.trackChild(eventSession)
+		if ctx.parentID == ctx.state.parentSessionID && ctx.eventSession != "" {
+			ctx.state.trackChild(ctx.eventSession)
 		}
 		return false, nil
 	case "session.text.delta":
@@ -110,7 +117,8 @@ func handleSSEDeltaEvent(data json.RawMessage, ctx sseEventContext, reasoning bo
 	var d struct {
 		Delta string `json:"delta"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.Delta == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.Delta != ""
+	if !ok {
 		return nil
 	}
 	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
@@ -127,7 +135,8 @@ func handleSSEToolInputStarted(data json.RawMessage, ctx sseEventContext) error 
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
+	if !ok {
 		return nil
 	}
 	ctx.state.toolNames[d.ID] = d.Name
@@ -145,7 +154,8 @@ func handleSSEToolCalled(data json.RawMessage, ctx sseEventContext) error {
 		ID    string          `json:"id"`
 		Input json.RawMessage `json:"input"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
+	if !ok {
 		return nil
 	}
 	name := ctx.state.toolNames[d.ID]
@@ -170,7 +180,8 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 		ID     string          `json:"id"`
 		Output json.RawMessage `json:"output"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
+	if !ok {
 		return nil
 	}
 	name := ctx.state.toolNames[d.ID]
@@ -207,7 +218,8 @@ func handleSSEToolFailed(data json.RawMessage, ctx sseEventContext) error {
 			Name    string `json:"name"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
+	if !ok {
 		return nil
 	}
 	name := ctx.state.toolNames[d.ID]
@@ -226,7 +238,8 @@ func handleSSEFormCreated(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
 		Form QuestionRequest `json:"form"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.Form.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.Form.ID != ""
+	if !ok {
 		return nil
 	}
 	if d.Form.SessionID != "" && d.Form.SessionID != ctx.sessionID {
@@ -248,7 +261,8 @@ func handleSSEFormLifecycle(data json.RawMessage, ctx sseEventContext, title, st
 		ID        string `json:"id"`
 		SessionID string `json:"sessionID"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.ID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
+	if !ok {
 		return nil
 	}
 	if d.SessionID != "" && d.SessionID != ctx.sessionID {
@@ -265,7 +279,8 @@ func handleSSEFormLifecycle(data json.RawMessage, ctx sseEventContext, title, st
 
 func handleSSEPermissionAsked(data json.RawMessage, ctx sseEventContext) error {
 	var req PermissionRequest
-	if json.Unmarshal(data, &req) != nil || req.ID == "" {
+	ok := json.Unmarshal(data, &req) == nil && req.ID != ""
+	if !ok {
 		return nil
 	}
 	if req.SessionID != "" && req.SessionID != ctx.sessionID {
@@ -289,7 +304,8 @@ func handleSSEPermissionReplied(data json.RawMessage, ctx sseEventContext) error
 		RequestID string `json:"requestID"`
 		Reply     string `json:"reply"`
 	}
-	if json.Unmarshal(data, &d) != nil || d.RequestID == "" {
+	ok := json.Unmarshal(data, &d) == nil && d.RequestID != ""
+	if !ok {
 		return nil
 	}
 	if d.SessionID != "" && d.SessionID != ctx.sessionID {
@@ -310,24 +326,34 @@ func handleSSETokenStep(data json.RawMessage, ctx sseEventContext) error {
 		Usage  json.RawMessage `json:"usage"`
 		Info   struct {
 			Tokens json.RawMessage `json:"tokens"`
+			Cost   float64         `json:"cost"`
 		} `json:"info"`
 		Part struct {
 			Tokens json.RawMessage `json:"tokens"`
+			Cost   float64         `json:"cost"`
 		} `json:"part"`
+		Cost float64 `json:"cost"`
 	}
-	if json.Unmarshal(data, &d) != nil {
+	ok := json.Unmarshal(data, &d) == nil
+	if !ok {
 		return nil
 	}
 	tokRaw := pickFirstNonEmptyRaw(d.Part.Tokens, d.Info.Tokens, d.Tokens, d.Usage)
-	if tokIn, tokOut := extractTokenCounts(tokRaw); tokIn > 0 || tokOut > 0 {
-		return ctx.emit(PatchEvent{
-			Kind:      EventKindActivity,
-			Status:    "finish",
-			Title:     "Step finished",
-			Detail:    formatTokensDetail(tokRaw),
-			TokensIn:  tokIn,
-			TokensOut: tokOut,
-		})
+	cost := d.Part.Cost
+	if cost <= 0 {
+		cost = d.Info.Cost
+	}
+	if cost <= 0 {
+		cost = d.Cost
+	}
+	ev := PatchEvent{
+		Kind:   EventKindActivity,
+		Status: "finish",
+		Title:  "Step finished",
+		Detail: formatTokensDetail(tokRaw),
+	}
+	if applyUsageToPatchEvent(&ev, tokRaw, cost) && (ev.TokensIn > 0 || ev.TokensOut > 0) {
+		return ctx.emit(ev)
 	}
 	return nil
 }
@@ -336,8 +362,10 @@ func handleSSEExecutionInterrupted(data json.RawMessage, ctx sseEventContext) (b
 	var d struct {
 		Reason string `json:"reason"`
 	}
-	_ = json.Unmarshal(data, &d)
-	_ = ctx.emit(PatchEvent{
+	//nolint:errcheck,gosec // best effort: interruption events must not fail the stream; the reason defaults to empty.
+	json.Unmarshal(data, &d)
+	//nolint:errcheck,gosec // best effort: dropping one activity event must not fail the stream.
+	ctx.emit(PatchEvent{
 		Kind:   EventKindActivity,
 		Title:  "Cancelled",
 		Status: "cancelled",
@@ -358,7 +386,8 @@ func handleSSEExecutionFailed(data json.RawMessage, ctx sseEventContext) (bool, 
 	var d struct {
 		Error json.RawMessage `json:"error"`
 	}
-	_ = json.Unmarshal(data, &d)
+	//nolint:errcheck,gosec // best effort: failure events must not fail the stream; the message defaults below.
+	json.Unmarshal(data, &d)
 	msg := extractOpenCodeErrorMessage(d.Error)
 	if msg == "" {
 		msg = "opencode execution failed"

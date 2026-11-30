@@ -56,10 +56,10 @@ const (
 	ImproveStatusImported  = canvasstore.ImproveStatusImported
 	ImproveStatusDismissed = canvasstore.ImproveStatusDismissed
 
-	ThoughtKindRoot    = canvasstore.ThoughtKindRoot
-	ThoughtKindThread  = canvasstore.ThoughtKindThread
-	ThoughtKindDiscuss = canvasstore.ThoughtKindDiscuss
-	ThoughtKindTask    = canvasstore.ThoughtKindTask
+	ThoughtKindRoot       = canvasstore.ThoughtKindRoot
+	ThoughtKindThread     = canvasstore.ThoughtKindThread
+	ThoughtKindDiscuss    = canvasstore.ThoughtKindDiscuss
+	ThoughtKindTask       = canvasstore.ThoughtKindTask
 	ThoughtKindBuild      = canvasstore.ThoughtKindBuild
 	ThoughtKindSpec       = canvasstore.ThoughtKindSpec
 	ThoughtKindVerify     = canvasstore.ThoughtKindVerify

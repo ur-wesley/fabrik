@@ -15,7 +15,7 @@ func liveEntry(ctx context.Context, sess ACPSession) (chatEntry, error) {
 		entry.handle = hydrateHandle(ctx, sess, entry.handle)
 		return entry, nil
 	}
-	prov, err := providerFor(sess.Provider, sess.Model)
+	prov, err := providerFor(ctx, sess.Provider, sess.Model)
 	if err != nil {
 		return chatEntry{}, err
 	}
@@ -41,7 +41,10 @@ func StreamChat(sessionID, message string, emit func(ev PatchEvent, index int)) 
 }
 
 // StreamChatWithAttachments is like StreamChat but also handles JSON attachments.
-func StreamChatWithAttachments(sessionID, message, attachmentsJSON string, emit func(ev PatchEvent, index int)) (ChatSendOut, error) {
+func StreamChatWithAttachments(
+	sessionID, message, attachmentsJSON string,
+	emit func(ev PatchEvent, index int),
+) (ChatSendOut, error) {
 	ctx := background()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -63,8 +66,10 @@ func StreamChatWithAttachments(sessionID, message, attachmentsJSON string, emit 
 		return ChatSendOut{}, err
 	}
 	entry.handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
-	if _, err := canvasstore.AppendChatMessageWithAttachments(ctx, sid, "user", message, "", "", persistedAttJSON); err != nil {
-		return ChatSendOut{}, err
+	if _, aerr := canvasstore.AppendChatMessageWithAttachments(
+		ctx, sid, "user", message, "", "", persistedAttJSON,
+	); aerr != nil {
+		return ChatSendOut{}, aerr
 	}
 	sess = ensureSessionTitle(ctx, sess, message, attachments)
 
@@ -81,8 +86,9 @@ func StreamChatWithAttachments(sessionID, message, attachmentsJSON string, emit 
 	if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); err != nil {
 		return ChatSendOut{}, err
 	}
-	if turnIn, turnOut := computeChatTurnTokens(message, body, events); turnIn > 0 || turnOut > 0 {
-		if updatedSess, tokErr := canvasstore.AddACPSessionTokens(ctx, sid, turnIn, turnOut); tokErr == nil {
+	turnUsage := computeChatTurnUsage(message, body, events)
+	if turnUsage.TokensIn > 0 || turnUsage.TokensOut > 0 || turnUsage.CostUSD > 0 {
+		if updatedSess, tokErr := canvasstore.RecordACPSessionUsage(ctx, sid, turnUsage); tokErr == nil {
 			sess = updatedSess
 		}
 	}
@@ -115,12 +121,17 @@ func parseAndCompactAttachments(attachmentsJSON string) ([]canvasacp.Attachment,
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {
-		return attachments, "", nil
+		return attachments, "", fmt.Errorf("fabrik: marshal attachments: %w", err)
 	}
 	return attachments, string(raw), nil
 }
 
-func ensureSessionTitle(ctx context.Context, sess ACPSession, message string, attachments []canvasacp.Attachment) ACPSession {
+func ensureSessionTitle(
+	ctx context.Context,
+	sess ACPSession,
+	message string,
+	attachments []canvasacp.Attachment,
+) ACPSession {
 	if strings.TrimSpace(sess.Title) != "" {
 		return sess
 	}
@@ -139,11 +150,16 @@ func ensureSessionTitle(ctx context.Context, sess ACPSession, message string, at
 	if promptSeed == "" {
 		promptSeed = strings.TrimSpace(titleSeed)
 	}
-	maybeGenerateTitleAsync(sess.ID, promptSeed, derived)
+	maybeGenerateTitleAsync(ctx, sess.ID, promptSeed, derived)
 	return sess
 }
 
-func sendChatToProvider(ctx context.Context, entry chatEntry, message string, attachments []canvasacp.Attachment) (<-chan PatchEvent, error) {
+func sendChatToProvider(
+	ctx context.Context,
+	entry chatEntry,
+	message string,
+	attachments []canvasacp.Attachment,
+) (<-chan PatchEvent, error) {
 	if len(attachments) > 0 {
 		if ap, ok := entry.provider.(canvasacp.AttachmentProvider); ok {
 			return ap.SendWithAttachments(ctx, entry.handle, message, attachments)
@@ -152,13 +168,20 @@ func sendChatToProvider(ctx context.Context, entry chatEntry, message string, at
 	return entry.provider.Send(ctx, entry.handle, message)
 }
 
-func drainChatEvents(ctx context.Context, sid string, ch <-chan PatchEvent, startEv PatchEvent, emit func(ev PatchEvent, index int)) ([]PatchEvent, []PatchEvent, error) {
+func drainChatEvents(
+	ctx context.Context,
+	sid string,
+	ch <-chan PatchEvent,
+	startEv PatchEvent,
+	emit func(ev PatchEvent, index int),
+) ([]PatchEvent, []PatchEvent, error) {
 	events := []PatchEvent{startEv}
 	activity := []PatchEvent{startEv}
 	var streamErr error
 	for ev := range ch {
 		if psid := strings.TrimSpace(ev.ProviderSessionID); psid != "" {
-			_ = canvasstore.UpdateACPSessionProviderID(ctx, sid, psid)
+			//nolint:errcheck,gosec // best-effort: session-ID tracking; stream events carry the data regardless.
+			canvasstore.UpdateACPSessionProviderID(ctx, sid, psid)
 			defaultChatStore.update(sid, func(h *SessionHandle) {
 				h.ProviderSessionID = psid
 			})
@@ -177,8 +200,10 @@ func drainChatEvents(ctx context.Context, sid string, ch <-chan PatchEvent, star
 			streamErr = fmt.Errorf("%s", detail)
 		}
 		if ev.Kind != "" || ev.BoardDirty {
-			if ev.Kind == canvasacp.EventKindText && len(activity) > 0 && activity[len(activity)-1].Kind == canvasacp.EventKindText && !activity[len(activity)-1].BoardDirty {
-				activity[len(activity)-1].Reply += ev.Reply
+			prev := len(activity) - 1
+			if ev.Kind == canvasacp.EventKindText && len(activity) > 0 &&
+				activity[prev].Kind == canvasacp.EventKindText && !activity[prev].BoardDirty {
+				activity[prev].Reply += ev.Reply
 			} else {
 				activity = append(activity, ev)
 			}

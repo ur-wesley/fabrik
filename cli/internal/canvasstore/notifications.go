@@ -189,8 +189,8 @@ func CreateNotification(ctx context.Context, in NotificationInput) (Notification
 	}
 	defer cleanup()
 
-	if existing, found, err := findDedupeNotificationTx(ctx, tx, dedupeKey, kind); err != nil {
-		return Notification{}, err
+	if existing, found, findErr := findDedupeNotificationTx(ctx, tx, dedupeKey, kind); findErr != nil {
+		return Notification{}, findErr
 	} else if found {
 		return existing, commitWriteTx(tx, cleanup)
 	}
@@ -298,13 +298,13 @@ func ListNotifications(ctx context.Context, limit int) ([]Notification, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 
 	var out []Notification
 	for rows.Next() {
-		n, err := scanNotification(rows.Scan)
-		if err != nil {
-			return nil, err
+		n, scanErr := scanNotification(rows.Scan)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, n)
 	}
@@ -385,19 +385,19 @@ func MarkNotificationsReadByScope(ctx context.Context, scope NotificationScope) 
 			var ids []string
 			for rows.Next() {
 				var id, rp string
-				if err := rows.Scan(&id, &rp); err != nil {
-					rows.Close()
-					return err
+				if scanErr := rows.Scan(&id, &rp); scanErr != nil {
+					closeQuiet(rows)
+					return scanErr
 				}
 				if normalizeNotificationRepoPath(rp) == repoNorm {
 					ids = append(ids, id)
 				}
 			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
+			if rowsErr := rows.Err(); rowsErr != nil {
+				closeQuiet(rows)
+				return rowsErr
 			}
-			rows.Close()
+			closeQuiet(rows)
 			for _, id := range ids {
 				if _, err := tx.ExecContext(ctx,
 					`UPDATE canvas_notifications SET read_at = ? WHERE id = ? AND read_at = ''`,

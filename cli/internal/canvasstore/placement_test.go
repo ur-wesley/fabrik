@@ -33,10 +33,10 @@ func TestPlaceThoughtEmptyAndBatchUnanchored(t *testing.T) {
 	assert.Equal(t, PlacementOriginY, pos0.Y)
 
 	for i := 1; i < 10; i++ {
-		th, err := CreateThought(ctx, b.ID, ThoughtInput{Kind: "idea", Title: "Card"})
-		require.NoError(t, err)
-		_, err = PlaceThought(ctx, b.ID, th.ID, PlacementHint{})
-		require.NoError(t, err)
+		th, terr := CreateThought(ctx, b.ID, ThoughtInput{Kind: "idea", Title: "Card"})
+		require.NoError(t, terr)
+		_, terr = PlaceThought(ctx, b.ID, th.ID, PlacementHint{})
+		require.NoError(t, terr)
 	}
 
 	layout, err := ListLayout(ctx, b.ID)
@@ -55,10 +55,10 @@ func TestPlaceThoughtAnchoredFansOutWithoutOverlap(t *testing.T) {
 
 	var kids []Position
 	for i := 0; i < 4; i++ {
-		kid, err := CreateThought(ctx, b.ID, ThoughtInput{Kind: "task", Title: "Task"})
-		require.NoError(t, err)
-		pos, err := PlaceThought(ctx, b.ID, kid.ID, PlacementHint{AnchorThoughtID: parent.ID})
-		require.NoError(t, err)
+		kid, kerr := CreateThought(ctx, b.ID, ThoughtInput{Kind: "task", Title: "Task"})
+		require.NoError(t, kerr)
+		pos, kerr := PlaceThought(ctx, b.ID, kid.ID, PlacementHint{AnchorThoughtID: parent.ID})
+		require.NoError(t, kerr)
 		kids = append(kids, pos)
 		assert.Equal(t, pPos.X+PlacementStepX, pos.X)
 	}

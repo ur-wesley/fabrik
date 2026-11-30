@@ -15,9 +15,9 @@ import (
 // ChatSendOut is the result of one chat send: the persisted session, the
 // streamed events and the reply texts.
 type ChatSendOut struct {
-	Session ACPSession   `json:"session"`
 	Events  []PatchEvent `json:"events"`
 	Replies []string     `json:"replies"`
+	Session ACPSession   `json:"session"`
 }
 
 type chatEntry struct {
@@ -26,10 +26,11 @@ type chatEntry struct {
 }
 
 type chatSessionStore struct {
-	mu      sync.Mutex
 	entries map[string]chatEntry
+	mu      sync.Mutex
 }
 
+//nolint:gochecknoglobals // live chat sessions are intentionally cached process-wide.
 var defaultChatStore = &chatSessionStore{
 	entries: map[string]chatEntry{},
 }
@@ -64,9 +65,10 @@ func (s *chatSessionStore) update(id string, fn func(*SessionHandle)) {
 
 // StartChatOptions configures optional initial overrides on chat start.
 type StartChatOptions struct {
-	Agent         string `json:"agent,omitempty"`
-	ThinkingLevel string `json:"thinking_level,omitempty"`
-	AccessMode    string `json:"access_mode,omitempty"`
+	Agent           string `json:"agent,omitempty"`
+	ThinkingLevel   string `json:"thinking_level,omitempty"`
+	AccessMode      string `json:"access_mode,omitempty"`
+	ToolsConfigJSON string `json:"tools_config_json,omitempty"`
 }
 
 // StartChat persists an ACP session row and opens the live provider handle.
@@ -97,7 +99,7 @@ func StartChatWithOptions(boardID, provider, model, scopeJSON string, opts Start
 	if !pc.Enabled {
 		return ACPSession{}, fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", provider)
 	}
-	model, err = resolveStartModel(provider, model, pc)
+	model, err = resolveStartModel(ctx, provider, model, pc)
 	if err != nil {
 		return ACPSession{}, err
 	}
@@ -107,12 +109,12 @@ func StartChatWithOptions(boardID, provider, model, scopeJSON string, opts Start
 	agent, accessMode := resolveChatDefaults(cfg, opts)
 	sess, err := canvasstore.CreateACPSessionWithOptions(ctx,
 		strings.TrimSpace(boardID), provider, model, scopeJSON, canvasstore.CreateACPSessionOptions{
-			Agent: agent, ThinkingLevel: opts.ThinkingLevel, AccessMode: accessMode,
+			Agent: agent, ThinkingLevel: opts.ThinkingLevel, AccessMode: accessMode, ToolsConfigJSON: opts.ToolsConfigJSON,
 		})
 	if err != nil {
 		return ACPSession{}, err
 	}
-	prov, err := providerFor(sess.Provider, sess.Model)
+	prov, err := providerFor(ctx, sess.Provider, sess.Model)
 	if err != nil {
 		return ACPSession{}, err
 	}
@@ -143,14 +145,14 @@ func resolveChatDefaults(cfg canvasstore.CanvasConfig, opts StartChatOptions) (a
 	return agent, accessMode
 }
 
-func resolveStartModel(provider, model string, pc canvasstore.ACPProviderConfig) (string, error) {
+func resolveStartModel(ctx context.Context, provider, model string, pc canvasstore.ACPProviderConfig) (string, error) {
 	if model != "" {
 		return model, nil
 	}
 	if dm := strings.TrimSpace(pc.DefaultModel); dm != "" {
 		return dm, nil
 	}
-	enabled, err := ListModels(provider)
+	enabled, err := ListModels(ctx, provider)
 	if err != nil {
 		return "", err
 	}
@@ -173,10 +175,10 @@ func WarmupChat(boardID, provider string) {
 	if err != nil || p != canvasacp.ProviderOpenCode {
 		return
 	}
-	if err := ensureProviderEnabled(string(p)); err != nil {
+	if perr := ensureProviderEnabled(background(), string(p)); perr != nil {
 		return
 	}
-	prov, err := providerFor(string(p), "")
+	prov, err := providerFor(background(), string(p), "")
 	if err != nil {
 		return
 	}
@@ -193,7 +195,8 @@ func WarmupChat(boardID, provider string) {
 				repoPath = strings.TrimSpace(*proj.RepoPath)
 			}
 		}
-		_ = oc.Warmup(ctx, bid, repoPath)
+		//nolint:errcheck,gosec // best-effort: warmup only primes caches; failures surface on real use.
+		oc.Warmup(ctx, bid, repoPath)
 	}()
 }
 

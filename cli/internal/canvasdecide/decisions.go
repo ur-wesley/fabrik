@@ -40,12 +40,12 @@ type Criterion struct {
 
 // OptionInput is one candidate branch with per-criterion scores (1..5).
 type OptionInput struct {
+	Scores   map[string]float64 `json:"scores"`
 	BranchID string             `json:"branch_id"`
 	Label    string             `json:"label"`
 	Pros     string             `json:"pros,omitempty"`
 	Cons     string             `json:"cons,omitempty"`
 	Summary  string             `json:"summary,omitempty"`
-	Scores   map[string]float64 `json:"scores"`
 }
 
 // WorkingBackwards is the Amazon-style gate block. All four fields are
@@ -59,12 +59,12 @@ type WorkingBackwards struct {
 
 // StoredOption is the persisted option shape (input scores + computed total).
 type StoredOption struct {
+	Scores   map[string]float64 `json:"scores"`
 	BranchID string             `json:"branch_id"`
 	Label    string             `json:"label"`
 	Pros     string             `json:"pros,omitempty"`
 	Cons     string             `json:"cons,omitempty"`
 	Summary  string             `json:"summary,omitempty"`
-	Scores   map[string]float64 `json:"scores"`
 	Total    float64            `json:"total"`
 }
 
@@ -77,9 +77,9 @@ type OptionTotal struct {
 
 // UpsertResult is the persisted decision plus computed totals in input order.
 type UpsertResult struct {
+	WinnerBranchID string                     `json:"winner_branch_id"`
 	Decision       canvasstore.DecisionRecord `json:"decision"`
 	Totals         []OptionTotal              `json:"totals"`
-	WinnerBranchID string                     `json:"winner_branch_id"`
 }
 
 // CommitResult is the committed decision plus D02 side-effect ids.
@@ -93,12 +93,12 @@ type CommitResult struct {
 
 // UpsertInput configures UpsertDecision.
 type UpsertInput struct {
+	WorkingBackwards WorkingBackwards
 	ThoughtID        string
 	Reversibility    string
-	InfoConfidence   int
-	WorkingBackwards WorkingBackwards
 	Criteria         []Criterion
 	Options          []OptionInput
+	InfoConfidence   int
 }
 
 // CommitInput configures CommitDecision.
@@ -131,8 +131,8 @@ func UpsertDecision(ctx context.Context, input UpsertInput) (UpsertResult, error
 	if input.InfoConfidence < 0 || input.InfoConfidence > 100 {
 		return UpsertResult{}, fmt.Errorf("fabrik: info_confidence must be 0..100 (got %d)", input.InfoConfidence)
 	}
-	if err := validateWorkingBackwards(rev, input.WorkingBackwards); err != nil {
-		return UpsertResult{}, err
+	if serr := validateWorkingBackwards(ctx, rev, input.WorkingBackwards); serr != nil {
+		return UpsertResult{}, serr
 	}
 	cleanCrit, err := validateCriteria(input.Criteria)
 	if err != nil {
@@ -153,7 +153,9 @@ func UpsertDecision(ctx context.Context, input UpsertInput) (UpsertResult, error
 	return UpsertResult{Decision: rec, Totals: totals, WinnerBranchID: winnerOf(totals)}, nil
 }
 
-func buildUpsertDecisionInput(ctx context.Context, thoughtID, rev string, input UpsertInput, cleanCrit []Criterion, stored []StoredOption) (canvasstore.DecisionInput, error) {
+func buildUpsertDecisionInput(
+	ctx context.Context, thoughtID, rev string, input UpsertInput, cleanCrit []Criterion, stored []StoredOption,
+) (canvasstore.DecisionInput, error) {
 	critJSON, err := json.Marshal(cleanCrit)
 	if err != nil {
 		return canvasstore.DecisionInput{}, err
@@ -207,7 +209,9 @@ func CommitDecision(ctx context.Context, input CommitInput) (CommitResult, error
 	}
 	rec, err := canvasstore.GetDecision(ctx, thoughtID)
 	if err != nil {
-		return CommitResult{}, fmt.Errorf("fabrik: no decision record for thought %s (run UpsertDecision first): %w", thoughtID, err)
+		return CommitResult{}, fmt.Errorf(
+			"fabrik: no decision record for thought %s (run UpsertDecision first): %w", thoughtID, err,
+		)
 	}
 	rev, wb, br, crit, totals, err := validateCommitPreconditions(ctx, th.BoardID, selectedBranchID, rec)
 	if err != nil {

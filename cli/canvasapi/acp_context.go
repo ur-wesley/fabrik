@@ -10,6 +10,8 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/homeapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/trim2"
+	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 )
 
 func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle SessionHandle) SessionHandle {
@@ -40,12 +42,21 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 	}
 	if repo != "" {
 		handle.RepoPath = repo
-	} else {
-		handle.RepoPath, _ = homeapi.ScratchDir()
+	} else if dir, derr := homeapi.ScratchDir(); derr == nil {
+		handle.RepoPath = dir
 		if scope := strings.TrimSpace(handle.ScopeContext); scope != "" {
 			handle.ScopeContext = homeapi.Primer() + "\n\n" + scope
 		} else {
 			handle.ScopeContext = homeapi.Primer()
+		}
+	}
+	handle = applySessionToolsToHandle(ctx, handle, repo, sess.ToolsConfigJSON)
+	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil && cfg.Compression.OutEnabled {
+		directive := trimproxy.CavemanDirective(cfg.Compression.OutMode)
+		if scope := strings.TrimSpace(handle.ScopeContext); scope != "" {
+			handle.ScopeContext = scope + "\n\n" + directive
+		} else {
+			handle.ScopeContext = directive
 		}
 	}
 	return handle
@@ -97,13 +108,27 @@ func buildScopedContext(ctx context.Context, boardID string, scopeIDs []string) 
 
 	out := strings.TrimSpace(sb.String())
 	if utf8.RuneCountInString(out) > maxScopedContextRunes {
+		if st := trimproxy.DefaultManager.Status(); st.InEnabled {
+			res := trim2.Compress(out, "scoped board context", trim2.Options{
+				Point:           trimproxy.NormalizeInMode(st.InMode),
+				AnnotateOmitted: true,
+			})
+			if !res.Unchanged && res.RemovedLines > 0 && len(res.Output) < len(out) {
+				out = strings.TrimSpace(res.Output)
+			}
+		}
+	}
+	if utf8.RuneCountInString(out) > maxScopedContextRunes {
 		runes := []rune(out)
 		return strings.TrimSpace(string(runes[:maxScopedContextRunes])) + "…"
 	}
 	return out
 }
 
-func collectScopedThoughts(byID map[string]canvasstore.Thought, scopeIDs []string) ([]canvasstore.Thought, map[string]bool) {
+func collectScopedThoughts(
+	byID map[string]canvasstore.Thought,
+	scopeIDs []string,
+) ([]canvasstore.Thought, map[string]bool) {
 	scopedSet := make(map[string]bool, len(scopeIDs))
 	var scoped []canvasstore.Thought
 	for _, id := range scopeIDs {
@@ -142,7 +167,14 @@ func writeScopedTargets(sb *strings.Builder, scoped []canvasstore.Thought, posBy
 	}
 }
 
-func writeScopedNeighbors(ctx context.Context, sb *strings.Builder, boardID string, byID map[string]canvasstore.Thought, posByID map[string]canvasstore.Position, scopedSet map[string]bool) {
+func writeScopedNeighbors(
+	ctx context.Context,
+	sb *strings.Builder,
+	boardID string,
+	byID map[string]canvasstore.Thought,
+	posByID map[string]canvasstore.Position,
+	scopedSet map[string]bool,
+) {
 	edges, err := canvasstore.ListEdges(ctx, boardID)
 	if err != nil || len(edges) == 0 {
 		return
@@ -172,21 +204,37 @@ func writeScopedNeighbors(ctx context.Context, sb *strings.Builder, boardID stri
 	}
 }
 
-func formatNeighborLine(anchorID, edgeKind string, peer canvasstore.Thought, posByID map[string]canvasstore.Position, outgoing bool) string {
+func formatNeighborLine(
+	anchorID, edgeKind string,
+	peer canvasstore.Thought,
+	posByID map[string]canvasstore.Position,
+	outgoing bool,
+) string {
 	coord := ""
 	if pos, ok := posByID[peer.ID]; ok {
 		coord = fmt.Sprintf(" @ (%.0f, %.0f)", pos.X, pos.Y)
 	}
 	var line string
 	if outgoing {
-		line = fmt.Sprintf("  - %s --[%s]--> %s (%s: %q)%s", anchorID, edgeKind, peer.ID, peer.Kind, peer.Title, coord)
+		line = fmt.Sprintf(
+			"  - %s --[%s]--> %s (%s: %q)%s",
+			anchorID, edgeKind, peer.ID, peer.Kind, peer.Title, coord,
+		)
 	} else {
-		line = fmt.Sprintf("  - %s (%s: %q)%s --[%s]--> %s", peer.ID, peer.Kind, peer.Title, coord, edgeKind, anchorID)
+		line = fmt.Sprintf(
+			"  - %s (%s: %q)%s --[%s]--> %s",
+			peer.ID, peer.Kind, peer.Title, coord, edgeKind, anchorID,
+		)
 	}
-	if (peer.Kind == canvasstore.ThoughtKindContext || peer.Kind == canvasstore.ThoughtKindConstraint) && strings.TrimSpace(peer.Body) != "" {
+	if isContextualKind(peer.Kind) && strings.TrimSpace(peer.Body) != "" {
 		line += fmt.Sprintf(" :: %s", strings.TrimSpace(peer.Body))
 	}
 	return line
+}
+
+// isContextualKind reports whether a thought kind carries body context worth quoting.
+func isContextualKind(kind string) bool {
+	return kind == canvasstore.ThoughtKindContext || kind == canvasstore.ThoughtKindConstraint
 }
 
 func writeBoardLayoutSummary(sb *strings.Builder, summary canvasstore.BoardLayoutBounds) {
@@ -195,14 +243,22 @@ func writeBoardLayoutSummary(sb *strings.Builder, summary canvasstore.BoardLayou
 			summary.CardWidth, summary.CardHeight, summary.SuggestedNextX, summary.SuggestedNextY)
 		return
 	}
-	fmt.Fprintf(sb, "Board layout: %d active cards (~%.0fx%.0f), bounds x=[%.0f..%.0f] y=[%.0f..%.0f], next free slot (%.0f, %.0f). Pass parent_id or non-overlapping x/y (spacing >=%.0fx%.0f) when creating cards.\n",
+	fmt.Fprintf(sb,
+		"Board layout: %d active cards (~%.0fx%.0f), bounds x=[%.0f..%.0f] y=[%.0f..%.0f], next free slot (%.0f, %.0f).\n",
 		summary.OccupiedCount, summary.CardWidth, summary.CardHeight,
 		summary.MinX, summary.MaxX, summary.MinY, summary.MaxY,
-		summary.SuggestedNextX, summary.SuggestedNextY,
+		summary.SuggestedNextX, summary.SuggestedNextY)
+	fmt.Fprintf(sb,
+		"Pass parent_id or non-overlapping x/y (spacing >=%.0fx%.0f) when creating cards.\n",
 		canvasstore.PlacementStepX, canvasstore.PlacementStepY)
 }
 
-func writeScopedOutcomes(ctx context.Context, sb *strings.Builder, boardID string, scopedSet map[string]bool) {
+func writeScopedOutcomes(
+	ctx context.Context,
+	sb *strings.Builder,
+	boardID string,
+	scopedSet map[string]bool,
+) {
 	outcomes, err := canvasstore.ListOutcomes(ctx, boardID)
 	if err != nil || len(outcomes) == 0 {
 		return
@@ -232,7 +288,13 @@ func writeScopedOutcomes(ctx context.Context, sb *strings.Builder, boardID strin
 
 // writeScopedBuilds appends the most recent queue jobs whose thought lies in
 // the scoped subtree. Best effort: any load error skips the section.
-func writeScopedBuilds(ctx context.Context, sb *strings.Builder, boardID string, thoughts []canvasstore.Thought, scopedSet map[string]bool) {
+func writeScopedBuilds(
+	ctx context.Context,
+	sb *strings.Builder,
+	boardID string,
+	thoughts []canvasstore.Thought,
+	scopedSet map[string]bool,
+) {
 	jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
 	if err != nil || len(jobs) == 0 {
 		return

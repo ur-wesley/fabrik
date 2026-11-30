@@ -18,18 +18,20 @@ import (
 const cursorGetPeriodUsageDefaultURL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
 
 // cursorGetPeriodUsageURL is overridden in tests via httptest.
+//
+//nolint:gochecknoglobals // overridable endpoint, intentionally package-level for tests.
 var cursorGetPeriodUsageURL = cursorGetPeriodUsageDefaultURL
 
 type cursorPeriodUsagePayload struct {
 	BillingCycleEnd string `json:"billingCycleEnd"`
 	DisplayMessage  string `json:"displayMessage"`
 	PlanUsage       struct {
-		IncludedSpend      jsonFlexNumber `json:"includedSpend"`
-		Remaining            jsonFlexNumber `json:"remaining"`
-		Limit                jsonFlexNumber `json:"limit"`
-		AutoPercentUsed      jsonFlexNumber `json:"autoPercentUsed"`
-		APIPercentUsed       jsonFlexNumber `json:"apiPercentUsed"`
-		TotalPercentUsed     jsonFlexNumber `json:"totalPercentUsed"`
+		IncludedSpend    jsonFlexNumber `json:"includedSpend"`
+		Remaining        jsonFlexNumber `json:"remaining"`
+		Limit            jsonFlexNumber `json:"limit"`
+		AutoPercentUsed  jsonFlexNumber `json:"autoPercentUsed"`
+		APIPercentUsed   jsonFlexNumber `json:"apiPercentUsed"`
+		TotalPercentUsed jsonFlexNumber `json:"totalPercentUsed"`
 	} `json:"planUsage"`
 	SpendLimitUsage struct {
 		IndividualLimit     jsonFlexNumber `json:"individualLimit"`
@@ -141,6 +143,7 @@ func readCursorAccessToken() string {
 }
 
 func readCursorAccessTokenFile(path string) (string, bool) {
+	//nolint:gosec // G304: path comes from our own auth-file config, not user input.
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", false
@@ -232,6 +235,7 @@ func fetchCursorPeriodUsage(ctx context.Context, accessToken string) (cursorPeri
 	if url == "" {
 		url = cursorGetPeriodUsageURL
 	}
+	//nolint:gosec // G704: URL is a compile-time constant or explicit test override, never user input.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		return cursorPeriodUsagePayload{}, err
@@ -240,12 +244,15 @@ func fetchCursorPeriodUsage(ctx context.Context, accessToken string) (cursorPeri
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
 
+	//nolint:gosec // G704: same fixed/test-override URL as above, never user input.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return cursorPeriodUsagePayload{}, err
 	}
-	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if cerr := resp.Body.Close(); cerr != nil && err == nil {
+		return cursorPeriodUsagePayload{}, cerr
+	}
 	if err != nil {
 		return cursorPeriodUsagePayload{}, err
 	}

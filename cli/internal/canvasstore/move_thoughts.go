@@ -19,16 +19,7 @@ func MoveThoughtsToBoard(ctx context.Context, ids []string, destBoardID string) 
 	if destBoardID == "" {
 		return nil, errors.New("fabrik: board id is required")
 	}
-	seen := make(map[string]bool, len(ids))
-	clean := make([]string, 0, len(ids))
-	for _, raw := range ids {
-		id := strings.TrimSpace(raw)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		clean = append(clean, id)
-	}
+	clean := dedupeMoveIDs(ids)
 	if len(clean) == 0 {
 		return nil, errors.New("fabrik: thought ids are required")
 	}
@@ -45,102 +36,180 @@ func MoveThoughtsToBoard(ctx context.Context, ids []string, destBoardID string) 
 	}
 	defer cleanup()
 
-	if ok, err := rowExistsTx(ctx, tx, "canvas_boards", destBoardID); err != nil {
-		return nil, err
+	placed, planErr := planThoughtMoveTx(ctx, tx, clean, destBoardID)
+	if planErr != nil {
+		return nil, planErr
+	}
+	if applyErr := applyThoughtMoveTx(ctx, tx, clean, destBoardID, placed); applyErr != nil {
+		return nil, applyErr
+	}
+	if cerr := commitWriteTx(tx, cleanup); cerr != nil {
+		return nil, cerr
+	}
+	return reloadMovedThoughts(ctx, clean)
+}
+
+// dedupeMoveIDs trims, drops empties and dedupes ids preserving order.
+func dedupeMoveIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	clean := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, id)
+	}
+	return clean
+}
+
+// moveIDsAsArgs converts ids to query args.
+func moveIDsAsArgs(ids []string) []any {
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	return args
+}
+
+// planThoughtMoveTx validates the move and computes destination coordinates.
+func planThoughtMoveTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	clean []string,
+	destBoardID string,
+) (map[string]Position, error) {
+	if ok, existsErr := rowExistsTx(ctx, tx, "canvas_boards", destBoardID); existsErr != nil {
+		return nil, existsErr
 	} else if !ok {
 		return nil, fmt.Errorf("fabrik: canvas board %s not found", destBoardID)
 	}
-
-	for _, id := range clean {
-		var boardID string
-		var branch, issue sql.NullString
-		if err := tx.QueryRowContext(ctx, `
-			SELECT board_id, branch_id, issue_id FROM canvas_thoughts WHERE id = ?`, id,
-		).Scan(&boardID, &branch, &issue); errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("fabrik: canvas thought %s not found", id)
-		} else if err != nil {
-			return nil, err
-		}
-		if issue.Valid && strings.TrimSpace(issue.String) != "" {
-			return nil, fmt.Errorf("fabrik: thought %s is linked to an issue and cannot move boards", id)
-		}
+	if checkErr := checkMoveThoughtsClearTx(ctx, tx, clean); checkErr != nil {
+		return nil, checkErr
 	}
-
 	list := moveInList(len(clean))
-	args := make([]any, 0, len(clean))
-	for _, id := range clean {
-		args = append(args, id)
-	}
+	args := moveIDsAsArgs(clean)
 	var queued int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM canvas_queue_jobs WHERE thought_id IN (`+list+`)`, args...,
-	).Scan(&queued); err != nil {
-		return nil, err
+	if qerr := tx.QueryRowContext(ctx, moveQueueRefQuery(list), args...).Scan(&queued); qerr != nil {
+		return nil, qerr
 	}
 	if queued > 0 {
 		return nil, fmt.Errorf("fabrik: %d queue job(s) reference these thoughts", queued)
 	}
-
-	srcPos, err := moveSourceLayoutTx(ctx, tx, args, list)
-	if err != nil {
-		return nil, err
+	srcPos, srcErr := moveSourceLayoutTx(ctx, tx, args, list)
+	if srcErr != nil {
+		return nil, srcErr
 	}
 	moving := make(map[string]bool, len(clean))
 	for _, id := range clean {
 		moving[id] = true
 	}
-	occupied, err := moveDestOccupiedTx(ctx, tx, destBoardID, moving)
-	if err != nil {
-		return nil, err
+	occupied, occErr := moveDestOccupiedTx(ctx, tx, destBoardID, moving)
+	if occErr != nil {
+		return nil, occErr
 	}
-	placed := placeMovedCluster(srcPos, clean, occupied)
+	return placeMovedCluster(srcPos, clean, occupied), nil
+}
 
+// checkMoveThoughtsClearTx rejects unknown thoughts and thoughts linked to issues.
+func checkMoveThoughtsClearTx(ctx context.Context, tx *sql.Tx, clean []string) error {
+	const thoughtBoardQuery = `SELECT board_id, branch_id, issue_id FROM canvas_thoughts WHERE id = ?`
+	for _, id := range clean {
+		var boardID string
+		var branch, issue sql.NullString
+		scanErr := tx.QueryRowContext(ctx, thoughtBoardQuery, id).Scan(&boardID, &branch, &issue)
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return fmt.Errorf("fabrik: canvas thought %s not found", id)
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+		if issue.Valid && strings.TrimSpace(issue.String) != "" {
+			return fmt.Errorf("fabrik: thought %s is linked to an issue and cannot move boards", id)
+		}
+	}
+	return nil
+}
+
+// applyThoughtMoveTx retargets thoughts, rewires edges and writes new layout rows.
+func applyThoughtMoveTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	clean []string,
+	destBoardID string,
+	placed map[string]Position,
+) error {
+	list := moveInList(len(clean))
+	args := moveIDsAsArgs(clean)
 	now := nowRFC3339()
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE canvas_thoughts SET board_id = ?, branch_id = NULL, updated_at = ? WHERE id IN (`+list+`)`,
-		append([]any{destBoardID, now}, args...)...); err != nil {
-		return nil, err
+	retargetArgs := append([]any{destBoardID, now}, args...)
+	if _, execErr := tx.ExecContext(ctx, moveRetargetThoughtsQuery(list), retargetArgs...); execErr != nil {
+		return execErr
 	}
 	edgeArgs := append(append([]any{destBoardID}, args...), args...)
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE canvas_edges SET board_id = ? WHERE from_id IN (`+list+`) AND to_id IN (`+list+`)`,
-		edgeArgs...); err != nil {
-		return nil, err
+	if _, execErr := tx.ExecContext(ctx, moveFollowEdgesQuery(list), edgeArgs...); execErr != nil {
+		return execErr
 	}
 	crossArgs := append(append(append([]any{}, args...), args...), append(args, args...)...)
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM canvas_edges
-		WHERE (from_id IN (`+list+`) AND to_id NOT IN (`+list+`))
-		   OR (from_id NOT IN (`+list+`) AND to_id IN (`+list+`))`, crossArgs...); err != nil {
-		return nil, err
+	if _, execErr := tx.ExecContext(ctx, moveDropCrossEdgesQuery(list), crossArgs...); execErr != nil {
+		return execErr
 	}
-
-	upVals := make([]string, 0, len(clean))
 	upArgs := make([]any, 0, len(clean)*3)
 	for _, id := range clean {
 		p := placed[id]
-		upVals = append(upVals, "(?, ?, ?)")
 		upArgs = append(upArgs, id, p.X, p.Y)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO canvas_layout (thought_id, x, y) VALUES `+strings.Join(upVals, ", ")+`
-		ON CONFLICT(thought_id) DO UPDATE SET x = excluded.x, y = excluded.y`, upArgs...); err != nil {
-		return nil, err
+	if _, execErr := tx.ExecContext(ctx, moveLayoutUpsertQuery(len(clean)), upArgs...); execErr != nil {
+		return execErr
 	}
+	return nil
+}
 
-	if err := commitWriteTx(tx, cleanup); err != nil {
-		return nil, err
-	}
-
+// reloadMovedThoughts re-reads moved thoughts in request order.
+func reloadMovedThoughts(ctx context.Context, clean []string) ([]Thought, error) {
 	out := make([]Thought, 0, len(clean))
 	for _, id := range clean {
-		th, err := GetThought(ctx, id)
-		if err != nil {
-			return nil, err
+		th, thErr := GetThought(ctx, id)
+		if thErr != nil {
+			return nil, thErr
 		}
 		out = append(out, th)
 	}
 	return out, nil
+}
+
+// The move*Query builders assemble statements whose only dynamic text is a
+// run of "?" placeholders minted by moveInList. Values always travel as query
+// args, so no caller input ever enters SQL text.
+func moveQueueRefQuery(list string) string {
+	return `SELECT COUNT(*) FROM canvas_queue_jobs WHERE thought_id IN (` + list + `)`
+}
+
+func moveRetargetThoughtsQuery(list string) string {
+	return `UPDATE canvas_thoughts SET board_id = ?, branch_id = NULL, updated_at = ? WHERE id IN (` + list + `)`
+}
+
+func moveFollowEdgesQuery(list string) string {
+	return `UPDATE canvas_edges SET board_id = ? WHERE from_id IN (` + list + `) AND to_id IN (` + list + `)`
+}
+
+func moveDropCrossEdgesQuery(list string) string {
+	return `DELETE FROM canvas_edges WHERE (from_id IN (` + list + `) AND to_id NOT IN (` + list + `)) ` +
+		`OR (from_id NOT IN (` + list + `) AND to_id IN (` + list + `))`
+}
+
+func moveLayoutValuesQuery(list string) string {
+	return `SELECT thought_id, x, y FROM canvas_layout WHERE thought_id IN (` + list + `)`
+}
+
+func moveLayoutUpsertQuery(n int) string {
+	upVals := make([]string, n)
+	for i := range upVals {
+		upVals[i] = "(?, ?, ?)"
+	}
+	return `INSERT INTO canvas_layout (thought_id, x, y) VALUES ` + strings.Join(upVals, ", ") + `
+		ON CONFLICT(thought_id) DO UPDATE SET x = excluded.x, y = excluded.y`
 }
 
 func moveInList(n int) string {
@@ -153,12 +222,11 @@ func moveInList(n int) string {
 
 // moveSourceLayoutTx loads existing layout rows for the moving set.
 func moveSourceLayoutTx(ctx context.Context, tx *sql.Tx, args []any, list string) (map[string]Position, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT thought_id, x, y FROM canvas_layout WHERE thought_id IN (`+list+`)`, args...)
+	rows, err := tx.QueryContext(ctx, moveLayoutValuesQuery(list), args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make(map[string]Position, len(args))
 	for rows.Next() {
 		var p Position
@@ -174,7 +242,12 @@ func moveSourceLayoutTx(ctx context.Context, tx *sql.Tx, args []any, list string
 // inside the move transaction (archived thoughts excluded, legacy fallback
 // slots for unpositioned thoughts). Thoughts in the moving set are excluded
 // so a same-board re-home never collides with their stale slots.
-func moveDestOccupiedTx(ctx context.Context, tx *sql.Tx, destBoardID string, moving map[string]bool) ([]Position, error) {
+func moveDestOccupiedTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	destBoardID string,
+	moving map[string]bool,
+) ([]Position, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, archived_at FROM canvas_thoughts WHERE board_id = ? ORDER BY created_at ASC`, destBoardID)
 	if err != nil {
@@ -188,18 +261,18 @@ func moveDestOccupiedTx(ctx context.Context, tx *sql.Tx, destBoardID string, mov
 	for rows.Next() {
 		var s thoughtSlot
 		var arch string
-		if err := rows.Scan(&s.id, &arch); err != nil {
-			rows.Close()
-			return nil, err
+		if scanErr := rows.Scan(&s.id, &arch); scanErr != nil {
+			closeQuiet(rows)
+			return nil, scanErr
 		}
 		s.archived = strings.TrimSpace(arch) != "" || moving[s.id]
 		order = append(order, s)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		closeQuiet(rows)
+		return nil, rowsErr
 	}
-	rows.Close()
+	closeQuiet(rows)
 
 	lrows, err := tx.QueryContext(ctx, `
 		SELECT l.thought_id, l.x, l.y
@@ -212,17 +285,17 @@ func moveDestOccupiedTx(ctx context.Context, tx *sql.Tx, destBoardID string, mov
 	raw := make(map[string]Position)
 	for lrows.Next() {
 		var p Position
-		if err := lrows.Scan(&p.ThoughtID, &p.X, &p.Y); err != nil {
-			lrows.Close()
-			return nil, err
+		if scanErr := lrows.Scan(&p.ThoughtID, &p.X, &p.Y); scanErr != nil {
+			closeQuiet(lrows)
+			return nil, scanErr
 		}
 		raw[p.ThoughtID] = p
 	}
-	if err := lrows.Err(); err != nil {
-		lrows.Close()
-		return nil, err
+	if rowsErr := lrows.Err(); rowsErr != nil {
+		closeQuiet(lrows)
+		return nil, rowsErr
 	}
-	lrows.Close()
+	closeQuiet(lrows)
 
 	occupied := make([]Position, 0, len(order))
 	slot := 0

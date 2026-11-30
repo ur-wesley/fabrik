@@ -39,12 +39,12 @@ type FeatureSpec struct {
 
 // PromoteSpec is the full Epic -> Features -> Tasks tree.
 type PromoteSpec struct {
-	EpicTitle         string        `json:"epic_title"`
-	EpicBody          string        `json:"epic_body,omitempty"`
-	EpicThoughtID     string        `json:"epic_thought_id,omitempty"`
-	Features          []FeatureSpec `json:"features"`
-	DisagreeAndCommit string        `json:"disagree_and_commit,omitempty"`
-	DryRun            bool          `json:"dry_run,omitempty"`
+	EpicTitle         string         `json:"epic_title"`
+	EpicBody          string         `json:"epic_body,omitempty"`
+	EpicThoughtID     string         `json:"epic_thought_id,omitempty"`
+	DisagreeAndCommit string         `json:"disagree_and_commit,omitempty"`
+	Features          []FeatureSpec  `json:"features"`
+	DryRun            bool           `json:"dry_run,omitempty"`
 }
 
 // PromotedTask is a materialized leaf task.
@@ -58,18 +58,18 @@ type PromotedTask struct {
 type PromotedFeature struct {
 	Title   string         `json:"title"`
 	IssueID string         `json:"issue_id"`
-	Reused  bool           `json:"reused"`
 	Tasks   []PromotedTask `json:"tasks"`
+	Reused  bool           `json:"reused"`
 }
 
 // PromoteResult is the committed (or dry-run planned) issue tree.
 type PromoteResult struct {
 	EpicIssueID   string            `json:"epic_issue_id"`
 	EpicTitle     string            `json:"epic_title"`
-	EpicReused    bool              `json:"epic_reused"`
 	Features      []PromotedFeature `json:"features"`
-	DryRun        bool              `json:"dry_run"`
 	PlannedBlocks int               `json:"planned_blocks"`
+	EpicReused    bool              `json:"epic_reused"`
+	DryRun        bool              `json:"dry_run"`
 }
 
 type promoteIssueInput struct {
@@ -84,7 +84,8 @@ type promoteIssueInput struct {
 // PromoteBranch materializes the winner branch as an Epic -> Features ->
 // Tasks issue tree. See package doc for guards, ordering, and idempotency.
 func PromoteBranch(ctx context.Context, boardID, winnerBranchID string, spec PromoteSpec) (PromoteResult, error) {
-	repo, disagreeFallback, blocksPlan, err := preparePromoteBranch(ctx, strings.TrimSpace(boardID), strings.TrimSpace(winnerBranchID), spec)
+	repo, disagreeFallback, blocksPlan, err := preparePromoteBranch(
+		ctx, strings.TrimSpace(boardID), strings.TrimSpace(winnerBranchID), spec)
 	if err != nil {
 		return PromoteResult{}, err
 	}
@@ -95,7 +96,7 @@ func PromoteBranch(ctx context.Context, boardID, winnerBranchID string, spec Pro
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 
 	res, err := materializePromoteTree(ctx, st, repo, spec, len(blocksPlan))
 	if err != nil {
@@ -123,7 +124,13 @@ func buildDryRunPromote(spec PromoteSpec, plannedBlocks int) PromoteResult {
 	return res
 }
 
-func materializePromoteTree(ctx context.Context, st *issuestore.Store, repo string, spec PromoteSpec, plannedBlocks int) (PromoteResult, error) {
+func materializePromoteTree(
+	ctx context.Context,
+	st *issuestore.Store,
+	repo string,
+	spec PromoteSpec,
+	plannedBlocks int,
+) (PromoteResult, error) {
 	epicID, epicReused, err := createOrReuseIssue(ctx, promoteIssueInput{
 		st: st, repo: repo, kind: "epic", title: strings.TrimSpace(spec.EpicTitle),
 		body: spec.EpicBody, thoughtID: strings.TrimSpace(spec.EpicThoughtID),
@@ -131,7 +138,10 @@ func materializePromoteTree(ctx context.Context, st *issuestore.Store, repo stri
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	res := PromoteResult{EpicIssueID: epicID, EpicTitle: strings.TrimSpace(spec.EpicTitle), EpicReused: epicReused, PlannedBlocks: plannedBlocks}
+	res := PromoteResult{
+		EpicIssueID: epicID, EpicTitle: strings.TrimSpace(spec.EpicTitle),
+		EpicReused: epicReused, PlannedBlocks: plannedBlocks,
+	}
 	seenBlocks := map[string]string{}
 
 	for _, f := range spec.Features {
@@ -145,7 +155,9 @@ func materializePromoteTree(ctx context.Context, st *issuestore.Store, repo stri
 		if err := addBlocksEdge(ctx, st, seenBlocks, fID, epicID); err != nil {
 			return PromoteResult{}, err
 		}
-		pf := PromotedFeature{Title: strings.TrimSpace(f.Title), IssueID: fID, Reused: fReused}
+		pf := PromotedFeature{
+			Title: strings.TrimSpace(f.Title), IssueID: fID, Reused: fReused,
+		}
 		for _, t := range f.Tasks {
 			tID, tReused, err := createOrReuseIssue(ctx, promoteIssueInput{
 				st: st, repo: repo, kind: "task", title: strings.TrimSpace(t.Title),
@@ -157,7 +169,9 @@ func materializePromoteTree(ctx context.Context, st *issuestore.Store, repo stri
 			if err := addBlocksEdge(ctx, st, seenBlocks, tID, fID); err != nil {
 				return PromoteResult{}, err
 			}
-			pf.Tasks = append(pf.Tasks, PromotedTask{Title: strings.TrimSpace(t.Title), IssueID: tID, Reused: tReused})
+			pf.Tasks = append(pf.Tasks, PromotedTask{
+				Title: strings.TrimSpace(t.Title), IssueID: tID, Reused: tReused,
+			})
 		}
 		res.Features = append(res.Features, pf)
 	}
@@ -177,7 +191,9 @@ func createOrReuseIssue(ctx context.Context, in promoteIssueInput) (string, bool
 			return strings.TrimSpace(*th.IssueID), true, nil
 		}
 	}
-	iss, err := in.st.Create(ctx, issuestore.CreateInput{Title: in.title, Body: in.body, Kind: in.kind})
+	iss, err := in.st.Create(ctx, issuestore.CreateInput{
+		Title: in.title, Body: in.body, Kind: in.kind,
+	})
 	if err != nil {
 		return "", false, err
 	}
@@ -189,7 +205,12 @@ func createOrReuseIssue(ctx context.Context, in promoteIssueInput) (string, bool
 	return iss.ID, false, nil
 }
 
-func addBlocksEdge(ctx context.Context, st *issuestore.Store, seen map[string]string, blockedID, blockerID string) error {
+func addBlocksEdge(
+	ctx context.Context,
+	st *issuestore.Store,
+	seen map[string]string,
+	blockedID, blockerID string,
+) error {
 	if strings.TrimSpace(blockedID) == "" || strings.TrimSpace(blockerID) == "" {
 		return fmt.Errorf("fabrik: blocks edge needs both ends")
 	}
@@ -200,7 +221,9 @@ func addBlocksEdge(ctx context.Context, st *issuestore.Store, seen map[string]st
 		if prev == blockerID {
 			return nil
 		}
-		return fmt.Errorf("fabrik: issue %s already blocked by %s; relates only for cross-links (refusing second blocks edge to %s)", blockedID, prev, blockerID)
+		return fmt.Errorf(
+			"fabrik: issue %s already blocked by %s; relates only for cross-links (refusing second blocks edge to %s)",
+			blockedID, prev, blockerID)
 	}
 	seen[blockedID] = blockerID
 	_, err := st.Dep(ctx, blockedID, blockerID, "blocks")
@@ -215,7 +238,9 @@ func settleBranches(ctx context.Context, boardID, winnerBranchID, disagree strin
 	for _, br := range branches {
 		if br.ID == winnerBranchID {
 			if br.Status != canvasstore.BranchStatusPromoted {
-				if _, err := canvasstore.UpdateBranch(ctx, br.ID, br.Name, canvasstore.BranchStatusPromoted, br.CommitRationale); err != nil {
+				_, err := canvasstore.UpdateBranch(
+					ctx, br.ID, br.Name, canvasstore.BranchStatusPromoted, br.CommitRationale)
+				if err != nil {
 					return err
 				}
 			}

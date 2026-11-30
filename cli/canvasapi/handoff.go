@@ -5,12 +5,12 @@ import (
 )
 
 type (
-	HandoffContextPacket   = canvashandoff.ContextPacket
-	HandoffCompileOut      = canvashandoff.CompileOut
-	HandoffExecuteResult   = canvashandoff.ExecuteResult
-	HandoffSyncStatus      = canvashandoff.SyncStatusResult
-	HandoffLineageThought  = canvashandoff.LineageThought
-	HandoffVerifiedRef     = canvashandoff.VerifiedRef
+	HandoffContextPacket  = canvashandoff.ContextPacket
+	HandoffCompileOut     = canvashandoff.CompileOut
+	HandoffExecuteResult  = canvashandoff.ExecuteResult
+	HandoffSyncStatus     = canvashandoff.SyncStatusResult
+	HandoffLineageThought = canvashandoff.LineageThought
+	HandoffVerifiedRef    = canvashandoff.VerifiedRef
 )
 
 func HandoffCompile(thoughtID string) (HandoffCompileOut, error) {

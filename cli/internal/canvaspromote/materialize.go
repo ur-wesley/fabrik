@@ -15,8 +15,8 @@ type MaterializeResult struct {
 	ParentIssueID string         `json:"parent_issue_id"`
 	ParentKind    string         `json:"parent_kind"`
 	ParentTitle   string         `json:"parent_title"`
-	ParentReused  bool           `json:"parent_reused"`
 	Tasks         []PromotedTask `json:"tasks"`
+	ParentReused  bool           `json:"parent_reused"`
 }
 
 func materializeTitle(th canvasstore.Thought) string {
@@ -25,6 +25,51 @@ func materializeTitle(th canvasstore.Thought) string {
 		return th.ID
 	}
 	return title
+}
+
+func collectChildTasks(
+	ctx context.Context,
+	boardID, thoughtID string,
+) ([]canvasstore.Thought, error) {
+	thoughts, err := canvasstore.ListThoughts(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	edges, err := canvasstore.ListEdges(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]canvasstore.Thought, len(thoughts))
+	for _, item := range thoughts {
+		byID[item.ID] = item
+	}
+	var out []canvasstore.Thought
+	seenChild := make(map[string]bool)
+	for _, edge := range edges {
+		childID := childIDForEdge(edge, thoughtID)
+		if childID == "" || seenChild[childID] {
+			continue
+		}
+		if child, ok := byID[childID]; ok && isTaskChildKind(child.Kind) {
+			seenChild[child.ID] = true
+			out = append(out, child)
+		}
+	}
+	return out, nil
+}
+
+func childIDForEdge(edge canvasstore.Edge, thoughtID string) string {
+	switch {
+	case edge.FromID == thoughtID:
+		switch edge.Kind {
+		case canvasstore.EdgeKindLeadsTo, canvasstore.EdgeKindImplements, canvasstore.EdgeKindBranchOf:
+			return edge.ToID
+		}
+	case edge.ToID == thoughtID && edge.Kind == canvasstore.EdgeKindImplements:
+		// Tolerate legacy Task --implements--> Spec edges alongside canonical Spec -> Task.
+		return edge.FromID
+	}
+	return ""
 }
 
 func isTaskChildKind(kind string) bool {
@@ -65,8 +110,8 @@ func MaterializeThought(ctx context.Context, boardID, thoughtID string) (Materia
 	if err != nil {
 		return MaterializeResult{}, err
 	}
-	if err := canvasstore.RequireRepo(project); err != nil {
-		return MaterializeResult{}, err
+	if rerr := canvasstore.RequireRepo(project); rerr != nil {
+		return MaterializeResult{}, rerr
 	}
 	repo := strings.TrimSpace(*project.RepoPath)
 
@@ -77,44 +122,16 @@ func MaterializeThought(ctx context.Context, boardID, thoughtID string) (Materia
 	if th.BoardID != boardID {
 		return MaterializeResult{}, fmt.Errorf("fabrik: thought %s belongs to another board", thoughtID)
 	}
-	if _, err := checkType1Gate(ctx, boardID); err != nil {
-		return MaterializeResult{}, err
+	if _, gerr := checkType1Gate(ctx, boardID); gerr != nil {
+		return MaterializeResult{}, gerr
 	}
 
 	var childTasks []canvasstore.Thought
 	if !isTaskChildKind(th.Kind) {
-		thoughts, err := canvasstore.ListThoughts(ctx, boardID)
-		if err != nil {
-			return MaterializeResult{}, err
-		}
-		edges, err := canvasstore.ListEdges(ctx, boardID)
-		if err != nil {
-			return MaterializeResult{}, err
-		}
-		byID := make(map[string]canvasstore.Thought, len(thoughts))
-		for _, item := range thoughts {
-			byID[item.ID] = item
-		}
-		seenChild := make(map[string]bool)
-		for _, edge := range edges {
-			var childID string
-			switch {
-			case edge.FromID == th.ID:
-				switch edge.Kind {
-				case canvasstore.EdgeKindLeadsTo, canvasstore.EdgeKindImplements, canvasstore.EdgeKindBranchOf:
-					childID = edge.ToID
-				}
-			case edge.ToID == th.ID && edge.Kind == canvasstore.EdgeKindImplements:
-				// Tolerate legacy Task --implements--> Spec edges alongside canonical Spec -> Task.
-				childID = edge.FromID
-			}
-			if childID == "" || seenChild[childID] {
-				continue
-			}
-			if child, ok := byID[childID]; ok && isTaskChildKind(child.Kind) {
-				seenChild[child.ID] = true
-				childTasks = append(childTasks, child)
-			}
+		var cerr error
+		childTasks, cerr = collectChildTasks(ctx, boardID, th.ID)
+		if cerr != nil {
+			return MaterializeResult{}, cerr
 		}
 	}
 
@@ -122,7 +139,7 @@ func MaterializeThought(ctx context.Context, boardID, thoughtID string) (Materia
 	if err != nil {
 		return MaterializeResult{}, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 
 	parentKind := parentIssueKindFor(th.Kind)
 	parentTitle := materializeTitle(th)

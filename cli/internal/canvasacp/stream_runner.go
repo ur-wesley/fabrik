@@ -8,16 +8,17 @@ import (
 )
 
 type streamExecRequest struct {
-	runner exec.Runner
-	ctx    context.Context
-	dir    string
-	bin    string
-	env    []string
-	args   []string
+	runner   exec.Runner
+	ctx      context.Context
+	dir      string
+	bin      string
+	provider Provider
+	env      []string
+	args     []string
 }
 
 func parseACPStreamLive(req streamExecRequest, onEvent func(PatchEvent) error) error {
-	var dec LineDecoder
+	dec := LineDecoder{Provider: req.provider}
 	emitted := 0
 	emit := func(evs []PatchEvent) error {
 		for _, ev := range evs {
@@ -78,16 +79,4 @@ func parseACPStreamLive(req streamExecRequest, onEvent func(PatchEvent) error) e
 		return err
 	}
 	return emit(parsePatchEvents(out))
-}
-
-func parseACPStdout(req streamExecRequest) ([]PatchEvent, error) {
-	var events []PatchEvent
-	err := parseACPStreamLive(req, func(ev PatchEvent) error {
-		events = append(events, ev)
-		return req.ctx.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return events, nil
 }

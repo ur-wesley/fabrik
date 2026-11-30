@@ -75,7 +75,13 @@ func suggestEdges(profiles []thoughtProfile, existing []canvasstore.Edge) []Edge
 	return pickBridgeEdges(candidates, uf)
 }
 
-func collectBridgeCandidates(profiles []thoughtProfile, _ []canvasstore.Edge, uf *disjointSet, pairSeen map[string]bool, degree map[string]int) []bridgeCandidate {
+func collectBridgeCandidates(
+	profiles []thoughtProfile,
+	_ []canvasstore.Edge,
+	uf *disjointSet,
+	pairSeen map[string]bool,
+	degree map[string]int,
+) []bridgeCandidate {
 	var candidates []bridgeCandidate
 	for i := 0; i < len(profiles); i++ {
 		for j := i + 1; j < len(profiles); j++ {

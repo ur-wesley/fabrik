@@ -8,6 +8,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// upsertConfigSQL rewrites the whole config document in tests.
+const upsertConfigSQL = `INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?) ` +
+	`ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`
+
+// legacyClassifierJSON is the stored classifier/rubric tail shared by legacy documents.
+const legacyClassifierJSON = `,"classifier":{"fast_path_confidence_threshold":70,` +
+	`"require_working_backwards_for_type1":true,"graph_communities_threshold":3,` +
+	`"graph_impacted_threshold":25,"type1_keywords":["a"],"type2_keywords":["b"],` +
+	`"migration_path_patterns":["c"]},"rubric":{"default_criteria":[{"name":"x","weight":1}],` +
+	`"score_scale_min":1,"score_scale_max":5,"auto_score_options_with_model":true}}`
+
+// legacyNoProvidersJSON is a stored document with empty providers.
+const legacyNoProvidersJSON = `{"acp":{"default_provider":"opencode","timeout_seconds":120,` +
+	`"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,` +
+	`"models":{}}` + legacyClassifierJSON
+
 func TestCanvasConfigRoundtripAndMasking(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
@@ -33,7 +49,7 @@ func TestResetCanvasConfig(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
 	_, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{
-		Config: DefaultCanvasConfig(),
+		Config:        DefaultCanvasConfig(),
 		APIKeyUpdates: map[string]string{DecisionModelJev: "k"},
 	})
 	require.NoError(t, err)
@@ -165,10 +181,15 @@ func TestGetCanvasConfigLegacyThinkingEnabled(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
 	// Stored JSON without "thinking_enabled" must load as true (legacy default).
-	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{"opencode":{"enabled":true,"binary_path":"opencode","default_model":"","extra_args":[],"env":{}},"cursor":{"enabled":true,"binary_path":"cursor-agent","thinking_enabled":false,"extra_args":[],"env":{}}}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}},"classifier":{"fast_path_confidence_threshold":70,"require_working_backwards_for_type1":true,"graph_communities_threshold":3,"graph_impacted_threshold":25,"type1_keywords":["a"],"type2_keywords":["b"],"migration_path_patterns":["c"]},"rubric":{"default_criteria":[{"name":"x","weight":1}],"score_scale_min":1,"score_scale_max":5,"auto_score_options_with_model":true}}`
+	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{` +
+		`"opencode":{"enabled":true,"binary_path":"opencode","default_model":"",` +
+		`"extra_args":[],"env":{}},"cursor":{"enabled":true,` +
+		`"binary_path":"cursor-agent","thinking_enabled":false,"extra_args":[],"env":{}}}},` +
+		`"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` +
+		legacyClassifierJSON
 	db, err := ensureDB(ctx)
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
 	releaseDB(db)
 	require.NoError(t, err)
 	loaded, err := GetCanvasConfig(ctx)
@@ -203,8 +224,8 @@ func TestNormalizeCanvasAgentAndAccessMode(t *testing.T) {
 		"ask": "ask", "read-only": "read-only", "readonly": "read-only",
 		"auto": "auto", " AUTO ": "auto",
 	} {
-		got, err := NormalizeAccessMode(in)
-		require.NoError(t, err, in)
+		got, aerr := NormalizeAccessMode(in)
+		require.NoError(t, aerr, in)
 		assert.Equal(t, want, got, in)
 	}
 	_, err = NormalizeAccessMode("bogus")
@@ -228,10 +249,10 @@ func TestBuildOrchestrationConfigDefaultsAndExplicitZero(t *testing.T) {
 	assert.Equal(t, 2, def.Build.MaxRetries)
 
 	// Legacy JSON without "build" gets Standard Wave defaults.
-	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}},"classifier":{"fast_path_confidence_threshold":70,"require_working_backwards_for_type1":true,"graph_communities_threshold":3,"graph_impacted_threshold":25,"type1_keywords":["a"],"type2_keywords":["b"],"migration_path_patterns":["c"]},"rubric":{"default_criteria":[{"name":"x","weight":1}],"score_scale_min":1,"score_scale_max":5,"auto_score_options_with_model":true}}`
+	raw := legacyNoProvidersJSON
 	db, err := ensureDB(ctx)
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
 	releaseDB(db)
 	require.NoError(t, err)
 
@@ -268,4 +289,42 @@ func TestBuildOrchestrationConfigDefaultsAndExplicitZero(t *testing.T) {
 	assert.Equal(t, "fast-m", reloaded.Build.FastSubagentModel)
 	assert.Equal(t, map[string]string{"explore": "inherit", "builder": "claude-sonnet-4-5"}, reloaded.Build.SubagentModels)
 	assert.Equal(t, 0, reloaded.Build.MaxRetries)
+}
+
+func TestRTKConfigLegacyDefaultsAndExplicitFalse(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+
+	// Legacy JSON without "rtk" gets enabled + auto_rewrite_workflows defaults.
+	raw := legacyNoProvidersJSON
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	releaseDB(db)
+	require.NoError(t, err)
+
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.True(t, loaded.RTK.Enabled)
+	assert.True(t, loaded.RTK.AutoRewriteWorkflows)
+	assert.False(t, loaded.RTK.UltraCompact)
+
+	// Explicit false must be preserved.
+	loaded.RTK.Enabled = false
+	loaded.RTK.AutoRewriteWorkflows = false
+	loaded.RTK.UltraCompact = true
+	loaded.RTK.BinaryPath = " /custom/rtk "
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: loaded})
+	require.NoError(t, err)
+	assert.False(t, saved.RTK.Enabled)
+	assert.False(t, saved.RTK.AutoRewriteWorkflows)
+	assert.True(t, saved.RTK.UltraCompact)
+	assert.Equal(t, "/custom/rtk", saved.RTK.BinaryPath)
+
+	reloaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.False(t, reloaded.RTK.Enabled)
+	assert.False(t, reloaded.RTK.AutoRewriteWorkflows)
+	assert.True(t, reloaded.RTK.UltraCompact)
+	assert.Equal(t, "/custom/rtk", reloaded.RTK.BinaryPath)
 }

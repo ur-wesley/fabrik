@@ -94,7 +94,7 @@ func TestListModelsFiltersDisabled(t *testing.T) {
 	cfg.ACP.Providers[canvasstore.ACPProviderOpenCode] = op
 	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
 	require.NoError(t, err)
-	models, err := ListModels("opencode")
+	models, err := ListModels(t.Context(), "opencode")
 	require.NoError(t, err)
 	require.NotNil(t, models)
 	for _, m := range models {
@@ -111,7 +111,7 @@ func TestListModelsFiltersDisabled(t *testing.T) {
 	cfg2.ACP.Providers[canvasstore.ACPProviderOpenCode] = op2
 	_, err = canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg2})
 	require.NoError(t, err)
-	models, err = ListModels("opencode")
+	models, err = ListModels(t.Context(), "opencode")
 	require.NoError(t, err)
 	require.NotNil(t, models)
 	assert.Empty(t, models)
@@ -152,7 +152,9 @@ func TestStartChatDefaultAndDisabledModel(t *testing.T) {
 
 func TestSetChatThinking(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(
+		t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()},
+	)
 	require.NoError(t, err)
 	proj, err := CreateProject("p", "")
 	require.NoError(t, err)
@@ -181,7 +183,9 @@ func TestSetChatThinking(t *testing.T) {
 
 func TestArchiveChat(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(
+		t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()},
+	)
 	require.NoError(t, err)
 	proj, err := CreateProject("p", "")
 	require.NoError(t, err)
@@ -216,7 +220,9 @@ func TestArchiveChat(t *testing.T) {
 
 func TestRenameChat(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(
+		t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()},
+	)
 	require.NoError(t, err)
 	proj, err := CreateProject("p", "")
 	require.NoError(t, err)

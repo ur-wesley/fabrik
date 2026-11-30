@@ -142,19 +142,17 @@ func validateQueueDepsTx(ctx context.Context, tx *sql.Tx, boardID, jobID string,
 	depsOf := make(map[string][]string)
 	for rows.Next() {
 		var rowID, scalarDep, jsonDeps string
-		if err := rows.Scan(&rowID, &scalarDep, &jsonDeps); err != nil {
-			_ = rows.Close()
-			return err
+		if scanErr := rows.Scan(&rowID, &scalarDep, &jsonDeps); scanErr != nil {
+			closeQuiet(rows)
+			return scanErr
 		}
 		depsOf[rowID], _ = syncQueueDeps(scalarDep, decodeQueueDepsJSON(jsonDeps))
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		closeQuiet(rows)
+		return rowsErr
 	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
+	closeQuiet(rows)
 
 	depsOf[jobID] = depIDs
 	stack := append([]string(nil), depIDs...)
@@ -207,15 +205,15 @@ func DeleteQueueJob(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := cascadeDeleteDependentsTx(ctx, tx, target, boardJobs); err != nil {
-		return err
+	if cascadeErr := cascadeDeleteDependentsTx(ctx, tx, target, boardJobs); cascadeErr != nil {
+		return cascadeErr
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM canvas_queue_jobs WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return rowsErr
 	} else if n == 0 {
 		return fmt.Errorf("fabrik: queue job %s not found", id)
 	}
@@ -294,14 +292,14 @@ func ReorderQueueJobs(ctx context.Context, boardID string, orderedIDs []string) 
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureReorderRespectsDAG(boardJobs, trimmedIDs, assignedSlots, seen); err != nil {
-		return nil, err
+	if dagErr := ensureReorderRespectsDAG(boardJobs, trimmedIDs, assignedSlots, seen); dagErr != nil {
+		return nil, dagErr
 	}
 	now := nowRFC3339()
 	for i, jid := range trimmedIDs {
-		if _, err := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET position = ?, updated_at = ? WHERE id = ?`,
-			assignedSlots[i], now, jid); err != nil {
-			return nil, err
+		if _, execErr := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET position = ?, updated_at = ? WHERE id = ?`,
+			assignedSlots[i], now, jid); execErr != nil {
+			return nil, execErr
 		}
 	}
 	out, err := listQueueJobsTx(ctx, tx, boardID)
@@ -314,7 +312,12 @@ func ReorderQueueJobs(ctx context.Context, boardID string, orderedIDs []string) 
 	return out, nil
 }
 
-func assignReorderSlots(ctx context.Context, tx *sql.Tx, boardJobs []QueueJob, orderedIDs []string) ([]string, []int, map[string]bool, error) {
+func assignReorderSlots(
+	ctx context.Context,
+	tx *sql.Tx,
+	boardJobs []QueueJob,
+	orderedIDs []string,
+) ([]string, []int, map[string]bool, error) {
 	byID := make(map[string]QueueJob, len(boardJobs))
 	for _, j := range boardJobs {
 		byID[j.ID] = j
@@ -344,7 +347,10 @@ func assignReorderSlots(ctx context.Context, tx *sql.Tx, boardJobs []QueueJob, o
 			return nil, nil, nil, fmt.Errorf("fabrik: queue job %s belongs to another board", jid)
 		}
 		if job.Status != QueueStatusQueued {
-			return nil, nil, nil, fmt.Errorf("fabrik: cannot reorder queue job %s with status %s (only queued jobs can be reordered)", jid, job.Status)
+			return nil, nil, nil, fmt.Errorf(
+				"fabrik: cannot reorder queue job %s with status %s (only queued jobs can be reordered)",
+				jid, job.Status,
+			)
 		}
 		trimmedIDs = append(trimmedIDs, jid)
 		subsetSlots = append(subsetSlots, job.Position)

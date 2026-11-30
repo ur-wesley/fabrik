@@ -51,28 +51,28 @@ func laneForKind(kind string) string {
 }
 
 type edgeOut struct {
-	id       string
-	from     string
-	to       string
-	port     string
-	toPort   string
-	isRetry  bool
+	id      string
+	from    string
+	to      string
+	port    string
+	toPort  string
+	isRetry bool
 }
 
 type workflowExecState struct {
-	mu             sync.Mutex
-	def            WorkflowDefinition
-	opts           WorkflowRunOptions
+	terminalErr    error
+	edgeState      map[string]int
 	nodes          map[string]flowcatalog.PresetNode
 	outs           map[string][]edgeOut
 	forwardIn      map[string][]edgeOut
-	edgeState      map[string]int // 0=pending, 1=taken, -1=skipped
 	nodeDone       map[string]bool
 	vars           map[string]json.RawMessage
 	attempts       map[string]int
-	activeRepo     string
 	activeWorktree *jobWorktree
-	terminalErr    error
+	activeRepo     string
+	opts           WorkflowRunOptions
+	def            WorkflowDefinition
+	mu             sync.Mutex
 }
 
 // Run executes a workflow definition against opts with conditional branching,
@@ -91,7 +91,7 @@ func (e *WorkflowEngine) Run(ctx context.Context, def WorkflowDefinition, opts W
 	st := newWorkflowExecState(def, opts)
 	defer func() {
 		if st.activeWorktree != nil {
-			_, _ = st.activeWorktree.finalize(context.Background())
+			_, _ = st.activeWorktree.finalize(ctx)
 			st.activeWorktree = nil
 		}
 	}()
@@ -191,13 +191,15 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 
 	vars := map[string]json.RawMessage{}
 	if opts.IssueID != "" {
-		b, _ := json.Marshal(map[string]string{"id": opts.IssueID})
-		vars["trigger.issue"] = b
+		if b, merr := json.Marshal(map[string]string{"id": opts.IssueID}); merr == nil {
+			vars["trigger.issue"] = b
+		}
 	}
 	repo := strings.TrimSpace(opts.RepoPath)
 	if repo != "" {
-		b, _ := json.Marshal(map[string]string{"repo_path": repo})
-		vars["trigger.repo"] = b
+		if b, merr := json.Marshal(map[string]string{"repo_path": repo}); merr == nil {
+			vars["trigger.repo"] = b
+		}
 	}
 
 	return &workflowExecState{
@@ -331,7 +333,8 @@ func (e *WorkflowEngine) runFromResume(ctx context.Context, st *workflowExecStat
 	return st.terminalErr
 }
 
-func (e *WorkflowEngine) executeBatch(ctx context.Context, st *workflowExecState, ready []flowcatalog.PresetNode) error {
+func (e *WorkflowEngine) executeBatch(ctx context.Context, st *workflowExecState,
+	ready []flowcatalog.PresetNode) error {
 	if len(ready) > 1 && allParallelLane(ready) {
 		var wg sync.WaitGroup
 		errs := make([]error, len(ready))
@@ -374,13 +377,15 @@ func allParallelLane(nodes []flowcatalog.PresetNode) bool {
 	return true
 }
 
-func (e *WorkflowEngine) executeSingleNode(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode) error {
+func (e *WorkflowEngine) executeSingleNode(ctx context.Context, st *workflowExecState,
+	node flowcatalog.PresetNode) error {
 	attempt := st.nextAttempt(node.ID)
 	out, port, runErr := e.runNodeWithTelemetry(ctx, st, node, attempt)
 	st.mu.Lock()
 	st.nodeDone[node.ID] = true
-	b, _ := json.Marshal(out)
-	st.vars["steps."+node.ID] = b
+	if b, merr := json.Marshal(out); merr == nil {
+		st.vars["steps."+node.ID] = b
+	}
 	st.mu.Unlock()
 
 	if port == "waiting_human" {
@@ -391,42 +396,49 @@ func (e *WorkflowEngine) executeSingleNode(ctx context.Context, st *workflowExec
 
 	// Retry loop handling for quality gates or review branches.
 	if runErr != nil {
-		if retryEdges := st.retryEdgesFor(node.ID, port); len(retryEdges) > 0 {
-			maxRetries := configInt(node.Config, "max_retries", 3)
-			if attempt <= maxRetries {
-				if retryErr := e.runRetryChain(ctx, st, node, retryEdges[0]); retryErr == nil {
-					return nil
-				} else {
-					runErr = retryErr
-				}
-			}
-		}
-
-		// If there is a terminal non-retry branch matching the failure port (e.g., notify on fail or human CTA),
-		// route through it and remember the gate failure error so overall run status is still failed.
-		if failBranches := st.forwardBranchesFor(node.ID, port); len(failBranches) > 0 {
-			st.mu.Lock()
-			st.resolveOutgoingLocked(node.ID, port)
-			if st.terminalErr == nil {
-				st.terminalErr = runErr
-			}
-			st.mu.Unlock()
-			return nil
-		}
-
-		if strings.Contains(runErr.Error(), SandboxErrGUIRequired) && e.Fallback {
-			st.mu.Lock()
-			st.resolveOutgoingLocked(node.ID, "out")
-			st.mu.Unlock()
-			return nil
-		}
-		return runErr
+		return e.routeNodeFailure(ctx, st, node, port, attempt, runErr)
 	}
 
 	st.mu.Lock()
 	st.resolveOutgoingLocked(node.ID, port)
 	st.mu.Unlock()
 	return nil
+}
+
+// routeNodeFailure handles retry chains and terminal fail branches for a failed node.
+// A nil return means the failure was absorbed (retry, fail branch, or fallback).
+func (e *WorkflowEngine) routeNodeFailure(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	port string, attempt int, runErr error) error {
+	if retryEdges := st.retryEdgesFor(node.ID, port); len(retryEdges) > 0 {
+		maxRetries := configInt(node.Config, "max_retries", 3)
+		if attempt <= maxRetries {
+			if retryErr := e.runRetryChain(ctx, st, node, retryEdges[0]); retryErr == nil {
+				return nil
+			} else {
+				runErr = retryErr
+			}
+		}
+	}
+
+	// If there is a terminal non-retry branch matching the failure port (e.g., notify on fail or human CTA),
+	// route through it and remember the gate failure error so overall run status is still failed.
+	if failBranches := st.forwardBranchesFor(node.ID, port); len(failBranches) > 0 {
+		st.mu.Lock()
+		st.resolveOutgoingLocked(node.ID, port)
+		if st.terminalErr == nil {
+			st.terminalErr = runErr
+		}
+		st.mu.Unlock()
+		return nil
+	}
+
+	if strings.Contains(runErr.Error(), SandboxErrGUIRequired) && e.Fallback {
+		st.mu.Lock()
+		st.resolveOutgoingLocked(node.ID, "out")
+		st.mu.Unlock()
+		return nil
+	}
+	return runErr
 }
 
 func (st *workflowExecState) nextAttempt(nodeID string) int {
@@ -481,7 +493,8 @@ func matchesPort(edgePort, emittedPort string) bool {
 }
 
 // runRetryChain walks the retry subgraph (e.g. diagnose -> builder -> gate) up to maxRetries.
-func (e *WorkflowEngine) runRetryChain(ctx context.Context, st *workflowExecState, gateNode flowcatalog.PresetNode, startEdge edgeOut) error {
+func (e *WorkflowEngine) runRetryChain(ctx context.Context, st *workflowExecState, gateNode flowcatalog.PresetNode,
+	startEdge edgeOut) error {
 	maxRetries := configInt(gateNode.Config, "max_retries", 3)
 	for retry := 1; retry <= maxRetries; retry++ {
 		if ctx.Err() != nil {
@@ -499,7 +512,7 @@ func (e *WorkflowEngine) runRetryChain(ctx context.Context, st *workflowExecStat
 			attempt := st.nextAttempt(n.ID)
 			out, port, err := e.runNodeWithTelemetry(ctx, st, n, attempt)
 			st.mu.Lock()
-			b, _ := json.Marshal(out)
+			b := marshalPayload(out)
 			st.vars["steps."+n.ID] = b
 			st.mu.Unlock()
 			if err != nil {
@@ -520,7 +533,7 @@ func (e *WorkflowEngine) runRetryChain(ctx context.Context, st *workflowExecStat
 		gateAttempt := st.nextAttempt(gateNode.ID)
 		out, port, err := e.runNodeWithTelemetry(ctx, st, gateNode, gateAttempt)
 		st.mu.Lock()
-		b, _ := json.Marshal(out)
+		b := marshalPayload(out)
 		st.vars["steps."+gateNode.ID] = b
 		st.mu.Unlock()
 		if err == nil {
@@ -536,7 +549,8 @@ func (e *WorkflowEngine) runRetryChain(ctx context.Context, st *workflowExecStat
 	return fmt.Errorf("fabrik: retries exhausted for %s", gateNode.ID)
 }
 
-func (e *WorkflowEngine) runNodeWithTelemetry(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode, attempt int) (StepOutput, string, error) {
+func (e *WorkflowEngine) runNodeWithTelemetry(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	attempt int) (StepOutput, string, error) {
 	started := time.Now()
 	if e.Emit != nil {
 		e.Emit(WorkflowEvent{
@@ -639,7 +653,8 @@ func topoSort(def WorkflowDefinition) ([]string, error) {
 	return order, nil
 }
 
-func (e *WorkflowEngine) execNode(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode, vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
+func (e *WorkflowEngine) execNode(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
 	kind := strings.TrimSpace(node.Kind)
 	switch {
 	case strings.HasPrefix(kind, "trigger."):
@@ -659,16 +674,7 @@ func (e *WorkflowEngine) execNode(ctx context.Context, st *workflowExecState, no
 	case kind == "control.quality_gate":
 		return e.runQualityGate(ctx, node, vars, opts)
 	case kind == "control.human_cta":
-		if strings.TrimSpace(opts.HumanChoice) == "" {
-			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusWaitingHuman}, "waiting_human", nil
-		}
-		port := "approve"
-		if opts.HumanChoice == "review" {
-			port = "review"
-		} else if opts.HumanChoice == "stop" {
-			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: "stopped by user"}, "", fmt.Errorf("workflow stopped")
-		}
-		return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusPassed}, port, nil
+		return runHumanCTA(node, kind, opts)
 	case kind == "control.condition":
 		return e.runCondition(node, vars)
 	case kind == "control.foreach_issue":
@@ -688,12 +694,32 @@ func (e *WorkflowEngine) execNode(ctx context.Context, st *workflowExecState, no
 	case kind == "sandbox.unkernel":
 		return e.runSandbox(ctx, node, opts)
 	default:
-		payload, _ := json.Marshal(map[string]string{"kind": kind, "status": "noop"})
+		payload, merr := json.Marshal(map[string]string{"kind": kind, "status": "noop"})
+		if merr != nil {
+			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
+		}
 		return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusPassed, Payload: payload}, "out", nil
 	}
 }
 
-func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
+// runHumanCTA resolves a control.human_cta node from the operator's choice.
+func runHumanCTA(node flowcatalog.PresetNode, kind string, opts WorkflowRunOptions) (StepOutput, string, error) {
+	if strings.TrimSpace(opts.HumanChoice) == "" {
+		return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusWaitingHuman}, "waiting_human", nil
+	}
+	port := "approve"
+	switch opts.HumanChoice {
+	case "review":
+		port = "review"
+	case "stop":
+		return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: "stopped by user"},
+			"", fmt.Errorf("workflow stopped")
+	}
+	return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusPassed}, port, nil
+}
+
+func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
 	kind := strings.TrimSpace(node.Kind)
 	issueID := strings.TrimSpace(opts.IssueID)
 	if kind == "trigger.issue_ready" && issueID == "" && strings.TrimSpace(opts.RepoPath) != "" {
@@ -702,7 +728,7 @@ func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, 
 			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
 		ready, rerr := db.Ready(ctx)
-		_ = db.Close()
+		closeQuiet(db)
 		if rerr != nil {
 			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: rerr.Error()}, "", rerr
 		}
@@ -711,13 +737,19 @@ func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, 
 			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
 		issueID = ready[0].ID
-		b, _ := json.Marshal(map[string]string{"id": issueID})
+		ib, merr := json.Marshal(map[string]string{"id": issueID})
+		if merr != nil {
+			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
+		}
 		st.mu.Lock()
 		st.opts.IssueID = issueID
-		st.vars["trigger.issue"] = b
+		st.vars["trigger.issue"] = ib
 		st.mu.Unlock()
 	}
-	payload, _ := json.Marshal(map[string]string{"repo_path": opts.RepoPath, "issue_id": issueID, "kind": kind})
+	payload, merr := json.Marshal(map[string]string{"repo_path": opts.RepoPath, "issue_id": issueID, "kind": kind})
+	if merr != nil {
+		return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
+	}
 	stdout := fmt.Sprintf("Triggered %s on %s", kind, opts.RepoPath)
 	if issueID != "" {
 		stdout += fmt.Sprintf(" (issue %s)", issueID)
@@ -725,8 +757,12 @@ func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, 
 	return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusPassed, Payload: payload, Stdout: stdout}, "out", nil
 }
 
-func (e *WorkflowEngine) runSubagent(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
-	userPrompt, _ := node.Config["prompt"].(string)
+func (e *WorkflowEngine) runSubagent(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	userPrompt := ""
+	if up, ok := node.Config["prompt"].(string); ok {
+		userPrompt = up
+	}
 	if strings.TrimSpace(userPrompt) == "" && strings.TrimSpace(node.Description) != "" {
 		userPrompt = node.Description
 	}
@@ -734,48 +770,71 @@ func (e *WorkflowEngine) runSubagent(ctx context.Context, node flowcatalog.Prese
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 	}
-	dryRun, _ := node.Config["dry_run"].(bool)
-	if e.SubagentRunner != nil && !dryRun && !opts.DryRun {
-		out, err := e.SubagentRunner(ctx, SubagentRunRequest{
-			RunID:          opts.RunID,
-			Node:           node,
-			RepoPath:       opts.RepoPath,
-			IssueID:        opts.IssueID,
-			CompiledPrompt: prompt,
-		})
-		if out.NodeID == "" {
-			out.NodeID = node.ID
-		}
-		if out.Kind == "" {
-			out.Kind = node.Kind
-		}
-		if err != nil {
-			out.Status = StepStatusFailed
-			if out.Error == "" {
-				out.Error = err.Error()
-			}
-			return out, "", err
-		}
-		out.Status = StepStatusPassed
-		return out, "out", nil
+	dryRun := false
+	if dr, ok := node.Config["dry_run"].(bool); ok {
+		dryRun = dr
 	}
-	payload, _ := json.Marshal(map[string]string{"compiled_prompt": prompt})
+	if e.SubagentRunner != nil && !dryRun && !opts.DryRun {
+		return e.invokeSubagentRunner(ctx, node, opts, prompt)
+	}
+	payload, merr := json.Marshal(map[string]string{"compiled_prompt": prompt})
+	if merr != nil {
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
+	}
 	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload}, "out", nil
 }
 
-func (e *WorkflowEngine) runGraphExplore(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
+// invokeSubagentRunner delegates node execution to the configured subagent runner.
+func (e *WorkflowEngine) invokeSubagentRunner(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions, prompt string) (StepOutput, string, error) {
+	out, err := e.SubagentRunner(ctx, SubagentRunRequest{
+		RunID:          opts.RunID,
+		Node:           node,
+		RepoPath:       opts.RepoPath,
+		IssueID:        opts.IssueID,
+		CompiledPrompt: prompt,
+	})
+	if out.NodeID == "" {
+		out.NodeID = node.ID
+	}
+	if out.Kind == "" {
+		out.Kind = node.Kind
+	}
+	if err != nil {
+		out.Status = StepStatusFailed
+		if out.Error == "" {
+			out.Error = err.Error()
+		}
+		return out, "", err
+	}
+	out.Status = StepStatusPassed
+	return out, "out", nil
+}
+
+func (e *WorkflowEngine) runGraphExplore(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
 	repo := strings.TrimSpace(opts.RepoPath)
 	if repo == "" {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Stdout: "No repo path; graph explore skipped."}, "out", nil
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed,
+			Stdout: "No repo path; graph explore skipped.",
+		}, "out", nil
 	}
 	db, err := graph.Open(ctx, repo)
 	if err != nil {
 		// Non-fatal if graph.db isn't built yet.
-		payload, _ := json.Marshal(map[string]string{"status": "unavailable", "reason": err.Error()})
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: "Graph not indexed (" + err.Error() + "); continuing."}, "out", nil
+		payload, merr := json.Marshal(map[string]string{"status": "unavailable", "reason": err.Error()})
+		if merr != nil {
+			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
+		}
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: "Graph not indexed (" + err.Error() + "); continuing.",
+		}, "out", nil
 	}
-	defer db.Close()
-	query, _ := node.Config["query"].(string)
+	defer closeQuiet(db)
+	query := ""
+	if qq, ok := node.Config["query"].(string); ok {
+		query = qq
+	}
 	if strings.TrimSpace(query) == "" {
 		if opts.IssueID != "" {
 			query = opts.IssueID
@@ -786,10 +845,12 @@ func (e *WorkflowEngine) runGraphExplore(ctx context.Context, node flowcatalog.P
 	budget := configInt(node.Config, "budget", 4000)
 	res, err := db.Smart(ctx, query, graph.ReadOpts{Budget: budget})
 	if err != nil {
-		payload, _ := json.Marshal(map[string]string{"status": "skipped", "reason": err.Error()})
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: err.Error()}, "out", nil
+		payload := marshalPayload(map[string]string{"status": "skipped", "reason": err.Error()})
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: err.Error(),
+		}, "out", nil
 	}
-	payload, _ := json.Marshal(res)
+	payload := marshalPayload(res)
 	return StepOutput{
 		NodeID:  node.ID,
 		Kind:    node.Kind,
@@ -799,24 +860,26 @@ func (e *WorkflowEngine) runGraphExplore(ctx context.Context, node flowcatalog.P
 	}, "out", nil
 }
 
-func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
+func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
 	repo := strings.TrimSpace(opts.RepoPath)
 	if repo == "" {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "repo_path required"}, "", fmt.Errorf("wiki_ops: repo_path required")
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "repo_path required"},
+			"", fmt.Errorf("wiki_ops: repo_path required")
 	}
-	op, _ := node.Config["op"].(string)
+	op := configString(node.Config, "op")
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op == "" {
 		op = "build"
 	}
-	outDir, _ := node.Config["out_dir"].(string)
+	outDir := configString(node.Config, "out_dir")
 	switch op {
 	case "status":
 		st, err := wiki.CheckStatus(ctx, nil, repo, outDir)
 		if err != nil {
 			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
-		payload, _ := json.Marshal(st)
+		payload := marshalPayload(st)
 		return StepOutput{
 			NodeID:  node.ID,
 			Kind:    node.Kind,
@@ -825,11 +888,11 @@ func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.Preset
 			Stdout:  fmt.Sprintf("Wiki status: exists=%t stale=%t pages=%d", st.Exists, st.Stale, st.PagesTotal),
 		}, "out", nil
 	default:
-		mode, _ := node.Config["mode"].(string)
+		mode := configString(node.Config, "mode")
 		if strings.TrimSpace(mode) == "" || strings.EqualFold(mode, "auto") {
 			mode = "deterministic"
 		}
-		fresh, _ := node.Config["fresh"].(bool)
+		fresh := configBool(node.Config, "fresh")
 		site := true
 		if rawSite, ok := node.Config["site"].(bool); ok {
 			site = rawSite
@@ -845,19 +908,21 @@ func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.Preset
 		if err != nil {
 			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
-		payload, _ := json.Marshal(res)
+		payload := marshalPayload(res)
 		return StepOutput{
 			NodeID:  node.ID,
 			Kind:    node.Kind,
 			Status:  StepStatusPassed,
 			Payload: payload,
-			Stdout:  fmt.Sprintf("Wiki built (%s): %d pages (%d written), %d search chunks", res.ModeUsed, res.PagesTotal, res.PagesWritten, res.IndexedChunks),
+			Stdout: fmt.Sprintf("Wiki built (%s): %d pages (%d written), %d search chunks",
+				res.ModeUsed, res.PagesTotal, res.PagesWritten, res.IndexedChunks),
 		}, "out", nil
 	}
 }
 
-func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	op, _ := node.Config["op"].(string)
+func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	op := configString(node.Config, "op")
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op == "" {
 		op = "search"
@@ -868,12 +933,14 @@ func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.Pres
 		if err != nil {
 			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
-		payload, _ := json.Marshal(res)
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: fmt.Sprintf("Loaded %d memory observations", len(res.Observations))}, "out", nil
+		payload := marshalPayload(res)
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: fmt.Sprintf("Loaded %d memory observations", len(res.Observations)),
+		}, "out", nil
 	case "save":
-		title, _ := node.Config["title"].(string)
-		body, _ := node.Config["body"].(string)
-		kind, _ := node.Config["kind"].(string)
+		title := configString(node.Config, "title")
+		body := configString(node.Config, "body")
+		kind := configString(node.Config, "kind")
 		if strings.TrimSpace(title) == "" {
 			title = node.Title
 		}
@@ -884,10 +951,12 @@ func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.Pres
 		if err != nil {
 			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
-		payload, _ := json.Marshal(obs)
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: "Saved observation " + obs.Title}, "out", nil
+		payload := marshalPayload(obs)
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: "Saved observation " + obs.Title,
+		}, "out", nil
 	default:
-		q, _ := node.Config["query"].(string)
+		q := configString(node.Config, "query")
 		if strings.TrimSpace(q) == "" {
 			q = filepath.Base(opts.RepoPath)
 		}
@@ -895,13 +964,16 @@ func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.Pres
 		if err != nil {
 			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 		}
-		payload, _ := json.Marshal(obs)
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: fmt.Sprintf("Memory search %q returned %d observations", q, len(obs))}, "out", nil
+		payload := marshalPayload(obs)
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: fmt.Sprintf("Memory search %q returned %d observations", q, len(obs)),
+		}, "out", nil
 	}
 }
 
-func (e *WorkflowEngine) runGitWorktree(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	op, _ := node.Config["op"].(string)
+func (e *WorkflowEngine) runGitWorktree(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	op := configString(node.Config, "op")
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op == "" {
 		op = "create"
@@ -913,15 +985,19 @@ func (e *WorkflowEngine) runGitWorktree(ctx context.Context, st *workflowExecSta
 		st.activeRepo = st.opts.RepoPath
 		st.mu.Unlock()
 		if wt == nil {
-			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Stdout: "No active flow worktree to clean up."}, "out", nil
+			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed,
+				Stdout: "No active flow worktree to clean up.",
+			}, "out", nil
 		}
 		diff, note := wt.finalize(ctx)
-		payload, _ := json.Marshal(map[string]string{"note": note, "diff_bytes": strconv.Itoa(len(diff))})
+		payload := marshalPayload(map[string]string{"note": note, "diff_bytes": strconv.Itoa(len(diff))})
 		msg := "Removed temporary worktree"
 		if note != "" {
 			msg = note
 		}
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: msg}, "out", nil
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+			Stdout: msg,
+		}, "out", nil
 	}
 
 	wtID := opts.RunID + "-" + node.ID
@@ -935,15 +1011,18 @@ func (e *WorkflowEngine) runGitWorktree(ctx context.Context, st *workflowExecSta
 	st.mu.Lock()
 	st.activeWorktree = wt
 	st.activeRepo = wt.worktreePath
-	b, _ := json.Marshal(wt.worktreePath)
+	b := marshalPayload(wt.worktreePath)
 	st.vars["worktree.path"] = b
 	st.mu.Unlock()
-	payload, _ := json.Marshal(map[string]string{"worktree_path": wt.worktreePath, "branch": wt.branchName})
-	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: "Created clean worktree at " + wt.worktreePath}, "out", nil
+	payload := marshalPayload(map[string]string{"worktree_path": wt.worktreePath, "branch": wt.branchName})
+	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+		Stdout: "Created clean worktree at " + wt.worktreePath,
+	}, "out", nil
 }
 
-func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	op, _ := node.Config["op"].(string)
+func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	op := configString(node.Config, "op")
 	op = strings.TrimSpace(op)
 	if opts.RepoPath == "" {
 		return StepOutput{}, "", fmt.Errorf("fabrik: repo path required for issue ops")
@@ -952,7 +1031,7 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.Prese
 	if err != nil {
 		return StepOutput{}, "", err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	switch op {
 	case "claim":
 		if opts.IssueID == "" {
@@ -965,7 +1044,7 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.Prese
 		if opts.IssueID == "" {
 			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
 		}
-		reason, _ := node.Config["reason"].(string)
+		reason := configString(node.Config, "reason")
 		if _, err := db.CloseIssueBy(ctx, opts.IssueID, reason, "workflow", false); err != nil {
 			return StepOutput{}, "", err
 		}
@@ -973,7 +1052,7 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.Prese
 		if opts.IssueID == "" {
 			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
 		}
-		reason, _ := node.Config["reason"].(string)
+		reason := configString(node.Config, "reason")
 		if strings.TrimSpace(reason) == "" {
 			reason = "Updated by Flow " + opts.RunID
 		}
@@ -983,12 +1062,15 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, node flowcatalog.Prese
 	default:
 		return StepOutput{}, "", fmt.Errorf("fabrik: unsupported issue op %q", op)
 	}
-	payload, _ := json.Marshal(map[string]string{"op": op, "issue_id": opts.IssueID})
-	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: fmt.Sprintf("Issue %s: %s", opts.IssueID, op)}, "out", nil
+	payload := marshalPayload(map[string]string{"op": op, "issue_id": opts.IssueID})
+	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+		Stdout: fmt.Sprintf("Issue %s: %s", opts.IssueID, op),
+	}, "out", nil
 }
 
-func (e *WorkflowEngine) runQualityGate(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
-	if mode, _ := node.Config["mode"].(string); strings.TrimSpace(mode) == "git_hygiene" {
+func (e *WorkflowEngine) runQualityGate(ctx context.Context,
+	node flowcatalog.PresetNode, vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
+	if mode := configString(node.Config, "mode"); strings.TrimSpace(mode) == "git_hygiene" {
 		return RunGitHygieneCheck(ctx, opts.RepoPath, node)
 	}
 
@@ -1007,18 +1089,24 @@ func (e *WorkflowEngine) runQualityGate(ctx context.Context, node flowcatalog.Pr
 		}
 	}
 
-	autoDetect, _ := node.Config["auto_detect"].(bool)
+	autoDetect := configBool(node.Config, "auto_detect")
 	if len(cmdLines) == 0 && (autoDetect || node.Config["auto_detect"] == nil) {
-		profile, _ := node.Config["profile"].(string)
+		profile := configString(node.Config, "profile")
 		cmdLines = DetectRepoGateCommands(opts.RepoPath, profile)
 	}
 	if len(cmdLines) == 0 {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Stdout: "No matching stack gates detected for " + opts.RepoPath}, "pass", nil
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed,
+			Stdout: "No matching stack gates detected for " + opts.RepoPath,
+		}, "pass", nil
 	}
 
 	var strVars map[string]string
-	b, _ := json.Marshal(vars)
-	_ = json.Unmarshal(b, &strVars)
+	if b := marshalPayload(vars); b != nil {
+		// Best-effort flatten for shell interpolation; non-string values are dropped.
+		if uerr := json.Unmarshal(b, &strVars); uerr != nil {
+			strVars = nil
+		}
+	}
 
 	var stdoutBuf, stderrBuf strings.Builder
 	for _, line := range cmdLines {
@@ -1054,7 +1142,7 @@ func (e *WorkflowEngine) runQualityGate(ctx context.Context, node flowcatalog.Pr
 			}, "fail", err
 		}
 	}
-	payload, _ := json.Marshal(map[string]any{"commands": cmdLines})
+	payload := marshalPayload(map[string]any{"commands": cmdLines})
 	return StepOutput{
 		NodeID:  node.ID,
 		Kind:    node.Kind,
@@ -1065,10 +1153,11 @@ func (e *WorkflowEngine) runQualityGate(ctx context.Context, node flowcatalog.Pr
 	}, "pass", nil
 }
 
-func (e *WorkflowEngine) runCondition(node flowcatalog.PresetNode, vars map[string]json.RawMessage) (StepOutput, string, error) {
-	field, _ := node.Config["field"].(string)
-	op, _ := node.Config["op"].(string)
-	expected, _ := node.Config["value"].(string)
+func (e *WorkflowEngine) runCondition(node flowcatalog.PresetNode,
+	vars map[string]json.RawMessage) (StepOutput, string, error) {
+	field := configString(node.Config, "field")
+	op := configString(node.Config, "op")
+	expected := configString(node.Config, "value")
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op == "" {
 		op = "nonempty"
@@ -1090,8 +1179,10 @@ func (e *WorkflowEngine) runCondition(node flowcatalog.PresetNode, vars map[stri
 	if matched {
 		port = "true"
 	}
-	payload, _ := json.Marshal(map[string]any{"field": field, "op": op, "actual": rawVal, "matched": matched})
-	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: fmt.Sprintf("Condition %s (%s) -> %s", field, op, port)}, port, nil
+	payload := marshalPayload(map[string]any{"field": field, "op": op, "actual": rawVal, "matched": matched})
+	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+		Stdout: fmt.Sprintf("Condition %s (%s) -> %s", field, op, port),
+	}, port, nil
 }
 
 func lookupVarString(vars map[string]json.RawMessage, key string) string {
@@ -1107,22 +1198,36 @@ func lookupVarString(vars map[string]json.RawMessage, key string) string {
 	}
 	// Support steps.<nodeId>.<field>
 	if strings.HasPrefix(key, "steps.") {
-		parts := strings.SplitN(key, ".", 3)
-		if len(parts) == 3 {
-			if raw, ok := vars["steps."+parts[1]]; ok {
-				var m map[string]any
-				if json.Unmarshal(raw, &m) == nil {
-					if v, exists := m[parts[2]]; exists {
-						return fmt.Sprint(v)
-					}
-				}
-			}
+		if v, ok := lookupStepVar(key, vars); ok {
+			return v
 		}
 	}
 	return ""
 }
 
-func (e *WorkflowEngine) runParallelRollup(st *workflowExecState, node flowcatalog.PresetNode, vars map[string]json.RawMessage) (StepOutput, string, error) {
+// lookupStepVar resolves steps.<nodeId>.<field> references.
+func lookupStepVar(key string, vars map[string]json.RawMessage) (string, bool) {
+	parts := strings.SplitN(key, ".", 3)
+	if len(parts) != 3 {
+		return "", false
+	}
+	raw, ok := vars["steps."+parts[1]]
+	if !ok {
+		return "", false
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return "", false
+	}
+	v, exists := m[parts[2]]
+	if !exists {
+		return "", false
+	}
+	return fmt.Sprint(v), true
+}
+
+func (e *WorkflowEngine) runParallelRollup(st *workflowExecState, node flowcatalog.PresetNode,
+	vars map[string]json.RawMessage) (StepOutput, string, error) {
 	st.mu.Lock()
 	incoming := append([]edgeOut(nil), st.forwardIn[node.ID]...)
 	st.mu.Unlock()
@@ -1135,14 +1240,14 @@ func (e *WorkflowEngine) runParallelRollup(st *workflowExecState, node flowcatal
 			merged[ed.from] = raw
 			var step StepOutput
 			if json.Unmarshal(raw, &step) == nil {
-				summary.WriteString(fmt.Sprintf("[%s] %s\n", ed.from, step.Status))
+				fmt.Fprintf(&summary, "[%s] %s\n", ed.from, step.Status)
 				if strings.TrimSpace(step.Stdout) != "" {
 					summary.WriteString(strings.TrimSpace(step.Stdout) + "\n")
 				}
 			}
 		}
 	}
-	payload, _ := json.Marshal(merged)
+	payload := marshalPayload(merged)
 	return StepOutput{
 		NodeID:  node.ID,
 		Kind:    node.Kind,
@@ -1152,21 +1257,24 @@ func (e *WorkflowEngine) runParallelRollup(st *workflowExecState, node flowcatal
 	}, "out", nil
 }
 
-func (e *WorkflowEngine) runForEachIssue(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
+func (e *WorkflowEngine) runForEachIssue(ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
 	if strings.TrimSpace(opts.RepoPath) == "" {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "repo path required for foreach_issue"}, "", errors.New("fabrik: repo path required for foreach_issue")
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed,
+			Error: "repo path required for foreach_issue",
+		}, "", errors.New("fabrik: repo path required for foreach_issue")
 	}
 	db, err := issuestore.Open(ctx, opts.RepoPath)
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 	}
 	ready, err := db.Ready(ctx)
-	_ = db.Close()
+	closeQuiet(db)
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 	}
 
-	wantKind, _ := node.Config["kind"].(string)
+	wantKind := configString(node.Config, "kind")
 	wantKind = strings.TrimSpace(wantKind)
 	_, hasMaxPrio := node.Config["max_priority"]
 	maxPrio := configInt(node.Config, "max_priority", 4)
@@ -1191,57 +1299,16 @@ func (e *WorkflowEngine) runForEachIssue(ctx context.Context, st *workflowExecSt
 		}
 	}
 
-	bIssues, _ := json.Marshal(matched)
-	st.mu.Lock()
-	st.vars["foreach.issues"] = bIssues
-	if strings.TrimSpace(st.opts.IssueID) == "" && len(ids) > 0 {
-		st.opts.IssueID = ids[0]
-		bFirst, _ := json.Marshal(map[string]string{"id": ids[0]})
-		st.vars["trigger.issue"] = bFirst
-	}
-	st.mu.Unlock()
+	storeMatchedIssues(st, matched, ids)
 
-	mode, _ := node.Config["mode"].(string)
+	mode := configString(node.Config, "mode")
 	if strings.EqualFold(strings.TrimSpace(mode), "iterate") && len(ids) > 0 {
-		subDef, downIDs := downstreamSubgraph(st.def, node.ID)
-		if len(subDef.Nodes) > 0 {
-			type iterResult struct {
-				IssueID string `json:"issue_id"`
-				OK      bool   `json:"ok"`
-				Error   string `json:"error,omitempty"`
-			}
-			var results []iterResult
-			var firstErr error
-			for _, id := range ids {
-				subOpts := opts
-				subOpts.IssueID = id
-				subOpts.ResumeNode = ""
-				subOpts.HumanChoice = ""
-				subErr := e.Run(ctx, subDef, subOpts)
-				res := iterResult{IssueID: id, OK: subErr == nil}
-				if subErr != nil {
-					res.Error = subErr.Error()
-					if firstErr == nil {
-						firstErr = subErr
-					}
-				}
-				results = append(results, res)
-			}
-			st.mu.Lock()
-			for _, did := range downIDs {
-				st.nodeDone[did] = true
-			}
-			st.mu.Unlock()
-
-			payload, _ := json.Marshal(map[string]any{"count": len(ids), "issue_ids": ids, "results": results})
-			if firstErr != nil {
-				return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Payload: payload, Error: firstErr.Error()}, "", firstErr
-			}
-			return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: fmt.Sprintf("Iterated %d ready issue(s)", len(ids))}, "out", nil
+		if out, port, err, ok := e.iterateMatchedIssues(ctx, st, node, opts, ids); ok {
+			return out, port, err
 		}
 	}
 
-	payload, _ := json.Marshal(map[string]any{"count": len(ids), "issue_ids": ids, "issues": matched})
+	payload := marshalPayload(map[string]any{"count": len(ids), "issue_ids": ids, "issues": matched})
 	return StepOutput{
 		NodeID:  node.ID,
 		Kind:    node.Kind,
@@ -1249,6 +1316,72 @@ func (e *WorkflowEngine) runForEachIssue(ctx context.Context, st *workflowExecSt
 		Payload: payload,
 		Stdout:  fmt.Sprintf("Collected %d ready issue(s)", len(ids)),
 	}, "out", nil
+}
+
+// storeMatchedIssues publishes the matched-issue set to workflow vars.
+func storeMatchedIssues(st *workflowExecState, matched []issuestore.Issue, ids []string) {
+	if bIssues, merr := json.Marshal(matched); merr == nil {
+		st.mu.Lock()
+		st.vars["foreach.issues"] = bIssues
+		if strings.TrimSpace(st.opts.IssueID) == "" && len(ids) > 0 {
+			st.opts.IssueID = ids[0]
+			if bFirst, merr := json.Marshal(map[string]string{"id": ids[0]}); merr == nil {
+				st.vars["trigger.issue"] = bFirst
+			}
+		}
+		st.mu.Unlock()
+	} else {
+		st.mu.Lock()
+		st.vars["foreach.issues"] = nil
+		st.mu.Unlock()
+	}
+}
+
+// iterateMatchedIssues runs the downstream subgraph once per issue.
+// ok is false when iteration does not apply (no downstream nodes).
+func (e *WorkflowEngine) iterateMatchedIssues(ctx context.Context, st *workflowExecState,
+	node flowcatalog.PresetNode, opts WorkflowRunOptions, ids []string) (StepOutput, string, error, bool) {
+	subDef, downIDs := downstreamSubgraph(st.def, node.ID)
+	if len(subDef.Nodes) == 0 {
+		return StepOutput{}, "", nil, false
+	}
+	type iterResult struct {
+		IssueID string `json:"issue_id"`
+		Error   string `json:"error,omitempty"`
+		OK      bool   `json:"ok"`
+	}
+	var results []iterResult
+	var firstErr error
+	for _, id := range ids {
+		subOpts := opts
+		subOpts.IssueID = id
+		subOpts.ResumeNode = ""
+		subOpts.HumanChoice = ""
+		subErr := e.Run(ctx, subDef, subOpts)
+		res := iterResult{IssueID: id, OK: subErr == nil}
+		if subErr != nil {
+			res.Error = subErr.Error()
+			if firstErr == nil {
+				firstErr = subErr
+			}
+		}
+		results = append(results, res)
+	}
+	st.mu.Lock()
+	for _, did := range downIDs {
+		st.nodeDone[did] = true
+	}
+	st.mu.Unlock()
+
+	payload := marshalPayload(map[string]any{"count": len(ids), "issue_ids": ids, "results": results})
+	if firstErr != nil {
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Payload: payload,
+			Error: firstErr.Error(),
+		}, "", firstErr, true
+	}
+	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+		Stdout: fmt.Sprintf("Iterated %d ready issue(s)", len(ids)),
+	}, "out", nil, true
 }
 
 func downstreamSubgraph(def WorkflowDefinition, rootID string) (WorkflowDefinition, []string) {
@@ -1297,22 +1430,27 @@ func downstreamSubgraph(def WorkflowDefinition, rootID string) (WorkflowDefiniti
 	}, downIDs
 }
 
-func (e *WorkflowEngine) runMCPTool(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	serverName, _ := node.Config["server"].(string)
-	toolName, _ := node.Config["tool"].(string)
+func (e *WorkflowEngine) runMCPTool(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	serverName := configString(node.Config, "server")
+	toolName := configString(node.Config, "tool")
 	if strings.TrimSpace(serverName) == "" || strings.TrimSpace(toolName) == "" {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "mcp_tool requires server and tool config"}, "", errors.New("fabrik: mcp_tool requires server and tool")
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed,
+			Error: "mcp_tool requires server and tool config",
+		}, "", errors.New("fabrik: mcp_tool requires server and tool")
 	}
 	srv, err := connectors.FindServer(opts.RepoPath, serverName)
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 	}
-	args, _ := node.Config["args"].(map[string]any)
+	args := configMap(node.Config, "args")
 	if args == nil {
 		if rawArgs, ok := node.Config["args"].(string); ok && strings.TrimSpace(rawArgs) != "" {
 			var parsed map[string]any
 			if jerr := json.Unmarshal([]byte(rawArgs), &parsed); jerr != nil {
-				return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "invalid mcp_tool args JSON: " + jerr.Error()}, "", jerr
+				return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed,
+					Error: "invalid mcp_tool args JSON: " + jerr.Error(),
+				}, "", jerr
 			}
 			args = parsed
 		}
@@ -1321,7 +1459,7 @@ func (e *WorkflowEngine) runMCPTool(ctx context.Context, node flowcatalog.Preset
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
 	}
-	payload, _ := json.Marshal(res)
+	payload := marshalPayload(res)
 	var textBuf strings.Builder
 	for _, c := range res.Content {
 		if c.Text != "" {
@@ -1343,8 +1481,9 @@ func (e *WorkflowEngine) runMCPTool(ctx context.Context, node flowcatalog.Preset
 	return out, "out", nil
 }
 
-func (e *WorkflowEngine) runCrossRepo(st *workflowExecState, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	target, _ := node.Config["repo_path"].(string)
+func (e *WorkflowEngine) runCrossRepo(st *workflowExecState, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	target := configString(node.Config, "repo_path")
 	nextRepo, err := connectors.CrossRepoPath(opts.RepoPath, target)
 	if err != nil {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: err.Error()}, "", err
@@ -1352,14 +1491,17 @@ func (e *WorkflowEngine) runCrossRepo(st *workflowExecState, node flowcatalog.Pr
 	st.mu.Lock()
 	st.activeRepo = nextRepo
 	st.mu.Unlock()
-	payload, _ := json.Marshal(map[string]string{"repo_path": nextRepo})
-	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload, Stdout: "Switched repo to " + nextRepo}, "out", nil
+	payload := marshalPayload(map[string]string{"repo_path": nextRepo})
+	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
+		Stdout: "Switched repo to " + nextRepo,
+	}, "out", nil
 }
 
-func (e *WorkflowEngine) runNotify(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
-	title, _ := node.Config["title"].(string)
-	message, _ := node.Config["message"].(string)
-	level, _ := node.Config["level"].(string)
+func (e *WorkflowEngine) runNotify(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	title := configString(node.Config, "title")
+	message := configString(node.Config, "message")
+	level := configString(node.Config, "level")
 	if strings.TrimSpace(title) == "" {
 		title = node.Title
 	}
@@ -1377,7 +1519,7 @@ func (e *WorkflowEngine) runNotify(ctx context.Context, node flowcatalog.PresetN
 	if e.Notify != nil {
 		e.Notify(ctx, ev)
 	}
-	payload, _ := json.Marshal(ev)
+	payload := marshalPayload(ev)
 	return StepOutput{
 		NodeID:  node.ID,
 		Kind:    node.Kind,
@@ -1414,12 +1556,63 @@ func configInt(cfg map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-func (e *WorkflowEngine) runCLI(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage, opts WorkflowRunOptions) (StepOutput, string, error) {
-	cmd, _ := node.Config["command"].(string)
+// configString reads an optional string config value, tolerating missing keys
+// and wrong types (the zero value wins). It replaces `x, _ := cfg[k].(string)`
+// patterns that errcheck would otherwise flag.
+func configString(cfg map[string]any, key string) string {
+	if cfg == nil {
+		return ""
+	}
+	if s, ok := cfg[key].(string); ok {
+		return s
+	}
+	return ""
+}
+
+// configBool reads an optional bool config value with the same tolerance.
+func configBool(cfg map[string]any, key string) bool {
+	if cfg == nil {
+		return false
+	}
+	if b, ok := cfg[key].(bool); ok {
+		return b
+	}
+	return false
+}
+
+// configMap reads an optional object config value with the same tolerance.
+func configMap(cfg map[string]any, key string) map[string]any {
+	if cfg == nil {
+		return nil
+	}
+	if m, ok := cfg[key].(map[string]any); ok {
+		return m
+	}
+	return nil
+}
+
+// marshalPayload marshals v for StepOutput payloads. Payloads are best-effort
+// diagnostics, so a marshal failure yields nil instead of an error.
+func marshalPayload(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (e *WorkflowEngine) runCLI(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
+	cmd := configString(node.Config, "command")
 	var strVars map[string]string
-	b, _ := json.Marshal(vars)
-	_ = json.Unmarshal(b, &strVars)
-	res, err := connectors.RunShell(ctx, connectors.ShellRequest{Dir: opts.RepoPath, Command: cmd, Vars: flatVars(strVars)})
+	if b := marshalPayload(vars); b != nil {
+		// Best-effort flatten for shell interpolation; non-string values are dropped.
+		if uerr := json.Unmarshal(b, &strVars); uerr != nil {
+			strVars = nil
+		}
+	}
+	res, err := connectors.RunShell(ctx, connectors.ShellRequest{Dir: opts.RepoPath, Command: cmd,
+		Vars: flatVars(strVars)})
 	out := StepOutput{NodeID: node.ID, Kind: node.Kind, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr}
 	if err != nil {
 		out.Status = StepStatusFailed
@@ -1435,9 +1628,10 @@ func (e *WorkflowEngine) runCLI(ctx context.Context, node flowcatalog.PresetNode
 	return out, "out", nil
 }
 
-func (e *WorkflowEngine) runHTTP(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage) (StepOutput, string, error) {
-	method, _ := node.Config["method"].(string)
-	url, _ := node.Config["url"].(string)
+func (e *WorkflowEngine) runHTTP(ctx context.Context, node flowcatalog.PresetNode,
+	vars map[string]json.RawMessage) (StepOutput, string, error) {
+	method := configString(node.Config, "method")
+	url := configString(node.Config, "url")
 	res, err := connectors.RunHTTP(ctx, connectors.HTTPRequest{Method: method, URL: url})
 	out := StepOutput{NodeID: node.ID, Kind: node.Kind, ExitCode: res.StatusCode, Stdout: res.Body}
 	if err != nil {
@@ -1449,9 +1643,12 @@ func (e *WorkflowEngine) runHTTP(ctx context.Context, node flowcatalog.PresetNod
 	return out, "out", nil
 }
 
-func (e *WorkflowEngine) runSandbox(ctx context.Context, node flowcatalog.PresetNode, opts WorkflowRunOptions) (StepOutput, string, error) {
+func (e *WorkflowEngine) runSandbox(ctx context.Context, node flowcatalog.PresetNode,
+	opts WorkflowRunOptions) (StepOutput, string, error) {
 	if e.Fallback {
-		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusSkipped, Error: "sandbox skipped (headless)"}, "out", nil
+		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusSkipped,
+			Error: "sandbox skipped (headless)",
+		}, "out", nil
 	}
 	stepID := node.ID + "-sandbox"
 	res, err := e.Sandbox.Run(ctx, SandboxExecRequest{
@@ -1488,6 +1685,8 @@ func DefaultRepoPath(start string) string {
 	if start != "" {
 		return start
 	}
-	cwd, _ := os.Getwd()
-	return cwd
+	if cwd, cerr := os.Getwd(); cerr == nil {
+		return cwd
+	}
+	return ""
 }

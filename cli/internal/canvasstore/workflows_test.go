@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"gopkg.in/yaml.v3"
+
+	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 )
 
 func yamlMarshal(v any) ([]byte, error) {

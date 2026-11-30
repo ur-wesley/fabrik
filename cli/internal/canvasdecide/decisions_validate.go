@@ -21,8 +21,11 @@ func normalizeReversibility(raw string) (string, error) {
 	return rev, nil
 }
 
-func validateWorkingBackwards(rev string, wb WorkingBackwards) error {
-	cfg, _ := canvasstore.GetCanvasConfig(context.Background())
+func validateWorkingBackwards(ctx context.Context, rev string, wb WorkingBackwards) error {
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return err
+	}
 	return validateWorkingBackwardsConfig(rev, wb, cfg.Classifier.RequireWorkingBackwardsType1)
 }
 
@@ -86,15 +89,17 @@ func validateCriteria(criteria []Criterion) ([]Criterion, error) {
 }
 
 type optionScoreCtx struct {
+	lowerCrit map[string]string
 	boardID   string
 	criteria  []Criterion
-	lowerCrit map[string]string
 	weightSum float64
 	minS      int
 	maxS      int
 }
 
-func scoreOptions(ctx context.Context, boardID string, criteria []Criterion, options []OptionInput) ([]StoredOption, []OptionTotal, error) {
+func scoreOptions(
+	ctx context.Context, boardID string, criteria []Criterion, options []OptionInput,
+) ([]StoredOption, []OptionTotal, error) {
 	if len(options) == 0 {
 		return nil, nil, fmt.Errorf("fabrik: at least one trade-off option is required")
 	}
@@ -108,7 +113,10 @@ func scoreOptions(ctx context.Context, boardID string, criteria []Criterion, opt
 		return nil, nil, fmt.Errorf("fabrik: criterion weights must sum > 0")
 	}
 	minS, maxS := scoreScaleBounds(ctx)
-	sc := optionScoreCtx{boardID: boardID, criteria: criteria, lowerCrit: lowerCrit, weightSum: weightSum, minS: minS, maxS: maxS}
+	sc := optionScoreCtx{
+		boardID: boardID, criteria: criteria, lowerCrit: lowerCrit,
+		weightSum: weightSum, minS: minS, maxS: maxS,
+	}
 	stored := make([]StoredOption, 0, len(options))
 	totals := make([]OptionTotal, 0, len(options))
 	for i, o := range options {
@@ -122,7 +130,9 @@ func scoreOptions(ctx context.Context, boardID string, criteria []Criterion, opt
 	return stored, totals, nil
 }
 
-func scoreSingleOption(ctx context.Context, sc optionScoreCtx, idx int, o OptionInput) (StoredOption, OptionTotal, error) {
+func scoreSingleOption(
+	ctx context.Context, sc optionScoreCtx, idx int, o OptionInput,
+) (StoredOption, OptionTotal, error) {
 	branchID := strings.TrimSpace(o.BranchID)
 	if branchID == "" {
 		return StoredOption{}, OptionTotal{}, fmt.Errorf("fabrik: option %d needs a branch id", idx)
@@ -139,7 +149,9 @@ func scoreSingleOption(ctx context.Context, sc optionScoreCtx, idx int, o Option
 		label = br.Name
 	}
 	if o.Scores == nil {
-		return StoredOption{}, OptionTotal{}, fmt.Errorf("fabrik: option %q (%s) needs scores for every criterion", label, branchID)
+		return StoredOption{}, OptionTotal{}, fmt.Errorf(
+			"fabrik: option %q (%s) needs scores for every criterion", label, branchID,
+		)
 	}
 	norm := map[string]float64{}
 	for k, v := range o.Scores {
@@ -154,10 +166,15 @@ func scoreSingleOption(ctx context.Context, sc optionScoreCtx, idx int, o Option
 	for _, c := range sc.criteria {
 		s, ok := norm[c.Name]
 		if !ok {
-			return StoredOption{}, OptionTotal{}, fmt.Errorf("fabrik: option %q (%s) missing score for criterion %q", label, branchID, c.Name)
+			return StoredOption{}, OptionTotal{}, fmt.Errorf(
+				"fabrik: option %q (%s) missing score for criterion %q", label, branchID, c.Name,
+			)
 		}
 		if math.IsNaN(s) || math.IsInf(s, 0) || s < float64(sc.minS) || s > float64(sc.maxS) {
-			return StoredOption{}, OptionTotal{}, fmt.Errorf("fabrik: option %q score for %q must be %d..%d (got %v)", label, c.Name, sc.minS, sc.maxS, s)
+			return StoredOption{}, OptionTotal{}, fmt.Errorf(
+				"fabrik: option %q score for %q must be %d..%d (got %v)",
+				label, c.Name, sc.minS, sc.maxS, s,
+			)
 		}
 		weighted += c.Weight * s
 	}
@@ -220,7 +237,9 @@ func storedMatrix(rec canvasstore.DecisionRecord) ([]Criterion, []StoredOption, 
 	return crit, opts, nil
 }
 
-func validateCommitPreconditions(ctx context.Context, boardID, selectedBranchID string, rec canvasstore.DecisionRecord) (string, WorkingBackwards, canvasstore.Branch, []Criterion, []OptionTotal, error) {
+func validateCommitPreconditions(
+	ctx context.Context, boardID, selectedBranchID string, rec canvasstore.DecisionRecord,
+) (string, WorkingBackwards, canvasstore.Branch, []Criterion, []OptionTotal, error) {
 	rev, err := normalizeReversibility(rec.Reversibility)
 	if err != nil {
 		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, err
@@ -229,15 +248,17 @@ func validateCommitPreconditions(ctx context.Context, boardID, selectedBranchID 
 	if err != nil {
 		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, err
 	}
-	if err := validateWorkingBackwards(rev, wb); err != nil {
-		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, err
+	if serr := validateWorkingBackwards(ctx, rev, wb); serr != nil {
+		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, serr
 	}
 	br, err := canvasstore.GetBranch(ctx, selectedBranchID)
 	if err != nil {
 		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, err
 	}
 	if br.BoardID != boardID {
-		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, fmt.Errorf("fabrik: branch %s belongs to another board", selectedBranchID)
+		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, fmt.Errorf(
+			"fabrik: branch %s belongs to another board", selectedBranchID,
+		)
 	}
 	crit, opts, err := storedMatrix(rec)
 	if err != nil {
@@ -250,7 +271,9 @@ func validateCommitPreconditions(ctx context.Context, boardID, selectedBranchID 
 		known[o.BranchID] = true
 	}
 	if len(opts) > 0 && !known[selectedBranchID] {
-		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, fmt.Errorf("fabrik: selected branch %s is not among the scored options", selectedBranchID)
+		return "", WorkingBackwards{}, canvasstore.Branch{}, nil, nil, fmt.Errorf(
+			"fabrik: selected branch %s is not among the scored options", selectedBranchID,
+		)
 	}
 	return rev, wb, br, crit, totals, nil
 }

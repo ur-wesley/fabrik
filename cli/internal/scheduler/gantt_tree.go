@@ -38,7 +38,8 @@ func clampDurationSec(sec int) int {
 	return sec
 }
 
-func medianDurationByKind(jobs []canvasstore.QueueJob) (buildSec, verifySec int, buildFromMedian, verifyFromMedian bool) {
+func medianDurationByKind(jobs []canvasstore.QueueJob) (buildSec, verifySec int,
+	buildFromMedian, verifyFromMedian bool) {
 	var buildSamples, verifySamples []int
 	for _, j := range jobs {
 		if j.Status != canvasstore.QueueStatusDone || j.StartedAt == nil || j.FinishedAt == nil {
@@ -133,7 +134,9 @@ func pickRootThought(thoughts []canvasstore.Thought, requestedID string) (canvas
 		}
 		return canvasstore.Thought{}, false
 	}
-	for _, kind := range []string{canvasstore.ThoughtKindRoot, canvasstore.ThoughtKindFeature, canvasstore.ThoughtKindSpec} {
+	for _, kind := range []string{
+		canvasstore.ThoughtKindRoot, canvasstore.ThoughtKindFeature, canvasstore.ThoughtKindSpec,
+	} {
 		for _, th := range thoughts {
 			if strings.TrimSpace(th.ArchivedAt) == "" && strings.EqualFold(th.Kind, kind) {
 				return th, true
@@ -152,13 +155,14 @@ func pickRootThought(thoughts []canvasstore.Thought, requestedID string) (canvas
 }
 
 type subtreeTraverseResult struct {
-	order         []string
 	depth         map[string]int
 	parentByID    map[string]string
 	attachedExtra map[string]bool
+	order         []string
 }
 
-func collectFeatureSubtree(thoughts []canvasstore.Thought, edges []canvasstore.Edge, rootID string) subtreeTraverseResult {
+func collectFeatureSubtree(thoughts []canvasstore.Thought, edges []canvasstore.Edge,
+	rootID string) subtreeTraverseResult {
 	byID := map[string]canvasstore.Thought{}
 	for _, th := range thoughts {
 		byID[th.ID] = th
@@ -166,11 +170,13 @@ func collectFeatureSubtree(thoughts []canvasstore.Thought, edges []canvasstore.E
 	adj := map[string][]string{}
 	for _, e := range edges {
 		switch e.Kind {
-		case canvasstore.EdgeKindLeadsTo, canvasstore.EdgeKindImplements, canvasstore.EdgeKindBranchOf, canvasstore.EdgeKindBlocks:
+		case canvasstore.EdgeKindLeadsTo, canvasstore.EdgeKindImplements,
+			canvasstore.EdgeKindBranchOf, canvasstore.EdgeKindBlocks:
 			adj[e.FromID] = append(adj[e.FromID], e.ToID)
 		}
 		if e.Kind == canvasstore.EdgeKindImplements {
-			if fromTh, ok := byID[e.FromID]; ok && (isBuildableTaskThought(fromTh) || strings.EqualFold(fromTh.Kind, canvasstore.ThoughtKindBuild)) {
+			if fromTh, ok := byID[e.FromID]; ok && (isBuildableTaskThought(fromTh) ||
+				strings.EqualFold(fromTh.Kind, canvasstore.ThoughtKindBuild)) {
 				adj[e.ToID] = append(adj[e.ToID], e.FromID)
 			}
 		}
@@ -235,24 +241,36 @@ func scopeContainsAnyThought(scopeJSON string, thoughtSet map[string]bool) (stri
 		return "", false
 	}
 	var parsed map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(s), &parsed); err == nil {
-		if rawIDs, ok := parsed["thought_ids"]; ok {
-			var ids []string
-			if json.Unmarshal(rawIDs, &ids) == nil {
-				for _, id := range ids {
-					if thoughtSet[id] {
-						return id, true
-					}
+	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+		return firstThoughtSubstring(s, thoughtSet)
+	}
+	if id, ok := matchThoughtIDs(parsed, thoughtSet); ok {
+		return id, true
+	}
+	return firstThoughtSubstring(s, thoughtSet)
+}
+
+func matchThoughtIDs(parsed map[string]json.RawMessage, thoughtSet map[string]bool) (string, bool) {
+	if rawIDs, ok := parsed["thought_ids"]; ok {
+		var ids []string
+		if json.Unmarshal(rawIDs, &ids) == nil {
+			for _, id := range ids {
+				if thoughtSet[id] {
+					return id, true
 				}
 			}
 		}
-		if rawID, ok := parsed["thought_id"]; ok {
-			var id string
-			if json.Unmarshal(rawID, &id) == nil && thoughtSet[id] {
-				return id, true
-			}
+	}
+	if rawID, ok := parsed["thought_id"]; ok {
+		var id string
+		if json.Unmarshal(rawID, &id) == nil && thoughtSet[id] {
+			return id, true
 		}
 	}
+	return "", false
+}
+
+func firstThoughtSubstring(s string, thoughtSet map[string]bool) (string, bool) {
 	for id := range thoughtSet {
 		if id != "" && strings.Contains(s, id) {
 			return id, true
@@ -261,89 +279,113 @@ func scopeContainsAnyThought(scopeJSON string, thoughtSet map[string]bool) (stri
 	return "", false
 }
 
-func topoSortTasksCycleSafe(
-	tasks []canvasstore.Thought,
-	edges []canvasstore.Edge,
-	issueDeps []issuestore.Dep,
-	layout map[string]canvasstore.Position,
-) (ordered []canvasstore.Thought, blockerMap map[string][]string, hasCycle bool, cycleWarn string) {
-	taskSet := map[string]canvasstore.Thought{}
-	issueToThought := map[string]string{}
+// taskGraph is the dependency graph backing topoSortTasksCycleSafe.
+type taskGraph struct {
+	taskSet        map[string]canvasstore.Thought
+	issueToThought map[string]string
+	adj            map[string][]string
+	blockerMap     map[string][]string
+	inDeg          map[string]int
+	seenEdge       map[string]bool
+}
+
+func buildTaskGraph(tasks []canvasstore.Thought, edges []canvasstore.Edge, issueDeps []issuestore.Dep) *taskGraph {
+	g := &taskGraph{
+		taskSet:        make(map[string]canvasstore.Thought, len(tasks)),
+		issueToThought: map[string]string{},
+		adj:            map[string][]string{},
+		blockerMap:     map[string][]string{},
+		inDeg:          map[string]int{},
+		seenEdge:       map[string]bool{},
+	}
 	for _, th := range tasks {
-		taskSet[th.ID] = th
+		g.taskSet[th.ID] = th
 		if iid := derefStr(th.IssueID); iid != "" {
-			issueToThought[iid] = th.ID
+			g.issueToThought[iid] = th.ID
 		}
 	}
-	adj := map[string][]string{}
-	blockerMap = map[string][]string{}
-	inDeg := map[string]int{}
-	for id := range taskSet {
-		inDeg[id] = 0
-	}
-	seenEdge := map[string]bool{}
-	addEdge := func(from, to string) {
-		if from == "" || to == "" || from == to {
-			return
-		}
-		if _, ok := taskSet[from]; !ok {
-			return
-		}
-		if _, ok := taskSet[to]; !ok {
-			return
-		}
-		key := from + "->" + to
-		if seenEdge[key] {
-			return
-		}
-		seenEdge[key] = true
-		adj[from] = append(adj[from], to)
-		blockerMap[to] = append(blockerMap[to], from)
-		inDeg[to]++
+	for id := range g.taskSet {
+		g.inDeg[id] = 0
 	}
 	for _, e := range edges {
 		if e.Kind == canvasstore.EdgeKindBlocks {
-			addEdge(e.FromID, e.ToID)
+			g.addEdge(e.FromID, e.ToID)
 		}
 	}
 	for _, d := range issueDeps {
 		if d.Kind != "blocks" {
 			continue
 		}
-		blocker, okA := issueToThought[strings.TrimSpace(d.BlockerID)]
-		blocked, okB := issueToThought[strings.TrimSpace(d.BlockedID)]
+		blocker, okA := g.issueToThought[strings.TrimSpace(d.BlockerID)]
+		blocked, okB := g.issueToThought[strings.TrimSpace(d.BlockedID)]
 		if okA && okB {
-			addEdge(blocker, blocked)
+			g.addEdge(blocker, blocked)
 		}
 	}
+	return g
+}
 
+func (g *taskGraph) addEdge(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	if _, ok := g.taskSet[from]; !ok {
+		return
+	}
+	if _, ok := g.taskSet[to]; !ok {
+		return
+	}
+	key := from + "->" + to
+	if g.seenEdge[key] {
+		return
+	}
+	g.seenEdge[key] = true
+	g.adj[from] = append(g.adj[from], to)
+	g.blockerMap[to] = append(g.blockerMap[to], from)
+	g.inDeg[to]++
+}
+
+// pickCycleBreak selects a fallback node when no zero-in-degree task remains.
+func (g *taskGraph) pickCycleBreak(done map[string]bool, layout map[string]canvasstore.Position) (string, string) {
+	var remaining []string
+	for id := range g.taskSet {
+		if !done[id] {
+			remaining = append(remaining, id)
+		}
+	}
+	sortQueueIDs(remaining, g.taskSet, layout)
+	var names []string
+	for _, rid := range remaining {
+		names = append(names, thoughtLabel(g.taskSet[rid]))
+	}
+	warn := fmt.Sprintf("Dependency cycle detected among tasks (%s); using fallback creation order.",
+		strings.Join(names, ", "))
+	return remaining[0], warn
+}
+
+func topoSortTasksCycleSafe(
+	tasks []canvasstore.Thought,
+	edges []canvasstore.Edge,
+	issueDeps []issuestore.Dep,
+	layout map[string]canvasstore.Position,
+) (ordered []canvasstore.Thought, blockerMap map[string][]string, hasCycle bool, cycleWarn string) {
+	g := buildTaskGraph(tasks, edges, issueDeps)
 	var queue []string
-	for id := range taskSet {
-		if inDeg[id] == 0 {
+	for id := range g.taskSet {
+		if g.inDeg[id] == 0 {
 			queue = append(queue, id)
 		}
 	}
-	sortQueueIDs(queue, taskSet, layout)
+	sortQueueIDs(queue, g.taskSet, layout)
 
 	done := map[string]bool{}
-	ordered = make([]canvasstore.Thought, 0, len(taskSet))
-	for len(ordered) < len(taskSet) {
+	ordered = make([]canvasstore.Thought, 0, len(g.taskSet))
+	for len(ordered) < len(g.taskSet) {
 		if len(queue) == 0 {
 			hasCycle = true
-			var remaining []string
-			for id := range taskSet {
-				if !done[id] {
-					remaining = append(remaining, id)
-				}
-			}
-			sortQueueIDs(remaining, taskSet, layout)
-			pick := remaining[0]
+			pick, warn := g.pickCycleBreak(done, layout)
 			if cycleWarn == "" {
-				var names []string
-				for _, rid := range remaining {
-					names = append(names, thoughtLabel(taskSet[rid]))
-				}
-				cycleWarn = fmt.Sprintf("Dependency cycle detected among tasks (%s); using fallback creation order.", strings.Join(names, ", "))
+				cycleWarn = warn
 			}
 			queue = append(queue, pick)
 		}
@@ -353,14 +395,14 @@ func topoSortTasksCycleSafe(
 			continue
 		}
 		done[id] = true
-		ordered = append(ordered, taskSet[id])
-		for _, next := range adj[id] {
-			inDeg[next]--
-			if inDeg[next] <= 0 && !done[next] {
+		ordered = append(ordered, g.taskSet[id])
+		for _, next := range g.adj[id] {
+			g.inDeg[next]--
+			if g.inDeg[next] <= 0 && !done[next] {
 				queue = append(queue, next)
 			}
 		}
-		sortQueueIDs(queue, taskSet, layout)
+		sortQueueIDs(queue, g.taskSet, layout)
 	}
-	return ordered, blockerMap, hasCycle, cycleWarn
+	return ordered, g.blockerMap, hasCycle, cycleWarn
 }

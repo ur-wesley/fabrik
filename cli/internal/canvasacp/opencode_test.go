@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -120,10 +121,10 @@ func TestOpenCodeListModelsRetryOnFlagError(t *testing.T) {
 // and answers the plain retry with stdout. It keeps the package
 // offline-safe: no real PATH lookup is bypassed (LookPath stays fake).
 type flagErrorRunner struct {
-	exec.Fake
+	calls  *int
 	first  string
 	second string
-	calls  *int
+	exec.Fake
 }
 
 func (r *flagErrorRunner) LookPath(name string) (string, error) {
@@ -235,11 +236,14 @@ func TestOpenCodeSendDropsThinkingWhenDisabled(t *testing.T) {
 	handle := SessionHandle{ID: "sess-1", Provider: ProviderOpenCode, BoardID: "b", Model: "m1"}
 	a := NewOpenCodeAdapterWithOptions(&exec.Fake{}, AdapterOptions{ThinkingEnabled: boolPtr(false)})
 	a.sessions[handle.ID] = handle
-	// Fake streaming runner: emit thinking + text via parseACPStreamLive? Use direct Send with Fake runner that returns JSON lines.
+	// Fake streaming runner: emit thinking + text via parseACPStreamLive?
+	// Use direct Send with Fake runner that returns JSON lines.
 	f := &exec.Fake{Path: map[string]bool{"opencode": true}}
 	// Build expected args for disabled (no --thinking) to script output.
 	wantArgs := openCodeRunArgsWithOptions(handle, AdapterOptions{ThinkingEnabled: boolPtr(false)}, "hi")
-	f.Outputs = map[string]string{fakeCmdKey("opencode", wantArgs): "{\"kind\":\"thinking\",\"detail\":\"hmm\"}\n{\"reply\":\"done\"}\n"}
+	f.Outputs = map[string]string{
+		fakeCmdKey("opencode", wantArgs): "{\"kind\":\"thinking\",\"detail\":\"hmm\"}\n{\"reply\":\"done\"}\n",
+	}
 	a.runner = f
 	// Need runtime dir for Send.
 	ch, err := a.Send(ctx, handle, "hi")
@@ -335,11 +339,13 @@ func TestResolveOpenCodeAgent(t *testing.T) {
 }
 
 type dirCaptureRunner struct {
-	exec.Fake
 	dirs []string
+	exec.Fake
 }
 
-func (r *dirCaptureRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+func (r *dirCaptureRunner) RunStreamEnv(
+	ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string,
+) (string, error) {
 	r.dirs = append(r.dirs, dir)
 	return r.Fake.RunStreamEnv(ctx, dir, env, name, onChunk, args...)
 }
@@ -380,7 +386,8 @@ func TestOpenCodeSendParsesSampleJSON(t *testing.T) {
 	handle, err := probe.StartSession(ctx, "board-1", "m1", []string{"thought-a"})
 	require.NoError(t, err)
 
-	a, f := scriptedRun(t, handle, "hello board", `[{"reply":"working on it"},{"op":"create","payload":{"title":"t"},"reply":"created"}]`)
+	a, f := scriptedRun(t, handle, "hello board",
+		`[{"reply":"working on it"},{"op":"create","payload":{"title":"t"},"reply":"created"}]`)
 	// Move the recorded session into the scripted adapter.
 	a.sessions[handle.ID] = handle
 
@@ -511,11 +518,15 @@ func (g *gateRunner) RunIn(ctx context.Context, dir, name string, args ...string
 func (g *gateRunner) RunInteractive(ctx context.Context, dir, name string, args ...string) (string, error) {
 	return g.Run(ctx, name, args...)
 }
-func (g *gateRunner) RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error) {
+func (g *gateRunner) RunStream(
+	ctx context.Context, dir, name string, onChunk func(string) error, args ...string,
+) (string, error) {
 	return g.Run(ctx, name, args...)
 }
 
-func (g *gateRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+func (g *gateRunner) RunStreamEnv(
+	ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string,
+) (string, error) {
 	_ = dir
 	_ = env
 	_ = onChunk
@@ -544,8 +555,12 @@ func TestOpenCodeCancelKillsInFlight(t *testing.T) {
 }
 
 func TestBuildResumePromptIncludesScopeContext(t *testing.T) {
-	h := SessionHandle{ID: "x", Provider: ProviderOpenCode, BoardID: "board-7", ScopeContext: "  - ct-2 [build] \"Done\": ok  \n"}
-	assert.Equal(t, "Scoped canvas context (current):\n- ct-2 [build] \"Done\": ok\n\nnext step", buildResumePrompt(h, "next step"))
+	h := SessionHandle{
+		ID: "x", Provider: ProviderOpenCode, BoardID: "board-7",
+		ScopeContext: "  - ct-2 [build] \"Done\": ok  \n",
+	}
+	assert.Equal(t, "Scoped canvas context (current):\n- ct-2 [build] \"Done\": ok\n\nnext step",
+		buildResumePrompt(h, "next step"))
 
 	h.ScopeContext = "   "
 	assert.Equal(t, "next step", buildResumePrompt(h, "next step"))

@@ -4,11 +4,11 @@ import "strings"
 
 // AdapterOptions overrides binary path, args, and env for a CLI ACP backend.
 type AdapterOptions struct {
-	Binary          string
-	ExtraArgs       []string
 	Env             map[string]string
 	ThinkingEnabled *bool
+	Binary          string
 	ThinkingLevel   string
+	ExtraArgs       []string
 }
 
 // ResolveThinking decides whether thinking events/flags are enabled and which

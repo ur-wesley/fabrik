@@ -15,15 +15,15 @@ type JobExecutor func(ctx context.Context, job canvasstore.QueueJob) (logText, d
 
 // SequentialQueue coordinates per-board dual-lane execution.
 type SequentialQueue struct {
-	mu           sync.Mutex
 	coord        *Coordinator
 	onEvent      func(QueueEvent)
 	exec         JobExecutor
 	parallelExec JobExecutor
 	pool         *ParallelPool
-	activeMu     sync.Mutex
 	active       map[string]int
 	maxSeen      map[string]int
+	mu           sync.Mutex
+	activeMu     sync.Mutex
 }
 
 // NewSequentialQueue builds a coordinator backed by the shared defaultCoordinator.
@@ -32,7 +32,8 @@ func NewSequentialQueue(onEvent func(QueueEvent), exec JobExecutor) *SequentialQ
 }
 
 // NewSequentialQueueWithCoordinator builds a queue bound to an explicit Coordinator.
-func NewSequentialQueueWithCoordinator(coord *Coordinator, onEvent func(QueueEvent), exec JobExecutor) *SequentialQueue {
+func NewSequentialQueueWithCoordinator(coord *Coordinator, onEvent func(QueueEvent),
+	exec JobExecutor) *SequentialQueue {
 	if coord == nil {
 		coord = defaultCoordinator
 	}
@@ -42,8 +43,12 @@ func NewSequentialQueueWithCoordinator(coord *Coordinator, onEvent func(QueueEve
 	}
 }
 
-func (q *SequentialQueue) SetExecutor(exec JobExecutor)         { q.mu.Lock(); q.exec = exec; q.mu.Unlock() }
-func (q *SequentialQueue) SetParallelExecutor(exec JobExecutor) { q.mu.Lock(); q.parallelExec = exec; q.mu.Unlock() }
+func (q *SequentialQueue) SetExecutor(exec JobExecutor) { q.mu.Lock(); q.exec = exec; q.mu.Unlock() }
+func (q *SequentialQueue) SetParallelExecutor(exec JobExecutor) {
+	q.mu.Lock()
+	q.parallelExec = exec
+	q.mu.Unlock()
+}
 func (q *SequentialQueue) SetParallelPool(pool *ParallelPool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -97,7 +102,8 @@ func Enqueue(ctx context.Context, boardID string, in canvasstore.QueueJobInput) 
 		lane = canvasstore.QueueLaneSequential
 	}
 	if lane != canvasstore.QueueLaneSequential {
-		return canvasstore.QueueJob{}, fmt.Errorf("fabrik: sequential queue requires lane %q", canvasstore.QueueLaneSequential)
+		return canvasstore.QueueJob{}, fmt.Errorf("fabrik: sequential queue requires lane %q",
+			canvasstore.QueueLaneSequential)
 	}
 	in.Kind, in.Lane = kind, lane
 	ensureQueueBuildLinks(ctx, boardID, &in)
@@ -120,7 +126,8 @@ func EnqueueParallel(ctx context.Context, boardID string, in canvasstore.QueueJo
 		return canvasstore.QueueJob{}, err
 	}
 	if !IsParallelKind(kind) {
-		return canvasstore.QueueJob{}, fmt.Errorf("fabrik: kind %q is not parallel-capable (want thread|discuss|improve|drop-triage)", in.Kind)
+		return canvasstore.QueueJob{}, fmt.Errorf("fabrik: kind %q is not parallel-capable (want %s)",
+			in.Kind, "thread|discuss|improve|drop-triage")
 	}
 	lane := strings.TrimSpace(in.Lane)
 	if lane == "" {
@@ -175,7 +182,7 @@ func ClaimIssueForJob(ctx context.Context, repoPath, issueID, by string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	_, err = st.Claim(ctx, issueID, by)
 	return err
 }
@@ -193,7 +200,7 @@ func CloseIssueForJob(ctx context.Context, repoPath, issueID, reason, by string)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	if strings.TrimSpace(by) == "" {
 		_, err = st.CloseIssue(ctx, issueID, reason)
 	} else {
@@ -212,7 +219,7 @@ func NoteIssueForJob(ctx context.Context, repoPath, issueID, body string) error 
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	_, err = st.Note(ctx, issueID, body)
 	return err
 }

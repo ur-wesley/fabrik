@@ -17,9 +17,9 @@ type DecideCommitOut = canvasdecide.CommitResult
 
 // DecideClassifyOut is the decision gate classify payload for Wails/CLI.
 type DecideClassifyOut struct {
+	Decision       *DecisionRecord      `json:"decision,omitempty"`
 	Classification DecideClassification `json:"classification"`
-	Decision       *DecisionRecord              `json:"decision,omitempty"`
-	IsVirtual      bool                         `json:"is_virtual"`
+	IsVirtual      bool                 `json:"is_virtual"`
 }
 
 // repoPathForThought returns the linked repo path for a thought ("" when virtual).
@@ -127,7 +127,9 @@ func DecideUpsert(
 
 // DecideCommit validates Working Backwards, commits the selected branch, and
 // runs D02 side effects (issue note + memory observation).
-func DecideCommit(thoughtID, selectedBranchID, disagreeAndCommit, decidedBy, decidedAt string) (DecideCommitOut, error) {
+func DecideCommit(
+	thoughtID, selectedBranchID, disagreeAndCommit, decidedBy, decidedAt string,
+) (DecideCommitOut, error) {
 	return canvasdecide.CommitDecision(background(), canvasdecide.CommitInput{
 		ThoughtID:         thoughtID,
 		SelectedBranchID:  selectedBranchID,

@@ -13,7 +13,11 @@ import (
 
 // mkBranchThought creates a thought on a branch with a small sleep so
 // created_at ordering stays deterministic.
-func mkBranchThought(t *testing.T, ctx context.Context, boardID, branchID, kind, title, body string) canvasstore.Thought {
+func mkBranchThought(
+	t *testing.T,
+	ctx context.Context,
+	boardID, branchID, kind, title, body string,
+) canvasstore.Thought {
 	t.Helper()
 	th, err := canvasstore.CreateThought(ctx, boardID, canvasstore.ThoughtInput{
 		BranchID: branchID, Kind: kind, Title: title, Body: body,

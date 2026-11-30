@@ -19,7 +19,7 @@ func scanBoard(row *sql.Row) (Board, error) {
 }
 
 func scanBoardRows(rows *sql.Rows) ([]Board, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Board
 	for rows.Next() {
 		var b Board
@@ -43,8 +43,8 @@ func CreateBoard(ctx context.Context, projectID, title string) (Board, error) {
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_projects", projectID); err != nil {
-		return Board{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_projects", projectID); existsErr != nil {
+		return Board{}, existsErr
 	} else if !ok {
 		return Board{}, fmt.Errorf("fabrik: canvas project %s not found", projectID)
 	}
@@ -72,7 +72,10 @@ func GetBoard(ctx context.Context, id string) (Board, error) {
 		return Board{}, err
 	}
 	defer releaseDB(db)
+	return getBoardWithDB(ctx, db, id)
+}
 
+func getBoardWithDB(ctx context.Context, db *sql.DB, id string) (Board, error) {
 	b, err := scanBoard(db.QueryRowContext(ctx, `
 		SELECT id, project_id, title, created_at, updated_at
 		FROM canvas_boards WHERE id = ?`, id))
@@ -135,7 +138,7 @@ func RenameBoard(ctx context.Context, id, title string) (Board, error) {
 	if n == 0 {
 		return Board{}, fmt.Errorf("fabrik: canvas board %s not found", id)
 	}
-	return GetBoard(ctx, id)
+	return getBoardWithDB(ctx, db, id)
 }
 
 // TouchBoard bumps updated_at to now.
@@ -162,7 +165,7 @@ func TouchBoard(ctx context.Context, id string) (Board, error) {
 	if n == 0 {
 		return Board{}, fmt.Errorf("fabrik: canvas board %s not found", id)
 	}
-	return GetBoard(ctx, id)
+	return getBoardWithDB(ctx, db, id)
 }
 
 // DeleteBoard removes a board (thoughts/edges cascade via FK).

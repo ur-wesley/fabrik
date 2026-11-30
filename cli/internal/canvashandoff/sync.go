@@ -17,8 +17,8 @@ type IssueStatusEntry struct {
 }
 
 type SyncStatusResult struct {
-	ByThought map[string]string         `json:"by_thought"`
-	Entries   []IssueStatusEntry        `json:"entries"`
+	ByThought map[string]string `json:"by_thought"`
+	Entries   []IssueStatusEntry `json:"entries"`
 }
 
 func SyncBoardIssueStatus(ctx context.Context, boardID string) (map[string]string, error) {
@@ -44,7 +44,7 @@ func SyncBoardIssueStatusDetail(ctx context.Context, boardID string) (SyncStatus
 
 	closeStores := func() {
 		for _, st := range stores {
-			_ = st.Close()
+			closeQuiet(st)
 		}
 	}
 	defer closeStores()
@@ -75,9 +75,6 @@ func SyncBoardIssueStatusDetail(ctx context.Context, boardID string) (SyncStatus
 		entries = append(entries, IssueStatusEntry{
 			ThoughtID: th.ID, IssueID: issueID, Status: iss.Status, Repo: repo,
 		})
-	}
-	if byThought == nil {
-		byThought = map[string]string{}
 	}
 	if entries == nil {
 		entries = []IssueStatusEntry{}

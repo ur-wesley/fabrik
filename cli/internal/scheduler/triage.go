@@ -33,28 +33,34 @@ const (
 
 // TriageSuggestion is one placement proposal for an unsorted drop item.
 type TriageSuggestion struct {
-	DropItemID      string   `json:"drop_item_id"`
-	Action          string   `json:"action"`
 	TargetThoughtID *string  `json:"target_thought_id,omitempty"`
 	TargetBranchID  *string  `json:"target_branch_id,omitempty"`
-	GroupWith       []string `json:"group_with,omitempty"`
+	DropItemID      string   `json:"drop_item_id"`
+	Action          string   `json:"action"`
 	Rationale       string   `json:"rationale"`
+	GroupWith       []string `json:"group_with,omitempty"`
 	Confidence      float64  `json:"confidence"`
 }
 
 var (
-	triageConstraintKeys = []string{"must", "never", "no new", "constraint", "only", "require", "forbidden", "always"}
-	triageTaskKeys       = []string{"todo", "fix", "implement", "add", "task", "build", "verify", "refactor"}
-	triageContextKeys    = []string{".go", "/", "context", "file:", "ref:", "see ", "docs", "repo"}
+	triageConstraintKeys = []string{ //nolint:gochecknoglobals // read-only table.
+		"must", "never", "no new", "constraint", "only", "require", "forbidden", "always",
+	}
+	triageTaskKeys = []string{ //nolint:gochecknoglobals // read-only table.
+		"todo", "fix", "implement", "add", "task", "build", "verify", "refactor",
+	}
+	triageContextKeys = []string{ //nolint:gochecknoglobals // read-only table.
+		".go", "/", "context", "file:", "ref:", "see ", "docs", "repo",
+	}
 )
 
 type scoredDrop struct {
-	idx      int
 	best     *canvasstore.Thought
+	dropToks map[string]bool
+	lower    string
+	idx      int
 	score    int
 	denom    int
-	lower    string
-	dropToks map[string]bool
 }
 
 func tokenize(s string) map[string]bool {
@@ -151,7 +157,8 @@ func scoreDropsAgainstThoughts(unsorted []canvasstore.DropItem, thoughts []canva
 			}
 		}
 		denom := max(1, len(dropToks))
-		scores[i] = scoredDrop{idx: i, best: best, score: bestScore, denom: denom, lower: strings.ToLower(d.Body), dropToks: dropToks}
+		scores[i] = scoredDrop{idx: i, best: best, score: bestScore, denom: denom,
+			lower: strings.ToLower(d.Body), dropToks: dropToks}
 	}
 	return scores
 }
@@ -272,7 +279,9 @@ func ApplyTriageSuggestions(ctx context.Context, boardID string, suggestions []T
 			if err != nil {
 				return err
 			}
-			_, _ = canvasstore.PlaceThought(ctx, boardID, th.ID, canvasstore.PlacementHint{})
+			if _, perr := canvasstore.PlaceThought(ctx, boardID, th.ID, canvasstore.PlacementHint{}); perr != nil {
+				return perr
+			}
 			targetID = th.ID
 		}
 		if _, err := canvasstore.UpdateDropItem(ctx, d.ID, canvasstore.DropItemInput{

@@ -1,0 +1,11 @@
+ALTER TABLE canvas_acp_sessions ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_context_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_input_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_output_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN last_cache_write_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE canvas_acp_sessions ADD COLUMN tools_config_json TEXT NOT NULL DEFAULT '{}';

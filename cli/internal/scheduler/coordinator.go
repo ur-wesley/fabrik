@@ -13,23 +13,21 @@ import (
 )
 
 type boardController struct {
+	wakeCh  chan struct{}
 	running bool
 	paused  bool
-	wakeCh  chan struct{}
 }
 
 // Coordinator owns in-memory pause flags, active job cancellation handles,
 // and per-repository exclusion locks without relying on package global maps.
 type Coordinator struct {
-	activeCancelsMu sync.Mutex
 	activeCancels   map[string]context.CancelFunc
 	activeJobBoards map[string]string
-
-	boardStatesMu sync.Mutex
-	boardStates   map[string]*boardController
-
-	repoLocksMu sync.Mutex
-	repoLocks   map[string]*sync.Mutex
+	boardStates     map[string]*boardController
+	repoLocks       map[string]*sync.Mutex
+	activeCancelsMu sync.Mutex
+	boardStatesMu   sync.Mutex
+	repoLocksMu     sync.Mutex
 }
 
 // NewCoordinator allocates an isolated runtime Coordinator.
@@ -42,7 +40,7 @@ func NewCoordinator() *Coordinator {
 	}
 }
 
-var defaultCoordinator = NewCoordinator()
+var defaultCoordinator = NewCoordinator() //nolint:gochecknoglobals // process-wide singleton.
 
 func (c *Coordinator) getOrCreateBoardControllerLocked(boardID string) *boardController {
 	ctrl, ok := c.boardStates[boardID]
@@ -288,6 +286,7 @@ func ShutdownAllActiveJobs(ctx context.Context) int {
 		return 0
 	}
 	deadline := time.Now().Add(2 * time.Second)
+waitLoop:
 	for time.Now().Before(deadline) {
 		defaultCoordinator.activeCancelsMu.Lock()
 		rem := len(defaultCoordinator.activeCancels)
@@ -297,13 +296,14 @@ func ShutdownAllActiveJobs(ctx context.Context) int {
 		}
 		select {
 		case <-ctx.Done():
-			break
+			break waitLoop
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	bg := context.Background()
 	for _, id := range ids {
-		_, _, _ = canvasstore.CancelQueueJobIfActive(bg, id, "cancelled: application shutdown")
+		if _, _, cerr := canvasstore.CancelQueueJobIfActive(ctx, id, "cancelled: application shutdown"); cerr != nil {
+			_ = cerr // Best-effort shutdown sweep; continue cancelling the rest.
+		}
 	}
 	return len(ids)
 }

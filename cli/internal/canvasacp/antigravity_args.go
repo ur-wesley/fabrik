@@ -73,10 +73,6 @@ func antigravityEffortFlag(model string, thinkingEnabled bool, level string) str
 	}
 }
 
-func antigravityRunArgs(h SessionHandle, userMsg, runtimeDir string) []string {
-	return antigravityRunArgsWithOptions(h, AdapterOptions{}, userMsg, runtimeDir)
-}
-
 func antigravityRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string) []string {
 	prompt := buildOpenCodePrompt(h, userMsg)
 	agent := resolveOpenCodeAgent(h.Agent, h.AccessMode)

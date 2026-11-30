@@ -11,7 +11,6 @@ import (
 // DecisionInput carries writable decision-record fields.
 type DecisionInput struct {
 	Reversibility        string
-	InfoConfidence       int
 	WorkingBackwardsJSON string
 	CriteriaJSON         string
 	OptionsJSON          string
@@ -19,6 +18,7 @@ type DecisionInput struct {
 	DisagreeAndCommit    string
 	DecidedBy            string
 	DecidedAt            string
+	InfoConfidence       int
 }
 
 func scanDecision(row *sql.Row) (DecisionRecord, error) {
@@ -61,30 +61,50 @@ func normalizeDecision(ctx context.Context, db *sql.DB, thoughtID string, in Dec
 		DisagreeAndCommit:    in.DisagreeAndCommit,
 		DecidedBy:            strings.TrimSpace(in.DecidedBy),
 	}
-	if strings.TrimSpace(in.SelectedBranchID) != "" {
-		// Selected branch must live on the same board as the thought.
-		var thoughtBoard, branchBoard string
-		if qerr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, thoughtID).Scan(&thoughtBoard); errors.Is(qerr, sql.ErrNoRows) {
-			return DecisionRecord{}, fmt.Errorf("fabrik: canvas thought %s not found", thoughtID)
-		} else if qerr != nil {
-			return DecisionRecord{}, qerr
-		}
-		if qerr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_branches WHERE id = ?`, strings.TrimSpace(in.SelectedBranchID)).Scan(&branchBoard); errors.Is(qerr, sql.ErrNoRows) {
-			return DecisionRecord{}, fmt.Errorf("fabrik: canvas branch %s not found", strings.TrimSpace(in.SelectedBranchID))
-		} else if qerr != nil {
-			return DecisionRecord{}, qerr
-		}
-		if thoughtBoard != branchBoard {
-			return DecisionRecord{}, fmt.Errorf("fabrik: branch %s belongs to another board", strings.TrimSpace(in.SelectedBranchID))
-		}
-		v := strings.TrimSpace(in.SelectedBranchID)
-		d.SelectedBranchID = &v
+	sel, selErr := resolveSelectedBranchID(ctx, db, thoughtID, in.SelectedBranchID)
+	if selErr != nil {
+		return DecisionRecord{}, selErr
 	}
+	d.SelectedBranchID = sel
 	if strings.TrimSpace(in.DecidedAt) != "" {
 		v := strings.TrimSpace(in.DecidedAt)
 		d.DecidedAt = &v
 	}
 	return d, nil
+}
+
+// resolveSelectedBranchID validates that a selected branch lives on the same
+// board as the thought. Empty input returns nil without validation.
+func resolveSelectedBranchID(
+	ctx context.Context,
+	db *sql.DB,
+	thoughtID, branchID string,
+) (*string, error) {
+	branchID = strings.TrimSpace(branchID)
+	if branchID == "" {
+		return nil, nil
+	}
+	var thoughtBoard, branchBoard string
+	const boardByID = `SELECT board_id FROM canvas_thoughts WHERE id = ?`
+	qerr := db.QueryRowContext(ctx, boardByID, thoughtID).Scan(&thoughtBoard)
+	if errors.Is(qerr, sql.ErrNoRows) {
+		return nil, fmt.Errorf("fabrik: canvas thought %s not found", thoughtID)
+	}
+	if qerr != nil {
+		return nil, qerr
+	}
+	const branchBoardByID = `SELECT board_id FROM canvas_branches WHERE id = ?`
+	qerr = db.QueryRowContext(ctx, branchBoardByID, branchID).Scan(&branchBoard)
+	if errors.Is(qerr, sql.ErrNoRows) {
+		return nil, fmt.Errorf("fabrik: canvas branch %s not found", branchID)
+	}
+	if qerr != nil {
+		return nil, qerr
+	}
+	if thoughtBoard != branchBoard {
+		return nil, fmt.Errorf("fabrik: branch %s belongs to another board", branchID)
+	}
+	return &branchID, nil
 }
 
 // UpsertDecision creates or replaces the decision record for a thought.
@@ -99,8 +119,8 @@ func UpsertDecision(ctx context.Context, thoughtID string, in DecisionInput) (De
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_thoughts", thoughtID); err != nil {
-		return DecisionRecord{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_thoughts", thoughtID); existsErr != nil {
+		return DecisionRecord{}, existsErr
 	} else if !ok {
 		return DecisionRecord{}, fmt.Errorf("fabrik: canvas thought %s not found", thoughtID)
 	}

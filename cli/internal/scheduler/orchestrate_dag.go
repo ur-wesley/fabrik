@@ -17,23 +17,8 @@ func isBuildableTaskThought(th canvasstore.Thought) bool {
 	return k == canvasstore.ThoughtKindTask || k == canvasstore.ThoughtKindTodoDraft
 }
 
-func thoughtHasActiveQueueJob(jobs []canvasstore.QueueJob, thoughtID string) bool {
-	tid := strings.TrimSpace(thoughtID)
-	if tid == "" {
-		return false
-	}
-	for _, j := range jobs {
-		if j.Status != canvasstore.QueueStatusQueued && j.Status != canvasstore.QueueStatusRunning {
-			continue
-		}
-		if j.ThoughtID != nil && strings.TrimSpace(*j.ThoughtID) == tid {
-			return true
-		}
-	}
-	return false
-}
-
-func collectBuildableSubtree(thoughts []canvasstore.Thought, edges []canvasstore.Edge, rootID string) ([]canvasstore.Thought, error) {
+func collectBuildableSubtree(thoughts []canvasstore.Thought, edges []canvasstore.Edge,
+	rootID string) ([]canvasstore.Thought, error) {
 	rootID = strings.TrimSpace(rootID)
 	byID := map[string]canvasstore.Thought{}
 	for _, th := range thoughts {
@@ -59,13 +44,14 @@ func collectBuildableSubtree(thoughts []canvasstore.Thought, edges []canvasstore
 }
 
 type buildableDAGPlan struct {
-	Ordered       []canvasstore.Thought
 	DirectPreds   map[string][]string
 	DirectSuccs   map[string][]string
 	WaveByThought map[string]int
+	Ordered       []canvasstore.Thought
 }
 
-func planBuildableDAG(tasks []canvasstore.Thought, edges []canvasstore.Edge, issueDeps []issuestore.Dep, layout map[string]canvasstore.Position) (buildableDAGPlan, error) {
+func planBuildableDAG(tasks []canvasstore.Thought, edges []canvasstore.Edge,
+	issueDeps []issuestore.Dep, layout map[string]canvasstore.Position) (buildableDAGPlan, error) {
 	taskSet, issueToThought, candidateIssues := indexTaskSet(tasks)
 	adj, preds, inDeg := collectBuildableDAGEdges(taskSet, issueToThought, candidateIssues, edges, issueDeps)
 	wave := map[string]int{}
@@ -122,7 +108,9 @@ func indexTaskSet(tasks []canvasstore.Thought) (map[string]canvasstore.Thought, 
 	return taskSet, issueToThought, candidateIssues
 }
 
-func collectBuildableDAGEdges(taskSet map[string]canvasstore.Thought, issueToThought map[string]string, candidateIssues map[string]bool, edges []canvasstore.Edge, issueDeps []issuestore.Dep) (map[string][]string, map[string][]string, map[string]int) {
+func collectBuildableDAGEdges(taskSet map[string]canvasstore.Thought, issueToThought map[string]string,
+	candidateIssues map[string]bool, edges []canvasstore.Edge,
+	issueDeps []issuestore.Dep) (map[string][]string, map[string][]string, map[string]int) {
 	adj := map[string][]string{}
 	preds := map[string][]string{}
 	inDeg := map[string]int{}
@@ -164,7 +152,8 @@ func collectBuildableDAGEdges(taskSet map[string]canvasstore.Thought, issueToTho
 	return adj, preds, inDeg
 }
 
-func topoSortBuildableTasks(tasks []canvasstore.Thought, edges []canvasstore.Edge, issueDeps []issuestore.Dep, layout map[string]canvasstore.Position) ([]canvasstore.Thought, error) {
+func topoSortBuildableTasks(tasks []canvasstore.Thought, edges []canvasstore.Edge,
+	issueDeps []issuestore.Dep, layout map[string]canvasstore.Position) ([]canvasstore.Thought, error) {
 	plan, err := planBuildableDAG(tasks, edges, issueDeps, layout)
 	if err != nil {
 		return nil, err
@@ -179,21 +168,8 @@ func sortQueueIDs(ids []string, byID map[string]canvasstore.Thought, layout map[
 }
 
 func compareThoughtOrder(a, b canvasstore.Thought, layout map[string]canvasstore.Position) int {
-	pa, okA := layout[a.ID]
-	pb, okB := layout[b.ID]
-	if okA && okB {
-		if pa.Y != pb.Y {
-			if pa.Y < pb.Y {
-				return -1
-			}
-			return 1
-		}
-		if pa.X != pb.X {
-			if pa.X < pb.X {
-				return -1
-			}
-			return 1
-		}
+	if ord, ok := compareThoughtLayout(a, b, layout); ok {
+		return ord
 	}
 	if a.CreatedAt != b.CreatedAt {
 		if a.CreatedAt < b.CreatedAt {
@@ -202,4 +178,27 @@ func compareThoughtOrder(a, b canvasstore.Thought, layout map[string]canvasstore
 		return 1
 	}
 	return strings.Compare(a.ID, b.ID)
+}
+
+// compareThoughtLayout orders by canvas position; ok is false without both positions.
+func compareThoughtLayout(a, b canvasstore.Thought, layout map[string]canvasstore.Position) (int, bool) {
+	pa, okA := layout[a.ID]
+	pb, okB := layout[b.ID]
+	if !okA || !okB {
+		return 0, false
+	}
+	if pa.Y != pb.Y {
+		if pa.Y < pb.Y {
+			return -1, true
+		}
+		return 1, true
+	}
+	if pa.X != pb.X {
+		if pa.X < pb.X {
+			return -1, true
+		}
+		return 1, true
+	}
+	// Equal positions fall through to creation-time order.
+	return 0, false
 }

@@ -122,7 +122,9 @@ func captureRepoDiff(ctx context.Context, repoPath string) string {
 	runner := exec.OSRunner{}
 	tracked, err := runner.RunIn(dctx, repo, "git", "diff", "--no-color", "HEAD")
 	if err != nil {
-		tracked, _ = runner.RunIn(dctx, repo, "git", "diff", "--no-color")
+		if fallback, ferr := runner.RunIn(dctx, repo, "git", "diff", "--no-color"); ferr == nil {
+			tracked = fallback
+		}
 	}
 	untrackedOut, uerr := runner.RunIn(dctx, repo, "git", "ls-files", "--others", "--exclude-standard")
 	if uerr != nil || strings.TrimSpace(untrackedOut) == "" {
@@ -142,6 +144,7 @@ func captureRepoDiff(ctx context.Context, repoPath string) string {
 		if serr != nil || info.IsDir() || info.Size() > maxUntrackedBytes {
 			continue
 		}
+		//nolint:gosec // G304: rel comes from `git ls-files` in the job repo, size-capped above.
 		data, rerr := os.ReadFile(abs)
 		if rerr != nil {
 			continue
@@ -194,22 +197,22 @@ func (tc *jobTokenCounter) totals() (int, int) {
 
 type queueHandleInput struct {
 	prov     canvasacp.ACPProvider
-	job      canvasstore.QueueJob
 	prev     QueueJobPreview
 	provider string
 	model    string
+	job      canvasstore.QueueJob
 }
 
 type queueStreamInput struct {
 	prov               canvasacp.ACPProvider
-	handle             canvasacp.SessionHandle
-	job                canvasstore.QueueJob
+	ch                 <-chan canvasacp.PatchEvent
 	prev               QueueJobPreview
 	provider           string
 	model              string
 	prompt             string
+	handle             canvasacp.SessionHandle
+	job                canvasstore.QueueJob
 	isParallelReadOnly bool
-	ch                 <-chan canvasacp.PatchEvent
 }
 
 func prepareQueueExecutionHandle(ctx context.Context, in queueHandleInput) (canvasacp.SessionHandle, bool, error) {
@@ -245,28 +248,42 @@ func prepareQueueExecutionHandle(ctx context.Context, in queueHandleInput) (canv
 		handle.MaxRetries = in.prev.MaxRetries
 	}
 	handle.AccessMode = canvasstore.AccessModeFull
-	if cfg, cfgErr := canvasstore.GetCanvasConfig(ctx); cfgErr == nil {
-		if !isParallelReadOnly && strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
-			handle.AccessMode = strings.TrimSpace(cfg.ACP.DefaultAccessMode)
-		}
-		if pc, ok := cfg.ACP.Providers[in.provider]; ok {
-			if pc.ThinkingEnabled {
-				handle.ThinkingLevel = strings.TrimSpace(pc.ThinkingLevel)
-			} else {
-				handle.ThinkingLevel = canvasstore.ThinkingOff
-			}
-		}
-	}
+	applyQueueHandleAccess(ctx, &handle, in.provider, isParallelReadOnly)
 	if in.prev.ThoughtID != "" {
 		handle.ScopeContext = buildScopedContext(ctx, in.job.BoardID, scope)
 	}
 	return handle, isParallelReadOnly, nil
 }
 
+// applyQueueHandleAccess resolves access mode and thinking level from canvas config.
+func applyQueueHandleAccess(
+	ctx context.Context,
+	handle *canvasacp.SessionHandle,
+	provider string,
+	isParallelReadOnly bool,
+) {
+	cfg, cfgErr := canvasstore.GetCanvasConfig(ctx)
+	if cfgErr != nil {
+		return
+	}
+	if !isParallelReadOnly && strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
+		handle.AccessMode = strings.TrimSpace(cfg.ACP.DefaultAccessMode)
+	}
+	pc, ok := cfg.ACP.Providers[provider]
+	if !ok {
+		return
+	}
+	if pc.ThinkingEnabled {
+		handle.ThinkingLevel = strings.TrimSpace(pc.ThinkingLevel)
+		return
+	}
+	handle.ThinkingLevel = canvasstore.ThinkingOff
+}
+
 func executeQueueJob(ctx context.Context, job canvasstore.QueueJob) (string, string, error) {
 	provider, model := resolveQueueProviderAndModel(ctx, job.Provider, job.Model)
 	prev, prompt := buildQueueJobContext(ctx, job, provider, model)
-	prov, err := providerFor(provider, model)
+	prov, err := providerFor(ctx, provider, model)
 	if err != nil {
 		return "", "", err
 	}
@@ -285,6 +302,37 @@ func executeQueueJob(ctx context.Context, job canvasstore.QueueJob) (string, str
 		provider: provider, model: model, prompt: prompt,
 		isParallelReadOnly: isParallelReadOnly, ch: ch,
 	})
+}
+
+// noteStreamError folds the first error event into the stream error.
+func noteStreamError(streamErr error, ev canvasacp.PatchEvent) error {
+	if ev.Kind != canvasacp.EventKindError || streamErr != nil {
+		return streamErr
+	}
+	detail := strings.TrimSpace(ev.Detail)
+	if detail == "" {
+		detail = strings.TrimSpace(ev.Title)
+	}
+	if detail == "" {
+		detail = "build agent failed"
+	}
+	return fmt.Errorf("%s", detail)
+}
+
+// emitStreamQueueEvent emits one running stream event, returning the next index.
+func emitStreamQueueEvent(
+	ctx context.Context,
+	in queueStreamInput,
+	ev canvasacp.PatchEvent,
+	streamIdx, tokIn, tokOut int,
+) int {
+	scheduler.EmitQueueEvent(ctx, scheduler.QueueEvent{
+		JobID: in.job.ID, BoardID: in.job.BoardID, RepoPath: in.prev.RepoPath, Kind: in.job.Kind,
+		Status: canvasstore.QueueStatusRunning, Event: SchedulerEventStream, Provider: in.provider, Model: in.model,
+		Phase: phaseForPatchEvent(ev), StreamEvent: &ev, StreamIndex: streamIdx,
+		TokensIn: tokIn, TokensOut: tokOut, Job: in.job,
+	})
+	return streamIdx + 1
 }
 
 func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (string, string, error) {
@@ -306,14 +354,16 @@ func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (stri
 		ckCtx := ctx
 		if ctx.Err() != nil {
 			var cancel context.CancelFunc
-			ckCtx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+			ckCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 		}
-		_ = canvasstore.CheckpointQueueJob(ckCtx, in.job.ID, canvasstore.CheckpointInput{
+		//nolint:errcheck,gosec // best-effort: progress persistence; the final checkpoint below carries completion.
+		canvasstore.CheckpointQueueJob(ckCtx, in.job.ID, canvasstore.CheckpointInput{
 			LogText: strings.TrimSpace(logBuf.String()), DiffText: lastDiff, TokensIn: tokIn, TokensOut: tokOut,
 		})
 	}
 
+	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := in.prov.(canvasacp.InteractiveProvider)
 	for ev := range in.ch {
 		if ctx.Err() != nil {
@@ -334,26 +384,10 @@ func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (stri
 			persistCheckpoint(false)
 		}
 
-		evCopy := ev
-		scheduler.EmitQueueEvent(ctx, scheduler.QueueEvent{
-			JobID: in.job.ID, BoardID: in.job.BoardID, RepoPath: in.prev.RepoPath, Kind: in.job.Kind,
-			Status: canvasstore.QueueStatusRunning, Event: SchedulerEventStream, Provider: in.provider, Model: in.model,
-			Phase: phaseForPatchEvent(ev), StreamEvent: &evCopy, StreamIndex: streamIdx,
-			TokensIn: tokIn, TokensOut: tokOut, Job: in.job,
-		})
-		streamIdx++
+		streamIdx = emitStreamQueueEvent(ctx, in, ev, streamIdx, tokIn, tokOut)
 
 		appendPatchLog(&logBuf, ev)
-		if ev.Kind == canvasacp.EventKindError && streamErr == nil {
-			detail := strings.TrimSpace(ev.Detail)
-			if detail == "" {
-				detail = strings.TrimSpace(ev.Title)
-			}
-			if detail == "" {
-				detail = "build agent failed"
-			}
-			streamErr = fmt.Errorf("%s", detail)
-		}
+		streamErr = noteStreamError(streamErr, ev)
 		if !in.isParallelReadOnly && ev.Kind == canvasacp.EventKindToolEnd && time.Since(lastDiffAt) >= 500*time.Millisecond {
 			lastDiffAt = time.Now()
 			if diff := captureRepoDiff(ctx, in.handle.RepoPath); diff != lastDiff {
@@ -392,13 +426,15 @@ func handleHeadlessQueueControlEvent(
 			if handle.AccessMode == canvasstore.AccessModeFull {
 				decision = "always"
 			}
-			_ = interactive.ReplyPermission(ctx, handle, permID, decision, "")
+			//nolint:errcheck,gosec // best-effort headless auto-reply; failures stall the turn (timeout handles it).
+			interactive.ReplyPermission(ctx, handle, permID, decision, "")
 		}
 		return true, nil
 	}
 	if ev.Kind == canvasacp.EventKindQuestion && interactive != nil && ev.Question != nil {
 		if qid := strings.TrimSpace(ev.Question.ID); qid != "" {
-			_ = interactive.RejectQuestion(ctx, handle, qid)
+			//nolint:errcheck,gosec // best-effort: rejection best tries; the returned error below aborts the job regardless.
+			interactive.RejectQuestion(ctx, handle, qid)
 		}
 		return true, fmt.Errorf("interactive question not supported in headless queue")
 	}

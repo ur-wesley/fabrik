@@ -8,7 +8,8 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
-func runBuiltinParallelJob(ctx context.Context, job canvasstore.QueueJob, fallback JobExecutor) (string, string, error) {
+func runBuiltinParallelJob(ctx context.Context, job canvasstore.QueueJob,
+	fallback JobExecutor) (string, string, error) {
 	kind := strings.ToLower(strings.TrimSpace(job.Kind))
 	switch kind {
 	case canvasstore.QueueKindDropTriage:

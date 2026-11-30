@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
@@ -30,13 +31,13 @@ func TestApplyPatchEventUpdatePreservesOmittedFields(t *testing.T) {
 	require.NoError(t, err)
 
 	applyUpdate := func(payload map[string]any) error {
-		raw, err := json.Marshal(map[string]any{
+		raw, merr := json.Marshal(map[string]any{
 			"op":      "update",
 			"payload": payload,
 		})
-		require.NoError(t, err)
-		_, err = ApplyPatchEvent(board.ID, string(raw))
-		return err
+		require.NoError(t, merr)
+		_, merr = ApplyPatchEvent(board.ID, string(raw))
+		return merr
 	}
 
 	// Body-only update must succeed and preserve title, kind, file_refs, meta.
@@ -113,10 +114,10 @@ func TestApplyPatchEventCreatePlacesWithoutStacking(t *testing.T) {
 		{"kind": "idea", "title": "D"},
 	}
 	for _, payload := range createPayloads {
-		raw, err := json.Marshal(map[string]any{"op": "create", "payload": payload})
-		require.NoError(t, err)
-		id, err := ApplyPatchEvent(board.ID, string(raw))
-		require.NoError(t, err)
+		raw, lerr := json.Marshal(map[string]any{"op": "create", "payload": payload})
+		require.NoError(t, lerr)
+		id, lerr := ApplyPatchEvent(board.ID, string(raw))
+		require.NoError(t, lerr)
 		require.NotEmpty(t, id)
 	}
 

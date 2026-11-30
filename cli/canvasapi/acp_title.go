@@ -100,14 +100,29 @@ func resolveTitleModel(cfg canvasstore.CanvasConfig, provider, sessionModel stri
 	return "", false
 }
 
+// titleSkipf logs a title-generation skip with session context.
+func titleSkipf(sid, provider, model, reason string) {
+	log.Printf("canvas title: skip session=%s provider=%s model=%s reason=%s", sid, provider, model, reason)
+}
+
+// titleFailf logs a title-generation failure with session context.
+func titleFailf(sid, provider, model, stage string, err error) {
+	log.Printf("canvas title: fail session=%s provider=%s model=%s stage=%s: %v", sid, provider, model, stage, err)
+}
+
+// titleStagef logs a title-generation stage transition with session context.
+func titleStagef(stage, sid, provider, model string) {
+	log.Printf("canvas title: %s session=%s provider=%s model=%s", stage, sid, provider, model)
+}
+
 // GenerateTitle runs one synchronous LLM title generation for a session and
 // persists it when valid, skipping silently when disabled or renamed since.
-func GenerateTitle(sessionID, userMessage, heuristicTitle string) (string, error) {
+func GenerateTitle(ctx context.Context, sessionID, userMessage, heuristicTitle string) (string, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return "", fmt.Errorf("fabrik: session id is required")
 	}
-	ctx, cancel := context.WithTimeout(background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	sess, err := canvasstore.GetACPSession(ctx, sid)
 	if err != nil {
@@ -115,7 +130,7 @@ func GenerateTitle(sessionID, userMessage, heuristicTitle string) (string, error
 	}
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=config-load: %v", sid, sess.Provider, sess.Model, err)
+		titleFailf(sid, sess.Provider, sess.Model, "config-load", err)
 		return "", nil
 	}
 	heuristic := strings.TrimSpace(heuristicTitle)
@@ -124,27 +139,27 @@ func GenerateTitle(sessionID, userMessage, heuristicTitle string) (string, error
 	}
 	model, ok := resolveTitleModel(cfg, sess.Provider, sess.Model)
 	if !ok || strings.TrimSpace(model) == "" {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=disabled-or-unresolved", sid, sess.Provider, sess.Model)
+		titleSkipf(sid, sess.Provider, sess.Model, "disabled-or-unresolved")
 		return "", nil
 	}
 	if strings.TrimSpace(userMessage) == "" {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=empty-prompt", sid, sess.Provider, model)
+		titleSkipf(sid, sess.Provider, model, "empty-prompt")
 		return "", nil
 	}
-	log.Printf("canvas title: start session=%s provider=%s model=%s", sid, sess.Provider, model)
-	prov, err := providerFor(sess.Provider, model)
+	titleStagef("start", sid, sess.Provider, model)
+	prov, err := providerFor(ctx, sess.Provider, model)
 	if err != nil {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=provider: %v", sid, sess.Provider, model, err)
+		titleFailf(sid, sess.Provider, model, "provider", err)
 		return "", nil
 	}
 	handle, err := prov.StartSession(ctx, sess.BoardID, model, nil)
 	if err != nil {
-		log.Printf("canvas title: fail session=%s provider=%s model=%s stage=start: %v", sid, sess.Provider, model, err)
+		titleFailf(sid, sess.Provider, model, "start", err)
 		return "", nil
 	}
 	ch, err := prov.Send(ctx, handle, titlePromptFor(userMessage))
 	if err != nil {
-		log.Printf("canvas title: fail session=%s provider=%s model=%s stage=send: %v", sid, sess.Provider, model, err)
+		titleFailf(sid, sess.Provider, model, "send", err)
 		return "", nil
 	}
 	var sb strings.Builder
@@ -157,32 +172,41 @@ func GenerateTitle(sessionID, userMessage, heuristicTitle string) (string, error
 		}
 		sb.WriteString(strings.TrimSpace(ev.Reply))
 	}
-	_ = prov.Cancel(handle)
-	cleaned := sanitizeTitle(sb.String())
+	//nolint:errcheck,gosec // best-effort: title session cleanup; the title result above carries success.
+	prov.Cancel(handle)
+	return persistGeneratedTitle(ctx, sid, sess.Provider, model, heuristic, sb.String())
+}
+
+// persistGeneratedTitle validates and persists a collected title reply.
+func persistGeneratedTitle(
+	ctx context.Context,
+	sid, provider, model, heuristic, reply string,
+) (string, error) {
+	cleaned := sanitizeTitle(reply)
 	if cleaned == "" || cleaned == heuristic {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=empty-or-unchanged", sid, sess.Provider, model)
+		titleSkipf(sid, provider, model, "empty-or-unchanged")
 		return "", nil
 	}
 	cur, err := canvasstore.GetACPSession(ctx, sid)
 	if err != nil {
-		log.Printf("canvas title: fail session=%s provider=%s model=%s stage=re-read: %v", sid, sess.Provider, model, err)
+		titleFailf(sid, provider, model, "re-read", err)
 		return "", nil
 	}
 	curTitle := strings.TrimSpace(cur.Title)
 	if curTitle != "" && curTitle != heuristic {
-		log.Printf("canvas title: skip session=%s provider=%s model=%s reason=renamed-since", sid, sess.Provider, model)
+		titleSkipf(sid, provider, model, "renamed-since")
 		return "", nil
 	}
 	if _, err := canvasstore.RenameACPSession(ctx, sid, cleaned); err != nil {
-		log.Printf("canvas title: fail session=%s provider=%s model=%s stage=persist: %v", sid, sess.Provider, model, err)
+		titleFailf(sid, provider, model, "persist", err)
 		return "", nil
 	}
-	log.Printf("canvas title: ok session=%s provider=%s model=%s", sid, sess.Provider, model)
+	titleStagef("ok", sid, provider, model)
 	return cleaned, nil
 }
 
 // maybeGenerateTitleAsync refreshes the thread title asynchronously.
-func maybeGenerateTitleAsync(sessionID, userMessage, heuristic string) {
+func maybeGenerateTitleAsync(ctx context.Context, sessionID, userMessage, heuristic string) {
 	sid := strings.TrimSpace(sessionID)
 	prompt := strings.TrimSpace(userMessage)
 	heuristic = strings.TrimSpace(heuristic)
@@ -191,9 +215,11 @@ func maybeGenerateTitleAsync(sessionID, userMessage, heuristic string) {
 	}
 	go func() {
 		defer func() {
-			_ = recover()
+			//nolint:errcheck // recover returns any, not error; kept to isolate title panics.
+			recover()
 		}()
-		_, _ = GenerateTitle(sid, prompt, heuristic)
+		//nolint:errcheck,gosec // best-effort: title failures only skip renaming.
+		GenerateTitle(context.WithoutCancel(ctx), sid, prompt, heuristic)
 	}()
 }
 
@@ -207,9 +233,7 @@ func deriveChatTitle(message string) string {
 			continue
 		}
 		line = strings.TrimLeft(line, "#>*")
-		if strings.HasPrefix(line, "- ") {
-			line = strings.TrimPrefix(line, "- ")
-		}
+		line = strings.TrimPrefix(line, "- ")
 		if line = strings.TrimSpace(line); line != "" {
 			parts = append(parts, line)
 		}

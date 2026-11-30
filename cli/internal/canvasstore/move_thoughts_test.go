@@ -16,9 +16,9 @@ func setupTwoBoards(t *testing.T) (context.Context, Board, Board) {
 	require.NoError(t, err)
 	p2, err := CreateProject(ctx, "Dest project", "")
 	require.NoError(t, err)
-	src, err = CreateBoard(ctx, p1.ID, "Source")
+	src, err := CreateBoard(ctx, p1.ID, "Source")
 	require.NoError(t, err)
-	dst, err = CreateBoard(ctx, p2.ID, "Dest")
+	dst, err := CreateBoard(ctx, p2.ID, "Dest")
 	require.NoError(t, err)
 	return ctx, src, dst
 }

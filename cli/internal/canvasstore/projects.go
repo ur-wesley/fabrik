@@ -39,7 +39,7 @@ func scanProject(row *sql.Row) (Project, error) {
 }
 
 func scanProjectRows(rows *sql.Rows) ([]Project, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Project
 	for rows.Next() {
 		var p Project
@@ -95,7 +95,8 @@ func CreateProject(ctx context.Context, title, repoPath string) (Project, error)
 
 // GetProject fetches a project by id.
 func GetProject(ctx context.Context, id string) (Project, error) {
-	if strings.TrimSpace(id) == "" {
+	id = strings.TrimSpace(id)
+	if id == "" {
 		return Project{}, errors.New("fabrik: id is required")
 	}
 	db, err := ensureDB(ctx)
@@ -103,10 +104,13 @@ func GetProject(ctx context.Context, id string) (Project, error) {
 		return Project{}, err
 	}
 	defer releaseDB(db)
+	return getProjectWithDB(ctx, db, id)
+}
 
+func getProjectWithDB(ctx context.Context, db *sql.DB, id string) (Project, error) {
 	p, err := scanProject(db.QueryRowContext(ctx, `
 		SELECT id, title, repo_path, last_opened_at, created_at
-		FROM canvas_projects WHERE id = ?`, strings.TrimSpace(id)))
+		FROM canvas_projects WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, fmt.Errorf("fabrik: canvas project %s not found", id)
 	}
@@ -182,7 +186,7 @@ func TouchProject(ctx context.Context, id string) (Project, error) {
 	if n == 0 {
 		return Project{}, fmt.Errorf("fabrik: canvas project %s not found", id)
 	}
-	return GetProject(ctx, strings.TrimSpace(id))
+	return getProjectWithDB(ctx, db, strings.TrimSpace(id))
 }
 
 // RenameProject updates the project title.
@@ -213,7 +217,7 @@ func RenameProject(ctx context.Context, id, title string) (Project, error) {
 	if n == 0 {
 		return Project{}, fmt.Errorf("fabrik: canvas project %s not found", id)
 	}
-	return GetProject(ctx, strings.TrimSpace(id))
+	return getProjectWithDB(ctx, db, strings.TrimSpace(id))
 }
 
 // ValidateRepoPath trims/cleans repoPath, requires it to be an existing directory,
@@ -225,14 +229,14 @@ func ValidateRepoPath(repoPath string) (string, error) {
 	}
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
-		return "", fmt.Errorf("fabrik: invalid repo path %q: %v", cleaned, err)
+		return "", fmt.Errorf("fabrik: invalid repo path %q: %w", cleaned, err)
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("fabrik: repo path %q does not exist", cleaned)
 		}
-		return "", fmt.Errorf("fabrik: repo path %q unreadable: %v", cleaned, err)
+		return "", fmt.Errorf("fabrik: repo path %q unreadable: %w", cleaned, err)
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("fabrik: repo path %q is not a directory", cleaned)
@@ -250,7 +254,8 @@ func IsVirtual(p Project) bool {
 // P01 (promote) and graph grounding call this before touching a repo.
 func RequireRepo(p Project) error {
 	if IsVirtual(p) {
-		return fmt.Errorf("fabrik: virtual project - link repo first (project %s has no repo_path; no graph grounding, no promote on virtual projects)", strings.TrimSpace(p.ID))
+		return fmt.Errorf("fabrik: virtual project - link repo first (project %s has no repo_path; "+
+			"no graph grounding, no promote on virtual projects)", strings.TrimSpace(p.ID))
 	}
 	return nil
 }
@@ -288,7 +293,7 @@ func LinkRepo(ctx context.Context, id, repoPath string) (Project, error) {
 	if n == 0 {
 		return Project{}, fmt.Errorf("fabrik: canvas project %s not found", id)
 	}
-	return GetProject(ctx, strings.TrimSpace(id))
+	return getProjectWithDB(ctx, db, strings.TrimSpace(id))
 }
 
 // UnlinkRepo clears repo_path (NULL = virtual project).
@@ -315,7 +320,7 @@ func UnlinkRepo(ctx context.Context, id string) (Project, error) {
 	if n == 0 {
 		return Project{}, fmt.Errorf("fabrik: canvas project %s not found", id)
 	}
-	return GetProject(ctx, strings.TrimSpace(id))
+	return getProjectWithDB(ctx, db, strings.TrimSpace(id))
 }
 
 // DeleteProject removes a project (boards/thoughts cascade via FK).

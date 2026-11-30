@@ -40,7 +40,8 @@ func countEventsOfKind(evs []PatchEvent, kind string) int {
 }
 
 func TestClaudeStreamedTextNotDuplicatedByAssistantMessage(t *testing.T) {
-	input := `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello world."}}}` + "\n" +
+	input := `{"type":"stream_event",` +
+		`"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello world."}}}` + "\n" +
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"Hello world."}]}}` + "\n"
 	evs := runClaudePipeEvents(t, input)
 	assert.Equal(t, 1, countEventsOfKind(evs, EventKindText))
@@ -53,7 +54,8 @@ func TestClaudeNonStreamingAssistantTextEmittedOnce(t *testing.T) {
 }
 
 func TestClaudeThinkingDeltasNotDuplicatedByAssistantBlock(t *testing.T) {
-	input := `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Pondering."}}}` + "\n" +
+	input := `{"type":"stream_event",` +
+		`"event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Pondering."}}}` + "\n" +
 		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Pondering."}]}}` + "\n"
 	evs := runClaudePipeEvents(t, input)
 	assert.Equal(t, 1, countEventsOfKind(evs, EventKindThinking))
@@ -61,7 +63,8 @@ func TestClaudeThinkingDeltasNotDuplicatedByAssistantBlock(t *testing.T) {
 
 func TestDecodeClaudeLineDedupesStreamedText(t *testing.T) {
 	var dec LineDecoder
-	delta := `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello world."}}}`
+	delta := `{"type":"stream_event",` +
+		`"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello world."}}}`
 	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"Hello world."}]}}`
 
 	evs, _ := dec.decodeClaudeLine(delta, "")

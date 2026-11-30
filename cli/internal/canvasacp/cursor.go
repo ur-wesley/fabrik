@@ -11,6 +11,8 @@ import (
 
 // DefaultCursorModels is the static fallback list returned by
 // CursorAdapter.ListModels when the cursor-agent binary is not on PATH.
+//
+//nolint:gochecknoglobals // curated model catalog, intentionally package-level and read-only.
 var DefaultCursorModels = finalizeCLIReasoning([]ModelInfo{
 	{ID: "auto", Label: "auto"},
 	{ID: "composer-1", Label: "composer-1"},
@@ -18,14 +20,14 @@ var DefaultCursorModels = finalizeCLIReasoning([]ModelInfo{
 
 // CursorAdapter is an ACPProvider that shells out to the cursor-agent CLI.
 type CursorAdapter struct {
-	mu        sync.Mutex
 	runner    exec.Runner
-	opts      AdapterOptions
-	nextID    int
 	sessions  map[string]SessionHandle
 	cancelled map[string]bool
-	active    map[string]context.CancelFunc
+	active    map[string]*activeTurn
 	runtime   map[string]runtimeSlot
+	opts      AdapterOptions
+	nextID    int
+	mu        sync.Mutex
 }
 
 // NewCursorAdapter builds an adapter around runner (OSRunner when nil).
@@ -43,7 +45,7 @@ func NewCursorAdapterWithOptions(runner exec.Runner, opts AdapterOptions) *Curso
 		opts:      opts,
 		sessions:  make(map[string]SessionHandle),
 		cancelled: make(map[string]bool),
-		active:    make(map[string]context.CancelFunc),
+		active:    make(map[string]*activeTurn),
 		runtime:   make(map[string]runtimeSlot),
 	}
 }
@@ -69,9 +71,13 @@ func (a *CursorAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		return nil, err
 	}
 	bin := a.binName()
-	if _, err := a.runner.LookPath(bin); err != nil {
-		return append([]ModelInfo(nil), DefaultCursorModels...), nil
+	if _, err := a.runner.LookPath(bin); err == nil {
+		return a.listModelsViaCLI(ctx, bin)
 	}
+	return append([]ModelInfo(nil), DefaultCursorModels...), nil
+}
+
+func (a *CursorAdapter) listModelsViaCLI(ctx context.Context, bin string) ([]ModelInfo, error) {
 	out, err := a.runner.Run(ctx, bin, "models")
 	if err != nil {
 		out, err = a.runner.Run(ctx, bin, "--list-models")
@@ -87,7 +93,9 @@ func (a *CursorAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 }
 
 // StartSession records board/model/scope and mints a deterministic handle.
-func (a *CursorAdapter) StartSession(ctx context.Context, boardID, model string, scope []string) (SessionHandle, error) {
+func (a *CursorAdapter) StartSession(
+	ctx context.Context, boardID, model string, scope []string,
+) (SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return SessionHandle{}, err
 	}
@@ -114,7 +122,9 @@ func (a *CursorAdapter) StartSession(ctx context.Context, boardID, model string,
 }
 
 // SendWithAttachments stages attachments on disk and references them in the prompt.
-func (a *CursorAdapter) SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+func (a *CursorAdapter) SendWithAttachments(
+	ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+) (<-chan PatchEvent, error) {
 	return a.sendInternal(ctx, handle, userMsg, attachments)
 }
 
@@ -122,7 +132,9 @@ func (a *CursorAdapter) Send(ctx context.Context, handle SessionHandle, userMsg 
 	return a.sendInternal(ctx, handle, userMsg, nil)
 }
 
-func (a *CursorAdapter) sendInternal(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+func (a *CursorAdapter) sendInternal(
+	ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+) (<-chan PatchEvent, error) {
 	if strings.TrimSpace(userMsg) == "" && len(attachments) == 0 {
 		return nil, fmt.Errorf("fabrik: message is required")
 	}
@@ -132,14 +144,14 @@ func (a *CursorAdapter) sendInternal(ctx context.Context, handle SessionHandle, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	stored, optsCopy, sendCtx, stop, err := a.beginSend(ctx, handle)
+	stored, optsCopy, sendCtx, turn, err := a.beginSend(ctx, handle)
 	if err != nil {
 		return nil, err
 	}
 	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
 	pluginDir, workspace, env, err := a.runtimeFor(sendCtx, effectiveHandle)
 	if err != nil {
-		a.clearActive(handle.ID, stop)
+		a.clearActive(handle.ID, turn)
 		return nil, err
 	}
 	ws := cursorWorkspace(effectiveHandle, workspace)
@@ -147,7 +159,7 @@ func (a *CursorAdapter) sendInternal(ctx context.Context, handle SessionHandle, 
 	if len(attachments) > 0 {
 		_, suffix, serr := stageAttachments(pluginDir, attachments)
 		if serr != nil {
-			a.clearActive(handle.ID, stop)
+			a.clearActive(handle.ID, turn)
 			return nil, serr
 		}
 		if suffix != "" {
@@ -158,7 +170,7 @@ func (a *CursorAdapter) sendInternal(ctx context.Context, handle SessionHandle, 
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
 	go a.streamCursorRun(cursorStreamParams{
-		ctx: ctx, sendCtx: sendCtx, stop: stop, handle: effectiveHandle,
+		ctx: ctx, sendCtx: sendCtx, turn: turn, handle: effectiveHandle,
 		optsCopy: optsCopy, ws: ws, env: env, args: args, enabled: enabled, outCh: outCh,
 	})
 	return outCh, nil
@@ -166,49 +178,35 @@ func (a *CursorAdapter) sendInternal(ctx context.Context, handle SessionHandle, 
 
 type cursorStreamParams struct {
 	ctx, sendCtx context.Context
-	stop         context.CancelFunc
-	handle       SessionHandle
-	optsCopy     AdapterOptions
-	ws           string
-	env, args    []string
-	enabled      bool
+	turn         *activeTurn
 	outCh        chan<- PatchEvent
+	ws           string
+	optsCopy     AdapterOptions
+	env, args    []string
+	handle       SessionHandle
+	enabled      bool
 }
 
-func (a *CursorAdapter) beginSend(ctx context.Context, handle SessionHandle) (SessionHandle, AdapterOptions, context.Context, context.CancelFunc, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	stored, ok := a.sessions[handle.ID]
-	if !ok {
-		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: unknown session %q", handle.ID)
-	}
-	if a.cancelled[handle.ID] {
-		return SessionHandle{}, AdapterOptions{}, nil, nil, fmt.Errorf("fabrik: session %q is cancelled", handle.ID)
-	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
-	a.active[handle.ID] = stop
-	return stored, a.opts, sendCtx, stop, nil
+func (a *CursorAdapter) beginSend(
+	ctx context.Context, handle SessionHandle,
+) (SessionHandle, AdapterOptions, context.Context, *activeTurn, error) {
+	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, a.opts, handle)
 }
 
-func (a *CursorAdapter) clearActive(id string, stop context.CancelFunc) {
-	if stop != nil {
-		stop()
-	}
-	a.mu.Lock()
-	delete(a.active, id)
-	a.mu.Unlock()
+func (a *CursorAdapter) clearActive(id string, turn *activeTurn) {
+	clearTurnActive(&a.mu, a.active, id, turn)
 }
 
 func (a *CursorAdapter) streamCursorRun(p cursorStreamParams) {
-	defer p.stop()
 	defer close(p.outCh)
-	defer a.clearActive(p.handle.ID, nil)
+	defer a.clearActive(p.handle.ID, p.turn)
 	runArgs := append(append([]string(nil), p.optsCopy.ExtraArgs...), p.args...)
 	mergedEnv := append(append([]string(nil), p.env...), p.optsCopy.envSlice()...)
 	execName, prefix := cursorStreamExec(a.runner, a.binName())
 	err := parseACPStreamLive(streamExecRequest{
 		runner: a.runner, ctx: p.sendCtx, dir: p.ws, bin: execName,
 		env: mergedEnv, args: append(append([]string(nil), prefix...), runArgs...),
+		provider: ProviderCursor,
 	}, func(ev PatchEvent) error {
 		return a.emitCursorEvent(p, ev)
 	})
@@ -249,8 +247,8 @@ func (a *CursorAdapter) Interrupt(handle SessionHandle) error {
 	if a.cancelled[handle.ID] {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	return nil
 }
@@ -266,13 +264,15 @@ func (a *CursorAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if stop, ok := a.active[handle.ID]; ok {
-		stop()
+	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+		turn.cancel()
 	}
 	return nil
 }
 
-func (a *CursorAdapter) runtimeFor(ctx context.Context, h SessionHandle) (pluginDir, workspace string, env []string, err error) {
+func (a *CursorAdapter) runtimeFor(
+	ctx context.Context, h SessionHandle,
+) (pluginDir, workspace string, env []string, err error) {
 	profile := runtimeProfileFromHandle(h)
 	dir, _, err := MaterializeRuntimeWithProfile(ctx, ProviderCursor, h.BoardID, h.RepoPath, profile)
 	if err != nil {

@@ -15,17 +15,19 @@ type Attachment struct {
 	ID          string `json:"id,omitempty"`
 	Name        string `json:"name"`
 	MimeType    string `json:"mime_type"`
-	Size        int64  `json:"size"`
 	Kind        string `json:"kind"` // image | file | pasted
 	Path        string `json:"path,omitempty"`
 	DataBase64  string `json:"data_base64,omitempty"`
 	TextContent string `json:"text_content,omitempty"`
+	Size        int64  `json:"size"`
 }
 
 // AttachmentProvider is an optional extension of ACPProvider for backends
 // that accept media and file attachments alongside a prompt.
 type AttachmentProvider interface {
-	SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error)
+	SendWithAttachments(
+		ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+	) (<-chan PatchEvent, error)
 }
 
 func safeAttachmentName(name string, index int) string {
@@ -58,7 +60,7 @@ func stageAttachments(baseDir string, attachments []Attachment) ([]Attachment, s
 		return nil, "", nil
 	}
 	dir := filepath.Join(baseDir, "attachments")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, "", fmt.Errorf("fabrik: create attachment dir: %w", err)
 	}
 	stamp := time.Now().UTC().Format("20060102T150405.000000000")

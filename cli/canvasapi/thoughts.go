@@ -11,11 +11,11 @@ import (
 // ArchiveThoughtInput configures archiving or restoring a thought (and optional subtree).
 type ArchiveThoughtInput struct {
 	ThoughtID      string `json:"thought_id"`
+	IssueReason    string `json:"issue_reason,omitempty"`
 	IncludeSubtree bool   `json:"include_subtree"`
 	Archived       bool   `json:"archived"`
 	CloseIssues    bool   `json:"close_issues"`
 	ArchiveChats   bool   `json:"archive_chats"`
-	IssueReason    string `json:"issue_reason,omitempty"`
 }
 
 // ArchiveThoughtResult reports updated thoughts and cascaded issue/chat changes.
@@ -60,7 +60,13 @@ func closeThoughtIssues(ctx context.Context, th Thought, reason, by string) []st
 	return closeLinkedThoughtIssues(ctx, th.BoardID, []Thought{th}, map[string]bool{th.ID: true}, reason, by)
 }
 
-func closeLinkedThoughtIssues(ctx context.Context, boardID string, thoughts []Thought, targetSet map[string]bool, reason, by string) []string {
+func closeLinkedThoughtIssues(
+	ctx context.Context,
+	boardID string,
+	thoughts []Thought,
+	targetSet map[string]bool,
+	reason, by string,
+) []string {
 	defaultRepo := ""
 	if board, err := canvasstore.GetBoard(ctx, boardID); err == nil {
 		if proj, err := canvasstore.GetProject(ctx, board.ProjectID); err == nil && proj.RepoPath != nil {
@@ -92,12 +98,19 @@ func closeLinkedThoughtIssues(ctx context.Context, boardID string, thoughts []Th
 				closed = append(closed, iid)
 			}
 		}
+		//nolint:errcheck,gosec // best-effort: per-issue mutations above already applied; close failure only leaks a handle.
 		st.Close()
 	}
 	return closed
 }
 
-func collectLinkedIssuesByRepo(ctx context.Context, boardID string, thoughts []Thought, targetSet map[string]bool, defaultRepo string) map[string][]string {
+func collectLinkedIssuesByRepo(
+	ctx context.Context,
+	boardID string,
+	thoughts []Thought,
+	targetSet map[string]bool,
+	defaultRepo string,
+) map[string][]string {
 	byRepo := make(map[string][]string)
 	seenIssue := make(map[string]bool)
 	addIssue := func(issueID, issueRepo string) {

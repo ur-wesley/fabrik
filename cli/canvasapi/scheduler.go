@@ -26,31 +26,31 @@ type (
 
 // QueueJobPreview carries the pre-execution preview of a queued job.
 type QueueJobPreview struct {
-	JobID            string   `json:"job_id"`
-	Kind             string   `json:"kind"`
-	Lane             string   `json:"lane"`
-	Status           string   `json:"status"`
+	SubagentModels    map[string]string `json:"subagent_models,omitempty"`
+	RunID             string            `json:"run_id,omitempty"`
+	PromptMarkdown    string            `json:"prompt_markdown"`
+	Status            string            `json:"status"`
 	Provider          string            `json:"provider"`
 	Model             string            `json:"model"`
 	Agent             string            `json:"agent,omitempty"`
-	AllowedSubagents  []string          `json:"allowed_subagents,omitempty"`
-	SubagentModels    map[string]string `json:"subagent_models,omitempty"`
+	JobID             string            `json:"job_id"`
+	Kind              string            `json:"kind"`
 	FastSubagentModel string            `json:"fast_subagent_model,omitempty"`
+	IssueTitle        string            `json:"issue_title,omitempty"`
+	Lane              string            `json:"lane"`
+	RepoPath          string            `json:"repo_path"`
+	ThoughtID         string            `json:"thought_id,omitempty"`
+	Isolation         string            `json:"isolation,omitempty"`
+	IssueAcceptance   string            `json:"issue_acceptance,omitempty"`
+	BlockedByJobID    string            `json:"blocked_by_job_id,omitempty"`
+	IssueStatus       string            `json:"issue_status,omitempty"`
+	ThoughtTitle      string            `json:"thought_title,omitempty"`
+	ThoughtKind       string            `json:"thought_kind,omitempty"`
+	IssueID           string            `json:"issue_id,omitempty"`
+	AllowedSubagents  []string          `json:"allowed_subagents,omitempty"`
+	DependsOnJobIDs   []string          `json:"depends_on_job_ids,omitempty"`
+	Wave              int               `json:"wave"`
 	MaxRetries        int               `json:"max_retries,omitempty"`
-	RepoPath         string   `json:"repo_path"`
-	RunID           string   `json:"run_id,omitempty"`
-	Wave            int      `json:"wave"`
-	Isolation       string   `json:"isolation,omitempty"`
-	DependsOnJobIDs []string `json:"depends_on_job_ids,omitempty"`
-	BlockedByJobID  string   `json:"blocked_by_job_id,omitempty"`
-	ThoughtID       string   `json:"thought_id,omitempty"`
-	ThoughtTitle    string   `json:"thought_title,omitempty"`
-	ThoughtKind     string   `json:"thought_kind,omitempty"`
-	IssueID         string   `json:"issue_id,omitempty"`
-	IssueTitle      string   `json:"issue_title,omitempty"`
-	IssueStatus     string   `json:"issue_status,omitempty"`
-	IssueAcceptance string   `json:"issue_acceptance,omitempty"`
-	PromptMarkdown  string   `json:"prompt_markdown"`
 }
 
 // Scheduler event kind constants (mirrors).
@@ -76,8 +76,8 @@ const (
 )
 
 type parallelPoolHolder struct {
-	mu   sync.Mutex
 	pool *scheduler.ParallelPool
+	mu   sync.Mutex
 }
 
 func (h *parallelPoolHolder) get() *scheduler.ParallelPool {
@@ -89,6 +89,7 @@ func (h *parallelPoolHolder) get() *scheduler.ParallelPool {
 	return h.pool
 }
 
+//nolint:gochecknoglobals // pool holder is intentionally process-wide and mutex-guarded.
 var defaultPoolHolder = &parallelPoolHolder{}
 
 // SchedulerIsParallelKind reports whether kind belongs on the parallel pool.
@@ -124,7 +125,7 @@ func resolveQueueProviderAndModel(ctx context.Context, provider, model string) (
 		m = canvasacp.DefaultFakeModels[0].ID
 	}
 	if m == "" {
-		if models, err := ListModels(p); err == nil && len(models) > 0 {
+		if models, err := ListModels(ctx, p); err == nil && len(models) > 0 {
 			m = strings.TrimSpace(models[0].ID)
 		}
 	}
@@ -132,14 +133,19 @@ func resolveQueueProviderAndModel(ctx context.Context, provider, model string) (
 }
 
 type resolvedOrchestration struct {
-	agent          string
-	subagents      []string
 	subagentModels map[string]string
+	agent          string
 	fastModel      string
+	subagents      []string
 	maxRetries     int
 }
 
-func resolveQueueOrchestration(ctx context.Context, kind, agent string, subagents []string, subagentModels map[string]string) resolvedOrchestration {
+func resolveQueueOrchestration(
+	ctx context.Context,
+	kind, agent string,
+	subagents []string,
+	subagentModels map[string]string,
+) resolvedOrchestration {
 	k := strings.ToLower(strings.TrimSpace(kind))
 	switch k {
 	case canvasstore.QueueKindVerify:
@@ -293,7 +299,11 @@ func SchedulerProcessBoard(boardID string, onEvent func(SchedulerQueueEvent)) er
 	return q.ProcessBoard(background(), boardID)
 }
 
-func buildQueueJobContext(ctx context.Context, job canvasstore.QueueJob, provider, model string) (QueueJobPreview, string) {
+func buildQueueJobContext(
+	ctx context.Context,
+	job canvasstore.QueueJob,
+	provider, model string,
+) (QueueJobPreview, string) {
 	res := resolveQueueOrchestration(ctx, job.Kind, job.Agent, job.AllowedSubagents, job.SubagentModels)
 	prev := QueueJobPreview{
 		JobID: job.ID, Kind: job.Kind, Lane: job.Lane, Status: job.Status,
@@ -301,7 +311,7 @@ func buildQueueJobContext(ctx context.Context, job canvasstore.QueueJob, provide
 		Agent: res.agent, AllowedSubagents: res.subagents,
 		SubagentModels: res.subagentModels, FastSubagentModel: res.fastModel, MaxRetries: res.maxRetries,
 		RepoPath: strings.TrimSpace(job.RepoPath),
-		RunID: job.RunID, Wave: job.Wave, Isolation: job.Isolation,
+		RunID:    job.RunID, Wave: job.Wave, Isolation: job.Isolation,
 		DependsOnJobIDs: job.DependsOnJobIDs, BlockedByJobID: job.BlockedByJobID,
 	}
 	if prev.RepoPath == "" {
@@ -317,19 +327,7 @@ func buildQueueJobContext(ctx context.Context, job canvasstore.QueueJob, provide
 			prev.ThoughtTitle, prev.ThoughtKind = th.Title, th.Kind
 		}
 	}
-	var issueBody string
-	if job.IssueID != nil && strings.TrimSpace(*job.IssueID) != "" {
-		prev.IssueID = strings.TrimSpace(*job.IssueID)
-		if prev.RepoPath != "" {
-			if st, err := issuestore.Open(ctx, prev.RepoPath); err == nil {
-				if iss, gerr := st.Get(ctx, prev.IssueID); gerr == nil {
-					prev.IssueTitle, prev.IssueStatus, prev.IssueAcceptance = iss.Title, iss.Status, iss.Acceptance
-					issueBody = iss.Body
-				}
-				st.Close()
-			}
-		}
-	}
+	issueBody := attachPreviewIssue(ctx, &prev, job)
 	var prompt strings.Builder
 	if prev.ThoughtID != "" {
 		if md, _, err := canvashandoff.CompileContextPacket(ctx, prev.ThoughtID); err == nil && strings.TrimSpace(md) != "" {
@@ -350,19 +348,66 @@ func buildQueueJobContext(ctx context.Context, job canvasstore.QueueJob, provide
 		}
 	}
 	if prompt.Len() == 0 {
-		if prev.Kind == canvasstore.QueueKindVerify {
-			prompt.WriteString("# Verify Queue Job\n\nRun project test, lint, and build verification gates in the repository and summarize the pass/fail results.\n")
-		} else {
-			prompt.WriteString("# Build Queue Job\n\nInspect ready work and recent changes in the repository, implement the next build step cleanly with tests, and verify everything passes.\n")
-		}
-	} else if prev.Kind == canvasstore.QueueKindVerify {
-		prompt.WriteString("## Execution Mode: Verify\n\nVerify all acceptance criteria, run test/lint/build gates, and report exact results.\n")
-	} else if prev.Agent == canvasstore.BuildAgentOrchestrator {
-		fmt.Fprintf(&prompt, "## Execution Mode: Build (Orchestrator)\n\nCoordinate the build through the enabled subagents (%s). Keep single-writer discipline, verify independently when tester is enabled, and return the Wave State Ledger + Done/Next.\n", strings.Join(prev.AllowedSubagents, ", "))
+		writeFallbackPrompt(&prompt, prev.Kind)
 	} else {
-		prompt.WriteString("## Execution Mode: Build\n\nImplement the specification above with minimal diffs, run tests/checks, and report the final status.\n")
+		writeModeSuffix(&prompt, prev)
 	}
 	return prev, strings.TrimSpace(prompt.String())
+}
+
+// attachPreviewIssue loads linked-issue facts into prev, returning the issue body.
+func attachPreviewIssue(ctx context.Context, prev *QueueJobPreview, job canvasstore.QueueJob) string {
+	if job.IssueID == nil || strings.TrimSpace(*job.IssueID) == "" {
+		return ""
+	}
+	prev.IssueID = strings.TrimSpace(*job.IssueID)
+	if prev.RepoPath == "" {
+		return ""
+	}
+	st, err := issuestore.Open(ctx, prev.RepoPath)
+	if err != nil {
+		return ""
+	}
+	defer func() {
+		//nolint:errcheck,gosec // best-effort: preview already collected; close failure only leaks a handle.
+		st.Close()
+	}()
+	iss, gerr := st.Get(ctx, prev.IssueID)
+	if gerr != nil {
+		return ""
+	}
+	prev.IssueTitle, prev.IssueStatus, prev.IssueAcceptance = iss.Title, iss.Status, iss.Acceptance
+	return iss.Body
+}
+
+// writeFallbackPrompt writes the default build/verify prompt when no scoped content exists.
+func writeFallbackPrompt(prompt *strings.Builder, kind string) {
+	if kind == canvasstore.QueueKindVerify {
+		prompt.WriteString("# Verify Queue Job\n\nRun project test, lint, and build verification gates" +
+			" in the repository and summarize the pass/fail results.\n")
+		return
+	}
+	prompt.WriteString("# Build Queue Job\n\nInspect ready work and recent changes in the repository," +
+		" implement the next build step cleanly with tests, and verify everything passes.\n")
+}
+
+// writeModeSuffix appends the execution-mode section for scoped prompts.
+func writeModeSuffix(prompt *strings.Builder, prev QueueJobPreview) {
+	if prev.Kind == canvasstore.QueueKindVerify {
+		prompt.WriteString("## Execution Mode: Verify\n\nVerify all acceptance criteria," +
+			" run test/lint/build gates, and report exact results.\n")
+		return
+	}
+	if prev.Agent == canvasstore.BuildAgentOrchestrator {
+		fmt.Fprintf(prompt,
+			"## Execution Mode: Build (Orchestrator)\n\nCoordinate the build through the enabled subagents (%s)."+
+				" Keep single-writer discipline, verify independently when tester is enabled,"+
+				" and return the Wave State Ledger + Done/Next.\n",
+			strings.Join(prev.AllowedSubagents, ", "))
+		return
+	}
+	prompt.WriteString("## Execution Mode: Build\n\nImplement the specification above with minimal diffs," +
+		" run tests/checks, and report the final status.\n")
 }
 
 func SchedulerClaimIssue(repoPath, issueID, by string) error {
@@ -373,7 +418,11 @@ func SchedulerCloseIssue(repoPath, issueID, reason, by string) error {
 	return scheduler.CloseIssueForJob(background(), repoPath, issueID, reason, by)
 }
 
-func SchedulerRollup(boardID, discussThoughtID, targetThoughtID, summary, sessionID string, persistMemory bool, memoryTitle string) (canvasstore.Outcome, error) {
+func SchedulerRollup(
+	boardID, discussThoughtID, targetThoughtID, summary, sessionID string,
+	persistMemory bool,
+	memoryTitle string,
+) (canvasstore.Outcome, error) {
 	return scheduler.RollupOutcome(background(), boardID, discussThoughtID, targetThoughtID, scheduler.RollupOptions{
 		Summary: summary, SessionID: sessionID, PersistMemory: persistMemory, MemoryTitle: memoryTitle,
 	})

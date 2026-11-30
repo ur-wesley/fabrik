@@ -82,6 +82,11 @@ func opencodeConfigFilePaths() []string {
 }
 
 func stripJSONC(src []byte) []byte {
+	return stripTrailingCommas(stripJSONComments(src))
+}
+
+// stripJSONComments removes // and /* */ comments outside string literals.
+func stripJSONComments(src []byte) []byte {
 	var noComments bytes.Buffer
 	noComments.Grow(len(src))
 	inStr := false
@@ -117,7 +122,7 @@ func stripJSONC(src []byte) []byte {
 			}
 			if src[i+1] == '*' {
 				i += 2
-				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				for i+1 < len(src) && (src[i] != '*' || src[i+1] != '/') {
 					i++
 				}
 				i++
@@ -126,12 +131,15 @@ func stripJSONC(src []byte) []byte {
 		}
 		noComments.WriteByte(b)
 	}
+	return noComments.Bytes()
+}
 
-	cleaned := noComments.Bytes()
+// stripTrailingCommas removes commas directly before } or ] outside strings.
+func stripTrailingCommas(cleaned []byte) []byte {
 	var out bytes.Buffer
 	out.Grow(len(cleaned))
-	inStr = false
-	escaped = false
+	inStr := false
+	escaped := false
 	for i := 0; i < len(cleaned); i++ {
 		b := cleaned[i]
 		if inStr {
@@ -178,6 +186,7 @@ func stringSetFromSlice(items []string) map[string]bool {
 func readOpenCodeProviderPolicy() openCodeProviderPolicy {
 	policy := openCodeProviderPolicy{}
 	for _, p := range opencodeConfigFilePaths() {
+		//nolint:gosec // G304: path comes from our own config dir listing, not user input.
 		raw, err := os.ReadFile(p)
 		if err != nil {
 			continue

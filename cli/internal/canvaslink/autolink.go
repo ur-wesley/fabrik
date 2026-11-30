@@ -13,11 +13,12 @@ type EdgeSuggestion struct {
 	FromID     string  `json:"from_id"`
 	ToID       string  `json:"to_id"`
 	Kind       string  `json:"kind"`
-	Confidence float64 `json:"confidence"`
 	Reason     string  `json:"reason,omitempty"`
+	Confidence float64 `json:"confidence"`
 }
 
 type Result struct {
+	Suggestions     []EdgeSuggestion `json:"suggestions,omitempty"`
 	ThoughtsScanned int              `json:"thoughts_scanned"`
 	RefsStripped    int              `json:"refs_stripped"`
 	RefsUpdated     int              `json:"refs_updated"`
@@ -25,20 +26,19 @@ type Result struct {
 	EdgesApplied    int              `json:"edges_applied"`
 	DryRun          bool             `json:"dry_run"`
 	Virtual         bool             `json:"virtual"`
-	Suggestions     []EdgeSuggestion `json:"suggestions,omitempty"`
 }
 
 type thoughtProfile struct {
+	nodes   map[string]bool
 	thought canvasstore.Thought
 	paths   []string
-	nodes   map[string]bool
 }
 
 type autolinkEnv struct {
 	gx      *graphRead
+	repo    string
 	graphOK bool
 	virtual bool
-	repo    string
 	dryRun  bool
 }
 
@@ -74,9 +74,9 @@ func AutoLinkBoard(ctx context.Context, boardID string, dryRun bool) (Result, er
 		edgeSeen[undirectedPair(e.FromID, e.ToID)] = true
 	}
 
-	gx, graphOK := openGraphRead(repo)
+	gx, graphOK := openGraphRead(ctx, repo)
 	if gx != nil {
-		defer gx.Close()
+		defer func() { gx.Close() }()
 	}
 	env := autolinkEnv{gx: gx, graphOK: graphOK, virtual: virtual, repo: repo, dryRun: dryRun}
 
@@ -104,7 +104,15 @@ func AutoLinkBoard(ctx context.Context, boardID string, dryRun bool) (Result, er
 	return res, nil
 }
 
-func applySuggestedEdges(ctx context.Context, boardID string, profiles []thoughtProfile, existing []canvasstore.Edge, edgeSeen map[string]bool, dryRun bool, res *Result) error {
+func applySuggestedEdges(
+	ctx context.Context,
+	boardID string,
+	profiles []thoughtProfile,
+	existing []canvasstore.Edge,
+	edgeSeen map[string]bool,
+	dryRun bool,
+	res *Result,
+) error {
 	for _, s := range suggestEdges(profiles, existing) {
 		pair := undirectedPair(s.FromID, s.ToID)
 		if edgeSeen[pair] {

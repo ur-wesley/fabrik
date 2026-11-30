@@ -10,20 +10,33 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
+func scanACPSessionFields(dest *ACPSession) []any {
+	return []any{
+		&dest.ID, &dest.BoardID, &dest.Provider, &dest.Model, &dest.ScopeJSON,
+		&dest.ProviderSessionID, &dest.ThinkingLevel, &dest.Agent, &dest.AccessMode,
+		&dest.ArchivedAt, &dest.Title, &dest.TokensIn, &dest.TokensOut,
+		&dest.ReasoningTokens, &dest.CacheReadTokens, &dest.CacheWriteTokens, &dest.CostUSD,
+		&dest.LastContextTokens, &dest.LastInputTokens, &dest.LastOutputTokens,
+		&dest.LastReasoningTokens, &dest.LastCacheReadTokens, &dest.LastCacheWriteTokens,
+		&dest.ToolsConfigJSON, &dest.LastTurnAt, &dest.CreatedAt,
+		&dest.LastMessageAt, &dest.MessageCount,
+	}
+}
+
 func scanACPSession(row *sql.Row) (ACPSession, error) {
 	var s ACPSession
-	if err := row.Scan(&s.ID, &s.BoardID, &s.Provider, &s.Model, &s.ScopeJSON, &s.ProviderSessionID, &s.ThinkingLevel, &s.Agent, &s.AccessMode, &s.ArchivedAt, &s.Title, &s.TokensIn, &s.TokensOut, &s.LastTurnAt, &s.CreatedAt, &s.LastMessageAt, &s.MessageCount); err != nil {
+	if err := row.Scan(scanACPSessionFields(&s)...); err != nil {
 		return ACPSession{}, err
 	}
 	return s, nil
 }
 
 func scanACPSessionRows(rows *sql.Rows) ([]ACPSession, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []ACPSession
 	for rows.Next() {
 		var s ACPSession
-		if err := rows.Scan(&s.ID, &s.BoardID, &s.Provider, &s.Model, &s.ScopeJSON, &s.ProviderSessionID, &s.ThinkingLevel, &s.Agent, &s.AccessMode, &s.ArchivedAt, &s.Title, &s.TokensIn, &s.TokensOut, &s.LastTurnAt, &s.CreatedAt, &s.LastMessageAt, &s.MessageCount); err != nil {
+		if err := rows.Scan(scanACPSessionFields(&s)...); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -33,9 +46,10 @@ func scanACPSessionRows(rows *sql.Rows) ([]ACPSession, error) {
 
 // CreateACPSessionOptions configures optional session overrides on creation.
 type CreateACPSessionOptions struct {
-	Agent         string
-	ThinkingLevel string
-	AccessMode    string
+	Agent           string
+	ThinkingLevel   string
+	AccessMode      string
+	ToolsConfigJSON string
 }
 
 // CreateACPSession opens an agent chat session on a board.
@@ -46,7 +60,11 @@ func CreateACPSession(ctx context.Context, boardID, provider, model, scopeJSON s
 
 // CreateACPSessionWithOptions opens an agent chat session on a board with
 // initial agent, thinking level, and directory access mode in a single insert.
-func CreateACPSessionWithOptions(ctx context.Context, boardID, provider, model, scopeJSON string, opts CreateACPSessionOptions) (ACPSession, error) {
+func CreateACPSessionWithOptions(
+	ctx context.Context,
+	boardID, provider, model, scopeJSON string,
+	opts CreateACPSessionOptions,
+) (ACPSession, error) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return ACPSession{}, errors.New("fabrik: board id is required")
@@ -75,14 +93,21 @@ func CreateACPSessionWithOptions(ctx context.Context, boardID, provider, model, 
 	if err != nil {
 		return ACPSession{}, err
 	}
+	toolsCfg, err := normalizeJSONDoc(opts.ToolsConfigJSON, "{}")
+	if err != nil {
+		return ACPSession{}, fmt.Errorf("fabrik: invalid tools_config_json: %w", err)
+	}
+	if !strings.HasPrefix(toolsCfg, "{") {
+		return ACPSession{}, fmt.Errorf("fabrik: tools_config_json must be a JSON object")
+	}
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return ACPSession{}, err
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_boards", boardID); err != nil {
-		return ACPSession{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_boards", boardID); existsErr != nil {
+		return ACPSession{}, existsErr
 	} else if !ok {
 		return ACPSession{}, fmt.Errorf("fabrik: canvas board %s not found", boardID)
 	}
@@ -92,8 +117,11 @@ func CreateACPSessionWithOptions(ctx context.Context, boardID, provider, model, 
 	}
 	ts := nowRFC3339()
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO canvas_acp_sessions (id, board_id, provider, model, scope_json, provider_session_id, thinking_level, agent, access_mode, archived_at, title, created_at)
-		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', '', ?)`, id, boardID, p, model, scope, thinkingLevel, agent, accessMode, ts); err != nil {
+		INSERT INTO canvas_acp_sessions (id, board_id, provider, model, scope_json,
+			provider_session_id, thinking_level, agent, access_mode, archived_at,
+			title, tools_config_json, created_at)
+		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', '', ?, ?)`,
+		id, boardID, p, model, scope, thinkingLevel, agent, accessMode, toolsCfg, ts); err != nil {
 		return ACPSession{}, err
 	}
 	return ACPSession{
@@ -107,11 +135,22 @@ func CreateACPSessionWithOptions(ctx context.Context, boardID, provider, model, 
 		Agent:             agent,
 		AccessMode:        accessMode,
 		Title:             "",
+		ToolsConfigJSON:   toolsCfg,
 		CreatedAt:         ts,
 		LastMessageAt:     ts,
 		MessageCount:      0,
 	}, nil
 }
+
+const acpSessionSelectCols = `
+	s.id, s.board_id, s.provider, s.model, s.scope_json,
+	s.provider_session_id, s.thinking_level, s.agent, s.access_mode,
+	s.archived_at, s.title, s.tokens_in, s.tokens_out,
+	s.reasoning_tokens, s.cache_read_tokens, s.cache_write_tokens, s.cost_usd,
+	s.last_context_tokens, s.last_input_tokens, s.last_output_tokens,
+	s.last_reasoning_tokens, s.last_cache_read_tokens, s.last_cache_write_tokens,
+	s.tools_config_json, s.last_turn_at, s.created_at,
+	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count`
 
 // GetACPSession fetches a session by id.
 func GetACPSession(ctx context.Context, id string) (ACPSession, error) {
@@ -124,10 +163,12 @@ func GetACPSession(ctx context.Context, id string) (ACPSession, error) {
 		return ACPSession{}, err
 	}
 	defer releaseDB(db)
+	return getACPSessionWithDB(ctx, db, id)
+}
 
+func getACPSessionWithDB(ctx context.Context, db *sql.DB, id string) (ACPSession, error) {
 	s, err := scanACPSession(db.QueryRowContext(ctx, `
-		SELECT s.id, s.board_id, s.provider, s.model, s.scope_json, s.provider_session_id, s.thinking_level, s.agent, s.access_mode, s.archived_at, s.title, s.tokens_in, s.tokens_out, s.last_turn_at, s.created_at,
-			COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count
+		SELECT `+acpSessionSelectCols+`
 		FROM canvas_acp_sessions s LEFT JOIN canvas_chat_messages m ON m.session_id = s.id WHERE s.id = ? GROUP BY s.id`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
@@ -148,9 +189,9 @@ func ListACPSessions(ctx context.Context, boardID string) ([]ACPSession, error) 
 	defer releaseDB(db)
 
 	rows, err := db.QueryContext(ctx, `
-		SELECT s.id, s.board_id, s.provider, s.model, s.scope_json, s.provider_session_id, s.thinking_level, s.agent, s.access_mode, s.archived_at, s.title, s.tokens_in, s.tokens_out, s.last_turn_at, s.created_at,
-			COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count
-		FROM canvas_acp_sessions s LEFT JOIN canvas_chat_messages m ON m.session_id = s.id WHERE s.board_id = ? GROUP BY s.id ORDER BY s.created_at ASC`, boardID)
+		SELECT `+acpSessionSelectCols+`
+		FROM canvas_acp_sessions s LEFT JOIN canvas_chat_messages m ON m.session_id = s.id
+		WHERE s.board_id = ? GROUP BY s.id ORDER BY s.created_at ASC`, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -250,11 +291,11 @@ func SetACPSessionThinking(ctx context.Context, id, thinkingLevel string) (ACPSe
 	if n == 0 {
 		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
 	}
-	return GetACPSession(ctx, id)
+	return getACPSessionWithDB(ctx, db, id)
 }
 
 // SetACPSessionArchived toggles a session's archived_at marker (now when
-// archived, '' when restored) and returns the updated session.
+// archived, empty when restored) and returns the updated session.
 func SetACPSessionArchived(ctx context.Context, id string, archived bool) (ACPSession, error) {
 	id, err := requireID(id, "acp session")
 	if err != nil {
@@ -282,7 +323,7 @@ func SetACPSessionArchived(ctx context.Context, id string, archived bool) (ACPSe
 	if n == 0 {
 		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
 	}
-	return GetACPSession(ctx, id)
+	return getACPSessionWithDB(ctx, db, id)
 }
 
 // RenameACPSession updates a session's title and returns the updated session.
@@ -310,5 +351,5 @@ func RenameACPSession(ctx context.Context, id, title string) (ACPSession, error)
 	if n == 0 {
 		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
 	}
-	return GetACPSession(ctx, id)
+	return getACPSessionWithDB(ctx, db, id)
 }

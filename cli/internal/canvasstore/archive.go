@@ -83,7 +83,7 @@ func CollectPlanSubtreeIDs(thoughts []Thought, edges []Edge, rootID string) []st
 }
 
 // SetThoughtArchived marks a thought (and optionally its downstream subtree) as
-// archived (archived_at = RFC3339 timestamp) or active (archived_at = ''),
+// archived (archived_at = RFC3339 timestamp) or active (archived_at empty),
 // returning all updated Thought records.
 func SetThoughtArchived(ctx context.Context, id string, includeSubtree, archived bool) ([]Thought, error) {
 	root, err := GetThought(ctx, id)
@@ -92,13 +92,13 @@ func SetThoughtArchived(ctx context.Context, id string, includeSubtree, archived
 	}
 	ids := []string{root.ID}
 	if includeSubtree {
-		thoughts, err := ListThoughts(ctx, root.BoardID)
-		if err != nil {
-			return nil, err
+		thoughts, listErr := ListThoughts(ctx, root.BoardID)
+		if listErr != nil {
+			return nil, listErr
 		}
-		edges, err := ListEdges(ctx, root.BoardID)
-		if err != nil {
-			return nil, err
+		edges, listErr := ListEdges(ctx, root.BoardID)
+		if listErr != nil {
+			return nil, listErr
 		}
 		ids = CollectPlanSubtreeIDs(thoughts, edges, root.ID)
 	}
@@ -113,7 +113,7 @@ func SetThoughtArchived(ctx context.Context, id string, includeSubtree, archived
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
 	ts := nowRFC3339()
 	for _, tid := range ids {

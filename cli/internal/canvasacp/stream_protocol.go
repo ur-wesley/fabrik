@@ -8,7 +8,8 @@ import (
 
 func decodeProtocolResult(wire *streamProtocolWire, withSession func(PatchEvent) PatchEvent) []PatchEvent {
 	tokRaw := pickFirstNonEmptyRaw(wire.Usage, wire.Tokens)
-	tokIn, tokOut := extractTokenCounts(tokRaw)
+	var usageEv PatchEvent
+	applyUsageToPatchEvent(&usageEv, tokRaw, wire.Cost)
 	tokDetail := formatTokensDetail(tokRaw)
 	if wire.IsError {
 		detail := firstNonEmpty(wire.Result)
@@ -17,18 +18,27 @@ func decodeProtocolResult(wire *streamProtocolWire, withSession func(PatchEvent)
 		}
 		return []PatchEvent{withSession(PatchEvent{
 			Kind: EventKindError, Status: "error", Title: "Agent error",
-			Detail: detail, TokensIn: tokIn, TokensOut: tokOut,
+			Detail: detail, TokensIn: usageEv.TokensIn, TokensOut: usageEv.TokensOut,
+			ContextTokens: usageEv.ContextTokens, ReasoningTokens: usageEv.ReasoningTokens,
+			CacheReadTokens: usageEv.CacheReadTokens, CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD: usageEv.CostUSD,
 		})}
 	}
 	if r := strings.TrimSpace(wire.Result); r != "" {
 		return []PatchEvent{withSession(PatchEvent{
-			Kind: EventKindText, Reply: r, TokensIn: tokIn, TokensOut: tokOut,
+			Kind: EventKindText, Reply: r, TokensIn: usageEv.TokensIn, TokensOut: usageEv.TokensOut,
+			ContextTokens: usageEv.ContextTokens, ReasoningTokens: usageEv.ReasoningTokens,
+			CacheReadTokens: usageEv.CacheReadTokens, CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD: usageEv.CostUSD,
 		})}
 	}
-	if tokIn > 0 || tokOut > 0 {
+	if usageEv.TokensIn > 0 || usageEv.TokensOut > 0 || usageEv.CostUSD > 0 {
 		return []PatchEvent{withSession(PatchEvent{
 			Kind: EventKindActivity, Status: "finish", Title: "Step finished",
-			Detail: tokDetail, TokensIn: tokIn, TokensOut: tokOut,
+			Detail: tokDetail, TokensIn: usageEv.TokensIn, TokensOut: usageEv.TokensOut,
+			ContextTokens: usageEv.ContextTokens, ReasoningTokens: usageEv.ReasoningTokens,
+			CacheReadTokens: usageEv.CacheReadTokens, CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD: usageEv.CostUSD,
 		})}
 	}
 	return nil
@@ -55,10 +65,14 @@ func decodeProtocolStepFinish(wire *streamProtocolWire, withSession func(PatchEv
 		title = fmt.Sprintf("Step finished · %s", truncateRunes(reason, 120))
 	}
 	tokRaw := pickFirstNonEmptyRaw(wire.Part.Tokens, wire.Tokens, wire.Usage)
-	tokIn, tokOut := extractTokenCounts(tokRaw)
+	var usageEv PatchEvent
+	applyUsageToPatchEvent(&usageEv, tokRaw, max(wire.Part.Cost, wire.Cost))
 	return []PatchEvent{withSession(PatchEvent{
 		Kind: EventKindActivity, Status: "finish", TaskID: wire.partOrTopTaskID(),
-		Title: title, Detail: formatTokensDetail(tokRaw), TokensIn: tokIn, TokensOut: tokOut,
+		Title: title, Detail: formatTokensDetail(tokRaw), TokensIn: usageEv.TokensIn, TokensOut: usageEv.TokensOut,
+		ContextTokens: usageEv.ContextTokens, ReasoningTokens: usageEv.ReasoningTokens,
+		CacheReadTokens: usageEv.CacheReadTokens, CacheWriteTokens: usageEv.CacheWriteTokens,
+		CostUSD: usageEv.CostUSD,
 	})}
 }
 
@@ -145,18 +159,25 @@ func extractThinkingDetail(raw []byte, partText, topText string, raws ...json.Ra
 			}
 		}
 	}
+	return displayPartText(raw, partText)
+}
+
+// displayPartText renders the nested part object's preferred keys, skipping
+// a text part when the caller already has part text.
+func displayPartText(raw json.RawMessage, partText string) string {
 	var partObj struct {
 		Part map[string]json.RawMessage `json:"part"`
 	}
-	if err := json.Unmarshal(raw, &partObj); err == nil {
-		for _, k := range []string{"delta", "reasoning", "thinking", "content", "text"} {
-			if rv, ok := partObj.Part[k]; ok {
-				if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
-					if k == "text" && strings.TrimSpace(partText) != "" {
-						continue
-					}
-					return s
+	if err := json.Unmarshal(raw, &partObj); err != nil {
+		return ""
+	}
+	for _, k := range []string{"delta", "reasoning", "thinking", "content", "text"} {
+		if rv, ok := partObj.Part[k]; ok {
+			if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
+				if k == "text" && strings.TrimSpace(partText) != "" {
+					continue
 				}
+				return s
 			}
 		}
 	}

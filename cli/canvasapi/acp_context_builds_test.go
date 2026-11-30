@@ -24,7 +24,10 @@ func TestFormatScopedBuildsEmptyReturnsEmpty(t *testing.T) {
 func TestFormatScopedBuildsExcludesJobsOutsideSubtree(t *testing.T) {
 	jobs := []canvasstore.QueueJob{
 		{ID: "j1", Kind: "build", Status: "done", Title: "in", ThoughtID: strPtr("t1"), CreatedAt: "2026-01-01T00:00:00Z"},
-		{ID: "j2", Kind: "build", Status: "done", Title: "out", ThoughtID: strPtr("other"), CreatedAt: "2026-01-02T00:00:00Z"},
+		{
+			ID: "j2", Kind: "build", Status: "done", Title: "out",
+			ThoughtID: strPtr("other"), CreatedAt: "2026-01-02T00:00:00Z",
+		},
 		{ID: "j3", Kind: "build", Status: "done", Title: "nil", ThoughtID: nil, CreatedAt: "2026-01-03T00:00:00Z"},
 	}
 	got := formatScopedBuilds(jobs, map[string]bool{"t1": true}, 8)
@@ -55,7 +58,7 @@ func TestFormatScopedBuildsOrdersNewestFirst(t *testing.T) {
 	iNew := strings.Index(got, "job=new")
 	iMid := strings.Index(got, "job=mid")
 	iOld := strings.Index(got, "job=old")
-	if !(iNew >= 0 && iNew < iMid && iMid < iOld) {
+	if iNew < 0 || iNew >= iMid || iMid >= iOld {
 		t.Fatalf("wrong order: %q", got)
 	}
 }
@@ -82,7 +85,10 @@ func TestFormatScopedBuildsHonorsLimit(t *testing.T) {
 
 func TestFormatScopedBuildsFormatsRowAndEmptyRunID(t *testing.T) {
 	jobs := []canvasstore.QueueJob{
-		{ID: "j1", Kind: "build", Status: "running", Title: "  Ship it  ", ThoughtID: strPtr("t1"), CreatedAt: "2026-01-01T00:00:00Z", RunID: "r9"},
+		{
+			ID: "j1", Kind: "build", Status: "running", Title: "  Ship it  ",
+			ThoughtID: strPtr("t1"), CreatedAt: "2026-01-01T00:00:00Z", RunID: "r9",
+		},
 		{ID: "j2", Kind: "task", Status: "done", Title: "Plain", ThoughtID: strPtr("t1"), CreatedAt: "2025-01-01T00:00:00Z"},
 	}
 	got := formatScopedBuilds(jobs, map[string]bool{"t1": true}, 8)
@@ -116,8 +122,14 @@ func TestFormatScopedBuildsFailedErrorFirstLineTruncated(t *testing.T) {
 
 func TestFormatScopedBuildsErrorOnlyForFailedWithText(t *testing.T) {
 	jobs := []canvasstore.QueueJob{
-		{ID: "j1", Kind: "build", Status: "done", ThoughtID: strPtr("t1"), CreatedAt: "2026-01-02T00:00:00Z", ErrorText: "stale"},
-		{ID: "j2", Kind: "build", Status: "failed", ThoughtID: strPtr("t1"), CreatedAt: "2026-01-01T00:00:00Z", ErrorText: "   "},
+		{
+			ID: "j1", Kind: "build", Status: "done",
+			ThoughtID: strPtr("t1"), CreatedAt: "2026-01-02T00:00:00Z", ErrorText: "stale",
+		},
+		{
+			ID: "j2", Kind: "build", Status: "failed",
+			ThoughtID: strPtr("t1"), CreatedAt: "2026-01-01T00:00:00Z", ErrorText: "   ",
+		},
 	}
 	got := formatScopedBuilds(jobs, map[string]bool{"t1": true}, 8)
 	if strings.Contains(got, "error:") {

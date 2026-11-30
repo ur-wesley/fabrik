@@ -35,22 +35,23 @@ func seedGraphRepo(t *testing.T, paths ...string) string {
 	require.NoError(t, graph.EnsureV3(ctx, dbPath))
 	sqlDB, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Cleanup(func() { closeQuiet(sqlDB) })
 	for _, p := range paths {
 		abs := filepath.Join(repo, filepath.FromSlash(p))
 		require.NoError(t, os.MkdirAll(filepath.Dir(abs), 0o755))
 		require.NoError(t, os.WriteFile(abs, []byte("package x"), 0o644))
-		_, err = sqlDB.Exec(
+		_, err = sqlDB.ExecContext(ctx,
 			`INSERT INTO files (path, lang, mtime, size, hash) VALUES (?, 'go', 1, 1, 'h')`,
 			p)
 		require.NoError(t, err)
-		_, err = sqlDB.Exec(
+		_, err = sqlDB.ExecContext(ctx,
 			`INSERT INTO nodes (id, kind, name, path, lang, line, endline) VALUES (?, 'file', ?, ?, 'go', 1, 0)`,
 			"file:"+p, filepath.Base(p), p)
 		require.NoError(t, err)
 		sym := "sym:" + p + ":Fn"
-		_, err = sqlDB.Exec(
-			`INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature) VALUES (?, 'func', 'Fn', ?, 'go', 1, 1, 'func Fn()')`,
+		_, err = sqlDB.ExecContext(ctx,
+			`INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature)`+
+				` VALUES (?, 'func', 'Fn', ?, 'go', 1, 1, 'func Fn()')`,
 			sym, p)
 		require.NoError(t, err)
 	}

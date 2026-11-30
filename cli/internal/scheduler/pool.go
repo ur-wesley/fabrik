@@ -40,13 +40,13 @@ func IsSequentialKind(kind string) bool {
 // Configure concurrency via NewParallelPool; Submit rejects build/verify
 // kinds so sequential work can never slip onto the parallel lane.
 type ParallelPool struct {
-	concurrency int
 	sem         chan struct{}
-	wg          sync.WaitGroup
-	mu          sync.Mutex
 	errs        []error
+	wg          sync.WaitGroup
+	concurrency int
 	cur         int
 	maxSeen     int
+	mu          sync.Mutex
 }
 
 // NewParallelPool builds a pool with n concurrent slots (n <= 0 => 4).
@@ -77,11 +77,19 @@ func (p *ParallelPool) Errors() []error {
 	return append([]error(nil), p.errs...)
 }
 
+// isPoolExecutableKind reports whether kind can run on ParallelPool.
+// It permits parallel queue kinds plus "flow" (used by WorkflowEngine parallel batches),
+// while IsParallelKind remains strictly scoped to persisted queue job kinds.
+func isPoolExecutableKind(kind string) bool {
+	return IsParallelKind(kind) || strings.EqualFold(strings.TrimSpace(kind), "flow")
+}
+
 // Submit enqueues one parallel job. kind must be thread|discuss|improve|
-// drop-triage; build|verify are rejected. fn runs on a pooled goroutine.
+// drop-triage|flow; build|verify are rejected. fn runs on a pooled goroutine.
 func (p *ParallelPool) Submit(ctx context.Context, kind string, fn func(ctx context.Context) error) error {
-	if !IsParallelKind(kind) {
-		return fmt.Errorf("fabrik: kind %q is not parallel-capable (want thread|discuss|improve|drop-triage)", strings.TrimSpace(kind))
+	if !isPoolExecutableKind(kind) {
+		return fmt.Errorf("fabrik: kind %q is not parallel-capable (want thread|discuss|improve|drop-triage|flow)",
+			strings.TrimSpace(kind))
 	}
 	if fn == nil {
 		return fmt.Errorf("fabrik: job func is required")

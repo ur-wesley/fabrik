@@ -35,7 +35,9 @@ func TestParseConsoleGoStatusJSONRounding(t *testing.T) {
 }
 
 func TestParseZenGoUsageJSON(t *testing.T) {
-	body := []byte(`{"usage":{"rolling":{"percent":5,"resetsAt":"2026-12-01T18:06:00Z"},"weekly":{"percent":28,"resetsAt":"2026-12-08T01:00:00Z"},"monthly":{"percent":25,"resetsAt":"2026-12-09T09:01:00Z"}}}`)
+	body := []byte(`{"usage":{"rolling":{"percent":5,"resetsAt":"2026-12-01T18:06:00Z"},` +
+		`"weekly":{"percent":28,"resetsAt":"2026-12-08T01:00:00Z"},` +
+		`"monthly":{"percent":25,"resetsAt":"2026-12-09T09:01:00Z"}}}`)
 	windows, note := parseZenGoUsageJSON(body)
 	assert.Empty(t, note)
 	require.Len(t, windows, 3)
@@ -61,11 +63,11 @@ func TestProbeOpenCodeGoAndZenHttptest(t *testing.T) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_, _ = w.Write([]byte(`{"product":"other"}`))
+			writeTestStub(t, w, `{"product":"other"}`)
 		case r.URL.Path == "/zen/go/v1/usage":
 			hitUsage++
 			assert.Equal(t, openCodeSessionHeaderValue, r.Header.Get("x-opencode-session"))
-			_, _ = w.Write([]byte(`{"usage":{"rolling":{"percent":5,"resetsAt":"2026-12-01T00:00:00Z"}}}`))
+			writeTestStub(t, w, `{"usage":{"rolling":{"percent":5,"resetsAt":"2026-12-01T00:00:00Z"}}}`)
 		case strings.HasPrefix(r.URL.Path, "/usage/models"):
 			assert.Equal(t, openCodeSessionHeaderValue, r.Header.Get("x-opencode-session"))
 			rangeQ := r.URL.Query().Get("range")
@@ -76,17 +78,20 @@ func TestProbeOpenCodeGoAndZenHttptest(t *testing.T) {
 			case "30d":
 				n = 7
 			}
-			_, _ = w.Write([]byte(`{"items":[{"provider":"opencode","model":"x","totalRequests":` + strconv.Itoa(n) + `}],"pageInfo":{"pageCount":1}}`))
+			writeTestStub(t, w,
+				`{"items":[{"provider":"opencode","model":"x","totalRequests":`+
+					strconv.Itoa(n)+`}],"pageInfo":{"pageCount":1}}`)
 		case r.URL.Path == "/console/billing/status":
 			hitBilling++
-			_, _ = w.Write([]byte(`{"availableMicroCents":"100000000"}`))
+			writeTestStub(t, w, `{"availableMicroCents":"100000000"}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(srv.Close)
 
-	origGo, origConsole, origBilling, origBase := openCodeZenGoUsageURL, openCodeConsoleGoStatusURL, openCodeConsoleBillingURL, openCodeConsoleAPIBase
+	origGo, origConsole, origBilling, origBase := openCodeZenGoUsageURL, openCodeConsoleGoStatusURL,
+		openCodeConsoleBillingURL, openCodeConsoleAPIBase
 	openCodeConsoleGoStatusURL = srv.URL + "/console/go/status"
 	openCodeZenGoUsageURL = srv.URL + "/zen/go/v1/usage"
 	openCodeConsoleBillingURL = srv.URL + "/console/billing/status"
@@ -101,7 +106,7 @@ func TestProbeOpenCodeGoAndZenHttptest(t *testing.T) {
 	openCodeQuotaRunner = stubUsageRunner{}
 	t.Cleanup(func() { openCodeQuotaRunner = origRunner })
 
-	auth := readOpenCodeAuthMap()
+	auth := readOpenCodeAuthMap(context.Background())
 	goProv, ok := probeOpenCodeGoQuotaNative(context.Background(), auth)
 	require.True(t, ok)
 	require.GreaterOrEqual(t, hitStatus, 1)
@@ -132,7 +137,7 @@ func TestConsoleGoStatusFallbackToUsageAPI(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/zen/go/v1/usage" {
-			_, _ = w.Write([]byte(`{"usage":{"monthly":{"percent":75,"resetsAt":"2026-12-09T09:01:00Z"}}}`))
+			writeTestStub(t, w, `{"usage":{"monthly":{"percent":75,"resetsAt":"2026-12-09T09:01:00Z"}}}`)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -150,7 +155,9 @@ func TestConsoleGoStatusFallbackToUsageAPI(t *testing.T) {
 	openCodeQuotaRunner = stubUsageRunner{}
 	t.Cleanup(func() { openCodeQuotaRunner = origRunner })
 
-	windows, note := fetchOpenCodeGoWindows(context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "k"})
+	windows, note := fetchOpenCodeGoWindows(
+		context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "k"},
+	)
 	assert.Empty(t, note)
 	require.Len(t, windows, 1)
 	assert.Equal(t, 25, windows[0].PercentLeft)
@@ -180,8 +187,10 @@ func TestParseOpenCodeUsageLimitsJSON(t *testing.T) {
 func TestOpenCodeAPIKeyExpiredNote(t *testing.T) {
 	body := []byte(`{"error":{"code":"api_key_expired"}}`)
 	assert.True(t, openCodeResponseAPIKeyExpired(body))
-	assert.Equal(t, openCodeGoExpiredKeyNote, openCodeQuotaHTTPAuthNote(body, openCodeGoExpiredKeyNote, "OpenCode Go authentication failed"))
-	assert.Equal(t, openCodeZenExpiredKeyNote, openCodeQuotaHTTPAuthNote(body, openCodeZenExpiredKeyNote, "OpenCode Zen authentication failed"))
+	assert.Equal(t, openCodeGoExpiredKeyNote,
+		openCodeQuotaHTTPAuthNote(body, openCodeGoExpiredKeyNote, "OpenCode Go authentication failed"))
+	assert.Equal(t, openCodeZenExpiredKeyNote,
+		openCodeQuotaHTTPAuthNote(body, openCodeZenExpiredKeyNote, "OpenCode Zen authentication failed"))
 }
 
 func TestFetchOpenCodeGoWindowsFromCLI(t *testing.T) {
@@ -190,7 +199,8 @@ func TestFetchOpenCodeGoWindowsFromCLI(t *testing.T) {
 	openCodeQuotaRunner = stubUsageRunner{
 		bins: map[string]bool{"opencode": true},
 		outputs: map[string]string{
-			"opencode api get /api/experimental/usage/limits": `{"data":{"go":{"rolling":{"percent":5,"resetsAt":"2026-12-01T00:00:00Z"}}}}`,
+			"opencode api get /api/experimental/usage/limits": `{"data":{"go":{"rolling":` +
+				`{"percent":5,"resetsAt":"2026-12-01T00:00:00Z"}}}}`,
 		},
 	}
 	windows, ok := fetchOpenCodeGoWindowsFromCLI(context.Background())
@@ -205,10 +215,13 @@ func TestFetchOpenCodeGoWindowsPrefersCLI(t *testing.T) {
 	openCodeQuotaRunner = stubUsageRunner{
 		bins: map[string]bool{"opencode": true},
 		outputs: map[string]string{
-			"opencode api get /api/experimental/usage/limits": `{"data":{"go":{"monthly":{"percent":10,"resetsAt":"2026-12-01T00:00:00Z"}}}}`,
+			"opencode api get /api/experimental/usage/limits": `{"data":{"go":{"monthly":` +
+				`{"percent":10,"resetsAt":"2026-12-01T00:00:00Z"}}}}`,
 		},
 	}
-	windows, note := fetchOpenCodeGoWindows(context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "unused"})
+	windows, note := fetchOpenCodeGoWindows(
+		context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "unused"},
+	)
 	assert.Empty(t, note)
 	require.Len(t, windows, 1)
 	assert.Equal(t, 90, windows[0].PercentLeft)
@@ -219,7 +232,7 @@ func TestFetchOpenCodeGoExpiredKeyNote(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/console/go/status" {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"code":"api_key_expired"}`))
+			writeTestStub(t, w, `{"code":"api_key_expired"}`)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -232,13 +245,15 @@ func TestFetchOpenCodeGoExpiredKeyNote(t *testing.T) {
 	openCodeQuotaRunner = stubUsageRunner{}
 	t.Cleanup(func() { openCodeQuotaRunner = origRunner })
 
-	_, note := fetchOpenCodeGoWindows(context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "k"})
+	_, note := fetchOpenCodeGoWindows(
+		context.Background(), openCodeConsoleCredential{}, openCodeAPIKeyCredential{Key: "k"},
+	)
 	assert.Equal(t, openCodeGoExpiredKeyNote, note)
 }
 
 func TestFetchConsoleBillingMicroCents(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"availableMicroCents":100000000}`))
+		writeTestStub(t, w, `{"availableMicroCents":100000000}`)
 	}))
 	t.Cleanup(srv.Close)
 

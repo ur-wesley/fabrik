@@ -14,6 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// writeStubResponse writes a stub body in test handlers, surfacing write
+// failures instead of discarding them.
+func writeStubResponse(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	if _, err := w.Write([]byte(body)); err != nil {
+		assert.NoError(t, err)
+	}
+}
+
 func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 
@@ -29,7 +38,7 @@ func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"id":"oc-sess-1"}}`))
+			writeStubResponse(t, w, `{"data":{"id":"oc-sess-1"}}`)
 
 		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -45,11 +54,11 @@ func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/oc-sess-1/prompt":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"id":"msg-1"}}`))
+			writeStubResponse(t, w, `{"data":{"id":"msg-1"}}`)
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/oc-sess-1/form/form-1/reply":
 			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			mu.Lock()
 			gotFormReply = body
 			mu.Unlock()
@@ -64,7 +73,7 @@ func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/oc-sess-1/permission/perm-1/reply":
 			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			mu.Lock()
 			gotPermReply = body
 			mu.Unlock()
@@ -81,7 +90,8 @@ func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 	client := newOpenCodeServerClient(srv.URL, "secret")
 	ctx := context.Background()
 
-	sid, err := client.createSession(ctx, parseOpenCodeModelRef("anthropic/claude-sonnet-4", AdapterOptions{}, "medium"), "canvas", t.TempDir())
+	sid, err := client.createSession(ctx,
+		parseOpenCodeModelRef("anthropic/claude-sonnet-4", AdapterOptions{}, "medium"), "canvas", t.TempDir())
 	if err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
@@ -119,7 +129,8 @@ func TestOpenCodeServerInteractiveQuestionAndPermission(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if gotFormReply["answer"].(map[string]any)["choice"] != "yes" {
+	ans, ok := gotFormReply["answer"].(map[string]any)
+	if !ok || ans["choice"] != "yes" {
 		t.Fatalf("unexpected form reply: %#v", gotFormReply)
 	}
 	if !gotFormRejected {
@@ -142,9 +153,12 @@ func TestHandleOpenCodeSSEDataEvents(t *testing.T) {
 	lines := []string{
 		`{"type":"session.reasoning.delta","data":{"sessionID":"s1","delta":"thinking..."}}`,
 		`{"type":"session.tool.input.started","data":{"sessionID":"s1","id":"t1","name":"question"}}`,
-		`{"type":"form.created","data":{"form":{"id":"f1","sessionID":"s1","title":"Pick mode","fields":[{"key":"mode","title":"Mode","type":"string","required":true,"options":[{"value":"fast","label":"Fast"}]}]}}}`,
+		`{"type":"form.created","data":{"form":{"id":"f1","sessionID":"s1","title":"Pick mode",` +
+			`"fields":[{"key":"mode","title":"Mode","type":"string","required":true,` +
+			`"options":[{"value":"fast","label":"Fast"}]}]}}}`,
 		`{"type":"form.replied","data":{"id":"f1","sessionID":"s1","answer":{"mode":"fast"}}}`,
-		`{"type":"permission.asked","data":{"id":"p1","sessionID":"s1","action":"bash","resources":["go test"],"message":"Run tests?"}}`,
+		`{"type":"permission.asked","data":{"id":"p1","sessionID":"s1","action":"bash",` +
+			`"resources":["go test"],"message":"Run tests?"}}`,
 		`{"type":"permission.replied","data":{"sessionID":"s1","requestID":"p1","reply":"once"}}`,
 		`{"type":"session.tool.success","data":{"sessionID":"s1","id":"t1"}}`,
 		`{"type":"session.text.delta","data":{"sessionID":"s1","delta":"All set!"}}`,
@@ -184,11 +198,11 @@ func TestHandleOpenCodeSSEDataEvents(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
 			for _, line := range lines {
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", line)
+				writeStubResponse(t, w, fmt.Sprintf("data: %s\n\n", line))
 			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompt"):
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"id":"m1"}}`))
+			writeStubResponse(t, w, `{"data":{"id":"m1"}}`)
 		}
 	}))
 	defer sseSrv.Close()
@@ -218,12 +232,12 @@ func TestOpenCodeSendViaServerSkipsUnchangedAgentAndModel(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"id":"oc-sess-cache"}}`))
+			writeStubResponse(t, w, `{"data":{"id":"oc-sess-cache"}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/oc-sess-cache/agent":
 			var body struct {
 				Agent string `json:"agent"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			mu.Lock()
 			agentPosts++
 			postedAgents = append(postedAgents, body.Agent)
@@ -236,11 +250,13 @@ func TestOpenCodeSendViaServerSkipsUnchangedAgentAndModel(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"oc-sess-cache\",\"delta\":\"ok\"}}\n\n")
-			_, _ = fmt.Fprint(w, "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"oc-sess-cache\"}}\n\n")
+			writeStubResponse(t, w,
+				"data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"oc-sess-cache\",\"delta\":\"ok\"}}\n\n")
+			writeStubResponse(t, w,
+				"data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"oc-sess-cache\"}}\n\n")
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/oc-sess-cache/prompt":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"data":{"id":"m1"}}`))
+			writeStubResponse(t, w, `{"data":{"id":"m1"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -262,13 +278,13 @@ func TestOpenCodeSendViaServerSkipsUnchangedAgentAndModel(t *testing.T) {
 
 	noopEmit := func(PatchEvent) error { return nil }
 	// Turn 1: createSession sets agent + model.
-	require.NoError(t, adapter.sendViaServer(openCodeServerSendRequest{
-		ctx: ctx, handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 1", emit: noopEmit,
+	require.NoError(t, adapter.sendViaServer(ctx, openCodeServerSendRequest{
+		handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 1", emit: noopEmit,
 	}))
 	h.ProviderSessionID = "oc-sess-cache"
 	// Turn 2: same agent/access/model -> 0 update calls.
-	require.NoError(t, adapter.sendViaServer(openCodeServerSendRequest{
-		ctx: ctx, handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 2", emit: noopEmit,
+	require.NoError(t, adapter.sendViaServer(ctx, openCodeServerSendRequest{
+		handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 2", emit: noopEmit,
 	}))
 
 	mu.Lock()
@@ -278,8 +294,8 @@ func TestOpenCodeSendViaServerSkipsUnchangedAgentAndModel(t *testing.T) {
 
 	// Turn 3: primary Canvas agent switched to architect -> sends /agent architect, still skips /model.
 	h.Agent = "architect"
-	require.NoError(t, adapter.sendViaServer(openCodeServerSendRequest{
-		ctx: ctx, handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 3", emit: noopEmit,
+	require.NoError(t, adapter.sendViaServer(ctx, openCodeServerSendRequest{
+		handle: h, cfgDir: t.TempDir(), workDir: workDir, userMsg: "turn 3", emit: noopEmit,
 	}))
 
 	mu.Lock()
@@ -301,11 +317,13 @@ func TestHandleOpenCodeSSEAsyncSubagent(t *testing.T) {
 	lines := []string{
 		`{"type":"session.tool.input.started","data":{"sessionID":"parent","id":"d1","name":"subagent"}}`,
 		`{"type":"session.tool.called","data":{"sessionID":"parent","id":"d1","input":{"agent":"canvas-writer"}}}`,
-		`{"type":"session.tool.success","data":{"sessionID":"parent","id":"d1","output":"The subagent is working in the background (sessionID: ` + child + `)"}}`,
+		`{"type":"session.tool.success","data":{"sessionID":"parent","id":"d1",` +
+			`"output":"The subagent is working in the background (sessionID: ` + child + `)"}}`,
 		`{"type":"session.idle","data":{"sessionID":"parent"}}`,
 		`{"type":"session.created","data":{"sessionID":"` + child + `","parentID":"parent"}}`,
 		`{"type":"session.tool.input.started","data":{"sessionID":"` + child + `","id":"e1","name":"execute"}}`,
-		`{"type":"session.tool.called","data":{"sessionID":"` + child + `","id":"e1","input":"tools.fabrik.canvas_patch({\"ops\":[]})"}}`,
+		`{"type":"session.tool.called","data":{"sessionID":"` + child + `","id":"e1",` +
+			`"input":"tools.fabrik.canvas_patch({\"ops\":[]})"}}`,
 		`{"type":"session.tool.success","data":{"sessionID":"` + child + `","id":"e1","output":"ok"}}`,
 		`{"type":"session.idle","data":{"sessionID":"` + child + `"}}`,
 		`{"type":"session.text.delta","data":{"sessionID":"parent","delta":"Writer finished."}}`,

@@ -28,7 +28,6 @@ type DropItem struct {
 // DropItemInput carries writable drop fields. BoardID/TargetThoughtID empty => NULL.
 type DropItemInput struct {
 	ProjectID       string
-	ClearProject    bool
 	BoardID         string
 	Body            string
 	Kind            string
@@ -36,15 +35,16 @@ type DropItemInput struct {
 	TagsJSON        string
 	Status          string
 	TargetThoughtID string
+	ClearProject    bool
 }
 
 type normalizedDropInput struct {
-	board  sql.NullString
-	target sql.NullString
 	kind   string
 	source string
 	tags   string
 	status string
+	board  sql.NullString
+	target sql.NullString
 }
 
 func scanDropItem(scan func(dest ...any) error) (DropItem, error) {
@@ -61,7 +61,7 @@ func scanDropItem(scan func(dest ...any) error) (DropItem, error) {
 }
 
 func scanDropItemRows(rows *sql.Rows) ([]DropItem, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []DropItem
 	for rows.Next() {
 		d, err := scanDropItem(rows.Scan)
@@ -122,14 +122,14 @@ func CreateDropItem(ctx context.Context, projectID string, in DropItemInput) (Dr
 	defer releaseDB(db)
 
 	proj := nullTrimmed(pid)
-	if err := requireNullExists(ctx, db, "canvas_projects", "canvas project", proj); err != nil {
-		return DropItem{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_projects", "canvas project", proj); reqErr != nil {
+		return DropItem{}, reqErr
 	}
-	if err := requireNullExists(ctx, db, "canvas_boards", "canvas board", norm.board); err != nil {
-		return DropItem{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_boards", "canvas board", norm.board); reqErr != nil {
+		return DropItem{}, reqErr
 	}
-	if err := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", norm.target); err != nil {
-		return DropItem{}, err
+	if reqErr := requireNullExists(ctx, db, "canvas_thoughts", "canvas thought", norm.target); reqErr != nil {
+		return DropItem{}, reqErr
 	}
 	id, err := store.NewHashID("cd-")
 	if err != nil {
@@ -245,7 +245,7 @@ func UpdateDropItem(ctx context.Context, id string, in DropItemInput) (DropItem,
 	if err != nil {
 		return DropItem{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
 	existing, err := getDropItemQ(ctx, tx, id)
 	if err != nil {
@@ -255,29 +255,32 @@ func UpdateDropItem(ctx context.Context, id string, in DropItemInput) (DropItem,
 	if !in.ClearProject {
 		if trimmed := strings.TrimSpace(in.ProjectID); trimmed != "" {
 			proj = sql.NullString{String: trimmed, Valid: true}
-			if err := requireNullExists(ctx, tx, "canvas_projects", "canvas project", proj); err != nil {
-				return DropItem{}, err
+			if reqErr := requireNullExists(ctx, tx, "canvas_projects", "canvas project", proj); reqErr != nil {
+				return DropItem{}, reqErr
 			}
 		} else {
 			proj = nullTrimmed(existing.ProjectID)
 		}
 	}
-	if err := requireNullExists(ctx, tx, "canvas_boards", "canvas board", norm.board); err != nil {
-		return DropItem{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_boards", "canvas board", norm.board); reqErr != nil {
+		return DropItem{}, reqErr
 	}
-	if err := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", norm.target); err != nil {
-		return DropItem{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", norm.target); reqErr != nil {
+		return DropItem{}, reqErr
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE canvas_drop_items
-		SET project_id = ?, board_id = ?, body = ?, kind = ?, source = ?, tags_json = ?, status = ?, target_thought_id = ?, updated_at = ?
+		SET project_id = ?, board_id = ?, body = ?, kind = ?,
+		    source = ?, tags_json = ?, status = ?,
+		    target_thought_id = ?, updated_at = ?
 		WHERE id = ?`,
-		proj, norm.board, strings.TrimSpace(in.Body), norm.kind, norm.source, norm.tags, norm.status, norm.target, nowRFC3339(), id)
+		proj, norm.board, strings.TrimSpace(in.Body), norm.kind, norm.source,
+		norm.tags, norm.status, norm.target, nowRFC3339(), id)
 	if err != nil {
 		return DropItem{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return DropItem{}, err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return DropItem{}, rowsErr
 	} else if n == 0 {
 		return DropItem{}, fmt.Errorf("fabrik: drop item %s not found", id)
 	}

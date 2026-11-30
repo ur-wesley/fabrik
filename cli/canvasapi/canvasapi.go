@@ -249,6 +249,12 @@ func MoveThoughtToBranch(id, branchID string) (Thought, error) {
 	return canvasstore.MoveThoughtToBranch(background(), id, branchID)
 }
 
+// MoveThoughtsToBoard moves a cluster of thoughts onto another board in one
+// transaction (layout follows, crossing edges drop, branch_id clears).
+func MoveThoughtsToBoard(ids []string, destBoardID string) ([]Thought, error) {
+	return canvasstore.MoveThoughtsToBoard(background(), ids, destBoardID)
+}
+
 // LinkThoughtIssue records the promoted issue (written only by the P01
 // promote wizard; thoughts never own open|active|done status themselves).
 func LinkThoughtIssue(id, issueID, issueRepo string) (Thought, error) {

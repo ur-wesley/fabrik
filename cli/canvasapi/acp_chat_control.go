@@ -70,7 +70,8 @@ func SetChatAccessMode(sessionID, accessMode string) (ACPSession, error) {
 	defaultChatStore.update(sid, func(h *SessionHandle) {
 		if sess.AccessMode != "" {
 			h.AccessMode = sess.AccessMode
-		} else if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil && strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
+		} else if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil &&
+			strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
 			h.AccessMode = cfg.ACP.DefaultAccessMode
 		} else {
 			h.AccessMode = canvasstore.AccessModeFull

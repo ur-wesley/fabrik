@@ -1,6 +1,7 @@
 package canvasdecide
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
@@ -103,10 +104,6 @@ func dedup(in []string) []string {
 	return out
 }
 
-func migrationRefs(paths []string) []string {
-	return migrationRefsWithPatterns(paths, canvasstore.DefaultCanvasConfig().Classifier.MigrationPathPatterns)
-}
-
 func migrationRefsWithPatterns(paths []string, patterns []string) []string {
 	if len(patterns) == 0 {
 		patterns = canvasstore.DefaultCanvasConfig().Classifier.MigrationPathPatterns
@@ -148,7 +145,7 @@ func textHas(lower, kw string) bool {
 		return strings.Contains(lower, kw)
 	}
 	for _, w := range strings.FieldsFunc(lower, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_'
 	}) {
 		if w == kw {
 			return true
@@ -196,37 +193,46 @@ func ungroundedReasons(isType1 bool, dbPath string, t1hits, migrationPaths []str
 }
 
 type groundedSig struct {
-	touchesGod   bool
 	godIDs       []string
+	routeIDs     []string
 	communities  int
 	impacted     int
+	touchesGod   bool
 	touchesRoute bool
-	routeIDs     []string
 }
 
-func groundedSignals(repoPath string, paths, symbols []string) (groundedSig, bool) {
+func groundedSignals(ctx context.Context, repoPath string, paths, symbols []string) (groundedSig, bool) {
 	var sig groundedSig
 	dbPath := filepath.Join(repoPath, ".fabrik", "graph.db")
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return sig, false
 	}
-	defer db.Close()
-	if err := db.Ping(); err != nil {
+	sig, ok := groundedSignalsFromDB(ctx, db, paths, symbols)
+	if err := db.Close(); err != nil {
+		return sig, false
+	}
+	return sig, ok
+}
+
+func groundedSignalsFromDB(ctx context.Context, db *sql.DB, paths, symbols []string) (groundedSig, bool) {
+	var sig groundedSig
+	if err := db.PingContext(ctx); err != nil {
 		return sig, false
 	}
 	var nodesTable int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'nodes'`).Scan(&nodesTable); err != nil || nodesTable == 0 {
+	const nodesTableQuery = `SELECT COUNT(*) FROM sqlite_master WHERE name = 'nodes'`
+	if err := db.QueryRowContext(ctx, nodesTableQuery).Scan(&nodesTable); err != nil || nodesTable == 0 {
 		return sig, false
 	}
 
-	godSet := queryStringSet(db, `SELECT id FROM nodes WHERE godnode = 1 ORDER BY pagerank DESC, id LIMIT 200`)
-	routeSet := queryStringSet(db, `SELECT handler_id FROM routes`)
-	godHits, routeHits, seeds := resolveGraphSeedsAndDirectHits(db, paths, symbols)
+	godSet := queryStringSet(ctx, db, `SELECT id FROM nodes WHERE godnode = 1 ORDER BY pagerank DESC, id LIMIT 200`)
+	routeSet := queryStringSet(ctx, db, `SELECT handler_id FROM routes`)
+	godHits, routeHits, seeds := resolveGraphSeedsAndDirectHits(ctx, db, paths, symbols)
 
-	visited := bfsReverseEdges(db, seeds, 3)
+	visited := bfsReverseEdges(ctx, db, seeds, 3)
 	sig.impacted = max(0, len(visited)-len(seeds))
-	sig.communities = countVisitedCommunities(db, visited)
+	sig.communities = countVisitedCommunities(ctx, db, visited)
 
 	for id := range visited {
 		if godSet[id] {
@@ -243,55 +249,69 @@ func groundedSignals(repoPath string, paths, symbols []string) (groundedSig, boo
 	return sig, true
 }
 
-func queryStringSet(db *sql.DB, query string) map[string]bool {
+func queryStringSet(ctx context.Context, db *sql.DB, query string) map[string]bool {
 	out := map[string]bool{}
-	rows, err := db.Query(query)
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return out
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var s string
 		if rows.Scan(&s) == nil && s != "" {
 			out[s] = true
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return map[string]bool{}
+	}
+	if err := rows.Close(); err != nil {
+		return out
+	}
 	return out
 }
 
-func resolveGraphSeedsAndDirectHits(db *sql.DB, paths, symbols []string) (godHits, routeHits, seeds map[string]bool) {
+func resolveGraphSeedsAndDirectHits(
+	ctx context.Context, db *sql.DB, paths, symbols []string,
+) (godHits, routeHits, seeds map[string]bool) {
 	godHits = map[string]bool{}
 	routeHits = map[string]bool{}
 	seeds = map[string]bool{}
 	for _, s := range symbols {
 		var id string
-		if db.QueryRow(`SELECT id FROM nodes WHERE id = ?`, s).Scan(&id) == nil && id != "" {
+		if db.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id = ?`, s).Scan(&id) == nil && id != "" {
 			seeds[id] = true
 		}
 	}
 	for _, p := range paths {
-		collectSingleCol(db, `SELECT id FROM nodes WHERE path = ? AND godnode = 1 ORDER BY id LIMIT 10`, p, godHits)
-		collectSingleCol(db, `SELECT r.handler_id FROM routes r JOIN nodes n ON n.id = r.handler_id WHERE n.path = ?`, p, routeHits)
-		collectSingleCol(db, `SELECT id FROM nodes WHERE path = ? ORDER BY id LIMIT 50`, p, seeds)
+		collectSingleCol(ctx, db, `SELECT id FROM nodes WHERE path = ? AND godnode = 1 ORDER BY id LIMIT 10`, p, godHits)
+		collectSingleCol(ctx, db,
+			`SELECT r.handler_id FROM routes r JOIN nodes n ON n.id = r.handler_id WHERE n.path = ?`,
+			p, routeHits)
+		collectSingleCol(ctx, db, `SELECT id FROM nodes WHERE path = ? ORDER BY id LIMIT 50`, p, seeds)
 	}
 	return godHits, routeHits, seeds
 }
 
-func collectSingleCol(db *sql.DB, query, arg string, dst map[string]bool) {
-	rows, err := db.Query(query, arg)
+func collectSingleCol(ctx context.Context, db *sql.DB, query, arg string, dst map[string]bool) {
+	rows, err := db.QueryContext(ctx, query, arg)
 	if err != nil {
 		return
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var id string
 		if rows.Scan(&id) == nil && id != "" {
 			dst[id] = true
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return
+	}
+	if err := rows.Close(); err != nil {
+		return
+	}
 }
 
-func bfsReverseEdges(db *sql.DB, seeds map[string]bool, maxDepth int) map[string]bool {
+func bfsReverseEdges(ctx context.Context, db *sql.DB, seeds map[string]bool, maxDepth int) map[string]bool {
 	visited := make(map[string]bool, len(seeds))
 	frontier := make([]string, 0, len(seeds))
 	for id := range seeds {
@@ -302,7 +322,7 @@ func bfsReverseEdges(db *sql.DB, seeds map[string]bool, maxDepth int) map[string
 		var next []string
 		for _, batch := range chunkStrings(frontier, 900) {
 			ph, args := inPlaceholders(batch)
-			rows, err := db.Query(`SELECT DISTINCT src FROM edges WHERE dst IN (`+ph+`) AND kind IN ('calls','references','member')`, args...)
+			rows, err := db.QueryContext(ctx, edgeParentsQuery(ph), args...)
 			if err != nil {
 				continue
 			}
@@ -313,14 +333,19 @@ func bfsReverseEdges(db *sql.DB, seeds map[string]bool, maxDepth int) map[string
 					next = append(next, src)
 				}
 			}
-			rows.Close()
+			if err := rows.Err(); err != nil {
+				continue
+			}
+			if err := rows.Close(); err != nil {
+				continue
+			}
 		}
 		frontier = next
 	}
 	return visited
 }
 
-func countVisitedCommunities(db *sql.DB, visited map[string]bool) int {
+func countVisitedCommunities(ctx context.Context, db *sql.DB, visited map[string]bool) int {
 	if len(visited) == 0 {
 		return 0
 	}
@@ -331,7 +356,7 @@ func countVisitedCommunities(db *sql.DB, visited map[string]bool) int {
 	comms := map[int]bool{}
 	for _, batch := range chunkStrings(ids, 900) {
 		ph, args := inPlaceholders(batch)
-		rows, err := db.Query(`SELECT DISTINCT COALESCE(community, 0) FROM nodes WHERE id IN (`+ph+`)`, args...)
+		rows, err := db.QueryContext(ctx, communityQuery(ph), args...)
 		if err != nil {
 			continue
 		}
@@ -341,7 +366,12 @@ func countVisitedCommunities(db *sql.DB, visited map[string]bool) int {
 				comms[c] = true
 			}
 		}
-		rows.Close()
+		if err := rows.Err(); err != nil {
+			continue
+		}
+		if err := rows.Close(); err != nil {
+			continue
+		}
 	}
 	return len(comms)
 }
@@ -353,6 +383,20 @@ func inPlaceholders(batch []string) (string, []any) {
 		args = append(args, id)
 	}
 	return ph, args
+}
+
+// edgeParentsQuery selects distinct edge sources for a placeholder list.
+// The list itself is generated by inPlaceholders; row values stay bound args.
+func edgeParentsQuery(ph string) string {
+	//nolint:gosec // G202: ph is a generated ?,?-placeholder list, not user text.
+	return `SELECT DISTINCT src FROM edges WHERE dst IN (` + ph + `) AND kind IN ('calls','references','member')`
+}
+
+// communityQuery selects distinct communities for a placeholder list.
+// The list itself is generated by inPlaceholders; row values stay bound args.
+func communityQuery(ph string) string {
+	//nolint:gosec // G202: ph is a generated ?,?-placeholder list, not user text.
+	return `SELECT DISTINCT COALESCE(community, 0) FROM nodes WHERE id IN (` + ph + `)`
 }
 
 func sortedKeys(m map[string]bool) []string {

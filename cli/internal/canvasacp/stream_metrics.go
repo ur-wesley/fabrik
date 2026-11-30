@@ -64,10 +64,12 @@ func formatCount(n float64) string {
 }
 
 type tokenMetrics struct {
-	in        float64
-	out       float64
-	think     float64
-	cacheRead float64
+	in         float64
+	out        float64
+	think      float64
+	cacheRead  float64
+	cacheWrite float64
+	costUSD    float64
 }
 
 func parseTokenMetrics(raw json.RawMessage) (tokenMetrics, bool) {
@@ -93,37 +95,75 @@ func parseTokenMetrics(raw json.RawMessage) (tokenMetrics, bool) {
 		return 0
 	}
 	tm := tokenMetrics{
-		in:    num("input", "inputTokens", "input_tokens", "prompt_tokens", "promptTokens"),
-		out:   num("output", "outputTokens", "output_tokens", "completion_tokens", "completionTokens"),
-		think: num("reasoning", "reasoningTokens", "reasoning_tokens", "thinking"),
+		in:      num("input", "inputTokens", "input_tokens", "prompt_tokens", "promptTokens"),
+		out:     num("output", "outputTokens", "output_tokens", "completion_tokens", "completionTokens"),
+		think:   num("reasoning", "reasoningTokens", "reasoning_tokens", "thinking", "thinking_tokens"),
+		costUSD: num("cost", "cost_usd", "costUSD", "total_cost_usd"),
 	}
 	if cr, ok := m["cache"]; ok {
-		var cm map[string]json.RawMessage
-		if err := json.Unmarshal(cr, &cm); err == nil {
-			for _, k := range []string{"read", "readTokens", "input", "hits"} {
-				if rv, ok := cm[k]; ok {
-					if f, ok := parseTimeNumber(rv); ok && f > 0 {
-						tm.cacheRead = f
-						break
-					}
-				}
-			}
-		} else if f, ok := parseTimeNumber(cr); ok {
-			tm.cacheRead = f
-		}
+		parseCacheMetrics(&tm, cr)
 	}
-	if cr := num("cacheRead", "cache_read_input_tokens", "cached_input_tokens"); cr > 0 {
+	if cr := num("cacheRead", "cache_read_input_tokens", "cached_input_tokens", "cache_read_tokens"); cr > 0 {
 		tm.cacheRead = cr
+	}
+	if cw := num("cacheWrite", "cache_write_input_tokens", "cache_creation_input_tokens", "cache_write_tokens"); cw > 0 {
+		tm.cacheWrite = cw
 	}
 	return tm, true
 }
 
-func extractTokenCounts(raw json.RawMessage) (int, int) {
+// parseCacheMetrics folds cache read/write signals from a cache payload
+// into tm. A non-object payload is probed as a bare read number.
+func parseCacheMetrics(tm *tokenMetrics, cr json.RawMessage) {
+	var cm map[string]json.RawMessage
+	if err := json.Unmarshal(cr, &cm); err != nil {
+		if f, ok := parseTimeNumber(cr); ok {
+			tm.cacheRead = f
+		}
+		return
+	}
+	for _, k := range []string{"read", "readTokens", "input", "hits"} {
+		if rv, ok := cm[k]; ok {
+			if f, ok := parseTimeNumber(rv); ok && f > 0 {
+				tm.cacheRead = f
+				break
+			}
+		}
+	}
+	for _, k := range []string{"write", "writeTokens", "creation", "cache_creation_input_tokens"} {
+		if rv, ok := cm[k]; ok {
+			if f, ok := parseTimeNumber(rv); ok && f > 0 {
+				tm.cacheWrite = f
+				break
+			}
+		}
+	}
+}
+
+func applyUsageToPatchEvent(ev *PatchEvent, raw json.RawMessage, extraCost float64) bool {
 	tm, ok := parseTokenMetrics(raw)
 	if !ok {
-		return 0, 0
+		if extraCost > 0 {
+			ev.CostUSD = extraCost
+			return true
+		}
+		return false
 	}
-	return int(tm.in + tm.cacheRead), int(tm.out + tm.think)
+	if extraCost > 0 && tm.costUSD <= 0 {
+		tm.costUSD = extraCost
+	}
+	tokIn := int(tm.in + tm.cacheRead + tm.cacheWrite)
+	tokOut := int(tm.out + tm.think)
+	ev.TokensIn = tokIn
+	ev.TokensOut = tokOut
+	ev.ContextTokens = tokIn
+	ev.ReasoningTokens = int(tm.think)
+	ev.CacheReadTokens = int(tm.cacheRead)
+	ev.CacheWriteTokens = int(tm.cacheWrite)
+	if tm.costUSD > 0 {
+		ev.CostUSD = tm.costUSD
+	}
+	return tokIn > 0 || tokOut > 0 || tm.costUSD > 0
 }
 
 // formatTokensDetail renders e.g. "in 1.2k · out 240 · think 85".
@@ -144,6 +184,9 @@ func formatTokensDetail(raw json.RawMessage) string {
 	}
 	if tm.cacheRead > 0 {
 		parts = append(parts, "cache "+formatCount(tm.cacheRead))
+	}
+	if tm.cacheWrite > 0 {
+		parts = append(parts, "write "+formatCount(tm.cacheWrite))
 	}
 	return strings.Join(parts, " · ")
 }

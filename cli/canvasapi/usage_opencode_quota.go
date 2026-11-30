@@ -15,8 +15,9 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
+//nolint:gochecknoglobals // endpoint URLs are overridable in tests, intentionally package-level.
 var (
-	openCodeZenGoUsageURL     = "https://opencode.ai/zen/go/v1/usage"
+	openCodeZenGoUsageURL      = "https://opencode.ai/zen/go/v1/usage"
 	openCodeConsoleGoStatusURL = "https://opencode.ai/console/api/go/status"
 	openCodeConsoleBillingURL  = "https://opencode.ai/console/api/billing/status"
 	openCodeConsoleAPIBase     = "https://opencode.ai/console/api"
@@ -31,10 +32,12 @@ const (
 	openCodeZenExpiredKeyNote   = "OpenCode Zen key expired. Create a new API key in OpenCode Console."
 )
 
+//nolint:gochecknoglobals // runner is swappable in tests, intentionally package-level.
 var openCodeQuotaRunner exec.Runner = exec.OSRunner{}
 
 var openCodeOrgIDPattern = regexp.MustCompile(`^(?:org|wrk)_[A-Za-z0-9]+$`)
 
+//nolint:gochecknoglobals // shared HTTP client, intentionally package-level.
 var quotaHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -74,7 +77,9 @@ func openCodeEntryServer(entry opencodeAuthEntry, meta opencodeAuthMetadata) str
 func parseOpenCodeAuthMetadata(entry opencodeAuthEntry) opencodeAuthMetadata {
 	var meta opencodeAuthMetadata
 	if len(entry.Metadata) > 0 {
-		_ = json.Unmarshal(entry.Metadata, &meta)
+		if uerr := json.Unmarshal(entry.Metadata, &meta); uerr != nil {
+			return opencodeAuthMetadata{}
+		}
 	}
 	return meta
 }
@@ -236,8 +241,10 @@ func doOpenCodeQuotaHTTP(ctx context.Context, method, url string, headers map[st
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if cerr := resp.Body.Close(); cerr != nil && err == nil {
+		return nil, resp.StatusCode, cerr
+	}
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
@@ -261,14 +268,14 @@ func openCodeAuthHeaders(bearer, orgID string, includeSession bool) map[string]s
 
 func parseConsoleGoStatusJSON(body []byte) ([]QuotaWindow, string) {
 	var payload struct {
-		Product string `json:"product"`
-		Access  struct {
+		Access struct {
 			Meters map[string]struct {
 				LimitMicroCents any `json:"limitMicroCents"`
 				UsedMicroCents  any `json:"usedMicroCents"`
 				ResetsAt        any `json:"resetsAt"`
 			} `json:"meters"`
 		} `json:"access"`
+		Product string `json:"product"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, "OpenCode Go status could not be parsed"
@@ -375,9 +382,9 @@ func parseOpenCodeUsageLimitsJSON(body []byte) ([]QuotaWindow, bool) {
 	var payload struct {
 		Data *struct {
 			Go map[string]struct {
-				Percent   any `json:"percent"`
-				ResetsAt  any `json:"resetsAt"`
-				Limited   any `json:"limited"`
+				Percent  any `json:"percent"`
+				ResetsAt any `json:"resetsAt"`
+				Limited  any `json:"limited"`
 			} `json:"go"`
 		} `json:"data"`
 	}
@@ -435,7 +442,9 @@ func fetchZenGoUsage(ctx context.Context, apiKey string) ([]byte, int, error) {
 }
 
 func fetchConsoleBilling(ctx context.Context, bearer, orgID string) (string, bool) {
-	body, status, err := doOpenCodeQuotaHTTP(ctx, http.MethodGet, openCodeConsoleBillingURL, openCodeAuthHeaders(bearer, orgID, false))
+	body, status, err := doOpenCodeQuotaHTTP(
+		ctx, http.MethodGet, openCodeConsoleBillingURL, openCodeAuthHeaders(bearer, orgID, false),
+	)
 	if err != nil || status < 200 || status >= 300 {
 		return "", false
 	}
@@ -453,37 +462,56 @@ func fetchConsoleBilling(ctx context.Context, bearer, orgID string) (string, boo
 	return fmt.Sprintf("$%.2f", usd), true
 }
 
-func fetchOpenCodeGoWindows(ctx context.Context, consoleCred openCodeConsoleCredential, apiKey openCodeAPIKeyCredential) ([]QuotaWindow, string) {
+// tryConsoleGoWindows attempts the Console-credential path. done reports
+// whether the result is definitive (no API-key fallback needed).
+func tryConsoleGoWindows(
+	ctx context.Context,
+	consoleCred openCodeConsoleCredential,
+	apiKey openCodeAPIKeyCredential,
+) (windows []QuotaWindow, note string, done bool) {
+	if openCodeConsoleSignInExpired(consoleCred.Expires) {
+		if apiKey.Key == "" {
+			return nil, "OpenCode Console sign-in expired", true
+		}
+		return nil, "", false
+	}
+	body, status, err := fetchConsoleGoStatus(ctx, consoleCred.Access, consoleCred.OrgID)
+	if err == nil && status >= 200 && status < 300 {
+		windows, note := parseConsoleGoStatusJSON(body)
+		if len(windows) == 0 {
+			return nil, "", false
+		}
+		if balance, ok := fetchConsoleBilling(ctx, consoleCred.Access, consoleCred.OrgID); ok {
+			windows = append(windows, QuotaWindow{
+				Label:      "Credit balance",
+				ValueLabel: balance,
+			})
+		}
+		return windows, note, true
+	}
+	if apiKey.Key != "" {
+		return nil, "", false
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return nil, "OpenCode Console sign-in expired", true
+	}
+	if err != nil {
+		return nil, err.Error(), true
+	}
+	return nil, fmt.Sprintf("OpenCode Console Go status HTTP %d", status), true
+}
+
+func fetchOpenCodeGoWindows(
+	ctx context.Context,
+	consoleCred openCodeConsoleCredential,
+	apiKey openCodeAPIKeyCredential,
+) ([]QuotaWindow, string) {
 	if windows, ok := fetchOpenCodeGoWindowsFromCLI(ctx); ok && len(windows) > 0 {
 		return windows, ""
 	}
 	if consoleCred.Access != "" {
-		if openCodeConsoleSignInExpired(consoleCred.Expires) {
-			if apiKey.Key == "" {
-				return nil, "OpenCode Console sign-in expired"
-			}
-		} else {
-			body, status, err := fetchConsoleGoStatus(ctx, consoleCred.Access, consoleCred.OrgID)
-			if err == nil && status >= 200 && status < 300 {
-				windows, note := parseConsoleGoStatusJSON(body)
-				if len(windows) > 0 {
-					if balance, ok := fetchConsoleBilling(ctx, consoleCred.Access, consoleCred.OrgID); ok {
-						windows = append(windows, QuotaWindow{
-							Label:      "Credit balance",
-							ValueLabel: balance,
-						})
-					}
-					return windows, note
-				}
-			} else if apiKey.Key == "" {
-				if status == http.StatusUnauthorized || status == http.StatusForbidden {
-					return nil, "OpenCode Console sign-in expired"
-				}
-				if err != nil {
-					return nil, err.Error()
-				}
-				return nil, fmt.Sprintf("OpenCode Console Go status HTTP %d", status)
-			}
+		if windows, note, done := tryConsoleGoWindows(ctx, consoleCred, apiKey); done {
+			return windows, note
 		}
 	}
 
@@ -496,7 +524,8 @@ func fetchOpenCodeGoWindows(ctx context.Context, consoleCred openCodeConsoleCred
 		if windows, note := parseConsoleGoStatusJSON(body); len(windows) > 0 {
 			return windows, note
 		}
-	} else if err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden) && openCodeResponseAPIKeyExpired(body) {
+	} else if err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden) &&
+		openCodeResponseAPIKeyExpired(body) {
 		return nil, openCodeGoExpiredKeyNote
 	}
 
@@ -520,13 +549,13 @@ type zenModelPage struct {
 
 func parseZenModelPage(body []byte) (zenModelPage, bool) {
 	var payload struct {
-		Items []struct {
-			Provider      string `json:"provider"`
-			TotalRequests any    `json:"totalRequests"`
-		} `json:"items"`
 		PageInfo struct {
 			PageCount any `json:"pageCount"`
 		} `json:"pageInfo"`
+		Items []struct {
+			TotalRequests any    `json:"totalRequests"`
+			Provider      string `json:"provider"`
+		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return zenModelPage{}, false
@@ -554,13 +583,15 @@ func parseZenModelPage(body []byte) (zenModelPage, bool) {
 func fetchZenModelsRange(ctx context.Context, bearer, orgID, rangeLabel string) (int, error) {
 	total := 0
 	for page := 1; page <= 32; page++ {
-		url := fmt.Sprintf("%s/usage/models?range=%s&page=%d&pageSize=%d", openCodeConsoleAPIBase, rangeLabel, page, openCodeZenModelPageSize)
+		url := fmt.Sprintf("%s/usage/models?range=%s&page=%d&pageSize=%d",
+			openCodeConsoleAPIBase, rangeLabel, page, openCodeZenModelPageSize)
 		body, status, err := doOpenCodeQuotaHTTP(ctx, http.MethodGet, url, openCodeAuthHeaders(bearer, orgID, true))
 		if err != nil {
 			return 0, err
 		}
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return 0, fmt.Errorf("%s", openCodeQuotaHTTPAuthNote(body, openCodeZenExpiredKeyNote, "OpenCode Zen authentication failed"))
+			return 0, fmt.Errorf("%s",
+				openCodeQuotaHTTPAuthNote(body, openCodeZenExpiredKeyNote, "OpenCode Zen authentication failed"))
 		}
 		if status < 200 || status >= 300 {
 			return 0, fmt.Errorf("OpenCode Zen usage API HTTP %d", status)

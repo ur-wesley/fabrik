@@ -13,15 +13,15 @@ import (
 
 type decisionEffectInput struct {
 	thought    canvasstore.Thought
-	updated    canvasstore.DecisionRecord
-	rev        string
-	confidence int
 	winner     canvasstore.Branch
-	totals     []OptionTotal
-	criteria   []Criterion
 	wb         WorkingBackwards
+	rev        string
 	disagree   string
 	decidedBy  string
+	updated    canvasstore.DecisionRecord
+	totals     []OptionTotal
+	criteria   []Criterion
+	confidence int
 }
 
 func runDecisionSideEffects(ctx context.Context, in decisionEffectInput) CommitResult {
@@ -41,7 +41,7 @@ func runDecisionSideEffects(ctx context.Context, in decisionEffectInput) CommitR
 	return out
 }
 
-func appendDecisionNote(ctx context.Context, in decisionEffectInput) (string, error) {
+func appendDecisionNote(ctx context.Context, in decisionEffectInput) (noteID string, err error) {
 	repo := ""
 	if in.thought.IssueRepo != nil {
 		repo = strings.TrimSpace(*in.thought.IssueRepo)
@@ -51,9 +51,13 @@ func appendDecisionNote(ctx context.Context, in decisionEffectInput) (string, er
 	}
 	st, err := issuestore.Open(ctx, repo)
 	if err != nil {
-		return "", fmt.Errorf("fabrik: decision note skipped (open issue store: %v)", err)
+		return "", fmt.Errorf("fabrik: decision note skipped (open issue store: %w)", err)
 	}
-	defer st.Close()
+	defer func() {
+		if cerr := st.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Canvas decision: %s → %s (%s)", in.thought.Title, in.winner.Name, in.winner.ID)
@@ -71,7 +75,7 @@ func appendDecisionNote(ctx context.Context, in decisionEffectInput) (string, er
 	}
 	note, err := st.Note(ctx, strings.TrimSpace(*in.thought.IssueID), b.String())
 	if err != nil {
-		return "", fmt.Errorf("fabrik: decision note failed: %v", err)
+		return "", fmt.Errorf("fabrik: decision note failed: %w", err)
 	}
 	return note.ID, nil
 }
@@ -110,7 +114,7 @@ func saveDecisionMemory(ctx context.Context, in decisionEffectInput) (string, er
 	}
 	o, err := memory.Save(ctx, memory.SaveOptions{Title: title, Body: b.String(), Kind: "decision"})
 	if err != nil {
-		return "", fmt.Errorf("fabrik: decision memory skipped: %v", err)
+		return "", fmt.Errorf("fabrik: decision memory skipped: %w", err)
 	}
 	return o.ID, nil
 }

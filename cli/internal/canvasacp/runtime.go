@@ -17,6 +17,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
+	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 )
 
 const canvasRuntimeDirName = "canvas-runtime"
@@ -27,6 +28,8 @@ const canvasRuntimeDirName = "canvas-runtime"
 const FabrikMCPAgentEnv = "FABRIK_MCP_AGENT"
 
 // CanvasPrimaryAgents lists the dedicated non-code primary agents available in Canvas Chat.
+//
+//nolint:gochecknoglobals // agent allow-list, intentionally package-level and read-only.
 var CanvasPrimaryAgents = []string{
 	"canvas",
 	"discuss",
@@ -35,6 +38,8 @@ var CanvasPrimaryAgents = []string{
 }
 
 // CanvasSubagents lists the specialized non-code subagents available in Canvas Chat.
+//
+//nolint:gochecknoglobals // agent allow-list, intentionally package-level and read-only.
 var CanvasSubagents = []string{
 	"canvas-planner",
 	"canvas-tasks",
@@ -45,13 +50,19 @@ var CanvasSubagents = []string{
 	"visualize",
 }
 
-// RuntimeProfile isolates a per-build subagent allowlist, fast model tier, and per-subagent models.
+// RuntimeProfile isolates a per-build subagent allowlist, fast model tier, per-subagent models,
+// and per-session skill/MCP enablement overrides.
 type RuntimeProfile struct {
-	Agent               string
-	AllowedSubagents    []string
-	HasAllowedSubagents bool
-	FastModel           string
 	SubagentModels      map[string]string
+	SkillBodies         map[string]string
+	MCPOverrides        map[string]bool
+	Agent               string
+	FastModel           string
+	AllowedSubagents    []string
+	EnabledSkills       []string
+	DisabledSkills      []string
+	MCPServers          []RuntimeMCPServer
+	HasAllowedSubagents bool
 }
 
 func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
@@ -66,12 +77,37 @@ func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
 			}
 		}
 	}
+	var mcpOv map[string]bool
+	if len(h.MCPOverrides) > 0 {
+		mcpOv = make(map[string]bool, len(h.MCPOverrides))
+		for k, v := range h.MCPOverrides {
+			clean := strings.TrimSpace(k)
+			if clean != "" {
+				mcpOv[clean] = v
+			}
+		}
+	}
+	var skillBodies map[string]string
+	if len(h.SkillBodies) > 0 {
+		skillBodies = make(map[string]string, len(h.SkillBodies))
+		for k, v := range h.SkillBodies {
+			clean := strings.TrimSpace(k)
+			if clean != "" {
+				skillBodies[clean] = v
+			}
+		}
+	}
 	return RuntimeProfile{
 		Agent:               strings.TrimSpace(h.Agent),
 		AllowedSubagents:    append([]string(nil), h.AllowedSubagents...),
 		HasAllowedSubagents: h.HasAllowedSubagents,
 		FastModel:           strings.TrimSpace(h.FastModel),
 		SubagentModels:      models,
+		EnabledSkills:       append([]string(nil), h.EnabledSkills...),
+		DisabledSkills:      append([]string(nil), h.DisabledSkills...),
+		SkillBodies:         skillBodies,
+		MCPOverrides:        mcpOv,
+		MCPServers:          append([]RuntimeMCPServer(nil), h.MCPServers...),
 	}
 }
 
@@ -90,7 +126,8 @@ func normalizeProfileSubagents(in []string) []string {
 
 func profileKey(p RuntimeProfile) string {
 	fm := strings.TrimSpace(p.FastModel)
-	if !p.HasAllowedSubagents && fm == "" && len(p.SubagentModels) == 0 {
+	if !p.HasAllowedSubagents && fm == "" && len(p.SubagentModels) == 0 &&
+		len(p.EnabledSkills) == 0 && len(p.DisabledSkills) == 0 && len(p.MCPOverrides) == 0 {
 		return ""
 	}
 	subs := append([]string(nil), normalizeProfileSubagents(p.AllowedSubagents)...)
@@ -104,7 +141,26 @@ func profileKey(p RuntimeProfile) string {
 		}
 	}
 	sort.Strings(modelPairs)
-	sum := sha256.Sum256([]byte(strings.Join(subs, ",") + "\x00" + fm + "\x00" + strings.Join(modelPairs, ",")))
+	enSkills := append([]string(nil), p.EnabledSkills...)
+	sort.Strings(enSkills)
+	disSkills := append([]string(nil), p.DisabledSkills...)
+	sort.Strings(disSkills)
+	mcpPairs := make([]string, 0, len(p.MCPOverrides))
+	for k, v := range p.MCPOverrides {
+		if clean := strings.TrimSpace(k); clean != "" {
+			mcpPairs = append(mcpPairs, fmt.Sprintf("%s=%t", clean, v))
+		}
+	}
+	sort.Strings(mcpPairs)
+	payload := strings.Join([]string{
+		strings.Join(subs, ","),
+		fm,
+		strings.Join(modelPairs, ","),
+		strings.Join(enSkills, ","),
+		strings.Join(disSkills, ","),
+		strings.Join(mcpPairs, ","),
+	}, "\x00")
+	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:6])
 }
 
@@ -131,16 +187,20 @@ func filterScoutSubagents(subagents []string) []string {
 // MaterializeRuntime writes isolated canvas agent configs under
 // ~/.fabrik/canvas-runtime (FABRIK_CANVAS_DIR honored). Returns the config
 // root for the provider and a cleanup func (noop for the persistent layout).
-func MaterializeRuntime(ctx context.Context, provider Provider, boardID, repoPath string) (dir string, cleanup func(), err error) {
+func MaterializeRuntime(
+	ctx context.Context, provider Provider, boardID, repoPath string,
+) (dir string, cleanup func(), err error) {
 	return MaterializeRuntimeWithProfile(ctx, provider, boardID, repoPath, RuntimeProfile{})
 }
 
 // MaterializeRuntimeWithProfile writes isolated canvas + build orchestration configs
 // under ~/.fabrik/canvas-runtime (or a profile subdirectory when a custom
 // subagent allowlist or fast model is active).
-func MaterializeRuntimeWithProfile(ctx context.Context, provider Provider, boardID, repoPath string, profile RuntimeProfile) (dir string, cleanup func(), err error) {
-	if err := ctx.Err(); err != nil {
-		return "", nil, err
+func MaterializeRuntimeWithProfile(
+	ctx context.Context, provider Provider, boardID, repoPath string, profile RuntimeProfile,
+) (dir string, cleanup func(), err error) {
+	if cerr := ctx.Err(); cerr != nil {
+		return "", nil, cerr
 	}
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
@@ -166,7 +226,7 @@ func MaterializeRuntimeWithProfile(ctx context.Context, provider Provider, board
 		if key != "" {
 			dir = filepath.Join(root, "cursor-profiles", key)
 		}
-		if err := os.MkdirAll(filepath.Join(root, "cursor-workspace"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, "cursor-workspace"), 0o750); err != nil {
 			return "", nil, err
 		}
 		if err := writeCursorCanvasRuntime(dir, repoPath, profile); err != nil {
@@ -177,7 +237,7 @@ func MaterializeRuntimeWithProfile(ctx context.Context, provider Provider, board
 		if key != "" {
 			dir = filepath.Join(root, "antigravity-profiles", key)
 		}
-		if err := os.MkdirAll(filepath.Join(root, "antigravity-workspace"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, "antigravity-workspace"), 0o750); err != nil {
 			return "", nil, err
 		}
 		if err := writeAntigravityCanvasRuntime(dir, repoPath, profile); err != nil {
@@ -188,7 +248,7 @@ func MaterializeRuntimeWithProfile(ctx context.Context, provider Provider, board
 		if key != "" {
 			dir = filepath.Join(root, "claude-profiles", key)
 		}
-		if err := os.MkdirAll(filepath.Join(root, "claude-workspace"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, "claude-workspace"), 0o750); err != nil {
 			return "", nil, err
 		}
 		if err := writeClaudeCanvasRuntime(dir, repoPath, profile); err != nil {
@@ -208,11 +268,12 @@ func fabrikBinBaseName() string {
 }
 
 func customFabrikCLIConfigPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
+	cfgPath, err := store.CustomCLIConfigPath()
+	if err != nil {
 		return ""
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".fabrik", "gui-cli.json"))
+	//nolint:gosec // G304: path comes from our own CLI config file.
+	raw, err := os.ReadFile(filepath.Clean(cfgPath))
 	if err != nil {
 		return ""
 	}
@@ -226,11 +287,11 @@ func customFabrikCLIConfigPath() string {
 }
 
 func managedFabrikCLIBinPath(base string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
+	p, err := store.ManagedCLIBinPath(base)
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".fabrik", "bin", base)
+	return p
 }
 
 func orderedFabrikMCPCandidates(repoPath string) []string {
@@ -283,6 +344,11 @@ func orderedFabrikMCPCandidates(repoPath string) []string {
 	return out
 }
 
+// ResolveFabrikMCPBin picks the fabrik CLI used to spawn the Fabrik MCP server.
+func ResolveFabrikMCPBin(repoPath string) string {
+	return resolveFabrikMCPBin(repoPath)
+}
+
 // resolveFabrikMCPBin picks the fabrik CLI used to spawn the Fabrik MCP server.
 func resolveFabrikMCPBin(repoPath string) string {
 	for _, p := range orderedFabrikMCPCandidates(repoPath) {
@@ -294,21 +360,142 @@ func resolveFabrikMCPBin(repoPath string) string {
 }
 
 func fabrikMCPEntry(repoPath string) map[string]any {
+	return fabrikMCPEntryWithEnabled(repoPath, true)
+}
+
+func fabrikMCPEntryWithEnabled(repoPath string, enabled bool) map[string]any {
 	bin := resolveFabrikMCPBin(repoPath)
 	mcpEnv := map[string]string{"FABRIK_MCP_TOOLS": "all", FabrikMCPAgentEnv: "1"}
 	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
 		mcpEnv["FABRIK_CANVAS_DIR"] = canvasDir
 	}
+	if st := trimproxy.DefaultManager.Status(); st.InEnabled {
+		mcpEnv["FABRIK_TRIM2_MODE"] = st.InMode
+	}
 	return map[string]any{
 		"type":        "local",
 		"command":     []string{bin, "mcp"},
-		"enabled":     true,
+		"enabled":     enabled,
 		"environment": mcpEnv,
 	}
 }
 
+func isFabrikMCPEnabled(profile RuntimeProfile) bool {
+	if enabled, ok := profile.MCPOverrides["fabrik"]; ok {
+		return enabled
+	}
+	return true
+}
+
+func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[string]any {
+	servers := map[string]any{}
+	if isFabrikMCPEnabled(profile) {
+		bin := resolveFabrikMCPBin(repoPath)
+		envMap := map[string]string{
+			"FABRIK_MCP_TOOLS": "all",
+			FabrikMCPAgentEnv:  "1",
+		}
+		if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
+			envMap["FABRIK_CANVAS_DIR"] = canvasDir
+		}
+		servers["fabrik"] = map[string]any{
+			"command": bin,
+			"args":    []string{"mcp"},
+			"env":     envMap,
+		}
+	}
+	for _, srv := range profile.MCPServers {
+		name := strings.TrimSpace(srv.Name)
+		if name == "" || strings.EqualFold(name, "fabrik") {
+			continue
+		}
+		enabled := srv.Enabled
+		if ov, ok := profile.MCPOverrides[name]; ok {
+			enabled = ov
+		}
+		if !enabled {
+			continue
+		}
+		if entry, ok := customMCPServerEntry(srv); ok {
+			servers[name] = entry
+		}
+	}
+	return servers
+}
+
+// customMCPServerEntry converts one profile MCP server to its config entry,
+// reporting false when it has neither URL nor command.
+func customMCPServerEntry(srv RuntimeMCPServer) (map[string]any, bool) {
+	entry := map[string]any{}
+	if strings.TrimSpace(srv.URL) != "" {
+		entry["url"] = strings.TrimSpace(srv.URL)
+		if len(srv.Headers) > 0 {
+			entry["headers"] = srv.Headers
+		}
+		return entry, true
+	}
+	if len(srv.Command) == 0 {
+		return nil, false
+	}
+	entry["command"] = srv.Command[0]
+	if len(srv.Command) > 1 {
+		entry["args"] = srv.Command[1:]
+	}
+	if len(srv.Env) > 0 {
+		entry["env"] = srv.Env
+	}
+	return entry, true
+}
+
+func syncRuntimeSkills(skillsDir string, profile RuntimeProfile, bundleStyle bool) error {
+	if len(profile.EnabledSkills) == 0 && len(profile.DisabledSkills) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(skillsDir, 0o750); err != nil {
+		return err
+	}
+	for _, id := range profile.DisabledSkills {
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			continue
+		}
+		if bundleStyle {
+			if err := os.RemoveAll(filepath.Join(skillsDir, clean)); err != nil {
+				return err
+			}
+		} else if err := removeDisabledAgent(filepath.Join(skillsDir, clean+".md")); err != nil {
+			return err
+		}
+	}
+	for _, id := range profile.EnabledSkills {
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			continue
+		}
+		body := strings.TrimSpace(profile.SkillBodies[clean])
+		if body == "" {
+			continue
+		}
+		if bundleStyle {
+			dir := filepath.Join(skillsDir, clean)
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return err
+			}
+			if err := writeFileIfChanged(filepath.Join(dir, "SKILL.md"), []byte(body+"\n"), 0o644); err != nil {
+				return err
+			}
+		} else {
+			if err := writeFileIfChanged(filepath.Join(skillsDir, clean+".md"), []byte(body+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func writeFileIfChanged(path string, data []byte, perm os.FileMode) error {
-	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+	//nolint:gosec // G304: path is built from our own runtime/config dirs plus fixed file names.
+	if existing, err := os.ReadFile(filepath.Clean(path)); err == nil && bytes.Equal(existing, data) {
 		return nil
 	}
 	return os.WriteFile(path, data, perm)
@@ -328,22 +515,38 @@ func runtimeEnv(provider Provider, dir string) []string {
 			env = append(env, "OPENCODE_CONFIG_CONTENT="+string(override))
 		}
 	}
+	if st := trimproxy.DefaultManager.Status(); st.Running && st.BaseURL != "" {
+		env = append(env,
+			"ANTHROPIC_BASE_URL="+st.BaseURL,
+			"OPENAI_BASE_URL="+st.BaseURL,
+		)
+		if st.InEnabled {
+			env = append(env, "FABRIK_TRIM2_MODE="+st.InMode)
+		}
+	}
 	return env
 }
 
 func writeCursorCanvasRuntime(dir, repoPath string, profile RuntimeProfile) error {
 	agentsDir := filepath.Join(dir, "agents")
-	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentsDir, 0o750); err != nil {
 		return err
 	}
 	pluginDir := filepath.Join(dir, ".cursor-plugin")
-	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+	if err := os.MkdirAll(pluginDir, 0o750); err != nil {
 		return err
 	}
-	if err := writeFileIfChanged(filepath.Join(pluginDir, "plugin.json"), []byte(cursorCanvasPluginJSON()), 0o644); err != nil {
+	if err := writeFileIfChanged(
+		filepath.Join(pluginDir, "plugin.json"), []byte(cursorCanvasPluginJSON()), 0o644,
+	); err != nil {
 		return err
 	}
-	if err := writeFileIfChanged(filepath.Join(dir, "mcp.json"), []byte(cursorCanvasMCPJSON(repoPath)), 0o644); err != nil {
+	if err := writeFileIfChanged(
+		filepath.Join(dir, "mcp.json"), []byte(cursorCanvasMCPJSON(repoPath, profile)), 0o644,
+	); err != nil {
+		return err
+	}
+	if err := syncRuntimeSkills(filepath.Join(dir, "skills"), profile, true); err != nil {
 		return err
 	}
 	for _, spec := range openCodeCanvasAgentSpecs("default", profile) {
@@ -361,12 +564,29 @@ func writeCursorCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 }
 
 func writeCursorBuildAgents(agentsDir string, profile RuntimeProfile) error {
+	return writeBuildAgents(agentsDir, profile, agentRenderer{
+		primary: func(d agentdef.Def) string { return d.Cursor() },
+		sub: func(d agentdef.Def, model, fast string) string {
+			return d.CursorWithModel(model, fast)
+		},
+	})
+}
+
+// agentRenderer renders one build agent definition to its markdown file body.
+type agentRenderer struct {
+	primary func(d agentdef.Def) string
+	sub     func(d agentdef.Def, model, fast string) string
+}
+
+// writeBuildAgents writes the primary and enabled subagent definitions using
+// render to produce each file body.
+func writeBuildAgents(agentsDir string, profile RuntimeProfile, render agentRenderer) error {
 	for _, primary := range []string{agentdef.BuildOrchestratorOrchestrator, agentdef.BuildOrchestratorBuild} {
 		d, err := agentdef.Load(primary)
 		if err != nil {
 			return err
 		}
-		if err := writeFileIfChanged(filepath.Join(agentsDir, primary+".md"), []byte(d.Cursor()), 0o644); err != nil {
+		if err := writeFileIfChanged(filepath.Join(agentsDir, primary+".md"), []byte(render.primary(d)), 0o644); err != nil {
 			return err
 		}
 	}
@@ -377,17 +597,27 @@ func writeCursorBuildAgents(agentsDir string, profile RuntimeProfile) error {
 	for _, name := range agentdef.BuildSubagents {
 		target := filepath.Join(agentsDir, name+".md")
 		if !enabled[name] {
-			_ = os.Remove(target)
+			if err := removeDisabledAgent(target); err != nil {
+				return err
+			}
 			continue
 		}
 		d, err := agentdef.Load(name)
 		if err != nil {
 			return err
 		}
-		rendered := d.CursorWithModel(profile.SubagentModels[name], profile.FastModel)
+		rendered := render.sub(d, profile.SubagentModels[name], profile.FastModel)
 		if err := writeFileIfChanged(target, []byte(rendered), 0o644); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// removeDisabledAgent deletes a stale agent file. A missing file is not an error.
+func removeDisabledAgent(target string) error {
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
@@ -402,26 +632,21 @@ func cursorCanvasPluginJSON() string {
 `
 }
 
-func cursorCanvasMCPJSON(repoPath string) string {
-	bin := resolveFabrikMCPBin(repoPath)
+func cursorCanvasMCPJSON(repoPath string, profile RuntimeProfile) string {
 	doc := map[string]any{
-		"mcpServers": map[string]any{
-			"fabrik": map[string]any{
-				"command": bin,
-				"args":    []string{"mcp"},
-				"env": map[string]string{
-					"FABRIK_MCP_TOOLS": "all",
-					FabrikMCPAgentEnv:  "1",
-				},
-			},
-		},
+		"mcpServers": buildStandardMCPServersMap(repoPath, profile),
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return `{"mcpServers":{"fabrik":{"command":"fabrik","args":["mcp"],"env":{"FABRIK_MCP_TOOLS":"all","FABRIK_MCP_AGENT":"1"}}}}`
+		return fallbackCanvasMCPJSON
 	}
 	return string(raw) + "\n"
 }
+
+// fallbackCanvasMCPJSON is returned when marshalling the MCP map fails,
+// which cannot happen for these plain values.
+const fallbackCanvasMCPJSON = `{"mcpServers":{"fabrik":{"command":"fabrik","args":["mcp"],` +
+	`"env":{"FABRIK_MCP_TOOLS":"all","FABRIK_MCP_AGENT":"1"}}}}` + "\n"
 
 func cursorCanvasAgentFile(name, desc, body string, readonly bool) string {
 	if strings.TrimSpace(desc) == "" {

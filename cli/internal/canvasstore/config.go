@@ -20,45 +20,63 @@ const (
 
 // CanvasConfig is the full persisted Canvas sidecar configuration.
 type CanvasConfig struct {
-	ACP        ACPConfig                `json:"acp"`
-	Build      BuildOrchestrationConfig `json:"build"`
-	Decision   DecisionConfig           `json:"decision"`
-	Classifier LocalClassifierConfig    `json:"classifier"`
-	Rubric     RubricConfig             `json:"rubric"`
+	Decision    DecisionConfig           `json:"decision"`
+	RTK         RTKConfig                `json:"rtk"`
+	ACP         ACPConfig                `json:"acp"`
+	Compression CompressionConfig        `json:"compression"`
+	Build       BuildOrchestrationConfig `json:"build"`
+	Rubric      RubricConfig             `json:"rubric"`
+	Classifier  LocalClassifierConfig    `json:"classifier"`
+}
+
+// RTKConfig controls bundled/managed rtk (Rust Token Killer) PATH injection and rewriting.
+type RTKConfig struct {
+	BinaryPath           string `json:"binary_path"`
+	Enabled              bool   `json:"enabled"`
+	AutoRewriteWorkflows bool   `json:"auto_rewrite_workflows"`
+	UltraCompact         bool   `json:"ultra_compact"`
+}
+
+// CompressionConfig controls opt-in input (trim2) and output (Caveman) compression.
+type CompressionConfig struct {
+	InMode     string `json:"in_mode"`
+	OutMode    string `json:"out_mode"`
+	InEnabled  bool   `json:"in_enabled"`
+	OutEnabled bool   `json:"out_enabled"`
 }
 
 // BuildOrchestrationConfig holds default build orchestrator and subagent settings.
 type BuildOrchestrationConfig struct {
-	DefaultOrchestrator string            `json:"default_orchestrator"`
-	DefaultSubagents    []string          `json:"default_subagents"`
-	FastSubagentModel   string            `json:"fast_subagent_model,omitempty"`
 	SubagentModels      map[string]string `json:"subagent_models,omitempty"`
+	DefaultOrchestrator string            `json:"default_orchestrator"`
+	FastSubagentModel   string            `json:"fast_subagent_model,omitempty"`
+	DefaultSubagents    []string          `json:"default_subagents"`
 	MaxRetries          int               `json:"max_retries"`
 }
 
 // ACPConfig holds agent provider defaults and per-provider overrides.
 type ACPConfig struct {
+	Providers         map[string]ACPProviderConfig `json:"providers"`
 	DefaultProvider   string                       `json:"default_provider"`
 	DefaultAgent      string                       `json:"default_agent,omitempty"`
 	DefaultAccessMode string                       `json:"default_access_mode,omitempty"`
 	TimeoutSeconds    int                          `json:"timeout_seconds"`
-	Providers         map[string]ACPProviderConfig `json:"providers"`
 }
 
 // ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude).
 type ACPProviderConfig struct {
-	Enabled         bool              `json:"enabled"`
+	Env             map[string]string `json:"env"`
 	BinaryPath      string            `json:"binary_path"`
 	DefaultModel    string            `json:"default_model"`
-	ThinkingEnabled bool              `json:"thinking_enabled"`
 	ThinkingLevel   string            `json:"thinking_level"`
-	TitleEnabled    bool              `json:"title_enabled"`
 	TitleModel      string            `json:"title_model"`
 	ModelAccess     string            `json:"model_access,omitempty"`
 	DisabledModels  []string          `json:"disabled_models,omitempty"`
 	EnabledModels   []string          `json:"enabled_models,omitempty"`
 	ExtraArgs       []string          `json:"extra_args"`
-	Env             map[string]string `json:"env"`
+	Enabled         bool              `json:"enabled"`
+	ThinkingEnabled bool              `json:"thinking_enabled"`
+	TitleEnabled    bool              `json:"title_enabled"`
 }
 
 // Thinking level canonical values.
@@ -129,61 +147,63 @@ func (p ACPProviderConfig) IsModelEnabled(modelID string) bool {
 
 // DecisionConfig selects decision models and their API settings.
 type DecisionConfig struct {
-	DefaultModel        string                        `json:"default_model"`
-	AutoFallbackToLocal bool                          `json:"auto_fallback_to_local"`
 	Models              map[string]DecisionModelConfig `json:"models"`
+	DefaultModel        string                         `json:"default_model"`
+	AutoFallbackToLocal bool                           `json:"auto_fallback_to_local"`
 }
 
 // DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-1).
 type DecisionModelConfig struct {
-	Enabled           bool    `json:"enabled"`
-	ModelID           string  `json:"model_id"`
-	Endpoint          string  `json:"endpoint"`
-	APIKeyEnv         string  `json:"api_key_env"`
-	APIKey            string  `json:"api_key,omitempty"`
+	ModelID            string  `json:"model_id"`
+	Endpoint           string  `json:"endpoint"`
+	APIKeyEnv          string  `json:"api_key_env"`
+	APIKey             string  `json:"api_key,omitempty"`
 	NoulType1Threshold float64 `json:"noul_type1_threshold"`
-	ConfidenceFloor   float64 `json:"confidence_floor"`
-	TimeoutMS         int     `json:"timeout_ms"`
+	ConfidenceFloor    float64 `json:"confidence_floor"`
+	TimeoutMS          int     `json:"timeout_ms"`
+	Enabled            bool    `json:"enabled"`
 }
 
 // DecisionModelConfigPublic is returned to clients with secrets masked.
 type DecisionModelConfigPublic struct {
-	Enabled            bool    `json:"enabled"`
 	ModelID            string  `json:"model_id"`
 	Endpoint           string  `json:"endpoint"`
 	APIKeyEnv          string  `json:"api_key_env"`
-	APIKeySet          bool    `json:"api_key_set"`
 	APIKeyPreview      string  `json:"api_key_preview,omitempty"`
 	NoulType1Threshold float64 `json:"noul_type1_threshold"`
 	ConfidenceFloor    float64 `json:"confidence_floor"`
 	TimeoutMS          int     `json:"timeout_ms"`
+	Enabled            bool    `json:"enabled"`
+	APIKeySet          bool    `json:"api_key_set"`
 }
 
 // CanvasConfigPublic is CanvasConfig with API keys stripped for UI reads.
 type CanvasConfigPublic struct {
-	ACP        ACPConfig                `json:"acp"`
-	Build      BuildOrchestrationConfig `json:"build"`
-	Decision   DecisionConfigPublic     `json:"decision"`
-	Classifier LocalClassifierConfig    `json:"classifier"`
-	Rubric     RubricConfig             `json:"rubric"`
+	Decision    DecisionConfigPublic     `json:"decision"`
+	RTK         RTKConfig                `json:"rtk"`
+	ACP         ACPConfig                `json:"acp"`
+	Compression CompressionConfig        `json:"compression"`
+	Build       BuildOrchestrationConfig `json:"build"`
+	Rubric      RubricConfig             `json:"rubric"`
+	Classifier  LocalClassifierConfig    `json:"classifier"`
 }
 
 // DecisionConfigPublic masks stored API keys.
 type DecisionConfigPublic struct {
-	DefaultModel        string                            `json:"default_model"`
-	AutoFallbackToLocal bool                              `json:"auto_fallback_to_local"`
 	Models              map[string]DecisionModelConfigPublic `json:"models"`
+	DefaultModel        string                               `json:"default_model"`
+	AutoFallbackToLocal bool                                 `json:"auto_fallback_to_local"`
 }
 
 // LocalClassifierConfig tunes graph + heuristic D01 classification.
 type LocalClassifierConfig struct {
-	FastPathConfidenceThreshold int      `json:"fast_path_confidence_threshold"`
-	RequireWorkingBackwardsType1 bool    `json:"require_working_backwards_for_type1"`
-	GraphCommunitiesThreshold   int      `json:"graph_communities_threshold"`
-	GraphImpactedThreshold      int      `json:"graph_impacted_threshold"`
-	Type1Keywords               []string `json:"type1_keywords"`
-	Type2Keywords               []string `json:"type2_keywords"`
-	MigrationPathPatterns       []string `json:"migration_path_patterns"`
+	Type1Keywords                []string `json:"type1_keywords"`
+	Type2Keywords                []string `json:"type2_keywords"`
+	MigrationPathPatterns        []string `json:"migration_path_patterns"`
+	FastPathConfidenceThreshold  int      `json:"fast_path_confidence_threshold"`
+	GraphCommunitiesThreshold    int      `json:"graph_communities_threshold"`
+	GraphImpactedThreshold       int      `json:"graph_impacted_threshold"`
+	RequireWorkingBackwardsType1 bool     `json:"require_working_backwards_for_type1"`
 }
 
 // RubricCriterion is one weighted trade-off dimension.
@@ -202,9 +222,9 @@ type RubricConfig struct {
 
 // SaveCanvasConfigInput carries optional secret merge flags from API callers.
 type SaveCanvasConfigInput struct {
-	Config           CanvasConfig
-	ClearAPIKey      map[string]bool `json:"-"`
-	APIKeyUpdates    map[string]string `json:"-"`
+	ClearAPIKey   map[string]bool   `json:"-"`
+	APIKeyUpdates map[string]string `json:"-"`
+	Config        CanvasConfig
 }
 
 func defaultType1Keywords() []string {
@@ -235,6 +255,20 @@ func defaultRubricCriteria() []RubricCriterion {
 	}
 }
 
+func defaultProviderConfig(binaryPath string) ACPProviderConfig {
+	return ACPProviderConfig{
+		Enabled:         true,
+		BinaryPath:      binaryPath,
+		ThinkingEnabled: true,
+		ThinkingLevel:   "auto",
+		TitleEnabled:    true,
+		ModelAccess:     "all",
+		DisabledModels:  []string{},
+		EnabledModels:   []string{},
+		Env:             map[string]string{},
+	}
+}
+
 // DefaultCanvasConfig returns factory defaults (not persisted).
 func DefaultCanvasConfig() CanvasConfig {
 	return CanvasConfig{
@@ -244,10 +278,10 @@ func DefaultCanvasConfig() CanvasConfig {
 			DefaultAccessMode: AccessModeFull,
 			TimeoutSeconds:    120,
 			Providers: map[string]ACPProviderConfig{
-				ACPProviderOpenCode:    {Enabled: true, BinaryPath: "opencode", ThinkingEnabled: true, ThinkingLevel: "auto", TitleEnabled: true, TitleModel: "", ModelAccess: "all", DisabledModels: []string{}, EnabledModels: []string{}, ExtraArgs: nil, Env: map[string]string{}},
-				ACPProviderCursor:      {Enabled: true, BinaryPath: "cursor-agent", ThinkingEnabled: true, ThinkingLevel: "auto", TitleEnabled: true, TitleModel: "", ModelAccess: "all", DisabledModels: []string{}, EnabledModels: []string{}, ExtraArgs: nil, Env: map[string]string{}},
-				ACPProviderAntigravity: {Enabled: true, BinaryPath: "agy", ThinkingEnabled: true, ThinkingLevel: "auto", TitleEnabled: true, TitleModel: "", ModelAccess: "all", DisabledModels: []string{}, EnabledModels: []string{}, ExtraArgs: nil, Env: map[string]string{}},
-				ACPProviderClaude:      {Enabled: true, BinaryPath: "claude", ThinkingEnabled: true, ThinkingLevel: "auto", TitleEnabled: true, TitleModel: "", ModelAccess: "all", DisabledModels: []string{}, EnabledModels: []string{}, ExtraArgs: nil, Env: map[string]string{}},
+				ACPProviderOpenCode:    defaultProviderConfig("opencode"),
+				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),
+				ACPProviderAntigravity: defaultProviderConfig("agy"),
+				ACPProviderClaude:      defaultProviderConfig("claude"),
 			},
 		},
 		Build: BuildOrchestrationConfig{
@@ -262,13 +296,15 @@ func DefaultCanvasConfig() CanvasConfig {
 			AutoFallbackToLocal: true,
 			Models: map[string]DecisionModelConfig{
 				DecisionModelLocal: {Enabled: true},
-				DecisionModelJev: {
+				DecisionModelJev: { //nolint:gosec // G101: env var names for hosted decision API keys, not credentials.
 					Enabled: true, ModelID: "jev-latest", Endpoint: defaultJevEndpoint,
+					//nolint:gosec // G101: env var name for the hosted decision API key, not a credential.
 					APIKeyEnv: "TYPESAFE_API_KEY", NoulType1Threshold: 0.65,
 					ConfidenceFloor: 0.70, TimeoutMS: 15000,
 				},
-				DecisionModelGemini: {
+				DecisionModelGemini: { //nolint:gosec // G101: env var names for hosted decision API keys, not credentials.
 					Enabled: true, ModelID: "gemini-decision-1", Endpoint: defaultGeminiEndpoint,
+					//nolint:gosec // G101: env var name for the hosted decision API key, not a credential.
 					APIKeyEnv: "GEMINI_API_KEY", NoulType1Threshold: 0.65,
 					ConfidenceFloor: 0.70, TimeoutMS: 20000,
 				},
@@ -288,6 +324,18 @@ func DefaultCanvasConfig() CanvasConfig {
 			ScoreScaleMin:             1,
 			ScoreScaleMax:             5,
 			AutoScoreOptionsWithModel: true,
+		},
+		Compression: CompressionConfig{
+			InEnabled:  false,
+			InMode:     "smart_max",
+			OutEnabled: false,
+			OutMode:    "full",
+		},
+		RTK: RTKConfig{
+			Enabled:              true,
+			AutoRewriteWorkflows: true,
+			UltraCompact:         false,
+			BinaryPath:           "",
 		},
 	}
 }

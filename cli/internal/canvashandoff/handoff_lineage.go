@@ -26,7 +26,12 @@ func lineageParentID(e canvasstore.Edge, cur string) string {
 	}
 }
 
-func walkLineage(ctx context.Context, start string, edges []canvasstore.Edge, byID map[string]canvasstore.Thought) ([]LineageThought, error) {
+func walkLineage(
+	ctx context.Context,
+	start string,
+	edges []canvasstore.Edge,
+	byID map[string]canvasstore.Thought,
+) ([]LineageThought, error) {
 	seen := map[string]bool{start: true}
 	var out []LineageThought
 	queue := []string{start}
@@ -54,7 +59,11 @@ func walkLineage(ctx context.Context, start string, edges []canvasstore.Edge, by
 	return out, nil
 }
 
-func findParentFeature(start string, edges []canvasstore.Edge, byID map[string]canvasstore.Thought) *canvasstore.Thought {
+func findParentFeature(
+	start string,
+	edges []canvasstore.Edge,
+	byID map[string]canvasstore.Thought,
+) *canvasstore.Thought {
 	seen := map[string]bool{start: true}
 	queue := []string{start}
 	for len(queue) > 0 {
@@ -86,8 +95,8 @@ func collectDecisions(ctx context.Context, boardID string) (*DecisionGuardrail, 
 		if th.Kind != canvasstore.ThoughtKindDecision {
 			continue
 		}
-		rec, err := canvasstore.GetDecision(ctx, th.ID)
-		if err != nil || rec.SelectedBranchID == nil || strings.TrimSpace(*rec.SelectedBranchID) == "" {
+		rec, recErr := canvasstore.GetDecision(ctx, th.ID)
+		if recErr != nil || rec.SelectedBranchID == nil || strings.TrimSpace(*rec.SelectedBranchID) == "" {
 			continue
 		}
 		promoted = &DecisionGuardrail{
@@ -138,7 +147,7 @@ func verifyFileRefs(ctx context.Context, repo string, todo canvasstore.Thought, 
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: defaultGraphBudget, Nodes: defaultGraphNodes}
 	question := strings.TrimSpace(todo.Title + " " + todo.Body)
 
@@ -156,7 +165,9 @@ func verifyFileRefs(ctx context.Context, repo string, todo canvasstore.Thought, 
 			vr.Context360 = &c360
 			out = append(out, vr)
 			continue
-		} else if smart, serr := db.Smart(ctx, strings.TrimSpace(question+" "+sym), opts); serr == nil && len(smart.Extra.Groups) > 0 {
+		} else if smart, serr := db.Smart(
+			ctx, strings.TrimSpace(question+" "+sym), opts,
+		); serr == nil && len(smart.Extra.Groups) > 0 {
 			vr.Verified = true
 			vr.Smart = &smart
 			out = append(out, vr)
@@ -193,7 +204,7 @@ func issueFields(ctx context.Context, repo, issueID string) (acceptance, status 
 	if err != nil {
 		return "", "", err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	iss, err := st.Get(ctx, issueID)
 	if err != nil {
 		return "", "", err
@@ -212,45 +223,45 @@ func strPtrOrNil(s string) *string {
 func renderMarkdown(pkt ContextPacket) string {
 	var b strings.Builder
 	b.WriteString("# Execution Context Packet\n\n")
-	b.WriteString(fmt.Sprintf("**To-Do:** %s (%s)\n\n", pkt.Todo.Title, pkt.Todo.ID))
+	b.WriteString("**To-Do:** " + pkt.Todo.Title + " (" + pkt.Todo.ID + ")\n\n")
 	if pkt.IssueStatus != "" {
-		b.WriteString(fmt.Sprintf("**Issue status:** %s\n\n", pkt.IssueStatus))
+		b.WriteString("**Issue status:** " + pkt.IssueStatus + "\n\n")
 	}
 	if len(pkt.Lineage) > 0 {
 		b.WriteString("## Lineage\n\n")
 		for i := len(pkt.Lineage) - 1; i >= 0; i-- {
 			th := pkt.Lineage[i]
-			b.WriteString(fmt.Sprintf("- [%s] %s: %s\n", th.Kind, th.Title, th.ID))
+			b.WriteString("- [" + th.Kind + "] " + th.Title + ": " + th.ID + "\n")
 			if strings.TrimSpace(th.Body) != "" {
-				b.WriteString(fmt.Sprintf("  %s\n", th.Body))
+				b.WriteString("  " + th.Body + "\n")
 			}
 		}
 		b.WriteString("\n")
 	}
 	if pkt.Decision != nil {
 		b.WriteString("## Promoted decision (guardrails)\n\n")
-		b.WriteString(fmt.Sprintf("- %s (%s)\n", pkt.Decision.Title, pkt.Decision.ThoughtID))
+		b.WriteString("- " + pkt.Decision.Title + " (" + pkt.Decision.ThoughtID + ")\n")
 		if pkt.Decision.Reversibility != "" {
-			b.WriteString(fmt.Sprintf("- Reversibility: %s\n", pkt.Decision.Reversibility))
+			b.WriteString("- Reversibility: " + pkt.Decision.Reversibility + "\n")
 		}
 		if pkt.Decision.SelectedBranchID != nil {
-			b.WriteString(fmt.Sprintf("- Selected branch: %s\n", *pkt.Decision.SelectedBranchID))
+			b.WriteString("- Selected branch: " + *pkt.Decision.SelectedBranchID + "\n")
 		}
 		if strings.TrimSpace(pkt.Decision.DisagreeAndCommit) != "" {
-			b.WriteString(fmt.Sprintf("- Disagree and commit: %s\n", pkt.Decision.DisagreeAndCommit))
+			b.WriteString("- Disagree and commit: " + pkt.Decision.DisagreeAndCommit + "\n")
 		}
 		b.WriteString("\n")
 	}
 	if len(pkt.ArchivedBranches) > 0 {
 		b.WriteString("## Rejected branches (archived)\n\n")
 		for _, br := range pkt.ArchivedBranches {
-			b.WriteString(fmt.Sprintf("- %s: %s\n", br.Name, br.CommitRationale))
+			b.WriteString("- " + br.Name + ": " + br.CommitRationale + "\n")
 		}
 		b.WriteString("\n")
 	}
 	if pkt.ParentFeature != nil {
 		b.WriteString("## Parent feature\n\n")
-		b.WriteString(fmt.Sprintf("**%s** (%s)\n\n", pkt.ParentFeature.Title, pkt.ParentFeature.ID))
+		b.WriteString("**" + pkt.ParentFeature.Title + "** (" + pkt.ParentFeature.ID + ")\n\n")
 		if strings.TrimSpace(pkt.ParentFeature.Body) != "" {
 			b.WriteString(pkt.ParentFeature.Body + "\n\n")
 		}
@@ -264,11 +275,11 @@ func renderMarkdown(pkt ContextPacket) string {
 	if len(pkt.VerifiedFileRefs) > 0 {
 		b.WriteString("\n## Verified file refs\n\n")
 		for _, v := range pkt.VerifiedFileRefs {
-			b.WriteString(fmt.Sprintf("- `%s`", v.Ref))
+			b.WriteString("- `" + v.Ref + "`")
 			if v.Verified {
 				b.WriteString(" (verified)\n")
 			} else if v.SkipReason != "" {
-				b.WriteString(fmt.Sprintf(" (%s)\n", v.SkipReason))
+				b.WriteString(" (" + v.SkipReason + ")\n")
 			} else {
 				b.WriteString(" (unverified)\n")
 			}

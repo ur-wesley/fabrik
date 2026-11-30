@@ -36,6 +36,8 @@ func SupportsAutoAccess(p Provider) bool {
 	switch p {
 	case ProviderClaude, ProviderCursor, ProviderAntigravity:
 		return true
+	case ProviderOpenCode:
+		return false
 	default:
 		return false
 	}
@@ -44,15 +46,28 @@ func SupportsAutoAccess(p Provider) bool {
 // ModelInfo describes one model offered by a provider. Label is the
 // human-readable name shown in the model picker.
 type ModelInfo struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	// ReasoningMode: "effort" (levels via a separate effort setting, see ReasoningLevels),
-	// "variant" (level baked into the ID; siblings share Family), "none", or "" (unknown).
-	ReasoningMode   string   `json:"reasoning_mode,omitempty"`
-	ReasoningLevels []string `json:"reasoning_levels,omitempty"` // effort mode, ascending
-	Family          string   `json:"family,omitempty"`           // variant mode: ID with the level token removed
-	FamilyLabel     string   `json:"family_label,omitempty"`     // variant mode: Label with the level words removed
-	Reasoning       string   `json:"reasoning,omitempty"`        // variant mode: this ID's level; "default" when unsuffixed but has suffixed siblings
+	ID            string `json:"id"`
+	Label         string `json:"label"`
+	ReasoningMode string `json:"reasoning_mode,omitempty"`
+	// ReasoningMode: "effort" (levels via ReasoningLevels), "variant" (level
+	// baked into the ID; siblings share Family), "none", or "" (unknown).
+	Family          string   `json:"family,omitempty"`
+	FamilyLabel     string   `json:"family_label,omitempty"`
+	Reasoning       string   `json:"reasoning,omitempty"`
+	ReasoningLevels []string `json:"reasoning_levels,omitempty"`
+	ContextWindow   int      `json:"context_window,omitempty"`
+	MaxOutput       int      `json:"max_output,omitempty"`
+}
+
+// RuntimeMCPServer describes an MCP server passed into an isolated ACP runtime.
+type RuntimeMCPServer struct {
+	Env       map[string]string `json:"env,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"`
+	URL       string            `json:"url,omitempty"`
+	Command   []string          `json:"command,omitempty"`
+	Enabled   bool              `json:"enabled"`
 }
 
 // Reasoning modes carried by ModelInfo.ReasoningMode.
@@ -65,22 +80,27 @@ const (
 // SessionHandle identifies one live agent session on a board.
 // Scope carries the file/thought refs the agent may touch.
 type SessionHandle struct {
-	ID                string   `json:"id"`
-	Provider          Provider `json:"provider"`
-	BoardID           string   `json:"board_id"`
-	Model             string   `json:"model"`
-	Scope             []string `json:"scope,omitempty"`
-	ScopeContext      string   `json:"scope_context,omitempty"`
-	RepoPath          string   `json:"repo_path,omitempty"`
-	ProviderSessionID string   `json:"provider_session_id,omitempty"`
-	ThinkingLevel       string   `json:"thinking_level,omitempty"`
-	Agent               string   `json:"agent,omitempty"`
-	AccessMode          string   `json:"access_mode,omitempty"`
-	AllowedSubagents    []string          `json:"allowed_subagents,omitempty"`
-	HasAllowedSubagents bool              `json:"-"`
-	FastModel           string            `json:"fast_model,omitempty"`
-	SubagentModels      map[string]string `json:"subagent_models,omitempty"`
-	MaxRetries          int               `json:"max_retries,omitempty"`
+	SubagentModels      map[string]string  `json:"subagent_models,omitempty"`
+	SkillBodies         map[string]string  `json:"-"`
+	MCPOverrides        map[string]bool    `json:"mcp_overrides,omitempty"`
+	ID                  string             `json:"id"`
+	Provider            Provider           `json:"provider"`
+	BoardID             string             `json:"board_id"`
+	Model               string             `json:"model"`
+	ScopeContext        string             `json:"scope_context,omitempty"`
+	RepoPath            string             `json:"repo_path,omitempty"`
+	ProviderSessionID   string             `json:"provider_session_id,omitempty"`
+	ThinkingLevel       string             `json:"thinking_level,omitempty"`
+	Agent               string             `json:"agent,omitempty"`
+	AccessMode          string             `json:"access_mode,omitempty"`
+	FastModel           string             `json:"fast_model,omitempty"`
+	Scope               []string           `json:"scope,omitempty"`
+	AllowedSubagents    []string           `json:"allowed_subagents,omitempty"`
+	EnabledSkills       []string           `json:"enabled_skills,omitempty"`
+	DisabledSkills      []string           `json:"disabled_skills,omitempty"`
+	MCPServers          []RuntimeMCPServer `json:"-"`
+	MaxRetries          int                `json:"max_retries,omitempty"`
+	HasAllowedSubagents bool               `json:"-"`
 }
 
 // PatchOp is a canvas patch operation emitted by an ACP agent.
@@ -99,6 +119,7 @@ const (
 	PatchOpSort    PatchOp = "sort"
 )
 
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var patchOpList = "create|split|merge|move|link|update|delete|branch|cluster|sort"
 
 // Valid reports whether op is a known patch op.
@@ -114,20 +135,21 @@ func (op PatchOp) Valid() bool {
 
 // Patch event kinds for live agent activity streaming (Kind field).
 const (
-	EventKindText       = "text"
-	EventKindThinking   = "thinking"
-	EventKindToolStart  = "tool_start"
-	EventKindToolEnd    = "tool_end"
-	EventKindActivity   = "activity"
-	EventKindConfirm    = "confirm"
-	EventKindQuestion   = "question"
-	EventKindPermission = "permission"
+	EventKindText             = "text"
+	EventKindThinking         = "thinking"
+	EventKindToolStart        = "tool_start"
+	EventKindToolEnd          = "tool_end"
+	EventKindActivity         = "activity"
+	EventKindConfirm          = "confirm"
+	EventKindQuestion         = "question"
+	EventKindPermission       = "permission"
 	EventKindBoardDirty       = "board_dirty"
 	EventKindPatch            = "patch"
 	EventKindSuggestedActions = "suggested_actions"
 	EventKindError            = "error"
 )
 
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var patchEventKinds = EventKindText + "|" + EventKindThinking + "|" + EventKindToolStart + "|" +
 	EventKindToolEnd + "|" + EventKindActivity + "|" + EventKindConfirm + "|" +
 	EventKindQuestion + "|" + EventKindPermission + "|" +
@@ -142,24 +164,24 @@ type QuestionOption struct {
 
 // QuestionWhen conditionally shows a QuestionField based on another field's answer.
 type QuestionWhen struct {
+	Value any    `json:"value"`
 	Key   string `json:"key"`
 	Op    string `json:"op"`
-	Value any    `json:"value"`
 }
 
 // QuestionField describes one input field in an interactive agent question form.
 type QuestionField struct {
+	Default     any              `json:"default,omitempty"`
 	Key         string           `json:"key"`
 	Title       string           `json:"title,omitempty"`
 	Description string           `json:"description,omitempty"`
 	Type        string           `json:"type"`
-	Required    bool             `json:"required,omitempty"`
-	Hidden      bool             `json:"hidden,omitempty"`
 	Placeholder string           `json:"placeholder,omitempty"`
-	Default     any              `json:"default,omitempty"`
-	Custom      bool             `json:"custom,omitempty"`
 	Options     []QuestionOption `json:"options,omitempty"`
 	When        []QuestionWhen   `json:"when,omitempty"`
+	Required    bool             `json:"required,omitempty"`
+	Hidden      bool             `json:"hidden,omitempty"`
+	Custom      bool             `json:"custom,omitempty"`
 }
 
 // QuestionRequest describes an interactive form/question posed by an agent.
@@ -195,6 +217,8 @@ type SuggestedAction struct {
 // Reply-only events use Op == "" with a nil/empty Payload; patch events
 // MUST use a valid patch op with valid JSON payload (or Kind "patch" with op).
 type PatchEvent struct {
+	Question          *QuestionRequest   `json:"question,omitempty"`
+	Permission        *PermissionRequest `json:"permission,omitempty"`
 	Kind              string             `json:"kind,omitempty"`
 	TaskID            string             `json:"task_id,omitempty"`
 	Agent             string             `json:"agent,omitempty"`
@@ -202,17 +226,20 @@ type PatchEvent struct {
 	Title             string             `json:"title,omitempty"`
 	Status            string             `json:"status,omitempty"`
 	Detail            string             `json:"detail,omitempty"`
+	ProviderSessionID string             `json:"provider_session_id,omitempty"`
+	Reply             string             `json:"reply,omitempty"`
+	Op                PatchOp            `json:"op,omitempty"`
+	SuggestedActions  []SuggestedAction  `json:"suggested_actions,omitempty"`
+	Payload           json.RawMessage    `json:"payload,omitempty"`
 	TokensIn          int                `json:"tokens_in,omitempty"`
 	TokensOut         int                `json:"tokens_out,omitempty"`
+	ContextTokens     int                `json:"context_tokens,omitempty"`
+	ReasoningTokens   int                `json:"reasoning_tokens,omitempty"`
+	CacheReadTokens   int                `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens  int                `json:"cache_write_tokens,omitempty"`
+	CostUSD           float64            `json:"cost_usd,omitempty"`
 	Confirm           bool               `json:"confirm,omitempty"`
-	Question          *QuestionRequest   `json:"question,omitempty"`
-	Permission        *PermissionRequest `json:"permission,omitempty"`
-	SuggestedActions  []SuggestedAction  `json:"suggested_actions,omitempty"`
-	ProviderSessionID string             `json:"provider_session_id,omitempty"`
 	BoardDirty        bool               `json:"board_dirty,omitempty"`
-	Op                PatchOp            `json:"op,omitempty"`
-	Payload           json.RawMessage    `json:"payload,omitempty"`
-	Reply             string             `json:"reply,omitempty"`
 }
 
 func validActivityKind(kind string) bool {
@@ -231,19 +258,8 @@ func validActivityKind(kind string) bool {
 // events validate without op.
 func (e PatchEvent) Validate() error {
 	kind := strings.TrimSpace(e.Kind)
-	if kind != "" {
-		if !validActivityKind(kind) {
-			return fmt.Errorf("fabrik: invalid patch event kind %q (want %s)", kind, patchEventKinds)
-		}
-		if kind != EventKindPatch {
-			if e.Op != "" {
-				return fmt.Errorf("fabrik: activity kind %q must not carry op", kind)
-			}
-			if len(e.Payload) != 0 {
-				return fmt.Errorf("fabrik: activity kind %q must not carry payload", kind)
-			}
-			return nil
-		}
+	if kind != "" && kind != EventKindPatch {
+		return validateActivityEvent(e, kind)
 	}
 	if e.Op == "" {
 		if strings.TrimSpace(e.Reply) == "" {
@@ -262,6 +278,21 @@ func (e PatchEvent) Validate() error {
 	}
 	if !json.Valid(e.Payload) {
 		return fmt.Errorf("fabrik: invalid JSON payload for patch op %q", string(e.Op))
+	}
+	return nil
+}
+
+// validateActivityEvent checks kind-only activity events: the kind must be
+// known and the event must not carry an op or payload.
+func validateActivityEvent(e PatchEvent, kind string) error {
+	if !validActivityKind(kind) {
+		return fmt.Errorf("fabrik: invalid patch event kind %q (want %s)", kind, patchEventKinds)
+	}
+	if e.Op != "" {
+		return fmt.Errorf("fabrik: activity kind %q must not carry op", kind)
+	}
+	if len(e.Payload) != 0 {
+		return fmt.Errorf("fabrik: activity kind %q must not carry payload", kind)
 	}
 	return nil
 }

@@ -13,7 +13,10 @@ import (
 func scanBranch(row *sql.Row) (Branch, error) {
 	var b Branch
 	var parent sql.NullString
-	if err := row.Scan(&b.ID, &b.BoardID, &parent, &b.Name, &b.Status, &b.CommitRationale, &b.CreatedAt, &b.UpdatedAt); err != nil {
+	if err := row.Scan(
+		&b.ID, &b.BoardID, &parent, &b.Name, &b.Status,
+		&b.CommitRationale, &b.CreatedAt, &b.UpdatedAt,
+	); err != nil {
 		return Branch{}, err
 	}
 	b.ParentBranchID = strPtr(parent)
@@ -21,12 +24,15 @@ func scanBranch(row *sql.Row) (Branch, error) {
 }
 
 func scanBranchRows(rows *sql.Rows) ([]Branch, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Branch
 	for rows.Next() {
 		var b Branch
 		var parent sql.NullString
-		if err := rows.Scan(&b.ID, &b.BoardID, &parent, &b.Name, &b.Status, &b.CommitRationale, &b.CreatedAt, &b.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&b.ID, &b.BoardID, &parent, &b.Name, &b.Status,
+			&b.CommitRationale, &b.CreatedAt, &b.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		if parent.Valid {
@@ -55,8 +61,8 @@ func CreateBranch(ctx context.Context, boardID, name, parentBranchID, status str
 	}
 	defer releaseDB(db)
 
-	if ok, err := rowExists(ctx, db, "canvas_boards", boardID); err != nil {
-		return Branch{}, err
+	if ok, existsErr := rowExists(ctx, db, "canvas_boards", boardID); existsErr != nil {
+		return Branch{}, existsErr
 	} else if !ok {
 		return Branch{}, fmt.Errorf("fabrik: canvas board %s not found", boardID)
 	}

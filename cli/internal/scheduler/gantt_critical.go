@@ -10,31 +10,41 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
-func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, string) {
-	if len(bars) == 0 {
-		return 0, ""
+// critGraph is the dependency graph backing markCriticalPath.
+type critGraph struct {
+	idxByID map[string]int
+	preds   map[string][]string
+	succs   map[string][]string
+	inDeg   []int
+}
+
+func buildCritGraph(bars []FeatureGanttBar, deps []FeatureGanttDep) *critGraph {
+	g := &critGraph{
+		idxByID: make(map[string]int, len(bars)),
+		preds:   map[string][]string{},
+		succs:   map[string][]string{},
+		inDeg:   make([]int, len(bars)),
 	}
-	idxByID := map[string]int{}
 	for i := range bars {
-		idxByID[bars[i].ID] = i
+		g.idxByID[bars[i].ID] = i
 	}
-	preds := map[string][]string{}
-	succs := map[string][]string{}
-	inDeg := make([]int, len(bars))
 	for _, d := range deps {
-		idxA, okA := idxByID[d.FromBarID]
-		idxB, okB := idxByID[d.ToBarID]
+		idxA, okA := g.idxByID[d.FromBarID]
+		idxB, okB := g.idxByID[d.ToBarID]
 		if !okA || !okB || idxA == idxB {
 			continue
 		}
-		preds[d.ToBarID] = append(preds[d.ToBarID], d.FromBarID)
-		succs[d.FromBarID] = append(succs[d.FromBarID], d.ToBarID)
-		inDeg[idxB]++
+		g.preds[d.ToBarID] = append(g.preds[d.ToBarID], d.FromBarID)
+		g.succs[d.FromBarID] = append(g.succs[d.FromBarID], d.ToBarID)
+		g.inDeg[idxB]++
 	}
+	return g
+}
 
+func (g *critGraph) topoOrder(bars []FeatureGanttBar) []int {
 	var ready []int
 	for i := range bars {
-		if inDeg[i] == 0 {
+		if g.inDeg[i] == 0 {
 			ready = append(ready, i)
 		}
 	}
@@ -48,16 +58,7 @@ func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, stri
 	order := make([]int, 0, len(bars))
 	for len(order) < len(bars) {
 		if len(ready) == 0 {
-			var rem []int
-			for i := range bars {
-				if !seen[i] {
-					rem = append(rem, i)
-				}
-			}
-			sort.SliceStable(rem, func(i, j int) bool {
-				return bars[rem[i]].StartAt < bars[rem[j]].StartAt
-			})
-			ready = append(ready, rem[0])
+			ready = append(ready, g.firstUnseen(bars, seen))
 		}
 		cur := ready[0]
 		ready = ready[1:]
@@ -66,32 +67,48 @@ func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, stri
 		}
 		seen[cur] = true
 		order = append(order, cur)
-		for _, nxtID := range succs[bars[cur].ID] {
-			nIdx := idxByID[nxtID]
-			inDeg[nIdx]--
-			if inDeg[nIdx] <= 0 && !seen[nIdx] {
+		for _, nxtID := range g.succs[bars[cur].ID] {
+			nIdx := g.idxByID[nxtID]
+			g.inDeg[nIdx]--
+			if g.inDeg[nIdx] <= 0 && !seen[nIdx] {
 				ready = append(ready, nIdx)
 			}
 		}
 		sortReady()
 	}
+	return order
+}
 
-	dist := make([]int, len(bars))
-	parent := make([]int, len(bars))
+func (g *critGraph) firstUnseen(bars []FeatureGanttBar, seen []bool) int {
+	var rem []int
+	for i := range bars {
+		if !seen[i] {
+			rem = append(rem, i)
+		}
+	}
+	sort.SliceStable(rem, func(i, j int) bool {
+		return bars[rem[i]].StartAt < bars[rem[j]].StartAt
+	})
+	return rem[0]
+}
+
+// longestPathDist computes longest-path distances over a topological order.
+func longestPathDist(bars []FeatureGanttBar, g *critGraph, order []int) (
+	dist, parent []int, bestIdx int, maxEnd time.Time) {
+	dist = make([]int, len(bars))
+	parent = make([]int, len(bars))
 	for i := range parent {
 		parent[i] = -1
 	}
-
 	bestIdx, bestDist := -1, -1
-	var maxEnd time.Time
 	for _, idx := range order {
 		b := bars[idx]
 		if en, ok := parseTimeAny(b.EndAt); ok && en.After(maxEnd) {
 			maxEnd = en
 		}
 		bestPred, bestPredDist := -1, 0
-		for _, pID := range preds[b.ID] {
-			pIdx := idxByID[pID]
+		for _, pID := range g.preds[b.ID] {
+			pIdx := g.idxByID[pID]
 			if dist[pIdx] > bestPredDist {
 				bestPredDist = dist[pIdx]
 				bestPred = pIdx
@@ -104,6 +121,16 @@ func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, stri
 			bestIdx = idx
 		}
 	}
+	return dist, parent, bestIdx, maxEnd
+}
+
+func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, string) {
+	if len(bars) == 0 {
+		return 0, ""
+	}
+	g := buildCritGraph(bars, deps)
+	order := g.topoOrder(bars)
+	dist, parent, bestIdx, maxEnd := longestPathDist(bars, g, order)
 
 	critSet := map[string]bool{}
 	visited := map[int]bool{}
@@ -121,10 +148,15 @@ func markCriticalPath(bars []FeatureGanttBar, deps []FeatureGanttDep) (int, stri
 	if !maxEnd.IsZero() {
 		projectedFinish = formatTimeUTC(maxEnd)
 	}
+	bestDist := 0
+	if bestIdx >= 0 {
+		bestDist = dist[bestIdx]
+	}
 	return max(0, bestDist), projectedFinish
 }
 
-func appendIssueMilestones(milestones []FeatureGanttMilestone, th canvasstore.Thought, lane string, iss issuestore.Issue) []FeatureGanttMilestone {
+func appendIssueMilestones(milestones []FeatureGanttMilestone, th canvasstore.Thought,
+	lane string, iss issuestore.Issue) []FeatureGanttMilestone {
 	iid := iss.ID
 	add := func(id, kind, title, ts string) {
 		if _, ok := parseTimeAny(ts); !ok {
@@ -229,6 +261,18 @@ func buildLifecycleMilestones(ctx context.Context, gd *ganttData) []FeatureGantt
 	return milestones
 }
 
+// ganttRunLabel returns the display label for a run bucket ID.
+func ganttRunLabel(rid string) string {
+	switch rid {
+	case "adhoc":
+		return "Ad-hoc builds"
+	case "planned":
+		return "Planned (not yet queued)"
+	default:
+		return rid
+	}
+}
+
 func summarizeGanttRuns(bars []FeatureGanttBar) []FeatureGanttRunSummary {
 	byRun := map[string]*FeatureGanttRunSummary{}
 	order := []string{}
@@ -239,13 +283,7 @@ func summarizeGanttRuns(bars []FeatureGanttBar) []FeatureGanttRunSummary {
 		}
 		s, ok := byRun[rid]
 		if !ok {
-			label := rid
-			if rid == "adhoc" {
-				label = "Ad-hoc builds"
-			} else if rid == "planned" {
-				label = "Planned (not yet queued)"
-			}
-			s = &FeatureGanttRunSummary{RunID: rid, Label: label, StartAt: b.StartAt, EndAt: b.EndAt}
+			s = &FeatureGanttRunSummary{RunID: rid, Label: ganttRunLabel(rid), StartAt: b.StartAt, EndAt: b.EndAt}
 			byRun[rid] = s
 			order = append(order, rid)
 		}

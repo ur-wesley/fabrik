@@ -53,7 +53,9 @@ func TestQueueJobCancelDetailPreservedInErrorText(t *testing.T) {
 	defer cancel()
 	time.Sleep(2 * time.Millisecond)
 
-	detail := activityCancelDetail(parent, timed, fmt.Errorf("fabrik: read opencode events: %w", timed.Err()), "queue-build")
+	detail := activityCancelDetail(
+		parent, timed, fmt.Errorf("fabrik: read opencode events: %w", timed.Err()), "queue-build",
+	)
 	if !strings.Contains(detail, "timed out after 2h0m0s") {
 		t.Fatalf("detail %q missing timeout", detail)
 	}

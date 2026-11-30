@@ -6,36 +6,42 @@ import (
 	"strings"
 )
 
+type antigravityToolInfo struct {
+	Name       string          `json:"name"`
+	Error      string          `json:"error"`
+	Parameters json.RawMessage `json:"parameters"`
+	Output     json.RawMessage `json:"output"`
+}
+
+type antigravityStepUpdate struct {
+	ToolInfo        *antigravityToolInfo `json:"tool_info"`
+	ConversationID  string               `json:"conversation_id"`
+	State           string               `json:"state"`
+	StepType        string               `json:"step_type"`
+	TextDelta       string               `json:"text_delta"`
+	ThinkingDelta   string               `json:"thinking_delta"`
+	ThoughtDelta    string               `json:"thought_delta"`
+	ToolName        string               `json:"tool_name"`
+	Error           string               `json:"error"`
+	Usage           json.RawMessage      `json:"usage"`
+	StepIndex       int                  `json:"step_index"`
+	DurationSeconds float64              `json:"duration_seconds"`
+}
+
+type antigravityResult struct {
+	ConversationID  string          `json:"conversation_id"`
+	Status          string          `json:"status"`
+	Response        string          `json:"response"`
+	Error           string          `json:"error"`
+	Usage           json.RawMessage `json:"usage"`
+	DurationSeconds float64         `json:"duration_seconds"`
+}
+
 type antigravityStreamLine struct {
-	Event          string `json:"event"`
-	ConversationID string `json:"conversation_id"`
-	StepUpdate     *struct {
-		ConversationID  string          `json:"conversation_id"`
-		StepIndex       int             `json:"step_index"`
-		State           string          `json:"state"`
-		StepType        string          `json:"step_type"`
-		TextDelta       string          `json:"text_delta"`
-		ThinkingDelta   string          `json:"thinking_delta"`
-		ThoughtDelta    string          `json:"thought_delta"`
-		ToolName        string          `json:"tool_name"`
-		DurationSeconds float64         `json:"duration_seconds"`
-		Error           string          `json:"error"`
-		Usage           json.RawMessage `json:"usage"`
-		ToolInfo        *struct {
-			Name       string          `json:"name"`
-			Parameters json.RawMessage `json:"parameters"`
-			Output     json.RawMessage `json:"output"`
-			Error      string          `json:"error"`
-		} `json:"tool_info"`
-	} `json:"step_update"`
-	Result *struct {
-		ConversationID  string          `json:"conversation_id"`
-		Status          string          `json:"status"`
-		Response        string          `json:"response"`
-		Error           string          `json:"error"`
-		DurationSeconds float64         `json:"duration_seconds"`
-		Usage           json.RawMessage `json:"usage"`
-	} `json:"result"`
+	StepUpdate     *antigravityStepUpdate `json:"step_update"`
+	Result         *antigravityResult     `json:"result"`
+	Event          string                 `json:"event"`
+	ConversationID string                 `json:"conversation_id"`
 }
 
 type antigravityUsage struct {
@@ -93,25 +99,29 @@ func (d *LineDecoder) decodeAntigravityStreamLine(raw []byte) []PatchEvent {
 	}
 }
 
-func (d *LineDecoder) decodeAntigravityStepUpdate(su *struct {
-	ConversationID  string          `json:"conversation_id"`
-	StepIndex       int             `json:"step_index"`
-	State           string          `json:"state"`
-	StepType        string          `json:"step_type"`
-	TextDelta       string          `json:"text_delta"`
-	ThinkingDelta   string          `json:"thinking_delta"`
-	ThoughtDelta    string          `json:"thought_delta"`
-	ToolName        string          `json:"tool_name"`
-	DurationSeconds float64         `json:"duration_seconds"`
-	Error           string          `json:"error"`
-	Usage           json.RawMessage `json:"usage"`
-	ToolInfo        *struct {
-		Name       string          `json:"name"`
-		Parameters json.RawMessage `json:"parameters"`
-		Output     json.RawMessage `json:"output"`
-		Error      string          `json:"error"`
-	} `json:"tool_info"`
-}, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+// resolveMCPToolCall unwraps call_mcp_tool invocations to the real tool
+// name and its arguments map.
+func resolveMCPToolCall(
+	tool, rawName string, inputMap map[string]json.RawMessage,
+) (string, map[string]json.RawMessage) {
+	if tool != "call_mcp_tool" {
+		return rawName, inputMap
+	}
+	mcpTool := getJSONString(inputMap, "ToolName", "tool_name", "toolName")
+	if mcpTool == "" {
+		return rawName, inputMap
+	}
+	if argsRaw, ok := inputMap["Arguments"]; ok {
+		if argMap := parseInputMap(argsRaw); len(argMap) > 0 {
+			inputMap = argMap
+		}
+	}
+	return mcpTool, inputMap
+}
+
+func (d *LineDecoder) decodeAntigravityStepUpdate(
+	su *antigravityStepUpdate, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	stepType := strings.ToLower(strings.TrimSpace(su.StepType))
 	state := strings.ToUpper(strings.TrimSpace(su.State))
 	taskID := fmt.Sprintf("step-%d", su.StepIndex)
@@ -155,12 +165,7 @@ func (d *LineDecoder) decodeAntigravityStepUpdate(su *struct {
 
 func decodeAntigravityToolStep(
 	toolName string,
-	info *struct {
-		Name       string          `json:"name"`
-		Parameters json.RawMessage `json:"parameters"`
-		Output     json.RawMessage `json:"output"`
-		Error      string          `json:"error"`
-	},
+	info *antigravityToolInfo,
 	state, taskID string,
 	durationSec float64,
 	stepErr string,
@@ -182,18 +187,8 @@ func decodeAntigravityToolStep(
 	}
 	inputMap := parseInputMap(paramsRaw)
 	tool := strings.ToLower(rawName)
-	effectiveName := rawName
-	if tool == "call_mcp_tool" {
-		if mcpTool := getJSONString(inputMap, "ToolName", "tool_name", "toolName"); mcpTool != "" {
-			effectiveName = mcpTool
-			tool = strings.ToLower(mcpTool)
-			if argsRaw, ok := inputMap["Arguments"]; ok {
-				if argMap := parseInputMap(argsRaw); len(argMap) > 0 {
-					inputMap = argMap
-				}
-			}
-		}
-	}
+	effectiveName, inputMap := resolveMCPToolCall(tool, rawName, inputMap)
+	tool = strings.ToLower(effectiveName)
 	agent := detectAgent(tool, inputMap)
 	title := buildToolTitle(tool, "", "", inputMap)
 	if title == "" {
@@ -247,14 +242,9 @@ func decodeAntigravityToolStep(
 	}
 }
 
-func (d *LineDecoder) decodeAntigravityResult(res *struct {
-	ConversationID  string          `json:"conversation_id"`
-	Status          string          `json:"status"`
-	Response        string          `json:"response"`
-	Error           string          `json:"error"`
-	DurationSeconds float64         `json:"duration_seconds"`
-	Usage           json.RawMessage `json:"usage"`
-}, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+func (d *LineDecoder) decodeAntigravityResult(
+	res *antigravityResult, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	status := strings.ToUpper(strings.TrimSpace(res.Status))
 	if status == "ERROR" || strings.TrimSpace(res.Error) != "" {
 		detail := firstNonEmpty(res.Error, res.Response, "agent run failed")
@@ -282,7 +272,9 @@ func (d *LineDecoder) decodeAntigravityResult(res *struct {
 	return out
 }
 
-func antigravityUsageFinishEvent(raw json.RawMessage, taskID string, withSession func(PatchEvent) PatchEvent) (PatchEvent, bool) {
+func antigravityUsageFinishEvent(
+	raw json.RawMessage, taskID string, withSession func(PatchEvent) PatchEvent,
+) (PatchEvent, bool) {
 	var u antigravityUsage
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return PatchEvent{}, false
@@ -306,12 +298,15 @@ func antigravityUsageFinishEvent(raw json.RawMessage, taskID string, withSession
 		parts = append(parts, "cache "+formatCount(float64(u.CacheReadTokens)))
 	}
 	return withSession(PatchEvent{
-		Kind:      EventKindActivity,
-		Status:    "finish",
-		TaskID:    taskID,
-		Title:     "Step finished",
-		Detail:    strings.Join(parts, " · "),
-		TokensIn:  tokIn,
-		TokensOut: tokOut,
+		Kind:            EventKindActivity,
+		Status:          "finish",
+		TaskID:          taskID,
+		Title:           "Step finished",
+		Detail:          strings.Join(parts, " · "),
+		TokensIn:        tokIn,
+		TokensOut:       tokOut,
+		ContextTokens:   tokIn,
+		ReasoningTokens: u.ThinkingTokens,
+		CacheReadTokens: u.CacheReadTokens,
 	}), true
 }

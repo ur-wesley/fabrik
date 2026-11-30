@@ -117,7 +117,7 @@ func TestAnnotateAntigravityVariantFamilies(t *testing.T) {
 
 func TestAnnotateLabelCleanup(t *testing.T) {
 	got := annotateReasoningVariants([]ModelInfo{
-		{ID: "x-high", Label: "Zero​  Width​ Label"},
+		{ID: "x-high", Label: "Zero\u200b  Width\u200b Label"},
 	})
 	assert.Equal(t, "Zero Width Label", got[0].Label)
 }
@@ -129,7 +129,7 @@ func TestFamilyLabelFrom(t *testing.T) {
 		"Gemini 4 Neon (XHigh)":       "Gemini 4 Neon",
 		"Codex 5.3 Extra High":        "Codex 5.3",
 		"Codex 5.3 (Medium) Fast":     "Codex 5.3 Fast",
-		"Foo​ Max":                    "Foo",
+		"Foo\u200b Max":               "Foo",
 		"High":                        "High",
 		"Gemini 4 Hydrogen (Minimal)": "Gemini 4 Hydrogen",
 	}

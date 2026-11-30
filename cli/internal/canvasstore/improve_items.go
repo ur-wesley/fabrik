@@ -12,21 +12,21 @@ import (
 
 // ImproveItem is one async-improve suggestion.
 type ImproveItem struct {
-	ID            string  `json:"id"`
-	BoardID       string  `json:"board_id"`
-	RepoPath      string  `json:"repo_path"`
+	RootThoughtID *string `json:"root_thought_id,omitempty"`
+	IssueID       *string `json:"issue_id,omitempty"`
+	FilePath      string  `json:"file_path"`
 	Category      string  `json:"category"`
 	Title         string  `json:"title"`
 	Rationale     string  `json:"rationale"`
-	FilePath      string  `json:"file_path"`
-	LineStart     int     `json:"line_start"`
-	LineEnd       int     `json:"line_end"`
+	ID            string  `json:"id"`
 	CodeSnippet   string  `json:"code_snippet"`
 	Status        string  `json:"status"`
-	RootThoughtID *string `json:"root_thought_id,omitempty"`
-	IssueID       *string `json:"issue_id,omitempty"`
+	RepoPath      string  `json:"repo_path"`
+	BoardID       string  `json:"board_id"`
 	CreatedAt     string  `json:"created_at"`
 	UpdatedAt     string  `json:"updated_at"`
+	LineStart     int     `json:"line_start"`
+	LineEnd       int     `json:"line_end"`
 }
 
 // ImproveItemInput carries writable improve fields.
@@ -36,12 +36,12 @@ type ImproveItemInput struct {
 	Title         string
 	Rationale     string
 	FilePath      string
-	LineStart     int
-	LineEnd       int
 	CodeSnippet   string
 	Status        string
 	RootThoughtID string
 	IssueID       string
+	LineStart     int
+	LineEnd       int
 }
 
 func scanImproveItem(scan func(dest ...any) error) (ImproveItem, error) {
@@ -58,7 +58,7 @@ func scanImproveItem(scan func(dest ...any) error) (ImproveItem, error) {
 }
 
 func scanImproveItemRows(rows *sql.Rows) ([]ImproveItem, error) {
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []ImproveItem
 	for rows.Next() {
 		it, err := scanImproveItem(rows.Scan)
@@ -119,11 +119,12 @@ func CreateImproveItem(ctx context.Context, boardID string, in ImproveItemInput)
 	}
 	defer cleanup()
 
-	if err := requireNullExists(ctx, tx, "canvas_boards", "canvas board", sql.NullString{String: boardID, Valid: true}); err != nil {
-		return ImproveItem{}, err
+	boardRef := sql.NullString{String: boardID, Valid: true}
+	if reqErr := requireNullExists(ctx, tx, "canvas_boards", "canvas board", boardRef); reqErr != nil {
+		return ImproveItem{}, reqErr
 	}
-	if err := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", root); err != nil {
-		return ImproveItem{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", root); reqErr != nil {
+		return ImproveItem{}, reqErr
 	}
 	id, err := store.NewHashID("ci-")
 	if err != nil {
@@ -220,10 +221,10 @@ func UpdateImproveItem(ctx context.Context, id string, in ImproveItemInput) (Imp
 	if err != nil {
 		return ImproveItem{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
-	if err := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", root); err != nil {
-		return ImproveItem{}, err
+	if reqErr := requireNullExists(ctx, tx, "canvas_thoughts", "canvas thought", root); reqErr != nil {
+		return ImproveItem{}, reqErr
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE canvas_improve_items
@@ -237,8 +238,8 @@ func UpdateImproveItem(ctx context.Context, id string, in ImproveItemInput) (Imp
 	if err != nil {
 		return ImproveItem{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return ImproveItem{}, err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return ImproveItem{}, rowsErr
 	} else if n == 0 {
 		return ImproveItem{}, fmt.Errorf("fabrik: improve item %s not found", id)
 	}
@@ -268,8 +269,8 @@ func DeleteImproveItem(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return rowsErr
 	} else if n == 0 {
 		return fmt.Errorf("fabrik: improve item %s not found", id)
 	}

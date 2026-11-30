@@ -24,15 +24,17 @@ import (
 // openCodeServerClient talks to a running `opencode serve` HTTP+SSE instance.
 // Separated from subprocess management so httptest.Server can test it directly.
 type openCodeServerClient struct {
-	baseURL string
-	authHdr string
 	http    *http.Client
 	sseHTTP *http.Client
 	cmd     *exec.Cmd
+	reaped  chan struct{}
+	baseURL string
+	authHdr string
 	workDir string
 	cfgDir  string
 	mu      sync.Mutex
 	closed  bool
+	exited  bool
 }
 
 func newOpenCodeServerClient(baseURL, password string) *openCodeServerClient {
@@ -48,8 +50,10 @@ func newOpenCodeServerClient(baseURL, password string) *openCodeServerClient {
 	}
 }
 
-func startOpenCodeServer(ctx context.Context, bin, cfgDir, workDir string, env []string) (*openCodeServerClient, error) {
-	port, err := freeLocalPort()
+func startOpenCodeServer(
+	ctx context.Context, bin, cfgDir, workDir string, env []string,
+) (*openCodeServerClient, error) {
+	port, err := freeLocalPort(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: allocate opencode port: %w", err)
 	}
@@ -60,11 +64,16 @@ func startOpenCodeServer(ctx context.Context, bin, cfgDir, workDir string, env [
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	baseURL := "http://" + addr
 
-	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port))
+	//nolint:gosec // G204: managed local server binary with fixed args; no shell involved.
+	// The server outlives the start call (Close stops it), so the command
+	// is detached from request cancellation.
+	cmd := exec.CommandContext(
+		context.WithoutCancel(ctx), bin,
+		"serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port),
+	)
 	iexec.HideWindow(cmd)
 	cmd.Dir = workDir
-	merged := append(os.Environ(), env...)
-	merged = append(merged, "OPENCODE_SERVER_PASSWORD="+pw)
+	merged := iexec.MergeEnv(os.Environ(), append(append([]string(nil), env...), "OPENCODE_SERVER_PASSWORD="+pw))
 	cmd.Env = merged
 
 	var stderr bytes.Buffer
@@ -76,14 +85,21 @@ func startOpenCodeServer(ctx context.Context, bin, cfgDir, workDir string, env [
 	}
 
 	waitDone := make(chan error, 1)
-	go func() {
-		waitDone <- cmd.Wait()
-	}()
-
+	reaped := make(chan struct{})
 	client := newOpenCodeServerClient(baseURL, pw)
 	client.cmd = cmd
 	client.workDir = workDir
 	client.cfgDir = cfgDir
+	client.reaped = reaped
+
+	go func() {
+		werr := cmd.Wait()
+		client.mu.Lock()
+		client.exited = true
+		client.mu.Unlock()
+		close(reaped)
+		waitDone <- werr
+	}()
 
 	if err := client.waitReady(ctx, waitDone, &stderr); err != nil {
 		client.Close()
@@ -118,8 +134,8 @@ func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan er
 			c.applyAuth(req)
 			resp, err := c.http.Do(req)
 			if err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				cerr := resp.Body.Close()
+				if cerr == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 					return nil
 				}
 			}
@@ -155,19 +171,26 @@ func (c *openCodeServerClient) Close() {
 	}
 	c.closed = true
 	cmd := c.cmd
+	reaped := c.reaped
 	c.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+		//nolint:errcheck,gosec // best effort: the server may have exited already; Close has nowhere to report this.
+		cmd.Process.Kill()
+	}
+	if reaped != nil {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-reaped:
+		case <-timer.C:
+		}
 	}
 }
 
 func (c *openCodeServerClient) alive() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
-		return false
-	}
-	if c.cmd != nil && c.cmd.ProcessState != nil && c.cmd.ProcessState.Exited() {
+	if c.closed || c.exited {
 		return false
 	}
 	return true
@@ -201,8 +224,10 @@ func (c *openCodeServerClient) doJSON(ctx context.Context, method, path string, 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if cerr := resp.Body.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
 	if err != nil {
 		return err
 	}
@@ -256,7 +281,9 @@ func parseOpenCodeModelRef(model string, opts AdapterOptions, thinkingLevel stri
 	}
 }
 
-func (c *openCodeServerClient) createSession(ctx context.Context, modelRef *openCodeModelRef, agent, workDir string) (string, error) {
+func (c *openCodeServerClient) createSession(
+	ctx context.Context, modelRef *openCodeModelRef, agent, workDir string,
+) (string, error) {
 	payload := map[string]any{}
 	if strings.TrimSpace(agent) != "" {
 		payload["agent"] = strings.TrimSpace(agent)
@@ -311,7 +338,9 @@ func (c *openCodeServerClient) cancelForm(ctx context.Context, sessionID, formID
 	return c.doJSON(ctx, http.MethodDelete, "/api/session/"+sessionID+"/form/"+formID, nil, nil)
 }
 
-func (c *openCodeServerClient) replyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {
+func (c *openCodeServerClient) replyPermission(
+	ctx context.Context, sessionID, requestID, decision, message string,
+) error {
 	payload := map[string]any{
 		"decision": decision,
 	}
@@ -326,12 +355,11 @@ func (c *openCodeServerClient) interruptSession(ctx context.Context, sessionID s
 }
 
 type openCodePromptRequest struct {
-	ctx             context.Context
+	emit            func(PatchEvent) error
 	sessionID       string
 	text            string
 	parts           []map[string]any
 	thinkingEnabled bool
-	emit            func(PatchEvent) error
 }
 
 func (c *openCodeServerClient) sendPromptAndStream(
@@ -341,8 +369,7 @@ func (c *openCodeServerClient) sendPromptAndStream(
 	thinkingEnabled bool,
 	emit func(PatchEvent) error,
 ) error {
-	return c.sendPromptAndStreamWithParts(openCodePromptRequest{
-		ctx:             ctx,
+	return c.sendPromptAndStreamWithParts(ctx, openCodePromptRequest{
 		sessionID:       sessionID,
 		text:            text,
 		thinkingEnabled: thinkingEnabled,
@@ -350,8 +377,8 @@ func (c *openCodeServerClient) sendPromptAndStream(
 	})
 }
 
-func (c *openCodeServerClient) sendPromptAndStreamWithParts(p openCodePromptRequest) error {
-	sseCtx, cancelSSE := context.WithCancel(p.ctx)
+func (c *openCodeServerClient) sendPromptAndStreamWithParts(ctx context.Context, p openCodePromptRequest) error {
+	sseCtx, cancelSSE := context.WithCancel(ctx)
 	defer cancelSSE()
 
 	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, c.baseURL+"/api/event", nil)
@@ -365,7 +392,18 @@ func (c *openCodeServerClient) sendPromptAndStreamWithParts(p openCodePromptRequ
 	if err != nil {
 		return fmt.Errorf("fabrik: subscribe opencode events: %w", err)
 	}
-	defer resp.Body.Close()
+	streamErr := c.consumePromptStream(sseCtx, p, resp)
+	if cerr := resp.Body.Close(); cerr != nil && streamErr == nil {
+		return cerr
+	}
+	return streamErr
+}
+
+// consumePromptStream posts the prompt and scans the SSE stream to
+// completion. The caller owns resp.Body.
+func (c *openCodeServerClient) consumePromptStream(
+	sseCtx context.Context, p openCodePromptRequest, resp *http.Response,
+) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("fabrik: subscribe opencode events: HTTP %d", resp.StatusCode)
 	}
@@ -374,7 +412,7 @@ func (c *openCodeServerClient) sendPromptAndStreamWithParts(p openCodePromptRequ
 	if len(p.parts) > 0 {
 		payload["parts"] = p.parts
 	}
-	if err := c.doJSON(p.ctx, http.MethodPost, "/api/session/"+p.sessionID+"/prompt", payload, nil); err != nil {
+	if err := c.doJSON(sseCtx, http.MethodPost, "/api/session/"+p.sessionID+"/prompt", payload, nil); err != nil {
 		return err
 	}
 
@@ -423,16 +461,24 @@ func (c *openCodeServerClient) sendPromptAndStreamWithParts(p openCodePromptRequ
 	if err := scanner.Err(); err != nil && sseCtx.Err() == nil {
 		return fmt.Errorf("fabrik: read opencode events: %w", err)
 	}
-	return p.ctx.Err()
+	return sseCtx.Err()
 }
 
-func freeLocalPort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func freeLocalPort(ctx context.Context) (int, error) {
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port, nil
+	defer func() {
+		//nolint:errcheck,gosec // the port is already captured; a close failure at this point has no caller-visible effect.
+		ln.Close()
+	}()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, fmt.Errorf("fabrik: unexpected listener address %T", ln.Addr())
+	}
+	return addr.Port, nil
 }
 
 func randomHex(nBytes int) (string, error) {

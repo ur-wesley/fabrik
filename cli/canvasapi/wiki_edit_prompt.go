@@ -11,7 +11,8 @@ import (
 func buildWikiEditPrompt(req wiki.PageSynthesisRequest) string {
 	page := req.Page
 	var b strings.Builder
-	b.WriteString("Update one existing page of a code wiki for `" + req.RepoName + "`. The cited source files changed since the page was written. Edit the page; do not rewrite it.\n\n")
+	b.WriteString("Update one existing page of a code wiki for `" + req.RepoName + "`. " +
+		"The cited source files changed since the page was written. Edit the page; do not rewrite it.\n\n")
 	b.WriteString("## Page context\n\n")
 	b.WriteString("- Title: " + page.Title + "\n")
 	b.WriteString("- Output file: `" + page.RelPath + "` (kind `" + page.Kind + "`)\n")
@@ -55,7 +56,8 @@ func buildWikiEditPrompt(req wiki.PageSynthesisRequest) string {
 	b.WriteString("- Remove references to deleted code.\n")
 	b.WriteString("- Keep the page readable. Text you add or change must follow this style contract:\n")
 	b.WriteString(strings.ReplaceAll(wikiStyleContract, "   - ", "  - "))
-	b.WriteString("- Output the complete page only, starting with `# " + page.Title + "`, with no preamble and no sign-off.\n")
+	b.WriteString("- Output the complete page only, starting with `# " + page.Title + "`, " +
+		"with no preamble and no sign-off.\n")
 	if req.RetryFeedback != "" {
 		b.WriteString("\nYour previous answer was rejected: " + req.RetryFeedback + "\n")
 	}

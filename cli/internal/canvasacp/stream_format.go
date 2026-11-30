@@ -21,23 +21,8 @@ func rawToDisplayString(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &str); err == nil {
 		return str
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err == nil {
-		for _, k := range []string{"text", "thinking", "reasoning", "output", "result", "summary", "content", "message", "detail", "delta"} {
-			if v, ok := obj[k]; ok {
-				if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
-					return inner
-				}
-			}
-		}
-		if len(obj) == 1 {
-			for _, v := range obj {
-				if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
-					return inner
-				}
-			}
-		}
-		return ""
+	if text, isObj := displayJSONObject(raw); isObj {
+		return text
 	}
 	var arr []json.RawMessage
 	if err := json.Unmarshal(raw, &arr); err == nil {
@@ -53,6 +38,33 @@ func rawToDisplayString(raw json.RawMessage) string {
 		return s
 	}
 	return ""
+}
+
+// displayJSONObject renders a JSON object via preferred keys, reporting
+// whether raw was an object at all.
+func displayJSONObject(raw json.RawMessage) (string, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", false
+	}
+	for _, k := range []string{
+		"text", "thinking", "reasoning", "output", "result", "summary",
+		"content", "message", "detail", "delta",
+	} {
+		if v, ok := obj[k]; ok {
+			if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
+				return inner, true
+			}
+		}
+	}
+	if len(obj) == 1 {
+		for _, v := range obj {
+			if inner := rawToDisplayString(v); strings.TrimSpace(inner) != "" {
+				return inner, true
+			}
+		}
+	}
+	return "", true
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -162,24 +174,34 @@ func parseInputMap(raw json.RawMessage) map[string]json.RawMessage {
 }
 
 func detectAgent(tool string, input map[string]json.RawMessage) string {
-	if len(input) > 0 {
-		if v := getJSONString(input, "subagent_type", "subagentType"); strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-		if v := getJSONString(input, "agent"); strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-		if v := getJSONString(input, "role"); strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-		if isSubagentTool(tool) {
-			if v := getJSONString(input, "type"); strings.TrimSpace(v) != "" {
-				return strings.TrimSpace(v)
-			}
-		}
+	if agent := detectAgentFromInput(tool, input); agent != "" {
+		return agent
 	}
 	if isSubagentTool(tool) {
 		return "subagent"
+	}
+	return ""
+}
+
+// detectAgentFromInput names the subagent from tool input fields, or "" when
+// the input carries no agent identity.
+func detectAgentFromInput(tool string, input map[string]json.RawMessage) string {
+	if len(input) == 0 {
+		return ""
+	}
+	if v := getJSONString(input, "subagent_type", "subagentType"); strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if v := getJSONString(input, "agent"); strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if v := getJSONString(input, "role"); strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if isSubagentTool(tool) {
+		if v := getJSONString(input, "type"); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
 	}
 	return ""
 }

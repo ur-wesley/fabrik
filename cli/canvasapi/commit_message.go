@@ -15,8 +15,8 @@ type CommitMessageInput struct {
 	Branch         string
 	Stat           string
 	Diff           string
-	DiffTruncated  bool
 	RecentSubjects []string
+	DiffTruncated  bool
 }
 
 const maxCommitPromptSubjects = 10
@@ -26,9 +26,12 @@ func commitMessagePrompt(in CommitMessageInput) string {
 	var sb strings.Builder
 	sb.WriteString("Write a git commit message for the staged changes below.\n\n")
 	sb.WriteString("Rules:\n")
-	sb.WriteString("- Match the style of the recent commit subjects. If they use Conventional Commits (type(scope): summary), use that too.\n")
+	sb.WriteString("- Match the style of the recent commit subjects." +
+		" If they use Conventional Commits (type(scope): summary), use that too.\n")
 	sb.WriteString("- Subject line: imperative mood, at most 72 characters, no trailing period.\n")
-	sb.WriteString("- Small, obvious change: subject only. Otherwise add a blank line and a short body (lines wrapped at 72 characters) that says what changed and why; use \"- \" bullets for several distinct changes.\n")
+	sb.WriteString("- Small, obvious change: subject only. Otherwise add a blank line and a short body" +
+		" (lines wrapped at 72 characters) that says what changed and why;" +
+		" use \"- \" bullets for several distinct changes.\n")
 	sb.WriteString("- Describe only what the diff shows. Do not invent issue numbers, tickets, or files.\n")
 	sb.WriteString("- Do not use tools or read other files; everything you need is below.\n")
 	sb.WriteString("- Reply with only the commit message: no preamble, no quotes, no code fences, no sign-off.\n")
@@ -68,8 +71,9 @@ func commitMessagePrompt(in CommitMessageInput) string {
 
 var (
 	commitFenceRe    = regexp.MustCompile("(?s)^```[\\w-]*\\s*\\n(.*?)\\n?```$")
-	commitPreambleRe = regexp.MustCompile(`(?i)^(here(?:'s| is)\b.*|sure[,!.].*|(?:suggested |proposed )?commit message\s*:?\s*)$`)
-	commitLabelRe    = regexp.MustCompile(`(?i)^(?:commit message|message|subject)\s*:\s*`)
+	commitPreambleRe = regexp.MustCompile(`(?i)^(here(?:'s| is)\b.*|sure[,!.].*|` +
+		`(?:suggested |proposed )?commit message\s*:?\s*)$`)
+	commitLabelRe = regexp.MustCompile(`(?i)^(?:commit message|message|subject)\s*:\s*`)
 )
 
 // sanitizeCommitMessage strips chatter that models wrap around a commit
@@ -147,9 +151,6 @@ func resolveCommitMessageModel(ctx context.Context, provider, model string) (str
 // GenerateCommitMessage asks the configured ACP provider for a commit message
 // describing in. Empty provider/model use the canvas defaults.
 func GenerateCommitMessage(ctx context.Context, in CommitMessageInput, provider, model string) (string, error) {
-	if ctx == nil {
-		ctx = background()
-	}
 	if strings.TrimSpace(in.Diff) == "" && strings.TrimSpace(in.Stat) == "" {
 		return "", errors.New("nothing staged: select the files to commit first")
 	}

@@ -49,15 +49,15 @@ func TestMaterializeFeatureWithTasksAndIdempotentRerun(t *testing.T) {
 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 
 	parentIssue, err := st.Show(ctx, res.ParentIssueID)
 	require.NoError(t, err)
 	assert.Equal(t, "feature", parentIssue.Kind)
 
 	for _, pt := range res.Tasks {
-		childIssue, err := st.Show(ctx, pt.IssueID)
-		require.NoError(t, err)
+		childIssue, cerr := st.Show(ctx, pt.IssueID)
+		require.NoError(t, cerr)
 		assert.Equal(t, "task", childIssue.Kind)
 		require.Len(t, childIssue.Blockers, 1)
 		assert.Equal(t, res.ParentIssueID, childIssue.Blockers[0].ID)

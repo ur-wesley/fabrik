@@ -41,20 +41,45 @@ func openCodeModelKey(ref *openCodeModelRef) string {
 }
 
 type openCodeServerSendRequest struct {
-	ctx             context.Context
-	handle          SessionHandle
-	opts            AdapterOptions
+	emit            func(PatchEvent) error
 	cfgDir          string
 	workDir         string
-	env             []string
 	userMsg         string
+	opts            AdapterOptions
+	env             []string
 	attachments     []Attachment
+	handle          SessionHandle
 	thinkingEnabled bool
-	emit            func(PatchEvent) error
 }
 
-func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
-	srv, err := a.serverFor(req.ctx, req.cfgDir, req.workDir, req.env)
+// createOpenCodeSession creates the server session for a first turn and
+// records it on the handle for resume.
+func (a *OpenCodeAdapter) createOpenCodeSession(
+	ctx context.Context,
+	srv *openCodeServerClient,
+	req openCodeServerSendRequest,
+	modelRef *openCodeModelRef,
+	resolvedAgent, modelKey string,
+) (string, error) {
+	psid, err := srv.createSession(ctx, modelRef, resolvedAgent, req.workDir)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	if cur, ok := a.sessions[req.handle.ID]; ok {
+		cur.ProviderSessionID = psid
+		a.sessions[req.handle.ID] = cur
+	}
+	a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
+	a.mu.Unlock()
+	if err := req.emit(PatchEvent{ProviderSessionID: psid}); err != nil {
+		return "", err
+	}
+	return psid, nil
+}
+
+func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerSendRequest) error {
+	srv, err := a.serverFor(ctx, req.cfgDir, req.workDir, req.env)
 	if err != nil {
 		return err
 	}
@@ -64,18 +89,8 @@ func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
 	psid := strings.TrimSpace(req.handle.ProviderSessionID)
 	promptText := buildOpenCodePrompt(req.handle, req.userMsg)
 	if psid == "" {
-		psid, err = srv.createSession(req.ctx, modelRef, resolvedAgent, req.workDir)
+		psid, err = a.createOpenCodeSession(ctx, srv, req, modelRef, resolvedAgent, modelKey)
 		if err != nil {
-			return err
-		}
-		a.mu.Lock()
-		if cur, ok := a.sessions[req.handle.ID]; ok {
-			cur.ProviderSessionID = psid
-			a.sessions[req.handle.ID] = cur
-		}
-		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
-		a.mu.Unlock()
-		if err := req.emit(PatchEvent{ProviderSessionID: psid}); err != nil {
 			return err
 		}
 	} else {
@@ -83,10 +98,12 @@ func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
 		prevState, hasState := a.sessionState[req.handle.ID]
 		a.mu.Unlock()
 		if !hasState || prevState.lastAgent != resolvedAgent {
-			_ = srv.updateAgent(req.ctx, psid, resolvedAgent)
+			//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below, which carries the error.
+			srv.updateAgent(ctx, psid, resolvedAgent)
 		}
 		if modelRef != nil && (!hasState || prevState.lastModelKey != modelKey) {
-			_ = srv.updateModel(req.ctx, psid, modelRef)
+			//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below, which carries the error.
+			srv.updateModel(ctx, psid, modelRef)
 		}
 		a.mu.Lock()
 		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
@@ -97,8 +114,7 @@ func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
 	if len(req.attachments) > 0 {
 		parts = openCodePromptParts(promptText, req.attachments)
 	}
-	return srv.sendPromptAndStreamWithParts(openCodePromptRequest{
-		ctx:             req.ctx,
+	return srv.sendPromptAndStreamWithParts(ctx, openCodePromptRequest{
 		sessionID:       psid,
 		text:            promptText,
 		parts:           parts,
@@ -111,11 +127,18 @@ func (a *OpenCodeAdapter) sendViaServer(req openCodeServerSendRequest) error {
 // session already holds the agent instructions, but the board (plan cards, build
 // results) changes between turns.
 func buildResumePrompt(h SessionHandle, userMsg string) string {
-	sc := strings.TrimSpace(h.ScopeContext)
-	if sc == "" {
+	var sb strings.Builder
+	if sc := strings.TrimSpace(h.ScopeContext); sc != "" {
+		sb.WriteString("Scoped canvas context (current):\n")
+		sb.WriteString(sc)
+	}
+	appendSessionToolsDirective(&sb, h)
+	if sb.Len() == 0 {
 		return userMsg
 	}
-	return "Scoped canvas context (current):\n" + sc + "\n\n" + userMsg
+	sb.WriteString("\n\n")
+	sb.WriteString(userMsg)
+	return sb.String()
 }
 
 func openCodeRunArgs(h SessionHandle, userMsg string) []string {
@@ -160,28 +183,68 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 		sb.WriteString("\n\nScoped canvas context:\n")
 		sb.WriteString(sc)
 	}
+	appendSessionToolsDirective(&sb, h)
 	sb.WriteString("\n\n")
 	sb.WriteString(userMsg)
 	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
 	case "canvas":
-		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for gated operations.")
+		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, " +
+			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +
+			"mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, " +
+			"canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for " +
+			"gated operations.")
 	case "discuss":
-		sb.WriteString("\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill a roll-up Outcome summary without editing code.")
+		sb.WriteString("\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, " +
+			"read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate " +
+			"to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill " +
+			"a roll-up Outcome summary without editing code.")
 	case "architect":
-		sb.WriteString("\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, and task cards with verified project file_refs on the Canvas board without editing code.")
+		sb.WriteString("\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, " +
+			"and task cards with verified project file_refs on the Canvas board without editing code.")
 	case "dispatch":
-		sb.WriteString("\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues (canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential build jobs (canvas_queue) without editing code.")
+		sb.WriteString("\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues " +
+			"(canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential " +
+			"build jobs (canvas_queue) without editing code.")
 	case "orchestrator":
-		sb.WriteString("\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and independent verification, and never edit or commit directly.")
+		sb.WriteString("\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as " +
+			"pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and " +
+			"independent verification, and never edit or commit directly.")
 	case "build":
-		sb.WriteString("\n\nFollow your Build agent instructions: implement the compiled execution context directly with TDD and minimal diffs, using only enabled scouting subagents when needed.")
+		sb.WriteString("\n\nFollow your Build agent instructions: implement the compiled execution context " +
+			"directly with TDD and minimal diffs, using only enabled scouting subagents when needed.")
 	case "queue-build":
-		sb.WriteString("\n\nFollow your Canvas Queue Build instructions: implement the compiled execution context directly in the linked repository.")
+		sb.WriteString("\n\nFollow your Canvas Queue Build instructions: implement the compiled execution " +
+			"context directly in the linked repository.")
 	case "queue-verify":
-		sb.WriteString("\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and report evidence without editing files.")
+		sb.WriteString("\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and " +
+			"report evidence without editing files.")
 	}
 	appendBuildOrchestrationPrompt(&sb, h)
 	return sb.String()
+}
+
+// appendBuildSubagentModels lists per-subagent model overrides for the
+// enabled build subagents.
+func appendBuildSubagentModels(sb *strings.Builder, h SessionHandle, allowed []string) {
+	var modelNotes []string
+	for _, s := range allowed {
+		defModel := ""
+		if d, err := agentdef.Load(s); err == nil {
+			defModel = d.Model
+		}
+		ov := strings.TrimSpace(h.SubagentModels[s])
+		resolved := agentdef.ResolveSubagentModel(defModel, ov, h.FastModel)
+		if resolved != "" {
+			modelNotes = append(modelNotes, s+"="+resolved)
+		} else if strings.EqualFold(ov, agentdef.SubagentModelFast) {
+			modelNotes = append(modelNotes, s+"=fast")
+		} else if strings.EqualFold(ov, agentdef.SubagentModelInherit) {
+			modelNotes = append(modelNotes, s+"=inherit")
+		}
+	}
+	if len(modelNotes) > 0 {
+		fmt.Fprintf(sb, "- Subagent Models: %s (all others inherit job model)\n", strings.Join(modelNotes, ", "))
+	}
 }
 
 func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
@@ -207,36 +270,42 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 		}
 	}
 	sb.WriteString("\n\n## Active Build Orchestration\n")
-	sb.WriteString("- Execution Mode: Headless Build Queue (pre-approved execution packet; do not block waiting for interactive APPROVE).\n")
+	sb.WriteString("- Execution Mode: Headless Build Queue (pre-approved execution packet; " +
+		"do not block waiting for interactive APPROVE).\n")
 	fmt.Fprintf(sb, "- Active Orchestrator: %s\n", ag)
 	if len(allowed) == 0 {
 		sb.WriteString("- Enabled Subagents: none (do not delegate; work directly or report blocked if read-only)\n")
 	} else {
 		fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(allowed, ", "))
-		var modelNotes []string
-		for _, s := range allowed {
-			defModel := ""
-			if d, err := agentdef.Load(s); err == nil {
-				defModel = d.Model
-			}
-			ov := strings.TrimSpace(h.SubagentModels[s])
-			resolved := agentdef.ResolveSubagentModel(defModel, ov, h.FastModel)
-			if resolved != "" {
-				modelNotes = append(modelNotes, s+"="+resolved)
-			} else if strings.EqualFold(ov, agentdef.SubagentModelFast) {
-				modelNotes = append(modelNotes, s+"=fast")
-			} else if strings.EqualFold(ov, agentdef.SubagentModelInherit) {
-				modelNotes = append(modelNotes, s+"=inherit")
-			}
-		}
-		if len(modelNotes) > 0 {
-			fmt.Fprintf(sb, "- Subagent Models: %s (all others inherit job model)\n", strings.Join(modelNotes, ", "))
-		}
+		appendBuildSubagentModels(sb, h, allowed)
 	}
 	if len(disabled) > 0 {
 		fmt.Fprintf(sb, "- Disabled Subagents (forbidden): %s\n", strings.Join(disabled, ", "))
 	}
 	if h.MaxRetries > 0 {
 		fmt.Fprintf(sb, "- Max Builder Retries: %d\n", h.MaxRetries)
+	}
+}
+
+func appendSessionToolsDirective(sb *strings.Builder, h SessionHandle) {
+	if len(h.DisabledSkills) == 0 && len(h.MCPOverrides) == 0 {
+		return
+	}
+	var disabledMCPs []string
+	for name, enabled := range h.MCPOverrides {
+		if !enabled && strings.TrimSpace(name) != "" {
+			disabledMCPs = append(disabledMCPs, strings.TrimSpace(name))
+		}
+	}
+	if len(h.DisabledSkills) == 0 && len(disabledMCPs) == 0 {
+		return
+	}
+	sb.WriteString("\n\nSession tool constraints:")
+	if len(h.DisabledSkills) > 0 {
+		fmt.Fprintf(sb, "\n- Disabled skills for this session (do not load or apply): %s",
+			strings.Join(h.DisabledSkills, ", "))
+	}
+	if len(disabledMCPs) > 0 {
+		fmt.Fprintf(sb, "\n- Disabled MCP servers for this session (do not invoke): %s", strings.Join(disabledMCPs, ", "))
 	}
 }

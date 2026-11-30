@@ -130,7 +130,8 @@ func TestDecodeThinkingSkipsBlankAndPreservesSpacing(t *testing.T) {
 }
 
 func TestDecodeOpenCodeToolUseRunningCompletedPairing(t *testing.T) {
-	start := `{"type":"tool_use","part":{"callID":"task-1","tool":"read","state":{"status":"running","input":{"path":"src/foo.ts"}}}}`
+	start := `{"type":"tool_use","part":{"callID":"task-1","tool":"read",` +
+		`"state":{"status":"running","input":{"path":"src/foo.ts"}}}}`
 	got := parsePatchEvents(start)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindToolStart, got[0].Kind)
@@ -139,7 +140,9 @@ func TestDecodeOpenCodeToolUseRunningCompletedPairing(t *testing.T) {
 	assert.Contains(t, got[0].Title, "src/foo.ts")
 	assert.Contains(t, got[0].Detail, "src/foo.ts")
 
-	done := `{"type":"tool_use","part":{"callID":"task-1","tool":"read","state":{"status":"completed","input":{"path":"src/foo.ts"},"output":"file contents here","time":{"start":1000,"end":1142}}}}`
+	done := `{"type":"tool_use","part":{"callID":"task-1","tool":"read",` +
+		`"state":{"status":"completed","input":{"path":"src/foo.ts"},"output":"file contents here",` +
+		`"time":{"start":1000,"end":1142}}}}`
 	got = parsePatchEvents(done)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindToolEnd, got[0].Kind)
@@ -152,7 +155,9 @@ func TestDecodeOpenCodeToolUseRunningCompletedPairing(t *testing.T) {
 }
 
 func TestDecodeOpenCodeSubagentTask(t *testing.T) {
-	start := `{"type":"tool_use","part":{"callID":"sub-1","tool":"task","state":{"status":"running","input":{"subagent_type":"explore","description":"Explore codebase architecture"}}}}`
+	start := `{"type":"tool_use","part":{"callID":"sub-1","tool":"task",` +
+		`"state":{"status":"running","input":{"subagent_type":"explore",` +
+		`"description":"Explore codebase architecture"}}}}`
 	got := parsePatchEvents(start)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindToolStart, got[0].Kind)
@@ -161,7 +166,9 @@ func TestDecodeOpenCodeSubagentTask(t *testing.T) {
 	assert.Equal(t, "explore", got[0].Agent)
 	assert.Contains(t, got[0].Title, "Explore codebase architecture")
 
-	done := `{"type":"tool_use","part":{"callID":"sub-1","tool":"task","state":{"status":"completed","input":{"subagent_type":"explore","description":"Explore codebase architecture"},"output":"found 3 modules"}}}`
+	done := `{"type":"tool_use","part":{"callID":"sub-1","tool":"task",` +
+		`"state":{"status":"completed","input":{"subagent_type":"explore",` +
+		`"description":"Explore codebase architecture"},"output":"found 3 modules"}}}`
 	got = parsePatchEvents(done)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindToolEnd, got[0].Kind)
@@ -170,7 +177,12 @@ func TestDecodeOpenCodeSubagentTask(t *testing.T) {
 	assert.Contains(t, got[0].Title, "Explore codebase architecture")
 	assert.Contains(t, got[0].Detail, "found 3 modules")
 
-	bgDone := `{"type":"tool_use","part":{"callID":"sub-2","tool":"subagent","state":{"status":"completed","input":{"agent":"canvas-writer","description":"snapshot board state"},"output":"The subagent is working in the background (sessionID: ses_12345). You will receive a <subagent> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work."}}}`
+	bgDone := `{"type":"tool_use","part":{"callID":"sub-2","tool":"subagent",` +
+		`"state":{"status":"completed","input":{"agent":"canvas-writer",` +
+		`"description":"snapshot board state"},` +
+		`"output":"The subagent is working in the background (sessionID: ses_12345). ` +
+		`You will receive a <subagent> message when it goes idle, and again after each later round of work.\n` +
+		`DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work."}}}`
 	got = parsePatchEvents(bgDone)
 	require.Len(t, got, 1)
 	assert.Equal(t, "canvas-writer", got[0].Agent)
@@ -184,7 +196,8 @@ func TestDecodeReasoningAndAssistantThinking(t *testing.T) {
 	assert.Equal(t, EventKindThinking, got[0].Kind)
 	assert.Equal(t, "planning deeply", got[0].Detail)
 
-	got = parsePatchEvents(`{"type":"assistant","message":{"content":[{"type":"thinking","text":"plan step"},{"type":"text","text":"Done."}]}}`)
+	got = parsePatchEvents(`{"type":"assistant","message":{"content":[` +
+		`{"type":"thinking","text":"plan step"},{"type":"text","text":"Done."}]}}`)
 	require.Len(t, got, 2)
 	var kinds []string
 	for _, ev := range got {
@@ -205,7 +218,8 @@ func TestDecodeStepFinishReasonTokens(t *testing.T) {
 	assert.Equal(t, "step", got[0].Title)
 	assert.Equal(t, "step-1", got[0].TaskID)
 
-	got = parsePatchEvents(`{"type":"step_finish","part":{"id":"step-1","reason":"done","tokens":{"input":1200,"output":240,"reasoning":85}}}`)
+	got = parsePatchEvents(`{"type":"step_finish","part":{"id":"step-1","reason":"done",` +
+		`"tokens":{"input":1200,"output":240,"reasoning":85}}}`)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindActivity, got[0].Kind)
 	assert.Equal(t, "finish", got[0].Status)
@@ -218,7 +232,8 @@ func TestDecodeStepFinishReasonTokens(t *testing.T) {
 	assert.Equal(t, 1200, got[0].TokensIn)
 	assert.Equal(t, 325, got[0].TokensOut)
 
-	got = parsePatchEvents(`{"type":"result","result":"Done!","usage":{"input_tokens":400,"cache_read_input_tokens":600,"output_tokens":150}}`)
+	got = parsePatchEvents(`{"type":"result","result":"Done!",` +
+		`"usage":{"input_tokens":400,"cache_read_input_tokens":600,"output_tokens":150}}`)
 	require.Len(t, got, 1)
 	assert.Equal(t, "Done!", got[0].Reply)
 	assert.Equal(t, 1000, got[0].TokensIn)
@@ -226,7 +241,8 @@ func TestDecodeStepFinishReasonTokens(t *testing.T) {
 }
 
 func TestDecodeGenericToolCallResultRich(t *testing.T) {
-	start := `{"type":"tool_call","subtype":"started","call_id":"c-1","tool_call":{"name":"read","args":{"path":"src/foo.ts"}}}`
+	start := `{"type":"tool_call","subtype":"started","call_id":"c-1",` +
+		`"tool_call":{"name":"read","args":{"path":"src/foo.ts"}}}`
 	got := parsePatchEvents(start)
 	require.Len(t, got, 1)
 	assert.Equal(t, EventKindToolStart, got[0].Kind)
@@ -240,4 +256,23 @@ func TestDecodeGenericToolCallResultRich(t *testing.T) {
 	assert.Equal(t, EventKindToolEnd, got[0].Kind)
 	assert.Equal(t, "c-1", got[0].TaskID)
 	assert.Contains(t, got[0].Detail, "ok contents")
+}
+
+func TestSessionStartTitlePerProvider(t *testing.T) {
+	init := `{"type":"system","subtype":"init","session_id":"s-1"}`
+	for provider, want := range map[Provider]string{
+		ProviderCursor:      "Cursor session",
+		ProviderAntigravity: "Antigravity session",
+		ProviderClaude:      "Claude Code session",
+		ProviderOpenCode:    "Claude Code session",
+		"":                  "Claude Code session",
+	} {
+		var d LineDecoder
+		d.Provider = provider
+		evs := d.Push(init + "\n")
+		require.Len(t, evs, 1)
+		assert.Equal(t, EventKindActivity, evs[0].Kind)
+		assert.Equal(t, want, evs[0].Title, "provider %q", provider)
+		assert.Equal(t, "s-1", evs[0].ProviderSessionID)
+	}
 }

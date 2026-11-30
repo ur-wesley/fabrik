@@ -1,7 +1,9 @@
 package canvasstore
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"path/filepath"
 	"testing"
 	"time"
@@ -114,4 +116,29 @@ func TestCanvasDBNeverInsideRepo(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, got, ".fabrik/issues.db")
 	assert.Contains(t, got, "canvas.db")
+}
+
+func TestCommitWriteTxEmitsNoRollbackNoiseAndSharedPoolRetriesErrors(t *testing.T) {
+	useTempCanvas(t)
+
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	EnableSharedPool(true)
+
+	// Transient canceled context error during init must not latch permanently.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := ensureDB(canceled)
+	require.Error(t, err)
+
+	db, err := ensureDB(context.Background())
+	require.NoError(t, err)
+
+	tx, cleanup, err := beginWriteTx(context.Background(), db)
+	require.NoError(t, err)
+	require.NoError(t, commitWriteTx(tx, cleanup))
+	assert.NotContains(t, buf.String(), "rollback")
 }

@@ -4,25 +4,26 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/ur-wesley/fabrik/cli/internal/connectors"
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 )
 
 type WorkflowDefinition = flowcatalog.PresetDefinition
 
 type StepOutput struct {
-	NodeID     string          `json:"node_id"`
+	Stderr     string          `json:"stderr,omitempty"`
 	Kind       string          `json:"kind"`
 	Status     string          `json:"status"`
 	Port       string          `json:"port,omitempty"`
-	Payload    json.RawMessage `json:"payload"`
 	Stdout     string          `json:"stdout,omitempty"`
-	Stderr     string          `json:"stderr,omitempty"`
-	ExitCode   int             `json:"exit_code,omitempty"`
+	NodeID     string          `json:"node_id"`
 	Error      string          `json:"error,omitempty"`
-	Attempt    int             `json:"attempt,omitempty"`
-	DurationMs int64           `json:"duration_ms,omitempty"`
 	StartedAt  string          `json:"started_at,omitempty"`
 	FinishedAt string          `json:"finished_at,omitempty"`
+	Payload    json.RawMessage `json:"payload"`
+	ExitCode   int             `json:"exit_code,omitempty"`
+	Attempt    int             `json:"attempt,omitempty"`
+	DurationMs int64           `json:"duration_ms,omitempty"`
 }
 
 const (
@@ -37,10 +38,10 @@ const (
 // SubagentRunRequest passes compiled prompt and node context to a real ACP executor.
 type SubagentRunRequest struct {
 	RunID          string
-	Node           flowcatalog.PresetNode
 	RepoPath       string
 	IssueID        string
 	CompiledPrompt string
+	Node           flowcatalog.PresetNode
 }
 
 // SubagentRunner executes a subagent node (typically via canvasacp).
@@ -58,6 +59,7 @@ type WorkflowNotifyEvent struct {
 
 // WorkflowRunOptions starts a workflow execution.
 type WorkflowRunOptions struct {
+	RTK         *connectors.ShellRTKOptions
 	RunID       string
 	RepoPath    string
 	IssueID     string
@@ -75,8 +77,8 @@ type WorkflowEvent struct {
 	NodeKind   string     `json:"node_kind"`
 	Title      string     `json:"title,omitempty"`
 	Status     string     `json:"status"`
-	Attempt    int        `json:"attempt,omitempty"`
-	DurationMs int64      `json:"duration_ms,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	Output     StepOutput `json:"output,omitempty"`
+	Attempt    int        `json:"attempt,omitempty"`
+	DurationMs int64      `json:"duration_ms,omitempty"`
 }

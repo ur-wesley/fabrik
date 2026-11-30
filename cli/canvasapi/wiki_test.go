@@ -18,7 +18,8 @@ import (
 )
 
 func TestParseWikiOutlineJSONStripsFences(t *testing.T) {
-	raw := "Sure, here is the plan:\n```json\n{\"repo_summary\":\"Demo\",\"pages\":[{\"slug\":\"index\",\"title\":\"Home\"}]}\n```\n"
+	raw := "Sure, here is the plan:\n```json\n" +
+		`{"repo_summary":"Demo","pages":[{"slug":"index","title":"Home"}]}` + "\n```\n"
 	plan, err := parseWikiOutlineJSON(raw)
 	require.NoError(t, err)
 	assert.Equal(t, "Demo", plan.RepoSummary)
@@ -34,7 +35,9 @@ func TestParseWikiOutlineJSONWrapsParseSentinel(t *testing.T) {
 
 func TestOutlinePromptIncludesRepairHintAndSubsystems(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Demo\n\nA demo service for tests.\n"), 0o644))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "README.md"), []byte("# Demo\n\nA demo service for tests.\n"), 0o644,
+	))
 	req := wiki.OutlinePlanRequest{
 		RepoPath:   dir,
 		RepoName:   "demo",
@@ -55,7 +58,8 @@ func TestOutlinePromptIncludesRepairHintAndSubsystems(t *testing.T) {
 
 	prompt := buildWikiOutlinePrompt(req)
 
-	assert.Contains(t, prompt, "Your previous answer was rejected: parse outline JSON: invalid character 'o'. Return corrected JSON.")
+	assert.Contains(t, prompt,
+		"Your previous answer was rejected: parse outline JSON: invalid character 'o'. Return corrected JSON.")
 	assert.Contains(t, prompt, "cli/wiki-engine")
 	assert.Contains(t, prompt, "Wiki Engine")
 	assert.Contains(t, prompt, "Builds the repository wiki.")
@@ -66,12 +70,14 @@ func TestOutlinePromptIncludesRepairHintAndSubsystems(t *testing.T) {
 	assert.NotContains(t, prompt, "DeepWiki")
 	assert.NotContains(t, prompt, "deepwiki")
 	assert.Contains(t, prompt, "Produce 15–40 pages in total: 6–10 top-level topics, each with 2–6 child pages.")
-	assert.Contains(t, prompt, "Order: Overview → Architecture → the major systems in order of importance → Development last.")
+	assert.Contains(t, prompt,
+		"Order: Overview → Architecture → the major systems in order of importance → Development last.")
 	assert.Contains(t, prompt, "Topics are cross-cutting systems and features, which may span folders")
 	assert.Contains(t, prompt, "Do not mirror the directory tree.")
 	assert.Contains(t, prompt, "Titles are 1–5 words, specific, and unique across the whole wiki.")
 	assert.Contains(t, prompt, "Never use a bare folder name as a title")
-	assert.Contains(t, prompt, "never make pages for container folders (internal, lib, src, pkg, types, utils, components, common, shared)")
+	assert.Contains(t, prompt,
+		"never make pages for container folders (internal, lib, src, pkg, types, utils, components, common, shared)")
 	assert.Contains(t, prompt, "Every page lists 3–15 real `source_files` from the digest; never invent paths.")
 	assert.Contains(t, prompt, "`summary` = one sentence on what the reader learns.")
 	assert.Contains(t, prompt, "Output JSON only.")
@@ -81,7 +87,7 @@ func TestOutlinePromptIncludesRepairHintAndSubsystems(t *testing.T) {
 	assert.NotContains(t, prompt, "Produce 12–40")
 	assert.NotContains(t, prompt, "\"slug\": \"cli/wiki-engine\"")
 	assert.Contains(t, prompt, "A demo service for tests.")
-	assert.NotContains(t, strings.ToLower(prompt), "communit")
+	assert.NotContains(t, strings.ToLower(prompt), "communi"+"t")
 }
 
 func TestACPWikiFakeBuildKeepsOnlyTextAndEmitsProgress(t *testing.T) {
@@ -130,7 +136,11 @@ func TestSynthesisPromptContainsGroundingContract(t *testing.T) {
 	body := strings.Repeat("line\n", 59) + "last\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cli", "wiki", "build.go"), []byte(body), 0o644))
 
-	page := wiki.PageSpec{Slug: "cli/wiki", Title: "Wiki Engine", Kind: "subsystem", RelPath: "cli/wiki.md", ParentSlug: "cli", Summary: "How the wiki is built.", SourceFiles: []string{"cli/wiki/build.go", "cli/wiki/missing.go"}}
+	page := wiki.PageSpec{
+		Slug: "cli/wiki", Title: "Wiki Engine", Kind: "subsystem", RelPath: "cli/wiki.md",
+		ParentSlug: "cli", Summary: "How the wiki is built.",
+		SourceFiles: []string{"cli/wiki/build.go", "cli/wiki/missing.go"},
+	}
 	outline := []wiki.PageSpec{
 		{Slug: "index", Title: "Overview", Kind: "index", RelPath: "index.md"},
 		{Slug: "cli", Title: "CLI", Kind: "section", RelPath: "cli/cli.md"},
@@ -205,9 +215,15 @@ func TestWikiStreamCollectorFoldsTextAndForwardsReadableActivity(t *testing.T) {
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindToolEnd, Title: "Read", Detail: "ok"})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "  Planning  "})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "   "})
-	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Step finished", Status: "finish", TokensIn: 10, TokensOut: 5})
+	c.add(canvasacp.PatchEvent{
+		Kind: canvasacp.EventKindActivity, Title: "Step finished",
+		Status: "finish", TokensIn: 10, TokensOut: 5,
+	})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Step finished"})
-	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Cancelled", Status: "cancelled", Detail: "user stopped"})
+	c.add(canvasacp.PatchEvent{
+		Kind: canvasacp.EventKindActivity, Title: "Cancelled",
+		Status: "cancelled", Detail: "user stopped",
+	})
 
 	assert.Equal(t, []string{
 		"Reading down/rich-markdown.tsx",
@@ -227,12 +243,14 @@ func TestWikiStreamCollectorTruncatesLongToolDetail(t *testing.T) {
 
 func TestWikiStreamCollectorSeparatesTurnsSoTheH1StartsALine(t *testing.T) {
 	c := newWikiStreamCollector(`C:\arbeit\fabrik`, nil)
-	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText, Reply: "I'll read all the required source files first, then write the page. Starting with the first batch."})
+	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText, Reply: "I'll read all the required source " +
+		"files first, then write the page. Starting with the first batch."})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindToolStart, Title: "read", Detail: `{"path":"a.go"}`})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindToolEnd, Title: "read"})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText, Reply: "First batch read. Continuing with the next batch."})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Step finished", Status: "finish"})
-	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText, Reply: "# Architecture\n\n`fabrik` is built as two cooperating tiers"})
+	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText,
+		Reply: "# Architecture\n\n`fabrik` is built as two cooperating tiers"})
 	c.add(canvasacp.PatchEvent{Kind: canvasacp.EventKindText, Reply: " of code."})
 
 	got := c.text()
@@ -247,13 +265,17 @@ func TestWikiStreamCollectorSeparatesTurnsSoTheH1StartsALine(t *testing.T) {
 func TestWikiToolActivityLineIsReadable(t *testing.T) {
 	root := `C:\arbeit\fabrik`
 	line := func(title, detail string) string {
-		return wikiToolActivityLine(root, canvasacp.PatchEvent{Kind: canvasacp.EventKindToolStart, Title: title, Detail: detail})
+		return wikiToolActivityLine(root,
+			canvasacp.PatchEvent{Kind: canvasacp.EventKindToolStart, Title: title, Detail: detail})
 	}
 	// Real opencode detail: JSON with escaped Windows separators.
-	assert.Equal(t, "Reading cli/canvasapi/acp_chat.go", line("read", `{"path":"C:\\arbeit\\fabrik\\cli\\canvasapi\\acp_chat.go"}`))
+	assert.Equal(t, "Reading cli/canvasapi/acp_chat.go",
+		line("read", `{"path":"C:\\arbeit\\fabrik\\cli\\canvasapi\\acp_chat.go"}`))
 	assert.Equal(t, "Reading cli/a.go", line("Read", `{"filePath":"C:/arbeit/fabrik/cli/a.go"}`))
-	assert.Equal(t, "Reading cli/a.go", line("read", `{"path":"c:\\ARBEIT\\fabrik\\cli\\a.go"}`), "root match ignores case")
-	assert.Equal(t, `Searching "func Build"`, line("grep", `{"pattern":"func Build","path":"C:\\arbeit\\fabrik\\cli"}`))
+	assert.Equal(t, "Reading cli/a.go",
+		line("read", `{"path":"c:\\ARBEIT\\fabrik\\cli\\a.go"}`), "root match ignores case")
+	assert.Equal(t, `Searching "func Build"`,
+		line("grep", `{"pattern":"func Build","path":"C:\\arbeit\\fabrik\\cli"}`))
 	assert.Equal(t, "Bash go test ./...", line("bash", `{"command":"go test ./..."}`))
 	assert.Equal(t, "Reading README.md", line("read", "README.md"))
 	assert.Equal(t, "", line("", ""), "a tool start without detail is dropped")

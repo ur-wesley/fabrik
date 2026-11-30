@@ -10,6 +10,8 @@ import (
 
 // DefaultFakeModels is the deterministic model list used when
 // NewFakeProvider is called without explicit models.
+//
+//nolint:gochecknoglobals // deterministic test fixture, intentionally package-level and read-only.
 var DefaultFakeModels = []ModelInfo{
 	{ID: "fake-default", Label: "Fake Default"},
 	{ID: "fake-reasoner", Label: "Fake Reasoner"},
@@ -20,12 +22,12 @@ var DefaultFakeModels = []ModelInfo{
 // handle IDs; Send streams a fixed script (reply echo + create patch +
 // link patch); Cancel marks the session so later Sends fail.
 type FakeProvider struct {
-	mu        sync.Mutex
+	sessions  map[string]SessionHandle
+	cancelled map[string]bool
 	name      Provider
 	models    []ModelInfo
 	nextID    int
-	sessions  map[string]SessionHandle
-	cancelled map[string]bool
+	mu        sync.Mutex
 }
 
 // NewFakeProvider builds a FakeProvider reporting name (default
@@ -97,17 +99,24 @@ func (f *FakeProvider) StartSession(ctx context.Context, boardID, model string, 
 	return h, nil
 }
 
+// scriptPayload marshals a deterministic string-pair payload. The maps hold
+// only strings, so marshalling cannot fail; an empty object is the fallback.
+func scriptPayload(pairs ...string) json.RawMessage {
+	m := make(map[string]string, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		m[pairs[i]] = pairs[i+1]
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
 // scriptFor builds the deterministic reply script for one user message.
 func scriptFor(userMsg string) []PatchEvent {
-	createPayload, _ := json.Marshal(map[string]string{
-		"title": userMsg,
-		"body":  "fake body for " + userMsg,
-	})
-	linkPayload, _ := json.Marshal(map[string]string{
-		"from": "thought-a",
-		"to":   "thought-b",
-		"kind": "relates",
-	})
+	createPayload := scriptPayload("title", userMsg, "body", "fake body for "+userMsg)
+	linkPayload := scriptPayload("from", "thought-a", "to", "thought-b", "kind", "relates")
 	return []PatchEvent{
 		{Kind: EventKindText, Reply: "fake reply to: " + userMsg},
 		{Kind: EventKindPatch, Op: PatchOpCreate, Payload: createPayload, Reply: "created one thought"},

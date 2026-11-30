@@ -14,6 +14,8 @@ import (
 // NOTE: fallback only — live IDs come from plain `opencode models`
 // (opencode v2.3.0: one provider/model per line, no --format flag).
 // These entries only illustrate the real provider/model shape.
+//
+//nolint:gochecknoglobals // curated model catalog, intentionally package-level and read-only.
 var DefaultOpenCodeModels = []ModelInfo{
 	{ID: "anthropic/claude-sonnet-4", Label: "anthropic/claude-sonnet-4"},
 	{ID: "openai/gpt-5-mini", Label: "openai/gpt-5-mini"},
@@ -22,10 +24,18 @@ var DefaultOpenCodeModels = []ModelInfo{
 // openCodeModelJSON is one tolerant model row: opencode may spell the
 // identifier id|model|name and the display string label|name.
 type openCodeModelJSON struct {
-	ID    string `json:"id"`
-	Model string `json:"model"`
-	Name  string `json:"name"`
-	Label string `json:"label"`
+	ID            string `json:"id"`
+	Model         string `json:"model"`
+	Name          string `json:"name"`
+	Label         string `json:"label"`
+	ContextWindow int    `json:"context_window"`
+	ContextCamel  int    `json:"contextWindow"`
+	MaxOutput     int    `json:"max_output"`
+	MaxTokens     int    `json:"max_tokens"`
+	Limit         struct {
+		Context int `json:"context"`
+		Output  int `json:"output"`
+	} `json:"limit"`
 }
 
 func (m openCodeModelJSON) info() (ModelInfo, bool) {
@@ -46,7 +56,21 @@ func (m openCodeModelJSON) info() (ModelInfo, bool) {
 	if label == "" {
 		label = id
 	}
-	return ModelInfo{ID: id, Label: label}, true
+	cw := m.ContextWindow
+	if cw <= 0 {
+		cw = m.ContextCamel
+	}
+	if cw <= 0 {
+		cw = m.Limit.Context
+	}
+	mo := m.MaxOutput
+	if mo <= 0 {
+		mo = m.MaxTokens
+	}
+	if mo <= 0 {
+		mo = m.Limit.Output
+	}
+	return ModelInfo{ID: id, Label: label, ContextWindow: cw, MaxOutput: mo}, true
 }
 
 // parseModelsOutput accepts a bare JSON array (objects or plain id

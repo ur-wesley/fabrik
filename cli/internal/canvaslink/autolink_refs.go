@@ -19,15 +19,17 @@ import (
 )
 
 var (
-	bodyPathRE = regexp.MustCompile(`(?i)(?:^|[\s` + "`" + `"'(\[])([\w./\\_-]+\.(?:go|ts|tsx|js|jsx|py|rs|sql|md|yaml|yml|json))`)
-	bodySymRE  = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:sym|file):[^\s` + "`" + `"'(\],:;]+)`)
+	bodyPathRE = regexp.MustCompile(`(?i)(?:^|[\s` + "`" +
+		`"'(\[])([\w./\\_-]+\.(?:go|ts|tsx|js|jsx|py|rs|sql|md|yaml|yml|json))`)
+	bodySymRE = regexp.MustCompile(`(?:^|[\s` + "`" +
+		`"'(\[])((?:sym|file):[^\s` + "`" + `"'(\],:;]+)`)
 )
 
 type graphRead struct {
 	db *sql.DB
 }
 
-func openGraphRead(repo string) (*graphRead, bool) {
+func openGraphRead(ctx context.Context, repo string) (*graphRead, bool) {
 	if repo == "" {
 		return nil, false
 	}
@@ -39,13 +41,14 @@ func openGraphRead(repo string) (*graphRead, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		closeQuiet(db)
 		return nil, false
 	}
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'nodes'`).Scan(&n); err != nil || n == 0 {
-		_ = db.Close()
+	row := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'nodes'`)
+	if err := row.Scan(&n); err != nil || n == 0 {
+		closeQuiet(db)
 		return nil, false
 	}
 	return &graphRead{db: db}, true
@@ -53,11 +56,15 @@ func openGraphRead(repo string) (*graphRead, bool) {
 
 func (g *graphRead) Close() {
 	if g != nil && g.db != nil {
-		_ = g.db.Close()
+		closeQuiet(g.db)
 	}
 }
 
-func cleanseThoughtRefs(ctx context.Context, th canvasstore.Thought, env autolinkEnv) (thoughtProfile, int, bool, error) {
+func cleanseThoughtRefs(
+	ctx context.Context,
+	th canvasstore.Thought,
+	env autolinkEnv,
+) (thoughtProfile, int, bool, error) {
 	paths, symbols := canvasdecide.ParseFileRefs(th.FileRefsJSON)
 	paths = dedup(normPaths(append(paths, parseBodyPaths(th.Body)...)))
 	symbols = dedup(append(symbols, parseBodySymbols(th.Body)...))
@@ -67,7 +74,7 @@ func cleanseThoughtRefs(ctx context.Context, th canvasstore.Thought, env autolin
 	prof := thoughtProfile{thought: th, nodes: map[string]bool{}}
 
 	for _, p := range paths {
-		ok, nodeIDs := validatePath(env.gx, env.graphOK, env.virtual, env.repo, p)
+		ok, nodeIDs := validatePath(ctx, env.gx, env.graphOK, env.virtual, env.repo, p)
 		if !ok {
 			stripped++
 			continue
@@ -80,12 +87,12 @@ func cleanseThoughtRefs(ctx context.Context, th canvasstore.Thought, env autolin
 		for id := range nodeIDs {
 			prof.nodes[id] = true
 		}
-		if env.gx != nil && env.graphOK && env.gx.nodeExists("file:"+p) {
+		if env.gx != nil && env.graphOK && env.gx.nodeExists(ctx, "file:"+p) {
 			prof.nodes["file:"+p] = true
 		}
 	}
 	for _, s := range symbols {
-		ok, id := validateSymbol(env.gx, env.graphOK, env.virtual, s)
+		ok, id := validateSymbol(ctx, env.gx, env.graphOK, env.virtual, s)
 		if !ok {
 			stripped++
 			continue
@@ -115,7 +122,7 @@ func cleanseThoughtRefs(ctx context.Context, th canvasstore.Thought, env autolin
 	return prof, stripped, changed, nil
 }
 
-func validatePath(gx *graphRead, graphOK, virtual bool, repo, p string) (bool, map[string]bool) {
+func validatePath(ctx context.Context, gx *graphRead, graphOK, virtual bool, repo, p string) (bool, map[string]bool) {
 	p = normSlash(p)
 	if p == "" {
 		return false, nil
@@ -124,8 +131,8 @@ func validatePath(gx *graphRead, graphOK, virtual bool, repo, p string) (bool, m
 		return virtualPathOK(p), nil
 	}
 	nodes := map[string]bool{}
-	if gx.pathKnown(p) {
-		for _, id := range gx.nodesOnPath(p) {
+	if gx.pathKnown(ctx, p) {
+		for _, id := range gx.nodesOnPath(ctx, p) {
 			nodes[id] = true
 		}
 		return true, nodes
@@ -139,7 +146,7 @@ func validatePath(gx *graphRead, graphOK, virtual bool, repo, p string) (bool, m
 	return false, nil
 }
 
-func validateSymbol(gx *graphRead, graphOK, virtual bool, s string) (bool, string) {
+func validateSymbol(ctx context.Context, gx *graphRead, graphOK, virtual bool, s string) (bool, string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return false, ""
@@ -150,37 +157,40 @@ func validateSymbol(gx *graphRead, graphOK, virtual bool, s string) (bool, strin
 		}
 		return false, ""
 	}
-	if gx.nodeExists(s) {
+	if gx.nodeExists(ctx, s) {
 		return true, s
 	}
 	return false, ""
 }
 
-func (g *graphRead) pathKnown(p string) bool {
+func (g *graphRead) pathKnown(ctx context.Context, p string) bool {
 	var n int
-	if err := g.db.QueryRow(`SELECT 1 FROM files WHERE path = ? LIMIT 1`, p).Scan(&n); err == nil {
+	if err := g.db.QueryRowContext(ctx, `SELECT 1 FROM files WHERE path = ? LIMIT 1`, p).Scan(&n); err == nil {
 		return true
 	}
-	return g.db.QueryRow(`SELECT 1 FROM nodes WHERE path = ? LIMIT 1`, p).Scan(&n) == nil
+	return g.db.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE path = ? LIMIT 1`, p).Scan(&n) == nil
 }
 
-func (g *graphRead) nodeExists(id string) bool {
+func (g *graphRead) nodeExists(ctx context.Context, id string) bool {
 	var found string
-	return g.db.QueryRow(`SELECT id FROM nodes WHERE id = ?`, id).Scan(&found) == nil
+	return g.db.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id = ?`, id).Scan(&found) == nil
 }
 
-func (g *graphRead) nodesOnPath(p string) []string {
-	rows, err := g.db.Query(`SELECT id FROM nodes WHERE path = ? AND kind != 'file' ORDER BY id LIMIT 50`, p)
+func (g *graphRead) nodesOnPath(ctx context.Context, p string) []string {
+	rows, err := g.db.QueryContext(ctx, `SELECT id FROM nodes WHERE path = ? AND kind != 'file' ORDER BY id LIMIT 50`, p)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err == nil && id != "" {
 			out = append(out, id)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil
 	}
 	return out
 }

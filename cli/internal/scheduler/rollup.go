@@ -13,14 +13,15 @@ import (
 type RollupOptions struct {
 	Summary       string
 	SessionID     string
-	PersistMemory bool
 	MemoryTitle   string
 	MemoryKind    string
+	PersistMemory bool
 }
 
 // RollupOutcome compresses a discuss/thread thought into a canvas_outcomes row,
 // links it via a rollup edge, updates target context, and optionally saves to memory.db.
-func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThoughtID string, opts RollupOptions) (canvasstore.Outcome, error) {
+func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThoughtID string,
+	opts RollupOptions) (canvasstore.Outcome, error) {
 	boardID = strings.TrimSpace(boardID)
 	discussThoughtID = strings.TrimSpace(discussThoughtID)
 	targetThoughtID = strings.TrimSpace(targetThoughtID)
@@ -58,7 +59,10 @@ func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThought
 	if err != nil {
 		return canvasstore.Outcome{}, err
 	}
-	_, _ = canvasstore.CreateEdge(ctx, boardID, discussThoughtID, targetThoughtID, canvasstore.EdgeKindRollup, false, 1)
+	if _, eerr := canvasstore.CreateEdge(ctx, boardID, discussThoughtID, targetThoughtID,
+		canvasstore.EdgeKindRollup, false, 1); eerr != nil {
+		return canvasstore.Outcome{}, eerr
+	}
 
 	block := "\n\n## Rollup from " + strings.TrimSpace(discuss.Title) + ":\n" + summary
 	newBody := strings.TrimSpace(target.Body) + block
@@ -89,7 +93,8 @@ func resolveRollupSummary(ctx context.Context, discuss canvasstore.Thought, opts
 	return summary, sessionID
 }
 
-func persistRollupMemory(ctx context.Context, outcomeID, discussID, sessionID, summary string, target canvasstore.Thought, opts RollupOptions) (canvasstore.Outcome, error) {
+func persistRollupMemory(ctx context.Context, outcomeID, discussID, sessionID, summary string,
+	target canvasstore.Thought, opts RollupOptions) (canvasstore.Outcome, error) {
 	kind := strings.ToLower(strings.TrimSpace(opts.MemoryKind))
 	if kind == "" {
 		kind = "decision"
@@ -156,7 +161,7 @@ func OpenIssueAsRoot(ctx context.Context, boardID, repoPath, issueID string) (ca
 		return canvasstore.Thought{}, err
 	}
 	iss, err := st.Get(ctx, issueID)
-	st.Close()
+	closeQuiet(st)
 	if err != nil {
 		return canvasstore.Thought{}, err
 	}
@@ -179,6 +184,8 @@ func OpenIssueAsRoot(ctx context.Context, boardID, repoPath, issueID string) (ca
 	if err != nil {
 		return canvasstore.Thought{}, err
 	}
-	_, _ = canvasstore.PlaceThought(ctx, boardID, th.ID, canvasstore.PlacementHint{})
+	if _, perr := canvasstore.PlaceThought(ctx, boardID, th.ID, canvasstore.PlacementHint{}); perr != nil {
+		return canvasstore.Thought{}, perr
+	}
 	return canvasstore.LinkThoughtIssue(ctx, th.ID, iss.ID, repoPath)
 }

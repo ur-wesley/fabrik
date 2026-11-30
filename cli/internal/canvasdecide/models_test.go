@@ -28,7 +28,7 @@ func TestMergeHostedClassificationUsesNoulThreshold(t *testing.T) {
 func TestCallJevViaHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer test", r.Header.Get("Authorization"))
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{
 				"is_type1": map[string]any{"noul": 0.2},
 				"door_type": map[string]any{
@@ -36,7 +36,7 @@ func TestCallJevViaHTTP(t *testing.T) {
 					"confidence": 0.88,
 				},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 	cfg := canvasstore.DecisionModelConfig{
@@ -51,12 +51,12 @@ func TestCallJevViaHTTP(t *testing.T) {
 func TestCallGeminiDecisionViaHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.NotEmpty(t, r.Header.Get("x-goog-api-key"))
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{
-				"is_type1": map[string]any{"noul": 0.12},
+				"is_type1":  map[string]any{"noul": 0.12},
 				"door_type": map[string]any{"choice": "type2", "confidence": 0.75},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 	cfg := canvasstore.DecisionModelConfig{

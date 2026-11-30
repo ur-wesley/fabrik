@@ -56,8 +56,8 @@ func cursorAgentFromInstallDir(scriptDir string) (nodeExe, indexJS string, ok bo
 		return "", "", false
 	}
 	type pick struct {
-		key  int
 		name string
+		key  int
 	}
 	var best pick
 	for _, e := range entries {
