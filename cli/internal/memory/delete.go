@@ -28,21 +28,25 @@ func Delete(ctx context.Context, id string) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE observations SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`, deleted, id)
 	if err != nil {
-		_ = tx.Rollback()
+		rollbackQuiet(tx)
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		rollbackQuiet(tx)
+		return err
+	}
 	if n == 0 {
-		_ = tx.Rollback()
+		rollbackQuiet(tx)
 		return errors.New("fabrik: observation not found")
 	}
 	if err := removeFTS(ctx, tx, id); err != nil {
-		_ = tx.Rollback()
+		rollbackQuiet(tx)
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	if commitErr := tx.Commit(); commitErr != nil {
+		return commitErr
 	}
-	listen.SignalMemory()
+	listen.SignalMemory() //nolint:contextcheck // no ctx API.
 	return nil
 }

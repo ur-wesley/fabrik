@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -15,15 +16,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func serveTest(t *testing.T, srv *Server) {
+	t.Helper()
+	go func() {
+		if err := srv.Serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Logf("serve: %v", err)
+		}
+	}()
+}
+
+func closeTestServer(t *testing.T, srv *Server) {
+	t.Helper()
+	if err := srv.Close(); err != nil {
+		t.Logf("close server: %v", err)
+	}
+}
+
 func TestSubscriberGetsEventAfterNotify(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "listen.json")
 
 	srv, err := NewServer("127.0.0.1:0", cfgPath, nil)
 	require.NoError(t, err)
-	defer srv.Close()
+	defer closeTestServer(t, srv)
 
-	go func() { _ = srv.Serve() }()
+	serveTest(t, srv)
 
 	cfg := srv.Config()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, cfg.URL, nil)
@@ -32,13 +49,17 @@ func TestSubscriberGetsEventAfterNotify(t *testing.T) {
 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	done := make(chan Event, 1)
 	go func() {
-		e, err := readOneSSEData(resp.Body)
-		if err != nil {
+		e, readErr := readOneSSEData(resp.Body)
+		if readErr != nil {
 			return
 		}
 		done <- e
@@ -63,23 +84,27 @@ func TestNotifyHTTP(t *testing.T) {
 
 	srv, err := NewServer("127.0.0.1:0", cfgPath, nil)
 	require.NoError(t, err)
-	defer srv.Close()
+	defer closeTestServer(t, srv)
 
-	go func() { _ = srv.Serve() }()
+	serveTest(t, srv)
 
 	cfg := srv.Config()
-	req, err := http.NewRequest(http.MethodGet, cfg.URL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, cfg.URL, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 
 	done := make(chan Event, 1)
 	go func() {
-		e, err := readOneSSEData(resp.Body)
-		if err != nil {
+		e, readErr := readOneSSEData(resp.Body)
+		if readErr != nil {
 			return
 		}
 		done <- e
@@ -88,13 +113,22 @@ func TestNotifyHTTP(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	notifyURL := strings.TrimSuffix(cfg.URL, "/events") + "/notify"
-	post, err := http.NewRequest(http.MethodPost, notifyURL, strings.NewReader(`{"topic":"issues","repo":"/repo","at":"2026-10-11T18:00:00Z"}`))
+	notifyPayload := `{"topic":"issues","repo":"/repo",` +
+		`"at":"2026-10-11T18:00:00Z"}`
+	post, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		notifyURL,
+		strings.NewReader(notifyPayload),
+	)
 	require.NoError(t, err)
 	post.Header.Set("Authorization", "Bearer "+cfg.Token)
 	post.Header.Set("Content-Type", "application/json")
 	pr, err := http.DefaultClient.Do(post)
 	require.NoError(t, err)
-	_ = pr.Body.Close()
+	if cerr := pr.Body.Close(); cerr != nil {
+		t.Logf("close body: %v", cerr)
+	}
 	require.Equal(t, http.StatusNoContent, pr.StatusCode)
 
 	select {
@@ -112,7 +146,7 @@ func TestSecondInstanceRejected(t *testing.T) {
 
 	srv, err := NewServer("127.0.0.1:0", cfgPath, nil)
 	require.NoError(t, err)
-	defer srv.Close()
+	defer closeTestServer(t, srv)
 
 	_, err = NewServer("127.0.0.1:0", cfgPath, nil)
 	require.ErrorIs(t, err, ErrAlreadyRunning)
@@ -142,15 +176,26 @@ func TestNoteHTTPUnauthorized(t *testing.T) {
 	cfgPath := filepath.Join(dir, "listen.json")
 	srv, err := NewServer("127.0.0.1:0", cfgPath, stubIssues{})
 	require.NoError(t, err)
-	defer srv.Close()
-	go func() { _ = srv.Serve() }()
+	defer closeTestServer(t, srv)
+	serveTest(t, srv)
 
 	noteURL := strings.TrimSuffix(srv.Config().URL, "/events") + "/note"
-	req, err := http.NewRequest(http.MethodPost, noteURL, strings.NewReader(`{"repo":"/tmp/r","id":"f-12345678","body":"hi"}`))
+	notePayload := `{"repo":"/tmp/r","id":"f-12345678",` +
+		`"body":"hi"}`
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		noteURL,
+		strings.NewReader(notePayload),
+	)
 	require.NoError(t, err)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
@@ -159,18 +204,29 @@ func TestNoteHTTPEmptyBody(t *testing.T) {
 	cfgPath := filepath.Join(dir, "listen.json")
 	srv, err := NewServer("127.0.0.1:0", cfgPath, stubIssues{})
 	require.NoError(t, err)
-	defer srv.Close()
-	go func() { _ = srv.Serve() }()
+	defer closeTestServer(t, srv)
+	serveTest(t, srv)
 
 	cfg := srv.Config()
 	noteURL := strings.TrimSuffix(cfg.URL, "/events") + "/note"
-	req, err := http.NewRequest(http.MethodPost, noteURL, strings.NewReader(`{"repo":"/tmp/r","id":"f-12345678","body":"   "}`))
+	emptyPayload := `{"repo":"/tmp/r","id":"f-12345678",` +
+		`"body":"   "}`
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		noteURL,
+		strings.NewReader(emptyPayload),
+	)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
@@ -186,18 +242,29 @@ func TestNoteHTTPReturnsJSON(t *testing.T) {
 	}
 	srv, err := NewServer("127.0.0.1:0", cfgPath, api)
 	require.NoError(t, err)
-	defer srv.Close()
-	go func() { _ = srv.Serve() }()
+	defer closeTestServer(t, srv)
+	serveTest(t, srv)
 
 	cfg := srv.Config()
 	noteURL := strings.TrimSuffix(cfg.URL, "/events") + "/note"
-	req, err := http.NewRequest(http.MethodPost, noteURL, strings.NewReader(`{"repo":"/tmp/r","id":"f-12345678","body":"hello"}`))
+	helloPayload := `{"repo":"/tmp/r","id":"f-12345678",` +
+		`"body":"hello"}`
+	req, err := http.NewRequestWithContext(
+		context.Background(),
+		http.MethodPost,
+		noteURL,
+		strings.NewReader(helloPayload),
+	)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var out NoteJSON
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
@@ -209,7 +276,10 @@ func TestNoteHTTPReturnsJSON(t *testing.T) {
 func TestIssueHTTPReturnsShowJSON(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "listen.json")
-	payload := []byte(`{"id":"f-12345678","title":"t","notes":[{"id":"n-1","body":"x","created_at":"2026-10-11T18:00:00Z"}]}`)
+	payload := []byte(
+		`{"id":"f-12345678","title":"t","notes":` +
+			`[{"id":"n-1","body":"x","created_at":"2026-10-11T18:00:00Z"}]}`,
+	)
 	api := stubIssues{
 		show: func(_ context.Context, repo, id string) ([]byte, error) {
 			return payload, nil
@@ -217,17 +287,21 @@ func TestIssueHTTPReturnsShowJSON(t *testing.T) {
 	}
 	srv, err := NewServer("127.0.0.1:0", cfgPath, api)
 	require.NoError(t, err)
-	defer srv.Close()
-	go func() { _ = srv.Serve() }()
+	defer closeTestServer(t, srv)
+	serveTest(t, srv)
 
 	cfg := srv.Config()
 	issueURL := strings.TrimSuffix(cfg.URL, "/events") + "/issue?repo=/tmp/r&id=f-12345678"
-	req, err := http.NewRequest(http.MethodGet, issueURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, issueURL, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Logf("close body: %v", cerr)
+		}
+	}()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)

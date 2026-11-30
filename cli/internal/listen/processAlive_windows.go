@@ -19,6 +19,10 @@ func processAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	defer p.Release()
+	defer func() {
+		if rerr := p.Release(); rerr != nil {
+			return
+		}
+	}()
 	return true
 }

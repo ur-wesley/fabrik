@@ -24,20 +24,20 @@ func (s *Store) ExportIssues(ctx context.Context) (int, error) {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
 	dir := filepath.Join(s.Repo, ".fabrik", "export")
-	if err := os.MkdirAll(dir, fileutil.DirPerm); err != nil {
-		return 0, err
+	if merr := os.MkdirAll(dir, fileutil.DirPerm); merr != nil {
+		return 0, merr
 	}
-	path := filepath.Join(dir, "issues.jsonl")
-	f, err := os.Create(path)
+	path := filepath.Clean(filepath.Join(dir, "issues.jsonl"))
+	f, err := os.Create(path) //nolint:gosec // G304: path is built from the repo root plus fixed segments.
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 	enc := json.NewEncoder(f)
 	for _, iss := range issues {
-		notes, err := s.IssueNotes(ctx, iss.ID)
-		if err != nil {
-			return 0, err
+		notes, nerr := s.IssueNotes(ctx, iss.ID)
+		if nerr != nil {
+			return 0, nerr
 		}
 		rec := Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
 		if rec.Deps == nil {
@@ -49,8 +49,8 @@ func (s *Store) ExportIssues(ctx context.Context) (int, error) {
 		for i := range rec.Notes {
 			rec.Notes[i].IssueID = iss.ID
 		}
-		if err := enc.Encode(rec); err != nil {
-			return 0, err
+		if eerr := enc.Encode(rec); eerr != nil {
+			return 0, eerr
 		}
 	}
 	return len(issues), nil

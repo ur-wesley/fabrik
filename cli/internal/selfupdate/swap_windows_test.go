@@ -131,7 +131,8 @@ func TestUpdateDeferredHelperPathExitsZero(t *testing.T) {
 	}))
 	assert.True(t, *launched)
 	assert.Contains(t, out.String(), "will apply on exit")
-	assert.Contains(t, out.String(), "Updated to v1.1.0")
+	assert.Contains(t, out.String(), "Update to v1.1.0 pending")
+	assert.NotContains(t, out.String(), "Updated to v1.1.0")
 }
 
 func TestSwapHelperFileNextToExe(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 )
 
 type projectView struct {
+	RepoPath *string `json:"repo_path"`
 	ID       string  `json:"id"`
 	Title    string  `json:"title"`
-	RepoPath *string `json:"repo_path"`
 }
 
 func registerProjects(r *Registry) {

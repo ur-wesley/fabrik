@@ -20,80 +20,18 @@ func (d *DB) Trace(ctx context.Context, from, to, via string, opts ReadOpts) (Tr
 	if err := d.RefreshStale(ctx); err != nil {
 		return TraceResult{}, err
 	}
-	fromID, err := d.resolveSymbolBest(ctx, from)
+	fromID, toID, viaID, err := d.resolveTraceEndpoints(ctx, from, to, via)
 	if err != nil {
 		return TraceResult{}, err
 	}
-	toID, err := d.resolveSymbolBest(ctx, to)
-	if err != nil {
-		return TraceResult{}, err
-	}
-
-	viaID := ""
-	if via != "" {
-		viaID, err = d.resolveSymbolBest(ctx, via)
-		if err != nil {
-			return TraceResult{}, err
-		}
-	}
-
 	chainIDs, chainEdges, found := d.directedPath(ctx, fromID, toID, viaID, nil)
-	var altIDs []string
-	var altEdges []Edge
-	if found && via == "" {
-		// k=2: exclude first-path interior edges, find an alternative.
-		excl := map[string]bool{}
-		for i := 0; i+1 < len(chainIDs); i++ {
-			excl[chainIDs[i]+"|"+chainIDs[i+1]] = true
-		}
-		altIDs, altEdges, _ = d.directedPath(ctx, fromID, toID, "", excl)
-	}
-
-	extra := TraceExtra{Found: found, StaleWarn: d.staleFlag(ctx)}
-	var outNodes []CompactNode
-	seen := map[string]bool{}
-	addNode := func(id string) {
-		if seen[id] {
-			return
-		}
-		seen[id] = true
-		if n, err := d.loadNode(ctx, id); err == nil {
-			outNodes = append(outNodes, compactNode(n))
-		}
-	}
-	if found {
-		extra.Chain = d.traceSteps(ctx, chainIDs, chainEdges)
-		for _, id := range chainIDs {
-			addNode(id)
-		}
-		if len(altIDs) > 0 {
-			extra.Alt = d.traceSteps(ctx, altIDs, altEdges)
-			for _, id := range altIDs {
-				addNode(id)
-			}
-		}
-	} else {
-		nearID, dist := d.nearestReachable(ctx, fromID, toID)
-		if nearID != "" {
-			addNode(nearID)
-			var nn CompactNode
-			for _, n := range outNodes {
-				if n.ID == nearID {
-					nn = n
-				}
-			}
-			extra.Nearest = &TraceNearest{Node: nn, Distance: dist}
-		}
-	}
-	if outNodes == nil {
-		outNodes = []CompactNode{}
-	}
+	altIDs, altEdges := d.traceAltPath(ctx, fromID, toID, via, found, chainIDs)
+	extra, outNodes := d.assembleTrace(ctx, chainIDs, altIDs, chainEdges, altEdges, fromID, toID, found)
 	var envEdges []Edge
 	if found {
 		envEdges = append(envEdges, chainEdges...)
 		envEdges = append(envEdges, altEdges...)
 	}
-
 	res := TraceResult{
 		Nodes: outNodes,
 		Edges: edgeTuples(envEdges),
@@ -102,6 +40,106 @@ func (d *DB) Trace(ctx context.Context, from, to, via string, opts ReadOpts) (Tr
 	}
 	d.logRead(ctx, "trace", from+" -> "+to, sinceMS(start), len(outNodes))
 	return res, nil
+}
+
+func (d *DB) resolveTraceEndpoints(ctx context.Context, from, to, via string) (string, string, string, error) {
+	fromID, err := d.resolveSymbolBest(ctx, from)
+	if err != nil {
+		return "", "", "", err
+	}
+	toID, err := d.resolveSymbolBest(ctx, to)
+	if err != nil {
+		return "", "", "", err
+	}
+	viaID := ""
+	if via != "" {
+		viaID, err = d.resolveSymbolBest(ctx, via)
+		if err != nil {
+			return "", "", "", err
+		}
+	}
+	return fromID, toID, viaID, nil
+}
+
+func (d *DB) traceAltPath(
+	ctx context.Context, fromID, toID, via string, found bool, chainIDs []string,
+) ([]string, []Edge) {
+	if !found || via != "" {
+		return nil, nil
+	}
+	// k=2: exclude first-path interior edges, find an alternative.
+	excl := map[string]bool{}
+	for i := 0; i+1 < len(chainIDs); i++ {
+		excl[chainIDs[i]+"|"+chainIDs[i+1]] = true
+	}
+	altIDs, altEdges, _ := d.directedPath(ctx, fromID, toID, "", excl)
+	return altIDs, altEdges
+}
+
+func (d *DB) assembleTrace(
+	ctx context.Context, chainIDs, altIDs []string, chainEdges, altEdges []Edge,
+	fromID, toID string, found bool,
+) (TraceExtra, []CompactNode) {
+	extra := TraceExtra{Found: found, StaleWarn: d.staleFlag(ctx)}
+	collector := newTraceCollector(ctx, d)
+	if found {
+		extra.Chain = d.traceSteps(ctx, chainIDs, chainEdges)
+		collector.addAll(chainIDs)
+		if len(altIDs) > 0 {
+			extra.Alt = d.traceSteps(ctx, altIDs, altEdges)
+			collector.addAll(altIDs)
+		}
+	} else {
+		collector.addNearest(&extra, fromID, toID)
+	}
+	return extra, collector.nodes()
+}
+
+type traceCollector struct {
+	ctx  context.Context
+	d    *DB
+	seen map[string]bool
+	out  []CompactNode
+}
+
+func newTraceCollector(ctx context.Context, d *DB) *traceCollector {
+	return &traceCollector{ctx: ctx, d: d, seen: map[string]bool{}}
+}
+
+func (c *traceCollector) add(id string) {
+	if c.seen[id] {
+		return
+	}
+	c.seen[id] = true
+	if n, err := c.d.loadNode(c.ctx, id); err == nil {
+		c.out = append(c.out, compactNode(n))
+	}
+}
+
+func (c *traceCollector) addAll(ids []string) {
+	for _, id := range ids {
+		c.add(id)
+	}
+}
+
+func (c *traceCollector) addNearest(extra *TraceExtra, fromID, toID string) {
+	nearID, dist := c.d.nearestReachable(c.ctx, fromID, toID)
+	if nearID == "" {
+		return
+	}
+	c.add(nearID)
+	for _, n := range c.out {
+		if n.ID == nearID {
+			extra.Nearest = &TraceNearest{Node: n, Distance: dist}
+		}
+	}
+}
+
+func (c *traceCollector) nodes() []CompactNode {
+	if c.out == nil {
+		return []CompactNode{}
+	}
+	return c.out
 }
 
 // directedPath runs BFS over directed calls/references/member edges from
@@ -123,10 +161,6 @@ func (d *DB) directedPath(ctx context.Context, src, dst, via string, excl map[st
 	if src == dst {
 		return []string{src}, nil, true
 	}
-	type state struct {
-		id   string
-		path []string
-	}
 	prev := map[string]Edge{}
 	edgeTo := map[string]Edge{}
 	visited := map[string]bool{src: true}
@@ -134,12 +168,6 @@ func (d *DB) directedPath(ctx context.Context, src, dst, via string, excl map[st
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		var curPath, curFile string
-		if n, err := d.loadNode(ctx, cur); err == nil {
-			curPath = n.Path
-			_ = curFile
-		}
-		_ = curPath
 		rows, err := d.sql.QueryContext(ctx, `
 			SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
 			WHERE src = ? AND kind IN ('calls','references','member','contains')`, cur)
@@ -150,15 +178,16 @@ func (d *DB) directedPath(ctx context.Context, src, dst, via string, excl map[st
 		for rows.Next() {
 			var e Edge
 			if err := rows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Confidence, &e.Weight, &e.Candidates, &e.Line); err != nil {
-				rows.Close()
+				closeRows(rows)
 				return nil, nil, false
 			}
 			edges = append(edges, e)
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
+			closeRows(rows)
 			return nil, nil, false
 		}
+		closeRows(rows)
 		sort.Slice(edges, func(i, j int) bool {
 			if edges[i].Dst != edges[j].Dst {
 				return edges[i].Dst < edges[j].Dst
@@ -188,12 +217,11 @@ func (d *DB) directedPath(ctx context.Context, src, dst, via string, excl map[st
 			}
 			queue = append(queue, e.Dst)
 		}
-		_ = state{}
 	}
 	return nil, nil, false
 }
 
-func (d *DB) rebuildDirPath(src, dst string, prev map[string]Edge, edgeTo map[string]Edge) ([]string, []Edge, bool) {
+func (d *DB) rebuildDirPath(src, dst string, prev map[string]Edge, _ map[string]Edge) ([]string, []Edge, bool) {
 	var ids []string
 	var edges []Edge
 	cur := dst
@@ -207,7 +235,6 @@ func (d *DB) rebuildDirPath(src, dst string, prev map[string]Edge, edgeTo map[st
 		cur = e.Src
 	}
 	ids = append([]string{src}, ids...)
-	_ = edgeTo
 	return ids, edges, true
 }
 
@@ -215,47 +242,71 @@ func (d *DB) rebuildDirPath(src, dst string, prev map[string]Edge, edgeTo map[st
 // reachable node minimizing undirected distance to dst (0 = dst itself is
 // reachable, which cannot happen here since found=false).
 func (d *DB) nearestReachable(ctx context.Context, src, dst string) (string, int) {
-	// Forward reachable set from src.
+	reach, ok := d.forwardReachable(ctx, src)
+	if !ok {
+		return "", -1
+	}
+	if _, ok := reach[dst]; ok {
+		return dst, reach[dst]
+	}
+	return d.undirectedNearest(ctx, reach, dst)
+}
+
+func (d *DB) forwardReachable(ctx context.Context, src string) (map[string]int, bool) {
 	reach := map[string]int{src: 0}
 	q := []string{src}
 	for len(q) > 0 {
 		cur := q[0]
 		q = q[1:]
-		rows, err := d.sql.QueryContext(ctx, `
-			SELECT dst FROM edges WHERE src = ? AND kind IN ('calls','references','member')`, cur)
-		if err != nil {
-			return "", -1
+		nxts, ok := d.traceSuccessors(ctx, cur, reach)
+		if !ok {
+			return nil, false
 		}
-		for rows.Next() {
-			var nxt string
-			if err := rows.Scan(&nxt); err != nil {
-				rows.Close()
-				return "", -1
-			}
-			if _, ok := reach[nxt]; !ok {
-				reach[nxt] = reach[cur] + 1
-				q = append(q, nxt)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return "", -1
+		for _, nxt := range nxts {
+			reach[nxt] = reach[cur] + 1
+			q = append(q, nxt)
 		}
 		if len(reach) > 2000 {
 			break
 		}
 	}
-	// Undirected distance from each reachable node to dst.
-	type nd struct {
-		id string
-		d  int
+	return reach, true
+}
+
+func (d *DB) traceSuccessors(
+	ctx context.Context, cur string, reach map[string]int,
+) ([]string, bool) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT dst FROM edges WHERE src = ? AND kind IN ('calls','references','member')`, cur)
+	if err != nil {
+		return nil, false
 	}
+	defer closeRows(rows)
+	var out []string
+	for rows.Next() {
+		var nxt string
+		if scanErr := rows.Scan(&nxt); scanErr != nil {
+			return nil, false
+		}
+		if _, ok := reach[nxt]; !ok {
+			out = append(out, nxt)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+type traceDist struct {
+	id string
+	d  int
+}
+
+func (d *DB) undirectedNearest(ctx context.Context, reach map[string]int, dst string) (string, int) {
 	seen := map[string]bool{dst: true}
-	queue := []nd{{dst, 0}}
+	queue := []traceDist{{dst, 0}}
 	best, bestD := "", -1
-	if _, ok := reach[dst]; ok {
-		return dst, reach[dst]
-	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -270,31 +321,45 @@ func (d *DB) nearestReachable(ctx context.Context, src, dst string) (string, int
 		if cur.d >= 6 {
 			continue
 		}
-		rows, err := d.sql.QueryContext(ctx, `
-			SELECT src, dst FROM edges
-			WHERE (src = ? OR dst = ?) AND kind IN ('calls','references','member')`, cur.id, cur.id)
-		if err != nil {
-			break
-		}
-		for rows.Next() {
-			var s, t string
-			if err := rows.Scan(&s, &t); err != nil {
-				rows.Close()
-				break
-			}
-			nxt := s
-			if nxt == cur.id {
-				nxt = t
-			}
-			if nxt == "" || seen[nxt] {
-				continue
-			}
-			seen[nxt] = true
-			queue = append(queue, nd{nxt, cur.d + 1})
-		}
-		rows.Close()
+		queue = append(queue, d.undirectedNeighbors(ctx, cur.id, seen, cur.d)...)
 	}
 	return best, bestD
+}
+
+func (d *DB) undirectedNeighbors(
+	ctx context.Context, id string, seen map[string]bool, dist int,
+) []traceDist {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT src, dst FROM edges
+		WHERE (src = ? OR dst = ?) AND kind IN ('calls','references','member')`, id, id)
+	if err != nil {
+		return nil
+	}
+	defer closeRows(rows)
+	var out []traceDist
+	for rows.Next() {
+		var s, t string
+		if scanErr := rows.Scan(&s, &t); scanErr != nil {
+			break
+		}
+		nxt := undirectedOther(s, t, id)
+		if nxt == "" || seen[nxt] {
+			continue
+		}
+		seen[nxt] = true
+		out = append(out, traceDist{nxt, dist + 1})
+	}
+	if err := rows.Err(); err != nil {
+		return nil
+	}
+	return out
+}
+
+func undirectedOther(s, t, cur string) string {
+	if s == cur {
+		return t
+	}
+	return s
 }
 
 func (d *DB) traceSteps(ctx context.Context, ids []string, edges []Edge) []TraceStep {
@@ -302,7 +367,7 @@ func (d *DB) traceSteps(ctx context.Context, ids []string, edges []Edge) []Trace
 	for _, e := range edges {
 		byPair[e.Src+"|"+e.Dst] = e
 	}
-	var out []TraceStep
+	out := make([]TraceStep, 0, len(ids))
 	for i, id := range ids {
 		var cn CompactNode
 		if n, err := d.loadNode(ctx, id); err == nil {

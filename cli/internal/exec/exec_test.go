@@ -54,7 +54,8 @@ func TestOSRunnerSuccessAndFailure(t *testing.T) {
 
 func TestFakeCalledPrefix(t *testing.T) {
 	f := &Fake{Outputs: map[string]string{"engram setup cursor": ""}}
-	_, _ = f.Run(context.Background(), "engram", "setup", "cursor")
+	_, err := f.Run(context.Background(), "engram", "setup", "cursor")
+	require.NoError(t, err)
 	assert.True(t, f.Called("engram setup"))
 	assert.True(t, f.Called("engram"))
 	assert.False(t, f.Called("bd"))

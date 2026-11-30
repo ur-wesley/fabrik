@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
@@ -21,11 +22,11 @@ import (
 func noopSleep(time.Duration) {}
 
 type fakeLoopStore struct {
+	claimBy    map[string]LoopIssue
+	ready      []LoopIssue
+	claims     []string
 	unfinished int
 	done       int
-	ready      []LoopIssue
-	claimBy    map[string]LoopIssue
-	claims     []string
 }
 
 func (f *fakeLoopStore) Snapshot(ctx context.Context) (int, int, []LoopIssue, error) {
@@ -50,6 +51,7 @@ func (f *fakeLoopStore) Close() error { return nil }
 
 func fakeStoreOpener(fake LoopStore) func(ctx context.Context, repo string) (LoopStore, error) {
 	return func(ctx context.Context, repo string) (LoopStore, error) {
+		//nolint:contextcheck // store.RepoRoot shells out to git internally; no context API exists upstream.
 		if _, ok := store.RepoRoot(repo); !ok {
 			return nil, store.ErrNoStore
 		}
@@ -103,10 +105,12 @@ func TestRunAutoPausesAfterPlanForApprove(t *testing.T) {
 	planPrompt := tmpl.MustRead("hub/PROMPT_plan.md")
 	prd := prdPromptPrefix + "add login"
 	f := &exec.Fake{Outputs: map[string]string{
-		"opencode run " + prd:         "prd-ok",
+		"opencode run " + prd:        "prd-ok",
 		"opencode run " + planPrompt: "plan-ok",
 	}}
-	err := Run(context.Background(), RunConfig{RepoPath: mkRepo(t), Auto: true, Prompt: "add login"}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Run(context.Background(),
+		RunConfig{RepoPath: mkRepo(t), Auto: true, Prompt: "add login"},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
 	out := buf.String()
 	assert.Contains(t, out, "Starting Fabrik workflow...")
@@ -114,7 +118,8 @@ func TestRunAutoPausesAfterPlanForApprove(t *testing.T) {
 	assert.Contains(t, out, "APPROVE", "plan must pause for APPROVE before the build wave")
 	assert.Equal(t, 1, countCalls(f, "opencode run "+prd))
 	assert.Equal(t, 1, countCalls(f, "opencode run "+planPrompt))
-	assert.Equal(t, 0, countCalls(f, "opencode run "+tmpl.MustRead("hub/PROMPT_build.md")), "build must not auto-run before APPROVE")
+	assert.Equal(t, 0, countCalls(f, "opencode run "+tmpl.MustRead("hub/PROMPT_build.md")),
+		"build must not auto-run before APPROVE")
 }
 
 func TestRunInteractiveLaunchesTUI(t *testing.T) {
@@ -145,7 +150,8 @@ func TestLoopNoStore(t *testing.T) {
 	openNoStore := func(ctx context.Context, repo string) (LoopStore, error) {
 		return nil, store.ErrNoStore
 	}
-	err := Loop(context.Background(), LoopConfig{Mode: "plan"}, Deps{Exec: f, Out: &buf, Sleep: noopSleep, OpenStore: openNoStore})
+	err := Loop(context.Background(), LoopConfig{Mode: "plan"},
+		Deps{Exec: f, Out: &buf, Sleep: noopSleep, OpenStore: openNoStore})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no store")
 }
@@ -154,7 +160,8 @@ func TestLoopPlanRunsOnce(t *testing.T) {
 	var buf bytes.Buffer
 	planPrompt := tmpl.MustRead("hub/PROMPT_plan.md")
 	f := &exec.Fake{Outputs: map[string]string{"opencode run " + planPrompt: "plan-ok"}}
-	err := Loop(context.Background(), LoopConfig{Mode: "plan", RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Loop(context.Background(), LoopConfig{Mode: "plan", RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
 	assert.Equal(t, 1, countCalls(f, "opencode run"))
 	assert.Contains(t, buf.String(), "FABRIK plan (iteration 1)")
@@ -169,7 +176,8 @@ func TestLoopPlanPushesWhenOptIn(t *testing.T) {
 		"opencode run " + planPrompt: "plan-ok",
 		"git branch --show-current":  "main",
 	}}
-	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
 	assert.True(t, f.Called("git push"), "push must run with explicit AutoPush opt-in")
 }
@@ -177,7 +185,8 @@ func TestLoopPlanPushesWhenOptIn(t *testing.T) {
 func TestLoopBuildNoOpenBreaks(t *testing.T) {
 	var buf bytes.Buffer
 	f := &exec.Fake{}
-	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "No open issues.")
 	assert.Equal(t, 0, countCalls(f, "opencode run"))
@@ -186,7 +195,8 @@ func TestLoopBuildNoOpenBreaks(t *testing.T) {
 func TestLoopBuildNoneReadyBreaks(t *testing.T) {
 	var buf bytes.Buffer
 	f := &exec.Fake{}
-	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{unfinished: 1, done: 0, ready: nil}))
+	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{unfinished: 1, done: 0, ready: nil}))
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "none are ready")
 	assert.Equal(t, 0, countCalls(f, "opencode run"))
@@ -260,7 +270,8 @@ func TestLoopStoreErrorPropagates(t *testing.T) {
 	openErrStore := func(ctx context.Context, repo string) (LoopStore, error) {
 		return &errLoopStore{}, nil
 	}
-	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)}, Deps{Exec: &exec.Fake{}, Out: &buf, Sleep: noopSleep, OpenStore: openErrStore})
+	err := Loop(context.Background(), LoopConfig{Mode: "build", RepoPath: mkRepo(t)},
+		Deps{Exec: &exec.Fake{}, Out: &buf, Sleep: noopSleep, OpenStore: openErrStore})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "store")
 }
@@ -282,9 +293,11 @@ func TestLoopPushUsesOriginDashDash(t *testing.T) {
 		"opencode run " + planPrompt: "plan-ok",
 		"git branch --show-current":  "feature/cool-thing",
 	}}
-	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
-	assert.True(t, f.Called("git push origin -- feature/cool-thing"), "push must use origin -- <branch>: %v", f.Calls)
+	assert.True(t, f.Called("git push origin -- feature/cool-thing"),
+		"push must use origin -- <branch>: %v", f.Calls)
 }
 
 func TestLoopPushSanitizesBranch(t *testing.T) {
@@ -293,9 +306,10 @@ func TestLoopPushSanitizesBranch(t *testing.T) {
 		planPrompt := tmpl.MustRead("hub/PROMPT_plan.md")
 		f := &exec.Fake{Outputs: map[string]string{
 			"opencode run " + planPrompt: "plan-ok",
-			"git branch --show-current": evil,
+			"git branch --show-current":  evil,
 		}}
-		err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+		err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)},
+			testDeps(f, &buf, &fakeLoopStore{}))
 		require.NoError(t, err, "branch %q", evil)
 		assert.False(t, f.Called("git push"), "unsafe/unknown branch %q must skip push: %v", evil, f.Calls)
 		assert.Contains(t, buf.String(), "unknown branch", "branch %q must report skipped push", evil)
@@ -309,7 +323,8 @@ func TestLoopPushSkippedWhenBranchUnknown(t *testing.T) {
 		Outputs: map[string]string{"opencode run " + planPrompt: "plan-ok"},
 		Errors:  map[string]error{"git branch --show-current": assert.AnError},
 	}
-	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)}, testDeps(f, &buf, &fakeLoopStore{}))
+	err := Loop(context.Background(), LoopConfig{Mode: "plan", AutoPush: true, RepoPath: mkRepo(t)},
+		testDeps(f, &buf, &fakeLoopStore{}))
 	require.NoError(t, err)
 	assert.False(t, f.Called("git push"), "unknown branch (error) must skip push: %v", f.Calls)
 	assert.Contains(t, buf.String(), "unknown branch")

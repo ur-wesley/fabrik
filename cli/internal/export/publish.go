@@ -3,8 +3,8 @@ package export
 import "fmt"
 
 type SaveExportError struct {
-	IssueID string
 	Err     error
+	IssueID string
 }
 
 func (e *SaveExportError) Error() string {

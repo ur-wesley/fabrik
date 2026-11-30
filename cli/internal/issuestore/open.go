@@ -13,8 +13,8 @@ import (
 )
 
 type Store struct {
-	Repo string
 	DB   *sql.DB
+	Repo string
 }
 
 // Open opens (creating on demand) the .fabrik/issues.db SQLite store under
@@ -29,13 +29,13 @@ func Open(ctx context.Context, repoRoot string) (*Store, error) {
 		return nil, StoreErr(err)
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, StoreErr(err)
+	if perr := db.PingContext(ctx); perr != nil {
+		closeQuiet(db)
+		return nil, StoreErr(perr)
 	}
-	if err := checkMetaSchema(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, err
+	if merr := checkMetaSchema(ctx, db); merr != nil {
+		closeQuiet(db)
+		return nil, merr
 	}
 	return &Store{Repo: repoRoot, DB: db}, nil
 }

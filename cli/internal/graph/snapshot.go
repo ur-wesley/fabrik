@@ -11,8 +11,8 @@ type SnapshotNode struct {
 	Name string  `json:"name,omitempty"`
 	Kind string  `json:"kind"`
 	Path string  `json:"path,omitempty"`
-	Line int     `json:"line,omitempty"`
 	Lang string  `json:"lang,omitempty"`
+	Line int     `json:"line,omitempty"`
 	Comm int     `json:"comm,omitempty"`
 	PR   float64 `json:"pr,omitempty"`
 	God  int     `json:"god,omitempty"`
@@ -28,8 +28,8 @@ type SnapshotEdge struct {
 }
 
 type SnapshotCommunity struct {
-	ID    int     `json:"id"`
 	Label string  `json:"label"`
+	ID    int     `json:"id"`
 	Size  int     `json:"size"`
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
@@ -51,12 +51,12 @@ type SnapshotStats struct {
 }
 
 type SnapshotResult struct {
-	Nodes       []SnapshotNode       `json:"nodes"`
-	Edges       []SnapshotEdge       `json:"edges"`
-	Communities []SnapshotCommunity  `json:"communities"`
-	Processes   []SnapshotProcess    `json:"processes"`
-	Stats       SnapshotStats        `json:"stats"`
-	ElapsedMs   int                  `json:"elapsed_ms"`
+	Nodes       []SnapshotNode      `json:"nodes"`
+	Edges       []SnapshotEdge      `json:"edges"`
+	Communities []SnapshotCommunity `json:"communities"`
+	Processes   []SnapshotProcess   `json:"processes"`
+	Stats       SnapshotStats       `json:"stats"`
+	ElapsedMs   int                 `json:"elapsed_ms"`
 }
 
 type SnapshotOpts struct {
@@ -69,96 +69,123 @@ func (d *DB) Snapshot(ctx context.Context, opts SnapshotOpts) (SnapshotResult, e
 		return SnapshotResult{}, err
 	}
 	res := SnapshotResult{}
+	nodeSet, err := loadSnapshotNodes(ctx, d, &res)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	filtered, err := loadSnapshotEdges(ctx, d, &res, opts, nodeSet)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	if err := loadSnapshotCommunities(ctx, d, &res); err != nil {
+		return SnapshotResult{}, err
+	}
+	if err := loadSnapshotProcesses(ctx, d, &res); err != nil {
+		return SnapshotResult{}, err
+	}
+	finalizeSnapshot(&res, filtered, start)
+	return res, nil
+}
+
+func loadSnapshotNodes(ctx context.Context, d *DB, res *SnapshotResult) (map[string]bool, error) {
 	nrows, err := d.sql.QueryContext(ctx, `
 		SELECT id, name, kind, path, line, lang, COALESCE(community,0),
 			pagerank, godnode, x, y FROM nodes ORDER BY id`)
 	if err != nil {
-		return SnapshotResult{}, err
+		return nil, err
 	}
+	defer closeRows(nrows)
 	nodeSet := map[string]bool{}
 	for nrows.Next() {
 		var sn SnapshotNode
 		var god int
-		if err := nrows.Scan(&sn.ID, &sn.Name, &sn.Kind, &sn.Path, &sn.Line, &sn.Lang,
-			&sn.Comm, &sn.PR, &god, &sn.X, &sn.Y); err != nil {
-			nrows.Close()
-			return SnapshotResult{}, err
+		if scanErr := nrows.Scan(&sn.ID, &sn.Name, &sn.Kind, &sn.Path, &sn.Line, &sn.Lang,
+			&sn.Comm, &sn.PR, &god, &sn.X, &sn.Y); scanErr != nil {
+			return nil, scanErr
 		}
 		sn.God = god
 		sn.PR = round3(sn.PR)
 		res.Nodes = append(res.Nodes, sn)
 		nodeSet[sn.ID] = true
 	}
-	nrows.Close()
 	if err := nrows.Err(); err != nil {
-		return SnapshotResult{}, err
+		return nil, err
 	}
+	return nodeSet, nil
+}
 
+func loadSnapshotEdges(
+	ctx context.Context, d *DB, res *SnapshotResult, opts SnapshotOpts, nodeSet map[string]bool,
+) (int, error) {
 	erows, err := d.sql.QueryContext(ctx, `
 		SELECT src, dst, kind, confidence FROM edges ORDER BY src, dst, kind`)
 	if err != nil {
-		return SnapshotResult{}, err
+		return 0, err
 	}
+	defer closeRows(erows)
 	filtered := 0
 	for erows.Next() {
 		var e SnapshotEdge
-		if err := erows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Conf); err != nil {
-			erows.Close()
-			return SnapshotResult{}, err
+		if scanErr := erows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Conf); scanErr != nil {
+			return 0, scanErr
 		}
-		if !opts.IncludeExternal {
-			if strings.HasPrefix(e.Dst, "ext:") && !nodeSet[e.Dst] {
-				filtered++
-				continue
-			}
-			if strings.HasPrefix(e.Src, "ext:") && !nodeSet[e.Src] {
-				filtered++
-				continue
-			}
+		if snapshotEdgeFiltered(e, opts, nodeSet) {
+			filtered++
+			continue
 		}
 		res.Edges = append(res.Edges, e)
 	}
-	erows.Close()
 	if err := erows.Err(); err != nil {
-		return SnapshotResult{}, err
+		return 0, err
 	}
+	return filtered, nil
+}
 
+func snapshotEdgeFiltered(e SnapshotEdge, opts SnapshotOpts, nodeSet map[string]bool) bool {
+	if opts.IncludeExternal {
+		return false
+	}
+	if strings.HasPrefix(e.Dst, "ext:") && !nodeSet[e.Dst] {
+		return true
+	}
+	return strings.HasPrefix(e.Src, "ext:") && !nodeSet[e.Src]
+}
+
+func loadSnapshotCommunities(ctx context.Context, d *DB, res *SnapshotResult) error {
 	crows, err := d.sql.QueryContext(ctx, `
 		SELECT id, label, size, x, y FROM communities ORDER BY id`)
 	if err != nil {
-		return SnapshotResult{}, err
+		return err
 	}
+	defer closeRows(crows)
 	for crows.Next() {
 		var c SnapshotCommunity
-		if err := crows.Scan(&c.ID, &c.Label, &c.Size, &c.X, &c.Y); err != nil {
-			crows.Close()
-			return SnapshotResult{}, err
+		if scanErr := crows.Scan(&c.ID, &c.Label, &c.Size, &c.X, &c.Y); scanErr != nil {
+			return scanErr
 		}
 		res.Communities = append(res.Communities, c)
 	}
-	crows.Close()
-	if err := crows.Err(); err != nil {
-		return SnapshotResult{}, err
-	}
+	return crows.Err()
+}
 
+func loadSnapshotProcesses(ctx context.Context, d *DB, res *SnapshotResult) error {
 	prows, err := d.sql.QueryContext(ctx, `
 		SELECT id, kind, entry, label FROM processes ORDER BY id`)
 	if err != nil {
-		return SnapshotResult{}, err
+		return err
 	}
+	defer closeRows(prows)
 	for prows.Next() {
 		var p SnapshotProcess
-		if err := prows.Scan(&p.ID, &p.Kind, &p.Entry, &p.Label); err != nil {
-			prows.Close()
-			return SnapshotResult{}, err
+		if scanErr := prows.Scan(&p.ID, &p.Kind, &p.Entry, &p.Label); scanErr != nil {
+			return scanErr
 		}
 		res.Processes = append(res.Processes, p)
 	}
-	prows.Close()
-	if err := prows.Err(); err != nil {
-		return SnapshotResult{}, err
-	}
+	return prows.Err()
+}
 
+func finalizeSnapshot(res *SnapshotResult, filtered int, start time.Time) {
 	if res.Nodes == nil {
 		res.Nodes = []SnapshotNode{}
 	}
@@ -179,5 +206,4 @@ func (d *DB) Snapshot(ctx context.Context, opts SnapshotOpts) (SnapshotResult, e
 		FilteredEdges: filtered,
 	}
 	res.ElapsedMs = int(time.Since(start).Milliseconds())
-	return res, nil
 }

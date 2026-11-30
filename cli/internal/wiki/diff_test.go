@@ -61,7 +61,8 @@ func TestDiffFileModifiedAddedDeleted(t *testing.T) {
 	if ch.Path != "pkg/f.txt" || ch.ChangedLines != 2 || ch.Added || ch.Deleted {
 		t.Fatalf("modified: %+v", ch)
 	}
-	if !strings.Contains(ch.Diff, "--- a/pkg/f.txt") || !strings.Contains(ch.Diff, "+++ b/pkg/f.txt") || strings.Contains(ch.Diff, dir) {
+	if !strings.Contains(ch.Diff, "--- a/pkg/f.txt") || !strings.Contains(ch.Diff, "+++ b/pkg/f.txt") ||
+		strings.Contains(ch.Diff, dir) {
 		t.Fatalf("headers not rewritten: %q", ch.Diff)
 	}
 	if want := []Hunk{{5, 1, 5, 1}}; !reflect.DeepEqual(ch.Hunks, want) {

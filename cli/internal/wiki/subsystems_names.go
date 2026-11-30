@@ -26,7 +26,10 @@ func isTSLikePath(p string) bool {
 
 func isTestPath(p string) bool {
 	lower := strings.ToLower(p)
-	for _, suf := range []string{"_test.go", ".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx"} {
+	for _, suf := range []string{
+		"_test.go", ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
+		".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
+	} {
 		if strings.HasSuffix(lower, suf) {
 			return true
 		}
@@ -62,7 +65,9 @@ func dominantKey(counts map[string]int) string {
 	return best
 }
 
-// titleAcronyms maps lowercase path words to their display form.
+// titleAcronyms maps lowercase path words to their display form. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only display table, intentionally package-level.
 var titleAcronyms = map[string]string{
 	"canvasapi":   "Canvas API",
 	"canvasacp":   "Canvas ACP",
@@ -85,13 +90,19 @@ var titleAcronyms = map[string]string{
 	"id":          "ID",
 }
 
-// gluedSuffixes are words that often end a compound folder name (`issuestore`). A glued word is split only
-// when the part before the suffix has at least four letters, so `keystore` and `restore` stay one word.
+// gluedSuffixes are words that often end a compound folder name (`issuestore`).
+// A glued word is split only when the part before the suffix has at least four
+// letters, so `keystore` and `restore` stay one word. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only suffix table, intentionally package-level.
 var gluedSuffixes = []string{"manager", "service", "engine", "server", "client", "stream", "store", "acp", "api"}
 
 const minGluedPrefixLen = 4
 
-// gluedExceptions are whole words that end in a suffix but are not compounds (`preserver`, `observer`).
+// gluedExceptions are whole words that end in a suffix but are not compounds
+// (`preserver`, `observer`). Read-only after init.
+//
+//nolint:gochecknoglobals // read-only exception table, intentionally package-level.
 var gluedExceptions = map[string]bool{"preserver": true, "observer": true, "reserver": true, "restore": true}
 
 // humanizeTitle turns a path segment into a display title: `canvasapi` -> `Canvas API`, `issue-store` -> `Issue Store`,
@@ -197,17 +208,9 @@ func isRootSubsystem(dir string) bool {
 	return dir == "" || dir == "."
 }
 
-func topDirOf(dir string) string {
-	if dir == "" || dir == "." {
-		return "."
-	}
-	if idx := strings.Index(dir, "/"); idx > 0 {
-		return dir[:idx]
-	}
-	return dir
-}
-
-// reservedPageSlugs are fixed outline slugs that section slugs must not shadow.
+// reservedPageSlugs are fixed outline slugs that section slugs must not shadow. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only slug table, intentionally package-level.
 var reservedPageSlugs = map[string]bool{
 	"index": true, "getting-started": true, "architecture": true, "development": true,
 }
@@ -256,6 +259,7 @@ func subsystemDocComment(repoRoot, dir string) string {
 	if doc := goPackageDoc(abs); doc != "" {
 		return doc
 	}
+	//nolint:gosec // G304: fixed README.md joined to the subsystem dir.
 	raw, err := os.ReadFile(filepath.Join(abs, "README.md"))
 	if err != nil {
 		return ""
@@ -271,14 +275,19 @@ func subsystemSummary(s Subsystem) string {
 	return fmt.Sprintf("%d files, %d key symbols", len(s.Files), len(s.KeySymbols))
 }
 
-// containerSegments are folder names that only group code. They never become a page title or a page of their own.
+// containerSegments are folder names that only group code. They never become
+// a page title or a page of their own. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only segment table, intentionally package-level.
 var containerSegments = map[string]bool{
 	"internal": true, "lib": true, "src": true, "pkg": true, "types": true, "utils": true,
 	"components": true, "common": true, "shared": true, "app": true,
 }
 
 // genericSegments are folder names too bare to title a page alone; such a page is qualified with its section,
-// as in "Stores (GUI)".
+// as in "Stores (GUI)". Read-only after init.
+//
+//nolint:gochecknoglobals // read-only segment table, intentionally package-level.
 var genericSegments = map[string]bool{"stores": true, "hooks": true, "helpers": true, "models": true, "config": true}
 
 func isContainerSegment(seg string) bool {
@@ -307,7 +316,10 @@ func isFoldedSubsystem(s Subsystem, top string) bool {
 	return s.Dir == top || isContainerSegment(path.Base(s.Dir))
 }
 
-// wellKnownSectionTitles names the sections of common top-level folders; other sections are humanized.
+// wellKnownSectionTitles names the sections of common top-level folders.
+// Other sections are humanized. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only title table, intentionally package-level.
 var wellKnownSectionTitles = map[string]string{
 	"gui": "Desktop App (GUI)", "cli": "CLI & Core", "web": "Web App", "server": "Server", "docs": "Documentation",
 }
@@ -339,14 +351,18 @@ func subsystemPageTitle(s Subsystem, top string) string {
 }
 
 // nonProductDirs are folders whose files are fixtures, vendored code or generated output, not product code.
-// They count at any depth. build and dist are judged by position instead (see isBuildOutputPath).
+// They count at any depth. build and dist are judged by position instead (see isBuildOutputPath). Read-only after init.
+//
+//nolint:gochecknoglobals // read-only directory table, intentionally package-level.
 var nonProductDirs = map[string]bool{
 	"testdata": true, "fixtures": true, "__fixtures__": true, "examples": true, "example": true,
 	"vendor": true, "node_modules": true, "bindings": true,
 	"generated": true, "mocks": true, "__mocks__": true, "e2e": true,
 }
 
-// outputAppRoots are app folders whose build or dist child is output, as in `gui/frontend/dist`.
+// outputAppRoots are app folders whose build or dist child is output, as in `gui/frontend/dist`. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only directory table, intentionally package-level.
 var outputAppRoots = map[string]bool{"frontend": true, "web": true, "client": true, "app": true, "ui": true}
 
 // isBuildOutputPath reports whether a path sits under an output folder. `build` is output only at the repo root
@@ -405,14 +421,20 @@ func commonDirOf(dirs []string) string {
 // subsystemCategoryThreshold is the section size above which its subsystems are grouped into category pages.
 const subsystemCategoryThreshold = 8
 
-// roleCategoryTitles titles the category page for a role folder; other role folders are humanized.
+// roleCategoryTitles titles the category page for a role folder.
+// Other role folders are humanized. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only title table, intentionally package-level.
 var roleCategoryTitles = map[string]string{
 	"features": "Features", "components": "UI Components", "stores": "State Management",
 	"lib": "Libraries", "libs": "Libraries", "internal": "Services", "pkg": "Services",
 	"cmd": "Commands", "api": "API Layer",
 }
 
-// roleWrapperSegments wrap a role folder without naming one, as `frontend` and `src` do in `gui/frontend/src/features`.
+// roleWrapperSegments wrap a role folder without naming one, as `frontend`
+// and `src` do in `gui/frontend/src/features`. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only segment table, intentionally package-level.
 var roleWrapperSegments = map[string]bool{"frontend": true, "src": true, "app": true}
 
 // categoryGroup is one category page of a large section: the subsystems that share a role folder.

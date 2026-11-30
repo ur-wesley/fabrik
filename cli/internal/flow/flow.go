@@ -7,6 +7,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,7 +21,8 @@ import (
 )
 
 // prdPromptPrefix is the fixed PRD-generation prompt from fabrik.sh.
-const prdPromptPrefix = "You are an expert product manager. Generate a detailed PRD in .fabrik/docs/PRD.md based on these requirements: "
+const prdPromptPrefix = "You are an expert product manager. " +
+	"Generate a detailed PRD in .fabrik/docs/PRD.md based on these requirements: "
 
 // Deps are injectable seams (mirrors initer/installer).
 type Deps struct {
@@ -45,8 +47,8 @@ func (d *Deps) defaults() {
 // RunConfig mirrors the fabrik.sh flags.
 type RunConfig struct {
 	RepoPath string
-	Auto     bool
 	Prompt   string
+	Auto     bool
 }
 
 // LoopConfig mirrors the loop.sh args.
@@ -72,11 +74,12 @@ func resolveRepo(repo string) (string, error) {
 
 // CheckSetup gates on Fabrik v2 repo layout (.fabrik/issues.db + config).
 func CheckSetup(repo string) error {
+	//nolint:contextcheck // store.RepoRoot shells out to git internally; no context API exists upstream.
 	if _, ok := store.RepoRoot(repo); !ok {
-		return fmt.Errorf("Fabrik setup incomplete: no store (run fabrik init first)")
+		return fmt.Errorf("fabrik setup incomplete: no store (run fabrik init first)")
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".fabrik", "config.yaml")); err != nil {
-		return fmt.Errorf("Fabrik setup incomplete: missing .fabrik/config.yaml (run fabrik init first)")
+		return fmt.Errorf("fabrik setup incomplete: missing .fabrik/config.yaml (run fabrik init first)")
 	}
 	return nil
 }
@@ -88,34 +91,56 @@ func Run(ctx context.Context, cfg RunConfig, d Deps) error {
 	if err != nil {
 		return err
 	}
+	//nolint:contextcheck // CheckSetup gates on store.RepoRoot, which shells out to git without a context API.
 	if err := CheckSetup(repo); err != nil {
 		return err
 	}
-	fmt.Fprintln(d.Out, "Starting Fabrik workflow...")
-	if cfg.Auto {
-		if strings.TrimSpace(cfg.Prompt) == "" {
-			return fmt.Errorf("--auto requires -p/--prompt with the initial requirements")
-		}
-		if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prdPromptPrefix+cfg.Prompt); err != nil {
-			return fmt.Errorf("opencode run PRD: %w", err)
-		}
-	} else {
-		fmt.Fprintln(d.Out, "Step 1: /grill-with-docs, /to-prd, /exit")
-		// TUI needs the real stdio: OSRunner.Run nulls stdin, so a
-		// prompting child would fail fast instead of rendering.
-		if _, err := d.Exec.RunInteractive(ctx, repo, "opencode"); err != nil {
-			return fmt.Errorf("opencode TUI: %w", err)
-		}
+	if err := writeLine(d.Out, "Starting Fabrik workflow..."); err != nil {
+		return err
 	}
-	fmt.Fprintln(d.Out, "Step 2: Planning...")
+	if err := runSetupPhase(ctx, cfg, d, repo); err != nil {
+		return err
+	}
+	if err := writeLine(d.Out, "Step 2: Planning..."); err != nil {
+		return err
+	}
 	if err := Loop(ctx, LoopConfig{RepoPath: repo, Mode: "plan"}, d); err != nil {
 		return err
 	}
 	// Planner -> builder pause (shared CTA agents/cta.md): never auto-start
 	// the build wave. The user replies APPROVE to land + build, REVIEW
 	// <note> to amend, STOP to pause.
-	fmt.Fprintln(d.Out, "Step 3: Build wave paused for APPROVE (shared CTA agents/cta.md).")
-	fmt.Fprintln(d.Out, "Reply APPROVE to land + start the build wave: fabrik loop build (no commit). REVIEW <note> amends. STOP pauses.")
+	if err := writeLine(d.Out, "Step 3: Build wave paused for APPROVE (shared CTA agents/cta.md)."); err != nil {
+		return err
+	}
+	return writeLine(d.Out,
+		"Reply APPROVE to land + start the build wave: fabrik loop build (no commit). REVIEW <note> amends. STOP pauses.")
+}
+
+// runSetupPhase runs the PRD generation (auto) or interactive TUI gate.
+func runSetupPhase(ctx context.Context, cfg RunConfig, d Deps, repo string) error {
+	if !cfg.Auto {
+		return runTUIPhase(ctx, d, repo)
+	}
+	if strings.TrimSpace(cfg.Prompt) == "" {
+		return fmt.Errorf("--auto requires -p/--prompt with the initial requirements")
+	}
+	if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prdPromptPrefix+cfg.Prompt); err != nil {
+		return fmt.Errorf("opencode run PRD: %w", err)
+	}
+	return nil
+}
+
+// runTUIPhase renders the interactive opencode TUI for manual PRD work.
+func runTUIPhase(ctx context.Context, d Deps, repo string) error {
+	if err := writeLine(d.Out, "Step 1: /grill-with-docs, /to-prd, /exit"); err != nil {
+		return err
+	}
+	// TUI needs the real stdio: OSRunner.Run nulls stdin, so a
+	// prompting child would fail fast instead of rendering.
+	if _, err := d.Exec.RunInteractive(ctx, repo, "opencode"); err != nil {
+		return fmt.Errorf("opencode TUI: %w", err)
+	}
 	return nil
 }
 
@@ -167,73 +192,179 @@ func Loop(ctx context.Context, cfg LoopConfig, d Deps) error {
 	iter := 0
 	for {
 		if cfg.Max > 0 && iter >= cfg.Max {
-			fmt.Fprintf(d.Out, "Reached max iterations: %d\n", cfg.Max)
-			break
-		}
-		issueStore, err := d.OpenStore(ctx, repo)
-		if err != nil {
-			if err == store.ErrNoStore {
+			if err := writeFmt(d.Out, "Reached max iterations: %d\n", cfg.Max); err != nil {
 				return err
 			}
-			return fmt.Errorf("fabrik: store: %w", err)
+			break
 		}
-		unfinished, done, readyIssues, err := issueStore.Snapshot(ctx)
+		cont, err := runLoopIteration(ctx, cfg, d, repo, prompt, branch, iter)
 		if err != nil {
-			_ = issueStore.Close()
-			return fmt.Errorf("fabrik: store: %w", err)
+			return err
 		}
-
-		nextID, nextDesc := "plan", "PRD gap analysis and issue create"
-		if cfg.Mode == "build" {
-			if unfinished == 0 {
-				_ = issueStore.Close()
-				fmt.Fprintln(d.Out, "No open issues.")
-				break
-			}
-			if len(readyIssues) == 0 {
-				_ = issueStore.Close()
-				fmt.Fprintln(d.Out, "Open issues exist but none are ready.")
-				break
-			}
-			claimed, err := issueStore.ClaimNext(ctx, "fabrik")
-			if err != nil {
-				_ = issueStore.Close()
-				return fmt.Errorf("fabrik: claim: %w", err)
-			}
-			fmt.Fprintf(d.Out, "claim %s  %s\n", claimed.ID, claimed.Title)
-			nextID, nextDesc = claimed.ID, claimed.Title
+		if !cont {
+			break
 		}
-		if err := issueStore.Close(); err != nil {
-			return fmt.Errorf("fabrik: store: %w", err)
-		}
-
-		fmt.Fprintln(d.Out, "====================================================")
-		fmt.Fprintf(d.Out, "FABRIK %s (iteration %d)\n", cfg.Mode, iter+1)
-		fmt.Fprintf(d.Out, "Open: %d | Closed: %d | Ready: %d\n", unfinished, done, len(readyIssues))
-		fmt.Fprintf(d.Out, "Target: %s — %s\n", nextID, nextDesc)
-		fmt.Fprintln(d.Out, "====================================================")
-
-		if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prompt); err != nil {
-			return fmt.Errorf("opencode run %s: %w", cfg.Mode, err)
-		}
-		if cfg.AutoPush {
-			if branch == "" {
-				fmt.Fprintln(d.Out, "Push skipped (unknown branch).")
-			} else {
-				// `--` guards against branch names parsed as flags; the
-				// branch passed validation in currentBranch.
-				_, _ = d.Exec.RunIn(ctx, repo, "git", "push", "origin", "--", branch) // best-effort, explicit opt-in only
-			}
-		} else {
-			fmt.Fprintln(d.Out, "Push skipped (re-run with --push to push explicitly).")
-		}
-
 		iter++
 		if cfg.Mode == "plan" {
-			fmt.Fprintln(d.Out, "Planning complete. Reply APPROVE to land + start the build wave: fabrik loop build (no commit). REVIEW <note> amends. STOP pauses.")
+			msg := "Planning complete. Reply APPROVE to land + start the build wave: " +
+				"fabrik loop build (no commit). REVIEW <note> amends. STOP pauses."
+			if err := writeLine(d.Out, msg); err != nil {
+				return err
+			}
 			break
 		}
 		d.Sleep(3 * time.Second)
+	}
+	return nil
+}
+
+// runLoopIteration runs one poll-claim-execute-push cycle.
+// It reports whether the loop should continue.
+func runLoopIteration(ctx context.Context, cfg LoopConfig, d Deps, repo, prompt, branch string,
+	iter int) (bool, error) {
+	target, readyIssues, unfinished, done, err := claimLoopTarget(ctx, d, repo, cfg.Mode)
+	if err != nil {
+		return false, err
+	}
+	if target == nil {
+		return false, nil
+	}
+	if err := printLoopHeader(d.Out, cfg.Mode, iter, unfinished, done,
+		len(readyIssues), target.id, target.desc); err != nil {
+		return false, err
+	}
+	if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prompt); err != nil {
+		return false, fmt.Errorf("opencode run %s: %w", cfg.Mode, err)
+	}
+	if err := maybePush(ctx, d, repo, cfg.AutoPush, branch); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// loopTarget is the claimed issue (build) or plan pass descriptor.
+type loopTarget struct {
+	id   string
+	desc string
+}
+
+// claimLoopTarget opens the store, snapshots issues, claims the next ready
+// build issue when needed, and closes the store. A nil target means stop.
+func claimLoopTarget(ctx context.Context, d Deps, repo, mode string) (*loopTarget, []LoopIssue, int, int, error) {
+	issueStore, err := d.OpenStore(ctx, repo)
+	if err != nil {
+		if errors.Is(err, store.ErrNoStore) {
+			return nil, nil, 0, 0, err
+		}
+		return nil, nil, 0, 0, fmt.Errorf("fabrik: store: %w", err)
+	}
+	unfinished, done, readyIssues, serr := issueStore.Snapshot(ctx)
+	if serr != nil {
+		if cerr := issueStore.Close(); cerr != nil {
+			return nil, nil, 0, 0, fmt.Errorf("fabrik: store: %w (close: %w)", serr, cerr)
+		}
+		return nil, nil, 0, 0, fmt.Errorf("fabrik: store: %w", serr)
+	}
+	target := &loopTarget{id: "plan", desc: "PRD gap analysis and issue create"}
+	if mode == "build" {
+		buildTarget, berr := claimBuildTarget(ctx, d, issueStore, unfinished, readyIssues)
+		if berr != nil {
+			return nil, nil, 0, 0, berr
+		}
+		if buildTarget == nil {
+			return nil, nil, 0, 0, nil
+		}
+		target = buildTarget
+	}
+	if cerr := issueStore.Close(); cerr != nil {
+		return nil, nil, 0, 0, fmt.Errorf("fabrik: store: %w", cerr)
+	}
+	return target, readyIssues, unfinished, done, nil
+}
+
+// claimBuildTarget claims the next ready build issue, printing stop reasons.
+// A nil target means the loop should stop.
+func claimBuildTarget(ctx context.Context, d Deps, issueStore LoopStore,
+	unfinished int, readyIssues []LoopIssue) (*loopTarget, error) {
+	if unfinished == 0 {
+		if cerr := issueStore.Close(); cerr != nil {
+			return nil, fmt.Errorf("fabrik: store close: %w", cerr)
+		}
+		if err := writeLine(d.Out, "No open issues."); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if len(readyIssues) == 0 {
+		if cerr := issueStore.Close(); cerr != nil {
+			return nil, fmt.Errorf("fabrik: store close: %w", cerr)
+		}
+		if err := writeLine(d.Out, "Open issues exist but none are ready."); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	claimed, cerr := issueStore.ClaimNext(ctx, "fabrik")
+	if cerr != nil {
+		if ccerr := issueStore.Close(); ccerr != nil {
+			return nil, fmt.Errorf("fabrik: claim: %w (close: %w)", cerr, ccerr)
+		}
+		return nil, fmt.Errorf("fabrik: claim: %w", cerr)
+	}
+	if err := writeFmt(d.Out, "claim %s  %s\n", claimed.ID, claimed.Title); err != nil {
+		if ccerr := issueStore.Close(); ccerr != nil {
+			return nil, fmt.Errorf("fabrik: claim output: %w (close: %w)", err, ccerr)
+		}
+		return nil, err
+	}
+	return &loopTarget{id: claimed.ID, desc: claimed.Title}, nil
+}
+
+// printLoopHeader prints the iteration banner between store close and execute.
+func printLoopHeader(out io.Writer, mode string, iter, unfinished, done, ready int, id, desc string) error {
+	lines := []string{
+		"====================================================",
+		fmt.Sprintf("FABRIK %s (iteration %d)", mode, iter+1),
+		fmt.Sprintf("Open: %d | Closed: %d | Ready: %d", unfinished, done, ready),
+		fmt.Sprintf("Target: %s — %s", id, desc),
+		"====================================================",
+	}
+	for _, line := range lines {
+		if err := writeLine(out, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// maybePush pushes the branch when AutoPush is set, skipping unknown branches.
+func maybePush(ctx context.Context, d Deps, repo string, autoPush bool, branch string) error {
+	if !autoPush {
+		return writeLine(d.Out, "Push skipped (re-run with --push to push explicitly).")
+	}
+	if branch == "" {
+		return writeLine(d.Out, "Push skipped (unknown branch).")
+	}
+	// `--` guards against branch names parsed as flags; the
+	// branch passed validation in currentBranch.
+	if _, err := d.Exec.RunIn(ctx, repo, "git", "push", "origin", "--", branch); err != nil {
+		return writeFmt(d.Out, "Push failed: %v\n", err)
+	}
+	return nil
+}
+
+// writeLine writes s plus a newline, surfacing write errors to errcheck.
+func writeLine(out io.Writer, s string) error {
+	if _, err := fmt.Fprintln(out, s); err != nil {
+		return err
+	}
+	return nil
+}
+
+// writeFmt writes formatted output, surfacing write errors to errcheck.
+func writeFmt(out io.Writer, format string, args ...any) error {
+	if _, err := fmt.Fprintf(out, format, args...); err != nil {
+		return err
 	}
 	return nil
 }

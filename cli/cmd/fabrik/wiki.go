@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os/exec"
-	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -71,17 +69,23 @@ an update fails. Pages you edited by hand are used as the base for the update.
 			if asJSON {
 				return printWikiJSON(cmd, res)
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "wiki built (%s / %s): %d pages (%d written, %d skipped), %d capabilities, %d search chunks (%dms)\n",
-				res.ModeUsed, res.Generator, res.PagesTotal, res.PagesWritten, res.PagesSkipped, res.Capabilities, res.IndexedChunks, res.ElapsedMs)
-			fmt.Fprintf(out, "  version: %s | git: %s@%s | generated: %s\n",
-				res.Provenance.Version, res.Provenance.GitBranch, res.Provenance.GitShortCommit, res.Provenance.GeneratedAt)
-			fmt.Fprintf(out, "  output: %s\n", res.OutDir)
+			writeOut(
+				cmd, "wiki built (%s / %s): %d pages (%d written, %d skipped), "+
+					"%d capabilities, %d search chunks (%dms)\n",
+				res.ModeUsed, res.Generator, res.PagesTotal, res.PagesWritten,
+				res.PagesSkipped, res.Capabilities, res.IndexedChunks, res.ElapsedMs,
+			)
+			writeOut(
+				cmd, "  version: %s | git: %s@%s | generated: %s\n",
+				res.Provenance.Version, res.Provenance.GitBranch,
+				res.Provenance.GitShortCommit, res.Provenance.GeneratedAt,
+			)
+			writeOut(cmd, "  output: %s\n", res.OutDir)
 			if res.SiteDir != "" {
-				fmt.Fprintf(out, "  site:   %s\n", res.SiteDir)
+				writeOut(cmd, "  site:   %s\n", res.SiteDir)
 			}
 			for _, w := range res.Warnings {
-				fmt.Fprintf(out, "  warn: %s\n", w)
+				writeOut(cmd, "  warn: %s\n", w)
 			}
 			return nil
 		},
@@ -115,17 +119,7 @@ func newWikiStatusCmd() *cobra.Command {
 					return err
 				}
 			} else {
-				out := cmd.OutOrStdout()
-				if !st.Exists {
-					fmt.Fprintf(out, "wiki: not built (%s)\n", st.OutDir)
-				} else {
-					state := "current"
-					if st.Stale {
-						state = fmt.Sprintf("stale (%d pages, %d files)", st.StalePages, len(st.StaleFiles))
-					}
-					fmt.Fprintf(out, "wiki: %s | pages %d | version %s | git %s@%s | generated %s\n",
-						state, st.PagesTotal, st.Generated.Version, st.Generated.GitBranch, st.Generated.GitShortCommit, st.Generated.GeneratedAt)
-				}
+				printWikiStatusText(cmd, st)
 			}
 			if st.Stale {
 				return &check.ExitError{Code: 2, Msg: "fabrik: wiki is missing or stale (run fabrik wiki build)"}
@@ -136,6 +130,22 @@ func newWikiStatusCmd() *cobra.Command {
 	cmd.Flags().StringVar(&outDir, "out", "", "wiki directory override")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
+}
+
+func printWikiStatusText(cmd *cobra.Command, st canvasapi.WikiStatusResult) {
+	if !st.Exists {
+		writeOut(cmd, "wiki: not built (%s)\n", st.OutDir)
+		return
+	}
+	state := "current"
+	if st.Stale {
+		state = fmt.Sprintf("stale (%d pages, %d files)", st.StalePages, len(st.StaleFiles))
+	}
+	writeOut(
+		cmd, "wiki: %s | pages %d | version %s | git %s@%s | generated %s\n",
+		state, st.PagesTotal, st.Generated.Version, st.Generated.GitBranch,
+		st.Generated.GitShortCommit, st.Generated.GeneratedAt,
+	)
 }
 
 func newWikiListCmd() *cobra.Command {
@@ -152,14 +162,17 @@ func newWikiListCmd() *cobra.Command {
 			if asJSON {
 				return printWikiJSON(cmd, m)
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "%s (%s | %s@%s | %s)\n", m.RepoName, m.Provenance.Version, m.Provenance.GitBranch, m.Provenance.GitShortCommit, m.Provenance.GeneratedAt)
+			writeOut(
+				cmd, "%s (%s | %s@%s | %s)\n",
+				m.RepoName, m.Provenance.Version, m.Provenance.GitBranch,
+				m.Provenance.GitShortCommit, m.Provenance.GeneratedAt,
+			)
 			for _, p := range m.Pages {
 				flag := ""
 				if p.Stale {
 					flag = " [STALE]"
 				}
-				fmt.Fprintf(out, "  %-28s %-12s ~%d tok%s — %s\n", p.Slug, p.Kind, p.TokensEst, flag, p.Title)
+				writeOut(cmd, "  %-28s %-12s ~%d tok%s — %s\n", p.Slug, p.Kind, p.TokensEst, flag, p.Title)
 			}
 			return nil
 		},
@@ -185,7 +198,10 @@ func newWikiShowCmd() *cobra.Command {
 				return printWikiJSON(cmd, page)
 			}
 			if page.Stale {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: wiki page %q is stale (%s)\n", page.Slug, strings.Join(page.StaleReasons, ", "))
+				writeErr(
+					cmd, "warning: wiki page %q is stale (%s)\n",
+					page.Slug, strings.Join(page.StaleReasons, ", "),
+				)
 			}
 			_, err = fmt.Fprint(cmd.OutOrStdout(), page.Markdown)
 			return err
@@ -212,9 +228,8 @@ func newWikiSearchCmd() *cobra.Command {
 			if asJSON {
 				return printWikiJSON(cmd, res)
 			}
-			out := cmd.OutOrStdout()
 			if len(res.Hits) == 0 {
-				fmt.Fprintln(out, "no wiki matches")
+				writeOutLn(cmd, "no wiki matches")
 				return nil
 			}
 			for _, h := range res.Hits {
@@ -222,7 +237,10 @@ func newWikiSearchCmd() *cobra.Command {
 				if h.Anchor != "" {
 					anchor = "#" + h.Anchor
 				}
-				fmt.Fprintf(out, "[%s] %s > %s (%s%s)\n  %s\n", h.MatchKind, h.Title, h.Heading, h.Slug, anchor, h.Snippet)
+				writeOut(
+					cmd, "[%s] %s > %s (%s%s)\n  %s\n",
+					h.MatchKind, h.Title, h.Heading, h.Slug, anchor, h.Snippet,
+				)
 			}
 			return nil
 		},
@@ -293,7 +311,7 @@ func newWikiServeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			addr := fmt.Sprintf("127.0.0.1:%d", port)
 			return canvasapi.WikiServeSite(cmd.Context(), repoStartDir(), outDir, addr, provider, model, func(url string) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Fabrik Wiki serving at %s (Ctrl+C to stop)\n", url)
+				writeOut(cmd, "Fabrik Wiki serving at %s (Ctrl+C to stop)\n", url)
 				if openBrowser {
 					openLocalBrowser(url)
 				}
@@ -309,14 +327,7 @@ func newWikiServeCmd() *cobra.Command {
 }
 
 func openLocalBrowser(rawURL string) {
-	switch runtime.GOOS {
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL).Start()
-	case "darwin":
-		_ = exec.Command("open", rawURL).Start()
-	default:
-		_ = exec.Command("xdg-open", rawURL).Start()
-	}
+	openBrowserBestEffort(rawURL)
 }
 
 func printWikiJSON(cmd *cobra.Command, v any) error {

@@ -42,3 +42,61 @@ func TestRunShellChainedSubdirCommand(t *testing.T) {
 	require.Equal(t, 0, res.ExitCode)
 	require.Contains(t, res.Stdout, "chain-ok")
 }
+
+func TestRunShellWithRTKRewriteAndDisabledFallback(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	var fakeRTK string
+	if os.Getenv("OS") == "Windows_NT" {
+		fakeRTK = filepath.Join(dir, "rtk.cmd")
+		script := `@echo off
+if "%~1"=="rewrite" (
+  if "%~2"=="git status" (
+    echo rtk git status
+    exit /b 3
+  )
+  exit /b 1
+)
+echo rewritten:%*:%RTK_BIN%
+`
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	} else {
+		fakeRTK = filepath.Join(dir, "rtk")
+		script := `#!/bin/sh
+if [ "$1" = "rewrite" ]; then
+  if [ "$2" = "git status" ]; then
+    echo "rtk git status"
+    exit 3
+  fi
+  exit 1
+fi
+echo "rewritten:$*:$RTK_BIN"
+`
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	}
+
+	res, err := RunShell(ctx, ShellRequest{
+		Command: "git status",
+		RTK: &ShellRTKOptions{
+			Enabled:     true,
+			AutoRewrite: true,
+			Bin:         fakeRTK,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode)
+	require.Contains(t, res.Stdout, "rewritten:git status:")
+	require.Contains(t, res.Stdout, fakeRTK)
+
+	// Disabled RTK must not rewrite.
+	echoCmd := "echo raw-ok"
+	if os.Getenv("OS") == "Windows_NT" {
+		echoCmd = "cmd /c echo raw-ok"
+	}
+	res2, err := RunShell(ctx, ShellRequest{
+		Command: echoCmd,
+		RTK:     &ShellRTKOptions{Enabled: false, AutoRewrite: true, Bin: fakeRTK},
+	})
+	require.NoError(t, err)
+	require.Contains(t, res2.Stdout, "raw-ok")
+}

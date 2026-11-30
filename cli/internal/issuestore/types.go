@@ -2,34 +2,34 @@
 package issuestore
 
 type Issue struct {
+	Assignee   *string    `json:"assignee"`
+	ParentID   *string    `json:"parent_id,omitempty"`
+	Reporter   *string    `json:"reporter,omitempty"`
+	StartedAt  *string    `json:"started_at"`
+	ClosedAt   *string    `json:"closed_at"`
 	ID         string     `json:"id"`
 	Title      string     `json:"title"`
 	Body       string     `json:"body"`
 	Acceptance string     `json:"acceptance"`
 	Status     string     `json:"status"`
-	Priority   int        `json:"priority"`
 	Kind       string     `json:"kind"`
-	Assignee   *string    `json:"assignee"`
-	ParentID   *string    `json:"parent_id,omitempty"`
-	Labels     []string   `json:"labels,omitempty"`
-	Reporter   *string    `json:"reporter,omitempty"`
 	CreatedAt  string     `json:"created_at"`
 	UpdatedAt  string     `json:"updated_at"`
-	StartedAt  *string    `json:"started_at"`
-	ClosedAt   *string    `json:"closed_at"`
-	Ready      bool       `json:"ready"`
+	Labels     []string   `json:"labels,omitempty"`
 	Blockers   []IssueRef `json:"blockers,omitempty"`
 	Blocking   []IssueRef `json:"blocking,omitempty"`
 	Children   []IssueRef `json:"children,omitempty"`
 	Notes      []Note     `json:"notes,omitempty"`
+	Priority   int        `json:"priority"`
+	Ready      bool       `json:"ready"`
 }
 
 type IssueRef struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Status   string `json:"status"`
-	Priority int    `json:"priority"`
 	Kind     string `json:"kind"`
+	Priority int    `json:"priority"`
 }
 
 type Note struct {
@@ -46,8 +46,8 @@ type Dep struct {
 }
 
 type CloseResult struct {
-	Issue  Issue
 	NoteID string
+	Issue  Issue
 }
 
 type DepResult struct {
@@ -56,44 +56,44 @@ type DepResult struct {
 }
 
 type ExportIssue struct {
+	Assignee   *string  `json:"assignee"`
+	ParentID   *string  `json:"parent_id,omitempty"`
+	Reporter   *string  `json:"reporter,omitempty"`
+	StartedAt  *string  `json:"started_at"`
+	ClosedAt   *string  `json:"closed_at"`
 	ID         string   `json:"id"`
 	Title      string   `json:"title"`
 	Body       string   `json:"body"`
 	Acceptance string   `json:"acceptance"`
 	Status     string   `json:"status"`
-	Priority   int      `json:"priority"`
 	Kind       string   `json:"kind"`
-	Assignee   *string  `json:"assignee"`
-	ParentID   *string  `json:"parent_id,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
-	Reporter   *string  `json:"reporter,omitempty"`
 	CreatedAt  string   `json:"created_at"`
 	UpdatedAt  string   `json:"updated_at"`
-	StartedAt  *string  `json:"started_at"`
-	ClosedAt   *string  `json:"closed_at"`
+	Labels     []string `json:"labels,omitempty"`
+	Priority   int      `json:"priority"`
 }
 
 type IssueSlim struct {
+	ParentID *string  `json:"parent_id,omitempty"`
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
 	Status   string   `json:"status"`
-	Priority int      `json:"priority"`
 	Kind     string   `json:"kind"`
-	ParentID *string  `json:"parent_id,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
+	Priority int      `json:"priority"`
 	Ready    bool     `json:"ready,omitempty"`
 }
 
 type CreateInput struct {
+	Priority   *int
 	Title      string
 	Body       string
 	Acceptance string
-	Priority   *int
 	Kind       string
 	Status     string
 	ParentID   string
-	Labels     []string
 	Reporter   string
+	Labels     []string
 }
 
 type ListFilter struct {
@@ -116,9 +116,9 @@ type UpdateInput struct {
 	ParentID      *string
 	Labels        *[]string
 	Reporter      *string
+	By            string
 	ClearParent   bool
 	ClearAssignee bool
-	By            string
 	Force         bool
 }
 
@@ -146,7 +146,7 @@ func (i Issue) Export() ExportIssue {
 	}
 }
 
-type Record struct {
+type Record struct { //nolint:govet // fieldalignment: API shape mirrors ExportIssue; layout churn not worth it.
 	ExportIssue
 	Deps  []Dep  `json:"deps,omitempty"`
 	Notes []Note `json:"notes,omitempty"`

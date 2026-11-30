@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
+//nolint:gochecknoglobals // agentMeta is static display metadata for embedded agents.
 var agentMeta = map[string]struct {
 	Category, Lane, Icon string
 }{
@@ -41,28 +43,113 @@ var agentMeta = map[string]struct {
 	"cta":                {"Orchestration & Dispatch", "coordinator", "i-mdi-gesture-tap-button"},
 }
 
+//nolint:gochecknoglobals // nativeTools is the static built-in tool palette.
 var nativeTools = []CatalogNativeTool{
-	{Kind: "trigger.manual", Title: "Manual", Description: "Run from Flow Studio, Command Palette, or fabrik flow run", Icon: "i-mdi-play-circle-outline"},
-	{Kind: "trigger.issue_ready", Title: "Ready Issue", Description: "Fire for one issue or iterate fabrik issue ready", Icon: "i-mdi-checkbox-marked-circle-outline"},
-	{Kind: "trigger.canvas_thought", Title: "Canvas Thought", Description: "Start from an ideation canvas card", Icon: "i-mdi-graph-outline"},
-	{Kind: "trigger.git_diff", Title: "Git Diff", Description: "Fires on working tree or branch diff", Icon: "i-mdi-source-commit"},
-	{Kind: "trigger.webhook_event", Title: "Webhook", Description: "Inbound local webhook event", Icon: "i-mdi-webhook"},
-	{Kind: "fabrik.graph_explore", Title: "Graph Context", Description: "graph smart / context360 against .fabrik/graph.db", Icon: "i-mdi-molecule"},
-	{Kind: "fabrik.wiki_ops", Title: "Wiki Ops", Description: "Build, check freshness, or export repo wiki, llms.txt, fuzzy index, and GitBook site", Icon: "i-mdi-book-open-page-variant-outline"},
-	{Kind: "fabrik.issue_ops", Title: "Issue Ops", Description: "claim, create, dep, note, close on issues.db", Icon: "i-mdi-clipboard-list-outline"},
-	{Kind: "fabrik.memory_ops", Title: "Memory Ops", Description: "mem_context, mem_search, mem_save", Icon: "i-mdi-brain"},
-	{Kind: "fabrik.git_worktree", Title: "Git Worktree", Description: "Create or clean up isolated git worktree sandboxes for clean CI runs", Icon: "i-mdi-source-branch-plus"},
-	{Kind: "control.quality_gate", Title: "Quality Gate", Description: "Run auto-detected stack CI, git hygiene checks, or shell commands with pass/fail ports", Icon: "i-mdi-check-decagram-outline"},
-	{Kind: "control.human_cta", Title: "Human CTA", Description: "Pause for APPROVE / REVIEW / STOP", Icon: "i-mdi-account-check-outline"},
-	{Kind: "control.foreach_issue", Title: "For Each Issue", Description: "Iterate ready issues", Icon: "i-mdi-repeat"},
-	{Kind: "control.parallel_rollup", Title: "Parallel Roll-up", Description: "Merge N parallel branch outputs", Icon: "i-mdi-merge"},
-	{Kind: "control.condition", Title: "Condition", Description: "Branch true/false on upstream step output or status", Icon: "i-mdi-source-branch"},
-	{Kind: "connector.mcp_tool", Title: "MCP Tool", Description: "Call any discovered MCP tool", Icon: "i-mdi-puzzle-outline"},
-	{Kind: "connector.app_cli", Title: "App CLI", Description: "Run gh, docker, bun, custom CLIs", Icon: "i-mdi-console-line"},
-	{Kind: "connector.http_request", Title: "HTTP Request", Description: "REST/webhook outbound", Icon: "i-mdi-earth"},
-	{Kind: "connector.cross_repo", Title: "Cross Repo", Description: "Switch repo_path for downstream nodes", Icon: "i-mdi-folder-swap-outline"},
-	{Kind: "connector.notify", Title: "Notify", Description: "Send native desktop notification on pass, fail, or completion", Icon: "i-mdi-bell-ring-outline"},
-	{Kind: "sandbox.unkernel", Title: "Unkernel Sandbox", Description: "WebAssembly Linux sandbox (GUI / JSPI)", Icon: "i-mdi-linux"},
+	{
+		Kind: "trigger.manual", Title: "Manual",
+		Description: "Run from Flow Studio, Command Palette, or fabrik flow run",
+		Icon:        "i-mdi-play-circle-outline",
+	},
+	{
+		Kind: "trigger.issue_ready", Title: "Ready Issue",
+		Description: "Fire for one issue or iterate fabrik issue ready",
+		Icon:        "i-mdi-checkbox-marked-circle-outline",
+	},
+	{
+		Kind: "trigger.canvas_thought", Title: "Canvas Thought",
+		Description: "Start from an ideation canvas card",
+		Icon:        "i-mdi-graph-outline",
+	},
+	{
+		Kind: "trigger.git_diff", Title: "Git Diff",
+		Description: "Fires on working tree or branch diff",
+		Icon:        "i-mdi-source-commit",
+	},
+	{
+		Kind: "trigger.webhook_event", Title: "Webhook",
+		Description: "Inbound local webhook event",
+		Icon:        "i-mdi-webhook",
+	},
+	{
+		Kind: "fabrik.graph_explore", Title: "Graph Context",
+		Description: "graph smart / context360 against .fabrik/graph.db",
+		Icon:        "i-mdi-molecule",
+	},
+	{
+		Kind: "fabrik.wiki_ops", Title: "Wiki Ops",
+		Description: "Build, check freshness, or export repo wiki, llms.txt, fuzzy index, and GitBook site",
+		Icon:        "i-mdi-book-open-page-variant-outline",
+	},
+	{
+		Kind: "fabrik.issue_ops", Title: "Issue Ops",
+		Description: "claim, create, dep, note, close on issues.db",
+		Icon:        "i-mdi-clipboard-list-outline",
+	},
+	{
+		Kind: "fabrik.memory_ops", Title: "Memory Ops",
+		Description: "mem_context, mem_search, mem_save",
+		Icon:        "i-mdi-brain",
+	},
+	{
+		Kind: "fabrik.git_worktree", Title: "Git Worktree",
+		Description: "Create or clean up isolated git worktree sandboxes for clean CI runs",
+		Icon:        "i-mdi-source-branch-plus",
+	},
+	{
+		Kind: "control.quality_gate", Title: "Quality Gate",
+		Description: "Run auto-detected stack CI, git hygiene checks, or shell commands with pass/fail ports",
+		Icon:        "i-mdi-check-decagram-outline",
+	},
+	{
+		Kind: "control.human_cta", Title: "Human CTA",
+		Description: "Pause for APPROVE / REVIEW / STOP",
+		Icon:        "i-mdi-account-check-outline",
+	},
+	{
+		Kind: "control.foreach_issue", Title: "For Each Issue",
+		Description: "Iterate ready issues",
+		Icon:        "i-mdi-repeat",
+	},
+	{
+		Kind: "control.parallel_rollup", Title: "Parallel Roll-up",
+		Description: "Merge N parallel branch outputs",
+		Icon:        "i-mdi-merge",
+	},
+	{
+		Kind: "control.condition", Title: "Condition",
+		Description: "Branch true/false on upstream step output or status",
+		Icon:        "i-mdi-source-branch",
+	},
+	{
+		Kind: "connector.mcp_tool", Title: "MCP Tool",
+		Description: "Call any discovered MCP tool",
+		Icon:        "i-mdi-puzzle-outline",
+	},
+	{
+		Kind: "connector.app_cli", Title: "App CLI",
+		Description: "Run gh, docker, bun, custom CLIs",
+		Icon:        "i-mdi-console-line",
+	},
+	{
+		Kind: "connector.http_request", Title: "HTTP Request",
+		Description: "REST/webhook outbound",
+		Icon:        "i-mdi-earth",
+	},
+	{
+		Kind: "connector.cross_repo", Title: "Cross Repo",
+		Description: "Switch repo_path for downstream nodes",
+		Icon:        "i-mdi-folder-swap-outline",
+	},
+	{
+		Kind: "connector.notify", Title: "Notify",
+		Description: "Send native desktop notification on pass, fail, or completion",
+		Icon:        "i-mdi-bell-ring-outline",
+	},
+	{
+		Kind: "sandbox.unkernel", Title: "Unkernel Sandbox",
+		Description: "WebAssembly Linux sandbox (GUI / JSPI)",
+		Icon:        "i-mdi-linux",
+	},
 }
 
 func Discover(repoRoot string) (CatalogResponse, error) {
@@ -119,9 +206,16 @@ func discoverAgents() ([]CatalogAgent, error) {
 	return out, nil
 }
 
-func discoverSkills(repoRoot string) ([]CatalogSkill, error) {
+type skillSearchRoot struct {
+	dir   string
+	scope string
+}
+
+// DiscoverDetailedSkills lists skills from workspace roots, user roots, and embedded
+// Fabrik templates (in priority order, deduplicated by id).
+func DiscoverDetailedSkills(repoRoot string) ([]CatalogSkill, error) {
 	seen := map[string]CatalogSkill{}
-	add := func(id, title, source, summary string) {
+	add := func(id, title, source, summary, scope string) {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return
@@ -129,7 +223,58 @@ func discoverSkills(repoRoot string) ([]CatalogSkill, error) {
 		if _, ok := seen[id]; ok {
 			return
 		}
-		seen[id] = CatalogSkill{ID: id, Title: title, Source: source, Summary: summary}
+		seen[id] = CatalogSkill{
+			ID:      id,
+			Title:   title,
+			Source:  source,
+			Summary: summary,
+			Scope:   scope,
+		}
+	}
+	for _, root := range skillSearchRoots(repoRoot) {
+		// #nosec G122 -- WalkDir callback reads markdown under known skill roots; symlink
+		// traversal is acceptable for local config discovery.
+		if werr := filepath.WalkDir(root.dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil //nolint:nilerr // best-effort discovery: skip unreadable entries.
+			}
+			base := filepath.Base(path)
+			var id string
+			if base == "SKILL.md" {
+				rel, rerr := filepath.Rel(root.dir, path)
+				if rerr != nil {
+					return nil //nolint:nilerr // best-effort discovery: skip unresolvable paths.
+				}
+				parts := strings.Split(filepath.ToSlash(rel), "/")
+				if len(parts) < 2 {
+					return nil
+				}
+				id = parts[len(parts)-2]
+			} else if strings.HasSuffix(base, ".md") || strings.HasSuffix(base, ".mdc") {
+				rel, rerr := filepath.Rel(root.dir, path)
+				if rerr != nil {
+					return nil //nolint:nilerr // best-effort discovery: skip unresolvable paths.
+				}
+				parts := strings.Split(filepath.ToSlash(rel), "/")
+				if len(parts) != 1 {
+					return nil
+				}
+				id = strings.TrimSuffix(strings.TrimSuffix(base, ".mdc"), ".md")
+			} else {
+				return nil
+			}
+			// #nosec G304 -- path comes from WalkDir under known skill roots, not user input.
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil //nolint:nilerr // best-effort discovery: skip unreadable files.
+			}
+			body := string(b)
+			title, summary := skillMetaFromMarkdown(id, body)
+			add(id, title, filepath.Dir(path), summary, root.scope)
+			return nil
+		}); werr != nil {
+			return nil, werr
+		}
 	}
 	for _, p := range tmpl.List("skills") {
 		id := strings.TrimSuffix(filepath.Base(p), ".md")
@@ -137,50 +282,113 @@ func discoverSkills(repoRoot string) ([]CatalogSkill, error) {
 		if err != nil {
 			return nil, err
 		}
-		add(id, humanTitle(id), "embedded", firstParagraph(body))
-	}
-	for _, root := range skillSearchRoots(repoRoot) {
-		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if filepath.Base(path) != "SKILL.md" {
-				return nil
-			}
-			rel, _ := filepath.Rel(root, path)
-			parts := strings.Split(filepath.ToSlash(rel), "/")
-			if len(parts) < 2 {
-				return nil
-			}
-			id := parts[len(parts)-2]
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			body := string(b)
-			add(id, humanTitle(id), filepath.Dir(path), firstParagraph(body))
-			return nil
-		})
+		title, summary := skillMetaFromMarkdown(id, body)
+		add(id, title, "embedded", summary, "fabrik")
 	}
 	out := make([]CatalogSkill, 0, len(seen))
 	for _, s := range seen {
 		out = append(out, s)
 	}
+	scopeRank := func(s string) int {
+		switch s {
+		case "workspace":
+			return 0
+		case "user":
+			return 1
+		default:
+			return 2
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := scopeRank(out[i].Scope), scopeRank(out[j].Scope)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 
-func skillSearchRoots(repoRoot string) []string {
-	var roots []string
+func discoverSkills(repoRoot string) ([]CatalogSkill, error) {
+	return DiscoverDetailedSkills(repoRoot)
+}
+
+func skillSearchRoots(repoRoot string) []skillSearchRoot {
+	var roots []skillSearchRoot
 	if repoRoot != "" {
 		roots = append(roots,
-			filepath.Join(repoRoot, ".opencode", "skills"),
-			filepath.Join(repoRoot, "skills"),
+			skillSearchRoot{dir: filepath.Join(repoRoot, ".opencode", "skills"), scope: "workspace"},
+			skillSearchRoot{dir: filepath.Join(repoRoot, ".agents", "skills"), scope: "workspace"},
+			skillSearchRoot{dir: filepath.Join(repoRoot, ".claude", "skills"), scope: "workspace"},
+			skillSearchRoot{dir: filepath.Join(repoRoot, ".cursor", "rules"), scope: "workspace"},
+			skillSearchRoot{dir: filepath.Join(repoRoot, "skills"), scope: "workspace"},
 		)
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots, filepath.Join(home, ".config", "opencode", "skills"))
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		roots = append(roots,
+			skillSearchRoot{dir: filepath.Join(home, ".config", "opencode", "skills"), scope: "user"},
+			skillSearchRoot{dir: filepath.Join(home, ".agents", "skills"), scope: "user"},
+			skillSearchRoot{dir: filepath.Join(home, ".claude", "skills"), scope: "user"},
+		)
 	}
 	return roots
+}
+
+func skillMetaFromMarkdown(id, body string) (title, summary string) {
+	title = humanTitle(id)
+	rest := body
+	if strings.HasPrefix(body, "---\n") || strings.HasPrefix(body, "---\r\n") {
+		lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				rest = strings.Join(lines[i+1:], "\n")
+				break
+			}
+			key, val, ok := strings.Cut(lines[i], ":")
+			if !ok {
+				continue
+			}
+			val = strings.TrimSpace(strings.Trim(val, `"'`))
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "name":
+				if val != "" {
+					title = val
+				}
+			case "description":
+				if val != "" {
+					summary = val
+				}
+			}
+		}
+	}
+	if summary == "" {
+		summary = firstParagraph(rest)
+	}
+	if len(summary) > 280 {
+		summary = summary[:277] + "..."
+	}
+	return title, summary
+}
+
+// ReadSkillBody loads skill markdown from workspace/user roots first, falling back to embedded Fabrik skills.
+func ReadSkillBody(repoRoot, skillID string) (string, error) {
+	id := strings.TrimSpace(skillID)
+	if id == "" {
+		return "", fmt.Errorf("fabrik: skill id required")
+	}
+	for _, root := range skillSearchRoots(repoRoot) {
+		for _, candidate := range []string{
+			filepath.Join(root.dir, id, "SKILL.md"),
+			filepath.Join(root.dir, id+".md"),
+			filepath.Join(root.dir, id+".mdc"),
+		} {
+			// #nosec G304 -- candidate is a skill path under known roots; id is a skill slug, not a path.
+			if b, err := os.ReadFile(candidate); err == nil {
+				return string(b), nil
+			}
+		}
+	}
+	return SkillTemplate(id)
 }
 
 func firstHeading(body, fallback string) string {

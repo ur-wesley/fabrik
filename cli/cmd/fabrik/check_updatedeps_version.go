@@ -66,7 +66,8 @@ func newUpdateDepsCmd() *cobra.Command {
 			return updatedeps.Refresh(cmd.Context(), cmd.OutOrStdout(), &updatedeps.Fetcher{}, depsPath, yes, dryRun)
 		},
 	}
-	cmd.Flags().StringVar(&depsPath, "deps", "install/deps.json", "path to deps.json to rewrite")
+	cmd.Flags().StringVar(&depsPath, "deps", "cli/internal/deps/deps.json",
+		"path to deps.json to rewrite (the embedded source of truth)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "answer yes to all prompts (interactive by default)")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "alias for --yes (CI)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve pins without writing")
@@ -78,7 +79,7 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "Print CLI version",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintf(cmd.OutOrStdout(), "fabrik %s\n", version.Get())
+			writeOut(cmd, "fabrik %s\n", version.Get())
 			return nil
 		},
 	}

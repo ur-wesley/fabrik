@@ -19,25 +19,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // beadsIssue is a Beads issue normalized to Fabrik issue columns, plus its
 // dependency edges and notes for the Fabrik issue_deps / issue_notes tables.
 type beadsIssue struct {
-	ID         string
-	Title      string
+	Kind       string
+	StartedAt  string
 	Body       string
 	Acceptance string
-	Status     string // open | active | done
-	Priority   int
-	Kind       string
+	Status     string
 	Assignee   string
 	CreatedAt  string
-	UpdatedAt  string
-	StartedAt  string
 	ClosedAt   string
+	Title      string
+	UpdatedAt  string
+	ID         string
 	Deps       []beadsDep
 	Notes      []beadsNote
+	Priority   int
 }
 
 // beadsDep is a normalized Beads dependency edge. Beads stores the edge on
@@ -69,11 +71,11 @@ type beadsDepJSON struct {
 // carry deps and notes but no comments).
 type beadsCommentJSON struct {
 	ID        any    `json:"id"`
+	CreatedAt any    `json:"created_at"`
+	Author    any    `json:"author"`
 	Text      string `json:"text"`
 	Body      string `json:"body"`
 	Content   string `json:"content"`
-	CreatedAt any    `json:"created_at"`
-	Author    any    `json:"author"`
 }
 
 // beadsJSON decodes one Beads issue object tolerantly: field names cover
@@ -209,7 +211,8 @@ func normalizeBeadsDep(dep beadsDepJSON) (beadsDep, bool) {
 // note's position and content, so repeated imports reuse rows instead of
 // duplicating them.
 func beadsNoteID(beadsID string, idx int, body, created string) string {
-	sum := sha256.Sum256([]byte("fabrik-migrate-note-v1:" + beadsID + "\x00" + strconv.Itoa(idx) + "\x00" + body + "\x00" + created))
+	sum := sha256.Sum256([]byte("fabrik-migrate-note-v1:" + beadsID + "\x00" + strconv.Itoa(idx) + "\x00" + body +
+		"\x00" + created))
 	return "n-" + hex.EncodeToString(sum[:4])
 }
 
@@ -349,7 +352,8 @@ func defaultBDList(ctx context.Context, repo string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "list", "--all", "--json")
+	cmd := exec.CommandContext(ctx, path, "list", "--all", "--json") //nolint:gosec // G204: bd via LookPath, fixed args.
+	iexec.HideWindow(cmd)
 	cmd.Dir = repo
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -368,6 +372,7 @@ func defaultBDList(ctx context.Context, repo string) ([]byte, error) {
 // `bd list --json` when .beads/ exists. An embedded store with no readable
 // export yields a skip notice, never an error.
 func detectBeads(ctx context.Context, abs string, d *Deps) (issues []beadsIssue, from, notice string, err error) {
+	//nolint:gosec // G304: fixed .beads/issues.jsonl joined to the repo root, never user input.
 	if raw, rerr := os.ReadFile(filepath.Join(abs, ".beads", "issues.jsonl")); rerr == nil {
 		issues, err := parseBeadsBytes(raw, ".beads/issues.jsonl")
 		if err != nil {
@@ -376,7 +381,7 @@ func detectBeads(ctx context.Context, abs string, d *Deps) (issues []beadsIssue,
 		return issues, ".beads/issues.jsonl", "", nil
 	}
 	if st, serr := os.Stat(filepath.Join(abs, ".beads")); serr != nil || !st.IsDir() {
-		return nil, "", "", nil
+		return nil, "", "", nil //nolint:nilerr // absent .beads means no beads import, not a migration failure.
 	}
 	bdList := d.BDList
 	if bdList == nil {

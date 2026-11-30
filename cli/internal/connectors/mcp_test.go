@@ -95,3 +95,33 @@ func TestStreamableHTTPListCallReadAndPool(t *testing.T) {
 	assert.Equal(t, "<div>inline app</div>", resContent.Text)
 	assert.Equal(t, "text/html;profile=mcp-app", resContent.MIMEType)
 }
+
+func TestValidateAndProbeServer(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "probe-ok", Version: "1.0.0"}, nil)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return srv
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	require.NoError(t, ProbeServer(context.Background(), DiscoveredServer{
+		Name:      "working-http",
+		Transport: "http",
+		URL:       ts.URL,
+		Enabled:   true,
+	}))
+
+	err := ValidateServer(DiscoveredServer{
+		Name:    "missing-bin",
+		Command: []string{"definitely-does-not-exist-fabrik-mcp-bin"},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "command not found")
+
+	err = ProbeServer(context.Background(), DiscoveredServer{
+		Name:      "bad-status-http",
+		Transport: "http",
+		URL:       "http://127.0.0.1:1/closed",
+	})
+	require.Error(t, err)
+}

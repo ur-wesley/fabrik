@@ -20,19 +20,19 @@ type PushResult struct {
 
 type PullResult struct {
 	Remote    string   `json:"remote"`
-	Pulled    bool     `json:"pulled"`
-	Commits   int      `json:"commits"`
 	Conflicts []string `json:"conflicts"`
+	Commits   int      `json:"commits"`
+	Pulled    bool     `json:"pulled"`
 }
 
 // SyncResult is the `fabrik sync` outcome: a pull (git + ImportFile merge)
 // followed by a push (export + git commit + push).
 type SyncResult struct {
 	Remote    string   `json:"remote"`
+	Conflicts []string `json:"conflicts"`
+	Commits   int      `json:"commits"`
 	Pulled    bool     `json:"pulled"`
 	Pushed    bool     `json:"pushed"`
-	Commits   int      `json:"commits"`
-	Conflicts []string `json:"conflicts"`
 }
 
 var ErrNoGitRemote = fmt.Errorf("fabrik: no git remote (fabrik sync remote add origin <url>)")
@@ -137,11 +137,11 @@ func (s *Store) SyncPush(ctx context.Context) (PushResult, error) {
 		return PushResult{}, fmt.Errorf("fabrik: sync push: %w", err)
 	}
 	ahead := s.aheadCount(ctx, remote, branch)
-	if _, err := s.git(ctx, "push", remote, branch); err != nil {
-		if isUpToDate(err.Error()) {
+	if _, perr := s.git(ctx, "push", remote, branch); perr != nil {
+		if isUpToDate(perr.Error()) {
 			return PushResult{Remote: remote, Pushed: false, Commits: 0}, nil
 		}
-		return PushResult{}, fmt.Errorf("fabrik: sync push: %w", err)
+		return PushResult{}, fmt.Errorf("fabrik: sync push: %w", perr)
 	}
 	if !committed && ahead == 0 {
 		return PushResult{Remote: remote, Pushed: false, Commits: 0}, nil
@@ -174,7 +174,10 @@ func (s *Store) SyncPull(ctx context.Context) (PullResult, error) {
 		msg := err.Error()
 		if strings.Contains(strings.ToLower(msg), "conflict") ||
 			strings.Contains(strings.ToLower(msg), "automatic merge failed") {
-			conflicts, _ := s.listConflicts(ctx)
+			conflicts, cerr := s.listConflicts(ctx)
+			if cerr != nil {
+				conflicts = []string{}
+			}
 			return PullResult{Remote: remote, Pulled: false, Commits: 0, Conflicts: conflicts},
 				fmt.Errorf("fabrik: sync pull: %w", err)
 		}
@@ -188,10 +191,14 @@ func (s *Store) SyncPull(ctx context.Context) (PullResult, error) {
 	if pulled {
 		commits = 1
 	}
-	if _, err := s.ImportFile(ctx, s.ExportPath()); err != nil {
-		return PullResult{}, fmt.Errorf("fabrik: sync pull: %w", err)
+	if _, ierr := s.ImportFile(ctx, s.ExportPath()); ierr != nil {
+		return PullResult{}, fmt.Errorf("fabrik: sync pull: %w", ierr)
 	}
-	if conflicts, _ := s.listConflicts(ctx); len(conflicts) > 0 {
+	conflicts, cerr := s.listConflicts(ctx)
+	if cerr != nil {
+		return PullResult{}, fmt.Errorf("fabrik: sync pull: %w", cerr)
+	}
+	if len(conflicts) > 0 {
 		return PullResult{Remote: remote, Pulled: pulled, Commits: commits, Conflicts: conflicts},
 			fmt.Errorf("fabrik: sync pull: merge has conflicts")
 	}

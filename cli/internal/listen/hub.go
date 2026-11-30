@@ -3,8 +3,8 @@ package listen
 import "sync"
 
 type hub struct {
-	mu   sync.Mutex
 	subs map[chan Event]struct{}
+	mu   sync.Mutex
 }
 
 func newHub() *hub {

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 // ChangeStatus is the lifecycle state of a single change.
@@ -27,14 +29,14 @@ const (
 
 // Change is one recorded operation call inside a change set.
 type Change struct {
+	Result  any             `json:"result,omitempty"`
+	Undo    *OpCall         `json:"undo,omitempty"`
 	Op      string          `json:"op"`
-	Args    json.RawMessage `json:"args,omitempty"`
 	Summary string          `json:"summary"`
 	Risk    Risk            `json:"risk"`
 	Status  ChangeStatus    `json:"status"`
-	Result  any             `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
-	Undo    *OpCall         `json:"undo,omitempty"`
+	Args    json.RawMessage `json:"args,omitempty"`
 }
 
 // ChangeSet groups the changes recorded by one script run.
@@ -45,17 +47,13 @@ type ChangeSet struct {
 	Changes   []Change `json:"changes"`
 }
 
-// HomeDir returns $FABRIK_HOME_DIR if set, else ~/.fabrik/home, creating it.
+// HomeDir returns $FABRIK_HOME_DIR if set, else <AppData>/io.w4y.fabrik/home, creating it.
 func HomeDir() (string, error) {
-	dir := os.Getenv("FABRIK_HOME_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".fabrik", "home")
+	dir, err := store.HomeChangesetsDir()
+	if err != nil {
+		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -67,7 +65,7 @@ func changeSetDir() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(home, "changesets")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -85,6 +83,8 @@ func computeStatus(changes []Change) string {
 			hasPending = true
 		case ChangeFailed:
 			hasFailed = true
+		case ChangeApplied, ChangeDiscarded, ChangeUndone:
+			// Terminal states need no flag here; the outcome is derived below.
 		}
 		if c.Status != ChangeDiscarded {
 			allDiscarded = false
@@ -123,7 +123,7 @@ func SaveChangeSet(cs *ChangeSet) error {
 	}
 	path := filepath.Join(dir, cs.ID+".json")
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -145,7 +145,8 @@ func ListChangeSets(status string) ([]ChangeSet, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		//nolint:gosec // G304: name is from our own dir listing, suffix-checked.
+		data, err := os.ReadFile(filepath.Clean(filepath.Join(dir, e.Name())))
 		if err != nil {
 			log.Printf("homeapi: skipping change set file %s: %v", e.Name(), err)
 			continue
@@ -161,8 +162,14 @@ func ListChangeSets(status string) ([]ChangeSet, error) {
 		out = append(out, cs)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		ti, _ := time.Parse(time.RFC3339Nano, out[i].CreatedAt)
-		tj, _ := time.Parse(time.RFC3339Nano, out[j].CreatedAt)
+		ti, ierr := time.Parse(time.RFC3339Nano, out[i].CreatedAt)
+		tj, jerr := time.Parse(time.RFC3339Nano, out[j].CreatedAt)
+		if ierr != nil || jerr != nil {
+			if out[i].CreatedAt != out[j].CreatedAt {
+				return out[i].CreatedAt > out[j].CreatedAt
+			}
+			return out[i].ID > out[j].ID
+		}
 		if !ti.Equal(tj) {
 			return ti.After(tj)
 		}
@@ -180,7 +187,8 @@ func GetChangeSet(id string) (ChangeSet, error) {
 	if err != nil {
 		return ChangeSet{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	//nolint:gosec // G304: id is validated above to be a bare file name.
+	data, err := os.ReadFile(filepath.Clean(filepath.Join(dir, id+".json")))
 	if err != nil {
 		return ChangeSet{}, fmt.Errorf("homeapi: change set %s: %w", id, err)
 	}
@@ -194,6 +202,8 @@ func GetChangeSet(id string) (ChangeSet, error) {
 // changeSetMu serialises Apply, Discard and Undo so that a change set is read,
 // checked, executed and saved as one step. Concurrent callers (for example a
 // double click in the UI) cannot run the same pending change twice.
+//
+//nolint:gochecknoglobals // mutex guarding change set read-modify-write, intentionally process-wide.
 var changeSetMu sync.Mutex
 
 // ApplyChangeSet runs every pending change in the set. Failures are recorded
@@ -316,7 +326,10 @@ func UndoChangeSet(ctx context.Context, reg *Registry, id string) (ChangeSet, er
 		return cs, err
 	}
 	if len(failures) > 0 {
-		return cs, fmt.Errorf("homeapi: undo of change set %s left %d change(s) unreverted: %s", id, len(failures), strings.Join(failures, "; "))
+		return cs, fmt.Errorf(
+			"homeapi: undo of change set %s left %d change(s) unreverted: %s",
+			id, len(failures), strings.Join(failures, "; "),
+		)
 	}
 	return cs, nil
 }

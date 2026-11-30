@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"sort"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -13,7 +12,6 @@ import (
 
 // pendingComments accumulates contiguous comment blocks during the walk.
 // takeDoc consumes the block directly above a symbol line.
-var pendingDocKey = struct{}{}
 
 func addPendingComment(bt *gts.BoundTree, n *gts.Node, fe *fileExtract) {
 	txt := cleanComment(btText(bt, n))
@@ -124,13 +122,4 @@ func lineOfNode(dec *gts.Node) int {
 		return 0
 	}
 	return int(dec.StartPoint().Row) + 1
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

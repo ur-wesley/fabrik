@@ -19,7 +19,7 @@ func gitEnv(dir string) []string {
 
 func runGitDir(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...)
 	cmd.Dir = dir
 	cmd.Env = gitEnv(dir)
 	out, err := cmd.CombinedOutput()
@@ -45,7 +45,7 @@ func initSeededRepo(t *testing.T, bare string) *Store {
 	runGitDir(t, dir, "commit", "--allow-empty", "-m", "init")
 	st, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() { closeQuiet(st) })
 	_, err = st.git(context.Background(), "remote", "add", "origin", bare)
 	require.NoError(t, err)
 	return st
@@ -63,7 +63,7 @@ func openTestGitIssueStore(t *testing.T) *Store {
 	runGitDir(t, dir, "commit", "--allow-empty", "-m", "init")
 	st, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() { closeQuiet(st) })
 	return st
 }
 
@@ -108,7 +108,7 @@ func TestSyncPushPullRoundTrip(t *testing.T) {
 	runGitDir(t, cloneParent, "clone", bare, "b")
 	b, err := Open(ctx, cloneParent+"/b")
 	require.NoError(t, err)
-	defer b.Close()
+	defer closeQuiet(b)
 	pull, err := b.SyncPull(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "origin", pull.Remote)

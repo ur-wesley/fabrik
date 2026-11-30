@@ -15,7 +15,9 @@ type CurrentProjectResult struct {
 
 func CurrentProject(cwd string) CurrentProjectResult {
 	if cwd == "" {
-		cwd, _ = os.Getwd()
+		if wd, err := os.Getwd(); err == nil {
+			cwd = wd
+		}
 	}
 	if root, ok := store.RepoRoot(cwd); ok {
 		return CurrentProjectResult{Project: root, Source: "cwd"}
@@ -60,8 +62,37 @@ func matchProjects(known []string, query string) []string {
 	return matched
 }
 
+// resolveCwdProject maps a working directory to its stored project root,
+// defaulting a blank cwd to the process working directory.
+func resolveCwdProject(cwd string) (string, error) {
+	if cwd == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		cwd = wd
+	}
+	if root, ok := store.RepoRoot(cwd); ok {
+		return root, nil
+	}
+	return "", nil
+}
+
+// allowedFilterColumn returns col when it is a known internal column name and
+// falls back to "project" otherwise. Column identifiers in dynamic filter
+// clauses must come from this allowlist, never from user input.
+func allowedFilterColumn(col string) string {
+	switch col {
+	case "project", "o.project":
+		return col
+	default:
+		return "project"
+	}
+}
+
 // projectFilterSQL builds an AND clause and positional args for one or more project strings.
 func projectFilterSQL(col string, projects []string) (string, []any) {
+	col = allowedFilterColumn(col)
 	if len(projects) == 0 {
 		return "", nil
 	}

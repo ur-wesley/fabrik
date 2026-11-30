@@ -51,7 +51,7 @@ func importBeads(ctx context.Context, abs string, issues []beadsIssue) (beadsImp
 	if err != nil {
 		return res, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	fabID := map[string]string{}
 	for _, iss := range issues {
 		fabID[iss.ID] = beadsImportID(iss.ID)
@@ -69,7 +69,9 @@ func importBeads(ctx context.Context, abs string, issues []beadsIssue) (beadsImp
 	return res, nil
 }
 
-func insertBeadsIssues(ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, res *beadsImportResult) error {
+func insertBeadsIssues(
+	ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, res *beadsImportResult,
+) error {
 	for _, iss := range issues {
 		id := fabID[iss.ID]
 		var have string
@@ -92,7 +94,9 @@ func insertBeadsIssues(ctx context.Context, db *sql.DB, issues []beadsIssue, fab
 	return nil
 }
 
-func insertBeadsDeps(ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, now string, res *beadsImportResult) error {
+func insertBeadsDeps(
+	ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, now string, res *beadsImportResult,
+) error {
 	for _, iss := range issues {
 		for _, d := range iss.Deps {
 			blocker, okB := fabID[d.BlockerBeadsID]
@@ -127,7 +131,9 @@ func insertBeadsDeps(ctx context.Context, db *sql.DB, issues []beadsIssue, fabID
 	return nil
 }
 
-func insertBeadsNotes(ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, now string, res *beadsImportResult) error {
+func insertBeadsNotes(
+	ctx context.Context, db *sql.DB, issues []beadsIssue, fabID map[string]string, now string, res *beadsImportResult,
+) error {
 	for _, iss := range issues {
 		id := fabID[iss.ID]
 		for i, n := range iss.Notes {

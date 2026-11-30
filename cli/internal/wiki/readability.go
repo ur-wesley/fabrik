@@ -16,13 +16,16 @@ const (
 	maxEmDashes         = 3
 )
 
-// bannedPhrases are filler and marketing words that add nothing to a technical page.
+// bannedPhrases are filler and marketing words that add nothing to a technical page. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only phrase table, intentionally package-level.
 var bannedPhrases = []string{
 	"seamless", "robust", "leverage", "comprehensive", "powerful", "delve", "crucial",
 	"it's worth noting", "it is worth noting", "in summary", "in conclusion", "plays a key role",
 	"under the hood", "at its core", "a wide range of", "cutting-edge", "game-changer",
 }
 
+//nolint:gochecknoglobals // read-only compiled patterns derived from bannedPhrases, intentionally package-level.
 var bannedPatterns = func() []*regexp.Regexp {
 	out := make([]*regexp.Regexp, len(bannedPhrases))
 	for i, p := range bannedPhrases {
@@ -57,7 +60,9 @@ func ReadabilityIssues(md string) []string {
 	for _, p := range paragraphs {
 		text := linkTargetPattern.ReplaceAllString(p.text, "]")
 		if n := len(strings.Fields(text)); n > maxParagraphWords {
-			issues = append(issues, fmt.Sprintf("%s, the paragraph starting %q has %d words (max %d): split it or turn the list into bullets", p.location(), p.start(text), n, maxParagraphWords))
+			issues = append(issues, fmt.Sprintf(
+				"%s, the paragraph starting %q has %d words (max %d): split it or turn the list into bullets",
+				p.location(), p.start(text), n, maxParagraphWords))
 		}
 		if !mostlyCJK(text) {
 			sentences = append(sentences, sentenceWordCounts(text)...)
@@ -77,11 +82,14 @@ func ReadabilityIssues(md string) []string {
 		}
 	}
 	if long > maxLongSentences {
-		issues = append(issues, fmt.Sprintf("%d sentences have more than %d words (max %d such sentences, first is sentence %d): use shorter sentences", long, maxSentenceWords, maxLongSentences, first))
+		issues = append(issues, fmt.Sprintf(
+			"%d sentences have more than %d words (max %d such sentences, first is sentence %d): use shorter sentences",
+			long, maxSentenceWords, maxLongSentences, first))
 	}
 	if len(sentences) > 0 {
 		if avg := float64(total) / float64(len(sentences)); avg > maxAvgSentenceWords {
-			issues = append(issues, fmt.Sprintf("average sentence length is %.0f words (max %d): use shorter sentences", avg, maxAvgSentenceWords))
+			issues = append(issues, fmt.Sprintf(
+				"average sentence length is %.0f words (max %d): use shorter sentences", avg, maxAvgSentenceWords))
 		}
 	}
 	plain := strings.Join(prose, "\n")
@@ -203,7 +211,8 @@ func proseParagraphs(md string) []proseParagraph {
 			inList = true
 		case inList && (strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")):
 			// continuation of the list item
-		case strings.HasPrefix(t, ">"), strings.HasPrefix(t, "<"), strings.HasPrefix(t, "Sources:"), strings.HasPrefix(t, "**Sources:"):
+		case strings.HasPrefix(t, ">"), strings.HasPrefix(t, "<"),
+			strings.HasPrefix(t, "Sources:"), strings.HasPrefix(t, "**Sources:"):
 			flush()
 		default:
 			inList = false
@@ -232,7 +241,8 @@ func mostlyCJK(s string) bool {
 	cjk, letters := 0, 0
 	for _, r := range s {
 		switch {
-		case unicode.Is(unicode.Han, r), unicode.Is(unicode.Hiragana, r), unicode.Is(unicode.Katakana, r), unicode.Is(unicode.Hangul, r):
+		case unicode.Is(unicode.Han, r), unicode.Is(unicode.Hiragana, r),
+			unicode.Is(unicode.Katakana, r), unicode.Is(unicode.Hangul, r):
 			cjk++
 			letters++
 		case unicode.IsLetter(r):

@@ -60,21 +60,18 @@ const (
 
 // PlanResult holds all planned filesystem modifications.
 type PlanResult struct {
-	RepoDir       string
-	FilesToDelete []string
-	DirsToDelete  []string
-
-	OpencodeAction  OpencodeAction
+	RepoDir         string
 	OpencodePath    string
 	OpencodeContent string
-
-	AgentsMdAction  AgentsMdAction
 	AgentsMdPath    string
 	AgentsMdContent string
-
-	RemoveBeads   bool
-	BeadsDirPath  string
-	BeadsLockPath string
+	BeadsDirPath    string
+	BeadsLockPath   string
+	FilesToDelete   []string
+	DirsToDelete    []string
+	OpencodeAction  OpencodeAction
+	AgentsMdAction  AgentsMdAction
+	RemoveBeads     bool
 }
 
 func isNonInteractive() bool {
@@ -97,7 +94,7 @@ func Reset(ctx context.Context, cfg Config, d Deps) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmReset(cfg, d, useDefaultConfirm, abs); err != nil {
+	if err = confirmReset(cfg, d, useDefaultConfirm, abs); err != nil {
 		return err
 	}
 	cfg.Beads = resolveRemoveBeads(cfg, d, abs)
@@ -127,7 +124,9 @@ func confirmReset(cfg Config, d Deps, useDefaultConfirm bool, abs string) error 
 		return nil
 	}
 	if useDefaultConfirm && isNonInteractive() {
-		return fmt.Errorf("reset requires --yes in non-interactive mode (no TTY); re-run with --yes to confirm deletion in %s", abs)
+		return fmt.Errorf(
+			"reset requires --yes in non-interactive mode (no TTY); re-run with --yes to confirm deletion in %s",
+			abs)
 	}
 	if !d.Confirm(fmt.Sprintf("Reset Fabrik configuration in %s?", abs), cfg.Yes) {
 		return fmt.Errorf("reset declined")
@@ -149,8 +148,8 @@ func resolveRemoveBeads(cfg Config, d Deps, abs string) bool {
 
 type dryRunPrinter struct {
 	out     io.Writer
-	abs     string
 	plan    *PlanResult
+	abs     string
 	actions bool
 }
 
@@ -163,49 +162,55 @@ func executeDryRun(out io.Writer, plan *PlanResult) error {
 	p.printBeads()
 
 	if !p.actions {
-		fmt.Fprintln(out, "reset: nothing to remove")
+		outln(out, "reset: nothing to remove")
 		return nil
 	}
-	fmt.Fprintln(out, "would prune empty directories (.cursor, .opencode, .pi)")
+	outln(out, "would prune empty directories (.cursor, .opencode, .pi)")
 	return nil
 }
 
 func (p *dryRunPrinter) printOpencode() {
-	if p.plan.OpencodeAction == OpencodeDelete {
-		rel, _ := filepath.Rel(p.abs, p.plan.OpencodePath)
-		fmt.Fprintf(p.out, "would delete %s\n", filepath.ToSlash(rel))
+	switch p.plan.OpencodeAction {
+	case OpencodeNone:
+		// nothing to remove
+	case OpencodeDelete:
+		rel := relQuiet(p.abs, p.plan.OpencodePath)
+		outf(p.out, "would delete %s\n", rel)
 		p.actions = true
-	} else if p.plan.OpencodeAction == OpencodeUpdate {
-		rel, _ := filepath.Rel(p.abs, p.plan.OpencodePath)
-		fmt.Fprintf(p.out, "would remove Fabrik agents from %s\n", filepath.ToSlash(rel))
+	case OpencodeUpdate:
+		rel := relQuiet(p.abs, p.plan.OpencodePath)
+		outf(p.out, "would remove Fabrik agents from %s\n", rel)
 		p.actions = true
 	}
 }
 
 func (p *dryRunPrinter) printFiles() {
 	for _, f := range p.plan.FilesToDelete {
-		rel, _ := filepath.Rel(p.abs, f)
-		fmt.Fprintf(p.out, "would delete %s\n", filepath.ToSlash(rel))
+		rel := relQuiet(p.abs, f)
+		outf(p.out, "would delete %s\n", rel)
 		p.actions = true
 	}
 }
 
 func (p *dryRunPrinter) printAgentsMd() {
-	if p.plan.AgentsMdAction == AgentsMdDelete {
-		rel, _ := filepath.Rel(p.abs, p.plan.AgentsMdPath)
-		fmt.Fprintf(p.out, "would delete %s\n", filepath.ToSlash(rel))
+	switch p.plan.AgentsMdAction {
+	case AgentsMdNone:
+		// nothing to remove
+	case AgentsMdDelete:
+		rel := relQuiet(p.abs, p.plan.AgentsMdPath)
+		outf(p.out, "would delete %s\n", rel)
 		p.actions = true
-	} else if p.plan.AgentsMdAction == AgentsMdUpdate {
-		rel, _ := filepath.Rel(p.abs, p.plan.AgentsMdPath)
-		fmt.Fprintf(p.out, "would strip Fabrik workflow from %s\n", filepath.ToSlash(rel))
+	case AgentsMdUpdate:
+		rel := relQuiet(p.abs, p.plan.AgentsMdPath)
+		outf(p.out, "would strip Fabrik workflow from %s\n", rel)
 		p.actions = true
 	}
 }
 
 func (p *dryRunPrinter) printDirs() {
 	for _, dir := range p.plan.DirsToDelete {
-		rel, _ := filepath.Rel(p.abs, dir)
-		fmt.Fprintf(p.out, "would delete %s\n", filepath.ToSlash(rel))
+		rel := relQuiet(p.abs, dir)
+		outf(p.out, "would delete %s\n", rel)
 		p.actions = true
 	}
 }
@@ -215,14 +220,14 @@ func (p *dryRunPrinter) printBeads() {
 		return
 	}
 	if exists(p.plan.BeadsDirPath) {
-		fmt.Fprintln(p.out, "would delete .beads (entire directory)")
+		outln(p.out, "would delete .beads (entire directory)")
 		p.actions = true
 	}
 	if exists(p.plan.BeadsLockPath) {
-		fmt.Fprintln(p.out, "would delete .beads.gate.lock")
+		outln(p.out, "would delete .beads.gate.lock")
 		p.actions = true
 	}
-	fmt.Fprintln(p.out, "would run bd setup cursor --remove and bd setup opencode --remove")
+	outln(p.out, "would run bd setup cursor --remove and bd setup opencode --remove")
 	p.actions = true
 }
 
@@ -239,10 +244,10 @@ func executeReset(ctx context.Context, out io.Writer, plan *PlanResult, d Deps) 
 		return errors.Join(a.errs...)
 	}
 	if a.deleted == 0 && plan.OpencodeAction == OpencodeNone && plan.AgentsMdAction == AgentsMdNone {
-		fmt.Fprintln(out, "reset: nothing to remove")
+		outln(out, "reset: nothing to remove")
 		return nil
 	}
-	fmt.Fprintln(out, "")
-	fmt.Fprintln(out, "Done. Fabrik configuration removed. Client apps reverted to default behaviour.")
+	outln(out, "")
+	outln(out, "Done. Fabrik configuration removed. Client apps reverted to default behaviour.")
 	return nil
 }

@@ -137,8 +137,8 @@ func TestListChangeSetsNewestFirstAndFilter(t *testing.T) {
 		mk("cs_b", base.Add(time.Second), "applied"),
 		mk("cs_c", base.Add(2*time.Second), "pending"),
 	} {
-		if err := SaveChangeSet(cs); err != nil {
-			t.Fatalf("SaveChangeSet(%s): %v", cs.ID, err)
+		if serr := SaveChangeSet(cs); serr != nil {
+			t.Fatalf("SaveChangeSet(%s): %v", cs.ID, serr)
 		}
 	}
 
@@ -176,18 +176,18 @@ func TestListChangeSetsNewestFirstAndFilter(t *testing.T) {
 func TestStatusRule(t *testing.T) {
 	cases := []struct {
 		name     string
-		statuses []ChangeStatus
 		want     string
+		statuses []ChangeStatus
 	}{
-		{"pending wins", []ChangeStatus{"pending", "applied"}, "pending"},
-		{"pending beats failed", []ChangeStatus{"failed", "pending"}, "pending"},
-		{"failed gives partial", []ChangeStatus{"failed", "applied"}, "partial"},
-		{"all discarded", []ChangeStatus{"discarded", "discarded"}, "discarded"},
-		{"undone ignores discarded", []ChangeStatus{"undone", "discarded"}, "undone"},
-		{"all undone", []ChangeStatus{"undone", "undone"}, "undone"},
-		{"applied not undone", []ChangeStatus{"applied", "undone"}, "applied"},
-		{"discarded plus applied", []ChangeStatus{"discarded", "applied"}, "applied"},
-		{"all applied", []ChangeStatus{"applied", "applied"}, "applied"},
+		{name: "pending wins", want: "pending", statuses: []ChangeStatus{"pending", "applied"}},
+		{name: "pending beats failed", want: "pending", statuses: []ChangeStatus{"failed", "pending"}},
+		{name: "failed gives partial", want: "partial", statuses: []ChangeStatus{"failed", "applied"}},
+		{name: "all discarded", want: "discarded", statuses: []ChangeStatus{"discarded", "discarded"}},
+		{name: "undone ignores discarded", want: "undone", statuses: []ChangeStatus{"undone", "discarded"}},
+		{name: "all undone", want: "undone", statuses: []ChangeStatus{"undone", "undone"}},
+		{name: "applied not undone", want: "applied", statuses: []ChangeStatus{"applied", "undone"}},
+		{name: "discarded plus applied", want: "applied", statuses: []ChangeStatus{"discarded", "applied"}},
+		{name: "all applied", want: "applied", statuses: []ChangeStatus{"applied", "applied"}},
 	}
 	t.Setenv("FABRIK_HOME_DIR", t.TempDir())
 	for i, tc := range cases {
@@ -195,9 +195,13 @@ func TestStatusRule(t *testing.T) {
 		for _, s := range tc.statuses {
 			changes = append(changes, Change{Op: "t.x", Risk: RiskChange, Status: s})
 		}
-		cs := &ChangeSet{ID: fmt.Sprintf("cs_rule_%d", i), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Changes: changes}
-		if err := SaveChangeSet(cs); err != nil {
-			t.Fatalf("%s: SaveChangeSet: %v", tc.name, err)
+		cs := &ChangeSet{
+			ID:        fmt.Sprintf("cs_rule_%d", i),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			Changes:   changes,
+		}
+		if serr := SaveChangeSet(cs); serr != nil {
+			t.Fatalf("%s: SaveChangeSet: %v", tc.name, serr)
 		}
 		if cs.Status != tc.want {
 			t.Errorf("%s: status = %q, want %q", tc.name, cs.Status, tc.want)
@@ -332,9 +336,9 @@ func TestListChangeSetsSkipsCorruptFile(t *testing.T) {
 	if err := SaveChangeSet(good); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := changeSetDir()
-	if err != nil {
-		t.Fatal(err)
+	dir, derr := changeSetDir()
+	if derr != nil {
+		t.Fatal(derr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cs_2_bad.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)

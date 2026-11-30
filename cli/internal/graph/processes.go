@@ -79,7 +79,7 @@ func (d *DB) loadProcessSyms(ctx context.Context) (map[string]procNodeSym, []str
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	syms := map[string]procNodeSym{}
 	var ids []string
 	for rows.Next() {
@@ -100,7 +100,7 @@ func (d *DB) loadProcessCallEdges(ctx context.Context) (map[string][]string, err
 	if err != nil {
 		return nil, err
 	}
-	defer crows.Close()
+	defer closeRows(crows)
 	calls := map[string][]string{}
 	for crows.Next() {
 		var src, dst string
@@ -112,7 +112,9 @@ func (d *DB) loadProcessCallEdges(ctx context.Context) (map[string][]string, err
 	return calls, crows.Err()
 }
 
-func (d *DB) discoverProcessEntries(ctx context.Context, syms map[string]procNodeSym, ids []string, calls map[string][]string) ([]procEntry, error) {
+func (d *DB) discoverProcessEntries(
+	ctx context.Context, syms map[string]procNodeSym, ids []string, calls map[string][]string,
+) ([]procEntry, error) {
 	claimed := map[string]bool{}
 	var entries []procEntry
 	claim := func(node, kind, label string) {
@@ -123,7 +125,7 @@ func (d *DB) discoverProcessEntries(ctx context.Context, syms map[string]procNod
 			return
 		}
 		claimed[node] = true
-		entries = append(entries, procEntry{node, kind, label})
+		entries = append(entries, procEntry{node: node, kind: kind, label: label})
 	}
 	if err := d.claimRouteEntries(ctx, claim); err != nil {
 		return nil, err
@@ -135,34 +137,63 @@ func (d *DB) discoverProcessEntries(ctx context.Context, syms map[string]procNod
 	for _, e := range cobra {
 		claim(e.node, e.kind, e.label)
 	}
+	claimMainFuncs(syms, ids, claim)
+	claimTestEntries(syms, ids, claim)
+	claimHandlerEntries(syms, ids, calls, claim)
+	return entries, nil
+}
+
+func claimMainFuncs(syms map[string]procNodeSym, ids []string, claim func(string, string, string)) {
 	for _, id := range ids {
 		s := syms[id]
 		if s.kind == "func" && s.name == "main" {
 			claim(id, "cli-command", "main")
 		}
 	}
+}
+
+func claimTestEntries(syms map[string]procNodeSym, ids []string, claim func(string, string, string)) {
 	for _, id := range ids {
 		s := syms[id]
 		if s.kind == "test" || isTestName(s.name) {
 			claim(id, "test", s.name)
 		}
 	}
+}
+
+func claimHandlerEntries(
+	syms map[string]procNodeSym, ids []string, calls map[string][]string,
+	claim func(string, string, string),
+) {
 	for _, id := range ids {
 		s := syms[id]
-		if (strings.HasPrefix(s.name, "Handle") || strings.HasPrefix(s.name, "On")) && len(calls[id]) > 0 {
-			claim(id, "handler", s.name)
-		}
-		if (s.kind == "method" || s.kind == "func") && len(s.name) > 0 {
-			if pathInGuiModule(s.path) && strings.Contains(s.path, "service.go") &&
-				strings.ToUpper(s.name[:1]) == s.name[:1] {
-				claim(id, "handler", "Wails:"+s.name)
-			}
-			if pathInGuiFrontend(s.path) && (strings.HasSuffix(s.name, "View") || s.name == "App") {
-				claim(id, "handler", s.name)
-			}
-		}
+		claimHandlerForSym(id, s, calls, claim)
 	}
-	return entries, nil
+}
+
+func claimHandlerForSym(
+	id string, s procNodeSym, calls map[string][]string, claim func(string, string, string),
+) {
+	if (strings.HasPrefix(s.name, "Handle") || strings.HasPrefix(s.name, "On")) && len(calls[id]) > 0 {
+		claim(id, "handler", s.name)
+	}
+	if (s.kind == "method" || s.kind == "func") && len(s.name) > 0 {
+		claimWailsHandler(id, s, claim)
+		claimFrontendHandler(id, s, claim)
+	}
+}
+
+func claimWailsHandler(id string, s procNodeSym, claim func(string, string, string)) {
+	if pathInGuiModule(s.path) && strings.Contains(s.path, "service.go") &&
+		strings.ToUpper(s.name[:1]) == s.name[:1] {
+		claim(id, "handler", "Wails:"+s.name)
+	}
+}
+
+func claimFrontendHandler(id string, s procNodeSym, claim func(string, string, string)) {
+	if pathInGuiFrontend(s.path) && (strings.HasSuffix(s.name, "View") || s.name == "App") {
+		claim(id, "handler", s.name)
+	}
 }
 
 func (d *DB) claimRouteEntries(ctx context.Context, claim func(string, string, string)) error {
@@ -171,7 +202,7 @@ func (d *DB) claimRouteEntries(ctx context.Context, claim func(string, string, s
 	if err != nil {
 		return err
 	}
-	defer rrows.Close()
+	defer closeRows(rrows)
 	for rrows.Next() {
 		var method, pattern, handler string
 		if err := rrows.Scan(&method, &pattern, &handler); err != nil {
@@ -187,25 +218,25 @@ func (d *DB) persistProcesses(ctx context.Context, procs []extractedProcess) err
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM processes`); err != nil {
-		return err
+	defer rollbackTx(tx)
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM processes`); execErr != nil {
+		return execErr
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM process_members`); err != nil {
-		return err
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM process_members`); execErr != nil {
+		return execErr
 	}
 	pins, err := tx.PrepareContext(ctx, `
 		INSERT INTO processes (id, kind, entry, label, steps) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer pins.Close()
+	defer closeStmt(pins)
 	mins, err := tx.PrepareContext(ctx, `
 		INSERT INTO process_members (process_id, node_id, ord) VALUES (?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer mins.Close()
+	defer closeStmt(mins)
 	for _, p := range procs {
 		raw, err := json.Marshal(p.steps)
 		if err != nil {
@@ -257,17 +288,19 @@ func (d *DB) cobraEntries(ctx context.Context) ([]procEntry, error) {
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			rows.Close()
+			closeRows(rows)
 			return nil, err
 		}
 		paths = append(paths, p)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
+		closeRows(rows)
 		return nil, err
 	}
+	closeRows(rows)
 	var out []procEntry
 	for _, rel := range paths {
+		//nolint:gosec // G304: rel is a repo scan result.
 		data, err := os.ReadFile(filepath.Join(d.Repo, rel))
 		if err != nil {
 			continue

@@ -14,7 +14,7 @@ func ScratchDir() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(home, "scratch")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -24,10 +24,13 @@ func ScratchDir() (string, error) {
 // the agent to the Home scratch folder and the fabrik.* operations.
 func Primer() string {
 	return strings.Join([]string{
-		"You are working in a Fabrik chat with no repo. Your working folder is the Home scratch folder, not a project.",
-		"Use the fabrik_api tool to list the typed signatures of fabrik.* operations, and fabrik_exec to run a short JS script against them.",
+		"You are working in a Fabrik chat with no repo. " +
+			"Your working folder is the Home scratch folder, not a project.",
+		"Use the fabrik_api tool to list the typed signatures of fabrik.* operations, " +
+			"and fabrik_exec to run a short JS script against them.",
 		"Namespaces: docs, system, projects, quickreach, settings, issues, memory.",
-		"Read and additive operations run immediately. Change and destructive operations are staged; tell the user they must click Apply in Fabrik before they take effect.",
+		"Read and additive operations run immediately. Change and destructive operations are staged; " +
+			"tell the user they must click Apply in Fabrik before they take effect.",
 		"Keep scripts small and prefer read operations to inspect state before changing it.",
 	}, "\n")
 }

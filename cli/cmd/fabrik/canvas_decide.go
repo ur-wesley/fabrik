@@ -44,7 +44,7 @@ func newCanvasBranchListCmd() *cobra.Command {
 				return canvasOK(cmd, list)
 			}
 			for _, b := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  [%s]  %s\n", b.ID, b.Status, b.Name)
+				writeOut(cmd, "%s  [%s]  %s\n", b.ID, b.Status, b.Name)
 			}
 			return nil
 		},
@@ -69,7 +69,7 @@ func newCanvasBranchCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, b)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  [%s]  %s\n", b.ID, b.Status, b.Name)
+			writeOut(cmd, "%s  [%s]  %s\n", b.ID, b.Status, b.Name)
 			return nil
 		},
 	}
@@ -95,7 +95,7 @@ func newCanvasBranchCompareCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, diff)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "added %d  removed %d  same %d\n", len(diff.Added), len(diff.Removed), len(diff.Same))
+			writeOut(cmd, "added %d  removed %d  same %d\n", len(diff.Added), len(diff.Removed), len(diff.Same))
 			return nil
 		},
 	}
@@ -120,7 +120,7 @@ func newCanvasBranchMergeCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "winner %s  loser %s archived  copied %d\n", res.Winner.ID, res.Loser.ID, len(res.Copied))
+			writeOut(cmd, "winner %s  loser %s archived  copied %d\n", res.Winner.ID, res.Loser.ID, len(res.Copied))
 			return nil
 		},
 	}
@@ -173,7 +173,9 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 		Short: "Classify a decision thought (type-1|type-2, local or hosted model)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas decide classify --thought TID [--model local|jev|gemini-decision-1]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas decide classify " +
+						"--thought TID [--model local|jev|gemini-decision-1]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
 			if err != nil {
@@ -181,7 +183,7 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 			}
 			cfg, cfgErr := canvasstore.GetCanvasConfig(cmd.Context())
 			if cfgErr != nil {
-				cfg = canvasstore.DefaultCanvasConfig()
+				return canvasErr(cmd, cfgErr)
 			}
 			c, err := canvasdecide.EvaluateThought(cmd.Context(), canvasdecide.EvaluateInput{
 				Thought:       th,
@@ -195,9 +197,9 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, c)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  confidence %d\n", c.Reversibility, c.Confidence)
+			writeOut(cmd, "%s  confidence %d\n", c.Reversibility, c.Confidence)
 			for _, r := range c.Reasons {
-				fmt.Fprintf(cmd.OutOrStdout(), "- %s\n", r)
+				writeOut(cmd, "- %s\n", r)
 			}
 			return nil
 		},
@@ -214,7 +216,9 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 		Short: "Suggest trade-off scores via a hosted decision model",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas decide score --thought TID [--model jev|gemini-decision-1] [--options JSON]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas decide score " +
+						"--thought TID [--model jev|gemini-decision-1] [--options JSON]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
 			if err != nil {
@@ -222,12 +226,12 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 			}
 			cfg, cfgErr := canvasstore.GetCanvasConfig(cmd.Context())
 			if cfgErr != nil {
-				cfg = canvasstore.DefaultCanvasConfig()
+				return canvasErr(cmd, cfgErr)
 			}
 			var options []canvasdecide.OptionInput
 			if strings.TrimSpace(optionsJSON) != "" {
-				if err := json.Unmarshal([]byte(optionsJSON), &options); err != nil {
-					return canvasErr(cmd, clierr.Usage(fmt.Sprintf("fabrik: invalid --options JSON: %v", err)))
+				if unmarshalErr := json.Unmarshal([]byte(optionsJSON), &options); unmarshalErr != nil {
+					return canvasErr(cmd, clierr.Usage(fmt.Sprintf("fabrik: invalid --options JSON: %v", unmarshalErr)))
 				}
 			} else {
 				branches, berr := canvasstore.ListBranches(cmd.Context(), th.BoardID)
@@ -255,14 +259,15 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 				return canvasOK(cmd, res)
 			}
 			for _, opt := range res {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s (%s): %v\n", opt.Label, opt.BranchID, opt.Scores)
+				writeOut(cmd, "%s (%s): %v\n", opt.Label, opt.BranchID, opt.Scores)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&thought, "thought", "", "decision thought id")
 	cmd.Flags().StringVar(&model, "model", "", "hosted decision model (jev|gemini-decision-1)")
-	cmd.Flags().StringVar(&optionsJSON, "options", "", `optional JSON array [{"branch_id":"cbr-..","label":"A"}] (defaults to active board branches)`)
+	cmd.Flags().StringVar(&optionsJSON, "options", "",
+		`optional JSON array [{"branch_id":"cbr-..","label":"A"}] (defaults to active board branches)`)
 	return cmd
 }
 
@@ -274,7 +279,9 @@ func newCanvasDecideUpsertCmd() *cobra.Command {
 		Short: "Score the trade-off matrix (Type-1 requires Working Backwards)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(optionsJSON) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas decide upsert --thought TID --options JSON [--criteria JSON] [--reversibility R] [--confidence N] [--wb JSON]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas decide upsert --thought TID --options JSON " +
+						"[--criteria JSON] [--reversibility R] [--confidence N] [--wb JSON]"))
 			}
 			var criteria []canvasdecide.Criterion
 			if strings.TrimSpace(criteriaJSON) == "" {
@@ -306,9 +313,9 @@ func newCanvasDecideUpsertCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "winner %s\n", res.WinnerBranchID)
+			writeOut(cmd, "winner %s\n", res.WinnerBranchID)
 			for _, t := range res.Totals {
-				fmt.Fprintf(cmd.OutOrStdout(), "- %s (%s): %.2f\n", t.Label, t.BranchID, t.Total)
+				writeOut(cmd, "- %s (%s): %.2f\n", t.Label, t.BranchID, t.Total)
 			}
 			return nil
 		},
@@ -316,8 +323,10 @@ func newCanvasDecideUpsertCmd() *cobra.Command {
 	cmd.Flags().StringVar(&thought, "thought", "", "decision thought id")
 	cmd.Flags().StringVar(&reversibility, "reversibility", "", "type1|type2 (default type2)")
 	cmd.Flags().IntVar(&confidence, "confidence", 0, "info confidence 0..100")
-	cmd.Flags().StringVar(&criteriaJSON, "criteria", "", `JSON criteria (default: Google rubric from docs/CANVAS.md)`)
-	cmd.Flags().StringVar(&optionsJSON, "options", "", `JSON array [{"branch_id":"cbr-..","label":"A","scores":{"Simplicity / KISS":3}}]`)
+	cmd.Flags().StringVar(&criteriaJSON, "criteria", "",
+		`JSON criteria (default: Google rubric from docs/CANVAS.md)`)
+	cmd.Flags().StringVar(&optionsJSON, "options", "",
+		`JSON array [{"branch_id":"cbr-..","label":"A","scores":{"Simplicity / KISS":3}}]`)
 	cmd.Flags().StringVar(&wbJSON, "wb", "", `Working Backwards JSON (required for type1)`)
 	return cmd
 }
@@ -329,7 +338,9 @@ func newCanvasDecideCommitCmd() *cobra.Command {
 		Short: "Commit a decision to a branch (gate-checked, writes note+memory)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(branch) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas decide commit --thought TID --branch BR [--disagree T] [--by U]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas decide commit " +
+						"--thought TID --branch BR [--disagree T] [--by U]"))
 			}
 			res, err := canvasdecide.CommitDecision(cmd.Context(), canvasdecide.CommitInput{
 				ThoughtID:         thought,
@@ -344,9 +355,9 @@ func newCanvasDecideCommitCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "committed %s -> %s\n", thought, branch)
+			writeOut(cmd, "committed %s -> %s\n", thought, branch)
 			for _, w := range res.Warnings {
-				fmt.Fprintf(cmd.OutOrStdout(), "warning: %s\n", w)
+				writeOut(cmd, "warning: %s\n", w)
 			}
 			return nil
 		},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -31,7 +32,6 @@ func TestSetupCreatesMemoryAndInitsRepo(t *testing.T) {
 			gotApps = apps
 			return nil
 		},
-		RegisterMCP: func(apps []string, repo string) error { return nil },
 	}
 	require.NoError(t, Setup(context.Background(), Config{Yes: true, RepoPath: repo}, d))
 	assert.Contains(t, out.String(), "memory ")
@@ -64,10 +64,9 @@ func TestSetupWarnsNotGitRepo(t *testing.T) {
 	t.Setenv("FABRIK_MEMORY_DIR", filepath.Join(home, ".fabrik"))
 	var out bytes.Buffer
 	d := Deps{
-		Exec: &exec.Fake{},
-		Out:  &out,
+		Exec:     &exec.Fake{},
+		Out:      &out,
 		InitRepo: func(string, []string) error { return nil },
-		RegisterMCP: func([]string, string) error { return nil },
 	}
 	require.NoError(t, Setup(context.Background(), Config{Yes: true, RepoPath: repo}, d))
 	assert.Contains(t, out.String(), "Not a git repository")
@@ -94,10 +93,8 @@ func TestSetupSelectAppsOnceAndPassesToInit(t *testing.T) {
 			initApps = apps
 			return nil
 		},
-		RegisterMCP: func([]string, string) error { return nil },
 	}
 	require.NoError(t, Setup(context.Background(), Config{RepoPath: repo}, d))
 	assert.Equal(t, 1, selectCalls)
 	assert.Equal(t, []string{"cursor", "opencode"}, initApps)
 }
-

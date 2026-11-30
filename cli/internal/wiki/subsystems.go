@@ -45,16 +45,42 @@ type Subsystem struct {
 // folders, and parent dirs for other languages. Groups with fewer than three files (test files
 // included) merge into their parent dir. The top subsystemMaxCount by Score are returned.
 func DiscoverSubsystems(g graph.WikiGraphData, repoRoot string) []Subsystem {
-	symByID := make(map[string]graph.Node, len(g.Symbols))
-	for _, s := range g.Symbols {
-		symByID[s.ID] = s
+	symByID := graphSymbolIndex(g.Symbols)
+	groups, fileDir, testFile := groupSubsystemFiles(g.Files)
+	symsByDir := groupSubsystemSymbols(g.Symbols, fileDir, testFile)
+	subs := buildSubsystemList(groups, symsByDir, testFile, repoRoot)
+
+	sort.SliceStable(subs, func(i, j int) bool {
+		if subs[i].Score != subs[j].Score {
+			return subs[i].Score > subs[j].Score
+		}
+		return subs[i].ID < subs[j].ID
+	})
+	if len(subs) > subsystemMaxCount {
+		subs = subs[:subsystemMaxCount]
 	}
 
-	// Group every indexed, non-generated file (tests included so they count toward the merge threshold).
+	attachSubsystemEdges(&subs, g, symByID, subsystemGroupOf(fileDir, testFile))
+	return subs
+}
+
+// graphSymbolIndex indexes graph nodes by ID.
+func graphSymbolIndex(symbols []graph.Node) map[string]graph.Node {
+	symByID := make(map[string]graph.Node, len(symbols))
+	for _, s := range symbols {
+		symByID[s.ID] = s
+	}
+	return symByID
+}
+
+// groupSubsystemFiles groups every indexed, non-generated file (tests included
+// so they count toward the merge threshold) and merges small groups upward.
+// It returns the groups plus the per-file dir and test membership.
+func groupSubsystemFiles(files []graph.WikiFileRow) (map[string][]string, map[string]string, map[string]bool) {
 	fileDir := map[string]string{}
 	testFile := map[string]bool{}
 	groups := map[string][]string{}
-	for _, f := range g.Files {
+	for _, f := range files {
 		p := normalizeRepoPath(f.Path)
 		if p == "" || IsGeneratedPath(p) || isNonProductPath(p) {
 			continue
@@ -72,38 +98,44 @@ func DiscoverSubsystems(g graph.WikiGraphData, repoRoot string) []Subsystem {
 			fileDir[p] = d
 		}
 	}
+	return groups, fileDir, testFile
+}
 
-	// Symbols per group (test-file symbols are not part of any subsystem).
-	symsByDir := map[string][]graph.Node{}
-	groupOf := func(p string) string {
+// subsystemGroupOf returns the group lookup for a normalized, non-test path.
+func subsystemGroupOf(fileDir map[string]string, testFile map[string]bool) func(string) string {
+	return func(p string) string {
 		p = normalizeRepoPath(p)
 		if p == "" || testFile[p] {
 			return ""
 		}
 		return fileDir[p]
 	}
-	for _, s := range g.Symbols {
+}
+
+// groupSubsystemSymbols buckets non-test-file symbols by their group dir.
+func groupSubsystemSymbols(
+	symbols []graph.Node, fileDir map[string]string, testFile map[string]bool,
+) map[string][]graph.Node {
+	groupOf := subsystemGroupOf(fileDir, testFile)
+	symsByDir := map[string][]graph.Node{}
+	for _, s := range symbols {
 		if d := groupOf(s.Path); d != "" {
 			symsByDir[d] = append(symsByDir[d], s)
 		}
 	}
+	return symsByDir
+}
 
+// buildSubsystemList assembles one Subsystem per group that keeps non-test files.
+func buildSubsystemList(
+	groups map[string][]string, symsByDir map[string][]graph.Node, testFile map[string]bool, repoRoot string,
+) []Subsystem {
 	var subs []Subsystem
-	dirs := sortedGroupDirs(groups)
-	for _, d := range dirs {
-		var files []string
-		langs := map[string]int{}
-		for _, p := range groups[d] {
-			if testFile[p] {
-				continue
-			}
-			files = append(files, p)
-			langs[langOf(p)]++
-		}
+	for _, d := range sortedGroupDirs(groups) {
+		files, langs := subsystemGroupFiles(groups[d], testFile)
 		if len(files) == 0 {
 			continue
 		}
-		sort.Strings(files)
 		sub := Subsystem{
 			ID:    d,
 			Dir:   d,
@@ -126,23 +158,28 @@ func DiscoverSubsystems(g graph.WikiGraphData, repoRoot string) []Subsystem {
 		}
 		subs = append(subs, sub)
 	}
-
-	sort.SliceStable(subs, func(i, j int) bool {
-		if subs[i].Score != subs[j].Score {
-			return subs[i].Score > subs[j].Score
-		}
-		return subs[i].ID < subs[j].ID
-	})
-	if len(subs) > subsystemMaxCount {
-		subs = subs[:subsystemMaxCount]
-	}
-
-	attachSubsystemEdges(&subs, g, symByID, groupOf)
 	return subs
 }
 
+// subsystemGroupFiles splits a group's paths into sorted non-test files and their language counts.
+func subsystemGroupFiles(paths []string, testFile map[string]bool) ([]string, map[string]int) {
+	var files []string
+	langs := map[string]int{}
+	for _, p := range paths {
+		if testFile[p] {
+			continue
+		}
+		files = append(files, p)
+		langs[langOf(p)]++
+	}
+	sort.Strings(files)
+	return files, langs
+}
+
 // attachSubsystemEdges aggregates symbol edges into DependsOn/UsedBy lists between kept subsystems.
-func attachSubsystemEdges(subs *[]Subsystem, g graph.WikiGraphData, symByID map[string]graph.Node, groupOf func(string) string) {
+func attachSubsystemEdges(
+	subs *[]Subsystem, g graph.WikiGraphData, symByID map[string]graph.Node, groupOf func(string) string,
+) {
 	kept := make(map[string]int, len(*subs))
 	for i, s := range *subs {
 		kept[s.ID] = i

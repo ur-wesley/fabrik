@@ -18,7 +18,9 @@ func decodeID(args json.RawMessage) string {
 		ID string `json:"id"`
 	}
 	if len(args) > 0 {
-		_ = json.Unmarshal(args, &a)
+		if err := json.Unmarshal(args, &a); err != nil {
+			return ""
+		}
 	}
 	return a.ID
 }
@@ -45,7 +47,10 @@ func newTestRegistry(t *testing.T) (*Registry, *testOps) {
 			id := decodeID(args)
 			st.store = append(st.store, id)
 			st.log = append(st.log, "add:"+id)
-			undo, _ := json.Marshal(map[string]string{"id": id})
+			undo, merr := json.Marshal(map[string]string{"id": id})
+			if merr != nil {
+				return nil, nil, merr
+			}
 			return id, &OpCall{Op: "t.remove", Args: undo}, nil
 		},
 	})

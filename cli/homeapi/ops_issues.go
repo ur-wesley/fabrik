@@ -18,10 +18,10 @@ type issueListArgs struct {
 }
 
 type issueCreateArgs struct {
+	Priority *int   `json:"priority"`
 	Repo     string `json:"repo"`
 	Title    string `json:"title"`
 	Body     string `json:"body"`
-	Priority *int   `json:"priority"`
 }
 
 func registerIssues(r *Registry) {
@@ -41,19 +41,16 @@ func registerIssues(r *Registry) {
 			if err := decodeArgs(args, &a); err != nil {
 				return nil, nil, err
 			}
-			store, err := openIssueRepo(ctx, a.Repo)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			issues, err := store.ListFiltered(ctx, issuestore.ListFilter{Status: a.Status})
-			if err != nil {
-				return nil, nil, err
-			}
-			if issues == nil {
-				issues = []issuestore.Issue{}
-			}
-			return issues, nil, nil
+			return withIssueStore(ctx, a.Repo, func(ctx context.Context, store *issuestore.Store) (any, *OpCall, error) {
+				issues, err := store.ListFiltered(ctx, issuestore.ListFilter{Status: a.Status})
+				if err != nil {
+					return nil, nil, err
+				}
+				if issues == nil {
+					issues = []issuestore.Issue{}
+				}
+				return issues, nil, nil
+			})
 		},
 	})
 
@@ -86,18 +83,35 @@ func registerIssues(r *Registry) {
 			if strings.TrimSpace(a.Title) == "" {
 				return nil, nil, errors.New("title is required")
 			}
-			store, err := openIssueRepo(ctx, a.Repo)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			created, err := store.Create(ctx, issuestore.CreateInput{Title: a.Title, Body: a.Body, Priority: a.Priority})
-			if err != nil {
-				return nil, nil, err
-			}
-			return created, nil, nil
+			return withIssueStore(ctx, a.Repo, func(ctx context.Context, store *issuestore.Store) (any, *OpCall, error) {
+				created, err := store.Create(ctx, issuestore.CreateInput{Title: a.Title, Body: a.Body, Priority: a.Priority})
+				if err != nil {
+					return nil, nil, err
+				}
+				return created, nil, nil
+			})
 		},
 	})
+}
+
+// withIssueStore opens the issue store of an initialised repo, runs fn, and
+// closes it, folding a close failure into the returned error when fn
+// succeeded.
+func withIssueStore(
+	ctx context.Context,
+	repo string,
+	fn func(ctx context.Context, store *issuestore.Store) (any, *OpCall, error),
+) (result any, undo *OpCall, err error) {
+	store, err := openIssueRepo(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if cerr := store.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	return fn(ctx, store)
 }
 
 // checkIssueRepo requires repo to be an existing directory that already has a

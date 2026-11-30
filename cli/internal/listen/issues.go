@@ -27,8 +27,8 @@ type IssueAPI interface {
 }
 
 type APIError struct {
-	Status int
 	Msg    string
+	Status int
 }
 
 func (e *APIError) Error() string {
@@ -61,7 +61,7 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request) {
 		ID   string `json:"id"`
 		Body string `json:"body"`
 	}
-	if err := json.Unmarshal(body, &in); err != nil {
+	if unmarshalErr := json.Unmarshal(body, &in); unmarshalErr != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -74,8 +74,8 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if err := validateNoteBody(in.Body); err != nil {
-		writeAPIError(w, err)
+	if validateErr := validateNoteBody(in.Body); validateErr != nil {
+		writeAPIError(w, validateErr)
 		return
 	}
 
@@ -85,7 +85,10 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(note)
+	if err := json.NewEncoder(w).Encode(note); err != nil {
+		// client gone; headers already sent
+		return
+	}
 }
 
 func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +121,11 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(raw)
+	//nolint:gosec // G705: raw is our own issue JSON, not HTML
+	if _, err := w.Write(raw); err != nil {
+		// client gone; headers already sent
+		return
+	}
 }
 
 func authorizeListen(w http.ResponseWriter, r *http.Request, token string) bool {

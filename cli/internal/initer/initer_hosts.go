@@ -49,6 +49,7 @@ func resolveApps(cfg Config, d Deps, abs string) ([]string, error) {
 }
 
 func readConfigApps(path string) []string {
+	//nolint:gosec // G304: path is a repo-root-joined config path from in-package callers.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -78,6 +79,7 @@ func writeConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string)
 	dst := filepath.Join(abs, ".fabrik", "config.yaml")
 	if exists(dst) {
 		if len(selectedApps) > 0 && len(readConfigApps(dst)) == 0 {
+			//nolint:gosec // G304: dst is <abs>/.fabrik/config.yaml, a fixed filename.
 			existingBody, err := os.ReadFile(dst)
 			if err == nil {
 				return write(out, dry, dst, renderConfigYaml(string(existingBody), selectedApps))
@@ -126,7 +128,9 @@ func renderConfigYaml(baseTmpl string, selectedApps []string) string {
 }
 
 func frontmatterSkillShim(s string) string {
-	return fmt.Sprintf("---\nname: %s\ndescription: Fabrik skill %s\n---\n\n# Fabrik skill %s\n\nRun: fabrik show skill %s\n", s, s, s, s)
+	return fmt.Sprintf("---\nname: %s\ndescription: Fabrik skill %s\n---\n\n"+
+		"# Fabrik skill %s\n\nRun: fabrik show skill %s\n",
+		s, s, s, s)
 }
 
 func thinSkillNames() []string {
@@ -213,7 +217,8 @@ func initFull(out io.Writer, dry bool, abs string, subagents []string, selectedA
 	if err := copyMissing(out, dry, "fabrik/gitignore", filepath.Join(abs, ".fabrik", ".gitignore")); err != nil {
 		return err
 	}
-	if err := copyMissing(out, dry, "hub/STYLEGUIDE.md", filepath.Join(abs, ".fabrik", "styleguide", "STYLEGUIDE.md")); err != nil {
+	if err := copyMissing(out, dry, "hub/STYLEGUIDE.md",
+		filepath.Join(abs, ".fabrik", "styleguide", "STYLEGUIDE.md")); err != nil {
 		return err
 	}
 	if apps.Contains(selectedApps, apps.OpenCode) {
@@ -282,7 +287,9 @@ func writeFullHostSkills(out io.Writer, dry bool, abs string, selectedApps []str
 	return nil
 }
 
-func writeHostSubagents(out io.Writer, dry bool, abs string, subagents []string, selectedApps []string, ensureDirs bool) error {
+func writeHostSubagents(
+	out io.Writer, dry bool, abs string, subagents []string, selectedApps []string, ensureDirs bool,
+) error {
 	if ensureDirs {
 		dirs := []struct{ app, dir string }{
 			{apps.Pi, filepath.Join(abs, ".pi", "agent", "agents")},

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/spf13/cobra"
 	"github.com/ur-wesley/fabrik/cli/internal/clierr"
@@ -60,7 +59,9 @@ func newMemSessionSummaryCmd() *cobra.Command {
 				opt.FilesSet, opt.Files = true, files
 			}
 			if !opt.GoalSet && !opt.DiscoveriesSet && !opt.AccomplishedSet && !opt.NextStepsSet && !opt.FilesSet {
-				return clierr.Usage("fabrik: session summary needs at least one of --goal/--discoveries/--accomplished/--next/--files")
+				return clierr.Usage(
+					"fabrik: session summary needs at least one of " +
+						"--goal/--discoveries/--accomplished/--next/--files")
 			}
 			s, err := memory.SessionSummary(cmd.Context(), opt)
 			if err != nil {
@@ -133,7 +134,7 @@ func newMemUpdateCmd() *cobra.Command {
 			if asJSON {
 				return memory.PrintObservationJSON(cmd.OutOrStdout(), o)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", o.ID, o.Title)
+			writeOut(cmd, "%s  %s\n", o.ID, o.Title)
 			return nil
 		},
 	}
@@ -144,7 +145,7 @@ func newMemUpdateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&topicKey, "topic-key", "", "new topic key")
 	cmd.Flags().StringVar(&symbolID, "symbol-id", "", "new symbol id")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	_ = cmd.MarkFlagRequired("id")
+	mustMarkRequired(cmd, "id")
 	return cmd
 }
 
@@ -158,7 +159,7 @@ func newMemDeleteCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&id, "id", "", "observation id")
-	_ = cmd.MarkFlagRequired("id")
+	mustMarkRequired(cmd, "id")
 	return cmd
 }
 
@@ -177,7 +178,7 @@ func newMemTimelineCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", r.Observation.ID, r.Observation.Title)
+			writeOut(cmd, "%s  %s\n", r.Observation.ID, r.Observation.Title)
 			return nil
 		},
 	}
@@ -185,7 +186,7 @@ func newMemTimelineCmd() *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 5, "neighbours per side")
 	cmd.Flags().StringVar(&project, "project", "", "filter by project label")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	_ = cmd.MarkFlagRequired("id")
+	mustMarkRequired(cmd, "id")
 	return cmd
 }
 
@@ -205,14 +206,14 @@ func newMemSavePromptCmd() *cobra.Command {
 			if asJSON {
 				return memory.PrintObservationJSON(cmd.OutOrStdout(), o)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", o.ID, o.Title)
+			writeOut(cmd, "%s  %s\n", o.ID, o.Title)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&title, "title", "", "prompt title")
 	cmd.Flags().StringVar(&capture, "capture-prompt", "", "prompt text")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	_ = cmd.MarkFlagRequired("capture-prompt")
+	mustMarkRequired(cmd, "capture-prompt")
 	return cmd
 }
 
@@ -222,12 +223,12 @@ func newMemSuggestTopicKeyCmd() *cobra.Command {
 		Use:   "suggest-topic-key",
 		Short: "Suggest topic_key from title",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), memory.SuggestTopicKey(memory.SuggestTopicKeyOptions{Title: title}))
+			writeOutLn(cmd, memory.SuggestTopicKey(memory.SuggestTopicKeyOptions{Title: title}))
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&title, "title", "", "observation title")
-	_ = cmd.MarkFlagRequired("title")
+	mustMarkRequired(cmd, "title")
 	return cmd
 }
 
@@ -244,8 +245,10 @@ func newMemStatsCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(st)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "observations %d  sessions %d  projects %d\n",
-				st.ObservationCount, st.SessionCount, len(st.Projects))
+			writeOut(
+				cmd, "observations %d  sessions %d  projects %d\n",
+				st.ObservationCount, st.SessionCount, len(st.Projects),
+			)
 			return nil
 		},
 	}
@@ -263,7 +266,7 @@ func newMemCurrentProjectCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s (%s)\n", r.Project, r.Source)
+			writeOut(cmd, "%s (%s)\n", r.Project, r.Source)
 			return nil
 		},
 	}

@@ -10,10 +10,10 @@ import (
 const communityMaxPasses = 50
 
 type communityGraph struct {
-	ids  []string
 	adj  map[string]map[string]float64
 	loop map[string]float64
 	deg  map[string]float64
+	ids  []string
 	m    float64
 }
 
@@ -47,10 +47,10 @@ func (g *communityGraph) addEdge(u, v string, w float64) {
 }
 
 type louvainState struct {
-	cg   communityGraph
 	part map[string]int
 	in   map[int]float64
 	tot  map[int]float64
+	cg   communityGraph
 	m2   float64
 }
 
@@ -266,7 +266,7 @@ func louvainCoarsenOnce(cg communityGraph, part map[string]int) map[string]int {
 	for _, id := range cg.ids {
 		groups[part[id]] = append(groups[part[id]], id)
 	}
-	var commIDs []int
+	commIDs := make([]int, 0, len(groups))
 	for c := range groups {
 		commIDs = append(commIDs, c)
 	}

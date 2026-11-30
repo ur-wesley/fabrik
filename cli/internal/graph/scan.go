@@ -9,12 +9,14 @@ import (
 
 const maxFileSize = 1 << 20
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var skipDirs = map[string]bool{
 	".git": true, ".fabrik": true, "vendor": true, "node_modules": true,
 	"dist": true, "build": true, "target": true, "graphify-out": true,
 	"bin": true, "obj": true, ".gradle": true,
 }
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var extLang = map[string]string{
 	".go":   "go",
 	".rs":   "rust",

@@ -3,6 +3,7 @@ package issuestore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -37,7 +38,7 @@ func (s *Store) historyCurrent(ctx context.Context, id, table string) (HistoryVe
 	if table == "issues" {
 		i, err := s.Get(ctx, id)
 		if err != nil {
-			if err == ErrNotFound {
+			if errors.Is(err, ErrNotFound) {
 				return nil, fmt.Errorf("fabrik: %s not found", id)
 			}
 			return nil, err
@@ -49,7 +50,7 @@ func (s *Store) historyCurrent(ctx context.Context, id, table string) (HistoryVe
 	var n Note
 	err := s.DB.QueryRowContext(ctx, `SELECT id, issue_id, body, created_at FROM issue_notes WHERE id = ?`, id).
 		Scan(&n.ID, &n.IssueID, &n.Body, &n.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("fabrik: %s not found", id)
 	}
 	if err != nil {
@@ -76,13 +77,19 @@ func HistoryExists(ctx context.Context, db *sql.DB, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	col := "id"
-	if table == "issues" {
-		col = "id"
+	// Table and column come from the historyTable allow-list only, so the
+	// query shape is fixed; only the id travels as a parameter.
+	var q string
+	switch table {
+	case "issues":
+		q = `SELECT COUNT(*) FROM issues WHERE id = ?`
+	case "issue_notes":
+		q = `SELECT COUNT(*) FROM issue_notes WHERE id = ?`
+	default:
+		return false, fmt.Errorf("fabrik: history expects f- or n- id")
 	}
 	var n int
-	q := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE %s = ?`, table, col)
-	if err := db.QueryRowContext(ctx, q, id).Scan(&n); err != nil {
+	if err = db.QueryRowContext(ctx, q, id).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil

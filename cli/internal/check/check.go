@@ -20,10 +20,10 @@ import (
 )
 
 type ExitError struct {
+	Msg string
 	Code int
 	// Msg overrides the default stderr text. Empty keeps the legacy
 	// "store not ready" message used by `fabrik check`.
-	Msg string
 }
 
 func (e *ExitError) Error() string {
@@ -38,14 +38,14 @@ type RepoResult struct {
 	IssuesPath   string `json:"issues_path"`
 	Graph        string `json:"graph"`
 	GraphPath    string `json:"graph_path"`
-	SchemaIssues int    `json:"schema_issues"`
-	SchemaGraph  int    `json:"schema_graph"`
-	Issues       int    `json:"issues"`
-	GraphFiles   int    `json:"graph_files"`
 	// Memory stats are text-output only (spec v2/check.md: repo JSON has
 	// issues/graph only; mem check JSON is separate). json:"-" keeps
 	// PrintJSONTo output unchanged.
 	Memory       string `json:"-"`
+	SchemaIssues int    `json:"schema_issues"`
+	SchemaGraph  int    `json:"schema_graph"`
+	Issues       int    `json:"issues"`
+	GraphFiles   int    `json:"graph_files"`
 	Observations int    `json:"-"`
 	Sessions     int    `json:"-"`
 	Projects     int    `json:"-"`
@@ -84,15 +84,15 @@ func Run(ctx context.Context, repoRoot string) (RepoResult, int) {
 		fillMemory(ctx, &res)
 		return res, 1
 	}
-	defer st.Close()
-	if v, err := sqlmigrate.CurrentVersion(ctx, st.DB); err == nil {
+	defer closeQuiet(st)
+	if v, cerr := sqlmigrate.CurrentVersion(ctx, st.DB); cerr == nil {
 		res.SchemaIssues = v
 	}
-	if err := countTable(ctx, st.DB, "issues", &res.Issues); err != nil {
+	if cerr := countTable(ctx, st.DB, "issues", &res.Issues); cerr != nil {
 		res.Issues = 0
 	}
 
-	if _, err := os.Stat(res.GraphPath); err != nil {
+	if _, serr := os.Stat(res.GraphPath); serr != nil {
 		res.Graph = "missing"
 		fillMemory(ctx, &res)
 		return res, 0
@@ -105,11 +105,13 @@ func Run(ctx context.Context, repoRoot string) (RepoResult, int) {
 		fillMemory(ctx, &res)
 		return res, 0
 	}
-	defer db.Close()
-	if v, err := graphSchemaVersion(ctx, db); err == nil {
+	defer closeQuiet(db)
+	if v, cerr := graphSchemaVersion(ctx, db); cerr == nil {
 		res.SchemaGraph = v
 	}
-	_ = countTable(ctx, db, "files", &res.GraphFiles)
+	if cerr := countTable(ctx, db, "files", &res.GraphFiles); cerr != nil {
+		res.GraphFiles = 0
+	}
 	fillMemory(ctx, &res)
 	return res, 0
 }
@@ -159,18 +161,13 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
 func Print(out io.Writer, r RepoResult) {
-	fmt.Fprintf(out, "issues %s  schema %d  issues %d\n", r.IssuesStore, r.SchemaIssues, r.Issues)
-	fmt.Fprintf(out, "graph %s  graph_files %d\n", r.Graph, r.GraphFiles)
+	reportf(out, "issues %s  schema %d  issues %d\n", r.IssuesStore, r.SchemaIssues, r.Issues)
+	reportf(out, "graph %s  graph_files %d\n", r.Graph, r.GraphFiles)
 	if r.Memory == "ok" {
-		fmt.Fprintf(out, "memory ok  observations %d  projects %d\n", r.Observations, r.Projects)
+		reportf(out, "memory ok  observations %d  projects %d\n", r.Observations, r.Projects)
 	} else {
-		fmt.Fprintln(out, "memory missing")
+		reportln(out, "memory missing")
 	}
 }
 
@@ -190,6 +187,6 @@ func PrintPluginAdvisory(out io.Writer) {
 		return
 	}
 	if adv := plugin.Advisory(home); adv != "" {
-		fmt.Fprintln(out, adv)
+		reportln(out, adv)
 	}
 }

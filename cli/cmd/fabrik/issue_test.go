@@ -36,7 +36,8 @@ func TestIssueCreateShow(t *testing.T) {
 	require.NoError(t, err)
 	var iss map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &iss))
-	id, _ := iss["id"].(string)
+	id, idOK := iss["id"].(string)
+	require.True(t, idOK, "issue id must be a string, got %T", iss["id"])
 	require.Regexp(t, `^f-[0-9a-f]{8}$`, id)
 
 	out, err = run(t, "issue", "show", id, "--json")
@@ -55,13 +56,15 @@ func TestIssueReadyClaimClose(t *testing.T) {
 	require.NoError(t, err)
 	var blocker map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &blocker))
-	blockerID := blocker["id"].(string)
+	blockerID, blockerOK := blocker["id"].(string)
+	require.True(t, blockerOK, "blocker id must be a string, got %T", blocker["id"])
 
 	out, err = run(t, "issue", "create", "Work", "--json")
 	require.NoError(t, err)
 	var work map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &work))
-	workID := work["id"].(string)
+	workID, workOK := work["id"].(string)
+	require.True(t, workOK, "work id must be a string, got %T", work["id"])
 
 	_, err = run(t, "issue", "dep", workID, blockerID)
 	require.NoError(t, err)
@@ -92,11 +95,14 @@ func TestIssueCreateTemplateMoveEditAndListFilters(t *testing.T) {
 	initIssueStore(t, dir)
 	t.Chdir(dir)
 
-	out, err := run(t, "issue", "create", "Login crash on blank token", "--template", "bug", "--label", "auth,Urgent", "--reporter", "alice", "--json")
+	out, err := run(t, "issue", "create",
+		"Login crash on blank token", "--template", "bug",
+		"--label", "auth,Urgent", "--reporter", "alice", "--json")
 	require.NoError(t, err)
 	var bug map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &bug))
-	bugID := bug["id"].(string)
+	bugID, bugOK := bug["id"].(string)
+	require.True(t, bugOK, "bug id must be a string, got %T", bug["id"])
 	assert.Equal(t, "bug", bug["kind"])
 	assert.Equal(t, "backlog", bug["status"])
 	assert.Equal(t, []any{"auth", "urgent"}, bug["labels"])
@@ -105,7 +111,8 @@ func TestIssueCreateTemplateMoveEditAndListFilters(t *testing.T) {
 	require.NoError(t, err)
 	var task map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &task))
-	taskID := task["id"].(string)
+	taskID, taskOK := task["id"].(string)
+	require.True(t, taskOK, "task id must be a string, got %T", task["id"])
 
 	// Backlog bug does not appear in ready; child task does.
 	out, err = run(t, "issue", "ready", "--json")

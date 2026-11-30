@@ -52,12 +52,12 @@ func newGraphSnapshotCmd() *cobra.Command {
 		Use:   "snapshot",
 		Short: "Full-repo graph layout snapshot (JSON)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			asJSON, _ := cmd.Flags().GetBool("json")
+			asJSON := getBoolFlag(cmd, "json")
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeQuiet(db)
 			res, err := db.Snapshot(cmd.Context(), graph.SnapshotOpts{IncludeExternal: includeExternal})
 			if err != nil {
 				return err
@@ -65,9 +65,9 @@ func newGraphSnapshotCmd() *cobra.Command {
 			if asJSON {
 				return graph.PrintSnapshotJSON(cmd.OutOrStdout(), res)
 			}
-			_, err = cmd.OutOrStdout().Write([]byte(fmt.Sprintf(
+			_, err = fmt.Fprintf(cmd.OutOrStdout(),
 				"nodes %d edges %d communities %d (%dms)\n",
-				res.Stats.Nodes, res.Stats.Edges, res.Stats.Communities, res.ElapsedMs)))
+				res.Stats.Nodes, res.Stats.Edges, res.Stats.Communities, res.ElapsedMs)
 			return err
 		},
 	}
@@ -81,9 +81,9 @@ func openGraph(cmd *cobra.Command) (*graph.DB, error) {
 }
 
 func graphReadFlags(cmd *cobra.Command) (budget, nodes int, snip bool) {
-	budget, _ = cmd.Flags().GetInt("budget")
-	nodes, _ = cmd.Flags().GetInt("nodes")
-	snip, _ = cmd.Flags().GetBool("snip")
+	budget = getIntFlag(cmd, "budget")
+	nodes = getIntFlag(cmd, "nodes")
+	snip = getBoolFlag(cmd, "snip")
 	return budget, nodes, snip
 }
 
@@ -119,7 +119,7 @@ func newGraphBuildCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeQuiet(db)
 			r, err := db.BuildWithOptions(cmd.Context(), graph.BuildOptions{Jobs: jobs})
 			if err != nil {
 				return err
@@ -143,7 +143,7 @@ func runGraphCheckCmd(cmd *cobra.Command, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	stale, err := db.CheckStale(cmd.Context())
 	if err != nil {
 		return err
@@ -171,7 +171,7 @@ func newGraphRepairFTSCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeQuiet(db)
 			r, err := db.RepairFTS(cmd.Context())
 			if err != nil {
 				return err
@@ -217,12 +217,12 @@ func newGraphSmartCmd() *cobra.Command {
 				return clierr.Usage("fabrik: usage: fabrik graph smart <question>")
 			}
 			budget, nodes, snip := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
+			asJSON := getBoolFlag(cmd, "json")
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeQuiet(db)
 			r, err := db.Smart(cmd.Context(), strings.Join(args, " "), graph.ReadOpts{Budget: budget, Nodes: nodes, Snip: snip})
 			if err != nil {
 				return err
@@ -247,12 +247,12 @@ func newGraphContext360Cmd() *cobra.Command {
 				return clierr.Usage("fabrik: usage: fabrik graph context360 <symbol>")
 			}
 			budget, nodes, snip := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
+			asJSON := getBoolFlag(cmd, "json")
 			db, err := openGraph(cmd)
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeQuiet(db)
 			r, err := db.Context360(cmd.Context(), args[0], graph.ReadOpts{Budget: budget, Nodes: nodes, Snip: snip})
 			if err != nil {
 				return err

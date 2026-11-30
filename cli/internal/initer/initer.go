@@ -27,11 +27,11 @@ import (
 // Config mirrors the shell flags.
 type Config struct {
 	RepoPath   string
+	Apps       []string
 	SkipChecks bool
 	Yes        bool
 	DryRun     bool
 	Full       bool
-	Apps       []string
 	JSON       bool
 }
 
@@ -96,13 +96,13 @@ func Init(ctx context.Context, cfg Config, d Deps) error {
 	if !repo.IsGitRepo(abs) {
 		msg := "Not a git repository (no .git found). Run `git init` first — Fabrik works best in git repos."
 		warnings = append(warnings, msg)
-		fmt.Fprintf(statusOut, "%s\n", ui.Warn.Render(msg))
+		outf(statusOut, "%s\n", ui.Warn.Render(msg))
 	}
 	if !cfg.SkipChecks && d.Check != nil {
-		if err := d.Check(ctx); err != nil {
+		if cerr := d.Check(ctx); cerr != nil {
 			msg := "(advisory: repo check reported issues — continuing)"
 			warnings = append(warnings, msg)
-			fmt.Fprintf(statusOut, "%s\n", ui.Warn.Render(msg))
+			outf(statusOut, "%s\n", ui.Warn.Render(msg))
 		}
 	}
 	pins, err := deps.Load()
@@ -117,11 +117,11 @@ func Init(ctx context.Context, cfg Config, d Deps) error {
 	if err != nil {
 		return err
 	}
-	if err := d.InstallPlugins(ctx, selectedApps, abs, cfg.DryRun, statusOut); err != nil {
+	if err = d.InstallPlugins(ctx, selectedApps, abs, cfg.DryRun, statusOut); err != nil {
 		return err
 	}
 	if apps.Contains(selectedApps, apps.DeepSeek) {
-		if err := dshpresets.Install(cfg.DryRun, statusOut); err != nil {
+		if err = dshpresets.Install(cfg.DryRun, statusOut); err != nil {
 			return err
 		}
 	}
@@ -146,7 +146,7 @@ func Init(ctx context.Context, cfg Config, d Deps) error {
 	}
 	if len(mcpApps) > 0 {
 		if cfg.DryRun {
-			fmt.Fprintf(statusOut, "dry-run: register fabrik mcp for %s\n", strings.Join(mcpApps, ","))
+			outf(statusOut, "dry-run: register fabrik mcp for %s\n", strings.Join(mcpApps, ","))
 		} else if err := d.RegisterMCP(mcpApps, abs); err != nil {
 			return err
 		}
@@ -164,9 +164,19 @@ func Init(ctx context.Context, cfg Config, d Deps) error {
 			Created:  storeRes.Created,
 		})
 	}
-	fmt.Fprintf(out, "issues %s\n", storeRes.IssuesPath)
-	fmt.Fprintf(out, "graph %s\n", storeRes.GraphPath)
+	outf(out, "issues %s\n", storeRes.IssuesPath)
+	outf(out, "graph %s\n", storeRes.GraphPath)
 	return nil
+}
+
+//nolint:errcheck // best-effort CLI progress output; write failures have no handler.
+func outf(out io.Writer, format string, args ...any) {
+	fmt.Fprintf(out, format, args...)
+}
+
+//nolint:errcheck // best-effort CLI progress output; write failures have no handler.
+func outln(out io.Writer, args ...any) {
+	fmt.Fprintln(out, args...)
 }
 
 func resolveInitDir(target string) (string, error) {
@@ -194,8 +204,8 @@ func resolveInitDir(target string) (string, error) {
 func prepareInitStores(ctx context.Context, cfg Config, d Deps, abs string, out io.Writer) (StoreResult, error) {
 	var storeRes StoreResult
 	if cfg.DryRun {
-		fmt.Fprintf(out, "dry-run: open issues %s\n", filepath.Join(abs, ".fabrik", "issues.db"))
-		fmt.Fprintf(out, "dry-run: open graph %s\n", filepath.Join(abs, ".fabrik", "graph.db"))
+		outf(out, "dry-run: open issues %s\n", filepath.Join(abs, ".fabrik", "issues.db"))
+		outf(out, "dry-run: open graph %s\n", filepath.Join(abs, ".fabrik", "graph.db"))
 		storeRes = StoreResult{
 			IssuesPath: filepath.Join(abs, ".fabrik", "issues.db"),
 			GraphPath:  filepath.Join(abs, ".fabrik", "graph.db"),
@@ -205,7 +215,7 @@ func prepareInitStores(ctx context.Context, cfg Config, d Deps, abs string, out 
 		if err != nil {
 			return StoreResult{}, err
 		}
-		fmt.Fprintf(out, "dry-run: memory %s\n", p)
+		outf(out, "dry-run: memory %s\n", p)
 		return storeRes, nil
 	}
 	var err error
@@ -217,14 +227,14 @@ func prepareInitStores(ctx context.Context, cfg Config, d Deps, abs string, out 
 	if err != nil {
 		return StoreResult{}, err
 	}
-	fmt.Fprintf(out, "memory %s\n", memPath)
+	outf(out, "memory %s\n", memPath)
 	return storeRes, nil
 }
 
 func ensureRootAgentsMD(out io.Writer, dry, full bool, abs string) error {
 	agentsPath := filepath.Join(abs, "AGENTS.md")
-	_, readErr := os.ReadFile(agentsPath)
-	body, _ := os.ReadFile(agentsPath)
+	//nolint:gosec // G304: agentsPath is <abs>/AGENTS.md, a fixed filename.
+	body, readErr := os.ReadFile(agentsPath)
 	if readErr == nil {
 		if strings.Contains(string(body), "Fabrik workflow") {
 			return nil
@@ -238,7 +248,7 @@ func ensureRootAgentsMD(out io.Writer, dry, full bool, abs string) error {
 		if err := appendFile(out, dry, agentsPath, suffix); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, msg)
+		outln(out, msg)
 		return nil
 	}
 	initial := rootAgentsPointer()
@@ -248,7 +258,7 @@ func ensureRootAgentsMD(out io.Writer, dry, full bool, abs string) error {
 	if err := write(out, dry, agentsPath, initial); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Created AGENTS.md")
+	outln(out, "Created AGENTS.md")
 	return nil
 }
 

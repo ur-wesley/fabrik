@@ -80,9 +80,9 @@ func TestCheckPageAcceptsGroundedPage(t *testing.T) {
 // retryProbeSynth answers the first request for each slug with a thin draft and any later request with a grounded page.
 type retryProbeSynth struct {
 	*fakeSynth
-	probeMu  sync.Mutex
 	calls    map[string]int
 	feedback map[string][]string
+	probeMu  sync.Mutex
 }
 
 func (s *retryProbeSynth) SynthesizePage(_ context.Context, req PageSynthesisRequest) (string, error) {
@@ -155,8 +155,8 @@ func TestBuildFallsBackWhenRetryStillThin(t *testing.T) {
 // alwaysThinSynth returns a short draft for every page, so the gate always rejects it.
 type alwaysThinSynth struct {
 	*fakeSynth
-	mu    sync.Mutex
 	calls map[string]int
+	mu    sync.Mutex
 }
 
 func (s *alwaysThinSynth) SynthesizePage(_ context.Context, req PageSynthesisRequest) (string, error) {
@@ -196,7 +196,8 @@ func TestExtractPageMarkdown(t *testing.T) {
 		},
 		{
 			name: "preamble then a markdown page fence with an inner mermaid block yields the page",
-			raw:  "Here is the page:\n```markdown\n# Title\n\nText.\n\n```mermaid\ngraph TD\nA-->B\n```\n\nMore.\n```\nLet me know if you want changes.",
+			raw: "Here is the page:\n```markdown\n# Title\n\nText.\n\n```mermaid\ngraph TD\nA-->B\n```\n\nMore.\n```\n" +
+				"Let me know if you want changes.",
 			want: "# Title\n\nText.\n\n```mermaid\ngraph TD\nA-->B\n```\n\nMore.",
 		},
 		{
@@ -269,8 +270,8 @@ func TestExtractPageMarkdown(t *testing.T) {
 
 // preambleSynth returns the same raw answer on every call.
 type preambleSynth struct {
-	scriptedOutlineSynth
 	answer string
+	scriptedOutlineSynth
 }
 
 func (s *preambleSynth) SynthesizePage(context.Context, PageSynthesisRequest) (string, error) {
@@ -285,12 +286,18 @@ func TestSynthesizeGatedPageStripsAgentChatter(t *testing.T) {
 
 	body, reason := synthesizeGatedPage(context.Background(), synth, PageSynthesisRequest{}, root, func(string) {})
 	require.Empty(t, reason)
-	assert.True(t, strings.HasPrefix(body, "# Title"), "preamble and fence must be gone, got %q", body[:min(len(body), 40)])
+	assert.True(t, strings.HasPrefix(body, "# Title"),
+		"preamble and fence must be gone, got %q", body[:min(len(body), 40)])
 	assert.NotContains(t, body, "I'll read")
 	assert.NotContains(t, body, "```markdown")
 }
 
-const gluedPreamblePage = "I'll read all the required source files first, then write the page. Starting with the first batch.First batch read. Continuing with the next batch.Now the two large files plus the remaining ones.Final files.# Architecture\n\n`fabrik` is built as two cooperating tiers: a Go CLI and a desktop GUI.\n\n## How it works\n\nBody text.\n\nSources: [cli/a.go:L1-L5](cli/a.go#L1-L5)\n"
+const gluedPreamblePage = "I'll read all the required source files first, then write the page. " +
+	"Starting with the first batch.First batch read. " +
+	"Continuing with the next batch.Now the two large files plus the remaining ones. " +
+	"Final files.# Architecture\n\n" +
+	"`fabrik` is built as two cooperating tiers: a Go CLI and a desktop GUI.\n\n" +
+	"## How it works\n\nBody text.\n\nSources: [cli/a.go:L1-L5](cli/a.go#L1-L5)\n"
 
 func TestExtractPageMarkdownFindsGluedTitleHeading(t *testing.T) {
 	got := ExtractPageMarkdown(gluedPreamblePage, "Architecture")
@@ -312,7 +319,8 @@ func TestExtractPageMarkdownFindsGluedTitleHeading(t *testing.T) {
 
 func TestExtractPageMarkdownStripsSignOffFooter(t *testing.T) {
 	cases := map[string]string{
-		"done and next":    "# T\n\nBody.\n\nDone: answered in two sentences.\nNext: Want me to dig into a specific component ...?",
+		"done and next": "# T\n\nBody.\n\nDone: answered in two sentences.\n" +
+			"Next: Want me to dig into a specific component ...?",
 		"done only":        "# T\n\nBody.\n\nDone: wrote the page.",
 		"bold labels":      "# T\n\nBody.\n\n**Done:** wrote the page.\n**Next:** anything else?",
 		"done slash next":  "# T\n\nBody.\n\nDone/Next: more.",
@@ -380,10 +388,12 @@ func TestPageGateFloors(t *testing.T) {
 func TestSynthesizeGatedPageRecoversGluedPreamble(t *testing.T) {
 	root := t.TempDir()
 	writeNumberedFile(t, root, "a.go", 20)
-	page := "# Architecture\n\n" + strings.Repeat("word ", 650) + "\n`a.go:1` `a.go:2` `a.go:3`\n\nDone: wrote it.\nNext: more?"
+	page := "# Architecture\n\n" + strings.Repeat("word ", 650) +
+		"\n`a.go:1` `a.go:2` `a.go:3`\n\nDone: wrote it.\nNext: more?"
 	synth := &preambleSynth{answer: "Reading files.Final files." + page}
 
-	body, reason := synthesizeGatedPage(context.Background(), synth, PageSynthesisRequest{Page: PageSpec{Title: "Architecture"}}, root, func(string) {})
+	body, reason := synthesizeGatedPage(context.Background(), synth,
+		PageSynthesisRequest{Page: PageSpec{Title: "Architecture"}}, root, func(string) {})
 
 	require.Empty(t, reason)
 	assert.True(t, strings.HasPrefix(body, "# Architecture"), body[:40])

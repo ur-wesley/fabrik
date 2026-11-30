@@ -46,7 +46,8 @@ func TestEditGatedPageRejectsRewrite(t *testing.T) {
 	root := t.TempDir()
 	writeNumberedFile(t, root, "a.go", 5)
 	synth := &seqSynth{answers: []string{editTestPage("beta")}}
-	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"), Changes: []FileChange{{Path: "a.go", ChangedLines: 3}}}
+	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"),
+		Changes: []FileChange{{Path: "a.go", ChangedLines: 3}}}
 	var feedback string
 	body, reason := editGatedPage(context.Background(), synth, req, root, func(f string) { feedback = f })
 	assert.Empty(t, body)
@@ -60,7 +61,8 @@ func TestEditGatedPageLargeChangeSkipsPreservation(t *testing.T) {
 	root := t.TempDir()
 	writeNumberedFile(t, root, "a.go", 5)
 	synth := &seqSynth{answers: []string{editTestPage("beta")}}
-	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"), Changes: []FileChange{{Path: "a.go", ChangedLines: 250}}}
+	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"),
+		Changes: []FileChange{{Path: "a.go", ChangedLines: 250}}}
 	body, reason := editGatedPage(context.Background(), synth, req, root, func(string) {})
 	assert.Empty(t, reason)
 	assert.NotEmpty(t, body)
@@ -73,7 +75,8 @@ func TestEditGatedPageAcceptsFaithfulEdit(t *testing.T) {
 	old := editTestPage("alpha")
 	edited := strings.Replace(old, "# Title\n", "# Title\n\nAn added sentence about the change.\n", 1)
 	synth := &seqSynth{answers: []string{"Reading.\n" + edited}}
-	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: old, Changes: []FileChange{{Path: "a.go", ChangedLines: 3}}}
+	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: old,
+		Changes: []FileChange{{Path: "a.go", ChangedLines: 3}}}
 	body, reason := editGatedPage(context.Background(), synth, req, root, func(string) {})
 	assert.Empty(t, reason)
 	assert.Contains(t, body, "An added sentence")
@@ -88,7 +91,8 @@ func TestEditGatedPageLargeChangeBoundary(t *testing.T) {
 		root := t.TempDir()
 		writeNumberedFile(t, root, "a.go", 5)
 		synth := &seqSynth{answers: []string{editTestPage("beta"), editTestPage("beta")}}
-		req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"), Changes: []FileChange{{Path: "a.go", ChangedLines: tc.lines}}}
+		req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: editTestPage("alpha"),
+			Changes: []FileChange{{Path: "a.go", ChangedLines: tc.lines}}}
 		_, reason := editGatedPage(context.Background(), synth, req, root, func(string) {})
 		assert.Equal(t, tc.accept, reason == "", "changed lines %d: %s", tc.lines, reason)
 	}

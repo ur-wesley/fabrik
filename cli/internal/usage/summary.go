@@ -22,9 +22,9 @@ type KindNameCount struct {
 }
 
 type Summary struct {
+	ByKindName    []KindNameCount `json:"by_kind_name"`
 	QuestionCount int             `json:"question_count"`
 	ErrorCount    int             `json:"error_count"`
-	ByKindName    []KindNameCount `json:"by_kind_name"`
 }
 
 func SummaryQuery(ctx context.Context, opt SummaryOptions) (Summary, error) {
@@ -67,7 +67,10 @@ func SummaryQuery(ctx context.Context, opt SummaryOptions) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	defer rows.Close()
+	defer func() {
+		//nolint:errcheck,gosec // best-effort read cleanup; query results already collected.
+		rows.Close()
+	}()
 	for rows.Next() {
 		var row KindNameCount
 		if err := rows.Scan(&row.Kind, &row.Name, &row.Count); err != nil {

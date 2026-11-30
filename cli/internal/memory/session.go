@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -24,18 +22,18 @@ type SessionStartResult struct {
 }
 
 type SessionSummaryOptions struct {
-	Goal         string
-	Discoveries  string
-	Accomplished string
-	NextSteps    string
-	Files        string
-	GoalSet      bool
-	DiscoveriesSet      bool
-	AccomplishedSet     bool
-	NextStepsSet        bool
-	FilesSet            bool
-	Cwd                 string
-	Actor               string
+	Goal            string
+	Discoveries     string
+	Accomplished    string
+	NextSteps       string
+	Files           string
+	Cwd             string
+	Actor           string
+	GoalSet         bool
+	DiscoveriesSet  bool
+	AccomplishedSet bool
+	NextStepsSet    bool
+	FilesSet        bool
 }
 
 func SessionStart(ctx context.Context, actor string) (SessionStartResult, error) {
@@ -65,7 +63,7 @@ func SessionStart(ctx context.Context, actor string) (SessionStartResult, error)
 	if err != nil {
 		return SessionStartResult{}, err
 	}
-	listen.SignalMemory()
+	listen.SignalMemory() //nolint:contextcheck // no ctx API.
 	return SessionStartResult{
 		Session: Session{ID: id, Actor: actor, StartedAt: started},
 		Created: true,
@@ -75,7 +73,9 @@ func SessionStart(ctx context.Context, actor string) (SessionStartResult, error)
 func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, error) {
 	actor := NormalizeActor(opt.Actor)
 	if !opt.GoalSet && !opt.DiscoveriesSet && !opt.AccomplishedSet && !opt.NextStepsSet && !opt.FilesSet {
-		return Session{}, clierr.Usage("fabrik: at least one of --goal, --discoveries, --accomplished, --next, or --files is required")
+		return Session{}, clierr.Usage(
+			"fabrik: at least one of --goal, --discoveries, --accomplished, --next, or --files is required",
+		)
 	}
 
 	db, err := ensureDB(ctx)
@@ -94,6 +94,40 @@ func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, er
 		return Session{}, err
 	}
 
+	applySessionSummaryFields(s, opt)
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return Session{}, err
+	}
+	if _, execErr := tx.ExecContext(ctx, `
+		UPDATE sessions SET goal = ?, discoveries = ?, accomplished = ?, next_steps = ?, files = ?
+		WHERE id = ?`,
+		s.Goal, s.Discoveries, s.Accomplished, s.NextSteps, s.Files, s.ID,
+	); execErr != nil {
+		rollbackQuiet(tx)
+		return Session{}, execErr
+	}
+
+	project, err := resolveCwdProject(opt.Cwd) //nolint:contextcheck // no ctx API.
+	if err != nil {
+		rollbackQuiet(tx)
+		return Session{}, err
+	}
+	if handoffErr := insertHandoffObservation(ctx, tx, s, project); handoffErr != nil {
+		rollbackQuiet(tx)
+		return Session{}, handoffErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return Session{}, commitErr
+	}
+
+	listen.SignalMemory() //nolint:contextcheck // no ctx API.
+	return *s, nil
+}
+
+// applySessionSummaryFields copies the flagged summary fields onto the session.
+func applySessionSummaryFields(s *Session, opt SessionSummaryOptions) {
 	if opt.GoalSet {
 		s.Goal = opt.Goal
 	}
@@ -109,21 +143,11 @@ func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, er
 	if opt.FilesSet {
 		s.Files = opt.Files
 	}
+}
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return Session{}, err
-	}
-	_, err = tx.ExecContext(ctx, `
-		UPDATE sessions SET goal = ?, discoveries = ?, accomplished = ?, next_steps = ?, files = ?
-		WHERE id = ?`,
-		s.Goal, s.Discoveries, s.Accomplished, s.NextSteps, s.Files, s.ID,
-	)
-	if err != nil {
-		_ = tx.Rollback()
-		return Session{}, err
-	}
-
+// insertHandoffObservation persists the handoff observation distilled from the
+// session summary together with its FTS index entry.
+func insertHandoffObservation(ctx context.Context, tx *sql.Tx, s *Session, project string) error {
 	title := "Session handoff"
 	if strings.TrimSpace(s.Goal) != "" {
 		title = strings.TrimSpace(s.Goal)
@@ -131,48 +155,31 @@ func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, er
 	body := formatHandoffBody(*s)
 	obsID, err := store.NewHashID("o-")
 	if err != nil {
-		_ = tx.Rollback()
-		return Session{}, err
+		return err
 	}
 	created := time.Now().UTC().Format(time.RFC3339)
 
-	project := ""
-	cwd := opt.Cwd
-	if cwd == "" {
-		cwd, err = os.Getwd()
-		if err != nil {
-			_ = tx.Rollback()
-			return Session{}, err
-		}
-	}
-	if root, ok := store.RepoRoot(cwd); ok {
-		project = root
-	}
-
-	_, err = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO observations (id, session_id, project, kind, title, body, created_at)
 		VALUES (?, ?, ?, 'handoff', ?, ?, ?)`,
 		obsID, s.ID, project, title, body, created,
-	)
-	if err != nil {
-		_ = tx.Rollback()
-		return Session{}, err
+	); err != nil {
+		return err
 	}
 	var rowid int64
-	if err := tx.QueryRowContext(ctx, `SELECT rowid FROM observations WHERE id = ?`, obsID).Scan(&rowid); err != nil {
-		_ = tx.Rollback()
-		return Session{}, err
+	if err := tx.QueryRowContext(
+		ctx, `SELECT rowid FROM observations WHERE id = ?`, obsID,
+	).Scan(&rowid); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO observations_fts (rowid, title, body) VALUES (?, ?, ?)`, rowid, title, body); err != nil {
-		_ = tx.Rollback()
-		return Session{}, err
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO observations_fts (rowid, title, body) VALUES (?, ?, ?)`,
+		rowid, title, body,
+	); err != nil {
+		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return Session{}, err
-	}
-
-	listen.SignalMemory()
-	return *s, nil
+	return nil
 }
 
 func SessionEnd(ctx context.Context, actor string) (Session, error) {
@@ -199,7 +206,7 @@ func SessionEnd(ctx context.Context, actor string) (Session, error) {
 		return Session{}, err
 	}
 	s.EndedAt = &ended
-	listen.SignalMemory()
+	listen.SignalMemory() //nolint:contextcheck // no ctx API.
 	return *s, nil
 }
 
@@ -252,7 +259,7 @@ func PrintSessionStart(w io.Writer, r SessionStartResult) {
 	if r.Created {
 		state = "created"
 	}
-	_, _ = fmt.Fprintf(w, "session %s (%s)\n", r.ID, state)
+	writef(w, "session %s (%s)\n", r.ID, state)
 }
 
 func PrintSession(w io.Writer, s Session) {
@@ -260,5 +267,5 @@ func PrintSession(w io.Writer, s Session) {
 	if s.EndedAt != nil {
 		state = "closed"
 	}
-	_, _ = fmt.Fprintf(w, "session %s (%s)\n", s.ID, state)
+	writef(w, "session %s (%s)\n", s.ID, state)
 }

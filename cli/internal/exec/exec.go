@@ -5,9 +5,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -20,21 +22,33 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (string, error)
 	// RunIn executes name with args in dir, returning stdout.
 	RunIn(ctx context.Context, dir, name string, args ...string) (string, error)
-// RunInteractive executes name with args in dir attached to the real
-// stdio (for TUIs that need a TTY instead of /dev/null stdin).
+	// RunInteractive executes name with args in dir attached to the real
+	// stdio (for TUIs that need a TTY instead of /dev/null stdin).
 	RunInteractive(ctx context.Context, dir, name string, args ...string) (string, error)
 }
 
 // Streamer optionally streams stdout chunks while a command runs.
 type Streamer interface {
 	Runner
-	RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error)
+	RunStream(
+		ctx context.Context,
+		dir, name string,
+		onChunk func(string) error,
+		args ...string,
+	) (string, error)
 }
 
 // EnvStreamer streams stdout with explicit env vars appended to the process environment.
 type EnvStreamer interface {
 	Streamer
-	RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error)
+	RunStreamEnv(
+		ctx context.Context,
+		dir string,
+		env []string,
+		name string,
+		onChunk func(string) error,
+		args ...string,
+	) (string, error)
 }
 
 // OSRunner is the production Runner.
@@ -60,6 +74,7 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 	}
+	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
 	HideWindow(cmd)
 	if dir != "" {
@@ -69,7 +84,11 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 	if err != nil {
 		return "", err
 	}
-	defer null.Close()
+	defer func() {
+		if cerr := null.Close(); cerr != nil {
+			return
+		}
+	}()
 	cmd.Stdin = null
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
@@ -86,12 +105,18 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 
 // RunStream executes the command in dir, invoking onChunk for each stdout
 // segment before the process exits. The full trimmed stdout is still returned.
-func (OSRunner) RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error) {
+func (OSRunner) RunStream(
+	ctx context.Context,
+	dir, name string,
+	onChunk func(string) error,
+	args ...string,
+) (string, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 	}
+	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
 	HideWindow(cmd)
 	if dir != "" {
@@ -101,7 +126,11 @@ func (OSRunner) RunStream(ctx context.Context, dir, name string, onChunk func(st
 	if err != nil {
 		return "", err
 	}
-	defer null.Close()
+	defer func() {
+		if cerr := null.Close(); cerr != nil {
+			return
+		}
+	}()
 	cmd.Stdin = null
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -120,16 +149,16 @@ func (OSRunner) RunStream(ctx context.Context, dir, name string, onChunk func(st
 		acc.WriteString(line)
 		acc.WriteByte('\n')
 		if onChunk != nil {
-			if err := onChunk(line + "\n"); err != nil {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-				return strings.TrimSpace(acc.String()), err
+			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
+				killQuietly(cmd)
+				waitQuietly(cmd)
+				return strings.TrimSpace(acc.String()), chunkErr
 			}
 		}
 	}
-	if err := scan.Err(); err != nil && err != io.EOF {
-		_ = cmd.Wait()
-		return strings.TrimSpace(acc.String()), err
+	if scanErr := scan.Err(); scanErr != nil && !errors.Is(scanErr, io.EOF) {
+		waitQuietly(cmd)
+		return strings.TrimSpace(acc.String()), scanErr
 	}
 	waitErr := cmd.Wait()
 	out := strings.TrimSpace(acc.String())
@@ -143,34 +172,71 @@ func (OSRunner) RunStream(ctx context.Context, dir, name string, onChunk func(st
 	return out, nil
 }
 
-func mergeEnv(extra []string) []string {
-	if len(extra) == 0 {
-		return os.Environ()
+func envKeyEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
 	}
-	base := os.Environ()
-	seen := make(map[string]bool, len(extra))
+	return a == b
+}
+
+// MergeEnv overlays extra (KEY=VAL) onto base without duplicating keys
+// (case-insensitively on Windows so Path vs PATH does not collide).
+func MergeEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return append([]string(nil), base...)
+	}
+	type kv struct {
+		key string
+		val string
+	}
+	parsed := make([]kv, 0, len(extra))
 	for _, e := range extra {
-		if k, _, ok := strings.Cut(e, "="); ok {
-			seen[k] = true
+		if k, v, ok := strings.Cut(e, "="); ok && strings.TrimSpace(k) != "" {
+			parsed = append(parsed, kv{key: k, val: v})
 		}
 	}
-	out := append([]string(nil), extra...)
+	out := make([]string, 0, len(base)+len(parsed))
 	for _, e := range base {
-		if k, _, ok := strings.Cut(e, "="); ok && seen[k] {
+		k, _, ok := strings.Cut(e, "=")
+		if !ok {
 			continue
 		}
-		out = append(out, e)
+		overridden := false
+		for _, ex := range parsed {
+			if envKeyEqual(k, ex.key) {
+				overridden = true
+				break
+			}
+		}
+		if !overridden {
+			out = append(out, e)
+		}
+	}
+	for _, ex := range parsed {
+		out = append(out, ex.key+"="+ex.val)
 	}
 	return out
 }
 
+func mergeEnv(extra []string) []string {
+	return MergeEnv(os.Environ(), extra)
+}
+
 // RunStreamEnv is RunStream with env overlaid on os.Environ().
-func (OSRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+func (OSRunner) RunStreamEnv(
+	ctx context.Context,
+	dir string,
+	env []string,
+	name string,
+	onChunk func(string) error,
+	args ...string,
+) (string, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 	}
+	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
 	HideWindow(cmd)
 	if dir != "" {
@@ -181,7 +247,11 @@ func (OSRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name
 	if err != nil {
 		return "", err
 	}
-	defer null.Close()
+	defer func() {
+		if cerr := null.Close(); cerr != nil {
+			return
+		}
+	}()
 	cmd.Stdin = null
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -200,16 +270,16 @@ func (OSRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name
 		acc.WriteString(line)
 		acc.WriteByte('\n')
 		if onChunk != nil {
-			if err := onChunk(line + "\n"); err != nil {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-				return strings.TrimSpace(acc.String()), err
+			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
+				killQuietly(cmd)
+				waitQuietly(cmd)
+				return strings.TrimSpace(acc.String()), chunkErr
 			}
 		}
 	}
-	if err := scan.Err(); err != nil && err != io.EOF {
-		_ = cmd.Wait()
-		return strings.TrimSpace(acc.String()), err
+	if scanErr := scan.Err(); scanErr != nil && !errors.Is(scanErr, io.EOF) {
+		waitQuietly(cmd)
+		return strings.TrimSpace(acc.String()), scanErr
 	}
 	waitErr := cmd.Wait()
 	out := strings.TrimSpace(acc.String())
@@ -223,6 +293,26 @@ func (OSRunner) RunStreamEnv(ctx context.Context, dir string, env []string, name
 	return out, nil
 }
 
+// killQuietly best-effort kills a running child; errors mean it already exited.
+func killQuietly(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		return
+	}
+}
+
+// waitQuietly best-effort reaps a child after a kill; the original error wins.
+func waitQuietly(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if err := cmd.Wait(); err != nil {
+		return
+	}
+}
+
 // RunInteractive executes the command in dir attached to the real stdio,
 // for TUIs that need a TTY. Stdout is still captured and returned.
 func (OSRunner) RunInteractive(ctx context.Context, dir, name string, args ...string) (string, error) {
@@ -231,6 +321,7 @@ func (OSRunner) RunInteractive(ctx context.Context, dir, name string, args ...st
 		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 	}
+	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
@@ -246,6 +337,8 @@ func (OSRunner) RunInteractive(ctx context.Context, dir, name string, args ...st
 }
 
 // Error is a command failure with stderr context.
+//
+//nolint:govet // fieldalignment: tiny error value, layout churn not worth it
 type Error struct {
 	Name string
 	Msg  string
@@ -291,12 +384,12 @@ func (f *Fake) LookPath(name string) (string, error) {
 }
 
 // Run records the call and returns the scripted result.
-func (f *Fake) Run(_ context.Context, name string, args ...string) (string, error) {
-	return f.RunIn(context.Background(), "", name, args...)
+func (f *Fake) Run(ctx context.Context, name string, args ...string) (string, error) {
+	return f.RunIn(ctx, "", name, args...)
 }
 
 // RunIn records the call with dir prefix and returns the scripted result.
-func (f *Fake) RunIn(_ context.Context, dir, name string, args ...string) (string, error) {
+func (f *Fake) RunIn(ctx context.Context, dir, name string, args ...string) (string, error) {
 	k := f.key(name, args)
 	f.Calls = append(f.Calls, k)
 	f.Dirs = append(f.Dirs, dir)
@@ -307,18 +400,27 @@ func (f *Fake) RunIn(_ context.Context, dir, name string, args ...string) (strin
 		return out, nil
 	}
 	if f.Passthrough {
-		return OSRunner{}.Run(context.Background(), name, args...)
+		return OSRunner{}.Run(ctx, name, args...)
 	}
 	return "", &Error{Name: name, Msg: "unscripted call: " + k}
 }
 
 // RunInteractive records the call like RunIn (tests never need a real TTY).
-func (f *Fake) RunInteractive(_ context.Context, dir, name string, args ...string) (string, error) {
-	return f.RunIn(context.Background(), dir, name, args...)
+func (f *Fake) RunInteractive(
+	ctx context.Context,
+	dir, name string,
+	args ...string,
+) (string, error) {
+	return f.RunIn(ctx, dir, name, args...)
 }
 
 // RunStream records the call and delivers the scripted stdout via onChunk.
-func (f *Fake) RunStream(ctx context.Context, dir, name string, onChunk func(string) error, args ...string) (string, error) {
+func (f *Fake) RunStream(
+	ctx context.Context,
+	dir, name string,
+	onChunk func(string) error,
+	args ...string,
+) (string, error) {
 	out, err := f.RunIn(ctx, dir, name, args...)
 	if err != nil {
 		return out, err
@@ -332,7 +434,14 @@ func (f *Fake) RunStream(ctx context.Context, dir, name string, onChunk func(str
 }
 
 // RunStreamEnv records the call and delivers scripted stdout via onChunk.
-func (f *Fake) RunStreamEnv(ctx context.Context, dir string, env []string, name string, onChunk func(string) error, args ...string) (string, error) {
+func (f *Fake) RunStreamEnv(
+	ctx context.Context,
+	dir string,
+	env []string,
+	name string,
+	onChunk func(string) error,
+	args ...string,
+) (string, error) {
 	_ = env
 	return f.RunStream(ctx, dir, name, onChunk, args...)
 }

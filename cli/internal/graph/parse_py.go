@@ -15,97 +15,11 @@ func extractPy(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract, cx e
 	case "comment":
 		addPendingComment(bt, n, fe)
 	case "function_definition":
-		name := btText(bt, btField(bt, n, "name"))
-		if name == "" {
-			break
-		}
-		if cx.Class != "" {
-			q := cx.Class + "." + name
-			rt := pyReturnType(bt, btField(bt, n, "return_type"))
-			kind := "method"
-			if isTestName(name) {
-				kind = "test"
-			}
-			addSymbol(fe, extractedSymbol{
-				Name: q, Short: name, Kind: kind, Parent: cx.Class,
-				Signature: oneLine("def " + name + btText(bt, btField(bt, n, "parameters")) + pyRetSuffix(rt)),
-				Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
-			})
-			if b := baseType(rt); b != "" {
-				fe.RetTypes[q] = b
-			}
-			cx.Func = q
-		} else {
-			rt := pyReturnType(bt, btField(bt, n, "return_type"))
-			kind := "func"
-			if isTestName(name) {
-				kind = "test"
-			}
-			addSymbol(fe, extractedSymbol{
-				Name: name, Short: name, Kind: kind,
-				Signature: oneLine("def " + name + btText(bt, btField(bt, n, "parameters")) + pyRetSuffix(rt)),
-				Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
-			})
-			if b := baseType(rt); b != "" {
-				fe.RetTypes[name] = b
-			}
-			cx.Func = name
-		}
-		pyScanBodyForVars(bt, n, fe, cx.Func)
+		return extractPyFunc(bt, n, fe, cx)
 	case "class_definition":
-		name := btText(bt, btField(bt, n, "name"))
-		if name == "" {
-			break
-		}
-		addSymbol(fe, extractedSymbol{
-			Name: name, Short: name, Kind: "class",
-			Signature: oneLine("class " + name + btText(bt, btField(bt, n, "superclasses"))),
-			Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
-		})
-		if sup := btField(bt, n, "superclasses"); sup != nil {
-			for i := 0; i < sup.NamedChildCount(); i++ {
-				c := sup.NamedChild(i)
-				if b := baseType(lastSeg(btText(bt, c))); b != "" {
-					fe.Struct = append(fe.Struct, extractedEdge{From: name, To: b, Kind: "inherits", Line: line1(n)})
-				}
-			}
-		}
-		cx.Class = name
-		cx.Func = ""
+		return extractPyClass(bt, n, fe, cx)
 	case "decorated_definition":
-		// decorators -> route detection; handler is the inner definition.
-		dec, def := pyDecoratedParts(bt, n)
-		for _, d := range dec {
-			if route, ok := pyRoute(bt, d, fe); ok {
-				// handler qualified after walking def; record with
-				// placeholder resolved by caller order: use decorator name.
-				_ = route
-				fe.Routes = append(fe.Routes, route)
-			}
-		}
-		if def != nil {
-			// Walk the inner definition with current context; then bind
-			// pending routes to the handler symbol just added.
-			before := len(fe.Symbols)
-			walkExtract(bt, def, "python", fe, cx)
-			if len(fe.Symbols) > before {
-				handler := fe.Symbols[len(fe.Symbols)-1]
-				for i := range fe.Routes {
-					if fe.Routes[i].Handler == "" && fe.Routes[i].Line == line1(n) {
-						fe.Routes[i].Handler = handler.Name
-						if handler.Line != 0 {
-							addSymbol(fe, extractedSymbol{
-								Name: handler.Name + "@route", Short: handler.Short + "@route", Kind: "route",
-								Signature: oneLine(fe.Routes[i].Method + " " + fe.Routes[i].Pattern),
-								Line: line1(n), EndLine: line1(n),
-							})
-							fe.Refs = append(fe.Refs, extractedRef{From: handler.Name + "@route", To: handler.Name, Line: line1(n)})
-						}
-					}
-				}
-			}
-		}
-		return cx
+		return extractPyDecorated(bt, n, fe, cx)
 	case "assignment", "annotated_assignment", "augmented_assignment":
 		pyAssignment(bt, n, fe, cx)
 	case "import_statement":
@@ -113,24 +27,152 @@ func extractPy(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtract, cx e
 	case "import_from_statement":
 		pyImport(bt, n, fe, true)
 	case "call":
-		fn := btField(bt, n, "function")
-		name, recv := pyCallee(bt, fn)
-		if name == "" {
-			break
-		}
-		fe.Calls = append(fe.Calls, extractedCall{
-			Name: name, Qualified: pyQualified(bt, fn, name), Receiver: recv, Line: line1(n),
-		})
+		extractPyCall(bt, n, fe)
 	case "attribute":
-		// self.x reads/writes: fields + member edges handled at assignment;
-		// bare reads -> references.
-		obj := btText(bt, btField(bt, n, "object"))
-		attr := btText(bt, btField(bt, n, "attribute"))
-		if obj == "self" && attr != "" && cx.Class != "" && cx.Func != "" {
-			fe.Refs = append(fe.Refs, extractedRef{From: cx.Func, To: cx.Class + "." + attr, Line: line1(n)})
-		}
+		extractPyAttr(bt, n, fe, cx)
 	}
 	return cx
+}
+
+func pyFuncKind(name string) string {
+	if isTestName(name) {
+		return "test"
+	}
+	return "func"
+}
+
+func pyMethodKind(name string) string {
+	if isTestName(name) {
+		return "test"
+	}
+	return "method"
+}
+
+func addPyFuncSymbol(
+	bt *gts.BoundTree, n *gts.Node, fe *fileExtract, name, kind, parent string,
+) {
+	rt := pyReturnType(bt, btField(bt, n, "return_type"))
+	addSymbol(fe, extractedSymbol{
+		Name: name, Short: lastSeg(name), Kind: kind, Parent: parent,
+		Signature: oneLine("def " + lastSeg(name) + btText(bt, btField(bt, n, "parameters")) + pyRetSuffix(rt)),
+		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
+	})
+	if b := baseType(rt); b != "" {
+		fe.RetTypes[name] = b
+	}
+}
+
+func extractPyFunc(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractCtx) extractCtx {
+	name := btText(bt, btField(bt, n, "name"))
+	if name == "" {
+		return cx
+	}
+	if cx.Class != "" {
+		q := cx.Class + "." + name
+		addPyFuncSymbol(bt, n, fe, q, pyMethodKind(name), cx.Class)
+		cx.Func = q
+	} else {
+		addPyFuncSymbol(bt, n, fe, name, pyFuncKind(name), "")
+		cx.Func = name
+	}
+	pyScanBodyForVars(bt, n, fe, cx.Func)
+	return cx
+}
+
+func extractPyClass(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractCtx) extractCtx {
+	name := btText(bt, btField(bt, n, "name"))
+	if name == "" {
+		return cx
+	}
+	addSymbol(fe, extractedSymbol{
+		Name: name, Short: name, Kind: "class",
+		Signature: oneLine("class " + name + btText(bt, btField(bt, n, "superclasses"))),
+		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
+	})
+	extractPySupers(bt, n, fe, name)
+	cx.Class = name
+	cx.Func = ""
+	return cx
+}
+
+func extractPySupers(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, name string) {
+	sup := btField(bt, n, "superclasses")
+	if sup == nil {
+		return
+	}
+	for i := 0; i < sup.NamedChildCount(); i++ {
+		c := sup.NamedChild(i)
+		if b := baseType(lastSeg(btText(bt, c))); b != "" {
+			fe.Struct = append(fe.Struct, extractedEdge{From: name, To: b, Kind: "inherits", Line: line1(n)})
+		}
+	}
+}
+
+func extractPyDecorated(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractCtx) extractCtx {
+	// decorators -> route detection; handler is the inner definition.
+	dec, def := pyDecoratedParts(bt, n)
+	for _, d := range dec {
+		if route, ok := pyRoute(bt, d, fe); ok {
+			// handler qualified after walking def; record with
+			// placeholder resolved by caller order: use decorator name.
+			_ = route
+			fe.Routes = append(fe.Routes, route)
+		}
+	}
+	if def == nil {
+		return cx
+	}
+	// Walk the inner definition with current context; then bind
+	// pending routes to the handler symbol just added.
+	before := len(fe.Symbols)
+	walkExtract(bt, def, "python", fe, cx)
+	if len(fe.Symbols) <= before {
+		return cx
+	}
+	bindPyRoutes(fe, before, line1(n))
+	return cx
+}
+
+func bindPyRoutes(fe *fileExtract, before, line int) {
+	handler := fe.Symbols[len(fe.Symbols)-1]
+	for i := range fe.Routes {
+		if fe.Routes[i].Handler != "" || fe.Routes[i].Line != line {
+			continue
+		}
+		fe.Routes[i].Handler = handler.Name
+		if handler.Line == 0 {
+			continue
+		}
+		addSymbol(fe, extractedSymbol{
+			Name: handler.Name + "@route", Short: handler.Short + "@route", Kind: "route",
+			Signature: oneLine(fe.Routes[i].Method + " " + fe.Routes[i].Pattern),
+			Line: line, EndLine: line,
+		})
+		fe.Refs = append(fe.Refs, extractedRef{From: handler.Name + "@route", To: handler.Name, Line: line})
+	}
+	_ = before
+}
+
+func extractPyCall(bt *gts.BoundTree, n *gts.Node, fe *fileExtract) {
+	fn := btField(bt, n, "function")
+	name, recv := pyCallee(bt, fn)
+	if name == "" {
+		return
+	}
+	fe.Calls = append(fe.Calls, extractedCall{
+		Name: name, Qualified: pyQualified(bt, fn, name), Receiver: recv, Line: line1(n),
+	})
+}
+
+func extractPyAttr(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractCtx) {
+	// self.x reads/writes: fields + member edges handled at assignment;
+	// bare reads -> references.
+	obj := btText(bt, btField(bt, n, "object"))
+	attr := btText(bt, btField(bt, n, "attribute"))
+	if obj != "self" || attr == "" || cx.Class == "" || cx.Func == "" {
+		return
+	}
+	fe.Refs = append(fe.Refs, extractedRef{From: cx.Func, To: cx.Class + "." + attr, Line: line1(n)})
 }
 
 func isTestName(name string) bool {
@@ -319,9 +361,10 @@ func pyImport(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, isFrom bool) {
 		for i := 0; i < n.NamedChildCount(); i++ {
 			c := n.NamedChild(i)
 			ct := bt.NodeType(c)
-			if ct == "dotted_name" {
+			switch ct {
+			case "dotted_name":
 				fe.Imports = append(fe.Imports, extractedImport{Raw: btText(bt, c), Path: btText(bt, c), Kind: "absolute"})
-			} else if ct == "aliased_import" {
+			case "aliased_import":
 				path := btText(bt, btField(bt, c, "name"))
 				alias := btText(bt, btField(bt, c, "alias"))
 				fe.Imports = append(fe.Imports, extractedImport{Raw: btText(bt, c), Path: path, Alias: alias, Kind: "named"})
@@ -367,7 +410,10 @@ func pyImport(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, isFrom bool) {
 			if modTxt != "" {
 				full = modTxt + "." + nm
 			}
-			fe.Imports = append(fe.Imports, extractedImport{Raw: "from " + dots(relLevel) + modTxt + " import " + nm, Path: full, Alias: nm, Orig: nm, Kind: kind, RelLevel: relLevel})
+			fe.Imports = append(fe.Imports, extractedImport{
+				Raw: "from " + dots(relLevel) + modTxt + " import " + nm,
+				Path: full, Alias: nm, Orig: nm, Kind: kind, RelLevel: relLevel,
+			})
 		case "aliased_import":
 			path := btText(bt, btField(bt, c, "name"))
 			alias := btText(bt, btField(bt, c, "alias"))
@@ -375,13 +421,20 @@ func pyImport(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, isFrom bool) {
 			if modTxt != "" {
 				full = modTxt + "." + path
 			}
-			fe.Imports = append(fe.Imports, extractedImport{Raw: "from " + dots(relLevel) + modTxt + " import " + path, Path: full, Alias: alias, Orig: path, Kind: kind, RelLevel: relLevel})
+			fe.Imports = append(fe.Imports, extractedImport{
+				Raw: "from " + dots(relLevel) + modTxt + " import " + path,
+				Path: full, Alias: alias, Orig: path, Kind: kind, RelLevel: relLevel,
+			})
 		case "wildcard_import":
-			fe.Imports = append(fe.Imports, extractedImport{Raw: "from " + modTxt + " import *", Path: modTxt, Kind: "glob", RelLevel: relLevel})
+			fe.Imports = append(fe.Imports, extractedImport{
+				Raw: "from " + modTxt + " import *", Path: modTxt, Kind: "glob", RelLevel: relLevel,
+			})
 		}
 	}
 	if modTxt != "" {
-		fe.Imports = append(fe.Imports, extractedImport{Raw: "mod:" + modTxt, Path: modTxt, Kind: "absolute", RelLevel: relLevel})
+		fe.Imports = append(fe.Imports, extractedImport{
+			Raw: "mod:" + modTxt, Path: modTxt, Kind: "absolute", RelLevel: relLevel,
+		})
 	}
 }
 

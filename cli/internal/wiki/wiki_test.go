@@ -24,8 +24,10 @@ func setupTestRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Demo Project\n\nA sample service that manages authentication workflows and billing routes.\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"demo-proj","version":"1.4.2","scripts":{"test":"bun test","build":"vite build"}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Demo Project\n\n"+
+		"A sample service that manages authentication workflows and billing routes.\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"demo-proj",`+
+		`"version":"1.4.2","scripts":{"test":"bun test","build":"vite build"}}`), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "pkg", "auth"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pkg", "auth", "service.go"), []byte(`package auth
 
@@ -44,9 +46,9 @@ func checkSignature(token string) bool {
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
 
-	if exec.Command("git", "--version").Run() == nil {
+	if exec.CommandContext(context.Background(), "git", "--version").Run() == nil {
 		runGit := func(args ...string) {
-			c := exec.Command("git", args...)
+			c := exec.CommandContext(context.Background(), "git", args...)
 			c.Dir = dir
 			require.NoError(t, c.Run())
 		}
@@ -67,16 +69,14 @@ func checkSignature(token string) bool {
 }
 
 type fakeSynth struct {
+	plan      *OutlinePlan
+	failSlugs map[string]bool
+	slugCalls map[string]int
 	name      string
-	available bool
 	planCalls int
 	calls     int
-	plan      *OutlinePlan
-	// failSlugs makes SynthesizePage return an error for these slugs.
-	failSlugs map[string]bool
-	// slugCalls counts SynthesizePage invocations per slug.
-	slugCalls map[string]int
-	mu        sync.Mutex // Build synthesizes pages concurrently
+	mu        sync.Mutex
+	available bool
 }
 
 func (f *fakeSynth) Name() string {
@@ -106,7 +106,8 @@ func (f *fakeSynth) SynthesizePage(_ context.Context, req PageSynthesisRequest) 
 	if f.failSlugs[req.Page.Slug] {
 		return "", fmt.Errorf("synthetic failure for %s", req.Page.Slug)
 	}
-	return "---\nversion: hallucinated\n---\n\n# " + req.Page.Title + "\n\nAI enriched overview for " + req.Page.Slug + ".\n\n" + goodPageBody(req.Page.Title, "pkg/auth/service.go"), nil
+	return "---\nversion: hallucinated\n---\n\n# " + req.Page.Title + "\n\nAI enriched overview for " +
+		req.Page.Slug + ".\n\n" + goodPageBody(req.Page.Title, "pkg/auth/service.go"), nil
 }
 func (f *fakeSynth) AnswerQuestion(_ context.Context, req AskRequest) (string, error) {
 	return "AI Answer for: " + req.Question, nil
@@ -118,7 +119,8 @@ func goodPageBody(title, citePath string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The %s page covers how the service behaves in practice.\n\n", title)
 	for i := 0; i < minAcceptableWords/12+10; i++ {
-		b.WriteString("This section explains how the service validates tokens and refreshes sessions for callers in the repository.")
+		b.WriteString("This section explains how the service validates tokens and refreshes sessions " +
+			"for callers in the repository.")
 		if i%3 == 2 {
 			b.WriteString("\n\n")
 		} else {
@@ -208,12 +210,16 @@ func ValidateToken(token string) bool { return len(token) > 3 }
 	handler, _, err := NewSiteHandler(ServeOpts{RepoPath: repo})
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=authentcation", nil))
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(),
+		http.MethodGet, "/api/search?q=authentcation", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"hits"`)
 
 	recAsk := httptest.NewRecorder()
-	handler.ServeHTTP(recAsk, httptest.NewRequest(http.MethodPost, "/api/ask", strings.NewReader(`{"question":"How does ValidateToken work?"}`)))
+	reqAsk := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/ask",
+		strings.NewReader(`{"question":"How does ValidateToken work?"}`))
+	reqAsk.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(recAsk, reqAsk)
 	assert.Equal(t, http.StatusOK, recAsk.Code)
 	assert.Contains(t, recAsk.Body.String(), "ValidateToken")
 }
@@ -269,13 +275,19 @@ func outlineTestPlan() *OutlinePlan {
 		RepoSummary: "Planned summary for demo repo",
 		Pages: []PlannedPage{
 			{Slug: "index", Title: "Demo Overview", Kind: "index", Summary: "Home", SourceFiles: []string{"README.md"}},
-			{Slug: "architecture", Title: "Architecture", Kind: "architecture", Summary: "System design", SourceFiles: []string{"pkg/auth/service.go"}},
-			{Slug: "auth-deep-dive", ParentSlug: "architecture", Title: "Auth Deep Dive", Kind: "topic", Summary: "JWT validation", SourceFiles: []string{"pkg/auth/service.go"}, FocusQuestions: []string{"How are tokens verified?"}},
-			{Slug: "auth-tokens", ParentSlug: "architecture", Title: "Auth Tokens", Kind: "topic", Summary: "Token lifecycle", SourceFiles: []string{"pkg/auth/service.go"}},
-			{Slug: "auth-sessions", ParentSlug: "architecture", Title: "Auth Sessions", Kind: "topic", Summary: "Session refresh", SourceFiles: []string{"pkg/auth/service.go"}},
+			{Slug: "architecture", Title: "Architecture", Kind: "architecture", Summary: "System design",
+				SourceFiles: []string{"pkg/auth/service.go"}},
+			{Slug: "auth-deep-dive", ParentSlug: "architecture", Title: "Auth Deep Dive", Kind: "topic",
+				Summary: "JWT validation", SourceFiles: []string{"pkg/auth/service.go"},
+				FocusQuestions: []string{"How are tokens verified?"}},
+			{Slug: "auth-tokens", ParentSlug: "architecture", Title: "Auth Tokens", Kind: "topic",
+				Summary: "Token lifecycle", SourceFiles: []string{"pkg/auth/service.go"}},
+			{Slug: "auth-sessions", ParentSlug: "architecture", Title: "Auth Sessions", Kind: "topic",
+				Summary: "Session refresh", SourceFiles: []string{"pkg/auth/service.go"}},
 			{Slug: "billing", Title: "Billing", Kind: "section", Summary: "Billing routes", SourceFiles: []string{"README.md"}},
 			{Slug: "routes", Title: "Routes", Kind: "topic", Summary: "HTTP routes", SourceFiles: []string{"README.md"}},
-			{Slug: "development", Title: "Development", Kind: "development", Summary: "Build and test", SourceFiles: []string{"package.json"}},
+			{Slug: "development", Title: "Development", Kind: "development", Summary: "Build and test",
+				SourceFiles: []string{"package.json"}},
 		},
 	}
 }
@@ -300,7 +312,8 @@ func TestFallbackPagesAreNotCachedAsAI(t *testing.T) {
 	require.NoError(t, err)
 	m, err := LoadManifest(ResolveOutDir(repo, ""))
 	require.NoError(t, err)
-	assert.Equal(t, "deterministic", findPageRecord(t, m, "auth-deep-dive").Generator, "failed AI page must be stamped with the fallback generator")
+	assert.Equal(t, "deterministic", findPageRecord(t, m, "auth-deep-dive").Generator,
+		"failed AI page must be stamped with the fallback generator")
 	assert.Equal(t, synth.Name(), findPageRecord(t, m, "index").Generator)
 
 	// Second AI build: the failed page must be re-synthesized, the healthy pages must stay cached.
@@ -482,8 +495,14 @@ func TestQuickBuildPagesAreReadable(t *testing.T) {
 func addAuthSubsystemFiles(t *testing.T, repo string) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "pkg", "auth", "token.go"), []byte("package auth\n\n// IssueToken signs a new bearer token for the user.\nfunc IssueToken(user string) string {\n\treturn \"tok-\" + user\n}\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "pkg", "auth", "session.go"), []byte("package auth\n\n// RefreshSession extends an existing session lifetime.\nfunc RefreshSession(id string) bool {\n\treturn id != \"\"\n}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "pkg", "auth", "token.go"), []byte(
+		"package auth\n\n// IssueToken signs a new bearer token for the user.\nfunc IssueToken(user string) string {\n"+
+			"\treturn \"tok-\" + user\n}\n"),
+		0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "pkg", "auth", "session.go"), []byte(
+		"package auth\n\n// RefreshSession extends an existing session lifetime.\nfunc RefreshSession(id string) bool {\n"+
+			"\treturn id != \"\"\n}\n"),
+		0o644))
 	db, err := graph.Open(ctx, repo)
 	require.NoError(t, err)
 	_, err = db.Build(ctx)

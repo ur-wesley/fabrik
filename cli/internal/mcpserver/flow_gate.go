@@ -32,10 +32,13 @@ func toFlowGateInput(in flowGateIn) canvasapi.FlowGateInput {
 
 // flowGate evaluates a build-flow gate for a plan subtree.
 func flowGate(in flowGateIn) (canvasapi.FlowVerdict, error) {
+	//nolint:contextcheck // canvasapi.FlowEvaluateGate has no context parameter; gate evaluation is in-process.
 	return canvasapi.FlowEvaluateGate(toFlowGateInput(in))
 }
 
-func handleFlowGate(_ context.Context, _ *mcp.CallToolRequest, in flowGateIn) (*mcp.CallToolResult, canvasapi.FlowVerdict, error) {
+func handleFlowGate(_ context.Context, _ *mcp.CallToolRequest,
+	in flowGateIn) (*mcp.CallToolResult, canvasapi.FlowVerdict, error) {
+	//nolint:contextcheck // flowGate wraps canvasapi.FlowEvaluateGate, which has no context parameter.
 	out, err := flowGate(in)
 	if err != nil {
 		return nil, canvasapi.FlowVerdict{}, err

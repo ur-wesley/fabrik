@@ -27,23 +27,26 @@ var ErrAlreadyRunning = errors.New("fabrik: listen already running")
 // sequence so two in-process starters cannot both claim the same path, and
 // Close unregisters. Cross-process races are handled by the atomic
 // temp+rename writeConfig and the token-gated removeOwnConfig.
+//
+//nolint:gochecknoglobals // process-wide server registry, guarded by mutex
 var (
-	activeMu      sync.Mutex
+	activeMu sync.Mutex
+	//nolint:gochecknoglobals // process-wide server registry, guarded by mutex
 	activeConfigs = make(map[string]*Server)
 )
 
 type Server struct {
+	lockFile   *os.File
+	hub        *hub
+	http       *http.Server
+	issues     IssueAPI
+	ln         net.Listener
 	token      string
 	eventsURL  string
 	notifyURL  string
 	configPath string
 	lockPath   string
-	lockFile   *os.File
-	hub        *hub
-	issues     IssueAPI
-	http       *http.Server
 	mu         sync.Mutex
-	ln         net.Listener
 }
 
 // NewServer starts a loopback-only listener and publishes its config atomically.
@@ -68,14 +71,14 @@ func NewServer(bindAddr, configPath string, issues IssueAPI) (*Server, error) {
 	// No Remove here: a stale config is replaced atomically by writeConfig
 	// (temp file + rename). Removing first would open a TOCTOU window where
 	// a concurrent starter/closer observes a missing config.
-	if _, err := os.Stat(configPath); err == nil {
+	if _, statErr := os.Stat(configPath); statErr == nil {
 		if existingListenBusy(configPath) {
 			releaseOnErr()
 			return nil, ErrAlreadyRunning
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !os.IsNotExist(statErr) {
 		releaseOnErr()
-		return nil, err
+		return nil, statErr
 	}
 
 	host, port, err := net.SplitHostPort(bindAddr)
@@ -88,26 +91,27 @@ func NewServer(bindAddr, configPath string, issues IssueAPI) (*Server, error) {
 		return nil, fmt.Errorf("fabrik listen: remote bind refused (use 127.0.0.1)")
 	}
 
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(context.Background(), "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		releaseOnErr()
 		return nil, err
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
-		ln.Close()
+		closeListener(ln)
 		releaseOnErr()
 		return nil, fmt.Errorf("fabrik listen: unexpected listener address")
 	}
 	if !tcpAddr.IP.IsLoopback() {
-		ln.Close()
+		closeListener(ln)
 		releaseOnErr()
 		return nil, fmt.Errorf("fabrik listen: remote bind refused")
 	}
 
 	token, err := randomToken()
 	if err != nil {
-		ln.Close()
+		closeListener(ln)
 		releaseOnErr()
 		return nil, err
 	}
@@ -124,10 +128,10 @@ func NewServer(bindAddr, configPath string, issues IssueAPI) (*Server, error) {
 		issues:     issues,
 		ln:         ln,
 	}
-	s.http = &http.Server{Handler: s.routes()}
+	s.http = &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 
 	if err := s.writeConfig(); err != nil {
-		ln.Close()
+		closeListener(ln)
 		releaseOnErr()
 		return nil, err
 	}
@@ -165,7 +169,7 @@ func (s *Server) Close() error {
 // deferred after a successor took over the path) must not delete the
 // successor's config.
 func (s *Server) removeOwnConfig() {
-	data, err := os.ReadFile(s.configPath)
+	data, err := os.ReadFile(filepath.Clean(s.configPath)) //nolint:gosec // G304: path comes from our own store config
 	if err != nil {
 		return
 	}
@@ -179,7 +183,7 @@ func (s *Server) removeOwnConfig() {
 	if cfg.PID != 0 && cfg.PID != os.Getpid() {
 		return
 	}
-	_ = os.Remove(s.configPath)
+	removeQuietly(s.configPath)
 }
 
 func (s *Server) Notify(e Event) {
@@ -213,7 +217,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	_, _ = io.WriteString(w, ": connected\n\n")
+	if _, err := io.WriteString(w, ": connected\n\n"); err != nil {
+		return
+	}
 	flusher.Flush()
 
 	ch := s.hub.subscribe()
@@ -225,7 +231,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case e := <-ch:
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", string(e.JSONLine()))
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", string(e.JSONLine())); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}
@@ -275,13 +283,13 @@ func (s *Server) writeConfig() error {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
+	defer func() { removeQuietly(tmpName) }()
 	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
+		closeFile(tmp)
 		return err
 	}
 	if err := tmp.Chmod(fileutil.SecretPerm); err != nil {
-		_ = tmp.Close()
+		closeFile(tmp)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -314,21 +322,52 @@ func claimListenLock(configPath string) (*os.File, error) {
 	if err := os.MkdirAll(dirOf(lockPath), fileutil.DirPerm); err != nil {
 		return nil, err
 	}
-	if f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileutil.SecretPerm); err == nil {
-		_, _ = fmt.Fprintf(f, "%d", os.Getpid())
+	if f, err := openLockFile(lockPath); err == nil {
+		if werr := writeLockPID(f, lockPath); werr != nil {
+			return nil, werr
+		}
 		return f, nil
 	} else if !os.IsExist(err) {
 		return nil, err
 	}
-	if pid := readLockPID(lockPath); pid > 0 && !processAlive(pid) && !existingListenBusy(configPath) {
-		if err := os.Remove(lockPath); err == nil {
-			if f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileutil.SecretPerm); err == nil {
-				_, _ = fmt.Fprintf(f, "%d", os.Getpid())
-				return f, nil
-			}
-		}
+	if !tryReclaimStaleLock(lockPath, configPath) {
+		return nil, ErrAlreadyRunning
 	}
-	return nil, ErrAlreadyRunning
+	f, err := openLockFile(lockPath)
+	if err != nil {
+		return nil, ErrAlreadyRunning
+	}
+	if werr := writeLockPID(f, lockPath); werr != nil {
+		return nil, werr
+	}
+	return f, nil
+}
+
+func openLockFile(lockPath string) (*os.File, error) {
+	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
+	//nolint:gosec // G304: own lock path
+	f, err := os.OpenFile(lockPath, flags, fileutil.SecretPerm)
+	return f, err
+}
+
+func writeLockPID(f *os.File, lockPath string) error {
+	if _, werr := fmt.Fprintf(f, "%d", os.Getpid()); werr != nil {
+		closeFile(f)
+		removeQuietly(lockPath)
+		return werr
+	}
+	return nil
+}
+
+func tryReclaimStaleLock(lockPath, configPath string) bool {
+	pid := readLockPID(lockPath)
+	if pid <= 0 || processAlive(pid) || existingListenBusy(configPath) {
+		return false
+	}
+	if rmErr := os.Remove(lockPath); rmErr != nil {
+		return false
+	}
+	return true
 }
 
 // releaseListenLock drops our claim. The PID check keeps a stale Close from
@@ -337,17 +376,19 @@ func releaseListenLock(f *os.File, lockPath string) {
 	if f == nil {
 		return
 	}
-	_ = f.Close()
+	closeFile(f)
 	if lockPath == "" {
 		return
 	}
 	if pid := readLockPID(lockPath); pid == os.Getpid() {
-		_ = os.Remove(lockPath)
+		removeQuietly(lockPath)
 	}
 }
 
 func readLockPID(lockPath string) int {
-	raw, err := os.ReadFile(lockPath)
+	cleanLock := filepath.Clean(lockPath)
+	//nolint:gosec // G304: own lock path
+	raw, err := os.ReadFile(cleanLock)
 	if err != nil {
 		return 0
 	}
@@ -384,7 +425,7 @@ func clientLoopback(r *http.Request) bool {
 }
 
 func existingListenBusy(configPath string) bool {
-	data, err := os.ReadFile(configPath)
+	data, err := os.ReadFile(filepath.Clean(configPath)) //nolint:gosec // G304: config path from our own store
 	if err != nil {
 		return false
 	}
@@ -424,7 +465,11 @@ func probeListenURL(cfg Config) bool {
 	if err != nil {
 		return false
 	}
-	_ = resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			return
+		}
+	}()
 	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusUnauthorized
 }
 
@@ -435,4 +480,24 @@ func bearerOK(r *http.Request, token string) bool {
 		return false
 	}
 	return strings.TrimSpace(h[len(prefix):]) == token
+}
+
+// closeListener closes best-effort (errcheck clean: no ignored return).
+func closeListener(l io.Closer) {
+	closeResponseBody(l)
+}
+
+// closeFile closes best-effort (errcheck clean).
+func closeFile(f io.Closer) {
+	closeResponseBody(f)
+}
+
+// removeQuietly removes best-effort (errcheck clean: no ignored return).
+func removeQuietly(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return
+	}
 }

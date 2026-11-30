@@ -7,9 +7,9 @@ import (
 )
 
 type impactVisit struct {
+	via   string
 	depth int
 	amb   bool
-	via   string
 }
 
 // Impact implements `graph impact <symbol> [--depth 3]` (spec 4.3):
@@ -55,7 +55,9 @@ func (d *DB) Impact(ctx context.Context, symbol string, depth int, opts ReadOpts
 	return res, nil
 }
 
-func (d *DB) impactReverseBFS(ctx context.Context, sid string, depth int) (map[string]*impactVisit, map[int][]string, error) {
+func (d *DB) impactReverseBFS(
+	ctx context.Context, sid string, depth int,
+) (map[string]*impactVisit, map[int][]string, error) {
 	seen := map[string]*impactVisit{sid: {depth: 0}}
 	byDepth := map[int][]string{}
 	frontier := []string{sid}
@@ -71,7 +73,7 @@ func (d *DB) impactReverseBFS(ctx context.Context, sid string, depth int) (map[s
 			for rows.Next() {
 				var src, kind, conf string
 				if err := rows.Scan(&src, &kind, &conf); err != nil {
-					rows.Close()
+					closeRows(rows)
 					return nil, nil, err
 				}
 				if src == "" {
@@ -92,10 +94,11 @@ func (d *DB) impactReverseBFS(ctx context.Context, sid string, depth int) (map[s
 				byDepth[dep] = append(byDepth[dep], src)
 				next = append(next, src)
 			}
-			rows.Close()
 			if err := rows.Err(); err != nil {
+				closeRows(rows)
 				return nil, nil, err
 			}
+			closeRows(rows)
 		}
 		frontier = next
 		if len(frontier) == 0 {
@@ -105,14 +108,16 @@ func (d *DB) impactReverseBFS(ctx context.Context, sid string, depth int) (map[s
 	return seen, byDepth, nil
 }
 
-func (d *DB) buildImpactBlocks(ctx context.Context, sid string, seen map[string]*impactVisit, byDepth map[int][]string) ([]ImpactDepth, []ImpactNode, []TrimNode, []CompactNode) {
+func (d *DB) buildImpactBlocks(
+	ctx context.Context, sid string, seen map[string]*impactVisit, byDepth map[int][]string,
+) ([]ImpactDepth, []ImpactNode, []TrimNode, []CompactNode) {
 	_, rootGod, _ := d.nodePR(ctx, sid)
 	depths := make([]int, 0, len(byDepth))
 	for dep := range byDepth {
 		depths = append(depths, dep)
 	}
 	sort.Ints(depths)
-	depthBlocks := []ImpactDepth{}
+	depthBlocks := make([]ImpactDepth, 0, len(depths))
 	viaHub := []ImpactNode{}
 	var outNodes []CompactNode
 	var trimCands []TrimNode
@@ -144,7 +149,9 @@ func (d *DB) buildImpactBlocks(ctx context.Context, sid string, seen map[string]
 	return depthBlocks, viaHub, trimCands, outNodes
 }
 
-func trimImpactBlocks(depthBlocks []ImpactDepth, trimCands []TrimNode, outNodes []CompactNode, budget, maxNodes int) ([]CompactNode, TrimBudget, int) {
+func trimImpactBlocks(
+	depthBlocks []ImpactDepth, trimCands []TrimNode, outNodes []CompactNode, budget, maxNodes int,
+) ([]CompactNode, TrimBudget, int) {
 	kept, trimBudget := TrimNodes(trimCands, budget, maxNodes)
 	keep := make(map[string]bool, len(kept))
 	for _, k := range kept {

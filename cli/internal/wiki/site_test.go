@@ -2,6 +2,8 @@ package wiki
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,4 +89,47 @@ func TestExportSiteNestedPageLinksAndNavState(t *testing.T) {
 	assert.Contains(t, page, `<details open>`, "ancestors of the active page are expanded")
 	assert.NotContains(t, page, "Modules")
 	assert.NotContains(t, page, "<summary><a", "the label link is separate from the disclosure")
+}
+
+func TestExportSiteAndLoadManifestRejectTraversal(t *testing.T) {
+	err := ExportSite(
+		context.Background(),
+		Manifest{Pages: []PageRecord{{Slug: "../escape", Title: "Evil", Path: "index.md"}}},
+		map[string]string{"../escape": "# Evil"},
+		filepath.Join(t.TempDir(), "site"),
+	)
+	require.Error(t, err)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "manifest.json"),
+		[]byte(`{"pages":[{"slug":"../evil","title":"Evil","path":"../../secret.txt"}]}`),
+		0o644,
+	))
+	_, err = LoadManifest(dir)
+	require.Error(t, err)
+}
+
+func TestIsSafeLocalPostRequestBlocksCrossOriginAndNonJSON(t *testing.T) {
+	ctx := t.Context()
+	const askURL = "http://127.0.0.1:4321/api/ask"
+	badCT := httptest.NewRequestWithContext(ctx, http.MethodPost, askURL, strings.NewReader(`{}`))
+	badCT.Header.Set("Content-Type", "text/plain")
+	assert.False(t, isSafeLocalPostRequest(badCT))
+
+	badOrigin := httptest.NewRequestWithContext(ctx, http.MethodPost, askURL, strings.NewReader(`{}`))
+	badOrigin.Header.Set("Content-Type", "application/json")
+	badOrigin.Header.Set("Origin", "https://evil.example")
+	assert.False(t, isSafeLocalPostRequest(badOrigin))
+
+	badFetch := httptest.NewRequestWithContext(ctx, http.MethodPost, askURL, strings.NewReader(`{}`))
+	badFetch.Header.Set("Content-Type", "application/json")
+	badFetch.Header.Set("Sec-Fetch-Site", "cross-site")
+	assert.False(t, isSafeLocalPostRequest(badFetch))
+
+	good := httptest.NewRequestWithContext(ctx, http.MethodPost, askURL, strings.NewReader(`{}`))
+	good.Header.Set("Content-Type", "application/json; charset=utf-8")
+	good.Header.Set("Origin", "http://127.0.0.1:4321")
+	good.Header.Set("Sec-Fetch-Site", "same-origin")
+	assert.True(t, isSafeLocalPostRequest(good))
 }

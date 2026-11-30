@@ -10,15 +10,15 @@ import (
 
 type TimelineOptions struct {
 	ID      string
-	Limit   int
 	Project string
+	Limit   int
 }
 
 type TimelineResult struct {
-	ID         string        `json:"id"`
-	Before     []Observation `json:"before"`
-	After      []Observation `json:"after"`
-	Observation Observation  `json:"observation"`
+	Observation Observation   `json:"observation"`
+	ID          string        `json:"id"`
+	Before      []Observation `json:"before"`
+	After       []Observation `json:"after"`
 }
 
 func Timeline(ctx context.Context, opt TimelineOptions) (TimelineResult, error) {
@@ -51,7 +51,7 @@ func Timeline(ctx context.Context, opt TimelineOptions) (TimelineResult, error) 
 	project := strings.TrimSpace(opt.Project)
 	var matchedProjects []string
 	if project != "" {
-		if known, err := listProjects(ctx, db); err == nil {
+		if known, listErr := listProjects(ctx, db); listErr == nil {
 			matchedProjects = matchProjects(known, project)
 		}
 		if len(matchedProjects) == 0 {
@@ -69,12 +69,13 @@ func Timeline(ctx context.Context, opt TimelineOptions) (TimelineResult, error) 
 	return TimelineResult{ID: id, Observation: o, Before: before, After: after}, nil
 }
 
-func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []string, before bool, limit int) ([]Observation, error) {
+func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []string, before bool,
+	limit int) ([]Observation, error) {
 	q := `
 		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at
 		FROM observations WHERE deleted_at IS NULL`
 	pClause, args := projectFilterSQL("project", projects)
-	q += pClause
+	q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
 	if before {
 		q += ` AND created_at < ? ORDER BY created_at DESC LIMIT ?`
 	} else {
@@ -87,11 +88,11 @@ func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []
 		return nil, err
 	}
 	var out []Observation
-	defer rows.Close()
+	defer closeQuiet(rows)
 	for rows.Next() {
-		o, err := scanObservationRows(rows)
-		if err != nil {
-			return nil, err
+		o, scanErr := scanObservationRows(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, o)
 	}

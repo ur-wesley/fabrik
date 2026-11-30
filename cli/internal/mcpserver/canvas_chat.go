@@ -14,7 +14,6 @@ import (
 )
 
 type canvasChatIn struct {
-	Action    string  `json:"action"`
 	BoardID   *string `json:"board_id,omitempty"`
 	Provider  *string `json:"provider,omitempty"`
 	Model     *string `json:"model,omitempty"`
@@ -23,6 +22,7 @@ type canvasChatIn struct {
 	Apply     *bool   `json:"apply,omitempty"`
 	Limit     *int    `json:"limit,omitempty"`
 	Scope     *string `json:"scope,omitempty"`
+	Action    string  `json:"action"`
 }
 
 // CanvasChatOut is the canvas_chat result.
@@ -40,15 +40,15 @@ type chatEntry struct {
 }
 
 type mcpChatRegistry struct {
-	mu          sync.Mutex
 	sessions    map[string]chatEntry
 	openCode    *canvasacp.OpenCodeAdapter
 	cursor      *canvasacp.CursorAdapter
 	antigravity *canvasacp.AntigravityAdapter
 	claude      *canvasacp.ClaudeAdapter
+	mu          sync.Mutex
 }
 
-var defaultMCPChat = &mcpChatRegistry{
+var defaultMCPChat = &mcpChatRegistry{ //nolint:gochecknoglobals // process-wide chat registry singleton, mutex-guarded.
 	sessions: map[string]chatEntry{},
 }
 
@@ -83,26 +83,33 @@ func (r *mcpChatRegistry) deleteSession(sid string) {
 	r.mu.Unlock()
 }
 
+// fakeModelsFor returns the fake provider models, including an ad-hoc id.
+func fakeModelsFor(model string) []canvasacp.ModelInfo {
+	models := append([]canvasacp.ModelInfo(nil), canvasacp.DefaultFakeModels...)
+	trimModel := strings.TrimSpace(model)
+	if trimModel == "" || modelKnown(models, trimModel) {
+		return models
+	}
+	return append(models, canvasacp.ModelInfo{ID: trimModel, Label: trimModel})
+}
+
+// modelKnown reports whether id is in the model list.
+func modelKnown(models []canvasacp.ModelInfo, id string) bool {
+	for _, m := range models {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *mcpChatRegistry) providerFor(provider, model string) (canvasacp.ACPProvider, error) {
 	p, err := canvasacp.NormalizeProvider(provider)
 	if err != nil {
 		return nil, err
 	}
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
-		models := append([]canvasacp.ModelInfo(nil), canvasacp.DefaultFakeModels...)
-		if trimModel := strings.TrimSpace(model); trimModel != "" {
-			known := false
-			for _, m := range models {
-				if m.ID == trimModel {
-					known = true
-					break
-				}
-			}
-			if !known {
-				models = append(models, canvasacp.ModelInfo{ID: trimModel, Label: trimModel})
-			}
-		}
-		return canvasacp.NewFakeProvider(p, models...), nil
+		return canvasacp.NewFakeProvider(p, fakeModelsFor(model)...), nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -122,6 +129,11 @@ func (r *mcpChatRegistry) providerFor(provider, model string) (canvasacp.ACPProv
 			r.claude = canvasacp.NewClaudeAdapter(nil)
 		}
 		return r.claude, nil
+	case canvasacp.ProviderOpenCode:
+		if r.openCode == nil {
+			r.openCode = canvasacp.NewOpenCodeAdapter(nil)
+		}
+		return r.openCode, nil
 	default:
 		if r.openCode == nil {
 			r.openCode = canvasacp.NewOpenCodeAdapter(nil)
@@ -168,7 +180,8 @@ func canvasChatStart(ctx context.Context, in canvasChatIn) (CanvasChatOut, error
 	if scopeJSON == "" {
 		scopeJSON = "{}"
 	}
-	sess, err := canvasstore.CreateACPSession(ctx, strings.TrimSpace(strVal(in.BoardID)), strings.TrimSpace(strVal(in.Provider)), strings.TrimSpace(strVal(in.Model)), scopeJSON)
+	sess, err := canvasstore.CreateACPSession(ctx, strings.TrimSpace(strVal(in.BoardID)),
+		strings.TrimSpace(strVal(in.Provider)), strings.TrimSpace(strVal(in.Model)), scopeJSON)
 	if err != nil {
 		return CanvasChatOut{}, err
 	}
@@ -184,6 +197,24 @@ func canvasChatStart(ctx context.Context, in canvasChatIn) (CanvasChatOut, error
 	return CanvasChatOut{Session: &sess}, nil
 }
 
+// resolveChatEntry returns the live provider session, starting one if needed.
+func resolveChatEntry(ctx context.Context, sid string, sess canvasstore.ACPSession) (chatEntry, error) {
+	if entry, ok := defaultMCPChat.getSession(sid); ok {
+		return entry, nil
+	}
+	prov, err := defaultMCPChat.providerFor(sess.Provider, sess.Model)
+	if err != nil {
+		return chatEntry{}, err
+	}
+	handle, err := prov.StartSession(ctx, sess.BoardID, sess.Model, scopeList(sess.ScopeJSON))
+	if err != nil {
+		return chatEntry{}, err
+	}
+	entry := chatEntry{provider: prov, handle: handle}
+	defaultMCPChat.setSession(sid, entry)
+	return entry, nil
+}
+
 func canvasChatSend(ctx context.Context, in canvasChatIn) (CanvasChatOut, error) {
 	if strVal(in.SessionID) == "" || strVal(in.Message) == "" {
 		return CanvasChatOut{}, fmt.Errorf("fabrik: chat send needs session_id and message")
@@ -194,21 +225,12 @@ func canvasChatSend(ctx context.Context, in canvasChatIn) (CanvasChatOut, error)
 	if err != nil {
 		return CanvasChatOut{}, err
 	}
-	entry, ok := defaultMCPChat.getSession(sid)
-	if !ok {
-		prov, err := defaultMCPChat.providerFor(sess.Provider, sess.Model)
-		if err != nil {
-			return CanvasChatOut{}, err
-		}
-		handle, err := prov.StartSession(ctx, sess.BoardID, sess.Model, scopeList(sess.ScopeJSON))
-		if err != nil {
-			return CanvasChatOut{}, err
-		}
-		entry = chatEntry{provider: prov, handle: handle}
-		defaultMCPChat.setSession(sid, entry)
-	}
-	if _, err := canvasstore.AppendChatMessage(ctx, sid, "user", msg, "", ""); err != nil {
+	entry, err := resolveChatEntry(ctx, sid, sess)
+	if err != nil {
 		return CanvasChatOut{}, err
+	}
+	if _, aerr := canvasstore.AppendChatMessage(ctx, sid, "user", msg, "", ""); aerr != nil {
+		return CanvasChatOut{}, aerr
 	}
 	ch, err := entry.provider.Send(ctx, entry.handle, msg)
 	if err != nil {
@@ -234,7 +256,8 @@ func canvasChatSend(ctx context.Context, in canvasChatIn) (CanvasChatOut, error)
 			patchJSON = string(raw)
 		}
 	}
-	if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", strings.Join(replies, "\n"), patchJSON, ""); err != nil {
+	if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", strings.Join(replies, "\n"),
+		patchJSON, ""); err != nil {
 		return CanvasChatOut{}, err
 	}
 	if replies == nil {
@@ -242,21 +265,29 @@ func canvasChatSend(ctx context.Context, in canvasChatIn) (CanvasChatOut, error)
 	}
 	out := CanvasChatOut{Session: &sess, Events: events, Replies: replies}
 	if in.Apply != nil && *in.Apply && len(patches) > 0 {
-		inputs := make([]CanvasPatchEventIn, 0, len(patches))
-		for _, ev := range patches {
-			var m map[string]any
-			if len(ev.Payload) > 0 {
-				_ = json.Unmarshal(ev.Payload, &m)
-			}
-			inputs = append(inputs, CanvasPatchEventIn{Op: string(ev.Op), Payload: m})
-		}
-		applied, err := CanvasApplyPatch(ctx, sess.BoardID, inputs)
+		applied, err := applyChatPatches(ctx, sess, patches)
 		if err != nil {
 			return out, err
 		}
 		out.Applied = &applied
 	}
 	return out, nil
+}
+
+// applyChatPatches applies ACP-suggested patch events to the session board.
+func applyChatPatches(ctx context.Context, sess canvasstore.ACPSession,
+	patches []canvasacp.PatchEvent) (CanvasPatchOut, error) {
+	inputs := make([]CanvasPatchEventIn, 0, len(patches))
+	for _, ev := range patches {
+		var m map[string]any
+		if len(ev.Payload) > 0 {
+			if uerr := json.Unmarshal(ev.Payload, &m); uerr != nil {
+				m = nil
+			}
+		}
+		inputs = append(inputs, CanvasPatchEventIn{Op: string(ev.Op), Payload: m})
+	}
+	return CanvasApplyPatch(ctx, sess.BoardID, inputs)
 }
 
 func canvasChatCancel(ctx context.Context, in canvasChatIn) (CanvasChatOut, error) {
@@ -316,7 +347,8 @@ func canvasChatClose(ctx context.Context, in canvasChatIn) (CanvasChatOut, error
 	return CanvasChatOut{Session: &sess}, nil
 }
 
-func handleCanvasChat(ctx context.Context, _ *mcp.CallToolRequest, in canvasChatIn) (*mcp.CallToolResult, CanvasChatOut, error) {
+func handleCanvasChat(ctx context.Context, _ *mcp.CallToolRequest,
+	in canvasChatIn) (*mcp.CallToolResult, CanvasChatOut, error) {
 	out, err := CanvasChat(ctx, in)
 	if err != nil {
 		return nil, CanvasChatOut{}, err

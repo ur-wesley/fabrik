@@ -12,15 +12,15 @@ import (
 // `name`; the stable qualified name (Receiver.Method, Class.method, Type.field)
 // lives in the node id (sym:<path>:<Qualified>).
 type extractedSymbol struct {
-	Name       string // qualified: Receiver.Method / Class.method / bare
-	Short      string // bare name used for search + resolution
-	Kind       string // func|method|class|struct|enum|interface|trait|type|const|var|field|route|test|command
-	Parent     string // enclosing type short name (methods/fields), else ""
-	Signature  string // normalized one-line declaration, max 500 chars
-	Doc        string // leading comment, max 1000 chars
+	Name       string
+	Short      string
+	Kind       string
+	Parent     string
+	Signature  string
+	Doc        string
+	ReturnType string
 	Line       int
 	EndLine    int
-	ReturnType string // cheap return-type tracking (base type name, else "")
 }
 
 // extractedImport is one (path, local-name) binding. TS/TSX/JS/JSX named
@@ -72,23 +72,19 @@ type extractedRoute struct {
 }
 
 type fileExtract struct {
+	VarTypes  map[string]map[string]string
+	RetTypes  map[string]string
+	Warn      string
 	Package   string
-	Symbols   []extractedSymbol
-	Imports   []extractedImport
 	Calls     []extractedCall
-	Struct    []extractedEdge
 	Refs      []extractedRef
 	Routes    []extractedRoute
-	ReExports []string // raw re-export target paths (TS barrel, one hop)
-	// VarTypes maps enclosing qualified func name -> local var -> type short
-	// name (constructor/factory inference, spec 2.3 field tracking).
-	VarTypes map[string]map[string]string
-	// RetTypes maps qualified func name -> return base type (spec 2.3).
-	RetTypes map[string]string
-	// docBuf accumulates comment blocks for takeDoc (consumed in order).
-	docBuf []commentSpan
-	Warn   string
-	OK     bool
+	ReExports []string
+	Struct    []extractedEdge
+	Imports   []extractedImport
+	docBuf    []commentSpan
+	Symbols   []extractedSymbol
+	OK        bool
 }
 
 // parseFile parses one source file with tree-sitter (gotreesitter, pure Go).
@@ -289,6 +285,7 @@ func stripGeneric(s string) string {
 	return strings.TrimSpace(s)
 }
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var builtinTypes = map[string]bool{
 	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
 	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,

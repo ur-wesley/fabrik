@@ -18,6 +18,9 @@ const (
 	maxOutlineDepth = 3
 )
 
+// outlineKinds are the valid outline page kinds. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only kind table, intentionally package-level.
 var outlineKinds = map[string]bool{
 	"index": true, "getting-started": true, "architecture": true, "section": true,
 	"subsystem": true, "development": true, "topic": true,
@@ -30,6 +33,12 @@ type plannedOutline struct {
 	issues      []string
 }
 
+// outlineCandidate pairs a validated page spec with its planner-requested parent.
+type outlineCandidate struct {
+	rawParent string
+	spec      PageSpec
+}
+
 // ValidateOutline turns a planner answer into page specs. known reports whether a repo-relative path is a usable
 // source file (see knownOutlineFiles). It drops duplicate slugs and pages without
 // known source files, drops unknown source files, flattens unknown, self-referencing or too-deep parents
@@ -38,13 +47,28 @@ func ValidateOutline(plan *OutlinePlan, known func(path string) bool) ([]PageSpe
 	if plan == nil {
 		return nil, []string{"outline plan is empty"}
 	}
-	type candidate struct {
-		spec      PageSpec
-		rawParent string
+	cands, issues := collectOutlineCandidates(plan, known)
+	cands = orderOutlineCandidates(cands)
+	cands, issues = capOutlinePages(cands, issues)
+	parent := resolveOutlineParents(cands, &issues)
+
+	specs := make([]PageSpec, 0, len(cands))
+	for i, c := range cands {
+		sp := c.spec
+		sp.ParentSlug = parent[sp.Slug]
+		sp.Order = i
+		specs = append(specs, sp)
 	}
+	issues = dedupeOutlineTitles(specs, issues)
+	return specs, issues
+}
+
+// collectOutlineCandidates validates slugs, titles, kinds, and source files,
+// dropping pages without usable slugs or known source files.
+func collectOutlineCandidates(plan *OutlinePlan, known func(path string) bool) ([]outlineCandidate, []string) {
 	var (
 		issues []string
-		cands  []candidate
+		cands  []outlineCandidate
 		seen   = map[string]bool{}
 	)
 	for i, p := range plan.Pages {
@@ -57,37 +81,18 @@ func ValidateOutline(plan *OutlinePlan, known func(path string) bool) ([]PageSpe
 			issues = append(issues, fmt.Sprintf("duplicate slug %q dropped", slug))
 			continue
 		}
-		var files []string
-		for _, sf := range p.SourceFiles {
-			clean := filepath.ToSlash(strings.TrimSpace(sf))
-			if known(clean) {
-				files = append(files, clean)
-			} else {
-				issues = append(issues, fmt.Sprintf("unknown source file %q on page %q dropped", sf, slug))
-			}
-		}
+		files, fileIssues := filterKnownSources(slug, p.SourceFiles, known)
+		issues = append(issues, fileIssues...)
 		if len(files) == 0 {
 			issues = append(issues, fmt.Sprintf("page %q has no known source files; dropped", slug))
 			continue
 		}
 		seen[slug] = true
-
-		title := strings.TrimSpace(p.Title)
-		if title == "" {
-			title = slug
-		}
-		kind := strings.TrimSpace(p.Kind)
-		switch {
-		case slug == "index":
-			kind = "index"
-		case !outlineKinds[kind]:
-			kind = "topic"
-		}
-		cands = append(cands, candidate{
+		cands = append(cands, outlineCandidate{
 			spec: PageSpec{
 				Slug:           slug,
-				Title:          title,
-				Kind:           kind,
+				Title:          outlineCandidateTitle(p.Title, slug),
+				Kind:           outlineCandidateKind(p.Kind, slug),
 				RelPath:        slug + ".md",
 				Summary:        strings.TrimSpace(p.Summary),
 				SourceFiles:    files,
@@ -96,26 +101,72 @@ func ValidateOutline(plan *OutlinePlan, known func(path string) bool) ([]PageSpe
 			rawParent: p.ParentSlug,
 		})
 	}
+	return cands, issues
+}
 
-	// index first, keeping the planner's order otherwise.
-	sortedCands := make([]candidate, 0, len(cands))
+// filterKnownSources keeps a page's source files that are known paths, reporting dropped ones.
+func filterKnownSources(slug string, sources []string, known func(path string) bool) ([]string, []string) {
+	var files, issues []string
+	for _, sf := range sources {
+		clean := filepath.ToSlash(strings.TrimSpace(sf))
+		if known(clean) {
+			files = append(files, clean)
+		} else {
+			issues = append(issues, fmt.Sprintf("unknown source file %q on page %q dropped", sf, slug))
+		}
+	}
+	return files, issues
+}
+
+// outlineCandidateTitle defaults a blank title to the slug.
+func outlineCandidateTitle(title, slug string) string {
+	if strings.TrimSpace(title) == "" {
+		return slug
+	}
+	return strings.TrimSpace(title)
+}
+
+// outlineCandidateKind normalizes the kind, forcing index and defaulting unknown kinds to topic.
+func outlineCandidateKind(kind, slug string) string {
+	if slug == "index" {
+		return "index"
+	}
+	if !outlineKinds[strings.TrimSpace(kind)] {
+		return "topic"
+	}
+	return strings.TrimSpace(kind)
+}
+
+// orderOutlineCandidates moves `index` first, keeping the planner's order otherwise.
+func orderOutlineCandidates(cands []outlineCandidate) []outlineCandidate {
+	sorted := make([]outlineCandidate, 0, len(cands))
 	for _, c := range cands {
 		if c.spec.Slug == "index" {
-			sortedCands = append(sortedCands, c)
+			sorted = append(sorted, c)
 		}
 	}
 	for _, c := range cands {
 		if c.spec.Slug != "index" {
-			sortedCands = append(sortedCands, c)
+			sorted = append(sorted, c)
 		}
 	}
-	cands = sortedCands
+	return sorted
+}
 
+// capOutlinePages caps the outline at maxOutlinePages, reporting dropped pages.
+func capOutlinePages(cands []outlineCandidate, issues []string) ([]outlineCandidate, []string) {
 	if len(cands) > maxOutlinePages {
-		issues = append(issues, fmt.Sprintf("outline capped at %d pages; dropped %d", maxOutlinePages, len(cands)-maxOutlinePages))
+		issues = append(issues, fmt.Sprintf("outline capped at %d pages; dropped %d",
+			maxOutlinePages, len(cands)-maxOutlinePages))
 		cands = cands[:maxOutlinePages]
 	}
+	return cands, issues
+}
 
+// resolveOutlineParents maps each slug to its validated parent ("" for top
+// level), flattening unknown, self-referencing, and too-deep parents and
+// reporting each repair in issues.
+func resolveOutlineParents(cands []outlineCandidate, issues *[]string) map[string]string {
 	accepted := make(map[string]bool, len(cands))
 	for _, c := range cands {
 		accepted[c.spec.Slug] = true
@@ -130,39 +181,33 @@ func ValidateOutline(plan *OutlinePlan, known func(path string) bool) ([]PageSpe
 		switch {
 		case pp == "":
 		case pp == slug:
-			issues = append(issues, fmt.Sprintf("page %q names itself as parent; flattened to top level", slug))
+			*issues = append(*issues, fmt.Sprintf("page %q names itself as parent; flattened to top level", slug))
 		case !accepted[pp]:
-			issues = append(issues, fmt.Sprintf("parent %q of page %q is unknown; flattened to top level", pp, slug))
+			*issues = append(*issues, fmt.Sprintf("parent %q of page %q is unknown; flattened to top level", pp, slug))
 		default:
 			parent[slug] = pp
 		}
 	}
-	tooDeep := func(slug string) bool {
-		n := 1
-		for cur := parent[slug]; cur != ""; cur = parent[cur] {
-			n++
-			if n > maxOutlineDepth {
-				return true
-			}
-		}
-		return false
-	}
 	for _, c := range cands {
-		if tooDeep(c.spec.Slug) {
-			issues = append(issues, fmt.Sprintf("page %q exceeds depth %d; flattened to top level", c.spec.Slug, maxOutlineDepth))
+		if outlineTooDeep(c.spec.Slug, parent) {
+			*issues = append(*issues, fmt.Sprintf("page %q exceeds depth %d; flattened to top level",
+				c.spec.Slug, maxOutlineDepth))
 			parent[c.spec.Slug] = ""
 		}
 	}
+	return parent
+}
 
-	specs := make([]PageSpec, 0, len(cands))
-	for i, c := range cands {
-		sp := c.spec
-		sp.ParentSlug = parent[sp.Slug]
-		sp.Order = i
-		specs = append(specs, sp)
+// outlineTooDeep reports whether slug nests deeper than maxOutlineDepth.
+func outlineTooDeep(slug string, parent map[string]string) bool {
+	n := 1
+	for cur := parent[slug]; cur != ""; cur = parent[cur] {
+		n++
+		if n > maxOutlineDepth {
+			return true
+		}
 	}
-	issues = dedupeOutlineTitles(specs, issues)
-	return specs, issues
+	return false
 }
 
 // dedupeOutlineTitles makes every page title unique, case-insensitively. A later page whose title repeats an
@@ -230,8 +275,11 @@ var ErrOutlineParse = errors.New("outline JSON could not be parsed")
 
 // planOutlineWithRepair asks the synthesizer for an outline and validates it. An unparseable answer (ErrOutlineParse),
 // or one with fewer than MinOutlinePages valid pages, gets exactly one retry whose RepairHint names the problems.
-// Any other error is returned at once without retrying. A returned error means the caller should fall back to DefaultOutline.
-func planOutlineWithRepair(ctx context.Context, synth Synthesizer, req OutlinePlanRequest, known func(path string) bool) (plannedOutline, error) {
+// Any other error is returned at once without retrying. A returned error
+// means the caller should fall back to DefaultOutline.
+func planOutlineWithRepair(
+	ctx context.Context, synth Synthesizer, req OutlinePlanRequest, known func(path string) bool,
+) (plannedOutline, error) {
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		plan, err := synth.PlanOutline(ctx, req)

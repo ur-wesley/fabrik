@@ -2,11 +2,14 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // DetectChanges implements `graph detect-changes [--ref HEAD]` (spec 4.5):
@@ -22,29 +25,66 @@ func (d *DB) DetectChanges(ctx context.Context, ref string, opts ReadOpts) (Dete
 	if err := d.RefreshStale(ctx); err != nil {
 		return DetectChangesResult{}, err
 	}
+	ranges, files, err := d.gitDiffRanges(ctx, ref)
+	if err != nil {
+		return DetectChangesResult{}, err
+	}
+	symIDs := d.diffSymIDs(ctx, files, ranges)
+	syms, procs, comms, envEdges := d.detectEnvelopes(ctx, symIDs)
+	sortDetectEnvelopes(procs, comms, envEdges)
+	res := DetectChangesResult{
+		Ref:   ref,
+		Nodes: syms,
+		Edges: edgeTuples(envEdges),
+		Extra: DetectExtra{
+			Files: files, Symbols: syms, Processes: procs, Communities: comms,
+			StaleWarn: d.staleFlag(ctx),
+		},
+		Budget: TrimBudget{Asked: budget, UsedEst: len(syms) * 16, Trimmed: false},
+	}
+	d.logRead(ctx, "detect-changes", ref, sinceMS(start), len(syms))
+	return res, nil
+}
+
+func (d *DB) gitDiffRanges(ctx context.Context, ref string) (map[string][]int, []string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
+	out, err := gitDiffOutput(ctx, d.Repo, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	ranges := parseGitDiffHunks(string(out))
+	files := make([]string, 0, len(ranges))
+	for f := range ranges {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return ranges, files, nil
+}
+
+func gitDiffOutput(ctx context.Context, repo, ref string) ([]byte, error) {
 	args := []string{"diff", "-U0"}
 	if ref != "HEAD" {
 		args = append(args, ref)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = d.Repo
+	iexec.HideWindow(cmd)
+	cmd.Dir = repo
 	out, err := cmd.Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
-			return DetectChangesResult{}, err
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return nil, err
 		}
-		return DetectChangesResult{}, err
+		return nil, err
 	}
-	ranges := parseGitDiffHunks(string(out))
-	var files []string
-	for f := range ranges {
-		files = append(files, f)
-	}
-	sort.Strings(files)
+	return out, nil
+}
 
+func (d *DB) diffSymIDs(
+	ctx context.Context, files []string, ranges map[string][]int,
+) []string {
 	seenSym := map[string]bool{}
 	var symIDs []string
 	for _, file := range files {
@@ -57,7 +97,12 @@ func (d *DB) DetectChanges(ctx context.Context, ref string, opts ReadOpts) (Dete
 		}
 	}
 	sort.Strings(symIDs)
+	return symIDs
+}
 
+func (d *DB) detectEnvelopes(
+	ctx context.Context, symIDs []string,
+) ([]CompactNode, []DetectProcess, []DetectCommunity, []Edge) {
 	var syms []CompactNode
 	procSeen := map[string]bool{}
 	var procs []DetectProcess
@@ -71,48 +116,68 @@ func (d *DB) DetectChanges(ctx context.Context, ref string, opts ReadOpts) (Dete
 			continue
 		}
 		syms = append(syms, compactNode(n))
-		for _, p := range detectProcsForNode(ctx, d, sid) {
-			if !procSeen[p.ID] {
-				procSeen[p.ID] = true
-				procs = append(procs, p)
-			}
-		}
-		if n.Community != 0 && !commSeen[n.Community] {
-			commSeen[n.Community] = true
-			var label string
-			_ = d.sql.QueryRowContext(ctx,
-				`SELECT label FROM communities WHERE id = ?`, n.Community).Scan(&label)
-			comms = append(comms, DetectCommunity{ID: n.Community, Label: label})
-		}
-		// One-hop callers/callees join the envelope for context.
-		rows, rerr := d.sql.QueryContext(ctx, `
-			SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
-			WHERE (src = ? OR dst = ?) AND kind IN ('calls','references','member')`, sid, sid)
-		if rerr != nil {
-			continue
-		}
-		for rows.Next() {
-			var e Edge
-			if serr := rows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Confidence, &e.Weight, &e.Candidates, &e.Line); serr != nil {
-				break
-			}
-			key := e.Src + "|" + e.Dst + "|" + e.Kind
-			if !edgeSeen[key] {
-				edgeSeen[key] = true
-				envEdges = append(envEdges, e)
-			}
-		}
-		rows.Close()
+		procs = appendDetectProcs(ctx, d, sid, procSeen, procs)
+		comms = appendDetectCommunity(ctx, d, n, commSeen, comms)
+		envEdges = appendDetectEdges(ctx, d, sid, edgeSeen, envEdges)
 	}
-	if syms == nil {
-		syms = []CompactNode{}
+	return emptyToSlice(syms), emptyToSlice(procs), emptyToSlice(comms), envEdges
+}
+
+func appendDetectProcs(
+	ctx context.Context, d *DB, sid string, procSeen map[string]bool, procs []DetectProcess,
+) []DetectProcess {
+	for _, p := range detectProcsForNode(ctx, d, sid) {
+		if !procSeen[p.ID] {
+			procSeen[p.ID] = true
+			procs = append(procs, p)
+		}
 	}
-	if procs == nil {
-		procs = []DetectProcess{}
+	return procs
+}
+
+func appendDetectCommunity(
+	ctx context.Context, d *DB, n Node, commSeen map[int]bool, comms []DetectCommunity,
+) []DetectCommunity {
+	if n.Community == 0 || commSeen[n.Community] {
+		return comms
 	}
-	if comms == nil {
-		comms = []DetectCommunity{}
+	commSeen[n.Community] = true
+	var label string
+	if err := d.sql.QueryRowContext(ctx,
+		`SELECT label FROM communities WHERE id = ?`, n.Community).Scan(&label); err != nil {
+		label = ""
 	}
+	return append(comms, DetectCommunity{ID: n.Community, Label: label})
+}
+
+func appendDetectEdges(
+	ctx context.Context, d *DB, sid string, edgeSeen map[string]bool, envEdges []Edge,
+) []Edge {
+	rows, rerr := d.sql.QueryContext(ctx, `
+		SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
+		WHERE (src = ? OR dst = ?) AND kind IN ('calls','references','member')`, sid, sid)
+	if rerr != nil {
+		return envEdges
+	}
+	defer closeRows(rows)
+	for rows.Next() {
+		var e Edge
+		if serr := rows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Confidence, &e.Weight, &e.Candidates, &e.Line); serr != nil {
+			break
+		}
+		key := e.Src + "|" + e.Dst + "|" + e.Kind
+		if !edgeSeen[key] {
+			edgeSeen[key] = true
+			envEdges = append(envEdges, e)
+		}
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return envEdges
+	}
+	return envEdges
+}
+
+func sortDetectEnvelopes(procs []DetectProcess, comms []DetectCommunity, envEdges []Edge) {
 	sort.Slice(procs, func(i, j int) bool { return procs[i].ID < procs[j].ID })
 	sort.Slice(comms, func(i, j int) bool { return comms[i].ID < comms[j].ID })
 	sort.Slice(envEdges, func(i, j int) bool {
@@ -121,19 +186,13 @@ func (d *DB) DetectChanges(ctx context.Context, ref string, opts ReadOpts) (Dete
 		}
 		return envEdges[i].Dst < envEdges[j].Dst
 	})
+}
 
-	res := DetectChangesResult{
-		Ref:   ref,
-		Nodes: syms,
-		Edges: edgeTuples(envEdges),
-		Extra: DetectExtra{
-			Files: files, Symbols: syms, Processes: procs, Communities: comms,
-			StaleWarn: d.staleFlag(ctx),
-		},
-		Budget: TrimBudget{Asked: budget, UsedEst: len(syms) * 16, Trimmed: false},
+func emptyToSlice[T any](s []T) []T {
+	if s == nil {
+		return []T{}
 	}
-	d.logRead(ctx, "detect-changes", ref, sinceMS(start), len(syms))
-	return res, nil
+	return s
 }
 
 // parseGitDiffHunks maps "+++ b/<file>" hunks to changed start lines.
@@ -179,7 +238,7 @@ func (d *DB) symbolAtLine(ctx context.Context, file string, line int) string {
 	}
 	var best string
 	var fallback string
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var id string
 		var ln, end int
@@ -203,7 +262,9 @@ func (d *DB) symbolAtLine(ctx context.Context, file string, line int) string {
 			fallback = id
 		}
 	}
-	_ = rows.Err()
+	if err := rows.Err(); err != nil {
+		return ""
+	}
 	if best != "" {
 		return best
 	}

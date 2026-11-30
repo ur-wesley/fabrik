@@ -41,11 +41,12 @@ func DefaultOutline(f *RepoFacts) []PageSpec {
 		SourceFiles: taskFiles,
 	})
 	add(PageSpec{
-		Slug:        "architecture",
-		Title:       "Architecture",
-		Kind:        "architecture",
-		RelPath:     "architecture.md",
-		Summary:     fmt.Sprintf("%d subsystems in %d sections, %d symbols, %d edges", len(f.Subsystems), len(groups), len(f.Graph.Symbols), len(f.Graph.Edges)),
+		Slug:    "architecture",
+		Title:   "Architecture",
+		Kind:    "architecture",
+		RelPath: "architecture.md",
+		Summary: fmt.Sprintf("%d subsystems in %d sections, %d symbols, %d edges",
+			len(f.Subsystems), len(groups), len(f.Graph.Symbols), len(f.Graph.Edges)),
 		SourceFiles: capFiles(ranked, 25),
 	})
 	subsystemSpec := func(s Subsystem, top, slug, parent string) PageSpec {
@@ -297,10 +298,9 @@ func escapeCell(s string) string {
 }
 
 // StampProvenance attaches authoritative YAML frontmatter and provenance banner to a page body.
-func StampProvenance(body string, spec PageSpec, prov Provenance, wikiRelPrefix string) string {
+func StampProvenance(body string, spec PageSpec, prov Provenance, wikiRelPrefix string) (string, error) {
 	cleanBody := StripFrontmatterAndBanner(body)
 	fm := struct {
-		WikiSchema    int      `yaml:"wiki_schema"`
 		Slug          string   `yaml:"slug"`
 		Title         string   `yaml:"title"`
 		Kind          string   `yaml:"kind"`
@@ -308,10 +308,11 @@ func StampProvenance(body string, spec PageSpec, prov Provenance, wikiRelPrefix 
 		Version       string   `yaml:"version"`
 		GitBranch     string   `yaml:"git_branch,omitempty"`
 		GitCommit     string   `yaml:"git_commit,omitempty"`
-		GitDirty      bool     `yaml:"git_dirty"`
 		FabrikVersion string   `yaml:"fabrik_version"`
 		Generator     string   `yaml:"generator"`
 		SourceFiles   []string `yaml:"source_files,omitempty"`
+		WikiSchema    int      `yaml:"wiki_schema"`
+		GitDirty      bool     `yaml:"git_dirty"`
 	}{
 		WikiSchema:    ManifestSchemaVersion,
 		Slug:          spec.Slug,
@@ -326,7 +327,10 @@ func StampProvenance(body string, spec PageSpec, prov Provenance, wikiRelPrefix 
 		Generator:     prov.Generator,
 		SourceFiles:   spec.SourceFiles,
 	}
-	fmBytes, _ := yaml.Marshal(fm)
+	fmBytes, err := yaml.Marshal(fm)
+	if err != nil {
+		return "", fmt.Errorf("fabrik wiki: provenance frontmatter: %w", err)
+	}
 
 	gitBadge := "no-git"
 	if prov.GitShortCommit != "" {
@@ -341,10 +345,11 @@ func StampProvenance(body string, spec PageSpec, prov Provenance, wikiRelPrefix 
 		gitBadge = fmt.Sprintf("%s@%s (%s)", branch, prov.GitShortCommit, state)
 	}
 	llmsLink := wikiRelPrefix + "llms.txt"
-	banner := fmt.Sprintf("> **Fabrik Wiki** · Version `%s` · Git `%s` · Generated `%s` · Generator `%s` · [llms.txt](%s)\n\n",
+	banner := fmt.Sprintf(
+		"> **Fabrik Wiki** · Version `%s` · Git `%s` · Generated `%s` · Generator `%s` · [llms.txt](%s)\n\n",
 		prov.Version, gitBadge, prov.GeneratedAt, prov.Generator, llmsLink)
 
-	return "---\n" + string(fmBytes) + "---\n\n" + banner + strings.TrimLeft(cleanBody, "\n") + "\n"
+	return "---\n" + string(fmBytes) + "---\n\n" + banner + strings.TrimLeft(cleanBody, "\n") + "\n", nil
 }
 
 // StripFrontmatterAndBanner removes existing YAML frontmatter and Fabrik Wiki banner from markdown.
@@ -407,15 +412,15 @@ func ExtractHeadings(body string) []HeadingLink {
 // RenderLLMsTxt produces a standard llms.txt map for machine/agent consumption.
 func RenderLLMsTxt(facts *RepoFacts, pages []PageRecord, prov Provenance) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s\n\n", facts.RepoName))
-	b.WriteString(fmt.Sprintf("> %s\n>\n> Version: `%s` | Git: `%s@%s` | Generated: `%s` | Generator: `%s`\n\n",
-		facts.RepoSummary, prov.Version, prov.GitBranch, prov.GitShortCommit, prov.GeneratedAt, prov.Generator))
+	fmt.Fprintf(&b, "# %s\n\n", facts.RepoName)
+	fmt.Fprintf(&b, "> %s\n>\n> Version: `%s` | Git: `%s@%s` | Generated: `%s` | Generator: `%s`\n\n",
+		facts.RepoSummary, prov.Version, prov.GitBranch, prov.GitShortCommit, prov.GeneratedAt, prov.Generator)
 
 	b.WriteString("## Wiki Pages\n\n")
 	sorted := append([]PageRecord(nil), pages...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Order < sorted[j].Order })
 	for _, p := range sorted {
-		b.WriteString(fmt.Sprintf("- [%s](%s) (~%d tokens): %s\n", p.Title, p.Path, p.TokensEst, p.Summary))
+		fmt.Fprintf(&b, "- [%s](%s) (~%d tokens): %s\n", p.Title, p.Path, p.TokensEst, p.Summary)
 	}
 	b.WriteString("\n")
 
@@ -426,9 +431,9 @@ func RenderLLMsTxt(facts *RepoFacts, pages []PageRecord, prov Provenance) string
 			limit = 30
 		}
 		for _, c := range facts.Capabilities[:limit] {
-			b.WriteString(fmt.Sprintf("- **%s** (`%s`): `%s`", c.Name, c.Category, c.How))
+			fmt.Fprintf(&b, "- **%s** (`%s`): `%s`", c.Name, c.Category, c.How)
 			if c.SourceRef != "" {
-				b.WriteString(fmt.Sprintf(" — %s", c.SourceRef))
+				fmt.Fprintf(&b, " — %s", c.SourceRef)
 			}
 			b.WriteString("\n")
 		}
@@ -436,21 +441,25 @@ func RenderLLMsTxt(facts *RepoFacts, pages []PageRecord, prov Provenance) string
 	}
 
 	b.WriteString("## Machine Artifacts\n\n")
-	b.WriteString("- [manifest.json](manifest.json): Full machine-readable catalog, file hashes, provenance, and capabilities\n")
+	b.WriteString("- [manifest.json](manifest.json): Full machine-readable catalog, file hashes, " +
+		"provenance, and capabilities\n")
 	b.WriteString("- [llms-full.txt](llms-full.txt): Single-file concatenated markdown wiki corpus\n")
 	return b.String()
 }
 
 // RenderLLMsFullTxt concatenates all wiki pages into one LLM-friendly document.
-func RenderLLMsFullTxt(facts *RepoFacts, pageContents map[string]string, pages []PageRecord, prov Provenance) string {
+func RenderLLMsFullTxt(
+	facts *RepoFacts, pageContents map[string]string, pages []PageRecord, prov Provenance,
+) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# %s — Full Machine Documentation\n\n", facts.RepoName))
-	b.WriteString(fmt.Sprintf("Version: %s | Git: %s@%s | Generated: %s\n\n", prov.Version, prov.GitBranch, prov.GitShortCommit, prov.GeneratedAt))
+	fmt.Fprintf(&b, "# %s — Full Machine Documentation\n\n", facts.RepoName)
+	fmt.Fprintf(&b, "Version: %s | Git: %s@%s | Generated: %s\n\n",
+		prov.Version, prov.GitBranch, prov.GitShortCommit, prov.GeneratedAt)
 	sorted := append([]PageRecord(nil), pages...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Order < sorted[j].Order })
 	for _, p := range sorted {
 		b.WriteString("================================================================================\n")
-		b.WriteString(fmt.Sprintf("FILE: %s\n", p.Path))
+		fmt.Fprintf(&b, "FILE: %s\n", p.Path)
 		b.WriteString("================================================================================\n\n")
 		b.WriteString(StripFrontmatterAndBanner(pageContents[p.Slug]))
 		b.WriteString("\n\n")

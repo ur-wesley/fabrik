@@ -13,7 +13,7 @@ func openTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("OpenAt failed: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() { closeQuiet(st) })
 	return st
 }
 
@@ -38,7 +38,7 @@ func TestStoreItemsGroupsAndPrefs(t *testing.T) {
 	prefs.SortMode = "frequent"
 	prefs.SidebarSplitRatio = []int{40, 60}
 	prefs.ExtraPathDirs = []string{`C:\Tools`}
-	if _, err := st.SetPrefs(ctx, prefs); err != nil {
+	if _, err = st.SetPrefs(ctx, prefs); err != nil {
 		t.Fatalf("SetPrefs failed: %v", err)
 	}
 
@@ -69,10 +69,10 @@ func TestStoreItemsGroupsAndPrefs(t *testing.T) {
 		t.Fatalf("UpsertItem 2 failed: %v", err)
 	}
 
-	if err := st.RecordItemUsed(ctx, it1.ID); err != nil {
+	if err = st.RecordItemUsed(ctx, it1.ID); err != nil {
 		t.Fatalf("RecordItemUsed failed: %v", err)
 	}
-	if err := st.ReorderItems(ctx, []ReorderItemMove{
+	if err = st.ReorderItems(ctx, []ReorderItemMove{
 		{ID: it2.ID, GroupID: grp.ID, SortOrder: 0},
 		{ID: it1.ID, GroupID: "", SortOrder: 1},
 	}); err != nil {
@@ -94,7 +94,7 @@ func TestStoreItemsGroupsAndPrefs(t *testing.T) {
 	}
 
 	// Deleting group moves remaining items to ungrouped rather than deleting them.
-	if err := st.DeleteGroup(ctx, grp.ID); err != nil {
+	if err = st.DeleteGroup(ctx, grp.ID); err != nil {
 		t.Fatalf("DeleteGroup failed: %v", err)
 	}
 	itemsAfterDel, err := st.ListItems(ctx)
@@ -153,11 +153,13 @@ func TestStoreStacksActionsVariablesRunsAndBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRun failed: %v", err)
 	}
-	if err := st.AppendLog(ctx, LogRecord{RunID: run.ID, StackID: stk.ID, ActionID: "act-1", Level: "info", Message: "Started"}); err != nil {
+	if err = st.AppendLog(ctx, LogRecord{
+		RunID: run.ID, StackID: stk.ID, ActionID: "act-1", Level: "info", Message: "Started",
+	}); err != nil {
 		t.Fatalf("AppendLog failed: %v", err)
 	}
 	code := 0
-	if err := st.CompleteRun(ctx, run.ID, "act-1", "completed", &code, ""); err != nil {
+	if err = st.CompleteRun(ctx, run.ID, "act-1", "completed", &code, ""); err != nil {
 		t.Fatalf("CompleteRun failed: %v", err)
 	}
 	logs, err := st.ListLogs(ctx, run.ID, stk.ID, 50)

@@ -3,6 +3,8 @@
 package selfupdate
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,7 +16,9 @@ import (
 )
 
 var (
-	kernel32       = syscall.NewLazyDLL("kernel32.dll")
+	//nolint:gochecknoglobals // lazy DLL handles, process-wide
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	//nolint:gochecknoglobals // lazy proc handle, process-wide
 	procMoveFileEx = kernel32.NewProc("MoveFileExW")
 )
 
@@ -24,12 +28,19 @@ const movefileDelayUntilReboot = 0x4
 
 // Injectable seams for tests (defaults are the real implementations).
 var (
+	//nolint:gochecknoglobals // test seam for rename
 	renameFile = os.Rename
 	// scheduleRebootFn is the last-resort reboot-scheduled replace.
+	//
+	//nolint:gochecknoglobals // test seam for reboot schedule
 	scheduleRebootFn = moveFileExDelayUntilReboot
 	// launchHelperFn launches the detached replace helper.
+	//
+	//nolint:gochecknoglobals // test seam for helper launch
 	launchHelperFn = launchHelperDetached
 	// updaterPID is the PID the helper waits on before replacing.
+	//
+	//nolint:gochecknoglobals // test seam for PID
 	updaterPID = os.Getpid
 )
 
@@ -51,16 +62,24 @@ var (
 //     HKLM Session Manager key) and report that a reboot is required.
 func swap(exe, bin string) (string, error) {
 	old := exe + ".old"
-	os.Remove(old) // stale rollback from a previous run
+	// stale rollback from a previous run
+	if rmErr := os.Remove(old); rmErr != nil && !os.IsNotExist(rmErr) {
+		return "", rmErr
+	}
 
 	staged := exe + ".new"
-	os.Remove(staged) // stale stage from a previous run
+	// stale stage from a previous run
+	if rmErr := os.Remove(staged); rmErr != nil && !os.IsNotExist(rmErr) {
+		return "", rmErr
+	}
 	if err := fileutil.CopyFile(bin, staged, fileutil.ExePerm); err != nil {
 		return "", fmt.Errorf("stage new binary: %w", err)
 	}
 	// Best-effort backup by copy; reads of the running image are allowed.
 	if err := fileutil.CopyFile(exe, old, fileutil.ExePerm); err != nil {
-		os.Remove(staged)
+		if rmErr := os.Remove(staged); rmErr != nil && !os.IsNotExist(rmErr) {
+			return "", rmErr
+		}
 		return "", fmt.Errorf("backup current binary: %w", err)
 	}
 	if err := renameFile(staged, exe); err == nil {
@@ -68,7 +87,8 @@ func swap(exe, bin string) (string, error) {
 	}
 	// Locked path: detached helper, no admin required.
 	helper := exe + ".update.cmd"
-	if err := os.WriteFile(helper, []byte(helperScript(staged, exe)), 0o755); err != nil {
+	//nolint:gosec // G306: helper batch script, user-writable dir already proven
+	if err := os.WriteFile(helper, []byte(helperScript(staged, exe)), fileutil.ConfigPerm); err != nil {
 		return fallbackReboot(staged, exe, old, fmt.Errorf("write update helper: %w", err))
 	}
 	if err := launchHelperFn(helper, updaterPID(), staged, exe); err != nil {
@@ -81,7 +101,7 @@ func swap(exe, bin string) (string, error) {
 // the replace for the next boot (needs admin) and report accordingly.
 func fallbackReboot(staged, exe, old string, cause error) (string, error) {
 	if err := scheduleRebootFn(staged, exe); err != nil {
-		return "", fmt.Errorf("replace locked binary: %v: %w", cause, err)
+		return "", fmt.Errorf("replace locked binary: %w: %w", cause, err)
 	}
 	return "", fmt.Errorf("update staged at %s — reboot to complete the replace of %s (backup at %s)", staged, exe, old)
 }
@@ -123,12 +143,34 @@ func helperScript(staged, exe string) string {
 // without waiting: cmd /C start "" /B keeps it detached after the updater
 // exits, HideWindow avoids popping a console.
 func launchHelperDetached(helper string, pid int, staged, exe string) error {
-	cmd := exec.Command("cmd.exe", "/C", "start", "", "/B", helper, strconv.Itoa(pid), staged, exe)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	//nolint:gosec // G204: launches our own update helper
+	cmd := exec.CommandContext(
+		context.Background(),
+		"cmd.exe",
+		"/C",
+		"start",
+		"",
+		"/B",
+		helper,
+		strconv.Itoa(pid),
+		staged,
+		exe,
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+	}
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.Stdin = nil
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		//nolint:errcheck,gosec // best-effort wait reaps the short-lived `cmd /C start` launcher process.
+		cmd.Wait()
+	}()
+	return nil
 }
 
 func moveFileExDelayUntilReboot(src, dst string) error {
@@ -141,12 +183,14 @@ func moveFileExDelayUntilReboot(src, dst string) error {
 		return err
 	}
 	r1, _, e1 := procMoveFileEx.Call(
+		//nolint:gosec // G103: Win32 API requires unsafe pointers
 		uintptr(unsafe.Pointer(src16)),
+		//nolint:gosec // G103: Win32 API requires unsafe pointers
 		uintptr(unsafe.Pointer(dst16)),
 		uintptr(movefileDelayUntilReboot),
 	)
 	if r1 == 0 {
-		if e1 != nil && e1 != syscall.Errno(0) {
+		if e1 != nil && !errors.Is(e1, syscall.Errno(0)) {
 			return e1
 		}
 		return fmt.Errorf("MoveFileEx failed")

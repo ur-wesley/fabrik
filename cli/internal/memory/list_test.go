@@ -59,8 +59,8 @@ func TestListProjectPathNormalization(t *testing.T) {
 	releaseDB(db)
 
 	for _, query := range []string{`C:\Arbeit\project-vault`, `c:\Arbeit\project-vault\`, `C:/Arbeit/project-vault`} {
-		r, err := List(ctx, ListOptions{Project: query})
-		require.NoError(t, err, "query=%q", query)
+		r, listErr := List(ctx, ListOptions{Project: query})
+		require.NoError(t, listErr, "query=%q", query)
 		require.Len(t, r.Observations, 1, "query=%q", query)
 		assert.Equal(t, "o-win1", r.Observations[0].ID)
 		assert.Equal(t, 1, r.Total)

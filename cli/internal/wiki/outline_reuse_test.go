@@ -21,7 +21,8 @@ func TestOutlineFromManifestDropsMissingFilesKeepsPage(t *testing.T) {
 	if !reflect.DeepEqual(specs[1].SourceFiles, []string{"keep/b.go"}) || specs[1].FocusQuestions[0] != "q?" {
 		t.Fatalf("core=%+v", specs[1])
 	}
-	if specs[2].Slug != "core/moved" || specs[2].RelPath != "core/moved.md" || specs[2].ParentSlug != "core" || len(specs[2].SourceFiles) != 0 {
+	if specs[2].Slug != "core/moved" || specs[2].RelPath != "core/moved.md" ||
+		specs[2].ParentSlug != "core" || len(specs[2].SourceFiles) != 0 {
 		t.Fatalf("moved=%+v", specs[2])
 	}
 	if !reflect.DeepEqual(missing, []string{"core/moved"}) {

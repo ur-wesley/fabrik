@@ -50,7 +50,7 @@ func TestInstallWritesRoster(t *testing.T) {
 	assert.Contains(t, skill, "name: tdd")
 	assert.Contains(t, skill, "description: ")
 
-	assert.Contains(t, out.String(), "dsh presets 13 agents")
+	assert.Contains(t, out.String(), "dsh presets 14 agents")
 	assert.Contains(t, out.String(), "1 profiles")
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/sqliteutil"
 )
 
-var backupSeq uint64
+var backupSeq uint64 //nolint:gochecknoglobals // atomic backup counter, intentionally process-wide.
 
 func newBackupPath(dbPath string) string {
 	seq := atomic.AddUint64(&backupSeq, 1)
@@ -31,101 +32,148 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	files, err := listMigrations(kind)
-	if err != nil {
-		return false, err
+	files, listErr := listMigrations(kind)
+	if listErr != nil {
+		return false, listErr
 	}
-	maxBin := 0
-	if len(files) > 0 {
-		maxBin = files[len(files)-1].Version
-	}
+	maxBin := maxMigrationVersion(files)
 
-	needCreate := false
-	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		needCreate = true
-		if err := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); err != nil {
-			return false, err
-		}
-	} else if err != nil {
-		return false, err
+	needCreate, statErr := ensureSQLiteParent(dbPath)
+	if statErr != nil {
+		return false, statErr
 	}
-
-	var backedUp bool
 	backupPath := newBackupPath(dbPath)
 
-	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
-	if err != nil {
-		return false, err
+	db, openErr := openSQLite(ctx, dbPath)
+	if openErr != nil {
+		return false, openErr
 	}
 
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return false, err
-	}
-
-	have, err := currentVersion(ctx, db)
-	if err != nil {
-		_ = db.Close()
-		return false, err
+	have, versionErr := currentVersion(ctx, db)
+	if versionErr != nil {
+		closeQuiet(db)
+		return false, versionErr
 	}
 	if have > maxBin {
-		_ = db.Close()
+		closeQuiet(db)
 		return false, &ErrSchemaNewer{Store: kind, Have: have, Binary: maxBin}
 	}
 
+	pending := pendingMigrations(files, have)
+	if len(pending) == 0 {
+		closeQuiet(db)
+		return false, nil
+	}
+
+	if !needCreate {
+		reopened, checkpointErr := checkpointBackupReopen(ctx, db, dbPath, backupPath)
+		if checkpointErr != nil {
+			return false, checkpointErr
+		}
+		db = reopened
+	}
+
+	if applyErr := applyPendingMigrations(ctx, db, pending); applyErr != nil {
+		closeQuiet(db)
+		if !needCreate {
+			restoreSQLiteFiles(dbPath, backupPath)
+		}
+		return false, applyErr
+	}
+	closeQuiet(db)
+	if !needCreate {
+		removeSQLiteBackup(backupPath)
+	}
+	return true, nil
+}
+
+// maxMigrationVersion returns the highest known migration version.
+func maxMigrationVersion(files []migrationFile) int {
+	if len(files) == 0 {
+		return 0
+	}
+	return files[len(files)-1].Version
+}
+
+// ensureSQLiteParent creates the parent directory for a new database file.
+// It reports whether the database file is missing and must be created.
+func ensureSQLiteParent(dbPath string) (bool, error) {
+	if _, statErr := os.Stat(dbPath); os.IsNotExist(statErr) {
+		if mkdirErr := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); mkdirErr != nil {
+			return false, mkdirErr
+		}
+		return true, nil
+	} else if statErr != nil {
+		return false, statErr
+	}
+	return false, nil
+}
+
+// openSQLite opens the database pool and verifies connectivity.
+func openSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
+	db, openErr := sql.Open("sqlite", sqliteutil.DSN(dbPath))
+	if openErr != nil {
+		return nil, openErr
+	}
+	db.SetMaxOpenConns(1)
+	if pingErr := db.PingContext(ctx); pingErr != nil {
+		closeQuiet(db)
+		return nil, pingErr
+	}
+	return db, nil
+}
+
+// pendingMigrations returns the migrations newer than the applied version.
+func pendingMigrations(files []migrationFile, have int) []migrationFile {
 	var pending []migrationFile
 	for _, f := range files {
 		if f.Version > have {
 			pending = append(pending, f)
 		}
 	}
-	if len(pending) == 0 {
-		_ = db.Close()
-		return false, nil
-	}
+	return pending
+}
 
-	if !needCreate {
-		// WAL safety: checkpoint so all committed frames are in the main
-		// file, then CLOSE the pool before touching files. Copying or
-		// renaming a live WAL database copies a moving target and strands
-		// -wal/-shm state.
-		if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-			_ = db.Close()
-			return false, err
-		}
-		if err := db.Close(); err != nil {
-			return false, err
-		}
-		if err := backupSQLiteFiles(dbPath, backupPath); err != nil {
-			return false, err
-		}
-		backedUp = true
-		db, err = sql.Open("sqlite", sqliteutil.DSN(dbPath))
-		if err != nil {
-			restoreSQLiteFiles(dbPath, backupPath)
-			return false, err
-		}
-		if err := db.PingContext(ctx); err != nil {
-			_ = db.Close()
-			restoreSQLiteFiles(dbPath, backupPath)
-			return false, err
-		}
+// checkpointBackupReopen checkpoints the WAL, closes the pool, backs up the
+// database files, and reopens the pool. On reopen failure the backup is
+// restored so the caller can return the error directly.
+func checkpointBackupReopen(ctx context.Context, db *sql.DB, dbPath, backupPath string) (*sql.DB, error) {
+	// WAL safety: checkpoint so all committed frames are in the main
+	// file, then CLOSE the pool before touching files. Copying or
+	// renaming a live WAL database copies a moving target and strands
+	// -wal/-shm state.
+	if _, checkpointErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); checkpointErr != nil {
+		closeQuiet(db)
+		return nil, checkpointErr
 	}
+	if closeErr := db.Close(); closeErr != nil {
+		return nil, closeErr
+	}
+	if backupErr := backupSQLiteFiles(dbPath, backupPath); backupErr != nil {
+		return nil, backupErr
+	}
+	reopened, openErr := sql.Open("sqlite", sqliteutil.DSN(dbPath))
+	if openErr != nil {
+		restoreSQLiteFiles(dbPath, backupPath)
+		return nil, openErr
+	}
+	reopened.SetMaxOpenConns(1)
+	if pingErr := reopened.PingContext(ctx); pingErr != nil {
+		closeQuiet(reopened)
+		restoreSQLiteFiles(dbPath, backupPath)
+		return nil, pingErr
+	}
+	return reopened, nil
+}
 
+// applyPendingMigrations runs each pending migration in order.
+func applyPendingMigrations(ctx context.Context, db *sql.DB, pending []migrationFile) error {
 	for _, f := range pending {
-		if _, err := applyOneSQLite(ctx, db, f); err != nil {
-			_ = db.Close()
-			if backedUp {
-				restoreSQLiteFiles(dbPath, backupPath)
-			}
-			return false, fmt.Errorf("sqlmigrate: %s: %w", f.Filename, err)
+		if _, applyErr := applyOneSQLite(ctx, db, f); applyErr != nil {
+			return fmt.Errorf("sqlmigrate: %s: %w", f.Filename, applyErr)
 		}
 	}
-	_ = db.Close()
-	if backedUp {
-		removeSQLiteBackup(backupPath)
-	}
-	return true, nil
+	return nil
 }
 
 // CurrentVersion returns the highest applied schema_migrations version on db.
@@ -156,17 +204,26 @@ func stringsTableMissing(err error) bool {
 }
 
 func applyOneSQLite(ctx context.Context, db *sql.DB, f migrationFile) (bool, error) {
-	if _, err := db.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+	conn, err := db.Conn(ctx)
+	if err != nil {
 		return false, err
+	}
+	defer closeQuiet(conn)
+	if _, berr := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); berr != nil {
+		return false, berr
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = db.ExecContext(ctx, `ROLLBACK`)
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, rollbackErr := conn.ExecContext(rbCtx, `ROLLBACK`); rollbackErr != nil {
+				log.Printf("sqlmigrate: rollback: %v", rollbackErr)
+			}
 		}
 	}()
 	var exists int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, f.Version).Scan(&exists)
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, f.Version).Scan(&exists)
 	if err != nil {
 		if !stringsTableMissing(err) {
 			return false, err
@@ -176,16 +233,16 @@ func applyOneSQLite(ctx context.Context, db *sql.DB, f migrationFile) (bool, err
 	if exists > 0 {
 		return false, nil
 	}
-	if _, err := db.ExecContext(ctx, f.SQL); err != nil {
+	if _, err := conn.ExecContext(ctx, f.SQL); err != nil {
 		return false, err
 	}
-	if _, err := db.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO schema_migrations (version, filename, applied_at) VALUES (?, ?, ?)`,
 		f.Version, f.Filename, AppliedAt(),
 	); err != nil {
 		return false, err
 	}
-	if _, err := db.ExecContext(ctx, `COMMIT`); err != nil {
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return false, err
 	}
 	committed = true
@@ -193,22 +250,24 @@ func applyOneSQLite(ctx context.Context, db *sql.DB, f migrationFile) (bool, err
 }
 
 // sqliteSidecars lists the WAL sidecar suffixes shadowing a main db file.
+//
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var sqliteSidecars = []string{"-wal", "-shm"}
 
 // backupSQLiteFiles copies the main database file plus any -wal/-shm
 // sidecars. Call only with no open handle on dbPath (after checkpoint+close)
 // so the copy is a consistent snapshot.
 func backupSQLiteFiles(dbPath, backupPath string) error {
-	if err := fileutil.CopyFile(dbPath, backupPath, fileutil.SecretPerm); err != nil {
-		return err
+	if copyErr := fileutil.CopyFile(dbPath, backupPath, fileutil.SecretPerm); copyErr != nil {
+		return copyErr
 	}
 	for _, suf := range sqliteSidecars {
-		if _, err := os.Stat(dbPath + suf); err != nil {
+		if _, statErr := os.Stat(dbPath + suf); statErr != nil {
 			continue
 		}
-		if err := fileutil.CopyFile(dbPath+suf, backupPath+suf, fileutil.SecretPerm); err != nil {
+		if copyErr := fileutil.CopyFile(dbPath+suf, backupPath+suf, fileutil.SecretPerm); copyErr != nil {
 			removeSQLiteBackup(backupPath)
-			return err
+			return copyErr
 		}
 	}
 	return nil
@@ -218,21 +277,21 @@ func backupSQLiteFiles(dbPath, backupPath string) error {
 // discarding the failed-migration state first. Call only with no open handle
 // on dbPath.
 func restoreSQLiteFiles(dbPath, backupPath string) {
-	_ = os.Remove(dbPath)
+	removeQuiet(dbPath)
 	for _, suf := range sqliteSidecars {
-		_ = os.Remove(dbPath + suf)
+		removeQuiet(dbPath + suf)
 	}
-	_ = os.Rename(backupPath, dbPath)
+	renameQuiet(backupPath, dbPath)
 	for _, suf := range sqliteSidecars {
-		if _, err := os.Stat(backupPath + suf); err == nil {
-			_ = os.Rename(backupPath+suf, dbPath+suf)
+		if _, statErr := os.Stat(backupPath + suf); statErr == nil {
+			renameQuiet(backupPath+suf, dbPath+suf)
 		}
 	}
 }
 
 func removeSQLiteBackup(backupPath string) {
-	_ = os.Remove(backupPath)
+	removeQuiet(backupPath)
 	for _, suf := range sqliteSidecars {
-		_ = os.Remove(backupPath + suf)
+		removeQuiet(backupPath + suf)
 	}
 }

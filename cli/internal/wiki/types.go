@@ -22,11 +22,11 @@ type Provenance struct {
 	GitBranch      string `json:"git_branch,omitempty" yaml:"git_branch,omitempty"`
 	GitCommit      string `json:"git_commit,omitempty" yaml:"git_commit,omitempty"`
 	GitShortCommit string `json:"git_short_commit,omitempty" yaml:"git_short_commit,omitempty"`
-	GitDirty       bool   `json:"git_dirty" yaml:"git_dirty"`
 	GitDescribe    string `json:"git_describe,omitempty" yaml:"git_describe,omitempty"`
 	GitRemote      string `json:"git_remote,omitempty" yaml:"git_remote,omitempty"`
 	FabrikVersion  string `json:"fabrik_version" yaml:"fabrik_version"`
 	Generator      string `json:"generator" yaml:"generator"`
+	GitDirty       bool   `json:"git_dirty" yaml:"git_dirty"`
 }
 
 // Capability describes one actionable thing a user or agent can do in the project and how.
@@ -40,53 +40,51 @@ type Capability struct {
 
 // HeadingLink represents a table-of-contents entry for a wiki page.
 type HeadingLink struct {
-	Level  int    `json:"level"`
 	Title  string `json:"title"`
 	Anchor string `json:"anchor"`
+	Level  int    `json:"level"`
 }
 
 // PageRecord describes one generated page in manifest.json.
 type PageRecord struct {
-	Slug         string            `json:"slug"`
-	ParentSlug   string            `json:"parent_slug,omitempty"`
-	Title        string            `json:"title"`
-	Dir          string            `json:"dir,omitempty"`
-	Kind         string            `json:"kind"` // index|getting-started|architecture|section|subsystem|development|topic
-	Path         string            `json:"path"` // relative to wiki dir, e.g. index.md or cli/internal-wiki.md
-	Summary      string            `json:"summary"`
-	Order        int               `json:"order"`
-	Generator    string            `json:"generator,omitempty"`
-	Communities  []int             `json:"communities,omitempty"`
-	Processes    []string          `json:"processes,omitempty"`
-	SourceFiles  []string          `json:"source_files,omitempty"`
-	SourceHashes map[string]string `json:"source_hashes,omitempty"`
-	// BodyHash is the sha256 of the page file as last written by a build; a different on-disk hash means a hand edit.
-	BodyHash string `json:"body_hash,omitempty"`
-	// Edited is set once a hand edit is detected and stays set (across re-anchors and AI edits) until a fresh build.
-	Edited         bool          `json:"edited,omitempty"`
-	FocusQuestions []string      `json:"focus_questions,omitempty"`
-	Headings       []HeadingLink `json:"headings,omitempty"`
-	TokensEst      int           `json:"tokens_est"`
-	Stale          bool          `json:"stale,omitempty"`
-	StaleReasons   []string      `json:"stale_reasons,omitempty"`
+	SourceHashes   map[string]string `json:"source_hashes,omitempty"`
+	Slug           string            `json:"slug"`
+	ParentSlug     string            `json:"parent_slug,omitempty"`
+	Title          string            `json:"title"`
+	Dir            string            `json:"dir,omitempty"`
+	Kind           string            `json:"kind"`
+	Path           string            `json:"path"`
+	Summary        string            `json:"summary"`
+	BodyHash       string            `json:"body_hash,omitempty"`
+	Generator      string            `json:"generator,omitempty"`
+	Processes      []string          `json:"processes,omitempty"`
+	SourceFiles    []string          `json:"source_files,omitempty"`
+	Communities    []int             `json:"communities,omitempty"`
+	FocusQuestions []string          `json:"focus_questions,omitempty"`
+	Headings       []HeadingLink     `json:"headings,omitempty"`
+	StaleReasons   []string          `json:"stale_reasons,omitempty"`
+	Order          int               `json:"order"`
+	TokensEst      int               `json:"tokens_est"`
+	Edited         bool              `json:"edited,omitempty"`
+	Stale          bool              `json:"stale,omitempty"`
 }
 
 // Manifest is the machine-readable wiki catalog stored at <wiki_dir>/manifest.json.
 type Manifest struct {
-	SchemaVersion int          `json:"schema_version"`
+	Provenance    Provenance   `json:"provenance"`
 	RepoName      string       `json:"repo_name"`
 	RepoSummary   string       `json:"repo_summary"`
-	Provenance    Provenance   `json:"provenance"`
+	SiteDir       string       `json:"site_dir,omitempty"`
 	Pages         []PageRecord `json:"pages"`
 	Capabilities  []Capability `json:"capabilities"`
-	SiteDir       string       `json:"site_dir,omitempty"`
+	SchemaVersion int          `json:"schema_version"`
 }
 
 // Config mirrors the `wiki:` block in .fabrik/config.yaml.
 type Config struct {
+	Site        *bool  `yaml:"site,omitempty" json:"site,omitempty"`
 	Dir         string `yaml:"dir" json:"dir"`
 	Mode        string `yaml:"mode" json:"mode"`
-	Site        *bool  `yaml:"site,omitempty" json:"site,omitempty"`
 	RootLLMsTxt bool   `yaml:"root_llms_txt" json:"root_llms_txt"`
 }
 
@@ -99,84 +97,85 @@ type ProgressPage struct {
 
 // BuildProgressEvent reports real-time wiki build progress to CLI/GUI listeners.
 type BuildProgressEvent struct {
-	RunID           string         `json:"run_id"`
 	RepoPath        string         `json:"repo_path"`
-	Stage           string         `json:"stage"` // graph|planning|outline|writing|indexing|site|done|error|cancelled
+	Stage           string         `json:"stage"`
 	Provider        string         `json:"provider,omitempty"`
 	Model           string         `json:"model,omitempty"`
-	TotalPages      int            `json:"total_pages"`
-	CompletedPages  int            `json:"completed_pages"`
+	Warning         string         `json:"warning,omitempty"`
+	PageStatus      string         `json:"page_status,omitempty"`
 	CurrentSlug     string         `json:"current_slug,omitempty"`
 	CurrentTitle    string         `json:"current_title,omitempty"`
 	Activity        string         `json:"activity,omitempty"`
-	ElapsedMs       int64          `json:"elapsed_ms"`
+	RunID           string         `json:"run_id"`
 	Error           string         `json:"error,omitempty"`
-	Pages           []ProgressPage `json:"pages,omitempty"`            // only on stage "outline"
-	PageStatus      string         `json:"page_status,omitempty"`      // queued|writing|done|cached|updated|reanchored|kept|failed (with CurrentSlug)
-	Warning         string         `json:"warning,omitempty"`          // non-fatal per-page or build warning
-	PagesWritten    int            `json:"pages_written,omitempty"`    // on "done"
-	PagesCached     int            `json:"pages_cached,omitempty"`     // on "done"
-	PagesFailed     int            `json:"pages_failed,omitempty"`     // on "done"
-	PagesUpdated    int            `json:"pages_updated,omitempty"`    // on "done": AI edits applied
-	PagesReanchored int            `json:"pages_reanchored,omitempty"` // on "done": citations shifted without AI
-	PagesKept       int            `json:"pages_kept,omitempty"`       // on "done": update failed, previous page kept
+	Pages           []ProgressPage `json:"pages,omitempty"`
+	ElapsedMs       int64          `json:"elapsed_ms"`
+	CompletedPages  int            `json:"completed_pages"`
+	TotalPages      int            `json:"total_pages"`
+	PagesWritten    int            `json:"pages_written,omitempty"`
+	PagesCached     int            `json:"pages_cached,omitempty"`
+	PagesFailed     int            `json:"pages_failed,omitempty"`
+	PagesUpdated    int            `json:"pages_updated,omitempty"`
+	PagesReanchored int            `json:"pages_reanchored,omitempty"`
+	PagesKept       int            `json:"pages_kept,omitempty"`
 }
 
 // BuildOpts configures `Build`.
 type BuildOpts struct {
-	RunID       string                   `json:"run_id,omitempty"`
-	RepoPath    string                   `json:"repo_path"`
+	Progress    func(BuildProgressEvent) `json:"-"`
+	Provider    string                   `json:"provider,omitempty"`
 	OutDir      string                   `json:"out_dir,omitempty"`
-	Mode        string                   `json:"mode,omitempty"` // auto|deterministic|ai
+	Mode        string                   `json:"mode,omitempty"`
+	RunID       string                   `json:"run_id,omitempty"`
+	Model       string                   `json:"model,omitempty"`
+	RepoPath    string                   `json:"repo_path"`
+	Concurrency int                      `json:"concurrency,omitempty"`
 	Fresh       bool                     `json:"fresh,omitempty"`
-	Replan      bool                     `json:"replan,omitempty"` // plan a new outline, then update pages
+	Replan      bool                     `json:"replan,omitempty"`
 	Site        bool                     `json:"site,omitempty"`
 	SiteSet     bool                     `json:"-"`
 	RootLLMsTxt bool                     `json:"root_llms_txt,omitempty"`
-	Provider    string                   `json:"provider,omitempty"`
-	Model       string                   `json:"model,omitempty"`
-	Concurrency int                      `json:"concurrency,omitempty"`
-	Progress    func(BuildProgressEvent) `json:"-"`
 }
 
 // BuildResult summarizes a completed wiki build.
 type BuildResult struct {
+	Provenance      Provenance `json:"provenance"`
 	OutDir          string     `json:"out_dir"`
 	SiteDir         string     `json:"site_dir,omitempty"`
 	ModeUsed        string     `json:"mode_used"`
 	Generator       string     `json:"generator"`
-	PagesTotal      int        `json:"pages_total"`
-	PagesWritten    int        `json:"pages_written"`
-	PagesSkipped    int        `json:"pages_skipped"`
-	PagesFailed     int        `json:"pages_failed"`
+	Warnings        []string   `json:"warnings,omitempty"`
 	PagesUpdated    int        `json:"pages_updated"`
+	PagesFailed     int        `json:"pages_failed"`
+	PagesSkipped    int        `json:"pages_skipped"`
 	PagesReanchored int        `json:"pages_reanchored"`
 	PagesKept       int        `json:"pages_kept"`
 	Capabilities    int        `json:"capabilities"`
 	IndexedChunks   int        `json:"indexed_chunks"`
-	Provenance      Provenance `json:"provenance"`
-	Warnings        []string   `json:"warnings,omitempty"`
+	PagesWritten    int        `json:"pages_written"`
+	PagesTotal      int        `json:"pages_total"`
 	ElapsedMs       int64      `json:"elapsed_ms"`
 }
 
 // StatusResult reports live freshness of an existing wiki against current git/workspace files.
 type StatusResult struct {
-	Exists       bool         `json:"exists"`
-	OutDir       string       `json:"out_dir"`
-	SiteExists   bool         `json:"site_exists"`
-	SiteDir      string       `json:"site_dir,omitempty"`
-	Stale        bool         `json:"stale"`
-	StalePages   int          `json:"stale_pages"`
-	StaleFiles   []string     `json:"stale_files,omitempty"`
-	PagesTotal   int          `json:"pages_total"`
-	Capabilities int          `json:"capabilities"`
 	CurrentGit   Provenance   `json:"current_git"`
 	Generated    Provenance   `json:"generated"`
+	OutDir       string       `json:"out_dir"`
+	SiteDir      string       `json:"site_dir,omitempty"`
+	StaleFiles   []string     `json:"stale_files,omitempty"`
 	Pages        []PageRecord `json:"pages,omitempty"`
+	StalePages   int          `json:"stale_pages"`
+	PagesTotal   int          `json:"pages_total"`
+	Capabilities int          `json:"capabilities"`
+	Exists       bool         `json:"exists"`
+	SiteExists   bool         `json:"site_exists"`
+	Stale        bool         `json:"stale"`
 }
 
 // PageContent is returned by ReadPage for CLI/MCP/GUI consumption.
 type PageContent struct {
+	Provenance   Provenance    `json:"provenance"`
 	Slug         string        `json:"slug"`
 	Title        string        `json:"title"`
 	Kind         string        `json:"kind"`
@@ -184,10 +183,9 @@ type PageContent struct {
 	Markdown     string        `json:"markdown"`
 	Body         string        `json:"body"`
 	Headings     []HeadingLink `json:"headings,omitempty"`
-	Stale        bool          `json:"stale"`
 	StaleReasons []string      `json:"stale_reasons,omitempty"`
 	SourceFiles  []string      `json:"source_files,omitempty"`
-	Provenance   Provenance    `json:"provenance"`
+	Stale        bool          `json:"stale"`
 }
 
 // SearchHit represents one ranked fuzzy/FTS match across wiki sections.
@@ -198,27 +196,27 @@ type SearchHit struct {
 	Anchor    string  `json:"anchor"`
 	Kind      string  `json:"kind"`
 	Snippet   string  `json:"snippet"`
+	MatchKind string  `json:"match_kind"`
 	Score     float64 `json:"score"`
 	Fuzzy     bool    `json:"fuzzy"`
-	MatchKind string  `json:"match_kind"` // exact|fts|fuzzy
 }
 
 // SearchResult wraps search hits and provenance.
 type SearchResult struct {
+	Provenance Provenance  `json:"provenance"`
 	Query      string      `json:"query"`
 	Hits       []SearchHit `json:"hits"`
 	Total      int         `json:"total"`
 	Stale      bool        `json:"stale"`
-	Provenance Provenance  `json:"provenance"`
 }
 
 // AskResult holds a wiki Q&A response with citations.
 type AskResult struct {
+	Provenance Provenance  `json:"provenance"`
 	Question   string      `json:"question"`
 	Answer     string      `json:"answer"`
-	Citations  []SearchHit `json:"citations"`
 	ModeUsed   string      `json:"mode_used"`
-	Provenance Provenance  `json:"provenance"`
+	Citations  []SearchHit `json:"citations"`
 }
 
 // PlannedPage describes one AI-planned wiki page (a chapter or subpage).
@@ -256,30 +254,28 @@ type OutlinePlanRequest struct {
 // PageSynthesisRequest supplies the page's place in the outline, its source files and key symbols
 // so the AI writer reads code instead of rewriting a structural draft.
 type PageSynthesisRequest struct {
-	RepoPath   string
-	RepoName   string
-	Page       PageSpec
-	Outline    []PageSpec  // all final page specs, used for parent/sibling/child links
-	Symbols    []SymbolRef // key symbols defined in Page.SourceFiles
-	Facts      *RepoFacts
-	Provenance Provenance
-	OnActivity func(string)
-	// RetryFeedback is set on a retry: why the previous answer was rejected.
+	Facts         *RepoFacts
+	OnActivity    func(string)
+	Provenance    Provenance
+	RepoPath      string
+	RepoName      string
 	RetryFeedback string
-	// CurrentBody switches synthesis to edit mode: update this page from Changes instead of writing it anew.
-	CurrentBody string
-	Changes     []FileChange
+	CurrentBody   string
+	Outline       []PageSpec
+	Symbols       []SymbolRef
+	Changes       []FileChange
+	Page          PageSpec
 }
 
 // AskRequest supplies question, retrieved wiki excerpts, and graph_smart context.
 type AskRequest struct {
+	GraphSmart *graph.SmartResult
+	Provenance Provenance
 	RepoPath   string
 	RepoName   string
 	Question   string
 	Hits       []SearchHit
 	Excerpts   []string
-	GraphSmart *graph.SmartResult
-	Provenance Provenance
 }
 
 // Synthesizer optionally plans, enriches pages, and answers questions via an ACP provider.
@@ -293,18 +289,18 @@ type Synthesizer interface {
 
 // PageSpec is an internal blueprint for one generated wiki page.
 type PageSpec struct {
-	Slug           string
+	Summary        string
 	ParentSlug     string
 	Title          string
 	Dir            string
 	Kind           string
 	RelPath        string
-	Order          int
-	Summary        string
-	Communities    []int
+	Slug           string
 	Processes      []string
+	Communities    []int
 	SourceFiles    []string
 	FocusQuestions []string
+	Order          int
 	CommunityID    int
 	HasCommID      bool
 }

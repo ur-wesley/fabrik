@@ -38,8 +38,8 @@ func runStdio(ctx context.Context, srv *mcp.Server, stdin io.Reader, stdout io.W
 
 	ss, err := srv.Connect(ctx, transport, nil)
 	if err != nil {
-		_ = toServerR.Close()
-		_ = fromServerW.Close()
+		closeQuiet(toServerR)
+		closeQuiet(fromServerW)
 		return err
 	}
 
@@ -64,29 +64,44 @@ func runStdio(ctx context.Context, srv *mcp.Server, stdin io.Reader, stdout io.W
 	// Wait for stdin EOF, then let outstanding responses drain before
 	// closing the server side of the transport (which ends the session).
 	// Aborts early if the session or context ends first.
+	var (
+		sessErr    error
+		sessExited bool
+	)
 	select {
 	case <-stdinDone:
-	case <-sessDone:
+	case sessErr = <-sessDone:
+		sessExited = true
 	case <-ctx.Done():
 	}
-	select {
-	case <-tracker.drained():
-	case <-sessDone:
-	case <-time.After(stdioDrainTimeout):
-	case <-ctx.Done():
+	if !sessExited {
+		select {
+		case <-tracker.drained():
+		case sessErr = <-sessDone:
+			sessExited = true
+		case <-time.After(stdioDrainTimeout):
+		case <-ctx.Done():
+		}
 	}
-	_ = toServerW.Close()
-	_ = fromServerW.Close()
+	closeQuiet(toServerW)
+	if !sessExited {
+		select {
+		case sessErr = <-sessDone:
+			sessExited = true
+		case <-time.After(stdioDrainTimeout):
+		case <-ctx.Done():
+		}
+	}
+	closeQuiet(fromServerW)
 
 	pumps.Wait()
-	select {
-	case err := <-sessDone:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-		return nil
+	if sessExited {
+		return sessErr
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 // pumpStdin forwards stdin frames to the server, tracking request IDs.
@@ -208,11 +223,11 @@ func idKey(id any) string {
 // pendingTracker records outstanding request IDs. drained closes once stdin
 // has hit EOF and no IDs remain.
 type pendingTracker struct {
-	mu      sync.Mutex
 	pending map[string]bool
-	eof     bool
 	ch      chan struct{}
 	once    sync.Once
+	mu      sync.Mutex
+	eof     bool
 }
 
 func newPendingTracker() *pendingTracker {

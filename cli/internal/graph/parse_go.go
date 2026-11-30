@@ -337,25 +337,34 @@ func goScanBodyForVars(bt *gts.BoundTree, fn *gts.Node, fe *fileExtract, qname s
 		if n == nil {
 			return
 		}
-		if bt.NodeType(n) == "short_var_declaration" {
-			left := btText(bt, btField(bt, n, "left"))
-			right := btField(bt, n, "right")
-			if left != "" && right != nil {
-				if ty := goExprType(bt, right); ty != "" {
-					for _, v := range strings.Split(left, ",") {
-						v = strings.TrimSpace(v)
-						if v != "" && v != "_" {
-							setTSVarType(fe, qname, v, ty)
-						}
-					}
-				}
-			}
-		}
+		recordGoShortVar(bt, n, fe, qname)
 		for i := 0; i < n.NamedChildCount(); i++ {
 			walk(n.NamedChild(i))
 		}
 	}
 	walk(body)
+}
+
+func recordGoShortVar(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, qname string) {
+	if bt.NodeType(n) != "short_var_declaration" {
+		return
+	}
+	left := btText(bt, btField(bt, n, "left"))
+	right := btField(bt, n, "right")
+	if left == "" || right == nil {
+		return
+	}
+	ty := goExprType(bt, right)
+	if ty == "" {
+		return
+	}
+	for _, v := range strings.Split(left, ",") {
+		v = strings.TrimSpace(v)
+		if v == "" || v == "_" {
+			continue
+		}
+		setTSVarType(fe, qname, v, ty)
+	}
 }
 
 func goExprType(bt *gts.BoundTree, right *gts.Node) string {

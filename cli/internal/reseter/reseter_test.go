@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/initer"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
@@ -104,7 +105,8 @@ func TestResetRemovesFabrikDSHSkillsAndKeepsCustom(t *testing.T) {
 
 	custom := filepath.Join(repo, ".dsh", "skills", "team-notes", "SKILL.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(custom), 0o755))
-	require.NoError(t, os.WriteFile(custom, []byte("---\nname: team-notes\ndescription: team notes\n---\n\n# Team notes\n"), 0o644))
+	require.NoError(t, os.WriteFile(custom,
+		[]byte("---\nname: team-notes\ndescription: team notes\n---\n\n# Team notes\n"), 0o644))
 
 	assert.FileExists(t, filepath.Join(repo, ".dsh", "skills", "tdd", "SKILL.md"))
 
@@ -166,7 +168,8 @@ func TestResetPreservesUserAgentsMd(t *testing.T) {
 	repo := t.TempDir()
 
 	// Existing AGENTS.md with user instructions
-	initial := "# Agent instructions\n\n## Custom Team Rules\nDo not break things.\n\n## Fabrik workflow\n\nRun `fabrik show workflow` for the full workflow.\n"
+	initial := "# Agent instructions\n\n## Custom Team Rules\nDo not break things.\n\n" +
+		"## Fabrik workflow\n\nRun `fabrik show workflow` for the full workflow.\n"
 	agentsPath := filepath.Join(repo, "AGENTS.md")
 	require.NoError(t, os.WriteFile(agentsPath, []byte(initial), 0o644))
 
@@ -229,10 +232,7 @@ func TestResetBeadsPrompt(t *testing.T) {
 		Exec: f,
 		Out:  &out,
 		Confirm: func(prompt string, defaultYes bool) bool {
-			if prompt == "Remove Beads integration and .beads as well?" {
-				return false
-			}
-			return true
+			return prompt != "Remove Beads integration and .beads as well?"
 		},
 	}
 
@@ -306,7 +306,8 @@ func hasBareLF(s string) bool {
 // cli-5t3: CRLF fixtures must round-trip with CRLF preserved — stripping the
 // Fabrik workflow must not flip the surviving lines to LF.
 func TestStripAgentsMdPreservesCRLF(t *testing.T) {
-	body := "# Agent instructions\r\n\r\n## Custom Team Rules\r\nDo not break things.\r\n\r\n## Fabrik workflow\r\n\r\nRun `fabrik show workflow`.\r\n\r\n## More user docs\r\nKeep me.\r\n"
+	body := "# Agent instructions\r\n\r\n## Custom Team Rules\r\nDo not break things.\r\n\r\n" +
+		"## Fabrik workflow\r\n\r\nRun `fabrik show workflow`.\r\n\r\n## More user docs\r\nKeep me.\r\n"
 	action, updated := stripAgentsMd(body, false)
 	require.Equal(t, AgentsMdUpdate, action)
 	assert.Contains(t, updated, "## Custom Team Rules")
@@ -334,7 +335,8 @@ func TestResetPreservesCRLFAgentsMd(t *testing.T) {
 	f := &exec.Fake{}
 	repo := t.TempDir()
 
-	initial := "# Agent instructions\r\n\r\n## Custom Team Rules\r\nDo not break things.\r\n\r\n## Fabrik workflow\r\n\r\nRun `fabrik show workflow` for the full workflow.\r\n"
+	initial := "# Agent instructions\r\n\r\n## Custom Team Rules\r\nDo not break things.\r\n\r\n" +
+		"## Fabrik workflow\r\n\r\nRun `fabrik show workflow` for the full workflow.\r\n"
 	agentsPath := filepath.Join(repo, "AGENTS.md")
 	require.NoError(t, os.WriteFile(agentsPath, []byte(initial), 0o644))
 

@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"sort"
 	"strings"
 )
 
@@ -13,48 +12,66 @@ import (
 func receiverType(rel, callerQ string, c extractedCall, fe fileExtract, idx *resolveIndex) string {
 	recv := strings.TrimSpace(c.Receiver)
 	if recv == "" || callerQ == "" {
-		if b := recvTypeFromQualified(c.Qualified); b != "" {
-			return b
-		}
-		if b := recvTypeFromQualified(c.Qualified); b == "" && c.Qualified != "" {
-			_ = b
-		}
-		return ""
+		return recvTypeFromQualified(c.Qualified)
 	}
 	// this/self -> caller type.
 	if recv == "this" || recv == "self" {
 		return callerType(callerQ, idx)
 	}
-	// local var binding.
-	if m := fe.VarTypes[callerQ]; m != nil {
-		if ty, ok := m[recv]; ok {
-			if strings.HasPrefix(ty, "call:") {
-				if rt, ok := fe.RetTypes[strings.TrimPrefix(ty, "call:")]; ok {
-					return rt
-				}
-				if rt, ok := idx.retTypes[strings.TrimPrefix(ty, "call:")]; ok {
-					return rt
-				}
-				return ""
-			}
-			if strings.HasPrefix(ty, "alias:") {
-				return ""
-			}
-			return ty
-		}
+	if ty, ok := varBoundType(fe, callerQ, recv, idx); ok {
+		return ty
 	}
 	// recv names a known type directly (Class.method, Type::assoc).
 	if _, ok := idx.typeNames[recv]; ok {
 		return recv
 	}
-	if _, ok := idx.typeNames[lastSeg(recv)]; ok {
-		return lastSeg(recv)
+	if seg := lastSeg(recv); isTypeName(idx, seg) {
+		return seg
 	}
 	// Capitalized receiver in static position -> type.
-	if isCapitalized(lastSeg(recv)) {
-		return lastSeg(recv)
+	if seg := lastSeg(recv); isCapitalized(seg) {
+		return seg
 	}
 	return ""
+}
+
+func isTypeName(idx *resolveIndex, seg string) bool {
+	_, ok := idx.typeNames[seg]
+	return ok
+}
+
+func varBoundType(
+	fe fileExtract, callerQ, recv string, idx *resolveIndex,
+) (string, bool) {
+	m := fe.VarTypes[callerQ]
+	if m == nil {
+		return "", false
+	}
+	ty, ok := m[recv]
+	if !ok {
+		return "", false
+	}
+	return resolveVarType(ty, fe, idx)
+}
+
+func resolveVarType(ty string, fe fileExtract, idx *resolveIndex) (string, bool) {
+	if strings.HasPrefix(ty, "call:") {
+		return resolveCallRetType(strings.TrimPrefix(ty, "call:"), fe, idx)
+	}
+	if strings.HasPrefix(ty, "alias:") {
+		return "", true
+	}
+	return ty, true
+}
+
+func resolveCallRetType(name string, fe fileExtract, idx *resolveIndex) (string, bool) {
+	if rt, ok := fe.RetTypes[name]; ok {
+		return rt, true
+	}
+	if rt, ok := idx.retTypes[name]; ok {
+		return rt, true
+	}
+	return "", true
 }
 
 func recvTypeFromQualified(q string) string {
@@ -83,18 +100,4 @@ func callerType(callerQ string, idx *resolveIndex) string {
 		return callerQ[:i]
 	}
 	return ""
-}
-
-// sortedDedup sorts + dedups id lists (deterministic output, spec 2.4).
-func sortedDedup(ids []string) []string {
-	seen := map[string]bool{}
-	out := ids[:0]
-	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

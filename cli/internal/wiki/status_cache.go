@@ -31,28 +31,33 @@ func stampFile(path string) fileStamp {
 }
 
 type manifestCacheEntry struct {
-	stamp    fileStamp
 	manifest Manifest
+	stamp    fileStamp
 }
 
 type statusCacheEntry struct {
-	manifest fileStamp
 	at       time.Time
 	sources  []fileStamp
+	manifest fileStamp
 	res      StatusResult
 }
 
 type hashCacheEntry struct {
+	sha   string
 	mtime int64
 	size  int64
-	sha   string
 }
 
 var (
-	wikiCacheMu    sync.Mutex
-	manifestCache  = map[string]manifestCacheEntry{}
-	statusCache    = map[string]statusCacheEntry{}
-	hashCache      = map[string]hashCacheEntry{}
+	//nolint:gochecknoglobals // process-wide wiki manifest cache, guarded by wikiCacheMu.
+	wikiCacheMu sync.Mutex
+	//nolint:gochecknoglobals // process-wide wiki manifest cache, guarded by wikiCacheMu.
+	manifestCache = map[string]manifestCacheEntry{}
+	//nolint:gochecknoglobals // process-wide wiki status cache, guarded by wikiCacheMu.
+	statusCache = map[string]statusCacheEntry{}
+	//nolint:gochecknoglobals // process-wide file hash cache, guarded by wikiCacheMu.
+	hashCache = map[string]hashCacheEntry{}
+	//nolint:gochecknoglobals // process-wide file hash cache bound, guarded by wikiCacheMu.
 	hashCacheLimit = 50000
 )
 
@@ -79,7 +84,7 @@ func loadManifestCached(outDir string) (Manifest, error) {
 	if ok && ent.stamp == stamp {
 		return cloneManifest(ent.manifest), nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: path is outDir + fixed manifest.json.
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -174,7 +179,7 @@ func cachedStatusPeek(root, outDir string) (StatusResult, bool) {
 // Results are cached for a few seconds (keyed by repo, output dir and manifest mtime); a cached
 // result is dropped early when any page or source file changes on disk.
 func CheckStatus(ctx context.Context, runner exec.Runner, repoPath, outOverride string) (StatusResult, error) {
-	root, err := ResolveRepo(repoPath)
+	root, err := ResolveRepo(repoPath) //nolint:contextcheck
 	if err != nil {
 		return StatusResult{}, err
 	}
@@ -243,7 +248,8 @@ func computeStatus(ctx context.Context, runner exec.Runner, root, outDir string)
 			}
 		}
 	}
-	if res.CurrentGit.GitCommit != "" && m.Provenance.GitCommit != "" && res.CurrentGit.GitCommit != m.Provenance.GitCommit {
+	if res.CurrentGit.GitCommit != "" && m.Provenance.GitCommit != "" &&
+		res.CurrentGit.GitCommit != m.Provenance.GitCommit {
 		res.Stale = true
 	}
 	if res.CurrentGit.GitDirty && !m.Provenance.GitDirty {

@@ -168,7 +168,10 @@ func plan(repo string) (targets, kept []string, err error) {
 		}
 	}
 	addGlob := func(pattern string) {
-		matches, _ := filepath.Glob(filepath.Join(abs, filepath.FromSlash(pattern)))
+		matches, gerr := filepath.Glob(filepath.Join(abs, filepath.FromSlash(pattern)))
+		if gerr != nil {
+			return
+		}
 		for _, m := range matches {
 			if st, err := os.Stat(m); err == nil && !st.IsDir() {
 				out = append(out, m)
@@ -208,8 +211,12 @@ func plan(repo string) (targets, kept []string, err error) {
 		".agents/agents",
 	} {
 		base := filepath.Join(abs, filepath.FromSlash(root))
-		_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		if werr := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				//nolint:nilerr // skip unreadable entries, continue walk
+				return nil
+			}
+			if d.IsDir() {
 				return nil
 			}
 			switch strings.ToLower(filepath.Ext(p)) {
@@ -217,16 +224,18 @@ func plan(repo string) (targets, kept []string, err error) {
 			default:
 				return nil
 			}
-			rel, err := filepath.Rel(base, p)
-			if err != nil {
+			rel, rerr := filepath.Rel(base, p)
+			if rerr != nil {
+				//nolint:nilerr // skip unrelatable entries, continue walk
 				return nil
 			}
 			if !deletable(root, filepath.ToSlash(rel), skills, agents) {
 				keep = append(keep, p)
 				return nil
 			}
-			body, err := os.ReadFile(p)
-			if err != nil {
+			body, rerr := os.ReadFile(p) //nolint:gosec // G304: p comes from WalkDir under the repo root
+			if rerr != nil {
+				//nolint:nilerr // skip unreadable files, continue walk
 				return nil
 			}
 			if IsShim(string(body)) {
@@ -234,7 +243,9 @@ func plan(repo string) (targets, kept []string, err error) {
 			}
 			out = append(out, p)
 			return nil
-		})
+		}); werr != nil {
+			return nil, nil, werr
+		}
 	}
 
 	sort.Strings(out)
@@ -249,17 +260,23 @@ func plan(repo string) (targets, kept []string, err error) {
 // returns how many lines were printed.
 func printPrunePreview(d Deps, abs string, targets, kept []string) int {
 	for _, t := range targets {
-		rel, _ := filepath.Rel(abs, t)
-		fmt.Fprintf(d.Out, "would delete %s\n", filepath.ToSlash(rel))
+		rel, rerr := filepath.Rel(abs, t)
+		if rerr != nil {
+			rel = t
+		}
+		importf(d.Out, "would delete %s\n", filepath.ToSlash(rel))
 	}
 	for _, k := range kept {
-		fmt.Fprintln(d.Out, keepMsg(abs, k))
+		importln(d.Out, keepMsg(abs, k))
 	}
 	return len(targets) + len(kept)
 }
 
 func keepMsg(abs, p string) string {
-	rel, _ := filepath.Rel(abs, p)
+	rel, rerr := filepath.Rel(abs, p)
+	if rerr != nil {
+		rel = p
+	}
 	return fmt.Sprintf("keep %s (custom file, not generated)", filepath.ToSlash(rel))
 }
 
@@ -296,27 +313,27 @@ func Migrate(cfg Config, d Deps) error {
 	if cfg.DryRun {
 		reported := 0
 		for _, it := range plan.Items {
-			fmt.Fprintf(d.Out, "would import %s (%s -> %s)\n", it.Summary, it.From, it.To)
+			importf(d.Out, "would import %s (%s -> %s)\n", it.Summary, it.From, it.To)
 			reported++
 			if it.Source == "beads" && plan.beadsDeps+plan.beadsNotes > 0 {
-				fmt.Fprintf(d.Out, "would import %d beads deps and %d beads notes (%s -> .fabrik/issues.db)\n",
+				importf(d.Out, "would import %d beads deps and %d beads notes (%s -> .fabrik/issues.db)\n",
 					plan.beadsDeps, plan.beadsNotes, plan.beadsFrom)
 				reported++
 			}
 		}
 		for _, n := range plan.Notices {
-			fmt.Fprintln(d.Out, n)
+			importln(d.Out, n)
 			reported++
 		}
 		if cfg.Prune {
-			targets, kept, err := planPrune(abs)
-			if err != nil {
-				return err
+			targets, kept, perr := planPrune(abs)
+			if perr != nil {
+				return perr
 			}
 			reported += printPrunePreview(d, abs, targets, kept)
 		}
 		if reported == 0 {
-			fmt.Fprintln(d.Out, "migrate: nothing to migrate")
+			importln(d.Out, "migrate: nothing to migrate")
 		}
 		return nil
 	}
@@ -326,19 +343,22 @@ func Migrate(cfg Config, d Deps) error {
 	}
 	reported := len(imported)
 	if cfg.Prune {
-		targets, kept, err := planPrune(abs)
-		if err != nil {
-			return err
+		targets, kept, perr := planPrune(abs)
+		if perr != nil {
+			return perr
 		}
 		for _, t := range targets {
-			rel, _ := filepath.Rel(abs, t)
+			rel, rerr := filepath.Rel(abs, t)
+			if rerr != nil {
+				rel = t
+			}
 			if err := os.Remove(t); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("remove %s: %w", filepath.ToSlash(rel), err)
 			}
-			fmt.Fprintf(d.Out, "deleted %s\n", filepath.ToSlash(rel))
+			importf(d.Out, "deleted %s\n", filepath.ToSlash(rel))
 		}
 		for _, k := range kept {
-			fmt.Fprintln(d.Out, keepMsg(abs, k))
+			importln(d.Out, keepMsg(abs, k))
 		}
 		// best-effort: drop now-empty generated dirs (never docs/specs)
 		for _, dir := range []string{
@@ -354,7 +374,7 @@ func Migrate(cfg Config, d Deps) error {
 			filepath.Join(abs, ".agents", "skills"),
 			filepath.Join(abs, ".agents", "agents"),
 		} {
-			_ = os.Remove(dir) // fails silently when non-empty
+			removeQuiet(dir) // fails silently when non-empty
 		}
 		reported += len(targets) + len(kept)
 	}
@@ -362,7 +382,7 @@ func Migrate(cfg Config, d Deps) error {
 	// notices as reported so a skips-only run does not claim emptiness.
 	reported += len(notices)
 	if reported == 0 {
-		fmt.Fprintln(d.Out, "migrate: nothing to migrate")
+		importln(d.Out, "migrate: nothing to migrate")
 	}
 	return nil
 }

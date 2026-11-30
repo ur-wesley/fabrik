@@ -53,7 +53,7 @@ func newCanvasThoughtListCmd() *cobra.Command {
 				return canvasOK(cmd, list)
 			}
 			for _, t := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
+				writeOut(cmd, "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
 			}
 			return nil
 		},
@@ -71,7 +71,9 @@ func newCanvasThoughtCreateCmd() *cobra.Command {
 		Short: "Create a thought",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(title) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas thought create --board BID [--branch BR] [--parent TID] [--x X --y Y] --kind K --title T [--body B]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas thought create --board BID [--branch BR] " +
+						"[--parent TID] [--x X --y Y] --kind K --title T [--body B]"))
 			}
 			t, err := canvasstore.CreateThought(cmd.Context(), board, canvasstore.ThoughtInput{
 				BranchID: branch, Kind: kind, Title: title, Body: body,
@@ -91,7 +93,7 @@ func newCanvasThoughtCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, t)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
+			writeOut(cmd, "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
 			return nil
 		},
 	}
@@ -116,7 +118,9 @@ func newCanvasThoughtUpdateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id = strings.TrimSpace(id)
 			if id == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas thought update --id ID [--kind K] [--title T] [--body B]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas thought update " +
+						"--id ID [--kind K] [--title T] [--body B]"))
 			}
 			cur, err := canvasstore.GetThought(cmd.Context(), id)
 			if err != nil {
@@ -154,7 +158,7 @@ func newCanvasThoughtUpdateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, t)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
+			writeOut(cmd, "%s  [%s]  %s\n", t.ID, t.Kind, t.Title)
 			return nil
 		},
 	}
@@ -183,7 +187,7 @@ func newCanvasThoughtDeleteCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, map[string]any{"id": strings.TrimSpace(id), "deleted": true})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted %s\n", strings.TrimSpace(id))
+			writeOut(cmd, "deleted %s\n", strings.TrimSpace(id))
 			return nil
 		},
 	}
@@ -198,7 +202,9 @@ func newCanvasThoughtSplitCmd() *cobra.Command {
 		Short: "Split a thought into child thoughts (local-only)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(partsJSON) == "" {
-				return canvasErr(cmd, clierr.Usage(`fabrik: usage: fabrik canvas thought split --thought TID --parts '[{"kind":"idea","title":"A"}]'`))
+				return canvasErr(cmd, clierr.Usage(
+					`fabrik: usage: fabrik canvas thought split --thought TID ` +
+						`--parts '[{"kind":"idea","title":"A"}]'`))
 			}
 			var parts []canvasthink.SplitPart
 			if err := json.Unmarshal([]byte(partsJSON), &parts); err != nil {
@@ -218,7 +224,7 @@ func newCanvasThoughtSplitCmd() *cobra.Command {
 				return canvasOK(cmd, map[string]any{"children": children, "edges": edges})
 			}
 			for _, c := range children {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", c.ID, c.Title)
+				writeOut(cmd, "%s  %s\n", c.ID, c.Title)
 			}
 			return nil
 		},
@@ -248,7 +254,7 @@ func newCanvasThoughtMoveCmd() *cobra.Command {
 			if t.BranchID != nil {
 				br = *t.BranchID
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", t.ID, br)
+			writeOut(cmd, "%s  %s\n", t.ID, br)
 			return nil
 		},
 	}
@@ -276,7 +282,8 @@ func newCanvasEdgeCreateCmd() *cobra.Command {
 		Short: "Create an edge between two thoughts",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas edge create --board BID --from F --to T [--kind K]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas edge create --board BID --from F --to T [--kind K]"))
 			}
 			e, err := canvasstore.CreateEdge(cmd.Context(), board, from, to, kind, autoLinked, confidence)
 			if err != nil {
@@ -285,7 +292,7 @@ func newCanvasEdgeCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, e)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s -> %s\n", e.ID, e.FromID, e.ToID)
+			writeOut(cmd, "%s  %s -> %s\n", e.ID, e.FromID, e.ToID)
 			return nil
 		},
 	}
@@ -313,7 +320,7 @@ func newCanvasEdgeDeleteCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, map[string]any{"id": strings.TrimSpace(id), "deleted": true})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted %s\n", strings.TrimSpace(id))
+			writeOut(cmd, "deleted %s\n", strings.TrimSpace(id))
 			return nil
 		},
 	}

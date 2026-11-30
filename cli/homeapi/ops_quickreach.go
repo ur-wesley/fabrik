@@ -12,10 +12,12 @@ import (
 	"github.com/ur-wesley/fabrik/cli/quickreach"
 )
 
+//nolint:gochecknoglobals // lookup tables are intentionally package-level and read-only after init.
 var quickReachKinds = map[string]bool{
 	"binary": true, "file": true, "image": true, "dir": true, "url": true, "command": true, "stack": true,
 }
 
+//nolint:gochecknoglobals // lookup tables are intentionally package-level and read-only after init.
 var executableExts = map[string]bool{".exe": true, ".lnk": true, ".app": true, ".bat": true, ".cmd": true}
 
 type addGroupArgs struct {
@@ -47,26 +49,53 @@ type qrItemFields struct {
 }
 
 type updateItemArgs struct {
-	ID string `json:"id"`
 	qrItemFields
+	ID string `json:"id"`
+}
+
+// withQuickReachStore opens the store, runs fn, and closes it, folding a
+// close failure into the returned error when fn succeeded.
+func withQuickReachStore(
+	ctx context.Context,
+	fn func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error),
+) (result any, undo *OpCall, err error) {
+	store, err := quickreach.Open(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if cerr := store.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	return fn(ctx, store)
 }
 
 func registerQuickReach(r *Registry) {
-	r.Register(Op{
+	r.Register(listGroupsOp())
+	r.Register(listItemsOp())
+	r.Register(addGroupOp())
+	r.Register(addItemOp())
+	r.Register(updateItemOp())
+	r.Register(removeItemOp())
+	r.Register(removeGroupOp())
+}
+
+func listGroupsOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "listGroups", Signature: "listGroups(): Group[]",
 		Doc: "list Quick Reach groups", Risk: RiskRead,
 		Run: func(ctx context.Context, args json.RawMessage) (any, *OpCall, error) {
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			groups, err := store.ListGroups(ctx)
-			return groups, nil, err
+			return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+				groups, err := store.ListGroups(ctx)
+				return groups, nil, err
+			})
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func listItemsOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "listItems", Signature: "listItems(args?: {group?: string}): Item[]",
 		Doc: "list Quick Reach items, optionally in one group (id or name)", Risk: RiskRead,
 		Run: func(ctx context.Context, args json.RawMessage) (any, *OpCall, error) {
@@ -76,37 +105,13 @@ func registerQuickReach(r *Registry) {
 			if err := decodeArgs(args, &a); err != nil {
 				return nil, nil, err
 			}
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			items, err := store.ListItems(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			if strings.TrimSpace(a.Group) == "" {
-				return items, nil, nil
-			}
-			groups, err := store.ListGroups(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			g, ok := findGroup(groups, a.Group)
-			if !ok {
-				return nil, nil, fmt.Errorf("unknown group %q", a.Group)
-			}
-			out := []quickreach.Item{}
-			for _, it := range items {
-				if it.GroupID == g.ID {
-					out = append(out, it)
-				}
-			}
-			return out, nil, nil
+			return runListItems(ctx, a.Group)
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func addGroupOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "addGroup",
 		Signature: "addGroup(args: {name: string; icon?: string; color?: string}): Group",
 		Doc:       "create a Quick Reach group", Risk: RiskAdditive,
@@ -122,25 +127,28 @@ func registerQuickReach(r *Registry) {
 			if err := decodeArgs(args, &a); err != nil {
 				return nil, nil, err
 			}
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			g, err := store.UpsertGroup(ctx, quickreach.Group{Name: a.Name, Icon: a.Icon, Color: a.Color})
-			if err != nil {
-				return nil, nil, err
-			}
-			undo := mustOpCall("quickreach.removeGroup", map[string]string{"id": g.ID})
-			return g, undo, nil
+			return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+				g, err := store.UpsertGroup(ctx, quickreach.Group{Name: a.Name, Icon: a.Icon, Color: a.Color})
+				if err != nil {
+					return nil, nil, err
+				}
+				undo, err := newOpCall("quickreach.removeGroup", map[string]string{"id": g.ID})
+				if err != nil {
+					return nil, nil, err
+				}
+				return g, undo, nil
+			})
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func addItemOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "addItem",
-		Signature: "addItem(args: {target: string; label?: string; kind?: \"binary\"|\"file\"|\"image\"|\"dir\"|\"url\"|\"command\"; args?: string; working_dir?: string; group?: string; icon?: string}): Item",
-		Doc:       "add a shortcut; kind is inferred from target when omitted; unknown group names are created",
-		Risk:      RiskAdditive,
+		Signature: "addItem(args: {target: string; label?: string; kind?: \"binary\"|\"file\"|\"image\"|" +
+			"\"dir\"|\"url\"|\"command\"; args?: string; working_dir?: string; group?: string; icon?: string}): Item",
+		Doc:  "add a shortcut; kind is inferred from target when omitted; unknown group names are created",
+		Risk: RiskAdditive,
 		Validate: func(raw json.RawMessage) error {
 			var a addItemArgs
 			if err := decodeArgs(raw, &a); err != nil {
@@ -163,44 +171,18 @@ func registerQuickReach(r *Registry) {
 			if err := checkKind(a.Kind); err != nil {
 				return nil, nil, err
 			}
-			kind := a.Kind
-			if kind == "" {
-				kind = inferItemKind(a.Target)
-			}
-			label := strings.TrimSpace(a.Label)
-			if label == "" {
-				label = defaultItemLabel(kind, a.Target)
-			}
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			it := quickreach.Item{
-				Label: label, Kind: kind, Target: a.Target, Args: a.Args,
-				WorkingDir: a.WorkingDir, Icon: a.Icon,
-			}
-			if strings.TrimSpace(a.Group) != "" {
-				gid, err := groupIDByKey(ctx, store, a.Group)
-				if err != nil {
-					return nil, nil, err
-				}
-				it.GroupID = gid
-			}
-			saved, err := store.UpsertItem(ctx, it)
-			if err != nil {
-				return nil, nil, err
-			}
-			undo := mustOpCall("quickreach.removeItem", map[string]string{"id": saved.ID})
-			return saved, undo, nil
+			return runAddItem(ctx, a)
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func updateItemOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "updateItem",
-		Signature: "updateItem(args: {id: string; label?: string; kind?: string; target?: string; args?: string; working_dir?: string; group?: string; icon?: string}): Item",
-		Doc:       "change fields of a Quick Reach item; group \"\" removes it from its group",
-		Risk:      RiskChange,
+		Signature: "updateItem(args: {id: string; label?: string; kind?: string; target?: string; " +
+			"args?: string; working_dir?: string; group?: string; icon?: string}): Item",
+		Doc:  "change fields of a Quick Reach item; group \"\" removes it from its group",
+		Risk: RiskChange,
 		Validate: func(raw json.RawMessage) error {
 			var a updateItemArgs
 			if err := decodeArgs(raw, &a); err != nil {
@@ -234,109 +216,177 @@ func registerQuickReach(r *Registry) {
 					return nil, nil, err
 				}
 			}
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			cur, err := store.GetItem(ctx, a.ID)
-			if err != nil {
-				return nil, nil, fmt.Errorf("quick reach item %q: %w", a.ID, err)
-			}
-			prev := *cur
-			it := *cur
-			setString(&it.Label, a.Label)
-			setString(&it.Kind, a.Kind)
-			setString(&it.Target, a.Target)
-			setString(&it.Args, a.Args)
-			setString(&it.WorkingDir, a.WorkingDir)
-			setString(&it.Icon, a.Icon)
-			if a.Group != nil {
-				if *a.Group == "" {
-					it.GroupID = ""
-				} else {
-					gid, err := groupIDByKey(ctx, store, *a.Group)
-					if err != nil {
-						return nil, nil, err
-					}
-					it.GroupID = gid
-				}
-			}
-			saved, err := store.UpsertItem(ctx, it)
-			if err != nil {
-				return nil, nil, err
-			}
-			undo := mustOpCall("quickreach.updateItem", updateItemArgs{
-				ID: prev.ID,
-				qrItemFields: qrItemFields{
-					Label: &prev.Label, Kind: &prev.Kind, Target: &prev.Target, Args: &prev.Args,
-					WorkingDir: &prev.WorkingDir, Group: &prev.GroupID, Icon: &prev.Icon,
-				},
-			})
-			return saved, undo, nil
+			return runUpdateItem(ctx, a)
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func removeItemOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "removeItem", Signature: "removeItem(args: {id: string}): void",
 		Doc: "remove a Quick Reach item (staged for review)", Risk: RiskDestructive,
-		Summarize: func(raw json.RawMessage) string {
-			var a struct {
-				ID string `json:"id"`
-			}
-			if decodeArgs(raw, &a) != nil {
-				return "Quick Reach › remove item"
-			}
-			return "Quick Reach › remove item " + itemDisplay(a.ID)
-		},
+		Summarize: summarizeRemove("Quick Reach › remove item", itemDisplay),
 		Run: func(ctx context.Context, args json.RawMessage) (any, *OpCall, error) {
-			var a struct {
-				ID string `json:"id"`
-			}
-			if err := decodeArgs(args, &a); err != nil {
-				return nil, nil, err
-			}
-			if strings.TrimSpace(a.ID) == "" {
-				return nil, nil, errors.New("id is required")
-			}
-			store, err := quickreach.Open(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			defer store.Close()
-			return nil, nil, store.DeleteItem(ctx, a.ID)
+			return runRemoveByID(ctx, args, func(ctx context.Context, store *quickreach.Store, id string) error {
+				return store.DeleteItem(ctx, id)
+			})
 		},
-	})
+	}
+}
 
-	r.Register(Op{
+func removeGroupOp() Op {
+	return Op{
 		Namespace: "quickreach", Name: "removeGroup", Signature: "removeGroup(args: {id: string}): void",
 		Doc: "remove a Quick Reach group; its items become ungrouped (staged for review)", Risk: RiskDestructive,
-		Summarize: func(raw json.RawMessage) string {
-			var a struct {
-				ID string `json:"id"`
-			}
-			if decodeArgs(raw, &a) != nil {
-				return "Quick Reach › remove group"
-			}
-			return "Quick Reach › remove group " + groupDisplay(a.ID)
-		},
+		Summarize: summarizeRemove("Quick Reach › remove group", groupDisplay),
 		Run: func(ctx context.Context, args json.RawMessage) (any, *OpCall, error) {
-			var a struct {
-				ID string `json:"id"`
+			return runRemoveByID(ctx, args, func(ctx context.Context, store *quickreach.Store, id string) error {
+				return store.DeleteGroup(ctx, id)
+			})
+		},
+	}
+}
+
+// removeIDArgs is the shared {id} argument of the remove ops.
+type removeIDArgs struct {
+	ID string `json:"id"`
+}
+
+// summarizeRemove builds the Summarize closure for a remove op.
+func summarizeRemove(label string, display func(string) string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		var a removeIDArgs
+		if decodeArgs(raw, &a) != nil {
+			return label
+		}
+		return label + " " + display(a.ID)
+	}
+}
+
+// runRemoveByID decodes an {id} argument, validates it, and deletes via del.
+func runRemoveByID(
+	ctx context.Context,
+	args json.RawMessage,
+	del func(ctx context.Context, store *quickreach.Store, id string) error,
+) (any, *OpCall, error) {
+	return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+		var a removeIDArgs
+		if err := decodeArgs(args, &a); err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(a.ID) == "" {
+			return nil, nil, errors.New("id is required")
+		}
+		return nil, nil, del(ctx, store, a.ID)
+	})
+}
+
+// runListItems lists items, optionally filtered to one group (id or name).
+func runListItems(ctx context.Context, group string) (any, *OpCall, error) {
+	return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+		items, err := store.ListItems(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(group) == "" {
+			return items, nil, nil
+		}
+		groups, err := store.ListGroups(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		g, ok := findGroup(groups, group)
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown group %q", group)
+		}
+		out := []quickreach.Item{}
+		for _, it := range items {
+			if it.GroupID == g.ID {
+				out = append(out, it)
 			}
-			if err := decodeArgs(args, &a); err != nil {
-				return nil, nil, err
-			}
-			if strings.TrimSpace(a.ID) == "" {
-				return nil, nil, errors.New("id is required")
-			}
-			store, err := quickreach.Open(ctx)
+		}
+		return out, nil, nil
+	})
+}
+
+// runAddItem validates a and stores the new item, resolving its group,
+// kind, and label defaults.
+func runAddItem(ctx context.Context, a addItemArgs) (any, *OpCall, error) {
+	return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+		kind := a.Kind
+		if kind == "" {
+			kind = inferItemKind(a.Target)
+		}
+		label := strings.TrimSpace(a.Label)
+		if label == "" {
+			label = defaultItemLabel(kind, a.Target)
+		}
+		it := quickreach.Item{
+			Label: label, Kind: kind, Target: a.Target, Args: a.Args,
+			WorkingDir: a.WorkingDir, Icon: a.Icon,
+		}
+		if strings.TrimSpace(a.Group) != "" {
+			groupID, err := groupIDByKey(ctx, store, a.Group)
 			if err != nil {
 				return nil, nil, err
 			}
-			defer store.Close()
-			return nil, nil, store.DeleteGroup(ctx, a.ID)
-		},
+			it.GroupID = groupID
+		}
+		saved, err := store.UpsertItem(ctx, it)
+		if err != nil {
+			return nil, nil, err
+		}
+		undo, err := newOpCall("quickreach.removeItem", map[string]string{"id": saved.ID})
+		if err != nil {
+			return nil, nil, err
+		}
+		return saved, undo, nil
+	})
+}
+
+// runUpdateItem applies the set fields of a to the stored item and records
+// an undo call restoring the previous values.
+func runUpdateItem(ctx context.Context, a updateItemArgs) (any, *OpCall, error) {
+	return withQuickReachStore(ctx, func(ctx context.Context, store *quickreach.Store) (any, *OpCall, error) {
+		cur, err := store.GetItem(ctx, a.ID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("quick reach item %q: %w", a.ID, err)
+		}
+		prev := *cur
+		it := *cur
+		setString(&it.Label, a.Label)
+		setString(&it.Kind, a.Kind)
+		setString(&it.Target, a.Target)
+		setString(&it.Args, a.Args)
+		setString(&it.WorkingDir, a.WorkingDir)
+		setString(&it.Icon, a.Icon)
+		if a.Group != nil {
+			if *a.Group == "" {
+				it.GroupID = ""
+			} else {
+				var groupID string
+				groupID, err = groupIDByKey(ctx, store, *a.Group)
+				if err != nil {
+					return nil, nil, err
+				}
+				it.GroupID = groupID
+			}
+		}
+		saved, err := store.UpsertItem(ctx, it)
+		if err != nil {
+			return nil, nil, err
+		}
+		undo, err := newOpCall("quickreach.updateItem", updateItemArgs{
+			ID: prev.ID,
+			qrItemFields: qrItemFields{
+				Label: &prev.Label, Kind: &prev.Kind, Target: &prev.Target, Args: &prev.Args,
+				WorkingDir: &prev.WorkingDir, Group: &prev.GroupID, Icon: &prev.Icon,
+			},
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return saved, undo, nil
 	})
 }
 
@@ -440,8 +490,10 @@ func itemDisplay(id string) string {
 	if err != nil {
 		return id
 	}
-	defer store.Close()
 	it, err := store.GetItem(context.Background(), id)
+	if cerr := store.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
 	if err != nil || strings.TrimSpace(it.Label) == "" {
 		return id
 	}
@@ -454,8 +506,10 @@ func groupDisplay(id string) string {
 	if err != nil {
 		return id
 	}
-	defer store.Close()
 	groups, err := store.ListGroups(context.Background())
+	if cerr := store.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
 	if err != nil {
 		return id
 	}
@@ -486,12 +540,13 @@ func summarizeAddItem(raw json.RawMessage) string {
 	return fmt.Sprintf("%s › add %q", prefix, display)
 }
 
-// mustOpCall builds an undo call. The arguments are plain values, so
-// marshalling cannot fail.
-func mustOpCall(op string, args any) *OpCall {
+// newOpCall builds an undo call. The arguments are plain values, so
+// marshalling them cannot fail in practice; the error return keeps the
+// failure mode explicit instead of panicking.
+func newOpCall(op string, args any) (*OpCall, error) {
 	b, err := json.Marshal(args)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
-	return &OpCall{Op: op, Args: b}
+	return &OpCall{Op: op, Args: b}, nil
 }

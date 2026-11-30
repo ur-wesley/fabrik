@@ -30,11 +30,11 @@ type ExecOptions struct {
 
 // ExecResult is the outcome of running a script.
 type ExecResult struct {
-	OK        bool       `json:"ok"`
 	Result    any        `json:"result,omitempty"`
-	Logs      []string   `json:"logs"`
-	Error     string     `json:"error,omitempty"`
 	ChangeSet *ChangeSet `json:"change_set,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	Logs      []string   `json:"logs"`
+	OK        bool       `json:"ok"`
 }
 
 // execState is the per-run state shared by the bound JS functions.
@@ -42,12 +42,12 @@ type ExecResult struct {
 type execState struct {
 	ctx      context.Context
 	vm       *goja.Runtime
+	logs     []string
+	changes  []Change
 	max      int
 	calls    int
-	logs     []string
 	logBytes int
 	logCut   bool
-	changes  []Change
 }
 
 // addLog records one console line. Once the line or byte cap is reached, later
@@ -79,31 +79,9 @@ func Exec(ctx context.Context, reg *Registry, code string, opts ExecOptions) Exe
 
 	vm := goja.New()
 	st := &execState{ctx: ctx, vm: vm, max: opts.MaxCalls, logs: []string{}}
-
-	fabrik := vm.NewObject()
-	nsObjs := map[string]*goja.Object{}
-	for _, name := range reg.sortedNames() {
-		op := reg.ops[name]
-		nsObj, ok := nsObjs[op.Namespace]
-		if !ok {
-			nsObj = vm.NewObject()
-			nsObjs[op.Namespace] = nsObj
-			_ = fabrik.Set(op.Namespace, nsObj)
-		}
-		_ = nsObj.Set(op.Name, st.bind(op))
+	if err := bindRegistry(vm, reg, st); err != nil {
+		return ExecResult{Error: "internal error: " + err.Error(), Logs: st.logs}
 	}
-	_ = vm.Set("fabrik", fabrik)
-
-	console := vm.NewObject()
-	_ = console.Set("log", func(call goja.FunctionCall) goja.Value {
-		parts := make([]string, 0, len(call.Arguments))
-		for _, a := range call.Arguments {
-			parts = append(parts, a.String())
-		}
-		st.addLog(strings.Join(parts, " "))
-		return goja.Undefined()
-	})
-	_ = vm.Set("console", console)
 
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(opts.Timeout, func() {
@@ -132,24 +110,12 @@ func Exec(ctx context.Context, reg *Registry, code string, opts ExecOptions) Exe
 	case err != nil:
 		res.Error = err.Error()
 	default:
-		p, ok := v.Export().(*goja.Promise)
-		if !ok {
-			res.Error = "internal error: script did not produce a promise"
-			break
-		}
-		switch p.State() {
-		case goja.PromiseStateFulfilled:
-			plain, perr := plainJSON(p.Result().Export())
-			if perr != nil {
-				res.Error = perr.Error()
-				break
-			}
+		plain, msg := settlePromise(v)
+		if msg != "" {
+			res.Error = msg
+		} else {
 			res.OK = true
 			res.Result = truncateResult(plain)
-		case goja.PromiseStateRejected:
-			res.Error = p.Result().String()
-		default:
-			res.Error = "script did not complete (pending promise)"
 		}
 	}
 	res.Logs = st.logs
@@ -169,64 +135,105 @@ func Exec(ctx context.Context, reg *Registry, code string, opts ExecOptions) Exe
 	return res
 }
 
+// bindRegistry exposes every registered op as fabrik.<namespace>.<name> and
+// installs the console.log capture on vm.
+func bindRegistry(vm *goja.Runtime, reg *Registry, st *execState) error {
+	fabrik := vm.NewObject()
+	nsObjs := map[string]*goja.Object{}
+	for _, name := range reg.sortedNames() {
+		op := reg.ops[name]
+		nsObj, ok := nsObjs[op.Namespace]
+		if !ok {
+			nsObj = vm.NewObject()
+			nsObjs[op.Namespace] = nsObj
+			if err := fabrik.Set(op.Namespace, nsObj); err != nil {
+				return err
+			}
+		}
+		if err := nsObj.Set(op.Name, st.bind(op)); err != nil {
+			return err
+		}
+	}
+	if err := vm.Set("fabrik", fabrik); err != nil {
+		return err
+	}
+
+	console := vm.NewObject()
+	if err := console.Set("log", func(call goja.FunctionCall) goja.Value {
+		parts := make([]string, 0, len(call.Arguments))
+		for _, a := range call.Arguments {
+			parts = append(parts, a.String())
+		}
+		st.addLog(strings.Join(parts, " "))
+		return goja.Undefined()
+	}); err != nil {
+		return err
+	}
+	return vm.Set("console", console)
+}
+
+// settlePromise converts the settled promise value into the script result,
+// returning a non-empty message when the script failed.
+func settlePromise(v goja.Value) (result any, errMsg string) {
+	p, ok := v.Export().(*goja.Promise)
+	if !ok {
+		return nil, "internal error: script did not produce a promise"
+	}
+	switch p.State() {
+	case goja.PromiseStateFulfilled:
+		plain, err := plainJSON(p.Result().Export())
+		if err != nil {
+			return nil, err.Error()
+		}
+		return plain, ""
+	case goja.PromiseStateRejected:
+		return nil, p.Result().String()
+	case goja.PromiseStatePending:
+		return nil, "script did not complete (pending promise)"
+	default:
+		return nil, "script did not complete (pending promise)"
+	}
+}
+
+// throwJS throws v as the script-visible exception from a bound op. Native
+// goja callbacks cannot return errors to the script; panicking with a goja
+// value is the documented throw mechanism and the VM recovers it into a throw.
+func throwJS(v goja.Value) goja.Value {
+	panic(v) //nolint:forbidigo // panic is goja's exception mechanism; the VM recovers it into a script throw.
+}
+
 // bind wraps op as a synchronous JS function taking at most one argument.
 func (st *execState) bind(op Op) func(goja.FunctionCall) goja.Value {
 	vm := st.vm
 	return func(call goja.FunctionCall) goja.Value {
 		st.calls++
 		if st.calls > st.max {
-			panic(vm.NewTypeError(fmt.Sprintf("too many fabrik calls (limit %d)", st.max)))
+			return throwJS(vm.NewTypeError(fmt.Sprintf("too many fabrik calls (limit %d)", st.max)))
 		}
 		var args json.RawMessage
 		if len(call.Arguments) > 0 {
 			b, err := json.Marshal(call.Arguments[0].Export())
 			if err != nil {
-				panic(vm.NewGoError(err))
+				return throwJS(vm.NewGoError(err))
 			}
 			args = b
 		}
 		if op.Validate != nil {
 			if err := callGuarded(op, func() error { return op.Validate(args) }); err != nil {
-				panic(vm.NewGoError(err))
+				return throwJS(vm.NewGoError(err))
 			}
 		}
 		summary := op.FullName()
 		if op.Summarize != nil {
 			var s string
 			if err := callGuarded(op, func() error { s = op.Summarize(args); return nil }); err != nil {
-				panic(vm.NewGoError(err))
+				return throwJS(vm.NewGoError(err))
 			}
 			summary = s
 		}
 
 		if op.Risk == RiskRead || op.Risk == RiskAdditive {
-			var result any
-			var undo *OpCall
-			err := callGuarded(op, func() error {
-				var e error
-				result, undo, e = op.Run(st.ctx, args)
-				return e
-			})
-			if err != nil {
-				if op.Risk == RiskAdditive {
-					st.changes = append(st.changes, Change{
-						Op: op.FullName(), Args: args, Summary: summary, Risk: op.Risk,
-						Status: ChangeFailed, Error: err.Error(),
-					})
-				}
-				panic(vm.NewGoError(err))
-			}
-			plain, err := plainJSON(result)
-			if err != nil {
-				panic(vm.NewGoError(err))
-			}
-			if op.Risk == RiskAdditive {
-				st.changes = append(st.changes, Change{
-					Op: op.FullName(), Args: args, Summary: summary, Risk: op.Risk,
-					Status: ChangeApplied, Result: plain, Undo: undo,
-				})
-			}
-			return vm.ToValue(plain)
+			return st.callImmediate(op, args, summary)
 		}
 
 		// change / destructive: stage only.
@@ -236,6 +243,39 @@ func (st *execState) bind(op Op) func(goja.FunctionCall) goja.Value {
 		})
 		return vm.ToValue(map[string]any{"staged": true, "summary": summary})
 	}
+}
+
+// callImmediate runs read and additive ops synchronously, recording the
+// additive outcome in the change set. Failures throw into the script.
+func (st *execState) callImmediate(op Op, args json.RawMessage, summary string) goja.Value {
+	vm := st.vm
+	var result any
+	var undo *OpCall
+	err := callGuarded(op, func() error {
+		var e error
+		result, undo, e = op.Run(st.ctx, args)
+		return e
+	})
+	if err != nil {
+		if op.Risk == RiskAdditive {
+			st.changes = append(st.changes, Change{
+				Op: op.FullName(), Args: args, Summary: summary, Risk: op.Risk,
+				Status: ChangeFailed, Error: err.Error(),
+			})
+		}
+		return throwJS(vm.NewGoError(err))
+	}
+	plain, err := plainJSON(result)
+	if err != nil {
+		return throwJS(vm.NewGoError(err))
+	}
+	if op.Risk == RiskAdditive {
+		st.changes = append(st.changes, Change{
+			Op: op.FullName(), Args: args, Summary: summary, Risk: op.Risk,
+			Status: ChangeApplied, Result: plain, Undo: undo,
+		})
+	}
+	return vm.ToValue(plain)
 }
 
 // callGuarded runs fn for op and converts a Go panic inside op code into an
@@ -270,7 +310,9 @@ func truncateResult(v any) any {
 
 func newChangeSetID() string {
 	var b [3]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("cs_%d", time.Now().UnixNano())
+	}
 	return fmt.Sprintf("cs_%d_%s", time.Now().UnixNano(), hex.EncodeToString(b[:]))
 }
 

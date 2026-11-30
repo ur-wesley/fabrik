@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -146,7 +147,8 @@ func (s *Store) List(ctx context.Context, statusFilter string) ([]Issue, error) 
 // ListFiltered returns issues matching all non-empty fields of f.
 func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Issue, error) {
 	q := `SELECT i.id, i.title, i.body, i.acceptance, i.status, i.priority, i.kind, i.assignee,
-			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, ` + issueReadySQL + ` AS ready_flag
+			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, ` +
+		issueReadySQL + ` AS ready_flag
 		FROM issues i`
 	var clauses []string
 	var args []any
@@ -173,6 +175,7 @@ func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Issue, error)
 		clauses = append(clauses, `i.kind IN ('task', 'chore')`)
 	}
 	if len(clauses) > 0 {
+		//nolint:gosec // G202: clauses are fixed literals; values stay in `?` parameters.
 		q += ` WHERE ` + strings.Join(clauses, ` AND `)
 	}
 	q += ` ORDER BY i.priority ASC, i.id ASC`
@@ -181,14 +184,14 @@ func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Issue, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 
 	wantLabel := strings.ToLower(strings.TrimSpace(f.Label))
 	var out []Issue
 	for rows.Next() {
-		i, err := scanIssueWithReady(rows)
-		if err != nil {
-			return nil, err
+		i, serr := scanIssueWithReady(rows)
+		if serr != nil {
+			return nil, serr
 		}
 		if wantLabel != "" && !hasLabel(i.Labels, wantLabel) {
 			continue
@@ -243,14 +246,16 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 		closedVal = sql.NullString{String: ts, Valid: true}
 	}
 	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issues (id, title, body, acceptance, status, priority, kind, parent_id, labels, reporter, created_at, updated_at, closed_at)
+		INSERT INTO issues (id, title, body, acceptance, status, priority, kind,
+			parent_id, labels, reporter, created_at, updated_at, closed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind, parentVal, labelsJSON, reporterVal, ts, ts, closedVal)
+	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind,
+		parentVal, labelsJSON, reporterVal, ts, ts, closedVal)
 	if err != nil {
 		return Issue{}, err
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue create %s", id)); err != nil {
-		return Issue{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue create %s", id)); cerr != nil {
+		return Issue{}, cerr
 	}
 	return Issue{
 		ID: id, Title: in.Title, Body: in.Body, Acceptance: in.Acceptance,
@@ -268,7 +273,7 @@ func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
 		FROM issues WHERE id = ?
 	`, id)
 	i, err := scanIssue(row, false)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Issue{}, ErrNotFound
 	}
 	if err != nil {
@@ -310,12 +315,12 @@ func (s *Store) loadRefs(ctx context.Context, q string, id string) ([]IssueRef, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []IssueRef
 	for rows.Next() {
 		var r IssueRef
-		if err := rows.Scan(&r.ID, &r.Title, &r.Status, &r.Priority, &r.Kind); err != nil {
-			return nil, err
+		if serr := rows.Scan(&r.ID, &r.Title, &r.Status, &r.Priority, &r.Kind); serr != nil {
+			return nil, serr
 		}
 		out = append(out, r)
 	}
@@ -360,12 +365,12 @@ func (s *Store) loadNotes(ctx context.Context, id string) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Note
 	for rows.Next() {
 		var n Note
-		if err := rows.Scan(&n.ID, &n.Body, &n.CreatedAt); err != nil {
-			return nil, err
+		if serr := rows.Scan(&n.ID, &n.Body, &n.CreatedAt); serr != nil {
+			return nil, serr
 		}
 		out = append(out, n)
 	}
@@ -386,12 +391,12 @@ func (s *Store) IssueDeps(ctx context.Context) ([]Dep, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Dep
 	for rows.Next() {
 		var d Dep
-		if err := rows.Scan(&d.BlockerID, &d.BlockedID, &d.Kind); err != nil {
-			return nil, err
+		if serr := rows.Scan(&d.BlockerID, &d.BlockedID, &d.Kind); serr != nil {
+			return nil, serr
 		}
 		out = append(out, d)
 	}
@@ -403,10 +408,12 @@ func (s *Store) IssueDeps(ctx context.Context) ([]Dep, error) {
 
 // CountIssues returns counts of unfinished (not done/cancelled) and finished issues.
 func (s *Store) CountIssues(ctx context.Context) (unfinished, done int, err error) {
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status NOT IN ('done', 'cancelled')`).Scan(&unfinished)
+	err = s.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM issues WHERE status NOT IN ('done', 'cancelled')`).Scan(&unfinished)
 	if err != nil {
 		return 0, 0, err
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM issues WHERE status IN ('done', 'cancelled')`).Scan(&done)
+	err = s.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM issues WHERE status IN ('done', 'cancelled')`).Scan(&done)
 	return unfinished, done, err
 }

@@ -19,7 +19,14 @@ and registers the fabrik MCP server for Cursor, OpenCode, Pi, Antigravity, Gemin
 	root.SetVersionTemplate("fabrik {{.Version}}\n")
 	root.PersistentFlags().BoolP("version", "v", false, "print CLI version")
 	root.PersistentFlags().StringVarP(&repoDirFlag, "C", "C", "", "repo directory (default: walk up for issue store)")
-	root.AddCommand(newSetupCmd(), newInitCmd(), newResetCmd(), newCheckCmd(), newUpdateDepsCmd(), newVersionCmd(), newSelfUpdateCmd(), newShowCmd(), newListCmd(), newRunCmd(), newLoopCmd(), newMigrateCmd(), newListenCmd(), newMemCmd(), newIssueCmd(), newGraphCmd(), newWikiCmd(), newMCPCmd(), newUsageCmd(), newVcCmd(), newSyncCmd(), newHistoryCmd(), newExportCmd(), newCanvasCmd(), newFlowCmd(), newHomeCmd())
+	root.AddCommand(
+		newSetupCmd(), newInitCmd(), newResetCmd(), newCheckCmd(), newUpdateDepsCmd(),
+		newVersionCmd(), newSelfUpdateCmd(), newShowCmd(), newListCmd(), newRunCmd(),
+		newLoopCmd(), newMigrateCmd(), newListenCmd(), newMemCmd(), newIssueCmd(),
+		newGraphCmd(), newWikiCmd(), newMCPCmd(), newUsageCmd(), newVcCmd(),
+		newSyncCmd(), newHistoryCmd(), newExportCmd(), newCanvasCmd(), newFlowCmd(),
+		newHomeCmd(),
+	)
 	_ = ui.OK
 	return root
 }

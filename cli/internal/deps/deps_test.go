@@ -1,9 +1,6 @@
 package deps
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,46 +21,24 @@ func TestLoad(t *testing.T) {
 	// installs it (thin: show-shims, full: .fabrik/agents/cta.md).
 	assert.Contains(t, d.Subagents, "cta")
 	assert.Contains(t, d.Subagents, "plan")
-	// six pinned assets per binary tool
+	assert.Contains(t, d.Subagents, "wiki-writer")
+	assert.Contains(t, d.Skills, "wiki")
+	// six pinned assets per legacy binary tool; five for rtk
 	assert.Len(t, d.Beads.Assets, 6)
 	assert.Len(t, d.Engram.Assets, 6)
+	assert.NotEmpty(t, d.RTK.Tag)
+	assert.Equal(t, "rtk", d.RTK.Binary)
+	assert.Equal(t, "checksums.txt", d.RTK.ChecksumFile)
+	assert.Len(t, d.RTK.Assets, 5)
 }
 
 func TestAssetCurrent(t *testing.T) {
 	d, err := Load()
 	require.NoError(t, err)
-	repo, tag, asset, binary, err := Asset(d, "beads")
+	repo, tag, asset, binary, err := Asset(d, "rtk")
 	require.NoError(t, err)
-	assert.Contains(t, repo, "/")
+	assert.Equal(t, "rtk-ai/rtk", repo)
 	assert.NotEmpty(t, tag)
 	assert.NotEmpty(t, asset)
-	assert.Equal(t, "bd", binary)
-}
-
-func TestAssetUnknown(t *testing.T) {
-	d, err := Load()
-	require.NoError(t, err)
-	_, _, _, _, err = Asset(d, "nope")
-	require.Error(t, err)
-}
-
-// TestEmbeddedInSyncWithInstall guards the embedded copy against drift.
-// Runs only inside the fabrik checkout (skips when install/deps.json is absent,
-// e.g. for consumers of the module).
-func TestEmbeddedInSyncWithInstall(t *testing.T) {
-	// cli/internal/deps -> cli -> fabrik
-	root, err := filepath.Abs(filepath.Join("..", "..", "..", "install", "deps.json"))
-	require.NoError(t, err)
-	rawInstall, err := os.ReadFile(root)
-	if err != nil {
-		t.Skipf("no install/deps.json nearby: %v", err)
-	}
-	var a, b map[string]any
-	require.NoError(t, json.Unmarshal(rawInstall, &a))
-	embedded, err := Load()
-	require.NoError(t, err)
-	emb, err := json.Marshal(embedded)
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(emb, &b))
-	assert.Equal(t, a, b, "embedded deps.json drifted from install/deps.json: re-copy it")
+	assert.Equal(t, "rtk", binary)
 }

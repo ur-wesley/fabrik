@@ -22,7 +22,10 @@ func NewEvent(topic, repo string) Event {
 }
 
 func (e Event) JSONLine() []byte {
-	b, _ := json.Marshal(e)
+	b, err := json.Marshal(e)
+	if err != nil {
+		return []byte("{}")
+	}
 	return b
 }
 

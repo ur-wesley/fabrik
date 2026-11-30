@@ -70,7 +70,10 @@ func pageSymbols(facts *RepoFacts, files []string) []SymbolRef {
 	}
 	out := make([]SymbolRef, 0, len(nodes))
 	for _, n := range nodes {
-		out = append(out, SymbolRef{Name: n.Name, Kind: n.Kind, Path: n.Path, Signature: n.Signature, Doc: n.Doc, Line: n.Line, EndLine: n.Endline})
+		out = append(out, SymbolRef{
+			Name: n.Name, Kind: n.Kind, Path: n.Path, Signature: n.Signature,
+			Doc: n.Doc, Line: n.Line, EndLine: n.Endline,
+		})
 	}
 	return out
 }

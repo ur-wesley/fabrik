@@ -25,24 +25,24 @@ func (s *Store) depWouldCycle(ctx context.Context, blocked, blocker string) (str
 		var next []string
 		for rows.Next() {
 			var bid string
-			if err := rows.Scan(&bid); err != nil {
-				_ = rows.Close()
-				return "", err
+			if serr := rows.Scan(&bid); serr != nil {
+				closeQuiet(rows)
+				return "", serr
 			}
 			next = append(next, bid)
 		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return "", err
+		if rerr := rows.Err(); rerr != nil {
+			closeQuiet(rows)
+			return "", rerr
 		}
+		closeQuiet(rows)
 		for _, bid := range next {
 			if bid == blocked {
 				return blocked, nil
 			}
-			c, err := dfs(bid)
-			if err != nil {
-				return "", err
+			c, cerr := dfs(bid)
+			if cerr != nil {
+				return "", cerr
 			}
 			if c != "" {
 				return c, nil
@@ -83,19 +83,19 @@ func (s *Store) Dep(ctx context.Context, blocked, blocker, kind string) (DepResu
 		return DepResult{}, err
 	}
 	if exists > 0 {
-		i, err := s.Get(ctx, blocked)
-		if err != nil {
-			return DepResult{}, err
+		blockedIssue, gerr := s.Get(ctx, blocked)
+		if gerr != nil {
+			return DepResult{}, gerr
 		}
-		return DepResult{Issue: i, AlreadyExists: true}, nil
+		return DepResult{Issue: blockedIssue, AlreadyExists: true}, nil
 	}
 	if kind == "blocks" {
-		c, err := s.depWouldCycle(ctx, blocked, blocker)
-		if err != nil {
-			return DepResult{}, err
+		cyc, cerr := s.depWouldCycle(ctx, blocked, blocker)
+		if cerr != nil {
+			return DepResult{}, cerr
 		}
-		if c != "" {
-			return DepResult{}, &ErrDepCycle{ID: c}
+		if cyc != "" {
+			return DepResult{}, &ErrDepCycle{ID: cyc}
 		}
 	}
 	_, err = s.DB.ExecContext(ctx, `
@@ -106,29 +106,38 @@ func (s *Store) Dep(ctx context.Context, blocked, blocker, kind string) (DepResu
 	}
 	ts := nowRFC3339()
 	if kind == "blocks" {
-		var blockerStatus, blockedStatus string
-		if err = s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocker).Scan(&blockerStatus); err != nil {
-			return DepResult{}, err
-		}
-		if err = s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&blockedStatus); err != nil {
-			return DepResult{}, err
-		}
-		if blockerStatus != "done" && blockedStatus == "open" {
-			if _, err = s.DB.ExecContext(ctx, `
-				UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?
-			`, ts, blocked); err != nil {
-				return DepResult{}, err
-			}
+		if merr := s.markBlockedOnDep(ctx, blocked, blocker, ts); merr != nil {
+			return DepResult{}, merr
 		}
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue dep %s %s", blocked, blocker)); err != nil {
-		return DepResult{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue dep %s %s", blocked, blocker)); cerr != nil {
+		return DepResult{}, cerr
 	}
-	i, err := s.Get(ctx, blocked)
-	if err != nil {
-		return DepResult{}, err
+	inew, ierr := s.Get(ctx, blocked)
+	if ierr != nil {
+		return DepResult{}, ierr
 	}
-	return DepResult{Issue: i, AlreadyExists: false}, nil
+	return DepResult{Issue: inew, AlreadyExists: false}, nil
+}
+
+// statusByID reads a single issue status; kind and table are fixed.
+const statusByID = `SELECT status FROM issues WHERE id = ?`
+
+func (s *Store) markBlockedOnDep(ctx context.Context, blocked, blocker, ts string) error {
+	var blockerStatus, blockedStatus string
+	if err := s.DB.QueryRowContext(ctx, statusByID, blocker).Scan(&blockerStatus); err != nil {
+		return err
+	}
+	if err := s.DB.QueryRowContext(ctx, statusByID, blocked).Scan(&blockedStatus); err != nil {
+		return err
+	}
+	if blockerStatus == "done" || blockedStatus != "open" {
+		return nil
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?
+	`, ts, blocked)
+	return err
 }
 
 func (s *Store) Note(ctx context.Context, issueID, body string) (Note, error) {
@@ -159,8 +168,8 @@ func (s *Store) Note(ctx context.Context, issueID, body string) (Note, error) {
 	if _, err = s.DB.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID); err != nil {
 		return Note{}, err
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue note %s", id)); err != nil {
-		return Note{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue note %s", id)); cerr != nil {
+		return Note{}, cerr
 	}
 	return Note{ID: id, IssueID: issueID, Body: body, CreatedAt: ts}, nil
 }

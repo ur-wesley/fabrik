@@ -19,11 +19,11 @@ func connectTestClient(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ss.Close() })
+	t.Cleanup(func() { closeQuiet(ss) })
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil)
 	cs, err := c.Connect(t.Context(), ct, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = cs.Close() })
+	t.Cleanup(func() { closeQuiet(cs) })
 	return cs
 }
 
@@ -103,7 +103,11 @@ func TestGraphSmartNotIndexed(t *testing.T) {
 	prev, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(dir))
-	t.Cleanup(func() { _ = os.Chdir(prev) })
+	t.Cleanup(func() {
+		if cerr := os.Chdir(prev); cerr != nil {
+			t.Logf("restore working directory: %v", cerr)
+		}
+	})
 
 	srv := NewServer()
 	cs := connectTestClient(t, srv)

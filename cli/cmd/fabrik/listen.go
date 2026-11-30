@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -36,22 +35,26 @@ func newListenCmd() *cobra.Command {
 			cfg := srv.Config()
 			line, err := json.Marshal(cfg)
 			if err != nil {
-				_ = srv.Close()
+				closeQuiet(srv)
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(line))
+			writeOutLn(cmd, string(line))
 
 			sigCh := make(chan os.Signal, 1)
 			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+			defer signal.Stop(sigCh)
 			errCh := make(chan error, 1)
 			go func() { errCh <- srv.Serve() }()
 
 			select {
 			case <-sigCh:
-				_ = srv.Close()
+				closeQuiet(srv)
+				return nil
+			case <-cmd.Context().Done():
+				closeQuiet(srv)
 				return nil
 			case err := <-errCh:
-				_ = srv.Close()
+				closeQuiet(srv)
 				if err != nil && !errors.Is(err, http.ErrServerClosed) {
 					return err
 				}
@@ -61,6 +64,7 @@ func newListenCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:0", "loopback listen address")
 	cmd.Flags().BoolVar(&jsonOnly, "json", false, "machine-readable output (print config JSON only)")
-	_ = jsonOnly // same single JSON line is printed either way; flag exists for spec compat, no extra human text is printed
+	// jsonOnly is spec-compat: the single JSON line is always printed.
+	_ = jsonOnly
 	return cmd
 }

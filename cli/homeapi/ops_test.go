@@ -98,7 +98,9 @@ func TestQuickReachAddItemViaExec(t *testing.T) {
 	if len(groups) != 1 || groups[0].Name != "Links" {
 		t.Fatalf("groups = %+v, want one group Links", groups)
 	}
-	_ = store.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := UndoChangeSet(ctx, reg, res.ChangeSet.ID); err != nil {
 		t.Fatalf("undo: %v", err)
@@ -119,7 +121,9 @@ func TestQuickReachRemoveIsStaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = store.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	res := Exec(ctx, Default(), `return fabrik.quickreach.removeItem({id: '`+it.ID+`'})`, ExecOptions{})
 	if !res.OK || res.ChangeSet == nil {
@@ -142,7 +146,11 @@ func itemCount(t *testing.T, dbPath string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if cerr := store.Close(); cerr != nil {
+			t.Errorf("close quick reach store: %v", cerr)
+		}
+	}()
 	items, err := store.ListItems(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +188,8 @@ func TestKindInference(t *testing.T) {
 func TestSettingsSetRefusesSecrets(t *testing.T) {
 	isolateHomeEnv(t)
 	ctx := context.Background()
-	res := Exec(ctx, Default(), `return fabrik.settings.set({path:'acp.providers.opencode.api_key', value:'x'})`, ExecOptions{})
+	res := Exec(ctx, Default(),
+		`return fabrik.settings.set({path:'acp.providers.opencode.api_key', value:'x'})`, ExecOptions{})
 	if res.OK {
 		t.Fatalf("OK=true, want refusal")
 	}
@@ -199,7 +208,8 @@ func TestSettingsSetRefusesSecrets(t *testing.T) {
 func TestSettingsSetStagesAndApplies(t *testing.T) {
 	isolateHomeEnv(t)
 	ctx := context.Background()
-	res := Exec(ctx, Default(), `return fabrik.settings.set({path:'acp.default_provider', value:'opencode'})`, ExecOptions{})
+	res := Exec(ctx, Default(),
+		`return fabrik.settings.set({path:'acp.default_provider', value:'opencode'})`, ExecOptions{})
 	if !res.OK || res.ChangeSet == nil {
 		t.Fatalf("settings.set: OK=%v err=%q", res.OK, res.Error)
 	}
@@ -233,10 +243,12 @@ func TestDocsListAndRead(t *testing.T) {
 	if !ok {
 		t.Fatalf("Result type = %T", res.Result)
 	}
-	if n, _ := m["n"].(float64); n < 1 {
+	n, ok := m["n"].(float64)
+	if !ok || n < 1 {
 		t.Fatalf("docs.list empty")
 	}
-	if text, _ := m["text"].(string); strings.TrimSpace(text) == "" {
+	text, ok := m["text"].(string)
+	if !ok || strings.TrimSpace(text) == "" {
 		t.Fatalf("docs.read returned empty text for %v", m["first"])
 	}
 }
@@ -252,12 +264,19 @@ func TestIssuesRequireExistingRepo(t *testing.T) {
 
 func TestSystemInfoAndSettingsGet(t *testing.T) {
 	isolateHomeEnv(t)
-	res := Exec(context.Background(), Default(), `return {info: fabrik.system.info(), cfg: fabrik.settings.get()}`, ExecOptions{})
+	res := Exec(context.Background(), Default(),
+		`return {info: fabrik.system.info(), cfg: fabrik.settings.get()}`, ExecOptions{})
 	if !res.OK {
 		t.Fatalf("OK=false, Error=%q", res.Error)
 	}
-	m, _ := res.Result.(map[string]any)
-	info, _ := m["info"].(map[string]any)
+	m, ok := res.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("settings.get result type = %T, want object", res.Result)
+	}
+	info, ok := m["info"].(map[string]any)
+	if !ok {
+		t.Fatalf("system.info result type = %T, want object", m["info"])
+	}
 	if _, ok := info["quick_reach_db"]; !ok {
 		t.Errorf("system.info missing quick_reach_db: %v", info)
 	}
@@ -283,8 +302,8 @@ func TestSettingsGetMasksProviderEnv(t *testing.T) {
 	dm := cfg.Decision.Models[canvasstore.DecisionModelJev]
 	dm.APIKey = "sk-decision-real"
 	cfg.Decision.Models[canvasstore.DecisionModelJev] = dm
-	if _, err := canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg}); err != nil {
-		t.Fatal(err)
+	if _, serr := canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg}); serr != nil {
+		t.Fatal(serr)
 	}
 
 	res := Exec(ctx, Default(), `return fabrik.settings.get()`, ExecOptions{})
@@ -321,7 +340,8 @@ func TestSettingsGetMasksProviderEnv(t *testing.T) {
 func TestIssuesListDoesNotCreateStore(t *testing.T) {
 	isolateHomeEnv(t)
 	repo := t.TempDir()
-	res := Exec(context.Background(), Default(), `return fabrik.issues.list({repo: '`+filepath.ToSlash(repo)+`'})`, ExecOptions{})
+	script := `return fabrik.issues.list({repo: '` + filepath.ToSlash(repo) + `'})`
+	res := Exec(context.Background(), Default(), script, ExecOptions{})
 	if res.OK {
 		t.Fatalf("OK=true for repo without issue store, want error")
 	}

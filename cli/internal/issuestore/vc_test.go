@@ -23,13 +23,13 @@ func openTestGitStore(t *testing.T) *Store {
 	ctx := context.Background()
 	st, err := Open(ctx, dir)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() { closeQuiet(st) })
 	return st
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
@@ -131,7 +131,7 @@ func TestImportLastWriteWins(t *testing.T) {
 	dirA := t.TempDir()
 	a, err := Open(ctx, dirA)
 	require.NoError(t, err)
-	defer a.Close()
+	defer closeQuiet(a)
 	blocker, err := a.Create(ctx, CreateInput{Title: "Blocker", Priority: &p2, Kind: "task"})
 	require.NoError(t, err)
 	blocked, err := a.Create(ctx, CreateInput{Title: "Blocked v1", Priority: &p2, Kind: "task"})
@@ -147,7 +147,7 @@ func TestImportLastWriteWins(t *testing.T) {
 	dirB := t.TempDir()
 	b, err := Open(ctx, dirB)
 	require.NoError(t, err)
-	defer b.Close()
+	defer closeQuiet(b)
 	res, err := b.ImportFile(ctx, a.ExportPath())
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Issues)

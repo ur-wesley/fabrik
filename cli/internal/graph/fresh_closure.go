@@ -23,6 +23,7 @@ func (d *DB) dependentsClosure(ctx context.Context, dirty []string) ([]string, e
 	}
 	for _, batch := range chunkStrings(dirty, 900) {
 		ph, args := inClauseArgs(batch)
+		//nolint:gosec // G202: ph is a generated placeholder list.
 		rows, err := d.sql.QueryContext(ctx, `
 			SELECT DISTINCT n.path FROM nodes n WHERE n.id IN (
 				SELECT src FROM edges WHERE dst IN (
@@ -33,15 +34,16 @@ func (d *DB) dependentsClosure(ctx context.Context, dirty []string) ([]string, e
 		for rows.Next() {
 			var p string
 			if err := rows.Scan(&p); err != nil {
-				rows.Close()
+				closeRows(rows)
 				return nil, err
 			}
 			in[p] = true
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
+			closeRows(rows)
 			return nil, err
 		}
+		closeRows(rows)
 	}
 	out := make([]string, 0, len(in))
 	for rel := range in {
@@ -61,6 +63,7 @@ func (d *DB) scopeIDs(ctx context.Context, closure []string) map[string]bool {
 	}
 	for _, batch := range chunkStrings(closure, 900) {
 		ph, args := inClauseArgs(batch)
+		//nolint:gosec // G202: ph is a generated placeholder list.
 		rows, err := d.sql.QueryContext(ctx, `SELECT id FROM nodes WHERE path IN (`+ph+`)`, args...)
 		if err != nil {
 			return out
@@ -68,13 +71,16 @@ func (d *DB) scopeIDs(ctx context.Context, closure []string) map[string]bool {
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				closeRows(rows)
 				return out
 			}
 			out[id] = true
 		}
-		rows.Close()
-		_ = rows.Err()
+		if err := rows.Err(); err != nil {
+			closeRows(rows)
+			return out
+		}
+		closeRows(rows)
 	}
 	for _, rel := range closure {
 		out[fileID(rel)] = true
@@ -84,7 +90,9 @@ func (d *DB) scopeIDs(ctx context.Context, closure []string) map[string]bool {
 
 // loadBaseExtracts merges fresh closure extracts with stored symbol rows
 // for unaffected files, so the resolve index is global without re-parsing.
-func (d *DB) loadBaseExtracts(ctx context.Context, closure []string, fresh map[string]fileExtract) map[string]fileExtract {
+func (d *DB) loadBaseExtracts(
+	ctx context.Context, closure []string, fresh map[string]fileExtract,
+) map[string]fileExtract {
 	inClosure := map[string]bool{}
 	for _, rel := range closure {
 		inClosure[rel] = true
@@ -97,16 +105,30 @@ func (d *DB) loadBaseExtracts(ctx context.Context, closure []string, fresh map[s
 		SELECT path, name, kind, ret, id, qname FROM nodes WHERE kind != 'file' ORDER BY id`)
 	if err != nil {
 		// Pre-qname stores (v3.0 dev): fall back to the id-derived name.
-		if rows2, err2 := d.sql.QueryContext(ctx, `
-			SELECT path, name, kind, ret, id FROM nodes WHERE kind != 'file' ORDER BY id`); err2 == nil {
-			defer rows2.Close()
-			scanBaseExtractRows(rows2, false, inClosure, out)
-		}
+		fallbackBaseExtracts(ctx, d, inClosure, out)
 		return out
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	scanBaseExtractRows(rows, true, inClosure, out)
+	if scanErr := rows.Err(); scanErr != nil {
+		return out
+	}
 	return out
+}
+
+func fallbackBaseExtracts(
+	ctx context.Context, d *DB, inClosure map[string]bool, out map[string]fileExtract,
+) {
+	rows2, err2 := d.sql.QueryContext(ctx, `
+		SELECT path, name, kind, ret, id FROM nodes WHERE kind != 'file' ORDER BY id`)
+	if err2 != nil {
+		return
+	}
+	defer closeRows(rows2)
+	scanBaseExtractRows(rows2, false, inClosure, out)
+	if err := rows2.Err(); err != nil {
+		return
+	}
 }
 
 func scanBaseExtractRows(rows interface {
@@ -141,7 +163,9 @@ func scanBaseExtractRows(rows interface {
 		})
 		out[path] = fe
 	}
-	_ = rows.Err()
+	if err := rows.Err(); err != nil {
+		return
+	}
 }
 
 type parseJob struct {
@@ -150,7 +174,9 @@ type parseJob struct {
 }
 
 // parseFilesConcurrent reads and parses files with a worker pool.
-func parseFilesConcurrent(ctx context.Context, repo string, files []string, jobs int) (map[string]fileExtract, map[string][]byte, int, []string) {
+func parseFilesConcurrent(
+	ctx context.Context, repo string, files []string, jobs int,
+) (map[string]fileExtract, map[string][]byte, int, []string) {
 	n := resolveJobs(jobs)
 	extracts := make(map[string]fileExtract, len(files))
 	datas := make(map[string][]byte, len(files))
@@ -168,6 +194,7 @@ func parseFilesConcurrent(ctx context.Context, repo string, files []string, jobs
 				if ctx.Err() != nil {
 					return
 				}
+				//nolint:gosec // G304: j.rel is a repo scan result.
 				data, err := os.ReadFile(filepath.Join(repo, j.rel))
 				if err != nil || int64(len(data)) > maxFileSize {
 					mu.Lock()
@@ -225,6 +252,7 @@ func hashFiles(repo string, files []string, jobs int) map[string]string {
 		go func() {
 			defer wg.Done()
 			for rel := range work {
+				//nolint:gosec // G304: rel is a repo scan result.
 				data, err := os.ReadFile(filepath.Join(repo, rel))
 				if err != nil {
 					continue

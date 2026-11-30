@@ -87,7 +87,8 @@ func TestCanvasStateViewFocusDepth(t *testing.T) {
 }
 
 func TestCanvasStateViewUnknownFocusErrors(t *testing.T) {
-	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 	_, err := CanvasStateView(ctx, canvasStateIn{BoardID: boardID, FocusIDs: []string{"no-such-card"}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "none of focus_ids found on board "+boardID)
@@ -152,7 +153,8 @@ func TestCanvasStateViewArchivedFocusStaysVisibleWithNote(t *testing.T) {
 }
 
 func TestCanvasStateViewManyLongBranchesFitBudget(t *testing.T) {
-	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 	long := strings.Repeat("b", 1000)
 	for i := 0; i < 300; i++ {
 		_, err := canvasstore.CreateBranch(ctx, boardID, fmt.Sprintf("%03d-%s", i, long), "", "")

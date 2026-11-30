@@ -10,12 +10,16 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/version"
 )
 
-const serverInstructions = `1. mem_current_project then mem_context (cwd project full bodies; other projects titles). mem_search is machine-wide.
-2. Code & architecture questions: consult wiki_read/wiki_search (when .fabrik/wiki exists) and graph_smart (when .fabrik/graph.db exists); do not grep the whole repo first.
-3. Work queue: issue_claim (omit id for claim-next) → issue_show → implement → issue_transition (in_review / needs_testing) or issue_close (as assignee).
+const serverInstructions = `1. mem_current_project then mem_context (cwd project full bodies; other ` +
+	`projects titles). mem_search is machine-wide.
+2. Code & architecture questions: consult wiki_read/wiki_search (when .fabrik/wiki exists) and ` +
+	`graph_smart (when .fabrik/graph.db exists); do not grep the whole repo first.
+3. Work queue: issue_claim (omit id for claim-next) → issue_show → implement → ` +
+	`issue_transition (in_review / needs_testing) or issue_close (as assignee).
 4. Hand off with mem_session_summary and mem_save for durable decisions.
 5. Shared repo: human or script runs fabrik sync; MCP does not auto-sync.
-6. Fabrik itself (Quick Reach, settings, docs, cross-project issues/memory): call fabrik_api, then fabrik_exec with a short JS script against fabrik.*.`
+6. Fabrik itself (Quick Reach, settings, docs, cross-project issues/memory): call fabrik_api, ` +
+	`then fabrik_exec with a short JS script against fabrik.*.`
 
 func NewServer() *mcp.Server {
 	impl := &mcp.Implementation{Name: "fabrik", Version: version.Get()}
@@ -53,13 +57,11 @@ func EnabledToolNames() []string {
 
 func allTools() []string {
 	names := append([]string(nil), defaultTools...)
-	for _, n := range extraTools {
-		names = append(names, n)
-	}
+	names = append(names, extraTools...)
 	return names
 }
 
-var defaultTools = []string{
+var defaultTools = []string{ //nolint:gochecknoglobals // read-only default tool table, intentionally package-level.
 	"mem_current_project",
 	"mem_context",
 	"mem_search",
@@ -79,7 +81,7 @@ var defaultTools = []string{
 	"fabrik_changes",
 }
 
-var extraTools = []string{
+var extraTools = []string{ //nolint:gochecknoglobals // read-only extra tool table, intentionally package-level.
 	"mem_session_start",
 	"mem_session_end",
 	"mem_stats",
@@ -132,7 +134,7 @@ var extraTools = []string{
 	"wiki_ask",
 }
 
-var knownTools = map[string]bool{
+var knownTools = map[string]bool{ //nolint:gochecknoglobals // read-only tool allow-list, intentionally package-level.
 	"mem_context": true, "mem_search": true, "mem_save": true, "mem_session_summary": true,
 	"mem_get_observation": true, "mem_session_start": true, "mem_session_end": true,
 	"mem_current_project": true, "mem_stats": true,

@@ -14,17 +14,22 @@ type cypherNodePat struct {
 }
 
 type cypherParsed struct {
+	edge  string
+	where string
 	a     cypherNodePat
 	b     cypherNodePat
-	hasB  bool
-	edge  string // "" = none, "*" = any, else kind
-	where string
 	ret   []string
 	limit int
+	hasB  bool
 }
 
-var cypherWriteKw = []string{"CREATE", "SET", "DELETE", "MERGE", "REMOVE", "DETACH", "UNWIND", "CALL", "FOREACH", "LOAD"}
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
+var cypherWriteKw = []string{
+	"CREATE", "SET", "DELETE", "MERGE", "REMOVE",
+	"DETACH", "UNWIND", "CALL", "FOREACH", "LOAD",
+}
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var cypherEdgeKinds = map[string]bool{
 	"calls": true, "references": true, "member": true, "contains": true,
 	"imports": true, "inherits": true, "implements": true,
@@ -47,7 +52,7 @@ func parseCypherLite(query string, limit int) (cypherParsed, error) {
 	}
 	nodeSrc, rem, err := balancedParen(strings.TrimSpace(m))
 	if err != nil {
-		return p, fmt.Errorf("fabrik: unsupported cypher subset: bad node pattern (%v)", err)
+		return p, fmt.Errorf("fabrik: unsupported cypher subset: bad node pattern (%w)", err)
 	}
 	if p.a, err = parseCypherNode(nodeSrc); err != nil {
 		return p, err
@@ -72,11 +77,12 @@ func parseCypherEdge(p *cypherParsed, rest string) (string, error) {
 		ek = edgeSrc[i+1:]
 	}
 	ek = strings.TrimSpace(ek)
-	if ek == "" || ek == "*" {
+	switch {
+	case ek == "" || ek == "*":
 		p.edge = "*"
-	} else if cypherEdgeKinds[strings.ToLower(ek)] {
+	case cypherEdgeKinds[strings.ToLower(ek)]:
 		p.edge = strings.ToLower(ek)
-	} else {
+	default:
 		return "", fmt.Errorf("fabrik: unsupported cypher subset: edge kind %q", ek)
 	}
 	rest = strings.TrimSpace(rest[end+3:])
@@ -85,7 +91,7 @@ func parseCypherEdge(p *cypherParsed, rest string) (string, error) {
 	}
 	nodeSrc2, rem2, err := balancedParen(rest)
 	if err != nil {
-		return "", fmt.Errorf("fabrik: unsupported cypher subset: bad node pattern (%v)", err)
+		return "", fmt.Errorf("fabrik: unsupported cypher subset: bad node pattern (%w)", err)
 	}
 	b, err := parseCypherNode(nodeSrc2)
 	if err != nil {
@@ -243,9 +249,10 @@ func balancedParen(s string) (string, string, error) {
 			inQ = c
 			continue
 		}
-		if c == '(' {
+		switch c {
+		case '(':
 			depth++
-		} else if c == ')' {
+		case ')':
 			depth--
 			if depth == 0 {
 				return s[:i+1], s[i+1:], nil

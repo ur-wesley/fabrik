@@ -7,9 +7,13 @@ import (
 )
 
 // execRunner is the process runner for run/loop; swapped for a fake in tests.
+//
+//nolint:gochecknoglobals // test seam: process runner swapped in tests.
 var execRunner exec.Runner = exec.OSRunner{}
 
 // loopStoreOpener opens the repo issue store for run/loop; swapped in tests.
+//
+//nolint:gochecknoglobals // test seam: store opener swapped in tests.
 var loopStoreOpener = openIssueLoopStore
 
 func newFlowDeps(cmd *cobra.Command) flow.Deps {
@@ -52,7 +56,11 @@ remain or --max iterations hit. Stdout only, no state files. Push is opt-in
 via --push (default: no push without explicit approval).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flow.Loop(cmd.Context(), flow.LoopConfig{RepoPath: repo, Mode: args[0], Max: max, AutoPush: push}, newFlowDeps(cmd))
+			return flow.Loop(
+				cmd.Context(),
+				flow.LoopConfig{RepoPath: repo, Mode: args[0], Max: max, AutoPush: push},
+				newFlowDeps(cmd),
+			)
 		},
 	}
 	cmd.Flags().IntVar(&max, "max", 0, "max iterations (0 = until no open/ready issues)")

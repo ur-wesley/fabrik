@@ -12,11 +12,14 @@ var (
 	labelRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 )
 
+//nolint:gochecknoglobals // allow-list tables are intentionally package-level and read-only after init.
 var validIssueKinds = map[string]bool{
 	"task": true, "bug": true, "feature": true, "epic": true, "chore": true,
 }
 
 // ValidStatuses lists every supported ticket workflow status.
+//
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only after init.
 var ValidStatuses = map[string]bool{
 	"backlog":       true,
 	"open":          true,
@@ -80,7 +83,8 @@ func validateKind(kind string) error {
 
 func validateStatus(status string) error {
 	if !ValidStatuses[status] {
-		return fmt.Errorf("fabrik: status must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled")
+		return fmt.Errorf("fabrik: status must be backlog, open, active, in_review, " +
+			"needs_testing, blocked, done, or cancelled")
 	}
 	return nil
 }
@@ -122,26 +126,26 @@ func normalizeCreateInput(in *CreateInput) error {
 		p := 2
 		in.Priority = &p
 	}
-	if err := validatePriority(*in.Priority); err != nil {
-		return err
+	if perr := validatePriority(*in.Priority); perr != nil {
+		return perr
 	}
 	if in.Kind == "" {
 		in.Kind = "task"
 	}
-	if err := validateKind(in.Kind); err != nil {
-		return err
+	if kerr := validateKind(in.Kind); kerr != nil {
+		return kerr
 	}
 	in.Status = strings.TrimSpace(in.Status)
 	if in.Status == "" {
 		in.Status = "open"
 	}
-	if err := validateStatus(in.Status); err != nil {
-		return err
+	if serr := validateStatus(in.Status); serr != nil {
+		return serr
 	}
 	in.ParentID = strings.TrimSpace(in.ParentID)
 	if in.ParentID != "" {
-		if err := validateIssueID(in.ParentID); err != nil {
-			return err
+		if iderr := validateIssueID(in.ParentID); iderr != nil {
+			return iderr
 		}
 	}
 	labels, err := NormalizeLabels(in.Labels)

@@ -81,8 +81,14 @@ func parseGraphifyBytes(data []byte, origin string) (graphPayload, error) {
 			top = inner
 		}
 	}
-	rawNodes, _ := top["nodes"].([]any)
-	rawEdges, _ := top["edges"].([]any)
+	rawNodes, ok := top["nodes"].([]any)
+	if !ok {
+		rawNodes = nil
+	}
+	rawEdges, ok := top["edges"].([]any)
+	if !ok {
+		rawEdges = nil
+	}
 	var out graphPayload
 	for _, rn := range rawNodes {
 		m, ok := rn.(map[string]any)
@@ -124,8 +130,10 @@ func parseGraphifyBytes(data []byte, origin string) (graphPayload, error) {
 
 func detectGraphify(abs string) (graphPayload, string, string, error) {
 	rel := filepath.Join("graphify-out", "graph.json")
+	//nolint:gosec // G304: rel is a fixed filename joined to the repo root, never user input.
 	raw, err := os.ReadFile(filepath.Join(abs, rel))
 	if err != nil {
+		//nolint:nilerr // absent graph export means no graph import, not a migration failure.
 		return graphPayload{}, "", "", nil
 	}
 	payload, err := parseGraphifyBytes(raw, filepath.ToSlash(rel))
@@ -146,20 +154,20 @@ func detectGraphify(abs string) (graphPayload, string, string, error) {
 // travels in kind.
 func importGraphify(ctx context.Context, abs string, payload graphPayload) (nodes, edges int, err error) {
 	dbPath := store.GraphDBPath(abs)
-	if err := graph.EnsureV3(ctx, dbPath); err != nil {
-		return 0, 0, err
+	if eerr := graph.EnsureV3(ctx, dbPath); eerr != nil {
+		return 0, 0, eerr
 	}
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return 0, 0, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	rollback := func(e error) (int, int, error) {
-		_ = tx.Rollback()
+		rollbackQuiet(tx)
 		return 0, 0, e
 	}
 	now := time.Now().UTC().Unix()
@@ -172,8 +180,8 @@ func importGraphify(ctx context.Context, abs string, payload graphPayload) (node
 		if err != nil {
 			return rollback(err)
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			nodes += int(n)
+		if affected, rerr := res.RowsAffected(); rerr == nil && affected > 0 {
+			nodes += int(affected)
 		}
 		if n.Path != "" {
 			if _, ok := paths[n.Path]; !ok {
@@ -191,8 +199,8 @@ func importGraphify(ctx context.Context, abs string, payload graphPayload) (node
 		if err != nil {
 			return rollback(err)
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			edges += int(n)
+		if affected, rerr := res.RowsAffected(); rerr == nil && affected > 0 {
+			edges += int(affected)
 		}
 	}
 	for p, lang := range paths {

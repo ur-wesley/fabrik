@@ -100,7 +100,7 @@ func TestCanvasDryRunWritesNothing(t *testing.T) {
 
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 	all, err := st.List(ctx, "")
 	require.NoError(t, err)
 	assert.Empty(t, all, "dry-run writes nothing")
@@ -112,7 +112,7 @@ func TestCanvasDecideClassifyAndScoreWithModel(t *testing.T) {
 	ctx := context.Background()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONBestEffort(w, map[string]any{
 			"answers": map[string]any{
 				"is_type1":  map[string]any{"noul": 0.9},
 				"door_type": map[string]any{"choice": "type1", "confidence": 0.91},
@@ -154,7 +154,8 @@ func TestCanvasDecideClassifyAndScoreWithModel(t *testing.T) {
 	data, ok := env["data"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "type1", data["reversibility"])
-	sigs, _ := data["signals"].(map[string]any)
+	sigs, sigsOK := data["signals"].(map[string]any)
+	require.True(t, sigsOK, "signals must be an object, got %T", data["signals"])
 	assert.Equal(t, "jev", sigs["model_used"])
 
 	out, err = run(t, "canvas", "decide", "score", "--thought", th.ID, "--model", "jev", "--json")

@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 func (s *Store) git(ctx context.Context, args ...string) (string, error) {
 	full := append([]string{"-C", s.Repo}, args...)
+	//nolint:gosec // G204: binary is the fixed string "git"; args are repo paths and git refs built in-package.
 	cmd := exec.CommandContext(ctx, "git", full...)
+	iexec.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

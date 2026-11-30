@@ -27,6 +27,8 @@ const (
 )
 
 // BuildOrchestrators lists supported build coordinator modes.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var BuildOrchestrators = []string{
 	BuildOrchestratorOrchestrator,
 	BuildOrchestratorQueueBuild,
@@ -34,6 +36,8 @@ var BuildOrchestrators = []string{
 }
 
 // BuildSubagents lists every coding subagent selectable for build orchestration.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var BuildSubagents = []string{
 	"explore",
 	"researcher",
@@ -47,6 +51,8 @@ var BuildSubagents = []string{
 }
 
 // DefaultBuildSubagents lists the Standard Wave subagent preset.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var DefaultBuildSubagents = []string{
 	"explore",
 	"builder",
@@ -73,6 +79,8 @@ const (
 )
 
 // OpenCodeRenderOptions customizes rendered OpenCode agent permissions and model tiers.
+//
+//nolint:govet // fieldalignment: stable option order; layout churn not worth it.
 type OpenCodeRenderOptions struct {
 	AllowedDelegates  []string // nil = use d.Delegates; non-nil = exact allowlist (empty denies all)
 	FastModel         string   // optional model ID assigned when d.Model == "fast" or override == "fast"
@@ -102,6 +110,8 @@ func ResolveSubagentModel(defModel, override, fastModel string) string {
 }
 
 // Def is one agent: parsed frontmatter plus prompt body (no frontmatter).
+//
+//nolint:govet // fieldalignment: stable schema order matching YAML; layout churn not worth it.
 type Def struct {
 	Name        string   `yaml:"name"`
 	Description string   `yaml:"description"`
@@ -172,13 +182,22 @@ func IsShared(name string) bool { return name == "cta" || name == "contract" }
 // handoff contract.
 func (d Def) Prompt() string {
 	if d.Primary() {
-		return d.Body
+		return normalizeLines(d.Body)
 	}
 	c, err := tmpl.Read("agents/contract.md")
 	if err != nil {
-		return d.Body
+		return normalizeLines(d.Body)
 	}
-	return strings.TrimRight(d.Body, "\n") + "\n\n" + strings.TrimLeft(c, "\n")
+	c = normalizeLines(c)
+	body := normalizeLines(d.Body)
+	return strings.TrimRight(body, "\n") + "\n\n" + strings.TrimLeft(c, "\n")
+}
+
+// normalizeLines canonicalizes embedded template output to LF so generated
+// files are stable regardless of git core.autocrlf checkout conversions.
+func normalizeLines(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
 }
 
 // ReadOnly mirrors Cursor's `readonly`: no edits and no state-changing shell.
@@ -228,7 +247,10 @@ func (d Def) CursorWithModel(override, fastModel string) string {
 			}
 		}
 	}
-	fm := fmt.Sprintf("---\nname: %s\ndescription: %s\nmodel: %s\nreadonly: %t\n---\n\n", d.Name, yamlStr(d.Description), model, d.ReadOnly())
+	fm := fmt.Sprintf(
+		"---\nname: %s\ndescription: %s\nmodel: %s\nreadonly: %t\n---\n\n",
+		d.Name, yamlStr(d.Description), model, d.ReadOnly(),
+	)
 	return Managed(fm, d.Prompt())
 }
 
@@ -243,10 +265,16 @@ func (d Def) Antigravity() string {
 func (d Def) AntigravityWithModel(override, fastModel string) string {
 	model := ResolveSubagentModel(d.Model, override, fastModel)
 	if model != "" {
-		fm := fmt.Sprintf("---\nname: %q\ndescription: %q\nmainAgent: %t\nsubagent: true\nmodel: %q\n---\n\n", d.Name, d.Description, d.Primary(), model)
+		fm := fmt.Sprintf(
+			"---\nname: %q\ndescription: %q\nmainAgent: %t\nsubagent: true\nmodel: %q\n---\n\n",
+			d.Name, d.Description, d.Primary(), model,
+		)
 		return Managed(fm, d.Prompt())
 	}
-	fm := fmt.Sprintf("---\nname: %q\ndescription: %q\nmainAgent: %t\nsubagent: true\n---\n\n", d.Name, d.Description, d.Primary())
+	fm := fmt.Sprintf(
+		"---\nname: %q\ndescription: %q\nmainAgent: %t\nsubagent: true\n---\n\n",
+		d.Name, d.Description, d.Primary(),
+	)
 	return Managed(fm, d.Prompt())
 }
 

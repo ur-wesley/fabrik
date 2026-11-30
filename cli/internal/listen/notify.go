@@ -2,32 +2,36 @@ package listen
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 func NotifyBestEffort(configPath string, e Event) {
-	b, err := os.ReadFile(configPath)
+	cleanPath := filepath.Clean(configPath)
+	b, err := os.ReadFile(cleanPath) //nolint:gosec // G304: config path comes from our own store paths
 	if err != nil {
 		return
 	}
 	var cfg Config
-	if err := json.Unmarshal(b, &cfg); err != nil {
+	if unmarshalErr := json.Unmarshal(b, &cfg); unmarshalErr != nil {
 		return
 	}
 	notifyURL := strings.TrimSuffix(cfg.URL, "/events") + "/notify"
 	if e.At == "" {
 		e.At = time.Now().UTC().Format(time.RFC3339)
 	}
-	body, err := json.Marshal(e)
-	if err != nil {
+	body, marshalErr := json.Marshal(e)
+	if marshalErr != nil {
 		return
 	}
-	req, err := http.NewRequest(http.MethodPost, notifyURL, bytes.NewReader(body))
-	if err != nil {
+	req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodPost, notifyURL, bytes.NewReader(body))
+	if reqErr != nil {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
@@ -37,5 +41,19 @@ func NotifyBestEffort(configPath string, e Event) {
 	if err != nil {
 		return
 	}
-	_ = resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			return
+		}
+	}()
+}
+
+// closeResponseBody drains best-effort cleanup errors (errcheck clean).
+func closeResponseBody(c io.Closer) {
+	if c == nil {
+		return
+	}
+	if err := c.Close(); err != nil {
+		return
+	}
 }

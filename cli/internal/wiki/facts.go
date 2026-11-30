@@ -22,24 +22,21 @@ const maxModulePages = 14
 
 // RepoFacts aggregates code graph data, manifests, capabilities, and workspace files.
 type RepoFacts struct {
-	RepoRoot     string
+	SymbolByID   map[string]graph.Node
+	CommByID     map[int]graph.WikiCommunityRow
 	RepoName     string
 	RepoSummary  string
+	RepoRoot     string
 	Graph        graph.WikiGraphData
 	Languages    []LangStat
-	TopDirs      []DirStat
-	KeyFiles     []string
 	Capabilities []Capability
 	Subsystems   []Subsystem
 	Modules      []ModuleSummary
 	GodNodes     []graph.Node
-	SymbolByID   map[string]graph.Node
-	CommByID     map[int]graph.WikiCommunityRow
-
-	// outline is DefaultOutline, planned once by outlineSpecs and shared by build and render workers.
-	// Facts must not change after the outline is first planned.
-	outlineOnce  sync.Once
+	KeyFiles     []string
+	TopDirs      []DirStat
 	outline      []PageSpec
+	outlineOnce  sync.Once
 	outlinePlans atomic.Int32
 }
 
@@ -113,43 +110,70 @@ type DirStat struct {
 
 // ModuleSummary groups a Louvain community's files, symbols, and slug.
 type ModuleSummary struct {
-	Community graph.WikiCommunityRow
 	Slug      string
 	Title     string
 	Dir       string
 	Files     []string
 	Symbols   []graph.Node
+	Community graph.WikiCommunityRow
 }
 
-// GatherFacts builds/opens graph.db if needed and extracts structured repo facts.
-func GatherFacts(ctx context.Context, repoRoot string) (*RepoFacts, []string, error) {
+// openFactsGraph opens the code graph for fact gathering, rebuilding it when
+// the stored schema is unsupported or the index is stale. It returns the open
+// database (nil when the graph is unavailable), the gathered snapshot, and
+// any warnings. A nil database means the caller proceeds with empty graph data.
+func openFactsGraph(ctx context.Context, repoRoot string) (*graph.DB, graph.WikiGraphData, []string) {
 	var warnings []string
 	var gdata graph.WikiGraphData
 
 	db, err := graph.Open(ctx, repoRoot)
-	if err != nil {
-		if _, ok := graph.ParseUnsupportedSchema(err); ok {
-			if _, berr := graph.FreshBuild(ctx, repoRoot); berr != nil {
-				warnings = append(warnings, "graph fresh build skipped: "+berr.Error())
-			} else {
-				db, err = graph.Open(ctx, repoRoot)
-			}
-		} else {
-			warnings = append(warnings, "graph open skipped: "+err.Error())
+	if err == nil {
+		return refreshFactsGraph(ctx, db, &warnings)
+	}
+	if _, ok := graph.ParseUnsupportedSchema(err); !ok {
+		warnings = append(warnings, "graph open skipped: "+err.Error())
+		return nil, gdata, warnings
+	}
+	if _, berr := graph.FreshBuild(ctx, repoRoot); berr != nil {
+		warnings = append(warnings, "graph fresh build skipped: "+berr.Error())
+		return nil, gdata, warnings
+	}
+	// A failed reopen leaves the previous db (nil here) in place and the
+	// caller proceeds with empty graph data.
+	reopened, reopenErr := graph.Open(ctx, repoRoot)
+	if reopenErr != nil {
+		return nil, gdata, warnings
+	}
+	return refreshFactsGraph(ctx, reopened, &warnings)
+}
+
+// refreshFactsGraph rebuilds a stale graph, snapshots it, and returns the
+// database, snapshot, and warnings.
+func refreshFactsGraph(
+	ctx context.Context, db *graph.DB, warnings *[]string,
+) (*graph.DB, graph.WikiGraphData, []string) {
+	var gdata graph.WikiGraphData
+	if db == nil {
+		return nil, gdata, *warnings
+	}
+	st, serr := db.Status(ctx)
+	if serr == nil && (!st.Indexed || st.Stale) {
+		if _, berr := db.Build(ctx); berr != nil {
+			*warnings = append(*warnings, "graph build warning: "+berr.Error())
 		}
 	}
+	gdata, err := db.WikiSnapshot(ctx)
+	if err != nil {
+		*warnings = append(*warnings, "graph snapshot warning: "+err.Error())
+	}
+	return db, gdata, *warnings
+}
+
+// GatherFacts builds/opens graph.db if needed and extracts structured repo facts.
+func GatherFacts(ctx context.Context, repoRoot string) (*RepoFacts, []string, error) {
+	db, gdata, warnings := openFactsGraph(ctx, repoRoot)
 	if db != nil {
-		defer db.Close()
-		st, serr := db.Status(ctx)
-		if serr == nil && (!st.Indexed || st.Stale) {
-			if _, berr := db.Build(ctx); berr != nil {
-				warnings = append(warnings, "graph build warning: "+berr.Error())
-			}
-		}
-		gdata, err = db.WikiSnapshot(ctx)
-		if err != nil {
-			warnings = append(warnings, "graph snapshot warning: "+err.Error())
-		}
+		defer closeQuiet(db)
 	}
 
 	filterNonProductGraph(&gdata)
@@ -198,6 +222,7 @@ func readmeParagraphs(repoRoot string, max int) []string {
 		return nil
 	}
 	for _, name := range []string{"README.md", "readme.md", "README.MD"} {
+		//nolint:gosec // G304: name is a fixed README spelling joined to the repo root.
 		raw, err := os.ReadFile(filepath.Join(repoRoot, name))
 		if err != nil {
 			continue
@@ -227,7 +252,8 @@ func readmeParagraphs(repoRoot string, max int) []string {
 				}
 				continue
 			}
-			if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "![") || strings.HasPrefix(t, "[![") || strings.HasPrefix(t, "<") {
+			if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "![") ||
+				strings.HasPrefix(t, "[![") || strings.HasPrefix(t, "<") {
 				flush()
 				continue
 			}
@@ -388,37 +414,61 @@ func slugify(s string) string {
 
 func discoverCapabilities(repoRoot string, g graph.WikiGraphData, symByID map[string]graph.Node) []Capability {
 	var caps []Capability
+	caps = append(caps, packageScriptCapabilities(repoRoot)...)
+	caps = append(caps, goModuleCapabilities(repoRoot)...)
+	caps = append(caps, makeTargetCapabilities(repoRoot)...)
+	caps = append(caps, miseTaskCapabilities(repoRoot)...)
+	caps = append(caps, flowCapabilities(repoRoot)...)
+	caps = append(caps, routeCapabilities(g, symByID)...)
+	caps = append(caps, entryFlowCapabilities(g, symByID)...)
+	return caps
+}
 
-	// 1. package.json scripts
+// packageScriptCapabilities turns package.json script entries into runnable capabilities.
+func packageScriptCapabilities(repoRoot string) []Capability {
+	var caps []Capability
 	for _, pkgRel := range []string{"package.json", "gui/frontend/package.json"} {
+		//nolint:gosec // G304: pkgRel is a fixed filename joined to the repo root.
 		if raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(pkgRel))); err == nil {
-			var pkg struct {
-				Scripts map[string]string `json:"scripts"`
-			}
-			if json.Unmarshal(raw, &pkg) == nil {
-				var names []string
-				for k := range pkg.Scripts {
-					names = append(names, k)
-				}
-				sort.Strings(names)
-				prefix := ""
-				if strings.Contains(pkgRel, "/") {
-					prefix = "cd " + filepath.ToSlash(filepath.Dir(pkgRel)) + " && "
-				}
-				for _, k := range names {
-					caps = append(caps, Capability{
-						Name:        "Script: " + k,
-						Category:    "task",
-						Description: pkg.Scripts[k],
-						How:         prefix + "bun run " + k + " (or npm run " + k + ")",
-						SourceRef:   pkgRel,
-					})
-				}
-			}
+			caps = append(caps, packageScripts(raw, pkgRel)...)
 		}
 	}
+	return caps
+}
 
-	// 2. Go modules / cmd entrypoints
+// packageScripts parses one package.json body into script capabilities.
+func packageScripts(raw []byte, pkgRel string) []Capability {
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if json.Unmarshal(raw, &pkg) != nil {
+		return nil
+	}
+	var names []string
+	for k := range pkg.Scripts {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	prefix := ""
+	if strings.Contains(pkgRel, "/") {
+		prefix = "cd " + filepath.ToSlash(filepath.Dir(pkgRel)) + " && "
+	}
+	var caps []Capability
+	for _, k := range names {
+		caps = append(caps, Capability{
+			Name:        "Script: " + k,
+			Category:    "task",
+			Description: pkg.Scripts[k],
+			How:         prefix + "bun run " + k + " (or npm run " + k + ")",
+			SourceRef:   pkgRel,
+		})
+	}
+	return caps
+}
+
+// goModuleCapabilities reports Go test & vet commands for known module dirs.
+func goModuleCapabilities(repoRoot string) []Capability {
+	var caps []Capability
 	for _, goModRel := range []string{"go.mod", "cli/go.mod", "gui/go.mod"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(goModRel))); err == nil {
 			dir := filepath.ToSlash(filepath.Dir(goModRel))
@@ -435,81 +485,114 @@ func discoverCapabilities(repoRoot string, g graph.WikiGraphData, symByID map[st
 			})
 		}
 	}
+	return caps
+}
 
-	// 3. Makefile targets
-	if mkRaw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile")); err == nil {
-		sc := bufio.NewScanner(strings.NewReader(string(mkRaw)))
-		lineNo := 0
-		for sc.Scan() {
-			lineNo++
-			line := sc.Text()
-			if strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ".") {
-				continue
-			}
-			if idx := strings.Index(line, ":"); idx > 0 && !strings.Contains(line[:idx], "=") && !strings.Contains(line[:idx], " ") {
-				target := strings.TrimSpace(line[:idx])
-				if target != "" {
-					caps = append(caps, Capability{
-						Name:        "Make: " + target,
-						Category:    "task",
-						Description: "Makefile target",
-						How:         "make " + target,
-						SourceRef:   fmt.Sprintf("Makefile:%d", lineNo),
-					})
-				}
-			}
-		}
+// makeTargetCapabilities turns Makefile targets into capabilities.
+func makeTargetCapabilities(repoRoot string) []Capability {
+	//nolint:gosec // G304: fixed Makefile joined to the repo root.
+	mkRaw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		return nil
 	}
-
-	// 4. mise.toml tasks
-	if miseRaw, err := os.ReadFile(filepath.Join(repoRoot, "mise.toml")); err == nil {
-		var taskSection string
-		sc := bufio.NewScanner(strings.NewReader(string(miseRaw)))
-		lineNo := 0
-		for sc.Scan() {
-			lineNo++
-			t := strings.TrimSpace(sc.Text())
-			if strings.HasPrefix(t, "[tasks.") && strings.HasSuffix(t, "]") {
-				taskSection = strings.TrimSuffix(strings.TrimPrefix(t, "[tasks."), "]")
+	var caps []Capability
+	sc := bufio.NewScanner(strings.NewReader(string(mkRaw)))
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := sc.Text()
+		if strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ".") {
+			continue
+		}
+		if idx := strings.Index(line, ":"); idx > 0 && !strings.Contains(line[:idx], "=") &&
+			!strings.Contains(line[:idx], " ") {
+			target := strings.TrimSpace(line[:idx])
+			if target != "" {
 				caps = append(caps, Capability{
-					Name:        "Mise task: " + taskSection,
+					Name:        "Make: " + target,
 					Category:    "task",
-					Description: "mise.toml task",
-					How:         "mise run " + taskSection,
-					SourceRef:   fmt.Sprintf("mise.toml:%d", lineNo),
+					Description: "Makefile target",
+					How:         "make " + target,
+					SourceRef:   fmt.Sprintf("Makefile:%d", lineNo),
 				})
 			}
 		}
-		_ = taskSection
 	}
+	return caps
+}
 
-	// 5. Fabrik flows (.fabrik/flows/*.yaml)
-	if entries, err := os.ReadDir(filepath.Join(repoRoot, ".fabrik", "flows")); err == nil {
-		for _, e := range entries {
-			if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
-				continue
-			}
-			rel := ".fabrik/flows/" + e.Name()
-			if raw, rerr := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel))); rerr == nil {
-				var wf struct {
-					Slug        string `yaml:"slug"`
-					Title       string `yaml:"title"`
-					Description string `yaml:"description"`
-				}
-				if yaml.Unmarshal(raw, &wf) == nil && wf.Slug != "" {
-					caps = append(caps, Capability{
-						Name:        "Flow: " + wf.Title,
-						Category:    "flow",
-						Description: wf.Description,
-						How:         "fabrik flow run " + wf.Slug,
-						SourceRef:   rel,
-					})
-				}
-			}
+// miseTaskCapabilities turns [tasks.*] sections of mise.toml into capabilities.
+func miseTaskCapabilities(repoRoot string) []Capability {
+	//nolint:gosec // G304: fixed mise.toml joined to the repo root.
+	miseRaw, err := os.ReadFile(filepath.Join(repoRoot, "mise.toml"))
+	if err != nil {
+		return nil
+	}
+	var caps []Capability
+	sc := bufio.NewScanner(strings.NewReader(string(miseRaw)))
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		t := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(t, "[tasks.") && strings.HasSuffix(t, "]") {
+			taskSection := strings.TrimSuffix(strings.TrimPrefix(t, "[tasks."), "]")
+			caps = append(caps, Capability{
+				Name:        "Mise task: " + taskSection,
+				Category:    "task",
+				Description: "mise.toml task",
+				How:         "mise run " + taskSection,
+				SourceRef:   fmt.Sprintf("mise.toml:%d", lineNo),
+			})
 		}
 	}
+	return caps
+}
 
-	// 6. Routes from code graph
+// flowCapabilities turns .fabrik/flows/*.yaml entries into flow capabilities.
+func flowCapabilities(repoRoot string) []Capability {
+	entries, err := os.ReadDir(filepath.Join(repoRoot, ".fabrik", "flows"))
+	if err != nil {
+		return nil
+	}
+	var caps []Capability
+	for _, e := range entries {
+		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		if c, ok := flowFileCapability(repoRoot, ".fabrik/flows/"+e.Name()); ok {
+			caps = append(caps, c)
+		}
+	}
+	return caps
+}
+
+// flowFileCapability parses one flow file into a capability.
+func flowFileCapability(repoRoot, rel string) (Capability, bool) {
+	//nolint:gosec // G304: rel is a fixed subdir + WalkDir entry name under the repo root.
+	raw, rerr := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+	if rerr != nil {
+		return Capability{}, false
+	}
+	var wf struct {
+		Slug        string `yaml:"slug"`
+		Title       string `yaml:"title"`
+		Description string `yaml:"description"`
+	}
+	if yaml.Unmarshal(raw, &wf) != nil || wf.Slug == "" {
+		return Capability{}, false
+	}
+	return Capability{
+		Name:        "Flow: " + wf.Title,
+		Category:    "flow",
+		Description: wf.Description,
+		How:         "fabrik flow run " + wf.Slug,
+		SourceRef:   rel,
+	}, true
+}
+
+// routeCapabilities turns code-graph routes into capabilities.
+func routeCapabilities(g graph.WikiGraphData, symByID map[string]graph.Node) []Capability {
+	var caps []Capability
 	for _, r := range g.Routes {
 		method := r.Method
 		if method == "" {
@@ -527,12 +610,16 @@ func discoverCapabilities(repoRoot string, g graph.WikiGraphData, symByID map[st
 			SourceRef:   srcRef,
 		})
 	}
+	return caps
+}
 
-	// 7. Top CLI/Entry Processes from code graph
+// entryFlowCapabilities turns the top entry processes into capabilities.
+func entryFlowCapabilities(g graph.WikiGraphData, symByID map[string]graph.Node) []Capability {
 	limit := len(g.Processes)
 	if limit > 15 {
 		limit = 15
 	}
+	var caps []Capability
 	for _, p := range g.Processes[:limit] {
 		srcRef := ""
 		if n, ok := symByID[p.Entry]; ok && n.Path != "" {
@@ -546,7 +633,6 @@ func discoverCapabilities(repoRoot string, g graph.WikiGraphData, symByID map[st
 			SourceRef:   srcRef,
 		})
 	}
-
 	return caps
 }
 
@@ -562,13 +648,43 @@ func (f *RepoFacts) ArchitectureMermaid() string {
 	if len(f.Modules) == 0 {
 		return "flowchart TB\n  repo[\"" + mermaidLabel(f.RepoName) + "\"]"
 	}
-	commToIdx := map[int]int{}
-	for idx, m := range f.Modules {
-		commToIdx[m.Community.ID] = idx
+	commToIdx := moduleCommunityIndex(f.Modules)
+	weights, degree := communityEdgeWeights(f, commToIdx)
+	ranked := rankModulesByPresentation(f.Modules, degree)
+
+	visible, otherCount, otherSymbols := visibleArchModules(ranked)
+	visibleIDs := map[int]bool{}
+	var b strings.Builder
+	b.WriteString("flowchart TB\n")
+	for _, m := range visible {
+		visibleIDs[m.Community.ID] = true
+		label := mermaidLabel(m.Title)
+		fmt.Fprintf(&b, "  c%d[\"%s<br/>%d symbols\"]\n", m.Community.ID, label, len(m.Symbols))
+	}
+	if otherCount > 0 {
+		fmt.Fprintf(&b, "  c_other[\"other (%d modules)<br/>%d symbols\"]\n", otherCount, otherSymbols)
 	}
 
-	type edgePair struct{ a, b int }
-	weights := map[edgePair]int{}
+	writeArchEdges(&b, weights, visibleIDs)
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// moduleCommunityIndex maps each module's community ID to its index.
+func moduleCommunityIndex(modules []ModuleSummary) map[int]int {
+	commToIdx := map[int]int{}
+	for idx, m := range modules {
+		commToIdx[m.Community.ID] = idx
+	}
+	return commToIdx
+}
+
+type communityEdge struct{ a, b int }
+
+// communityEdgeWeights aggregates symbol edges into per-community weights and degrees.
+func communityEdgeWeights(
+	f *RepoFacts, commToIdx map[int]int,
+) (map[communityEdge]int, map[int]int) {
+	weights := map[communityEdge]int{}
 	degree := map[int]int{}
 	for _, e := range f.Graph.Edges {
 		src, ok1 := f.SymbolByID[e.Src]
@@ -582,12 +698,16 @@ func (f *RepoFacts) ArchitectureMermaid() string {
 		if _, ok := commToIdx[dst.Community]; !ok {
 			continue
 		}
-		weights[edgePair{src.Community, dst.Community}]++
+		weights[communityEdge{src.Community, dst.Community}]++
 		degree[src.Community]++
 		degree[dst.Community]++
 	}
+	return weights, degree
+}
 
-	ranked := append([]ModuleSummary(nil), f.Modules...)
+// rankModulesByPresentation orders modules by community degree and size, then slug.
+func rankModulesByPresentation(modules []ModuleSummary, degree map[int]int) []ModuleSummary {
+	ranked := append([]ModuleSummary(nil), modules...)
 	sort.SliceStable(ranked, func(i, j int) bool {
 		si := degree[ranked[i].Community.ID]*3 + len(ranked[i].Symbols)
 		sj := degree[ranked[j].Community.ID]*3 + len(ranked[j].Symbols)
@@ -596,33 +716,29 @@ func (f *RepoFacts) ArchitectureMermaid() string {
 		}
 		return ranked[i].Slug < ranked[j].Slug
 	})
+	return ranked
+}
 
-	visible := ranked
-	var otherCount, otherSymbols int
-	if len(ranked) > maxArchDiagramNodes {
-		visible = ranked[:maxArchDiagramNodes]
-		for _, m := range ranked[maxArchDiagramNodes:] {
-			otherCount++
-			otherSymbols += len(m.Symbols)
-		}
+// visibleArchModules splits ranked modules into the visible window and the collapsed remainder.
+func visibleArchModules(ranked []ModuleSummary) (visible []ModuleSummary, otherCount, otherSymbols int) {
+	if len(ranked) <= maxArchDiagramNodes {
+		return ranked, 0, 0
 	}
+	visible = ranked[:maxArchDiagramNodes]
+	for _, m := range ranked[maxArchDiagramNodes:] {
+		otherCount++
+		otherSymbols += len(m.Symbols)
+	}
+	return visible, otherCount, otherSymbols
+}
 
-	visibleIDs := map[int]bool{}
-	var b strings.Builder
-	b.WriteString("flowchart TB\n")
-	for _, m := range visible {
-		visibleIDs[m.Community.ID] = true
-		label := mermaidLabel(m.Title)
-		b.WriteString(fmt.Sprintf("  c%d[\"%s<br/>%d symbols\"]\n", m.Community.ID, label, len(m.Symbols)))
-	}
-	if otherCount > 0 {
-		b.WriteString(fmt.Sprintf("  c_other[\"other (%d modules)<br/>%d symbols\"]\n", otherCount, otherSymbols))
-	}
+type weightedArchEdge struct {
+	a, b string
+	w    int
+}
 
-	type weightedEdge struct {
-		a, b string
-		w    int
-	}
+// writeArchEdges collapses community edges onto visible nodes and writes the top edges.
+func writeArchEdges(b *strings.Builder, weights map[communityEdge]int, visibleIDs map[int]bool) {
 	collapsed := map[struct{ a, b string }]int{}
 	for p, w := range weights {
 		srcID := fmt.Sprintf("c%d", p.a)
@@ -639,9 +755,9 @@ func (f *RepoFacts) ArchitectureMermaid() string {
 		collapsed[struct{ a, b string }{srcID, dstID}] += w
 	}
 
-	var list []weightedEdge
+	var list []weightedArchEdge
 	for pair, w := range collapsed {
-		list = append(list, weightedEdge{a: pair.a, b: pair.b, w: w})
+		list = append(list, weightedArchEdge{a: pair.a, b: pair.b, w: w})
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].w != list[j].w {
@@ -657,12 +773,11 @@ func (f *RepoFacts) ArchitectureMermaid() string {
 	}
 	for i, we := range list {
 		if i < maxArchDiagramEdgeLabel {
-			b.WriteString(fmt.Sprintf("  %s -->|%d| %s\n", we.a, we.w, we.b))
+			fmt.Fprintf(b, "  %s -->|%d| %s\n", we.a, we.w, we.b)
 		} else {
-			b.WriteString(fmt.Sprintf("  %s --> %s\n", we.a, we.b))
+			fmt.Fprintf(b, "  %s --> %s\n", we.a, we.b)
 		}
 	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // ProcessMermaid renders a deterministic flowchart for one execution process.
@@ -678,9 +793,9 @@ func (f *RepoFacts) ProcessMermaid(p graph.WikiProcessRow) string {
 		if n, ok := f.SymbolByID[sid]; ok {
 			label = n.Name
 		}
-		b.WriteString(fmt.Sprintf("  s%d[\"%s\"]\n", i, mermaidLabel(label)))
+		fmt.Fprintf(&b, "  s%d[\"%s\"]\n", i, mermaidLabel(label))
 		if i > 0 {
-			b.WriteString(fmt.Sprintf("  s%d --> s%d\n", i-1, i))
+			fmt.Fprintf(&b, "  s%d --> s%d\n", i-1, i)
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

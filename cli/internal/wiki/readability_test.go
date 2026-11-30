@@ -16,8 +16,10 @@ func sentenceOf(n int) string {
 
 // readableBody is a short, well-structured page body that the readability gate accepts.
 func readableBody() string {
-	return "# Title\n\nThis page explains how sessions work. Each step is short.\n\n## Flow\n\nYou sign in once. The service stores a token.\n\n" +
-		"- `a.go` starts it\n- `b.go` stops it\n\n| Name | Role |\n|---|---|\n| a | does a long thing that goes on " + strings.Repeat("and on ", 50) + "|\n\n" +
+	return "# Title\n\nThis page explains how sessions work. Each step is short.\n\n" +
+		"## Flow\n\nYou sign in once. The service stores a token.\n\n" +
+		"- `a.go` starts it\n- `b.go` stops it\n\n| Name | Role |\n|---|---|\n" +
+		"| a | does a long thing that goes on " + strings.Repeat("and on ", 50) + "|\n\n" +
 		"Sources: [a.go:L1-L4](a.go#L1-L4)\n"
 }
 
@@ -43,7 +45,8 @@ func TestReadabilityIssuesCleanPage(t *testing.T) {
 
 func TestReadabilityIssuesIgnoresNonProse(t *testing.T) {
 	huge := strings.Repeat("word ", 300)
-	md := "# " + huge + "\n\n```go\n" + huge + "\n```\n\n- " + huge + "\n\n1. " + huge + "\n\n| " + huge + " |\n\n> " + huge + "\n\n" +
+	md := "# " + huge + "\n\n```go\n" + huge + "\n```\n\n- " + huge + "\n\n1. " + huge + "\n\n" +
+		"| " + huge + " |\n\n> " + huge + "\n\n" +
 		"Sources: " + huge + "\n\nShort prose here.\n"
 	assert.Empty(t, ReadabilityIssues(md))
 }
@@ -109,7 +112,8 @@ func TestSynthesizeGatedPageAcceptsFewerReadabilityIssuesWithoutFallback(t *test
 	synth := &seqSynth{answers: []string{readPage(3, cite), readPage(1, cite)}}
 	var feedback string
 
-	body, reason := synthesizeGatedPage(context.Background(), synth, PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(f string) { feedback = f })
+	body, reason := synthesizeGatedPage(context.Background(), synth,
+		PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(f string) { feedback = f })
 
 	assert.Empty(t, reason, "readability alone never falls back")
 	assert.Equal(t, strings.TrimSpace(readPage(1, cite)), strings.TrimSpace(body), "the better attempt wins")
@@ -124,7 +128,8 @@ func TestSynthesizeGatedPageKeepsFirstWhenRetryIsWorse(t *testing.T) {
 	cite := "See `pkg/a.go:1`, `pkg/a.go:2` and `pkg/a.go:3`."
 	synth := &seqSynth{answers: []string{readPage(1, cite), readPage(4, cite)}}
 
-	body, reason := synthesizeGatedPage(context.Background(), synth, PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(string) {})
+	body, reason := synthesizeGatedPage(context.Background(), synth,
+		PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(string) {})
 
 	assert.Empty(t, reason)
 	assert.Equal(t, strings.TrimSpace(readPage(1, cite)), strings.TrimSpace(body))
@@ -134,7 +139,8 @@ func TestSynthesizeGatedPageStillRejectsHardFailureAfterRetry(t *testing.T) {
 	root := t.TempDir()
 	synth := &seqSynth{answers: []string{"# Title\n\nThin."}}
 
-	body, reason := synthesizeGatedPage(context.Background(), synth, PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(string) {})
+	body, reason := synthesizeGatedPage(context.Background(), synth,
+		PageSynthesisRequest{Page: PageSpec{Title: "Title"}}, root, func(string) {})
 
 	assert.Empty(t, body)
 	assert.Contains(t, reason, "rejected after retry")
@@ -146,7 +152,8 @@ func TestEditGatedPageAcceptsFewerReadabilityIssuesWithoutFallback(t *testing.T)
 	cite := "See `pkg/a.go:1`, `pkg/a.go:2` and `pkg/a.go:3`."
 	worse, better := readPage(3, cite), readPage(1, cite)
 	synth := &seqSynth{answers: []string{worse, better}}
-	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: worse, Changes: []FileChange{{Path: "pkg/a.go", ChangedLines: 3}}}
+	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: worse,
+		Changes: []FileChange{{Path: "pkg/a.go", ChangedLines: 3}}}
 	var feedback string
 
 	body, reason := editGatedPage(context.Background(), synth, req, root, func(f string) { feedback = f })
@@ -164,7 +171,8 @@ func TestEditGatedPageStillRejectsRewriteDespiteReadability(t *testing.T) {
 	old := readPage(1, cite)
 	rewritten := strings.ReplaceAll(old, "word", "other")
 	synth := &seqSynth{answers: []string{rewritten}}
-	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: old, Changes: []FileChange{{Path: "pkg/a.go", ChangedLines: 3}}}
+	req := PageSynthesisRequest{Page: PageSpec{Title: "Title"}, CurrentBody: old,
+		Changes: []FileChange{{Path: "pkg/a.go", ChangedLines: 3}}}
 
 	body, reason := editGatedPage(context.Background(), synth, req, root, func(string) {})
 
@@ -214,7 +222,8 @@ func TestReadabilityListAfterColon(t *testing.T) {
 func TestReadabilityHeadingThenProseIsScored(t *testing.T) {
 	md := "# T\n## How it works\n" + words(150) + ".\n"
 	issues := strings.Join(ReadabilityIssues(md), "\n")
-	assert.Contains(t, issues, `In "## How it works", the paragraph starting "word word word word word word…" has 150 words (max 90)`)
+	assert.Contains(t, issues,
+		`In "## How it works", the paragraph starting "word word word word word word…" has 150 words (max 90)`)
 }
 
 func TestReadabilityListThenProseIsScored(t *testing.T) {

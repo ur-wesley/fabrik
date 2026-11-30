@@ -23,7 +23,9 @@ func newSetupCmd() *cobra.Command {
 				Exec: exec.OSRunner{},
 				Out:  cmd.OutOrStdout(),
 				InitRepo: func(repo string, apps []string) error {
-					return initer.Init(context.Background(), initer.Config{RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: apps}, initer.Deps{
+					return initer.Init(cmd.Context(), initer.Config{
+				RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: apps,
+			}, initer.Deps{
 						Exec:  exec.OSRunner{},
 						Out:   cmd.OutOrStdout(),
 						Check: func(ctx context.Context) error { return nil }, // already set up
@@ -33,8 +35,11 @@ func newSetupCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
+	//nolint:staticcheck // SA1019: deprecated no-op flags kept for compatibility.
 	f.BoolVar(&cfg.SkipToolInstall, "skip-tool-install", false, "deprecated: no-op")
+	//nolint:staticcheck // SA1019: deprecated no-op flags kept for compatibility.
 	f.BoolVar(&cfg.SkipEngramSetup, "skip-engram-setup", false, "deprecated: no-op")
+	//nolint:staticcheck // SA1019: deprecated no-op flags kept for compatibility.
 	f.BoolVar(&cfg.SkipPiPackages, "skip-pi-packages", false, "deprecated: no-op")
 	f.StringVar(&cfg.RepoPath, "repo", "", "repo to initialize (default: current directory)")
 	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek)")

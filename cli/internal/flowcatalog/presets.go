@@ -48,7 +48,8 @@ func presetLocalCIGate() PresetDefinition {
 		Slug:        "local-ci-gate",
 		Title:       "Local Machine CI",
 		Category:    "Machine CI",
-		Description: "Auto-detects repo toolchains (Go, Bun/Node, Rust, Python) and runs test, vet/lint, and build gates locally with desktop notifications on pass or fail.",
+		Description: "Auto-detects repo toolchains (Go, Bun/Node, Rust, Python) and runs test, " +
+			"vet/lint, and build gates locally with desktop notifications on pass or fail.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -61,7 +62,8 @@ func presetLocalCIGate() PresetDefinition {
 				ID:          "n_gate",
 				Kind:        "control.quality_gate",
 				Title:       "Auto-Detect Stack Gates",
-				Description: "Detects Go, Bun/Node, Rust, Python, or Taskfile/Makefile targets and runs test, lint, and build checks locally.",
+				Description: "Detects Go, Bun/Node, Rust, Python, or Taskfile/Makefile targets and runs " +
+					"test, lint, and build checks locally.",
 				Position:    map[string]float64{"x": 384, "y": 192},
 				Config:      map[string]any{"auto_detect": true, "profile": "full", "max_retries": 0},
 			},
@@ -71,7 +73,11 @@ func presetLocalCIGate() PresetDefinition {
 				Title:       "Notify CI Passed",
 				Description: "Sends a desktop notification confirming all local CI checks succeeded.",
 				Position:    map[string]float64{"x": 704, "y": 96},
-				Config:      map[string]any{"title": "Local Machine CI Passed", "message": "All detected test, lint, and build gates passed.", "level": "info"},
+				Config: map[string]any{
+					"title":   "Local Machine CI Passed",
+					"message": "All detected test, lint, and build gates passed.",
+					"level":   "info",
+				},
 			},
 			{
 				ID:          "n_notify_fail",
@@ -79,7 +85,11 @@ func presetLocalCIGate() PresetDefinition {
 				Title:       "Notify CI Failed",
 				Description: "Alerts on desktop when any local CI gate fails so you can inspect step logs.",
 				Position:    map[string]float64{"x": 704, "y": 288},
-				Config:      map[string]any{"title": "Local Machine CI Failed", "message": "One or more local CI gates failed. Inspect step output in Flows.", "level": "error"},
+				Config: map[string]any{
+					"title":   "Local Machine CI Failed",
+					"message": "One or more local CI gates failed. Inspect step output in Flows.",
+					"level":   "error",
+				},
 			},
 		},
 		Edges: []PresetEdge{
@@ -96,7 +106,8 @@ func presetPrePushHygiene() PresetDefinition {
 		Slug:        "pre-push-hygiene",
 		Title:       "Pre-Push Diff & Hygiene Gate",
 		Category:    "Git & Hygiene",
-		Description: "Scans working tree and untracked files for conflict markers, large binaries, and leaked secrets, then runs fast local tests before you push.",
+		Description: "Scans working tree and untracked files for conflict markers, large binaries, " +
+			"and leaked secrets, then runs fast local tests before you push.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -109,7 +120,8 @@ func presetPrePushHygiene() PresetDefinition {
 				ID:          "n_hygiene",
 				Kind:        "control.quality_gate",
 				Title:       "Git Hygiene Scan",
-				Description: "Checks tracked diff and untracked files for merge conflict markers, oversized files (>5MB), and secret key patterns.",
+				Description: "Checks tracked diff and untracked files for merge conflict markers, " +
+					"oversized files (>5MB), and secret key patterns.",
 				Position:    map[string]float64{"x": 384, "y": 192},
 				Config:      map[string]any{"mode": "git_hygiene", "max_retries": 0},
 			},
@@ -127,7 +139,11 @@ func presetPrePushHygiene() PresetDefinition {
 				Title:       "Ready to Push",
 				Description: "Notifies that diff hygiene and fast tests passed cleanly.",
 				Position:    map[string]float64{"x": 992, "y": 112},
-				Config:      map[string]any{"title": "Pre-Push Gate Passed", "message": "Hygiene scan and fast tests succeeded.", "level": "info"},
+				Config: map[string]any{
+					"title":   "Pre-Push Gate Passed",
+					"message": "Hygiene scan and fast tests succeeded.",
+					"level":   "info",
+				},
 			},
 			{
 				ID:          "n_cta",
@@ -153,7 +169,8 @@ func presetWorktreeCleanCI() PresetDefinition {
 		Slug:        "worktree-clean-ci",
 		Title:       "Isolated Worktree Clean CI",
 		Category:    "Machine CI",
-		Description: "Checks out HEAD into a temporary isolated git worktree so your dirty working tree stays untouched, runs full CI gates, and cleans up.",
+		Description: "Checks out HEAD into a temporary isolated git worktree so your dirty working tree stays " +
+			"untouched, runs full CI gates, and cleans up.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -166,7 +183,8 @@ func presetWorktreeCleanCI() PresetDefinition {
 				ID:          "n_wt_create",
 				Kind:        "fabrik.git_worktree",
 				Title:       "Create Clean Worktree",
-				Description: "Creates an isolated git worktree from HEAD under .fabrik/worktrees/ and switches downstream execution to it.",
+				Description: "Creates an isolated git worktree from HEAD under .fabrik/worktrees/ and switches " +
+					"downstream execution to it.",
 				Position:    map[string]float64{"x": 368, "y": 192},
 				Config:      map[string]any{"op": "create", "ref": "HEAD"},
 			},
@@ -192,7 +210,11 @@ func presetWorktreeCleanCI() PresetDefinition {
 				Title:       "Notify Clean CI Result",
 				Description: "Emits a desktop notification once clean-worktree CI finishes.",
 				Position:    map[string]float64{"x": 1232, "y": 192},
-				Config:      map[string]any{"title": "Clean Worktree CI Passed", "message": "HEAD passed full CI in an isolated git worktree.", "level": "info"},
+				Config: map[string]any{
+					"title":   "Clean Worktree CI Passed",
+					"message": "HEAD passed full CI in an isolated git worktree.",
+					"level":   "info",
+				},
 			},
 		},
 		Edges: []PresetEdge{
@@ -210,7 +232,8 @@ func presetAITDDAutoHeal() PresetDefinition {
 		Slug:        "ai-tdd-auto-heal",
 		Title:       "TDD Build + AI Auto-Heal",
 		Category:    "AI + CI",
-		Description: "Loads code graph context, claims the issue, runs Builder (TDD) via ACP, executes auto-detected CI gates, and heals up to 3 times on failure before closing.",
+		Description: "Loads code graph context, claims the issue, runs Builder (TDD) via ACP, executes " +
+			"auto-detected CI gates, and heals up to 3 times on failure before closing.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -239,7 +262,8 @@ func presetAITDDAutoHeal() PresetDefinition {
 				ID:          "n_builder",
 				Kind:        "subagent.builder",
 				Title:       "Builder (TDD + Ponytail)",
-				Description: "Invokes the Builder ACP subagent with TDD and Ponytail skills to write tests first and implement minimal changes.",
+				Description: "Invokes the Builder ACP subagent with TDD and Ponytail skills to write tests first " +
+					"and implement minimal changes.",
 				Position:    map[string]float64{"x": 944, "y": 176},
 				Provider:    "default",
 				Skills:      []string{"tdd", "ponytail", "guardrails"},
@@ -288,7 +312,8 @@ func presetParallel360Audit() PresetDefinition {
 		Slug:        "parallel-360-audit",
 		Title:       "Parallel 360° Code & Security Audit",
 		Category:    "Review",
-		Description: "Fans out working-tree git diff concurrently to Reviewer, Security, and Style-Smells ACP subagents and merges their findings into one summary.",
+		Description: "Fans out working-tree git diff concurrently to Reviewer, Security, and Style-Smells " +
+			"ACP subagents and merges their findings into one summary.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -334,7 +359,11 @@ func presetParallel360Audit() PresetDefinition {
 				Title:       "Audit Complete",
 				Description: "Sends a desktop notification when the 360° audit report is ready.",
 				Position:    map[string]float64{"x": 1008, "y": 240},
-				Config:      map[string]any{"title": "360° Audit Complete", "message": "Reviewer, Security, and Style-Smells roll-up is ready.", "level": "info"},
+				Config: map[string]any{
+					"title":   "360° Audit Complete",
+					"message": "Reviewer, Security, and Style-Smells roll-up is ready.",
+					"level":   "info",
+				},
 			},
 		},
 		Edges: []PresetEdge{
@@ -355,7 +384,8 @@ func presetSandboxCIVerify() PresetDefinition {
 		Slug:        "sandbox-ci-verify",
 		Title:       "Offline Sandbox CI Verify",
 		Category:    "Sandbox",
-		Description: "Mounts repo files into an offline WebAssembly Alpine Linux sandbox (GUI required, network disabled) and verifies repo hygiene and project layout.",
+		Description: "Mounts repo files into an offline WebAssembly Alpine Linux sandbox (GUI required, " +
+			"network disabled) and verifies repo hygiene and project layout.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -368,13 +398,15 @@ func presetSandboxCIVerify() PresetDefinition {
 				ID:          "n_sandbox",
 				Kind:        "sandbox.unkernel",
 				Title:       "Offline Alpine Repo Check",
-				Description: "Runs deterministic repo structure and conflict-marker verification inside an offline WebAssembly Linux sandbox.",
+				Description: "Runs deterministic repo structure and conflict-marker verification inside an " +
+					"offline WebAssembly Linux sandbox.",
 				Position:    map[string]float64{"x": 400, "y": 192},
 				Config: map[string]any{
 					"distro":     "alpine",
 					"memory_mib": 512,
 					"net":        false,
-					"command":    "sh -c 'pwd && ls -la && ! grep -rnE \"^(<<<<<<<|>>>>>>>)\" . --exclude-dir=.git --exclude-dir=node_modules'",
+					"command": "sh -c 'pwd && ls -la && " +
+						"! grep -rnE \"^(<<<<<<<|>>>>>>>)\" . --exclude-dir=.git --exclude-dir=node_modules'",
 				},
 			},
 			{
@@ -383,7 +415,11 @@ func presetSandboxCIVerify() PresetDefinition {
 				Title:       "Notify Sandbox Result",
 				Description: "Sends a desktop notification when offline sandbox verification completes.",
 				Position:    map[string]float64{"x": 704, "y": 192},
-				Config:      map[string]any{"title": "Sandbox CI Passed", "message": "Offline Alpine sandbox verification completed cleanly.", "level": "info"},
+				Config: map[string]any{
+					"title":   "Sandbox CI Passed",
+					"message": "Offline Alpine sandbox verification completed cleanly.",
+					"level":   "info",
+				},
 			},
 		},
 		Edges: []PresetEdge{
@@ -399,7 +435,8 @@ func presetAutoWiki() PresetDefinition {
 		Slug:        "auto-wiki",
 		Title:       "Auto-Wiki & GitBook Sync",
 		Category:    "Documentation",
-		Description: "Refreshes the code graph, builds incremental wiki/GitBook-style pages, llms.txt, and fuzzy search index, and notifies on completion.",
+		Description: "Refreshes the code graph, builds incremental wiki/GitBook-style pages, llms.txt, and " +
+			"fuzzy search index, and notifies on completion.",
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
@@ -420,7 +457,8 @@ func presetAutoWiki() PresetDefinition {
 				ID:          "n_wiki",
 				Kind:        "fabrik.wiki_ops",
 				Title:       "Build Wiki & GitBook Site",
-				Description: "Generates incremental markdown pages, llms.txt, manifest.json, fuzzy FTS wiki.db, and static GitBook site.",
+				Description: "Generates incremental markdown pages, llms.txt, manifest.json, fuzzy FTS wiki.db, " +
+					"and static GitBook site.",
 				Position:    map[string]float64{"x": 672, "y": 192},
 				Config:      map[string]any{"op": "build", "mode": "deterministic", "site": true},
 			},
@@ -430,7 +468,11 @@ func presetAutoWiki() PresetDefinition {
 				Title:       "Notify Wiki Updated",
 				Description: "Sends a desktop notification summarizing updated wiki pages and provenance.",
 				Position:    map[string]float64{"x": 976, "y": 192},
-				Config:      map[string]any{"title": "Auto-Wiki Updated", "message": "Repository wiki, llms.txt, fuzzy index, and GitBook site refreshed.", "level": "info"},
+				Config: map[string]any{
+					"title":   "Auto-Wiki Updated",
+					"message": "Repository wiki, llms.txt, fuzzy index, and GitBook site refreshed.",
+					"level":   "info",
+				},
 			},
 		},
 		Edges: []PresetEdge{

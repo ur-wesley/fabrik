@@ -13,17 +13,17 @@ func (d *DB) rebuildSearchIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fts_symbols`); err != nil {
-		return err
+	defer rollbackTx(tx)
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM fts_symbols`); execErr != nil {
+		return execErr
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if _, execErr := tx.ExecContext(ctx, `
 		INSERT INTO fts_symbols (name, signature, doc, path, node_id)
-		SELECT name, signature, doc, path, id FROM nodes WHERE kind != 'file'`); err != nil {
-		return err
+		SELECT name, signature, doc, path, id FROM nodes WHERE kind != 'file'`); execErr != nil {
+		return execErr
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM trigrams`); err != nil {
-		return err
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM trigrams`); execErr != nil {
+		return execErr
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM nodes WHERE kind != 'file'`)
 	if err != nil {
@@ -33,25 +33,25 @@ func (d *DB) rebuildSearchIndex(ctx context.Context) error {
 	var syms []sym
 	for rows.Next() {
 		var s sym
-		if err := rows.Scan(&s.id, &s.name); err != nil {
-			rows.Close()
-			return err
+		if scanErr := rows.Scan(&s.id, &s.name); scanErr != nil {
+			closeRows(rows)
+			return scanErr
 		}
 		syms = append(syms, s)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
+	closeRows(rows)
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return rowsErr
 	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO trigrams (symbol_id, trigram) VALUES (?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt)
 	for _, s := range syms {
 		for _, tri := range trigramsOf(s.name) {
-			if _, err := stmt.ExecContext(ctx, s.id, tri); err != nil {
-				return err
+			if _, execErr := stmt.ExecContext(ctx, s.id, tri); execErr != nil {
+				return execErr
 			}
 		}
 	}

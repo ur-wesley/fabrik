@@ -50,26 +50,30 @@ func responseIDs(t *testing.T, stdout string) map[string]bool {
 	return ids
 }
 
-func initLine(id any) string {
-	raw, _ := json.Marshal(map[string]any{
+func initLine(t *testing.T, id any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": id, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
 			"clientInfo":      map[string]any{"name": "t", "version": "1"},
 		},
 	})
+	require.NoError(t, err)
 	return string(raw)
 }
 
-func reqLine(id any, method string) string {
-	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method})
+func reqLine(t *testing.T, id any, method string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method})
+	require.NoError(t, err)
 	return string(raw)
 }
 
 // Piped single initialize + immediate EOF must be answered (cli-6h6:
 // piped-EOF exited 0 with 0 bytes).
 func TestRunStdioPipedInitAnswers(t *testing.T) {
-	out := runStdioSession(t, initLine(1))
+	out := runStdioSession(t, initLine(t, 1))
 	ids := responseIDs(t, out)
 	require.True(t, ids[idKey(float64(1))], "expected response to id 1, got stdout %q", out)
 	require.Contains(t, out, "fabrik")
@@ -79,10 +83,10 @@ func TestRunStdioPipedInitAnswers(t *testing.T) {
 // (cli-q2r: tools/list never answered).
 func TestRunStdioPipedSessionAnswersAll(t *testing.T) {
 	out := runStdioSession(t,
-		initLine(1),
+		initLine(t, 1),
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		reqLine(2, "ping"),
-		reqLine(3, "tools/list"),
+		reqLine(t, 2, "ping"),
+		reqLine(t, 3, "tools/list"),
 	)
 	ids := responseIDs(t, out)
 	require.True(t, ids[idKey(float64(1))], "missing initialize response: %q", out)

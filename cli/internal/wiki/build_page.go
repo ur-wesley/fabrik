@@ -14,32 +14,33 @@ import (
 
 // pageOutcome is what one page worker produced. Nothing is written to disk until every worker finished.
 type pageOutcome struct {
-	record  PageRecord
 	content string
+	status  string
+	warn    string
+	record  PageRecord
 	written bool
 	failed  bool
-	status  string // cached|reanchored|updated|kept|done|failed
-	warn    string
 }
 
 // pageBuilder holds the read-only inputs shared by the per-page workers.
 type pageBuilder struct {
-	ctx          context.Context
-	runner       exec.Runner
-	root, outDir string
-	opts         BuildOpts
-	facts        *RepoFacts
-	prov         Provenance
-	synth        Synthesizer
-	useAI        bool
-	generator    string
-	specs        []PageSpec
-	prevBySlug   map[string]PageRecord
-	prevGen      string // manifest-level generator, used when a page record has none
-	missing      map[string]bool
-	completed    *atomic.Int64
-	emitEvent    func(BuildProgressEvent)
-	emit         func(stage string, total, done int, slug, title, activity string, err error)
+	ctx        context.Context
+	runner     exec.Runner
+	synth      Synthesizer
+	completed  *atomic.Int64
+	missing    map[string]bool
+	emit       func(stage string, total, done int, slug, title, activity string, err error)
+	emitEvent  func(BuildProgressEvent)
+	facts      *RepoFacts
+	prevBySlug map[string]PageRecord
+	outDir     string
+	prevGen    string
+	generator  string
+	root       string
+	prov       Provenance
+	specs      []PageSpec
+	opts       BuildOpts
+	useAI      bool
 }
 
 func isAIGenerator(g string) bool {
@@ -69,7 +70,10 @@ func pageName(sp PageSpec) string {
 
 func (b *pageBuilder) finish(sp PageSpec, out pageOutcome, activity string) pageOutcome {
 	done := int(b.completed.Add(1))
-	ev := BuildProgressEvent{Stage: "writing", TotalPages: len(b.specs), CompletedPages: done, CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: activity, PageStatus: out.status}
+	ev := BuildProgressEvent{
+		Stage: "writing", TotalPages: len(b.specs), CompletedPages: done,
+		CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: activity, PageStatus: out.status,
+	}
 	if out.status == "failed" || out.status == "kept" {
 		ev.Warning = out.warn
 	}
@@ -197,62 +201,92 @@ func (b *pageBuilder) processPage(sp PageSpec) (pageOutcome, bool) {
 	prev, hasRec := b.prevBySlug[sp.Slug]
 	raw, hasBody := "", false
 	if hasRec && prev.Path == sp.RelPath {
+		//nolint:gosec // G304: absPagePath is outDir + a validated manifest page path.
 		if data, err := os.ReadFile(absPagePath); err == nil && strings.TrimSpace(string(data)) != "" {
 			raw, hasBody = string(data), true
 		}
 	}
 
-	if hasBody && b.missing[sp.Slug] {
-		rec := prev
-		rec.ParentSlug, rec.Order = sp.ParentSlug, sp.Order
-		rec.Stale, rec.StaleReasons = true, []string{"source files missing"}
-		return b.finish(sp, pageOutcome{record: rec, content: raw, status: "cached"}, "Unchanged"), true
-	}
-
 	if hasBody {
-		prevGen := prev.Generator
-		if prevGen == "" {
-			prevGen = b.prevGen
-		}
-		handEdited := prev.Edited || (prev.BodyHash != "" && BodyHash(raw) != prev.BodyHash)
-		prev.Edited = handEdited
-		prevIsAI := isAIGenerator(prevGen)
-		if !b.useAI && handEdited {
-			prevIsAI = true // never replace a hand-edited page with a deterministic body
-		}
-		changes, snapMissing := b.pageChanges(prev, hashes)
-		if b.ctx.Err() != nil {
-			return pageOutcome{}, false
-		}
-		if !b.useAI && !prevIsAI {
-			if len(changes) == 0 {
-				return b.reuse(sp, prev, raw), true
-			}
-			return b.write(sp, hashes, relPrefix)
-		}
-		body := StripFrontmatterAndBanner(raw)
-		// A deterministic build applies the AI build's tier limits: it may only do what an AI build would do
-		// without AI (reuse or a clean re-anchor). Anything bigger waits for the next AI build, untouched.
-		tier := ClassifyPageUpdate(PageUpdateInput{
-			Fresh: b.opts.Fresh, AIBuild: true, PrevIsAI: prevIsAI, HasPrevBody: true,
-			HandEdited: handEdited, SnapshotsMissing: snapMissing, Changes: changes, PrevBody: body,
-		})
-		switch tier {
-		case TierReuse:
-			return b.reuse(sp, prev, raw), true
-		case TierReanchor:
-			if out, ok := b.reanchor(sp, prev, prevGen, body, hashes, changes, relPrefix); ok {
-				return out, true
-			}
-		}
-		if !b.useAI {
-			return b.needsAIUpdate(sp, prev, raw), true
-		}
-		if tier == TierReanchor || tier == TierEdit {
-			return b.edit(sp, prev, raw, prevGen, body, hashes, changes, relPrefix)
+		out, ok, done := b.updateExistingPage(sp, prev, raw, hashes, relPrefix)
+		if done {
+			return out, ok
 		}
 	}
 	return b.write(sp, hashes, relPrefix)
+}
+
+// updateExistingPage refreshes a page that already has a body. done is false
+// only when the build was cancelled; when done is true, out and ok carry the
+// page outcome. A page that needs TierWrite (or a failed re-anchor) reports
+// done false so the caller falls through to a full write.
+func (b *pageBuilder) updateExistingPage(
+	sp PageSpec, prev PageRecord, raw string, hashes map[string]string, relPrefix string,
+) (out pageOutcome, ok, done bool) {
+	if b.missing[sp.Slug] {
+		rec := prev
+		rec.ParentSlug, rec.Order = sp.ParentSlug, sp.Order
+		rec.Stale, rec.StaleReasons = true, []string{"source files missing"}
+		return b.finish(sp, pageOutcome{record: rec, content: raw, status: "cached"}, "Unchanged"), true, true
+	}
+	prevGen := prev.Generator
+	if prevGen == "" {
+		prevGen = b.prevGen
+	}
+	handEdited := prev.Edited || (prev.BodyHash != "" && BodyHash(raw) != prev.BodyHash)
+	prev.Edited = handEdited
+	prevIsAI := isAIGenerator(prevGen)
+	if !b.useAI && handEdited {
+		prevIsAI = true // never replace a hand-edited page with a deterministic body
+	}
+	changes, snapMissing := b.pageChanges(prev, hashes)
+	if b.ctx.Err() != nil {
+		return pageOutcome{}, false, true
+	}
+	if !b.useAI && !prevIsAI {
+		if len(changes) == 0 {
+			return b.reuse(sp, prev, raw), true, true
+		}
+		out, ok := b.write(sp, hashes, relPrefix)
+		return out, ok, true
+	}
+	return b.updateAIPage(sp, prev, raw, prevGen, handEdited, prevIsAI, snapMissing, changes, hashes, relPrefix)
+}
+
+// updateAIPage applies the AI build's tier limits to a page with a previous
+// body: reuse or clean re-anchor when possible, edit when AI is available,
+// otherwise leave the page for the next AI build. It reports done false when
+// the page needs a full rewrite via write.
+func (b *pageBuilder) updateAIPage(
+	sp PageSpec, prev PageRecord, raw, prevGen string, handEdited, prevIsAI, snapMissing bool,
+	changes []FileChange, hashes map[string]string, relPrefix string,
+) (pageOutcome, bool, bool) {
+	body := StripFrontmatterAndBanner(raw)
+	// A deterministic build applies the AI build's tier limits: it may only do what an AI build would do
+	// without AI (reuse or a clean re-anchor). Anything bigger waits for the next AI build, untouched.
+	tier := ClassifyPageUpdate(PageUpdateInput{
+		Fresh: b.opts.Fresh, AIBuild: true, PrevIsAI: prevIsAI, HasPrevBody: true,
+		HandEdited: handEdited, SnapshotsMissing: snapMissing, Changes: changes, PrevBody: body,
+	})
+	switch tier {
+	case TierReuse:
+		return b.reuse(sp, prev, raw), true, true
+	case TierReanchor:
+		if out, ok := b.reanchor(sp, prev, prevGen, body, hashes, changes, relPrefix); ok {
+			return out, true, true
+		}
+	case TierEdit, TierWrite:
+		// Handled below: a deterministic build marks the page stale for the
+		// next AI build, an AI build edits (TierEdit) or rewrites (TierWrite) it.
+	}
+	if !b.useAI {
+		return b.needsAIUpdate(sp, prev, raw), true, true
+	}
+	if tier == TierReanchor || tier == TierEdit {
+		out, ok := b.edit(sp, prev, raw, prevGen, body, hashes, changes, relPrefix)
+		return out, ok, true
+	}
+	return pageOutcome{}, false, false
 }
 
 // needsAIUpdate leaves an AI or hand-edited page exactly as it is (file, hashes, body hash) and marks it
@@ -271,7 +305,9 @@ func (b *pageBuilder) reuse(sp PageSpec, prev PageRecord, raw string) pageOutcom
 }
 
 // reanchor shifts citations deterministically. ok is false when the shift cannot be done safely.
-func (b *pageBuilder) reanchor(sp PageSpec, prev PageRecord, prevGen, body string, hashes map[string]string, changes []FileChange, relPrefix string) (pageOutcome, bool) {
+func (b *pageBuilder) reanchor(
+	sp PageSpec, prev PageRecord, prevGen, body string, hashes map[string]string, changes []FileChange, relPrefix string,
+) (pageOutcome, bool) {
 	if !usableHunks(changes) {
 		return pageOutcome{}, false
 	}
@@ -285,17 +321,25 @@ func (b *pageBuilder) reanchor(sp PageSpec, prev PageRecord, prevGen, body strin
 	if unresolved > 0 {
 		return pageOutcome{}, false
 	}
-	finalMD := StampProvenance(newBody, sp, b.prov, relPrefix)
+	finalMD, err := StampProvenance(newBody, sp, b.prov, relPrefix)
+	if err != nil {
+		return pageOutcome{}, false
+	}
 	rec := b.record(sp, hashes, prevGen, finalMD)
 	rec.Edited = prev.Edited
 	if !b.useAI {
 		rec.Stale, rec.StaleReasons = true, []string{"sources changed; AI page only re-anchored"}
 	}
-	return b.finish(sp, pageOutcome{record: rec, content: finalMD, written: true, status: "reanchored"}, "Re-anchored citations"), true
+	return b.finish(sp, pageOutcome{record: rec, content: finalMD, written: true, status: "reanchored"},
+		"Re-anchored citations"), true
 }
 
-func (b *pageBuilder) edit(sp PageSpec, prev PageRecord, raw, prevGen, body string, hashes map[string]string, changes []FileChange, relPrefix string) (pageOutcome, bool) {
-	b.emitEvent(BuildProgressEvent{Stage: "writing", TotalPages: len(b.specs), CompletedPages: int(b.completed.Load()), CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: "Updating " + sp.Title + "…", PageStatus: "writing"})
+func (b *pageBuilder) edit(
+	sp PageSpec, prev PageRecord, raw, prevGen, body string, hashes map[string]string,
+	changes []FileChange, relPrefix string,
+) (pageOutcome, bool) {
+	b.emitEvent(BuildProgressEvent{Stage: "writing", TotalPages: len(b.specs), CompletedPages: int(b.completed.Load()),
+		CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: "Updating " + sp.Title + "…", PageStatus: "writing"})
 	req := b.synthRequest(sp)
 	req.CurrentBody = body
 	req.Changes = changes
@@ -306,7 +350,11 @@ func (b *pageBuilder) edit(sp PageSpec, prev PageRecord, raw, prevGen, body stri
 		return pageOutcome{}, false
 	}
 	if reason == "" {
-		finalMD := StampProvenance(ensureValidMermaidFences(edited), sp, b.prov, relPrefix)
+		stamped, serr := StampProvenance(ensureValidMermaidFences(edited), sp, b.prov, relPrefix)
+		if serr != nil {
+			return pageOutcome{}, false
+		}
+		finalMD := stamped
 		rec := b.record(sp, hashes, b.generator, finalMD)
 		rec.Edited = prev.Edited
 		return b.finish(sp, pageOutcome{record: rec, content: finalMD, written: true, status: "updated"}, "Updated"), true
@@ -322,7 +370,8 @@ func (b *pageBuilder) edit(sp PageSpec, prev PageRecord, raw, prevGen, body stri
 
 // write is the full-synthesis path: new pages, pages without a previous AI body, and fresh builds.
 func (b *pageBuilder) write(sp PageSpec, hashes map[string]string, relPrefix string) (pageOutcome, bool) {
-	b.emitEvent(BuildProgressEvent{Stage: "writing", TotalPages: len(b.specs), CompletedPages: int(b.completed.Load()), CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: "Writing " + sp.Title + "...", PageStatus: "writing"})
+	b.emitEvent(BuildProgressEvent{Stage: "writing", TotalPages: len(b.specs), CompletedPages: int(b.completed.Load()),
+		CurrentSlug: sp.Slug, CurrentTitle: sp.Title, Activity: "Writing " + sp.Title + "...", PageStatus: "writing"})
 	body := RenderDeterministicPage(b.facts, sp, b.prov)
 	var warn string
 	failed := false
@@ -343,7 +392,12 @@ func (b *pageBuilder) write(sp PageSpec, hashes map[string]string, relPrefix str
 	if failed {
 		recGenerator = "deterministic"
 	}
-	finalMD := StampProvenance(body, sp, b.prov, relPrefix)
+	finalMD, err := StampProvenance(body, sp, b.prov, relPrefix)
+	if err != nil {
+		failed = true
+		warn = fmt.Sprintf("%s: provenance stamp failed (%s)", pageName(sp), err)
+		finalMD = body
+	}
 	rec := b.record(sp, hashes, recGenerator, finalMD)
 	out := pageOutcome{record: rec, content: finalMD, written: true, failed: failed, warn: warn, status: "done"}
 	activity := "Finished " + sp.Title
@@ -356,7 +410,10 @@ func (b *pageBuilder) write(sp PageSpec, hashes map[string]string, relPrefix str
 
 // planOutlineExtension asks the synthesizer for NEW pages covering uncovered subsystems and merges them
 // into specs. Any failure only produces a warning.
-func planOutlineExtension(ctx context.Context, synth Synthesizer, facts *RepoFacts, prov Provenance, root string, specs []PageSpec, uncovered []Subsystem, onActivity func(string)) (out []PageSpec, warning string) {
+func planOutlineExtension(
+	ctx context.Context, synth Synthesizer, facts *RepoFacts, prov Provenance, root string,
+	specs []PageSpec, uncovered []Subsystem, onActivity func(string),
+) (out []PageSpec, warning string) {
 	out = specs
 	defer func() {
 		if r := recover(); r != nil {

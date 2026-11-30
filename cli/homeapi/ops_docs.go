@@ -8,6 +8,8 @@ import (
 )
 
 // docDirs are the embedded template folders exposed by docs.list.
+//
+//nolint:gochecknoglobals // static allow-list, intentionally package-level and read-only.
 var docDirs = []string{"hub", "fabrik", "agents", "skills"}
 
 func registerDocs(r *Registry) {

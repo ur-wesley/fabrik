@@ -13,7 +13,8 @@ import (
 
 func TestMCPFlowAuthoringAndRunLifecycle(t *testing.T) {
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
-	t.Setenv("FABRIK_MCP_TOOLS", "flow_catalog,flow_validate,flow_save,flow_list,flow_get,flow_sync,flow_run,flow_runs,flow_delete")
+	t.Setenv("FABRIK_MCP_TOOLS", "flow_catalog,flow_validate,flow_save,flow_list,flow_get,"+
+		"flow_sync,flow_run,flow_runs,flow_delete")
 
 	repo := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
@@ -37,7 +38,8 @@ func TestMCPFlowAuthoringAndRunLifecycle(t *testing.T) {
 				"slug":  "bad",
 				"title": "Bad",
 				"nodes": []any{
-					map[string]any{"id": "n1", "kind": "subagent.subagent.builder", "title": "Bad", "position": map[string]any{"x": 0, "y": 0}},
+					map[string]any{"id": "n1", "kind": "subagent.subagent.builder", "title": "Bad",
+						"position": map[string]any{"x": 0, "y": 0}},
 				},
 				"edges": []any{},
 			},
@@ -52,9 +54,13 @@ func TestMCPFlowAuthoringAndRunLifecycle(t *testing.T) {
 		"title":       "MCP Echo Flow",
 		"description": "Runs a quick notify step",
 		"nodes": []any{
-			map[string]any{"id": "n_t", "kind": "trigger.manual", "title": "Start", "position": map[string]any{"x": 80, "y": 160}},
-			map[string]any{"id": "n_b", "kind": "subagent.builder", "title": "Dry Builder", "position": map[string]any{"x": 360, "y": 160}},
-			map[string]any{"id": "n_n", "kind": "connector.notify", "title": "Done", "position": map[string]any{"x": 640, "y": 160}, "config": map[string]any{"title": "OK", "message": "Done"}},
+			map[string]any{"id": "n_t", "kind": "trigger.manual", "title": "Start",
+				"position": map[string]any{"x": 80, "y": 160}},
+			map[string]any{"id": "n_b", "kind": "subagent.builder", "title": "Dry Builder",
+				"position": map[string]any{"x": 360, "y": 160}},
+			map[string]any{"id": "n_n", "kind": "connector.notify", "title": "Done",
+				"position": map[string]any{"x": 640, "y": 160},
+				"config":   map[string]any{"title": "OK", "message": "Done"}},
 		},
 		"edges": []any{
 			map[string]any{"id": "e1", "from": "n_t", "from_port": "out", "to": "n_b", "to_port": "in"},

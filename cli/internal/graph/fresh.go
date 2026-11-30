@@ -96,7 +96,9 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	return d.buildIncremental(ctx, files, closure, dirty, hashes, jobs, res)
 }
 
-func classifyBuildFiles(repo string, files []string, existing map[string]fileState, res *BuildResult) (onDisk map[string]bool, dirty, maybeHash []string) {
+func classifyBuildFiles(
+	repo string, files []string, existing map[string]fileState, res *BuildResult,
+) (onDisk map[string]bool, dirty, maybeHash []string) {
 	onDisk = map[string]bool{}
 	for _, rel := range files {
 		onDisk[rel] = true
@@ -122,7 +124,9 @@ func classifyBuildFiles(repo string, files []string, existing map[string]fileSta
 	return onDisk, dirty, maybeHash
 }
 
-func (d *DB) resolveMaybeHashedFiles(ctx context.Context, maybeHash []string, existing map[string]fileState, jobs int, res *BuildResult) (hashes map[string]string, dirty []string, err error) {
+func (d *DB) resolveMaybeHashedFiles(
+	ctx context.Context, maybeHash []string, existing map[string]fileState, jobs int, res *BuildResult,
+) (hashes map[string]string, dirty []string, err error) {
 	hashes = map[string]string{}
 	if len(maybeHash) == 0 {
 		return hashes, nil, nil
@@ -154,7 +158,9 @@ func (d *DB) resolveMaybeHashedFiles(ctx context.Context, maybeHash []string, ex
 	return hashes, dirty, nil
 }
 
-func (d *DB) purgeRemovedFiles(ctx context.Context, existing map[string]fileState, onDisk map[string]bool) ([]string, error) {
+func (d *DB) purgeRemovedFiles(
+	ctx context.Context, existing map[string]fileState, onDisk map[string]bool,
+) ([]string, error) {
 	var removed []string
 	for path := range existing {
 		if !onDisk[path] {
@@ -171,7 +177,9 @@ func (d *DB) purgeRemovedFiles(ctx context.Context, existing map[string]fileStat
 }
 
 // buildFull re-parses and re-persists every file (fresh/empty/capped path).
-func (d *DB) buildFull(ctx context.Context, files []string, existing map[string]fileState, jobs int, res BuildResult) (BuildResult, error) {
+func (d *DB) buildFull(
+	ctx context.Context, files []string, existing map[string]fileState, jobs int, res BuildResult,
+) (BuildResult, error) {
 	extracts, datas, skipped, warns := parseFilesConcurrent(ctx, d.Repo, files, jobs)
 	res.Skipped += skipped
 	impMap, tw := initImportMapWithWarn(d.Repo, files, extracts)
@@ -212,7 +220,9 @@ func (d *DB) buildFull(ctx context.Context, files []string, existing map[string]
 
 // buildIncremental re-parses only the closure, persists dirty files, and
 // re-resolves the closure against the global DB-backed resolve index.
-func (d *DB) buildIncremental(ctx context.Context, _, closure, dirty []string, _ map[string]string, jobs int, res BuildResult) (BuildResult, error) {
+func (d *DB) buildIncremental(
+	ctx context.Context, _, closure, dirty []string, _ map[string]string, jobs int, res BuildResult,
+) (BuildResult, error) {
 	extracts, datas, skipped, warns := parseFilesConcurrent(ctx, d.Repo, closure, jobs)
 	res.Skipped += skipped
 	impMap, reExports, tw, err := d.loadImportMap(ctx)
@@ -241,7 +251,10 @@ func (d *DB) buildIncremental(ctx context.Context, _, closure, dirty []string, _
 	return d.persistGraphPassAndFinish(ctx, resolved, extracts, idx, impMap, scope, res)
 }
 
-func (d *DB) persistDirtyFiles(ctx context.Context, dirty []string, datas map[string][]byte, extracts map[string]fileExtract, impMap importMap, reExports []reExportBind, res *BuildResult) error {
+func (d *DB) persistDirtyFiles(
+	ctx context.Context, dirty []string, datas map[string][]byte, extracts map[string]fileExtract,
+	impMap importMap, reExports []reExportBind, res *BuildResult,
+) error {
 	for _, rel := range dirty {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -277,15 +290,17 @@ func (d *DB) persistDirtyFiles(ctx context.Context, dirty []string, datas map[st
 	return nil
 }
 
-func (d *DB) persistParsedFile(ctx context.Context, rel, lang string, data []byte, fe fileExtract, impMap importMap) error {
+func (d *DB) persistParsedFile(
+	ctx context.Context, rel, lang string, data []byte, fe fileExtract, impMap importMap,
+) error {
 	if err := d.persistFile(ctx, rel, lang, data, fe, impMap); err != nil {
 		return err
 	}
 	sum := sha256.Sum256(data)
-	st, _ := os.Stat(filepath.Join(d.Repo, rel))
+	stat, statErr := os.Stat(filepath.Join(d.Repo, rel))
 	var mtime, size int64
-	if st != nil {
-		mtime, size = st.ModTime().UTC().Unix(), st.Size()
+	if statErr == nil && stat != nil {
+		mtime, size = stat.ModTime().UTC().Unix(), stat.Size()
 	}
 	return d.upsertFileRow(ctx, fileRowInput{
 		rel: rel, lang: lang, mtime: mtime, size: size,
@@ -293,7 +308,10 @@ func (d *DB) persistParsedFile(ctx context.Context, rel, lang string, data []byt
 	})
 }
 
-func (d *DB) persistGraphPassAndFinish(ctx context.Context, files []string, extracts map[string]fileExtract, idx *resolveIndex, impMap importMap, scope map[string]bool, res BuildResult) (BuildResult, error) {
+func (d *DB) persistGraphPassAndFinish(
+	ctx context.Context, files []string, extracts map[string]fileExtract,
+	idx *resolveIndex, impMap importMap, scope map[string]bool, res BuildResult,
+) (BuildResult, error) {
 	unresolved, ambiguous, err := d.persistCalls(ctx, files, extracts, idx, impMap, res.Langs, scope)
 	if err != nil {
 		return BuildResult{}, err
@@ -319,6 +337,7 @@ func (d *DB) finishBuild(ctx context.Context, res BuildResult) (BuildResult, err
 	if err := d.stampLastBuild(ctx); err != nil {
 		return BuildResult{}, err
 	}
+	//nolint:contextcheck // SignalGraph has no ctx API.
 	listen.SignalGraph(d.Repo)
 	return res, nil
 }

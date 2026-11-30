@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/deps"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
@@ -42,10 +43,6 @@ func testHomeFromEnv(t *testing.T) string {
 	t.Helper()
 	return filepath.Dir(os.Getenv("FABRIK_MEMORY_DIR"))
 }
-
-// expectedThinSkills derives from the embedded templates (single source:
-// tmpl.List via thinSkillNames), so new skills are picked up automatically.
-func expectedThinSkills() []string { return thinSkillNames() }
 
 func TestInitThinDefault(t *testing.T) {
 	repo := t.TempDir()
@@ -106,7 +103,8 @@ func TestInitThinDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "Fabrik workflow")
 	assert.Contains(t, string(body), "fabrik show workflow")
-	assert.LessOrEqual(t, len(strings.Split(strings.TrimSpace(string(body)), "\n")), 8, "pointer AGENTS.md must stay short")
+	assert.LessOrEqual(t, len(strings.Split(strings.TrimSpace(string(body)), "\n")), 8,
+		"pointer AGENTS.md must stay short")
 
 	assert.NoDirExists(t, filepath.Join(repo, ".claude"))
 	assert.NoDirExists(t, filepath.Join(repo, ".codex"))
@@ -129,7 +127,8 @@ func TestInitFullLegacy(t *testing.T) {
 	for _, p := range []string{
 		".fabrik/README.md", ".fabrik/CONTEXT.md", ".fabrik/config.yaml", ".fabrik/skills.md",
 		".fabrik/.gitignore", ".fabrik/styleguide/STYLEGUIDE.md",
-		".fabrik/agents/plan.md", ".fabrik/agents/orchestrator.md", ".fabrik/agents/explore.md", ".fabrik/agents/researcher.md",
+		".fabrik/agents/plan.md", ".fabrik/agents/orchestrator.md", ".fabrik/agents/explore.md",
+		".fabrik/agents/researcher.md",
 		".fabrik/agents/briefer.md", ".fabrik/agents/planner.md", ".fabrik/agents/builder.md",
 		".fabrik/agents/tester.md", ".fabrik/agents/reviewer.md", ".fabrik/agents/style-smells.md",
 		".fabrik/agents/security.md",
@@ -220,7 +219,6 @@ func TestInitSelectiveAppsAntigravityOnly(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
 	assert.NoDirExists(t, filepath.Join(repo, ".gemini"))
 	assert.NoFileExists(t, filepath.Join(repo, "opencode.json"))
-
 }
 
 func TestInitSelectiveAppsGeminiOnly(t *testing.T) {
@@ -237,7 +235,6 @@ func TestInitSelectiveAppsGeminiOnly(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(repo, ".pi"))
 	assert.NoDirExists(t, filepath.Join(repo, ".agents"))
 	assert.NoFileExists(t, filepath.Join(repo, "opencode.json"))
-
 }
 
 func TestInitSelectiveAppsDeepSeekOnly(t *testing.T) {
@@ -349,7 +346,8 @@ func TestInitDryRunListsPluginPublishPaths(t *testing.T) {
 	f := &exec.Fake{}
 	d, out := testEnv(t, repo, f)
 	home := testHomeFromEnv(t)
-	require.NoError(t, Init(context.Background(), Config{RepoPath: repo, Yes: true, DryRun: true, Apps: []string{"cursor"}}, d))
+	require.NoError(t, Init(context.Background(),
+		Config{RepoPath: repo, Yes: true, DryRun: true, Apps: []string{"cursor"}}, d))
 	text := out.String()
 	assert.Contains(t, text, filepath.Join(home, ".cursor", "plugins", "local", "fabrik"))
 	assert.NotContains(t, text, filepath.Join(home, ".fabrik", "plugins", "pi"))

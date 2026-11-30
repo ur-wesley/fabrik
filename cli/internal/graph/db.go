@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/sqliteutil"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
@@ -48,40 +49,43 @@ func ParseUnsupportedSchema(err error) (version int, ok bool) {
 }
 
 type DB struct {
-	Repo string
 	sql  *sql.DB
+	Repo string
 }
 
 func Open(ctx context.Context, repoRoot string) (*DB, error) {
+	//nolint:contextcheck // RequireRepo has no ctx API.
 	root, err := store.RequireRepo(repoRoot)
 	if err != nil {
 		return nil, err
 	}
 	dbPath := store.GraphDBPath(root)
-	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		if err := createV3(ctx, dbPath); err != nil {
-			return nil, err
+	if _, statErr := os.Stat(dbPath); os.IsNotExist(statErr) {
+		if createErr := createV3(ctx, dbPath); createErr != nil {
+			return nil, createErr
 		}
 	}
 	sqlDB, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return nil, err
 	}
-	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = sqlDB.Close()
-		return nil, err
+	// Do not clamp graph.db to 1 open connection: read queries (Context360, Rename, etc.)
+	// execute nested lookups while iterating *sql.Rows.
+	if pingErr := sqlDB.PingContext(ctx); pingErr != nil {
+		closeSQLDB(sqlDB)
+		return nil, pingErr
 	}
-	if err := setPragmas(ctx, sqlDB); err != nil {
-		_ = sqlDB.Close()
-		return nil, err
+	if pragmaErr := setPragmas(ctx, sqlDB); pragmaErr != nil {
+		closeSQLDB(sqlDB)
+		return nil, pragmaErr
 	}
 	have, err := readSchemaVersion(ctx, sqlDB)
 	if err != nil {
-		_ = sqlDB.Close()
+		closeSQLDB(sqlDB)
 		return nil, err
 	}
 	if have != SchemaVersion {
-		_ = sqlDB.Close()
+		closeSQLDB(sqlDB)
 		return nil, UnsupportedSchemaErr(have)
 	}
 	// In-v3 column additions (ret/pkg/qname/file_imports landed after the
@@ -89,7 +93,7 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 	// usable without a version bump. EnsureV3 runs the same set for
 	// greenfields; the schema.sql DDL stays authoritative.
 	if err := ensureV3Columns(ctx, sqlDB); err != nil {
-		_ = sqlDB.Close()
+		closeSQLDB(sqlDB)
 		return nil, err
 	}
 	return &DB{Repo: root, sql: sqlDB}, nil
@@ -99,19 +103,20 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 // zero. It never tries to open an old database first, so it also repairs
 // v1/v2 stores that Open would refuse.
 func FreshBuild(ctx context.Context, repoRoot string) (BuildResult, error) {
+	//nolint:contextcheck // RequireRepo has no ctx API.
 	root, err := store.RequireRepo(repoRoot)
 	if err != nil {
 		return BuildResult{}, err
 	}
 	dbPath := store.GraphDBPath(root)
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dbPath + ".bak"} {
-		_ = os.Remove(p)
+		removeFileQuietly(p)
 	}
 	db, err := Open(ctx, root)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	defer db.Close()
+	defer closeGraphDB(db)
 	res, err := db.Build(ctx)
 	if err != nil {
 		return BuildResult{}, err
@@ -128,14 +133,14 @@ func createV3(ctx context.Context, dbPath string) error {
 // and stamps meta.schema_version. It never deletes existing tables or
 // rows: use FreshBuild for a clean break from v1/v2 stores.
 func EnsureV3(ctx context.Context, dbPath string) error {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); err != nil {
 		return err
 	}
 	sqlDB, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer closeSQLDB(sqlDB)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		return err
 	}
@@ -170,7 +175,9 @@ func ensureV3Columns(ctx context.Context, db *sql.DB) error {
 			PRIMARY KEY (path, alias, target)
 		)`,
 	} {
-		_ = execIgnDupColumn(ctx, db, ddl)
+		if err := execIgnDupColumn(ctx, db, ddl); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -213,15 +220,15 @@ func readSchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
 	}
 	if tables > 0 {
 		var v string
-		err := db.QueryRowContext(ctx,
+		queryErr := db.QueryRowContext(ctx,
 			`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v)
-		if err == nil {
+		if queryErr == nil {
 			var n int
-			if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
+			if _, scanErr := fmt.Sscanf(v, "%d", &n); scanErr == nil && n > 0 {
 				return n, nil
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+		} else if !errors.Is(queryErr, sql.ErrNoRows) {
+			return 0, queryErr
 		}
 		// meta exists but carries no version: treat as v1 legacy.
 		return 1, nil

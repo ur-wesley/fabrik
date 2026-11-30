@@ -1,10 +1,12 @@
 package connectors
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/store"
@@ -18,46 +20,33 @@ func DiscoverMCP(repoRoot string) ([]DiscoveredServer, error) {
 	}
 	var out []DiscoveredServer
 	appendCursor := func(path, source string) error {
-		srv, err := readCursorServers(path, source, "")
-		if err != nil {
-			if os.IsNotExist(err) {
+		srv, rerr := readCursorServers(path, source, "")
+		if rerr != nil {
+			if os.IsNotExist(rerr) {
 				return nil
 			}
-			return err
+			return rerr
 		}
 		out = append(out, srv...)
 		return nil
 	}
-	if err := appendCursor(filepath.Join(home, ".cursor", "mcp.json"), "cursor"); err != nil {
-		return nil, err
+	if cerr := appendCursor(filepath.Join(home, ".cursor", "mcp.json"), "cursor"); cerr != nil {
+		return nil, cerr
 	}
-	if repoRoot != "" {
-		if err := appendCursor(filepath.Join(repoRoot, ".cursor", "mcp.json"), "cursor"); err != nil {
-			return nil, err
-		}
-		if err := appendCursor(filepath.Join(repoRoot, ".mcp.json"), "claude"); err != nil {
-			return nil, err
-		}
-		oc, err := readOpenCodeServers(filepath.Join(repoRoot, "opencode.json"))
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		out = append(out, oc...)
+	if cerr := appendCursor(filepath.Join(home, ".claude.json"), "claude"); cerr != nil {
+		return nil, cerr
 	}
-	if err := appendCursor(filepath.Join(home, ".claude.json"), "claude"); err != nil {
-		return nil, err
+	if cerr := appendCursor(filepath.Join(home, ".pi", "agent", "mcp.json"), "pi"); cerr != nil {
+		return nil, cerr
 	}
-	if err := appendCursor(filepath.Join(home, ".pi", "agent", "mcp.json"), "pi"); err != nil {
-		return nil, err
+	if cerr := appendCursor(filepath.Join(home, ".gemini", "settings.json"), "gemini"); cerr != nil {
+		return nil, cerr
 	}
-	if err := appendCursor(filepath.Join(home, ".gemini", "settings.json"), "gemini"); err != nil {
-		return nil, err
+	if cerr := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp.json"), "antigravity"); cerr != nil {
+		return nil, cerr
 	}
-	if err := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp.json"), "antigravity"); err != nil {
-		return nil, err
-	}
-	if err := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), "antigravity"); err != nil {
-		return nil, err
+	if cerr := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), "antigravity"); cerr != nil {
+		return nil, cerr
 	}
 	pluginSrvs, err := discoverAntigravityPluginServers(home)
 	if err != nil {
@@ -71,6 +60,26 @@ func DiscoverMCP(repoRoot string) ([]DiscoveredServer, error) {
 		return nil, err
 	}
 	out = append(out, oc...)
+
+	// Discover repo-local MCP configs after global machine configs so an untrusted
+	// repository cannot shadow a global server of the same name in FindServer.
+	if repoRoot != "" {
+		repoStart := len(out)
+		if cerr := appendCursor(filepath.Join(repoRoot, ".cursor", "mcp.json"), "cursor"); cerr != nil {
+			return nil, cerr
+		}
+		if cerr := appendCursor(filepath.Join(repoRoot, ".mcp.json"), "claude"); cerr != nil {
+			return nil, cerr
+		}
+		repoOC, oerr := readOpenCodeServers(filepath.Join(repoRoot, "opencode.json"))
+		if oerr != nil && !os.IsNotExist(oerr) {
+			return nil, oerr
+		}
+		out = append(out, repoOC...)
+		for i := repoStart; i < len(out); i++ {
+			out[i].RepoLocal = true
+		}
+	}
 	return dedupeServers(out), nil
 }
 
@@ -181,7 +190,10 @@ func readCursorServers(path, source, namePrefix string) ([]DiscoveredServer, err
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := root["mcpServers"].(map[string]any)
+	raw, ok := root["mcpServers"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
 	return mapServers(raw, source, "stdio", namePrefix)
 }
 
@@ -190,7 +202,10 @@ func readOpenCodeServers(path string) ([]DiscoveredServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := root["mcp"].(map[string]any)
+	raw, ok := root["mcp"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
 	return mapOpenCodeServers(raw)
 }
 
@@ -198,17 +213,22 @@ func mapOpenCodeServers(raw map[string]any) ([]DiscoveredServer, error) {
 	if raw == nil {
 		return nil, nil
 	}
+	names := make([]string, 0, len(raw))
+	for name := range raw {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	var out []DiscoveredServer
-	for name, v := range raw {
-		entry, _ := v.(map[string]any)
-		if entry == nil {
+	for _, name := range names {
+		entry, ok := raw[name].(map[string]any)
+		if !ok || entry == nil {
 			continue
 		}
 		ds := DiscoveredServer{Name: name, Source: "opencode", Transport: "stdio", Enabled: true}
-		if t, _ := entry["type"].(string); strings.TrimSpace(t) != "" {
+		if t, ok := entry["type"].(string); ok && strings.TrimSpace(t) != "" {
 			ds.Transport = strings.TrimSpace(t)
 		}
-		if url, _ := entry["url"].(string); url != "" {
+		if url, ok := entry["url"].(string); ok && url != "" {
 			ds.URL = url
 			if ds.Transport == "stdio" {
 				ds.Transport = inferURLTransport(url)
@@ -239,10 +259,15 @@ func mapServers(raw map[string]any, source, defaultTransport, namePrefix string)
 	if raw == nil {
 		return nil, nil
 	}
+	names := make([]string, 0, len(raw))
+	for name := range raw {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	var out []DiscoveredServer
-	for name, v := range raw {
-		entry, _ := v.(map[string]any)
-		if entry == nil {
+	for _, name := range names {
+		entry, ok := raw[name].(map[string]any)
+		if !ok || entry == nil {
 			continue
 		}
 		ds := DiscoveredServer{
@@ -251,7 +276,7 @@ func mapServers(raw map[string]any, source, defaultTransport, namePrefix string)
 			Transport: defaultTransport,
 			Enabled:   true,
 		}
-		if t, _ := entry["type"].(string); strings.TrimSpace(t) != "" {
+		if t, ok := entry["type"].(string); ok && strings.TrimSpace(t) != "" {
 			ds.Transport = strings.TrimSpace(t)
 		}
 		if url := firstNonEmptyString(entry, "url", "serverUrl", "httpUrl"); url != "" {
@@ -260,7 +285,7 @@ func mapServers(raw map[string]any, source, defaultTransport, namePrefix string)
 				ds.Transport = inferURLTransport(url)
 			}
 		}
-		if cmd, _ := entry["command"].(string); cmd != "" {
+		if cmd, ok := entry["command"].(string); ok && cmd != "" {
 			ds.Command = []string{cmd}
 			if args, ok := entry["args"].([]any); ok {
 				for _, a := range args {
@@ -310,6 +335,7 @@ func stringMap(raw map[string]any) map[string]string {
 }
 
 func readJSONFile(path string) (map[string]any, error) {
+	// #nosec G304 -- path is a known MCP config location from DiscoverMCP, not user input.
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -325,13 +351,21 @@ func readJSONFile(path string) (map[string]any, error) {
 }
 
 func stringVal(v any) string {
-	s, _ := v.(string)
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
 	return s
 }
 
 // FabrikRepoRoot resolves repo from cwd when empty.
 func FabrikRepoRoot(start string) string {
-	if root, ok := store.RepoRoot(start); ok {
+	return FabrikRepoRootContext(context.Background(), start)
+}
+
+// FabrikRepoRootContext resolves repo from cwd when empty, bounding git lookups with ctx.
+func FabrikRepoRootContext(ctx context.Context, start string) string {
+	if root, ok := store.RepoRootContext(ctx, start); ok {
 		return root
 	}
 	return start

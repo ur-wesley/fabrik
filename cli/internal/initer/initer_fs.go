@@ -18,7 +18,7 @@ func exists(p string) bool {
 
 func mkdir(out io.Writer, dry bool, dir string) error {
 	if dry {
-		fmt.Fprintf(out, "dry-run: mkdir %s\n", dir)
+		outf(out, "dry-run: mkdir %s\n", dir)
 		return nil
 	}
 	return os.MkdirAll(dir, fileutil.DirPerm)
@@ -42,6 +42,7 @@ func writeMissing(out io.Writer, dry bool, dst, body string) error {
 
 // writeManaged writes body to dst if missing or Fabrik-managed.
 func writeManaged(out io.Writer, dry bool, dst, body string) error {
+	//nolint:gosec // G304: dst is a repo-root-joined fixed path from in-package callers.
 	if raw, err := os.ReadFile(dst); err == nil {
 		if !agentdef.IsManaged(string(raw)) {
 			return nil
@@ -52,25 +53,27 @@ func writeManaged(out io.Writer, dry bool, dst, body string) error {
 
 func write(out io.Writer, dry bool, dst, body string) error {
 	if dry {
-		fmt.Fprintf(out, "dry-run: write %s\n", dst)
+		outf(out, "dry-run: write %s\n", dst)
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), fileutil.DirPerm); err != nil {
 		return err
 	}
+	//nolint:gosec // G703: dst is a repo-root-joined fixed path from in-package callers.
 	return os.WriteFile(dst, []byte(body), fileutil.ConfigPerm)
 }
 
 func appendFile(out io.Writer, dry bool, dst, body string) error {
 	if dry {
-		fmt.Fprintf(out, "dry-run: append %s\n", dst)
+		outf(out, "dry-run: append %s\n", dst)
 		return nil
 	}
-	f, err := os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, fileutil.ConfigPerm)
+	//nolint:gosec // G304: dst is a repo-root-joined fixed path from in-package callers.
+	f, err := os.OpenFile(filepath.Clean(dst), os.O_APPEND|os.O_WRONLY, fileutil.ConfigPerm)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 	_, err = io.WriteString(f, body)
 	return err
 }

@@ -3,7 +3,6 @@ package graph
 import (
 	"context"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -30,7 +29,7 @@ func (d *DB) RouteMap(ctx context.Context, framework string, opts ReadOpts) (Rou
 	if err != nil {
 		return RouteMapResult{}, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []RouteRow
 	seenHandlers := map[string]bool{}
 	for rows.Next() {
@@ -65,7 +64,6 @@ func (d *DB) RouteMap(ctx context.Context, framework string, opts ReadOpts) (Rou
 	if len(out) == 0 {
 		extra.Hint = "no static routes found"
 	}
-	_ = strings.TrimSpace
 	res := RouteMapResult{
 		Nodes:  nodes,
 		Edges:  []EdgeTuple{},

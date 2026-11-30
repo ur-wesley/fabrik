@@ -1,7 +1,7 @@
 // Package platform maps runtime OS/arch to deps.json asset keys and release
 // asset names. It is the single source of truth for platform variants:
 // keySuffix holds all 6 supported keys, ReleaseTargets the 4 fabrik binaries
-// the release workflow builds (see .github/workflows/release-cli.yml matrix;
+// the release workflow builds (see .github/workflows/release.yml matrix;
 // windows_arm64 is a documented exclusion — no Windows/arm64 runner — and
 // darwin_amd64 is unsupported — no Intel-Mac builds — not drift), and the
 // asset-name helpers keep selfupdate and updatedeps from
@@ -18,6 +18,8 @@ import (
 // It backs Key (all 6 resolve — third-party dep archives ship all 6),
 // ReleaseTargets (the 4 fabrik binaries we build) and both asset-name
 // helpers below.
+//
+//nolint:gochecknoglobals // read-only lookup table, intentionally package-level.
 var keySuffix = map[string]string{
 	"windows_amd64": "windows-amd64",
 	"windows_arm64": "windows-arm64",
@@ -29,17 +31,23 @@ var keySuffix = map[string]string{
 
 // noFabrikBinary documents keys in keySuffix with no fabrik release binary.
 // Third-party dep assets may still cover these keys.
+//
+//nolint:gochecknoglobals // read-only exclusion table, intentionally package-level.
 var noFabrikBinary = map[string]bool{
 	"windows_arm64": true,
 	"darwin_amd64":  true, // Intel Mac unsupported — no darwin-amd64 builds
 }
 
 // AllKeys lists every supported platform key, sorted for determinism.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var AllKeys = []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "windows_amd64", "windows_arm64"}
 
 // ReleaseTargets are the only OS/arch combos we ship fabrik binaries for:
 // windows_amd64, linux_amd64, linux_arm64, darwin_arm64
-// (see .github/workflows/release-cli.yml matrix).
+// (see .github/workflows/release.yml matrix).
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var ReleaseTargets = []string{"windows_amd64", "linux_amd64", "linux_arm64", "darwin_arm64"}
 
 // Key returns the deps.json asset key (e.g. "windows_amd64") for the given
@@ -95,7 +103,8 @@ func DepAssetName(tool, ver, key string) string {
 func SelfUpdateAssetName(key string) (string, error) {
 	s, ok := keySuffix[key]
 	if !ok || noFabrikBinary[key] {
-		return "", fmt.Errorf("no self-update binary for %s — use: go install github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest", key)
+		return "", fmt.Errorf("no self-update binary for %s — use: go install %s",
+			key, "github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest")
 	}
 	if strings.HasPrefix(key, "windows") {
 		return "fabrik-" + s + ".exe", nil

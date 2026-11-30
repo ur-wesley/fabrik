@@ -12,8 +12,8 @@ import (
 )
 
 type ObservationsResult struct {
-	Count int
 	Path  string
+	Count int
 }
 
 func Observations(ctx context.Context) (ObservationsResult, error) {
@@ -22,22 +22,24 @@ func Observations(ctx context.Context) (ObservationsResult, error) {
 		return ObservationsResult{}, err
 	}
 	if db == nil {
-		dir, err := store.FabrikDir()
-		if err != nil {
-			return ObservationsResult{}, err
+		ddir, derr := store.FabrikDir()
+		if derr != nil {
+			return ObservationsResult{}, derr
 		}
-		path := filepath.Join(dir, "export", "observations.jsonl")
-		if err := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); err != nil {
-			return ObservationsResult{}, err
+		path := filepath.Join(ddir, "export", "observations.jsonl")
+		if merr := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); merr != nil {
+			return ObservationsResult{}, merr
 		}
-		f, err := os.Create(path)
-		if err != nil {
-			return ObservationsResult{}, err
+		f, ferr := os.Create(filepath.Clean(path)) //nolint:gosec // path built from store dir + fixed filename
+		if ferr != nil {
+			return ObservationsResult{}, ferr
 		}
-		_ = f.Close()
+		if cerr := f.Close(); cerr != nil {
+			return ObservationsResult{}, cerr
+		}
 		return ObservationsResult{Count: 0, Path: path}, nil
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at
@@ -46,28 +48,31 @@ func Observations(ctx context.Context) (ObservationsResult, error) {
 	if err != nil {
 		return ObservationsResult{}, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 
 	dir, err := store.FabrikDir()
 	if err != nil {
 		return ObservationsResult{}, err
 	}
 	exportDir := filepath.Join(dir, "export")
-	if err := os.MkdirAll(exportDir, fileutil.DirPerm); err != nil {
-		return ObservationsResult{}, err
+	if merr := os.MkdirAll(exportDir, fileutil.DirPerm); merr != nil {
+		return ObservationsResult{}, merr
 	}
 	path := filepath.Join(exportDir, "observations.jsonl")
-	f, err := os.Create(path)
+	f, err := os.Create(filepath.Clean(path)) //nolint:gosec // path built from store dir + fixed filename
 	if err != nil {
 		return ObservationsResult{}, err
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 	enc := json.NewEncoder(f)
 	count := 0
 	for rows.Next() {
 		var o memory.Observation
 		var sessionID, topicKey, symbolID *string
-		if err := rows.Scan(&o.ID, &sessionID, &o.Project, &o.Kind, &o.Title, &o.Body, &topicKey, &symbolID, &o.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&o.ID, &sessionID, &o.Project, &o.Kind, &o.Title, &o.Body,
+			&topicKey, &symbolID, &o.CreatedAt,
+		); err != nil {
 			return ObservationsResult{}, err
 		}
 		o.SessionID = sessionID

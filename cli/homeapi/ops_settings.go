@@ -12,8 +12,8 @@ import (
 )
 
 type setArgs struct {
-	Path  string `json:"path"`
 	Value any    `json:"value"`
+	Path  string `json:"path"`
 }
 
 func registerSettings(r *Registry) {
@@ -65,12 +65,12 @@ func registerSettings(r *Registry) {
 			if err != nil {
 				return nil, nil, err
 			}
-			if err := setTreePath(tree, segments, a.Value); err != nil {
-				return nil, nil, err
+			if serr := setTreePath(tree, segments, a.Value); serr != nil {
+				return nil, nil, serr
 			}
 			var next canvasstore.CanvasConfig
-			if err := fromTree(tree, &next); err != nil {
-				return nil, nil, err
+			if serr := fromTree(tree, &next); serr != nil {
+				return nil, nil, serr
 			}
 			// Unknown leaf keys are silently dropped by the typed config, so
 			// confirm the value survived the round trip.
@@ -89,6 +89,7 @@ func registerSettings(r *Registry) {
 	})
 }
 
+//nolint:gosec // G101: display placeholder for masked secrets, not a credential.
 const secretMask = "••••"
 
 // maskProviderSecrets hides values that may hold credentials in a public
@@ -188,7 +189,9 @@ func refusesObjectReplace(segments []string) bool {
 	return len(segments) <= 3 && segments[0] == "acp" && len(segments) >= 2 && segments[1] == "providers"
 }
 
-var errMaskedValue = errors.New("value contains a masked placeholder from settings.get; set the real value or leave it out")
+var errMaskedValue = errors.New(
+	"value contains a masked placeholder from settings.get; set the real value or leave it out",
+)
 
 // checkNoMaskedValue refuses any string, at any depth, that holds the mask
 // returned by settings.get, so a read-modify-write cannot store "••••".

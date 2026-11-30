@@ -31,17 +31,29 @@ func newFlowCatalogCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), cat)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Native Tools (%d):\n", len(cat.NativeTools))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Native Tools (%d):\n", len(cat.NativeTools)); err != nil {
+				return err
+			}
 			for _, t := range cat.NativeTools {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", t.Kind, t.Title)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", t.Kind, t.Title); err != nil {
+					return err
+				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Agents (%d):\n", len(cat.Agents))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Agents (%d):\n", len(cat.Agents)); err != nil {
+				return err
+			}
 			for _, a := range cat.Agents {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s (%s)\n", a.ID, a.Title, a.ExecutionLane)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s (%s)\n", a.ID, a.Title, a.ExecutionLane); err != nil {
+					return err
+				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Skills (%d):\n", len(cat.Skills))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Skills (%d):\n", len(cat.Skills)); err != nil {
+				return err
+			}
 			for _, s := range cat.Skills {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", s.ID, s.Title)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", s.ID, s.Title); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -73,12 +85,14 @@ func newFlowCreateCmd() *cobra.Command {
 					def.Title = title
 				}
 			case strings.TrimSpace(fromPreset) != "":
-				_ = canvasapi.CanvasSeedFlowPresets()
+				if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+					return err
+				}
 				src, err := canvasapi.CanvasGetWorkflow(strings.TrimSpace(fromPreset), "")
 				if err != nil {
 					return err
 				}
-				loaded, err := scheduler.LoadWorkflowDefinition(canvasstore.Workflow(src))
+				loaded, err := scheduler.LoadWorkflowDefinition(src)
 				if err != nil {
 					return err
 				}
@@ -113,7 +127,12 @@ func newFlowCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), saved)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created %s (%s) -> %s\n", saved.Slug, saved.Scope, saved.YAMLPath)
+			if _, saveErr := fmt.Fprintf(
+				cmd.OutOrStdout(), "Created %s (%s) -> %s\n",
+				saved.Slug, saved.Scope, saved.YAMLPath,
+			); saveErr != nil {
+				return saveErr
+			}
 			return nil
 		},
 	}
@@ -147,7 +166,9 @@ func newFlowSaveCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), saved)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Saved %s (%s)\n", saved.Slug, saved.YAMLPath)
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Saved %s (%s)\n", saved.Slug, saved.YAMLPath); err != nil {
+				return err
+			}
 			return nil
 		},
 	}
@@ -163,43 +184,17 @@ func newFlowValidateCmd() *cobra.Command {
 		Short: "Validate a workflow blueprint or file",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var def flowcatalog.PresetDefinition
-			if strings.TrimSpace(filePath) != "" {
-				loaded, err := readFlowDefinitionFile(filePath)
-				if err != nil {
-					return err
-				}
-				def = loaded
-			} else if len(args) == 1 {
-				_ = canvasapi.CanvasSeedFlowPresets()
-				w, err := canvasapi.CanvasGetWorkflow(args[0], "")
-				if err != nil {
-					return err
-				}
-				loaded, err := scheduler.LoadWorkflowDefinition(canvasstore.Workflow(w))
-				if err != nil {
-					return err
-				}
-				def = loaded
-			} else {
-				return fmt.Errorf("fabrik: provide a workflow <slug> or --file <path>")
+			def, err := loadFlowValidateDefinition(cmd, filePath, args)
+			if err != nil {
+				return err
 			}
-
 			rep := canvasapi.CanvasValidateWorkflow(def)
 			if canvasWantsJSON(cmd) {
 				if err := encodeFlowJSON(cmd.OutOrStdout(), rep); err != nil {
 					return err
 				}
-			} else {
-				if rep.Valid {
-					fmt.Fprintf(cmd.OutOrStdout(), "Valid (%d warning(s))\n", len(rep.Warnings))
-				}
-				for _, e := range rep.Errors {
-					fmt.Fprintf(cmd.OutOrStdout(), "ERROR [%s] %s\n", e.Code, e.Message)
-				}
-				for _, w := range rep.Warnings {
-					fmt.Fprintf(cmd.OutOrStdout(), "WARN  [%s] %s\n", w.Code, w.Message)
-				}
+			} else if err := printFlowValidation(cmd, rep); err != nil {
+				return err
 			}
 			if !rep.Valid {
 				return fmt.Errorf("fabrik: workflow validation failed (%d error(s))", len(rep.Errors))
@@ -211,13 +206,59 @@ func newFlowValidateCmd() *cobra.Command {
 	return cmd
 }
 
+func loadFlowValidateDefinition(
+	cmd *cobra.Command, filePath string, args []string,
+) (flowcatalog.PresetDefinition, error) {
+	if strings.TrimSpace(filePath) != "" {
+		return readFlowDefinitionFile(filePath)
+	}
+	if len(args) == 1 {
+		if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+			return flowcatalog.PresetDefinition{}, err
+		}
+		w, err := canvasapi.CanvasGetWorkflow(args[0], "")
+		if err != nil {
+			return flowcatalog.PresetDefinition{}, err
+		}
+		return scheduler.LoadWorkflowDefinition(w)
+	}
+	return flowcatalog.PresetDefinition{}, fmt.Errorf("fabrik: provide a workflow <slug> or --file <path>")
+}
+
+func printFlowValidation(cmd *cobra.Command, rep canvasapi.FlowValidationReport) error {
+	if rep.Valid {
+		if _, err := fmt.Fprintf(
+			cmd.OutOrStdout(), "Valid (%d warning(s))\n", len(rep.Warnings),
+		); err != nil {
+			return err
+		}
+	}
+	for _, e := range rep.Errors {
+		if _, err := fmt.Fprintf(
+			cmd.OutOrStdout(), "ERROR [%s] %s\n", e.Code, e.Message,
+		); err != nil {
+			return err
+		}
+	}
+	for _, w := range rep.Warnings {
+		if _, err := fmt.Fprintf(
+			cmd.OutOrStdout(), "WARN  [%s] %s\n", w.Code, w.Message,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func newFlowSyncCmd() *cobra.Command {
 	var repoPath string
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Sync .fabrik/flows/*.yaml blueprints into the local store",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = canvasapi.CanvasSeedFlowPresets()
+			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
 			synced, err := canvasapi.CanvasSyncRepoFlows(flowRepoRoot(repoPath), "")
 			if err != nil {
 				return err
@@ -225,9 +266,13 @@ func newFlowSyncCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), synced)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Synced %d repo flow(s)\n", len(synced))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Synced %d repo flow(s)\n", len(synced)); err != nil {
+				return err
+			}
 			for _, w := range synced {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", w.Slug, w.YAMLPath)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s\t%s\n", w.Slug, w.YAMLPath); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -259,7 +304,9 @@ func newFlowDeleteCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), map[string]any{"deleted": true, "id": w.ID, "slug": w.Slug})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s (%s)\n", w.Slug, w.ID)
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s (%s)\n", w.Slug, w.ID); err != nil {
+				return err
+			}
 			return nil
 		},
 	}
@@ -273,7 +320,9 @@ func newFlowRunsCmd() *cobra.Command {
 		Short: "List recent runs for a workflow",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = canvasapi.CanvasSeedFlowPresets()
+			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
 			w, err := canvasapi.CanvasGetWorkflow(args[0], "")
 			if err != nil {
 				return err
@@ -286,7 +335,12 @@ func newFlowRunsCmd() *cobra.Command {
 				return encodeFlowJSON(cmd.OutOrStdout(), runs)
 			}
 			for _, r := range runs {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", r.ID, r.Status, r.TriggerRef, r.CreatedAt)
+				if _, runsErr := fmt.Fprintf(
+					cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n",
+					r.ID, r.Status, r.TriggerRef, r.CreatedAt,
+				); runsErr != nil {
+					return runsErr
+				}
 			}
 			return nil
 		},
@@ -312,7 +366,9 @@ func newFlowResumeCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), map[string]any{"resumed": true, "run_id": args[0], "choice": c})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Resumed %s with choice %s\n", args[0], c)
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Resumed %s with choice %s\n", args[0], c); err != nil {
+				return err
+			}
 			return nil
 		},
 	}
@@ -370,6 +426,7 @@ func starterFlowDefinition(title string) flowcatalog.PresetDefinition {
 }
 
 func readFlowDefinitionFile(path string) (flowcatalog.PresetDefinition, error) {
+	//nolint:gosec // G304: path comes from explicit --file flag, user-intended file read.
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return flowcatalog.PresetDefinition{}, err

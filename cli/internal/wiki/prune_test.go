@@ -65,7 +65,8 @@ func TestPruneDeletesObsoletePageFromPreviousManifest(t *testing.T) {
 	writeTestFile(t, filepath.Join(outDir, "retired", "gone.md"), "# gone\n")
 	writeTestFile(t, filepath.Join(outDir, "retired", "user.md"), "user file in the same folder")
 	rewriteManifest(t, outDir, func(m map[string]any) {
-		pages := m["pages"].([]any)
+		pages, ok := m["pages"].([]any)
+		require.True(t, ok, "manifest must carry a pages array")
 		pages = append(pages, map[string]any{"slug": "retired/gone", "title": "Gone", "path": "retired/gone.md"})
 		m["pages"] = pages
 	})
@@ -94,7 +95,8 @@ func TestPruneIgnoresUnsafeManifestPaths(t *testing.T) {
 	writeTestFile(t, absolute, "absolute outside")
 
 	rewriteManifest(t, outDir, func(m map[string]any) {
-		pages := m["pages"].([]any)
+		pages, ok := m["pages"].([]any)
+		require.True(t, ok, "manifest must carry a pages array")
 		pages = append(pages,
 			map[string]any{"slug": "escape", "title": "Escape", "path": "../x.md"},
 			map[string]any{"slug": "absolute", "title": "Absolute", "path": absolute},

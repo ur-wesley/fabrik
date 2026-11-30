@@ -1,6 +1,7 @@
 package hostplugin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,7 +43,7 @@ func publishOpenCode(home, staging string) []string {
 	return []string{staging}
 }
 
-func afterPublishOpenCode(home, _, staging string, dryRun bool, out io.Writer, w writeSink) error {
+func afterPublishOpenCode(ctx context.Context, home, _, staging string, dryRun bool, out io.Writer, w writeSink) error {
 	agentsDir := filepath.Join(home, ".config", "opencode", "agents")
 	pins, err := deps.Load()
 	if err != nil {
@@ -165,7 +166,10 @@ func mergeOpenCodePluginPaths(root map[string]any, staging string) []any {
 		out = append(out, p)
 	}
 	for _, key := range []string{"plugin", "plugins"} {
-		items, _ := root[key].([]any)
+		items, ok := root[key].([]any)
+		if !ok {
+			continue
+		}
 		for _, item := range items {
 			if s, ok := item.(string); ok {
 				add(s)
@@ -192,7 +196,10 @@ func openCodePackageJSON() string {
 		"type":        "module",
 		"exports":     "./index.ts",
 	}
-	b, _ := json.MarshalIndent(raw, "", "  ")
+	b, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return ""
+	}
 	return string(b) + "\n"
 }
 

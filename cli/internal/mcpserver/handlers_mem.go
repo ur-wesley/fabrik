@@ -16,28 +16,28 @@ type memContextIn struct {
 }
 
 type memSearchIn struct {
-	Query       string  `json:"query"`
 	Limit       *int    `json:"limit,omitempty"`
 	Project     *string `json:"project,omitempty"`
 	AllProjects *bool   `json:"all_projects,omitempty"`
+	Query       string  `json:"query"`
 }
 
 type memSaveIn struct {
-	Title         string  `json:"title"`
-	Content       string  `json:"content"`
 	Kind          *string `json:"kind,omitempty"`
 	TopicKey      *string `json:"topic_key,omitempty"`
 	CapturePrompt *string `json:"capture_prompt,omitempty"`
 	SymbolID      *string `json:"symbol_id,omitempty"`
+	Title         string  `json:"title"`
+	Content       string  `json:"content"`
 }
 
 type memUpdateIn struct {
-	ID       string  `json:"id"`
 	Title    *string `json:"title,omitempty"`
 	Content  *string `json:"content,omitempty"`
 	Kind     *string `json:"kind,omitempty"`
 	TopicKey *string `json:"topic_key,omitempty"`
 	SymbolID *string `json:"symbol_id,omitempty"`
+	ID       string  `json:"id"`
 }
 
 type memDeleteIn struct {
@@ -45,9 +45,9 @@ type memDeleteIn struct {
 }
 
 type memTimelineIn struct {
-	ID      string  `json:"id"`
 	Limit   *int    `json:"limit,omitempty"`
 	Project *string `json:"project,omitempty"`
+	ID      string  `json:"id"`
 }
 
 type memSavePromptIn struct {
@@ -113,8 +113,12 @@ func actorFrom(req *mcp.CallToolRequest) string {
 	return "agent"
 }
 
-func handleMemContext(ctx context.Context, req *mcp.CallToolRequest, in memContextIn) (*mcp.CallToolResult, memory.ContextResult, error) {
-	wd, _ := os.Getwd()
+func handleMemContext(ctx context.Context, req *mcp.CallToolRequest,
+	in memContextIn) (*mcp.CallToolResult, memory.ContextResult, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, memory.ContextResult{}, err
+	}
 	scope := strVal(in.Scope)
 	switch scope {
 	case "", "project", "personal":
@@ -131,7 +135,8 @@ func handleMemContext(ctx context.Context, req *mcp.CallToolRequest, in memConte
 	return nil, r, nil
 }
 
-func handleMemSearch(ctx context.Context, _ *mcp.CallToolRequest, in memSearchIn) (*mcp.CallToolResult, memSearchOut, error) {
+func handleMemSearch(ctx context.Context,
+	_ *mcp.CallToolRequest, in memSearchIn) (*mcp.CallToolResult, memSearchOut, error) {
 	allProjects := true
 	if in.AllProjects != nil {
 		allProjects = *in.AllProjects
@@ -149,8 +154,12 @@ func handleMemSearch(ctx context.Context, _ *mcp.CallToolRequest, in memSearchIn
 	return nil, memSearchOut{Observations: obs, Count: len(obs)}, nil
 }
 
-func handleMemSave(ctx context.Context, _ *mcp.CallToolRequest, in memSaveIn) (*mcp.CallToolResult, memory.Observation, error) {
-	wd, _ := os.Getwd()
+func handleMemSave(ctx context.Context,
+	_ *mcp.CallToolRequest, in memSaveIn) (*mcp.CallToolResult, memory.Observation, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, memory.Observation{}, err
+	}
 	o, err := memory.Save(ctx, memory.SaveOptions{
 		Title: in.Title, Body: in.Content, Kind: strVal(in.Kind),
 		TopicKey: strVal(in.TopicKey), CapturePrompt: strVal(in.CapturePrompt),
@@ -162,8 +171,12 @@ func handleMemSave(ctx context.Context, _ *mcp.CallToolRequest, in memSaveIn) (*
 	return nil, o, nil
 }
 
-func handleMemSessionSummary(ctx context.Context, req *mcp.CallToolRequest, in memSessionSummaryIn) (*mcp.CallToolResult, memory.Session, error) {
-	wd, _ := os.Getwd()
+func handleMemSessionSummary(ctx context.Context, req *mcp.CallToolRequest,
+	in memSessionSummaryIn) (*mcp.CallToolResult, memory.Session, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, memory.Session{}, err
+	}
 	opt := memory.SessionSummaryOptions{Cwd: wd, Actor: actorFrom(req)}
 	if in.Goal != nil {
 		opt.GoalSet = true
@@ -185,8 +198,10 @@ func handleMemSessionSummary(ctx context.Context, req *mcp.CallToolRequest, in m
 		opt.FilesSet = true
 		opt.Files = *in.Files
 	}
-	if strVal(in.Goal) == "" && strVal(in.Discoveries) == "" && strVal(in.Accomplished) == "" && strVal(in.NextSteps) == "" && strVal(in.Files) == "" {
-		return nil, memory.Session{}, fmt.Errorf("fabrik: session summary needs at least one of --goal/--discoveries/--accomplished/--next/--files")
+	if strVal(in.Goal) == "" && strVal(in.Discoveries) == "" && strVal(in.Accomplished) == "" &&
+		strVal(in.NextSteps) == "" && strVal(in.Files) == "" {
+		return nil, memory.Session{}, fmt.Errorf("fabrik: session summary needs at least one of " +
+			"--goal/--discoveries/--accomplished/--next/--files")
 	}
 	s, err := memory.SessionSummary(ctx, opt)
 	if err != nil {
@@ -195,7 +210,8 @@ func handleMemSessionSummary(ctx context.Context, req *mcp.CallToolRequest, in m
 	return nil, s, nil
 }
 
-func handleMemGetObservation(ctx context.Context, _ *mcp.CallToolRequest, in memGetIn) (*mcp.CallToolResult, memory.Observation, error) {
+func handleMemGetObservation(ctx context.Context,
+	_ *mcp.CallToolRequest, in memGetIn) (*mcp.CallToolResult, memory.Observation, error) {
 	o, err := memory.Get(ctx, in.ID)
 	if err != nil {
 		return nil, memory.Observation{}, err
@@ -203,7 +219,8 @@ func handleMemGetObservation(ctx context.Context, _ *mcp.CallToolRequest, in mem
 	return nil, o, nil
 }
 
-func handleMemSessionStart(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, memory.SessionStartResult, error) {
+func handleMemSessionStart(ctx context.Context, req *mcp.CallToolRequest,
+	_ struct{}) (*mcp.CallToolResult, memory.SessionStartResult, error) {
 	r, err := memory.SessionStart(ctx, actorFrom(req))
 	if err != nil {
 		return nil, memory.SessionStartResult{}, err
@@ -211,7 +228,8 @@ func handleMemSessionStart(ctx context.Context, req *mcp.CallToolRequest, _ stru
 	return nil, r, nil
 }
 
-func handleMemSessionEnd(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, memory.Session, error) {
+func handleMemSessionEnd(ctx context.Context, req *mcp.CallToolRequest,
+	_ struct{}) (*mcp.CallToolResult, memory.Session, error) {
 	s, err := memory.SessionEnd(ctx, actorFrom(req))
 	if err != nil {
 		return nil, memory.Session{}, err
@@ -219,13 +237,19 @@ func handleMemSessionEnd(ctx context.Context, req *mcp.CallToolRequest, _ struct
 	return nil, s, nil
 }
 
-func handleMemCurrentProject(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, currentProjectOut, error) {
-	wd, _ := os.Getwd()
+func handleMemCurrentProject(_ context.Context,
+	_ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, currentProjectOut, error) {
+	wd, werr := os.Getwd()
+	if werr != nil {
+		return nil, currentProjectOut{}, werr
+	}
+	//nolint:contextcheck // memory.CurrentProject shells out to git via store.RepoRoot; no context API exists upstream.
 	r := memory.CurrentProject(wd)
 	return nil, currentProjectOut{Project: r.Project, Source: r.Source}, nil
 }
 
-func handleMemStats(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, memory.ContextStats, error) {
+func handleMemStats(ctx context.Context,
+	_ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, memory.ContextStats, error) {
 	st, err := memory.Stats(ctx)
 	if err != nil {
 		return nil, memory.ContextStats{}, err
@@ -233,7 +257,8 @@ func handleMemStats(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*m
 	return nil, st, nil
 }
 
-func handleMemUpdate(ctx context.Context, _ *mcp.CallToolRequest, in memUpdateIn) (*mcp.CallToolResult, memory.Observation, error) {
+func handleMemUpdate(ctx context.Context,
+	_ *mcp.CallToolRequest, in memUpdateIn) (*mcp.CallToolResult, memory.Observation, error) {
 	opt := memory.UpdateOptions{
 		ID:       in.ID,
 		Title:    in.Title,
@@ -249,14 +274,16 @@ func handleMemUpdate(ctx context.Context, _ *mcp.CallToolRequest, in memUpdateIn
 	return nil, o, nil
 }
 
-func handleMemDelete(ctx context.Context, _ *mcp.CallToolRequest, in memDeleteIn) (*mcp.CallToolResult, map[string]string, error) {
+func handleMemDelete(ctx context.Context,
+	_ *mcp.CallToolRequest, in memDeleteIn) (*mcp.CallToolResult, map[string]string, error) {
 	if err := memory.Delete(ctx, in.ID); err != nil {
 		return nil, nil, err
 	}
 	return nil, map[string]string{"id": in.ID, "deleted": "true"}, nil
 }
 
-func handleMemTimeline(ctx context.Context, _ *mcp.CallToolRequest, in memTimelineIn) (*mcp.CallToolResult, memory.TimelineResult, error) {
+func handleMemTimeline(ctx context.Context,
+	_ *mcp.CallToolRequest, in memTimelineIn) (*mcp.CallToolResult, memory.TimelineResult, error) {
 	r, err := memory.Timeline(ctx, memory.TimelineOptions{
 		ID: in.ID, Limit: intVal(in.Limit), Project: strVal(in.Project),
 	})
@@ -266,8 +293,12 @@ func handleMemTimeline(ctx context.Context, _ *mcp.CallToolRequest, in memTimeli
 	return nil, r, nil
 }
 
-func handleMemSavePrompt(ctx context.Context, _ *mcp.CallToolRequest, in memSavePromptIn) (*mcp.CallToolResult, memory.Observation, error) {
-	wd, _ := os.Getwd()
+func handleMemSavePrompt(ctx context.Context,
+	_ *mcp.CallToolRequest, in memSavePromptIn) (*mcp.CallToolResult, memory.Observation, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, memory.Observation{}, err
+	}
 	o, err := memory.SavePrompt(ctx, memory.SavePromptOptions{
 		Title: in.Title, CapturePrompt: in.CapturePrompt, Cwd: wd,
 	})
@@ -277,7 +308,8 @@ func handleMemSavePrompt(ctx context.Context, _ *mcp.CallToolRequest, in memSave
 	return nil, o, nil
 }
 
-func handleMemSuggestTopicKey(_ context.Context, _ *mcp.CallToolRequest, in memSuggestTopicKeyIn) (*mcp.CallToolResult, map[string]string, error) {
+func handleMemSuggestTopicKey(_ context.Context,
+	_ *mcp.CallToolRequest, in memSuggestTopicKeyIn) (*mcp.CallToolResult, map[string]string, error) {
 	key := memory.SuggestTopicKey(memory.SuggestTopicKeyOptions{Title: in.Title})
 	return nil, map[string]string{"topic_key": key}, nil
 }

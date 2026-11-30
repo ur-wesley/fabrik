@@ -21,7 +21,7 @@ const sourcesGitignore = "*\n"
 // the next update sees the snapshot as missing instead of diffing against the wrong bytes.
 func SaveSnapshots(outDir, repoRoot string, hashes map[string]string) error {
 	dir := filepath.Join(outDir, sourcesDirName)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	if err := writeAtomic(filepath.Join(dir, ".gitignore"), []byte(sourcesGitignore)); err != nil {
@@ -36,6 +36,7 @@ func SaveSnapshots(outDir, repoRoot string, hashes map[string]string) error {
 		if _, err := os.Stat(blob); err == nil {
 			continue
 		}
+		//nolint:gosec // G304: clean passed safeRelPagePath validation above.
 		data, err := os.ReadFile(filepath.Join(repoRoot, clean))
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {

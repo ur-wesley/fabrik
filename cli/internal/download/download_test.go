@@ -82,7 +82,9 @@ func TestGetRoundTrip(t *testing.T) {
 	defer func() { Client = old }()
 
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("hello"))
+		if _, err := w.Write([]byte("hello")); err != nil {
+			t.Logf("write test response: %v", err)
+		}
 	}))
 	defer ok.Close()
 	p, err := Get(context.Background(), ok.URL)
@@ -90,7 +92,9 @@ func TestGetRoundTrip(t *testing.T) {
 	b, err := os.ReadFile(p)
 	require.NoError(t, err)
 	assert.Equal(t, "hello", string(b))
-	os.Remove(p)
+	if removeErr := os.Remove(p); removeErr != nil {
+		t.Logf("remove temp download: %v", removeErr)
+	}
 
 	_, err = Get(context.Background(), srv.URL+"/nope")
 	require.Error(t, err)
@@ -184,14 +188,14 @@ func TestUntarRejectsZipSlip(t *testing.T) {
 
 func TestUntarRejectsSymlinkAndHardlink(t *testing.T) {
 	for _, tc := range []struct {
-		name string
 		hdr  *tar.Header
+		name string
 	}{
-		{"symlink", &tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd", Mode: 0o777}},
-		{"hardlink", &tar.Header{Name: "hard", Typeflag: tar.TypeLink, Linkname: "sub/engram", Mode: 0o644}},
-		{"fifo", &tar.Header{Name: "pipe", Typeflag: tar.TypeFifo, Mode: 0o644}},
-		{"char", &tar.Header{Name: "chr", Typeflag: tar.TypeChar, Mode: 0o644}},
-		{"block", &tar.Header{Name: "blk", Typeflag: tar.TypeBlock, Mode: 0o644}},
+		{name: "symlink", hdr: &tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd", Mode: 0o777}},
+		{name: "hardlink", hdr: &tar.Header{Name: "hard", Typeflag: tar.TypeLink, Linkname: "sub/engram", Mode: 0o644}},
+		{name: "fifo", hdr: &tar.Header{Name: "pipe", Typeflag: tar.TypeFifo, Mode: 0o644}},
+		{name: "char", hdr: &tar.Header{Name: "chr", Typeflag: tar.TypeChar, Mode: 0o644}},
+		{name: "block", hdr: &tar.Header{Name: "blk", Typeflag: tar.TypeBlock, Mode: 0o644}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()

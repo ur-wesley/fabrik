@@ -21,11 +21,12 @@ const (
 
 // PageCheck reports the quality gate result for one AI-written page body.
 type PageCheck struct {
-	Words, Citations, Broken int
-	HasMermaid               bool
-	Issues                   []string
-	// Readability lists readability problems (see ReadabilityIssues). They never fail the hard gate.
+	Issues      []string
 	Readability []string
+	Words       int
+	Citations   int
+	Broken      int
+	HasMermaid  bool
 }
 
 // Acceptable reports whether the page clears the quality gate.
@@ -53,7 +54,9 @@ func (c PageCheck) feedback() string {
 // the repaired body, or a non-empty reason when the page must fall back to the deterministic body.
 // Readability issues alone never cause a fallback: the attempt with fewer of them is kept.
 // Synthesizer errors are not retried.
-func synthesizeGatedPage(ctx context.Context, synth Synthesizer, req PageSynthesisRequest, root string, onRetry func(feedback string)) (string, string) {
+func synthesizeGatedPage(
+	ctx context.Context, synth Synthesizer, req PageSynthesisRequest, root string, onRetry func(feedback string),
+) (string, string) {
 	body, err := synth.SynthesizePage(ctx, req)
 	if err != nil {
 		return "", err.Error()
@@ -142,11 +145,11 @@ type lineCount struct {
 }
 
 type pageChecker struct {
-	root       string
 	lineCounts map[string]lineCount
+	root       string
+	broken     []string
 	words      int
 	citations  int
-	broken     []string
 	hasMermaid bool
 }
 
@@ -233,7 +236,8 @@ func (c *pageChecker) issues() []string {
 		issues = append(issues, fmt.Sprintf("only %d words (need ≥%d)", c.words, minAcceptableWords))
 	}
 	if c.citations-len(c.broken) < minValidCitations {
-		issues = append(issues, fmt.Sprintf("only %d valid source citations (need ≥%d)", c.citations-len(c.broken), minValidCitations))
+		issues = append(issues, fmt.Sprintf("only %d valid source citations (need ≥%d)",
+			c.citations-len(c.broken), minValidCitations))
 	}
 	if n := len(c.broken); n > 0 {
 		noun := "citations"
@@ -251,7 +255,10 @@ func (c *pageChecker) issues() []string {
 	return issues
 }
 
-// sourceExts are the extensions that make a slash-free name read as a file citation (`main.go`, `go.mod`).
+// sourceExts are the extensions that make a slash-free name read as a file
+// citation (`main.go`, `go.mod`). Read-only after init.
+//
+//nolint:gochecknoglobals // read-only extension table, intentionally package-level.
 var sourceExts = map[string]bool{
 	".go": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".py": true,
 	".rs": true, ".java": true, ".kt": true, ".rb": true, ".php": true, ".c": true, ".h": true, ".cc": true,
@@ -313,7 +320,9 @@ func citationText(p string, lo, hi int) string {
 	}
 }
 
-// pageFenceOpeners are the fence lines that can open a page body.
+// pageFenceOpeners are the fence lines that can open a page body. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only fence table, intentionally package-level.
 var pageFenceOpeners = map[string]bool{"```": true, "```markdown": true, "```md": true}
 
 // fenceDepths returns the fence nesting depth after each line. A line that starts with ``` or ~~~ and has an

@@ -25,7 +25,8 @@ func TestIssueNote(t *testing.T) {
 	require.NoError(t, err)
 	var iss map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &iss))
-	id := iss["id"].(string)
+	id, ok := iss["id"].(string)
+	require.True(t, ok)
 
 	out, err = run(t, "issue", "note", id, "progress update", "--json")
 	require.NoError(t, err)
@@ -41,7 +42,8 @@ func TestIssueNote(t *testing.T) {
 	notes, ok := shown["notes"].([]any)
 	require.True(t, ok)
 	require.Len(t, notes, 1)
-	first, _ := notes[0].(map[string]any)
+	first, ok := notes[0].(map[string]any)
+	require.True(t, ok)
 	assert.Equal(t, "progress update", first["body"])
 }
 
@@ -56,15 +58,16 @@ func TestListenNoteHTTPNotifiesSSE(t *testing.T) {
 	require.NoError(t, err)
 	var iss map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &iss))
-	issueID := iss["id"].(string)
+	issueID, ok := iss["id"].(string)
+	require.True(t, ok)
 
 	memDir := t.TempDir()
 	t.Setenv("FABRIK_MEMORY_DIR", memDir)
 	cfgPath := filepath.Join(memDir, "listen.json")
 	srv, err := listen.NewServer("127.0.0.1:0", cfgPath, listenIssueAPI{})
 	require.NoError(t, err)
-	defer srv.Close()
-	go func() { _ = srv.Serve() }()
+	defer func() { require.NoError(t, srv.Close()) }()
+	go func() { if serveErr := srv.Serve(); serveErr != nil { t.Logf("listen serve ended: %v", serveErr) } }()
 
 	cfg := srv.Config()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, cfg.URL, nil)
@@ -72,18 +75,18 @@ func TestListenNoteHTTPNotifiesSSE(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { require.NoError(t, resp.Body.Close()) }()
 
 	done := make(chan listen.Event, 1)
 	go func() {
 		br := bufio.NewReader(resp.Body)
 		for {
-			e, err := readSSEData(br)
-			if err != nil {
+			evt, readErr := readSSEData(br)
+			if readErr != nil {
 				return
 			}
-			if e.Op == "note" && e.ID == issueID {
-				done <- e
+			if evt.Op == "note" && evt.ID == issueID {
+				done <- evt
 				return
 			}
 		}
@@ -94,13 +97,13 @@ func TestListenNoteHTTPNotifiesSSE(t *testing.T) {
 	noteURL := strings.TrimSuffix(cfg.URL, "/events") + "/note"
 	m, err := json.Marshal(map[string]string{"repo": abs, "id": issueID, "body": "via http"})
 	require.NoError(t, err)
-	post, err := http.NewRequest(http.MethodPost, noteURL, bytes.NewReader(m))
+	post, err := http.NewRequestWithContext(context.Background(), http.MethodPost, noteURL, bytes.NewReader(m))
 	require.NoError(t, err)
 	post.Header.Set("Authorization", "Bearer "+cfg.Token)
 	post.Header.Set("Content-Type", "application/json")
 	pr, err := http.DefaultClient.Do(post)
 	require.NoError(t, err)
-	defer pr.Body.Close()
+	defer func() { require.NoError(t, pr.Body.Close()) }()
 	require.Equal(t, http.StatusOK, pr.StatusCode)
 
 	select {

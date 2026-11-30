@@ -27,9 +27,9 @@ func MaxVersion(kind string) (int, error) {
 }
 
 type migrationFile struct {
-	Version  int
 	Filename string
 	SQL      string
+	Version  int
 }
 
 func listMigrations(kind string) ([]migrationFile, error) {
@@ -67,13 +67,16 @@ func parseVersion(name string) (int, error) {
 
 // ErrSchemaNewer is returned when the database schema version exceeds the binary.
 type ErrSchemaNewer struct {
-	Store   string
-	Have    int
-	Binary  int
+	Store  string
+	Have   int
+	Binary int
 }
 
 func (e *ErrSchemaNewer) Error() string {
-	return fmt.Sprintf("fabrik: %s schema %d is newer than this fabrik (max %d); upgrade fabrik", e.Store, e.Have, e.Binary)
+	return fmt.Sprintf(
+		"fabrik: %s schema %d is newer than this fabrik (max %d); upgrade fabrik",
+		e.Store, e.Have, e.Binary,
+	)
 }
 
 // AppliedAt returns RFC3339 UTC now.

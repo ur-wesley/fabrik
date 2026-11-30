@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
@@ -12,9 +14,111 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 )
 
+// Lookups are package-level so tests can stub them.
+//
+//nolint:gochecknoglobals // test seams for command resolution
+var (
+	//nolint:gochecknoglobals // test seam for PATH lookup
+	lookPath = exec.LookPath
+	//nolint:gochecknoglobals // test seam for executable
+	executable = os.Executable
+	//nolint:gochecknoglobals // test seam for symlinks
+	evalSymlinks = filepath.EvalSymlinks
+	//nolint:gochecknoglobals // test seam for home dir
+	userHomeDir = os.UserHomeDir
+	//nolint:gochecknoglobals // test seam for env
+	getenv = os.Getenv
+	//nolint:gochecknoglobals // test seam for stat
+	stat = os.Stat
+)
+
+// Command returns the command agent hosts should launch for the Fabrik MCP
+// server (see commandPath). Exported for host plugins that patch configs
+// outside this package.
+func Command() string { return commandPath() }
+
+// commandPath returns the command agent hosts should launch for the Fabrik
+// MCP server. The GUI installs the CLI to ~/.fabrik/bin, which is often not on
+// PATH, so an absolute path is written when bare "fabrik" cannot be resolved.
+//
+// Order: PATH lookup, FABRIK_BIN, the running fabrik binary (not a go-run
+// temp build), ~/.fabrik/bin, then bare "fabrik".
+func commandPath() string {
+	if _, err := lookPath("fabrik"); err == nil {
+		return "fabrik"
+	}
+	if bin := getenv("FABRIK_BIN"); bin != "" && isFile(bin) {
+		return absOr(bin)
+	}
+	if exe, err := executable(); err == nil {
+		if resolved, err := evalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		if isFabrikBinaryName(filepath.Base(exe)) && !strings.Contains(exe, "go-build") {
+			return absOr(exe)
+		}
+	}
+	if home, err := userHomeDir(); err == nil {
+		bin := filepath.Join(home, ".fabrik", "bin", fabrikBinaryName())
+		if isFile(bin) {
+			return absOr(bin)
+		}
+	}
+	return "fabrik"
+}
+
+func fabrikBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "fabrik.exe"
+	}
+	return "fabrik"
+}
+
+func isFabrikBinaryName(name string) bool {
+	return strings.EqualFold(name, "fabrik") || strings.EqualFold(name, "fabrik.exe")
+}
+
+func isFile(path string) bool {
+	info, err := stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func absOr(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
+// yamlScalar returns s as a YAML scalar. Plain-safe values stay bare; anything
+// else (such as a Windows path with a colon and backslashes) is single-quoted,
+// where backslashes are literal and only ' needs doubling.
+func yamlScalar(s string) string {
+	plain := s != ""
+	for _, r := range s {
+		if !isPlainRune(r) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+func isPlainRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	default:
+		return strings.ContainsRune("._-/", r)
+	}
+}
+
 func fabrikEntry() map[string]any {
 	return map[string]any{
-		"command": "fabrik",
+		"command": commandPath(),
 		"args":    []any{"mcp"},
 	}
 }
@@ -27,7 +131,7 @@ func fabrikEntry() map[string]any {
 func fabrikOpenCodeEntry() map[string]any {
 	return map[string]any{
 		"type":    "local",
-		"command": []any{"fabrik", "mcp"},
+		"command": []any{commandPath(), "mcp"},
 		"enabled": true,
 	}
 }
@@ -87,8 +191,8 @@ func patchCursorMCP(path string) error {
 			return err
 		}
 	}
-	servers, _ := root["mcpServers"].(map[string]any)
-	if servers == nil {
+	servers, ok := root["mcpServers"].(map[string]any)
+	if !ok || servers == nil {
 		servers = map[string]any{}
 	}
 	removeLegacyMCP(servers)
@@ -107,8 +211,8 @@ func registerOpenCode(repoRoot string) error {
 			return err
 		}
 	}
-	mcp, _ := root["mcp"].(map[string]any)
-	if mcp == nil {
+	mcp, ok := root["mcp"].(map[string]any)
+	if !ok || mcp == nil {
 		mcp = map[string]any{}
 	}
 	removeLegacyMCP(mcp)
@@ -157,7 +261,7 @@ func deepSeekMCPBlock(repoRoot string) string {
       config:
         serverName: fabrik
         transport: stdio
-        command: fabrik
+        command: ` + yamlScalar(commandPath()) + `
         args: ['mcp']`
 	if repoRoot != "" {
 		row += "\n        cwd: '" + strings.ReplaceAll(repoRoot, "'", "''") + "'"
@@ -189,7 +293,9 @@ func registerDeepSeek(repoRoot string) error {
 // managed block, so another repo updates cwd instead of duplicating the row.
 // Legacy bare override rows are removed because the Loader skips them.
 func patchDeepSeekProfile(path, repoRoot string) error {
-	data, err := os.ReadFile(path)
+	cleanPath := filepath.Clean(path)
+	//nolint:gosec // G304: profile patch path from our own DSH resolution
+	data, err := os.ReadFile(cleanPath)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -198,10 +304,11 @@ func patchDeepSeekProfile(path, repoRoot string) error {
 	if updated == string(data) {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cleanPath), fileutil.DirPerm); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(updated), fileutil.ConfigPerm)
+	//nolint:gosec // G703: profile patch path from our own DSH resolution
+	return os.WriteFile(cleanPath, []byte(updated), fileutil.ConfigPerm)
 }
 
 // stripLegacyMCPOverride removes pre-managed Fabrik MCP override rows from a
@@ -262,14 +369,10 @@ func removeLegacyMCP(servers map[string]any) {
 	}
 }
 
-// removeEngram is kept for compatibility with older callers/tests;
-// it now delegates to removeLegacyMCP.
-func removeEngram(servers map[string]any) {
-	removeLegacyMCP(servers)
-}
-
 func readJSONObject(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	cleanPath := filepath.Clean(path)
+	//nolint:gosec // G304: config path from our own store/home resolution
+	data, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return nil, err
 	}

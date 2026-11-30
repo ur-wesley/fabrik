@@ -40,17 +40,16 @@ type ImportItem struct {
 // ImportPlan is the result of detection. Payloads (unexported) are reused by
 // runImport so detection happens once per Migrate call.
 type ImportPlan struct {
-	Items   []ImportItem
-	Notices []string
-
-	beads      []beadsIssue
 	beadsFrom  string
-	beadsDeps  int
-	beadsNotes int
-	graph      graphPayload
 	graphFrom  string
 	engramSrc  string
 	engramTo   string
+	graph      graphPayload
+	Items      []ImportItem
+	Notices    []string
+	beads      []beadsIssue
+	beadsDeps  int
+	beadsNotes int
 	engramObs  int
 	engramSess int
 }
@@ -167,7 +166,9 @@ func pluralize(n int, one, many string) string {
 
 // runImport executes a plan produced by PlanImport and reports per-source
 // results. It never deletes source data.
-func runImport(ctx context.Context, abs string, _ Deps, plan ImportPlan, out io.Writer) ([]ImportItem, []string, error) {
+func runImport(
+	ctx context.Context, abs string, _ Deps, plan ImportPlan, out io.Writer,
+) ([]ImportItem, []string, error) {
 	notices := append([]string{}, plan.Notices...)
 	var done []ImportItem
 	if len(plan.beads) > 0 {
@@ -177,9 +178,10 @@ func runImport(ctx context.Context, abs string, _ Deps, plan ImportPlan, out io.
 		}
 		done = append(done, ImportItem{Source: "beads", From: plan.beadsFrom,
 			To: ".fabrik/issues.db", Summary: fmt.Sprintf("%d beads issues", res.issues), Count: res.issues})
-		fmt.Fprintf(out, "imported %d beads issues to .fabrik/issues.db (%d already present)\n", res.issues, res.issuesPresent)
+		importf(out, "imported %d beads issues to .fabrik/issues.db (%d already present)\n",
+			res.issues, res.issuesPresent)
 		if res.deps+res.notes > 0 || res.depsPresent+res.notesPresent > 0 {
-			fmt.Fprintf(out, "imported %d beads deps and %d beads notes to .fabrik/issues.db (%d already present)\n",
+			importf(out, "imported %d beads deps and %d beads notes to .fabrik/issues.db (%d already present)\n",
 				res.deps, res.notes, res.depsPresent+res.notesPresent)
 		}
 		if res.skippedDeps > 0 {
@@ -195,7 +197,7 @@ func runImport(ctx context.Context, abs string, _ Deps, plan ImportPlan, out io.
 		done = append(done, ImportItem{Source: "graphify", From: plan.graphFrom,
 			To: ".fabrik/graph.db", Summary: fmt.Sprintf("%d nodes, %d edges", nodes, edges),
 			Count: nodes + edges})
-		fmt.Fprintf(out, "imported %d graphify nodes, %d edges to .fabrik/graph.db\n", nodes, edges)
+		importf(out, "imported %d graphify nodes, %d edges to .fabrik/graph.db\n", nodes, edges)
 	}
 	if plan.engramSrc != "" {
 		obsIns, obsPresent, sessIns, sessPresent, err := importEngram(ctx, plan.engramSrc, plan.engramTo, abs)
@@ -208,13 +210,25 @@ func runImport(ctx context.Context, abs string, _ Deps, plan ImportPlan, out io.
 		}
 		done = append(done, ImportItem{Source: "engram", From: plan.engramSrc,
 			To: plan.engramTo, Summary: summary, Count: obsIns + sessIns})
-		fmt.Fprintf(out, "imported %d engram %s to %s (%d already present)\n", obsIns, pluralize(obsIns, "observation", "observations"), plan.engramTo, obsPresent)
+		importf(out, "imported %d engram %s to %s (%d already present)\n",
+			obsIns, pluralize(obsIns, "observation", "observations"), plan.engramTo, obsPresent)
 		if plan.engramSess > 0 {
-			fmt.Fprintf(out, "imported %d engram %s to %s (%d already present)\n", sessIns, pluralize(sessIns, "session", "sessions"), plan.engramTo, sessPresent)
+			importf(out, "imported %d engram %s to %s (%d already present)\n",
+				sessIns, pluralize(sessIns, "session", "sessions"), plan.engramTo, sessPresent)
 		}
 	}
 	for _, n := range notices {
-		fmt.Fprintln(out, n)
+		importln(out, n)
 	}
 	return done, notices, nil
+}
+
+//nolint:errcheck // best-effort CLI progress output; write failures have no handler.
+func importf(out io.Writer, format string, args ...any) {
+	fmt.Fprintf(out, format, args...)
+}
+
+//nolint:errcheck // best-effort CLI progress output; write failures have no handler.
+func importln(out io.Writer, args ...any) {
+	fmt.Fprintln(out, args...)
 }

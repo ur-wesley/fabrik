@@ -67,12 +67,16 @@ func mapHookEvent(host, event string, raw hookPayload) (Event, bool, error) {
 		return Event{}, false, nil
 	case "beforesubmitprompt", "before_submit_prompt", "preinvocation":
 		if host == "antigravity" && e == "preinvocation" {
-			if n, _ := raw["invocation_number"].(float64); n > 0 {
+			if n, ok := raw["invocation_number"].(float64); ok && n > 0 {
 				return Event{}, false, nil
 			}
 		}
 		preview := stringField(raw, "prompt", "text", "content", "message")
-		return Event{Kind: "question", Preview: preview, HostSession: stringField(raw, "conversation_id", "session_id", "sessionId")}, true, nil
+		return Event{
+			Kind:        "question",
+			Preview:     preview,
+			HostSession: stringField(raw, "conversation_id", "session_id", "sessionId"),
+		}, true, nil
 	case "posttooluse", "post_tool_use", "tool_execution_end":
 		if skipFabrikMCP(raw) {
 			return Event{}, false, nil
@@ -126,7 +130,8 @@ func skipFabrikMCP(raw hookPayload) bool {
 		return true
 	}
 	tool := strings.ToLower(stringField(raw, "tool_name", "toolName", "name"))
-	if strings.HasPrefix(tool, "fabrik_") || strings.HasPrefix(tool, "issue_") || strings.HasPrefix(tool, "mem_") || strings.HasPrefix(tool, "graph_") {
+	if strings.HasPrefix(tool, "fabrik_") || strings.HasPrefix(tool, "issue_") ||
+		strings.HasPrefix(tool, "mem_") || strings.HasPrefix(tool, "graph_") {
 		return true
 	}
 	return false

@@ -25,17 +25,17 @@ func setupGraphJSONRepo(t *testing.T) string {
 	require.NotEmpty(t, ents)
 	var copy func(s, d string)
 	copy = func(s, d string) {
-		es, err := os.ReadDir(s)
-		require.NoError(t, err)
+		innerEnts, innerErr := os.ReadDir(s)
+		require.NoError(t, innerErr)
 		require.NoError(t, os.MkdirAll(d, 0o755))
-		for _, e := range es {
+		for _, e := range innerEnts {
 			sp, dp := filepath.Join(s, e.Name()), filepath.Join(d, e.Name())
 			if e.IsDir() {
 				copy(sp, dp)
 				continue
 			}
-			data, err := os.ReadFile(sp)
-			require.NoError(t, err)
+			data, readErr := os.ReadFile(sp)
+			require.NoError(t, readErr)
 			require.NoError(t, os.WriteFile(dp, data, 0o644))
 		}
 	}
@@ -67,7 +67,7 @@ func TestGraphJSONGolden(t *testing.T) {
 	ctx := context.Background()
 	db, err := graph.Open(ctx, repo)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeQuiet(db)
 
 	enc := func(v any) string {
 		var buf bytes.Buffer

@@ -60,7 +60,9 @@ func (a editAttempt) feedback() string {
 // preservation check (skipped for large changes). An edit with hard or readability issues is retried once
 // with feedback. Readability issues alone never reject the edit: the attempt with fewer of them is kept.
 // A non-empty reason means "keep the previous body".
-func editGatedPage(ctx context.Context, synth Synthesizer, req PageSynthesisRequest, root string, onRetry func(string)) (string, string) {
+func editGatedPage(
+	ctx context.Context, synth Synthesizer, req PageSynthesisRequest, root string, onRetry func(string),
+) (string, string) {
 	check := func(raw string) (editAttempt, string) {
 		body := ExtractPageMarkdown(raw, req.Page.Title)
 		if strings.TrimSpace(body) == "" {
@@ -73,7 +75,9 @@ func editGatedPage(ctx context.Context, synth Synthesizer, req PageSynthesisRequ
 		}
 		if editChangeLines(req.Changes) <= editLargeChangeLines {
 			if r := preservedLineRatio(req.CurrentBody, fixed); r < editMinPreserved {
-				a.hard = append(a.hard, fmt.Sprintf("the edit rewrote the page (only %.0f%% of existing lines kept); keep unchanged sections verbatim and change only what the diffs affect", r*100))
+				a.hard = append(a.hard, fmt.Sprintf(
+					"the edit rewrote the page (only %.0f%% of existing lines kept); "+
+						"keep unchanged sections verbatim and change only what the diffs affect", r*100))
 			}
 		}
 		return a, ""

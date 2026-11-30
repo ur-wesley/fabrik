@@ -12,27 +12,22 @@ import (
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
+
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 const dbSchemaVersion = 2
 
 // Store persists Quick Reach shortcuts, groups, WorkspaceLauncher stacks, variables, tools, runs, and prefs in SQLite.
 type Store struct {
-	mu   sync.Mutex
 	db   *sql.DB
 	path string
+	mu   sync.Mutex
 }
 
-// DefaultDBPath returns ~/.fabrik/quick-reach.db (or FABRIK_QUICK_REACH_DB when set).
+// DefaultDBPath returns <AppData>/io.w4y.fabrik/quick-reach.db (or FABRIK_QUICK_REACH_DB when set).
 func DefaultDBPath() (string, error) {
-	if override := os.Getenv("FABRIK_QUICK_REACH_DB"); override != "" {
-		return override, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "", fmt.Errorf("cannot resolve user home dir: %w", err)
-	}
-	return filepath.Join(home, ".fabrik", "quick-reach.db"), nil
+	return store.QuickReachDBPath()
 }
 
 func sqliteDSN(path string) string {
@@ -50,10 +45,7 @@ func Open(ctx context.Context) (*Store, error) {
 
 // OpenAt opens and migrates the Quick Reach SQLite database at dbPath.
 func OpenAt(ctx context.Context, dbPath string) (*Store, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
@@ -62,16 +54,16 @@ func OpenAt(ctx context.Context, dbPath string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
+		closeQuiet(db)
 		return nil, err
 	}
 	if err := migrate(ctx, db); err != nil {
-		_ = db.Close()
+		closeQuiet(db)
 		return nil, err
 	}
 	s := &Store{db: db, path: dbPath}
 	if err := s.ensureSeedDefaults(ctx); err != nil {
-		_ = db.Close()
+		closeQuiet(db)
 		return nil, err
 	}
 	return s, nil
@@ -101,7 +93,31 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if version >= dbSchemaVersion {
 		return nil
 	}
-	stmts := []string{
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollbackQuiet(tx)
+	for _, stmt := range quickReachSchema() {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migration error: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// quickReachSchema returns every DDL statement for a fresh database plus the
+// user_version bump, in apply order.
+func quickReachSchema() []string {
+	schema := quickReachItemSchema()
+	schema = append(schema, quickReachLauncherSchema()...)
+	schema = append(schema, quickReachPrefsSchema()...)
+	return append(schema, fmt.Sprintf(`PRAGMA user_version = %d;`, dbSchemaVersion))
+}
+
+// quickReachItemSchema holds the groups/items tables and their indexes.
+func quickReachItemSchema() []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS quick_reach_groups (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -135,6 +151,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_qr_items_group ON quick_reach_items(group_id, sort_order);`,
 		`CREATE INDEX IF NOT EXISTS idx_qr_items_project ON quick_reach_items(project_key);`,
+	}
+}
+
+// quickReachLauncherSchema holds the stacks/actions/variables/tools/runs/logs tables.
+func quickReachLauncherSchema() []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS launcher_stacks (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -211,6 +233,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			timestamp TEXT NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_launcher_logs_run ON launcher_logs(run_id, id);`,
+	}
+}
+
+// quickReachPrefsSchema holds the prefs and icon-cache tables.
+func quickReachPrefsSchema() []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS quick_reach_prefs (
 			key TEXT PRIMARY KEY,
 			value_json TEXT NOT NULL,
@@ -222,19 +250,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			data_url TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);`,
-		fmt.Sprintf(`PRAGMA user_version = %d;`, dbSchemaVersion),
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, stmt := range stmts {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("migration error: %w", err)
-		}
-	}
-	return tx.Commit()
 }
 
 func defaultPrefs() Prefs {
@@ -260,30 +276,32 @@ func (s *Store) ensureSeedDefaults(ctx context.Context) error {
 		now := nowISO()
 		seeds := []Tool{
 			{
-				ID:               "tool-vscode",
-				Name:             "VS Code",
-				Description:      "Open folder or file in Visual Studio Code",
-				Icon:             "i-mdi-microsoft-visual-studio-code",
-				Enabled:          true,
-				ToolType:         "cli",
-				Template:         "code",
-				PlaceholdersJSON: `[{"name":"target","description":"Folder or file path","required":true,"type":"path","default":"${REPO_PATH}"}]`,
-				Category:         "Editor",
-				CreatedAt:        now,
-				UpdatedAt:        now,
+				ID:          "tool-vscode",
+				Name:        "VS Code",
+				Description: "Open folder or file in Visual Studio Code",
+				Icon:        "i-mdi-microsoft-visual-studio-code",
+				Enabled:     true,
+				ToolType:    "cli",
+				Template:    "code",
+				PlaceholdersJSON: `[{"name":"target","description":"Folder or file path",` +
+					`"required":true,"type":"path","default":"${REPO_PATH}"}]`,
+				Category:  "Editor",
+				CreatedAt: now,
+				UpdatedAt: now,
 			},
 			{
-				ID:               "tool-cursor",
-				Name:             "Cursor",
-				Description:      "Open workspace in Cursor editor",
-				Icon:             "i-mdi-cursor-default-click-outline",
-				Enabled:          true,
-				ToolType:         "cli",
-				Template:         "cursor",
-				PlaceholdersJSON: `[{"name":"target","description":"Folder or file path","required":true,"type":"path","default":"${REPO_PATH}"}]`,
-				Category:         "Editor",
-				CreatedAt:        now,
-				UpdatedAt:        now,
+				ID:          "tool-cursor",
+				Name:        "Cursor",
+				Description: "Open workspace in Cursor editor",
+				Icon:        "i-mdi-cursor-default-click-outline",
+				Enabled:     true,
+				ToolType:    "cli",
+				Template:    "cursor",
+				PlaceholdersJSON: `[{"name":"target","description":"Folder or file path",` +
+					`"required":true,"type":"path","default":"${REPO_PATH}"}]`,
+				Category:  "Editor",
+				CreatedAt: now,
+				UpdatedAt: now,
 			},
 			{
 				ID:               "tool-terminal-cmd",
@@ -307,7 +325,8 @@ func (s *Store) ensureSeedDefaults(ctx context.Context) error {
 	}
 
 	var prefsCount int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM quick_reach_prefs WHERE key = 'ui'`).Scan(&prefsCount); err != nil {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM quick_reach_prefs WHERE key = 'ui'`).Scan(&prefsCount); err != nil {
 		return err
 	}
 	if prefsCount == 0 {

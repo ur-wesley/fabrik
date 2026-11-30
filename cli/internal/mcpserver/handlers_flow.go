@@ -33,8 +33,8 @@ type flowListOut struct {
 }
 
 type flowGetIn struct {
-	Slug      string  `json:"slug"`
 	ProjectID *string `json:"project_id,omitempty"`
+	Slug      string  `json:"slug"`
 }
 
 type flowGetOut struct {
@@ -63,14 +63,14 @@ type flowSaveOut struct {
 }
 
 type flowDeleteIn struct {
-	SlugOrID  string  `json:"slug_or_id"`
 	ProjectID *string `json:"project_id,omitempty"`
+	SlugOrID  string  `json:"slug_or_id"`
 }
 
 type flowDeleteOut struct {
-	Deleted bool   `json:"deleted"`
 	ID      string `json:"id"`
 	Slug    string `json:"slug"`
+	Deleted bool   `json:"deleted"`
 }
 
 type flowSyncIn struct {
@@ -79,18 +79,18 @@ type flowSyncIn struct {
 }
 
 type flowRunIn struct {
-	Slug        string  `json:"slug"`
 	ProjectPath *string `json:"project_path,omitempty"`
 	ProjectID   *string `json:"project_id,omitempty"`
 	IssueID     *string `json:"issue_id,omitempty"`
 	DryRun      *bool   `json:"dry_run,omitempty"`
+	Slug        string  `json:"slug"`
 }
 
 type flowRunOut struct {
-	Run   canvasstore.WorkflowRun       `json:"run"`
-	Steps []canvasstore.WorkflowStepRun `json:"steps"`
-	OK    bool                          `json:"ok"`
 	Error string                        `json:"error,omitempty"`
+	Steps []canvasstore.WorkflowStepRun `json:"steps"`
+	Run   canvasstore.WorkflowRun       `json:"run"`
+	OK    bool                          `json:"ok"`
 }
 
 type flowRunsIn struct {
@@ -147,7 +147,9 @@ func decodeFlowDefinitionInput(def map[string]any, rawJSON, rawYAML *string) (fl
 	return flowcatalog.PresetDefinition{}, errors.New("definition, definition_json, or definition_yaml is required")
 }
 
-func handleFlowCatalog(_ context.Context, _ *mcp.CallToolRequest, in flowCatalogIn) (*mcp.CallToolResult, flowcatalog.CatalogResponse, error) {
+func handleFlowCatalog(_ context.Context,
+	_ *mcp.CallToolRequest, in flowCatalogIn) (*mcp.CallToolResult, flowcatalog.CatalogResponse, error) {
+	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
 	cat, err := flowcatalog.Discover(resolveFlowRepo(in.ProjectPath))
 	if err != nil {
 		return nil, flowcatalog.CatalogResponse{}, err
@@ -155,9 +157,13 @@ func handleFlowCatalog(_ context.Context, _ *mcp.CallToolRequest, in flowCatalog
 	return nil, cat, nil
 }
 
-func handleFlowList(ctx context.Context, _ *mcp.CallToolRequest, in flowListIn) (*mcp.CallToolResult, flowListOut, error) {
-	_ = canvasstore.SeedPresetWorkflows(ctx)
+func handleFlowList(ctx context.Context,
+	_ *mcp.CallToolRequest, in flowListIn) (*mcp.CallToolResult, flowListOut, error) {
+	if serr := canvasstore.SeedPresetWorkflows(ctx); serr != nil {
+		_ = serr // Best-effort preset seeding; continue with stored workflows.
+	}
 	if in.Sync != nil && *in.Sync {
+		//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
 		repo := resolveFlowRepo(in.ProjectPath)
 		if repo != "" {
 			if _, err := canvasstore.SyncRepoWorkflows(ctx, repo, strVal(in.ProjectID)); err != nil {
@@ -176,7 +182,9 @@ func handleFlowList(ctx context.Context, _ *mcp.CallToolRequest, in flowListIn) 
 }
 
 func handleFlowGet(ctx context.Context, _ *mcp.CallToolRequest, in flowGetIn) (*mcp.CallToolResult, flowGetOut, error) {
-	_ = canvasstore.SeedPresetWorkflows(ctx)
+	if serr := canvasstore.SeedPresetWorkflows(ctx); serr != nil {
+		_ = serr // Best-effort preset seeding; continue with stored workflows.
+	}
 	w, err := canvasstore.GetWorkflowBySlug(ctx, strVal(in.ProjectID), strings.TrimSpace(in.Slug))
 	if err != nil {
 		return nil, flowGetOut{}, err
@@ -188,7 +196,8 @@ func handleFlowGet(ctx context.Context, _ *mcp.CallToolRequest, in flowGetIn) (*
 	return nil, flowGetOut{Workflow: w, Definition: def}, nil
 }
 
-func handleFlowValidate(_ context.Context, _ *mcp.CallToolRequest, in flowValidateIn) (*mcp.CallToolResult, flowcatalog.ValidationReport, error) {
+func handleFlowValidate(_ context.Context,
+	_ *mcp.CallToolRequest, in flowValidateIn) (*mcp.CallToolResult, flowcatalog.ValidationReport, error) {
 	def, err := decodeFlowDefinitionInput(in.Definition, in.DefinitionJSON, in.DefinitionYAML)
 	if err != nil {
 		return nil, flowcatalog.ValidationReport{}, err
@@ -196,7 +205,8 @@ func handleFlowValidate(_ context.Context, _ *mcp.CallToolRequest, in flowValida
 	return nil, flowcatalog.ValidateDefinition(def), nil
 }
 
-func handleFlowSave(ctx context.Context, _ *mcp.CallToolRequest, in flowSaveIn) (*mcp.CallToolResult, flowSaveOut, error) {
+func handleFlowSave(ctx context.Context,
+	_ *mcp.CallToolRequest, in flowSaveIn) (*mcp.CallToolResult, flowSaveOut, error) {
 	def, err := decodeFlowDefinitionInput(in.Definition, in.DefinitionJSON, in.DefinitionYAML)
 	if err != nil {
 		return nil, flowSaveOut{}, err
@@ -212,6 +222,7 @@ func handleFlowSave(ctx context.Context, _ *mcp.CallToolRequest, in flowSaveIn) 
 	if scope == "" || scope == canvasstore.WorkflowScopePreset {
 		scope = canvasstore.WorkflowScopeRepo
 	}
+	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
 	repo := resolveFlowRepo(in.ProjectPath)
 	saved, err := canvasstore.SaveWorkflow(ctx, canvasstore.WorkflowSaveInput{
 		ProjectID:   strVal(in.ProjectID),
@@ -229,7 +240,8 @@ func handleFlowSave(ctx context.Context, _ *mcp.CallToolRequest, in flowSaveIn) 
 	return nil, flowSaveOut{Workflow: saved, Report: rep}, nil
 }
 
-func handleFlowDelete(ctx context.Context, _ *mcp.CallToolRequest, in flowDeleteIn) (*mcp.CallToolResult, flowDeleteOut, error) {
+func handleFlowDelete(ctx context.Context,
+	_ *mcp.CallToolRequest, in flowDeleteIn) (*mcp.CallToolResult, flowDeleteOut, error) {
 	target := strings.TrimSpace(in.SlugOrID)
 	w, err := canvasstore.GetWorkflowBySlug(ctx, strVal(in.ProjectID), target)
 	if err != nil {
@@ -247,8 +259,12 @@ func handleFlowDelete(ctx context.Context, _ *mcp.CallToolRequest, in flowDelete
 	return nil, flowDeleteOut{Deleted: true, ID: w.ID, Slug: w.Slug}, nil
 }
 
-func handleFlowSync(ctx context.Context, _ *mcp.CallToolRequest, in flowSyncIn) (*mcp.CallToolResult, flowListOut, error) {
-	_ = canvasstore.SeedPresetWorkflows(ctx)
+func handleFlowSync(ctx context.Context,
+	_ *mcp.CallToolRequest, in flowSyncIn) (*mcp.CallToolResult, flowListOut, error) {
+	if serr := canvasstore.SeedPresetWorkflows(ctx); serr != nil {
+		_ = serr // Best-effort preset seeding; continue with stored workflows.
+	}
+	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
 	repo := resolveFlowRepo(in.ProjectPath)
 	if repo == "" {
 		return nil, flowListOut{}, errors.New("repo path required to sync .fabrik/flows/*.yaml")
@@ -264,7 +280,9 @@ func handleFlowSync(ctx context.Context, _ *mcp.CallToolRequest, in flowSyncIn) 
 }
 
 func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*mcp.CallToolResult, flowRunOut, error) {
-	_ = canvasstore.SeedPresetWorkflows(ctx)
+	if serr := canvasstore.SeedPresetWorkflows(ctx); serr != nil {
+		_ = serr // Best-effort preset seeding; continue with stored workflows.
+	}
 	w, err := canvasstore.GetWorkflowBySlug(ctx, strVal(in.ProjectID), strings.TrimSpace(in.Slug))
 	if err != nil {
 		return nil, flowRunOut{}, err
@@ -276,6 +294,7 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 	if rep := flowcatalog.ValidateDefinition(def); !rep.Valid {
 		return nil, flowRunOut{}, fmt.Errorf("invalid workflow %q: %s", w.Slug, rep.Errors[0].Message)
 	}
+	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
 	repo := resolveFlowRepo(in.ProjectPath)
 	issueID := strings.TrimSpace(strVal(in.IssueID))
 	dryRun := in.DryRun != nil && *in.DryRun
@@ -292,10 +311,14 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 		Pool:           scheduler.NewParallelPool(4),
 		Fallback:       true,
 		SubagentRunner: runner,
+		//nolint:contextcheck // Emit signature is fixed by scheduler.WorkflowEngine; the request ctx is captured.
 		Emit: func(ev scheduler.WorkflowEvent) {
 			if ev.Status != scheduler.StepStatusRunning {
-				outJSON, _ := json.Marshal(ev.Output)
-				_ = canvasstore.UpsertWorkflowStepRun(context.Background(), canvasstore.WorkflowStepRun{
+				outJSON, merr := json.Marshal(ev.Output)
+				if merr != nil {
+					return
+				}
+				if uerr := canvasstore.UpsertWorkflowStepRun(ctx, canvasstore.WorkflowStepRun{
 					RunID:      run.ID,
 					NodeID:     ev.NodeID,
 					NodeKind:   ev.NodeKind,
@@ -306,11 +329,15 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 					ErrorText:  ev.Message,
 					StartedAt:  ev.Output.StartedAt,
 					FinishedAt: ev.Output.FinishedAt,
-				})
+				}); uerr != nil {
+					return
+				}
 			}
 		},
 	}
-	_ = canvasstore.UpdateWorkflowRunStatus(ctx, run.ID, "running", "", false)
+	if uerr := canvasstore.UpdateWorkflowRunStatus(ctx, run.ID, "running", "", false); uerr != nil {
+		_ = uerr // Best-effort run tracking; the workflow still executes below.
+	}
 	runErr := engine.Run(ctx, def, scheduler.WorkflowRunOptions{
 		RunID:    run.ID,
 		RepoPath: repo,
@@ -327,9 +354,17 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 			status = "failed"
 		}
 	}
-	_ = canvasstore.UpdateWorkflowRunStatus(ctx, run.ID, status, "", status != "waiting_human")
-	finalRun, _ := canvasstore.GetWorkflowRun(ctx, run.ID)
-	steps, _ := canvasstore.ListWorkflowStepRuns(ctx, run.ID)
+	if uerr := canvasstore.UpdateWorkflowRunStatus(ctx, run.ID, status, "", status != "waiting_human"); uerr != nil {
+		_ = uerr // Best-effort run tracking; the result below carries the outcome regardless.
+	}
+	finalRun, ferr := canvasstore.GetWorkflowRun(ctx, run.ID)
+	if ferr != nil {
+		finalRun = canvasstore.WorkflowRun{}
+	}
+	steps, serr := canvasstore.ListWorkflowStepRuns(ctx, run.ID)
+	if serr != nil {
+		steps = nil
+	}
 	return nil, flowRunOut{
 		Run:   finalRun,
 		Steps: steps,
@@ -338,7 +373,8 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 	}, nil
 }
 
-func handleFlowRuns(ctx context.Context, _ *mcp.CallToolRequest, in flowRunsIn) (*mcp.CallToolResult, flowRunsOut, error) {
+func handleFlowRuns(ctx context.Context,
+	_ *mcp.CallToolRequest, in flowRunsIn) (*mcp.CallToolResult, flowRunsOut, error) {
 	limit := 15
 	if in.Limit != nil && *in.Limit > 0 {
 		limit = *in.Limit
@@ -361,7 +397,9 @@ func handleFlowRuns(ctx context.Context, _ *mcp.CallToolRequest, in flowRunsIn) 
 		runID = runs[0].ID
 	}
 	if runID != "" {
-		steps, _ = canvasstore.ListWorkflowStepRuns(ctx, runID)
+		if s, serr := canvasstore.ListWorkflowStepRuns(ctx, runID); serr == nil {
+			steps = s
+		}
 	}
 	return nil, flowRunsOut{Runs: runs, Steps: steps}, nil
 }

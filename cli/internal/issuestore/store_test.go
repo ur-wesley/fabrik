@@ -16,7 +16,7 @@ func openTestStore(t *testing.T) (*Store, context.Context) {
 	ctx := context.Background()
 	st, err := Open(ctx, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() { closeQuiet(st) })
 	return st, ctx
 }
 
@@ -205,7 +205,7 @@ func TestReopenPersists(t *testing.T) {
 
 	st2, err := Open(ctx, dir)
 	require.NoError(t, err)
-	defer st2.Close()
+	defer closeQuiet(st2)
 	got, err := st2.Get(ctx, iss.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Persist", got.Title)

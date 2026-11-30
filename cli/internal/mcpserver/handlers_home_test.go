@@ -29,7 +29,7 @@ func addHomeTestItem(t *testing.T, dbPath string) string {
 	ctx := context.Background()
 	store, err := quickreach.OpenAt(ctx, dbPath)
 	require.NoError(t, err)
-	defer store.Close()
+	defer closeQuiet(store)
 	saved, err := store.UpsertItem(ctx, quickreach.Item{Label: "Test item", Kind: "url", Target: "https://example.com"})
 	require.NoError(t, err)
 	return saved.ID
@@ -80,7 +80,7 @@ func TestFabrikExecHandlerStages(t *testing.T) {
 	// The destructive op must not have run yet.
 	store, err := quickreach.OpenAt(context.Background(), qr)
 	require.NoError(t, err)
-	defer store.Close()
+	defer closeQuiet(store)
 	item, err := store.GetItem(context.Background(), id)
 	require.NoError(t, err)
 	assert.NotNil(t, item)

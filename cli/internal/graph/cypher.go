@@ -47,9 +47,9 @@ func (d *DB) Cypher(ctx context.Context, query string, limit int, opts ReadOpts)
 }
 
 type cypherPair struct {
+	e *Edge
 	a string
 	b string
-	e *Edge
 }
 
 // execCypher binds (a) rows, joins (b) over the edge pattern, applies the
@@ -113,7 +113,9 @@ func (d *DB) matchCypherPairs(ctx context.Context, p cypherParsed) ([]cypherPair
 	return d.joinCypherEdgePairs(ctx, aIDs, bSet, p.edge)
 }
 
-func (d *DB) joinCypherEdgePairs(ctx context.Context, aIDs []string, bSet map[string]bool, edgeKind string) ([]cypherPair, error) {
+func (d *DB) joinCypherEdgePairs(
+	ctx context.Context, aIDs []string, bSet map[string]bool, edgeKind string,
+) ([]cypherPair, error) {
 	var pairs []cypherPair
 	for _, a := range aIDs {
 		rows, err := d.sql.QueryContext(ctx, `
@@ -125,7 +127,7 @@ func (d *DB) joinCypherEdgePairs(ctx context.Context, aIDs []string, bSet map[st
 		for rows.Next() {
 			var e Edge
 			if serr := rows.Scan(&e.Src, &e.Dst, &e.Kind, &e.Confidence, &e.Weight, &e.Candidates, &e.Line); serr != nil {
-				rows.Close()
+				closeRows(rows)
 				return nil, serr
 			}
 			if (edgeKind != "*" && e.Kind != edgeKind) || e.Dst == "" || !bSet[e.Dst] {
@@ -134,10 +136,11 @@ func (d *DB) joinCypherEdgePairs(ctx context.Context, aIDs []string, bSet map[st
 			ec := e
 			pairs = append(pairs, cypherPair{a: a, b: e.Dst, e: &ec})
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
+			closeRows(rows)
 			return nil, err
 		}
+		closeRows(rows)
 	}
 	return pairs, nil
 }
@@ -200,7 +203,7 @@ func (d *DB) cypherMatchNodes(ctx context.Context, pat cypherNodePat) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []string
 	for rows.Next() {
 		var id string
@@ -245,6 +248,9 @@ func cypherWhereOK(where string, row map[string]any) bool {
 func cypherProp(row map[string]any, lhs string) string {
 	parts := strings.SplitN(lhs, ".", 2)
 	v := strings.TrimSpace(parts[0])
-	id, _ := row[v].(string)
-	return id
+	s, ok := row[v].(string)
+	if !ok {
+		return ""
+	}
+	return s
 }

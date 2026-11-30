@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
@@ -16,11 +17,14 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 const (
-	defaultCallTimeout = 45 * time.Second
-	poolIdleTTL        = 2 * time.Minute
+	defaultCallTimeout  = 45 * time.Second
+	defaultProbeTimeout = 3 * time.Second
+	poolIdleTTL         = 2 * time.Minute
 )
 
 type pooledSession struct {
@@ -30,10 +34,11 @@ type pooledSession struct {
 }
 
 type sessionPool struct {
-	mu      sync.Mutex
 	entries map[string]*pooledSession
+	mu      sync.Mutex
 }
 
+//nolint:gochecknoglobals // defaultPool is the process-wide MCP session cache; closed via ClosePooledSessions.
 var defaultPool = &sessionPool{
 	entries: make(map[string]*pooledSession),
 }
@@ -48,7 +53,10 @@ func ListTools(ctx context.Context, srv DiscoveredServer) ([]MCPTool, error) {
 		}
 		out = make([]MCPTool, 0, len(res.Tools))
 		for _, tool := range res.Tools {
-			schema, _ := json.Marshal(tool.InputSchema)
+			schema, merr := json.Marshal(tool.InputSchema)
+			if merr != nil {
+				return merr
+			}
 			item := MCPTool{
 				Name:        tool.Name,
 				Title:       toolTitle(tool),
@@ -163,6 +171,71 @@ func ClosePooledSessions() {
 	defaultPool.closeAll()
 }
 
+// ValidateServer checks that an MCP server configuration has a reachable target
+// (valid HTTP/SSE URL or resolvable command binary) without executing the server.
+func ValidateServer(srv DiscoveredServer) error {
+	rawURL := strings.TrimSpace(srv.URL)
+	if rawURL != "" {
+		if strings.Contains(rawURL, "${") {
+			return fmt.Errorf("unresolved template placeholder in URL")
+		}
+		parsed, err := url.ParseRequestURI(rawURL)
+		if err != nil || parsed.Host == "" {
+			return fmt.Errorf("invalid URL %q", rawURL)
+		}
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return fmt.Errorf("unsupported URL scheme %q", parsed.Scheme)
+		}
+		return nil
+	}
+	if len(srv.Command) == 0 || strings.TrimSpace(srv.Command[0]) == "" {
+		return fmt.Errorf("no command or URL configured")
+	}
+	bin := strings.TrimSpace(srv.Command[0])
+	if strings.Contains(bin, "${") {
+		return fmt.Errorf("unresolved template placeholder in command")
+	}
+	if strings.ContainsAny(bin, `/\`) {
+		info, err := os.Stat(bin)
+		if err != nil || info.IsDir() {
+			return fmt.Errorf("command not found: %s", bin)
+		}
+		return nil
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		return fmt.Errorf("command not found: %s", bin)
+	}
+	return nil
+}
+
+// ProbeServer validates and dials an ephemeral MCP session to verify the server initializes cleanly.
+func ProbeServer(ctx context.Context, srv DiscoveredServer) error {
+	if err := ValidateServer(srv); err != nil {
+		return err
+	}
+	if ctx == nil {
+		return fmt.Errorf("fabrik: MCP probe requires a context")
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultProbeTimeout)
+		defer cancel()
+	}
+	cs, err := dial(ctx, srv)
+	if err != nil {
+		return err
+	}
+	defer closeQuiet(cs)
+	initRes := cs.InitializeResult()
+	if initRes == nil || initRes.Capabilities == nil || initRes.Capabilities.Tools != nil {
+		if _, err := cs.ListTools(ctx, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func withSession(ctx context.Context, srv DiscoveredServer, fn func(context.Context, *mcp.ClientSession) error) error {
 	callCtx := ctx
 	if _, ok := callCtx.Deadline(); !ok {
@@ -220,7 +293,7 @@ func (p *sessionPool) acquire(ctx context.Context, key string, srv DiscoveredSer
 		existing.lastUsed = time.Now()
 		winner := existing.session
 		p.mu.Unlock()
-		_ = cs.Close()
+		closeQuiet(cs)
 		return winner, nil
 	}
 	p.entries[key] = &pooledSession{
@@ -249,7 +322,7 @@ func (p *sessionPool) evictIfSame(key string, cs *mcp.ClientSession) bool {
 	}
 	delete(p.entries, key)
 	p.mu.Unlock()
-	_ = cs.Close()
+	closeQuiet(cs)
 	return true
 }
 
@@ -257,7 +330,7 @@ func (p *sessionPool) reapExpiredLocked(now time.Time) {
 	for k, entry := range p.entries {
 		if now.Sub(entry.lastUsed) > poolIdleTTL {
 			delete(p.entries, k)
-			go func(cs *mcp.ClientSession) { _ = cs.Close() }(entry.session)
+			go func(cs *mcp.ClientSession) { closeQuiet(cs) }(entry.session)
 		}
 	}
 }
@@ -271,7 +344,7 @@ func (p *sessionPool) closeAll() {
 	}
 	p.mu.Unlock()
 	for _, cs := range sessions {
-		_ = cs.Close()
+		closeQuiet(cs)
 	}
 }
 
@@ -309,9 +382,11 @@ func buildTransport(ctx context.Context, srv DiscoveredServer) (mcp.Transport, e
 		return nil, fmt.Errorf("fabrik: MCP server %q has no command or URL", srv.Name)
 	}
 	// Note: CommandTransport ties process lifetime to the Connect ctx only during handshake,
-	// or command.Wait; avoid passing a short-lived request ctx so pooled sessions survive across calls.
-	_ = ctx
-	cmd := exec.Command(srv.Command[0], srv.Command[1:]...)
+	// or command.Wait; pooled sessions survive across calls, so the server process uses a
+	// cancellation-detached context while still inheriting request values.
+	// #nosec G204 -- srv.Command comes from local MCP config discovery; ValidateServer checks the binary first.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), srv.Command[0], srv.Command[1:]...)
+	iexec.HideWindow(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range srv.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -353,9 +428,11 @@ func buildHTTPClient(headers map[string]string) *http.Client {
 
 func serverFingerprint(srv DiscoveredServer) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s|%s|%s\n", srv.Name, srv.Transport, srv.URL)
+	//nolint:errcheck // hash.Hash writes never fail; fingerprinting is best-effort.
+	fmt.Fprintf(h, "%s|%s|%s\n", srv.Name, srv.Transport, srv.URL)
 	for _, c := range srv.Command {
-		_, _ = fmt.Fprintf(h, "cmd:%s\n", c)
+		//nolint:errcheck // hash.Hash writes never fail.
+		fmt.Fprintf(h, "cmd:%s\n", c)
 	}
 	writeSortedMap := func(prefix string, m map[string]string) {
 		if len(m) == 0 {
@@ -367,7 +444,8 @@ func serverFingerprint(srv DiscoveredServer) string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			_, _ = fmt.Fprintf(h, "%s:%s=%s\n", prefix, k, m[k])
+			//nolint:errcheck // hash.Hash writes never fail.
+			fmt.Fprintf(h, "%s:%s=%s\n", prefix, k, m[k])
 		}
 	}
 	writeSortedMap("env", srv.Env)

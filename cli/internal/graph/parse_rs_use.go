@@ -37,7 +37,10 @@ func expandRustUse(bt *gts.BoundTree, n *gts.Node, prefix string) []extractedImp
 				c := list.NamedChild(i)
 				if bt.NodeType(c) == "identifier" {
 					nm := btText(bt, c)
-					out = append(out, extractedImport{Raw: "use " + base + "::" + nm, Path: base + "::" + nm, Alias: nm, Orig: nm, Kind: "named"})
+					out = append(out, extractedImport{
+						Raw: "use " + base + "::" + nm, Path: base + "::" + nm,
+						Alias: nm, Orig: nm, Kind: "named",
+					})
 					continue
 				}
 				out = append(out, expandRustUse(bt, c, base+"::")...)

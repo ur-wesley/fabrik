@@ -18,11 +18,14 @@ func (s *Store) ListStacks(ctx context.Context) ([]Stack, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]Stack, 0)
 	for rows.Next() {
 		var st Stack
-		if err := rows.Scan(&st.ID, &st.Name, &st.Description, &st.Icon, &st.Color, &st.ProjectKey, &st.SortOrder, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&st.ID, &st.Name, &st.Description, &st.Icon, &st.Color, &st.ProjectKey, &st.SortOrder, &st.CreatedAt,
+			&st.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		out = append(out, st)
@@ -79,7 +82,8 @@ func (s *Store) UpsertStack(ctx context.Context, st Stack) (Stack, error) {
 			project_key = excluded.project_key,
 			sort_order = excluded.sort_order,
 			updated_at = excluded.updated_at`,
-		st.ID, strings.TrimSpace(st.Name), st.Description, st.Icon, st.Color, st.ProjectKey, st.SortOrder, st.CreatedAt, st.UpdatedAt,
+		st.ID, strings.TrimSpace(st.Name), st.Description, st.Icon, st.Color, st.ProjectKey,
+		st.SortOrder, st.CreatedAt, st.UpdatedAt,
 	)
 	return st, err
 }
@@ -108,7 +112,7 @@ func (s *Store) DuplicateStack(ctx context.Context, stackID string) (Stack, erro
 		ac.StackID = created.ID
 		ac.CreatedAt = ""
 		ac.UpdatedAt = ""
-		if _, err := s.UpsertStackAction(ctx, ac); err != nil {
+		if _, err = s.UpsertStackAction(ctx, ac); err != nil {
 			return created, err
 		}
 	}
@@ -124,7 +128,7 @@ func (s *Store) DuplicateStack(ctx context.Context, stackID string) (Stack, erro
 		v.StackID = created.ID
 		v.CreatedAt = ""
 		v.UpdatedAt = ""
-		if _, err := s.UpsertVariable(ctx, v); err != nil {
+		if _, err = s.UpsertVariable(ctx, v); err != nil {
 			return created, err
 		}
 	}
@@ -139,7 +143,7 @@ func (s *Store) DeleteStack(ctx context.Context, stackID string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_variables WHERE stack_id = ?`, stackID); err != nil {
 		return err
 	}
@@ -165,7 +169,8 @@ func (s *Store) ListStackActions(ctx context.Context, stackID string) ([]StackAc
 func (s *Store) queryActions(ctx context.Context, stackID string) ([]StackAction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	q := `SELECT id, stack_id, name, action_type, config_json, dependencies_json, timeout_seconds, detached, track_process, auto_launch, os_overrides_json, sort_order, created_at, updated_at FROM launcher_actions`
+	q := `SELECT id, stack_id, name, action_type, config_json, dependencies_json, timeout_seconds, detached, ` +
+		`track_process, auto_launch, os_overrides_json, sort_order, created_at, updated_at FROM launcher_actions`
 	var rows *sql.Rows
 	var err error
 	if stackID != "" {
@@ -176,7 +181,7 @@ func (s *Store) queryActions(ctx context.Context, stackID string) ([]StackAction
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]StackAction, 0)
 	for rows.Next() {
 		var ac StackAction
@@ -227,7 +232,9 @@ func (s *Store) UpsertStackAction(ctx context.Context, ac StackAction) (StackAct
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO launcher_actions(id, stack_id, name, action_type, config_json, dependencies_json, timeout_seconds, detached, track_process, auto_launch, os_overrides_json, sort_order, created_at, updated_at)
+		INSERT INTO launcher_actions(id, stack_id, name, action_type, config_json, dependencies_json,
+			timeout_seconds, detached, track_process, auto_launch, os_overrides_json, sort_order,
+			created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			stack_id = excluded.stack_id,
@@ -265,10 +272,12 @@ func (s *Store) ReorderStackActions(ctx context.Context, stackID string, ordered
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	now := nowISO()
 	for i, id := range orderedIDs {
-		if _, err := tx.ExecContext(ctx, `UPDATE launcher_actions SET sort_order = ?, updated_at = ? WHERE id = ? AND stack_id = ?`, i, now, id, stackID); err != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE launcher_actions SET sort_order = ?, updated_at = ? WHERE id = ? AND stack_id = ?`,
+			i, now, id, stackID); err != nil {
 			return err
 		}
 	}
@@ -285,7 +294,7 @@ func (s *Store) ListVariables(ctx context.Context) ([]Variable, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]Variable, 0)
 	for rows.Next() {
 		var v Variable
@@ -330,7 +339,11 @@ func (s *Store) UpsertVariable(ctx context.Context, v Variable) (Variable, error
 	if err != nil {
 		return v, err
 	}
-	_ = s.db.QueryRowContext(ctx, `SELECT id FROM launcher_variables WHERE stack_id = ? AND var_key = ?`, v.StackID, v.Key).Scan(&v.ID)
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT id FROM launcher_variables WHERE stack_id = ? AND var_key = ?`,
+		v.StackID, v.Key).Scan(&v.ID); err != nil {
+		return v, err
+	}
 	return v, nil
 }
 
@@ -347,17 +360,21 @@ func (s *Store) ListTools(ctx context.Context) ([]Tool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, description, icon, enabled, tool_type, template, placeholders_json, category, created_at, updated_at
+		SELECT id, name, description, icon, enabled, tool_type, template, placeholders_json, category,
+			created_at, updated_at
 		FROM launcher_tools ORDER BY category ASC, name ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]Tool, 0)
 	for rows.Next() {
 		var t Tool
 		var enabled int
-		if err := rows.Scan(&t.ID, &t.Name, &t.Description, &t.Icon, &enabled, &t.ToolType, &t.Template, &t.PlaceholdersJSON, &t.Category, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&t.ID, &t.Name, &t.Description, &t.Icon, &enabled, &t.ToolType, &t.Template,
+			&t.PlaceholdersJSON, &t.Category, &t.CreatedAt, &t.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		t.Enabled = enabled != 0
@@ -395,7 +412,8 @@ func (s *Store) UpsertTool(ctx context.Context, t Tool) (Tool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO launcher_tools(id, name, description, icon, enabled, tool_type, template, placeholders_json, category, created_at, updated_at)
+		INSERT INTO launcher_tools(id, name, description, icon, enabled, tool_type, template,
+			placeholders_json, category, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
@@ -439,7 +457,8 @@ func (s *Store) CreateRun(ctx context.Context, r RunRecord) (RunRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO launcher_runs(id, stack_id, action_id, status, pid, started_at, completed_at, exit_code, error_message, created_at)
+		INSERT INTO launcher_runs(id, stack_id, action_id, status, pid, started_at, completed_at,
+			exit_code, error_message, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.StackID, r.ActionID, r.Status, r.PID, r.StartedAt, r.CompletedAt, r.ExitCode, r.ErrorMessage, r.CreatedAt,
 	)
@@ -469,22 +488,27 @@ func (s *Store) ListRuns(ctx context.Context, stackID string, limit int) ([]RunR
 	var err error
 	if stackID != "" {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, stack_id, action_id, status, pid, started_at, completed_at, exit_code, error_message, created_at
+			SELECT id, stack_id, action_id, status, pid, started_at, completed_at, exit_code,
+				error_message, created_at
 			FROM launcher_runs WHERE stack_id = ? ORDER BY created_at DESC LIMIT ?`, stackID, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, stack_id, action_id, status, pid, started_at, completed_at, exit_code, error_message, created_at
+			SELECT id, stack_id, action_id, status, pid, started_at, completed_at, exit_code,
+				error_message, created_at
 			FROM launcher_runs ORDER BY created_at DESC LIMIT ?`, limit)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]RunRecord, 0)
 	for rows.Next() {
 		var r RunRecord
 		var code sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.StackID, &r.ActionID, &r.Status, &r.PID, &r.StartedAt, &r.CompletedAt, &code, &r.ErrorMessage, &r.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.StackID, &r.ActionID, &r.Status, &r.PID, &r.StartedAt, &r.CompletedAt,
+			&code, &r.ErrorMessage, &r.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		if code.Valid {
@@ -543,7 +567,7 @@ func (s *Store) ListLogs(ctx context.Context, runID, stackID string, limit int) 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]LogRecord, 0)
 	for rows.Next() {
 		var l LogRecord
@@ -571,23 +595,33 @@ func (s *Store) ClearRunHistory(ctx context.Context, stackID string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	if stackID != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_logs WHERE stack_id = ?`, stackID); err != nil {
+		if err := clearStackRunHistory(ctx, tx, stackID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_runs WHERE stack_id = ?`, stackID); err != nil {
-			return err
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_logs`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_runs`); err != nil {
-			return err
-		}
+	} else if err := clearAllRunHistory(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+// clearStackRunHistory deletes logs and runs for one stack inside tx.
+func clearStackRunHistory(ctx context.Context, tx *sql.Tx, stackID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_logs WHERE stack_id = ?`, stackID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM launcher_runs WHERE stack_id = ?`, stackID)
+	return err
+}
+
+// clearAllRunHistory deletes every log and run record inside tx.
+func clearAllRunHistory(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_logs`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM launcher_runs`)
+	return err
 }
 
 // PruneOldRuns deletes run and log records older than retentionDays.
@@ -602,7 +636,7 @@ func (s *Store) PruneOldRuns(ctx context.Context, retentionDays int) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM launcher_logs WHERE timestamp < ?`, cutoff); err != nil {
 		return err
 	}

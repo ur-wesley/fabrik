@@ -12,12 +12,12 @@ import (
 )
 
 type UpdateOptions struct {
-	ID       string
 	Title    *string
 	Body     *string
 	Kind     *string
 	TopicKey *string
 	SymbolID *string
+	ID       string
 }
 
 func Update(ctx context.Context, opt UpdateOptions) (Observation, error) {
@@ -35,73 +35,91 @@ func Update(ctx context.Context, opt UpdateOptions) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	title := cur.Title
-	body := cur.Body
-	kind := cur.Kind
-	if opt.Title != nil {
-		title = strings.TrimSpace(*opt.Title)
-		if title == "" {
-			return Observation{}, errors.New("fabrik: title cannot be empty")
-		}
-		if utf8.RuneCountInString(title) > 200 {
-			return Observation{}, errors.New("fabrik: title must be at most 200 runes")
-		}
-	}
-	if opt.Body != nil {
-		body = strings.TrimSpace(*opt.Body)
-		if body == "" {
-			return Observation{}, errors.New("fabrik: body cannot be empty")
-		}
-		if utf8.RuneCountInString(body) > 16000 {
-			return Observation{}, errors.New("fabrik: body must be at most 16000 runes")
-		}
-	}
-	if opt.Kind != nil {
-		kind = *opt.Kind
-		if !validKinds[kind] {
-			return Observation{}, fmt.Errorf("fabrik: invalid kind %q", kind)
-		}
+	title, body, kind, err := resolveUpdateContent(opt, cur)
+	if err != nil {
+		return Observation{}, err
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return Observation{}, err
 	}
-	var topic sql.NullString
+	topic, sym := resolveUpdateRefs(opt, cur)
+	if persistErr := persistObservationUpdate(ctx, tx, id, title, body, kind, topic, sym); persistErr != nil {
+		rollbackQuiet(tx)
+		return Observation{}, persistErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return Observation{}, commitErr
+	}
+	listen.SignalMemory() //nolint:contextcheck // no ctx API.
+	return Get(ctx, id)
+}
+
+// resolveUpdateContent merges the supplied field overrides onto the current
+// observation, validating the result.
+func resolveUpdateContent(opt UpdateOptions, cur Observation) (string, string, string, error) {
+	title := cur.Title
+	body := cur.Body
+	kind := cur.Kind
+	if opt.Title != nil {
+		title = strings.TrimSpace(*opt.Title)
+		if title == "" {
+			return "", "", "", errors.New("fabrik: title cannot be empty")
+		}
+		if utf8.RuneCountInString(title) > 200 {
+			return "", "", "", errors.New("fabrik: title must be at most 200 runes")
+		}
+	}
+	if opt.Body != nil {
+		body = strings.TrimSpace(*opt.Body)
+		if body == "" {
+			return "", "", "", errors.New("fabrik: body cannot be empty")
+		}
+		if utf8.RuneCountInString(body) > 16000 {
+			return "", "", "", errors.New("fabrik: body must be at most 16000 runes")
+		}
+	}
+	if opt.Kind != nil {
+		kind = *opt.Kind
+		if !validKinds[kind] {
+			return "", "", "", fmt.Errorf("fabrik: invalid kind %q", kind)
+		}
+	}
+	return title, body, kind, nil
+}
+
+// resolveUpdateRefs merges the supplied nullable references onto the current
+// observation, treating blank overrides as NULL.
+func resolveUpdateRefs(opt UpdateOptions, cur Observation) (topic, sym sql.NullString) {
 	if opt.TopicKey != nil {
-		t := strings.TrimSpace(*opt.TopicKey)
-		if t != "" {
+		if t := strings.TrimSpace(*opt.TopicKey); t != "" {
 			topic = sql.NullString{String: t, Valid: true}
 		}
 	} else if cur.TopicKey != nil {
 		topic = sql.NullString{String: *cur.TopicKey, Valid: true}
 	}
-	var sym sql.NullString
 	if opt.SymbolID != nil {
-		s := strings.TrimSpace(*opt.SymbolID)
-		if s != "" {
+		if s := strings.TrimSpace(*opt.SymbolID); s != "" {
 			sym = sql.NullString{String: s, Valid: true}
 		}
 	} else if cur.SymbolID != nil {
 		sym = sql.NullString{String: *cur.SymbolID, Valid: true}
 	}
+	return topic, sym
+}
 
-	_, err = tx.ExecContext(ctx, `
+// persistObservationUpdate writes the merged observation row and rebuilds its
+// FTS index entry.
+func persistObservationUpdate(
+	ctx context.Context, tx *sql.Tx, id, title, body, kind string, topic, sym sql.NullString,
+) error {
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE observations SET title = ?, body = ?, kind = ?, topic_key = ?, symbol_id = ?
 		WHERE id = ? AND deleted_at IS NULL`,
 		title, body, kind, topic, sym, id,
-	)
-	if err != nil {
-		_ = tx.Rollback()
-		return Observation{}, err
+	); err != nil {
+		return err
 	}
-	if err := replaceFTS(ctx, tx, id, title, body); err != nil {
-		_ = tx.Rollback()
-		return Observation{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Observation{}, err
-	}
-	listen.SignalMemory()
-	return Get(ctx, id)
+	return replaceFTS(ctx, tx, id, title, body)
 }

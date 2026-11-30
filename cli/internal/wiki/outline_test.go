@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 )
 
@@ -44,9 +45,11 @@ func (s *scriptedOutlineSynth) AnswerQuestion(context.Context, AskRequest) (stri
 
 func validOutlinePlan(n int) *OutlinePlan {
 	plan := &OutlinePlan{RepoSummary: "Planned"}
-	plan.Pages = append(plan.Pages, PlannedPage{Slug: "index", Title: "Overview", Kind: "index", SourceFiles: []string{"README.md"}})
+	plan.Pages = append(plan.Pages, PlannedPage{Slug: "index", Title: "Overview", Kind: "index",
+		SourceFiles: []string{"README.md"}})
 	for i := 1; i < n; i++ {
-		plan.Pages = append(plan.Pages, PlannedPage{Slug: fmt.Sprintf("part-%d", i), Title: fmt.Sprintf("Part %d", i), SourceFiles: []string{"pkg/auth/service.go"}})
+		plan.Pages = append(plan.Pages, PlannedPage{Slug: fmt.Sprintf("part-%d", i), Title: fmt.Sprintf("Part %d", i),
+			SourceFiles: []string{"pkg/auth/service.go"}})
 	}
 	return plan
 }
@@ -281,13 +284,15 @@ func TestKnownOutlineFilesChecksTheDisk(t *testing.T) {
 	}
 	outside := filepath.Join(filepath.Dir(root), "outside-secret.txt")
 	require.NoError(t, os.WriteFile(outside, []byte("x"), 0o644))
-	t.Cleanup(func() { _ = os.Remove(outside) })
+	t.Cleanup(func() { removeQuiet(outside) })
 
 	facts := &RepoFacts{RepoRoot: root}
 	facts.Graph.Files = append(facts.Graph.Files, graph.WikiFileRow{Path: "indexed/only/in/graph.go"})
 	known := knownOutlineFiles(facts)
 
-	for _, ok := range []string{"README.md", "package.json", "mise.toml", ".fabrik/config.yaml", "cli/main.go", `cli\main.go`} {
+	for _, ok := range []string{
+		"README.md", "package.json", "mise.toml", ".fabrik/config.yaml", "cli/main.go", `cli\main.go`,
+	} {
 		assert.True(t, known(ok), ok)
 	}
 	assert.True(t, known("indexed/only/in/graph.go"), "graph files are accepted without a stat")

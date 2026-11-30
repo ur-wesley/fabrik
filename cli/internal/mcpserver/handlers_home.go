@@ -11,9 +11,11 @@ import (
 
 // homeStagedNote tells the agent that staged changes belong to the user. The
 // change set id is returned separately in change_set.id.
-const homeStagedNote = "Staged changes are waiting for the user to click Apply in Fabrik. Do not apply them yourself; tell the user what you staged."
+const homeStagedNote = "Staged changes are waiting for the user to click Apply in Fabrik. " +
+	"Do not apply them yourself; tell the user what you staged."
 
-const homeAPIRules = `Rules: read and additive ops run now. change and destructive ops are staged for the user to apply in Fabrik; never retry a staged change.`
+const homeAPIRules = `Rules: read and additive ops run now. change and destructive ops are staged ` +
+	`for the user to apply in Fabrik; never retry a staged change.`
 
 type homeAPIIn struct {
 	Namespace *string `json:"namespace,omitempty"`
@@ -24,14 +26,14 @@ type homeExecIn struct {
 }
 
 type homeExecOut struct {
-	homeapi.ExecResult
 	Note string `json:"note,omitempty"`
+	homeapi.ExecResult
 }
 
 type homeChangesIn struct {
-	Action string  `json:"action"`
 	ID     *string `json:"id,omitempty"`
 	Status *string `json:"status,omitempty"`
+	Action string  `json:"action"`
 }
 
 func handleFabrikAPI(_ context.Context, _ *mcp.CallToolRequest, in homeAPIIn) (*mcp.CallToolResult, any, error) {
@@ -39,7 +41,8 @@ func handleFabrikAPI(_ context.Context, _ *mcp.CallToolRequest, in homeAPIIn) (*
 	ns := strVal(in.Namespace)
 	desc := reg.Describe(ns)
 	if desc == "" {
-		return nil, nil, fmt.Errorf("fabrik_api: no operations in namespace %q; namespaces: %s", ns, strings.Join(reg.Namespaces(), ", "))
+		return nil, nil, fmt.Errorf("fabrik_api: no operations in namespace %q; namespaces: %s",
+			ns, strings.Join(reg.Namespaces(), ", "))
 	}
 	text := desc + "\n\n" + homeAPIRules
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
@@ -56,7 +59,8 @@ func handleFabrikExec(ctx context.Context, _ *mcp.CallToolRequest, in homeExecIn
 	return nil, out, nil
 }
 
-func handleFabrikChanges(_ context.Context, _ *mcp.CallToolRequest, in homeChangesIn) (*mcp.CallToolResult, any, error) {
+func handleFabrikChanges(_ context.Context,
+	_ *mcp.CallToolRequest, in homeChangesIn) (*mcp.CallToolResult, any, error) {
 	switch in.Action {
 	case "list":
 		sets, err := homeapi.ListChangeSets(strVal(in.Status))
@@ -69,6 +73,7 @@ func handleFabrikChanges(_ context.Context, _ *mcp.CallToolRequest, in homeChang
 		cs, err := homeapi.DiscardChangeSet(id)
 		return nil, cs, err
 	default:
-		return nil, nil, fmt.Errorf("fabrik_changes: action %q is not allowed over MCP; use list or discard (apply is done by the user in Fabrik or with fabrik home changes apply)", in.Action)
+		return nil, nil, fmt.Errorf("fabrik_changes: action %q is not allowed over MCP; "+
+			"use list or discard (apply is done by the user in Fabrik or with fabrik home changes apply)", in.Action)
 	}
 }

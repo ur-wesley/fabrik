@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -94,11 +93,14 @@ func newUsageProvidersCmd() *cobra.Command {
 				if p.PlanTier != "" {
 					tier = " [" + p.PlanTier + "]"
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s%s: installed=%v enabled=%v %s | today=%d in / %d out ($%.2f) | 7d=%d in / %d out ($%.2f) | fabrik_chat=%d/%d\n",
+				writeOut(
+					cmd, "%s%s: installed=%v enabled=%v %s | today=%d in / %d out ($%.2f) | "+
+						"7d=%d in / %d out ($%.2f) | fabrik_chat=%d/%d\n",
 					p.Provider, tier, p.Installed, p.Enabled, auth,
 					p.TodayTokensIn, p.TodayTokensOut, p.TodayCostUSD,
 					p.WeekTokensIn, p.WeekTokensOut, p.WeekCostUSD,
-					p.FabrikChatTokensIn, p.FabrikChatTokensOut)
+					p.FabrikChatTokensIn, p.FabrikChatTokensOut,
+				)
 			}
 			return nil
 		},

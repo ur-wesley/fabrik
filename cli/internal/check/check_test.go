@@ -43,7 +43,11 @@ func TestPrintJSONShape(t *testing.T) {
 	require.NoError(t, PrintJSONTo(&buf, r))
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &m))
-	for _, k := range []string{"graph", "graph_path", "schema_graph", "issues", "graph_files", "issues_store", "issues_path", "schema_issues"} {
+	keys := []string{
+		"graph", "graph_path", "schema_graph", "issues",
+		"graph_files", "issues_store", "issues_path", "schema_issues",
+	}
+	for _, k := range keys {
 		assert.Contains(t, m, k)
 	}
 }

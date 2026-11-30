@@ -76,7 +76,7 @@ func TestHomeChangesApply(t *testing.T) {
 
 	store, err = quickreach.OpenAt(ctx, qr)
 	require.NoError(t, err)
-	defer store.Close()
+	defer func() { require.NoError(t, store.Close()) }()
 	items, err := store.ListItems(ctx)
 	require.NoError(t, err)
 	for _, it := range items {

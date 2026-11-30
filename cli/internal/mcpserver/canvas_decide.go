@@ -12,26 +12,26 @@ import (
 )
 
 type canvasDecideIn struct {
-	ThoughtID         string                         `json:"thought_id"`
 	Model             *string                        `json:"model,omitempty"`
 	Reversibility     *string                        `json:"reversibility,omitempty"`
 	InfoConfidence    *int                           `json:"info_confidence,omitempty"`
-	Criteria          []canvasdecide.Criterion       `json:"criteria,omitempty"`
-	Options           []canvasdecide.OptionInput     `json:"options,omitempty"`
 	WorkingBackwards  *canvasdecide.WorkingBackwards `json:"working_backwards,omitempty"`
 	SelectedBranchID  *string                        `json:"selected_branch_id,omitempty"`
 	DisagreeAndCommit *string                        `json:"disagree_and_commit,omitempty"`
 	DecidedBy         *string                        `json:"decided_by,omitempty"`
 	DecidedAt         *string                        `json:"decided_at,omitempty"`
+	ThoughtID         string                         `json:"thought_id"`
+	Criteria          []canvasdecide.Criterion       `json:"criteria,omitempty"`
+	Options           []canvasdecide.OptionInput     `json:"options,omitempty"`
 }
 
 // CanvasDecideOut carries the classifier verdict plus whichever write ran.
 type CanvasDecideOut struct {
-	Classification canvasdecide.Classification `json:"classification"`
 	Decision       *canvasstore.DecisionRecord `json:"decision,omitempty"`
-	Totals         []canvasdecide.OptionTotal  `json:"totals,omitempty"`
-	WinnerBranchID string                      `json:"winner_branch_id,omitempty"`
 	Commit         *canvasdecide.CommitResult  `json:"commit,omitempty"`
+	WinnerBranchID string                      `json:"winner_branch_id,omitempty"`
+	Totals         []canvasdecide.OptionTotal  `json:"totals,omitempty"`
+	Classification canvasdecide.Classification `json:"classification"`
 }
 
 func canvasRepoPath(ctx context.Context, thoughtID string) (canvasstore.Thought, string, error) {
@@ -129,7 +129,8 @@ func CanvasDecide(ctx context.Context, in canvasDecideIn) (CanvasDecideOut, erro
 	return out, nil
 }
 
-func handleCanvasDecide(ctx context.Context, _ *mcp.CallToolRequest, in canvasDecideIn) (*mcp.CallToolResult, CanvasDecideOut, error) {
+func handleCanvasDecide(ctx context.Context, _ *mcp.CallToolRequest,
+	in canvasDecideIn) (*mcp.CallToolResult, CanvasDecideOut, error) {
 	out, err := CanvasDecide(ctx, in)
 	if err != nil {
 		return nil, CanvasDecideOut{}, err
@@ -138,14 +139,14 @@ func handleCanvasDecide(ctx context.Context, _ *mcp.CallToolRequest, in canvasDe
 }
 
 type canvasPromoteIn struct {
-	BoardID       string                      `json:"board_id"`
 	BranchID      *string                     `json:"branch_id,omitempty"`
 	EpicTitle     *string                     `json:"epic_title,omitempty"`
 	EpicBody      *string                     `json:"epic_body,omitempty"`
 	EpicThoughtID *string                     `json:"epic_thought_id,omitempty"`
-	Features      []canvaspromote.FeatureSpec `json:"features,omitempty"`
 	Disagree      *string                     `json:"disagree,omitempty"`
 	DryRun        *bool                       `json:"dry_run,omitempty"`
+	BoardID       string                      `json:"board_id"`
+	Features      []canvaspromote.FeatureSpec `json:"features,omitempty"`
 }
 
 // CanvasPromote plans (dry_run) or commits the Epic -> Features -> Tasks tree.
@@ -204,7 +205,8 @@ func resolvePromoteBranch(ctx context.Context, boardID, winner string) (string, 
 	return winner, nil
 }
 
-func populateDefaultPromoteSpec(ctx context.Context, board canvasstore.Board, winner string, spec *canvaspromote.PromoteSpec) error {
+func populateDefaultPromoteSpec(ctx context.Context, board canvasstore.Board, winner string,
+	spec *canvaspromote.PromoteSpec) error {
 	thoughts, err := canvasstore.ListThoughtsByBranch(ctx, board.ID, winner)
 	if err != nil {
 		return err
@@ -232,7 +234,8 @@ func populateDefaultPromoteSpec(ctx context.Context, board canvasstore.Board, wi
 	return nil
 }
 
-func handleCanvasPromote(ctx context.Context, _ *mcp.CallToolRequest, in canvasPromoteIn) (*mcp.CallToolResult, canvaspromote.PromoteResult, error) {
+func handleCanvasPromote(ctx context.Context, _ *mcp.CallToolRequest,
+	in canvasPromoteIn) (*mcp.CallToolResult, canvaspromote.PromoteResult, error) {
 	out, err := CanvasPromote(ctx, in)
 	if err != nil {
 		return nil, canvaspromote.PromoteResult{}, err

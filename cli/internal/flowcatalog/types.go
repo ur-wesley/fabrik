@@ -18,10 +18,11 @@ type CatalogAgent struct {
 }
 
 type CatalogSkill struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Source   string `json:"source"`
-	Summary  string `json:"summary"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Source  string `json:"source"`
+	Summary string `json:"summary"`
+	Scope   string `json:"scope,omitempty"`
 }
 
 type CatalogNativeTool struct {

@@ -58,9 +58,9 @@ func PrintGetJSON(w io.Writer, o Observation) error {
 }
 
 func PrintGet(w io.Writer, o Observation) {
-	_, _ = fmt.Fprintf(w, "[%s] %s\n", o.Kind, o.Title)
+	writef(w, "[%s] %s\n", o.Kind, o.Title)
 	if o.Project != "" {
-		_, _ = fmt.Fprintf(w, "project: %s\n", o.Project)
+		writef(w, "project: %s\n", o.Project)
 	}
-	_, _ = fmt.Fprintf(w, "%s\n", o.Body)
+	writef(w, "%s\n", o.Body)
 }

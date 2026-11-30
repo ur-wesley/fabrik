@@ -19,6 +19,9 @@ type StoreResult struct {
 	Created    bool
 }
 
+// gitignoreLines lists Fabrik state paths that must stay untracked. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only gitignore template, intentionally package-level.
 var gitignoreLines = []string{
 	".fabrik/issues.db",
 	".fabrik/issues.db-wal",
@@ -45,7 +48,7 @@ func InitRepoStores(ctx context.Context, abs string, r exec.Runner) (StoreResult
 	if err != nil {
 		return StoreResult{}, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 
 	if err := graph.EnsureV3(ctx, graphPath); err != nil {
 		return StoreResult{}, err
@@ -60,6 +63,7 @@ func InitRepoStores(ctx context.Context, abs string, r exec.Runner) (StoreResult
 func ensureRepoGitignore(abs string) error {
 	path := filepath.Join(abs, ".gitignore")
 	var lines []string
+	//nolint:gosec // G304: path is always <abs>/.gitignore, a fixed filename.
 	if data, err := os.ReadFile(path); err == nil {
 		lines = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
@@ -87,5 +91,6 @@ func ensureRepoGitignore(abs string) error {
 		return nil
 	}
 	body := strings.Join(lines, "\n") + "\n"
+	//nolint:gosec // G703: path is always <abs>/.gitignore, a fixed filename.
 	return os.WriteFile(path, []byte(body), fileutil.ConfigPerm)
 }

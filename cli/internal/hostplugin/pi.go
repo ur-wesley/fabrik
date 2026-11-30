@@ -1,6 +1,7 @@
 package hostplugin
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"path/filepath"
@@ -42,10 +43,13 @@ func publishPi(home, staging string) []string {
 	return []string{staging}
 }
 
-func afterPublishPi(home, _, staging string, dryRun bool, out io.Writer, _ writeSink) error {
+func afterPublishPi(ctx context.Context, home, _, staging string, dryRun bool, out io.Writer, _ writeSink) error {
 	settings := filepath.Join(home, ".pi", "agent", "settings.json")
 	if err := patchJSONFile(settings, func(root map[string]any) {
-		pkgs, _ := root["packages"].([]any)
+		pkgs, ok := root["packages"].([]any)
+		if !ok {
+			pkgs = nil
+		}
 		want := staging
 		found := false
 		for _, p := range pkgs {
@@ -62,11 +66,11 @@ func afterPublishPi(home, _, staging string, dryRun bool, out io.Writer, _ write
 		return err
 	}
 	return patchJSONFile(mcpconfig.PiMCPConfigPath(home), func(root map[string]any) {
-		servers, _ := root["mcpServers"].(map[string]any)
-		if servers == nil {
+		servers, ok := root["mcpServers"].(map[string]any)
+		if !ok || servers == nil {
 			servers = map[string]any{}
 		}
-		servers["fabrik"] = map[string]any{"command": "fabrik", "args": []any{"mcp"}}
+		servers["fabrik"] = map[string]any{"command": mcpconfig.Command(), "args": []any{"mcp"}}
 		root["mcpServers"] = servers
 	}, dryRun, out)
 }
@@ -83,7 +87,10 @@ func piPackageJSON() string {
 			"prompts":    []string{"./prompts"},
 		},
 	}
-	b, _ := json.MarshalIndent(raw, "", "  ")
+	b, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return ""
+	}
 	return string(b) + "\n"
 }
 

@@ -18,6 +18,8 @@ const (
 )
 
 // All lists all supported applications in canonical display order.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
 var All = []string{Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek}
 
 // DisplayName returns a human-friendly display name for an app.

@@ -1,4 +1,6 @@
-// Package deps loads the pinned tool versions (embedded deps.json).
+// Package deps loads the pinned tool versions (embedded deps.json, the single
+// source of truth). Setup no longer installs the beads/engram binaries; their
+// pins are informational for docs and presets.
 package deps
 
 import (
@@ -14,11 +16,12 @@ var raw []byte
 
 // Tool is a GitHub-released binary with per-platform assets.
 type Tool struct {
-	Version string            `json:"version"`
-	Tag     string            `json:"tag"`
-	Repo    string            `json:"repo"`
-	Binary  string            `json:"binary"`
-	Assets  map[string]string `json:"assets"`
+	Version      string            `json:"version"`
+	Tag          string            `json:"tag"`
+	Repo         string            `json:"repo"`
+	Binary       string            `json:"binary"`
+	ChecksumFile string            `json:"checksumFile,omitempty"`
+	Assets       map[string]string `json:"assets"`
 	// Engram-only: go install fallback module.
 	GoModule string `json:"goModule,omitempty"`
 }
@@ -36,12 +39,13 @@ type Pi struct {
 	McpAdapter string `json:"mcpAdapter"`
 }
 
-// Deps mirrors install/deps.json.
+// Deps mirrors cli/internal/deps/deps.json.
 type Deps struct {
 	Beads     Tool     `json:"beads"`
 	Engram    Tool     `json:"engram"`
 	Graphify  Graphify `json:"graphify"`
 	Pi        Pi       `json:"pi"`
+	RTK       Tool     `json:"rtk"`
 	Agents    []string `json:"agents"`
 	Skills    []string `json:"skills"`
 	Subagents []string `json:"subagents"`
@@ -64,6 +68,8 @@ func Asset(d Deps, tool string) (repo, tag, asset, binary string, err error) {
 		t = d.Beads
 	case "engram":
 		t = d.Engram
+	case "rtk":
+		t = d.RTK
 	default:
 		return "", "", "", "", fmt.Errorf("unknown tool: %s", tool)
 	}

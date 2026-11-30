@@ -18,24 +18,29 @@ import (
 )
 
 var (
+	//nolint:gochecknoglobals // read-only host allow-list, intentionally package-level.
 	validHosts = map[string]bool{
 		"cursor": true, "pi": true, "opencode": true, "antigravity": true, "fabrik-mcp": true,
 	}
+	//nolint:gochecknoglobals // read-only kind allow-list, intentionally package-level.
 	validKinds = map[string]bool{
 		"question": true, "tool": true, "agent": true, "skill": true, "turn": true,
 	}
 )
 
+// Event holds usage event fields.
+//
+//nolint:govet // fieldalignment: stable JSON field order; layout churn not worth it.
 type Event struct {
+	DurationMs  int    `json:"duration_ms,omitempty"`
+	BytesIn     int    `json:"bytes_in,omitempty"`
+	BytesOut    int    `json:"bytes_out,omitempty"`
 	Host        string `json:"host"`
 	Project     string `json:"project,omitempty"`
 	HostSession string `json:"host_session,omitempty"`
 	Kind        string `json:"kind"`
 	Name        string `json:"name,omitempty"`
 	Status      string `json:"status,omitempty"`
-	DurationMs  int    `json:"duration_ms,omitempty"`
-	BytesIn     int    `json:"bytes_in,omitempty"`
-	BytesOut    int    `json:"bytes_out,omitempty"`
 	Preview     string `json:"preview,omitempty"`
 	Actor       string `json:"actor,omitempty"`
 	Cwd         string `json:"cwd,omitempty"`
@@ -49,47 +54,15 @@ func Record(ctx context.Context, ev Event) error {
 	if Disabled() {
 		return nil
 	}
-	host := strings.TrimSpace(ev.Host)
-	if host == "" {
-		return errors.New("fabrik: usage host is required")
-	}
-	if !validHosts[host] {
-		return fmt.Errorf("fabrik: invalid usage host %q", host)
-	}
-	kind := strings.TrimSpace(ev.Kind)
-	if kind == "" {
-		return errors.New("fabrik: usage kind is required")
-	}
-	if !validKinds[kind] {
-		return fmt.Errorf("fabrik: invalid usage kind %q", kind)
-	}
-	status := strings.TrimSpace(ev.Status)
-	if status == "" {
-		status = "ok"
-	}
-	if status != "ok" && status != "error" {
-		return fmt.Errorf("fabrik: invalid usage status %q", status)
-	}
-
-	preview := ev.Preview
-	if utf8.RuneCountInString(preview) > 512 {
-		preview = string([]rune(preview)[:512])
+	host, kind, status, preview, err := normalizeUsageEvent(ev)
+	if err != nil {
+		return err
 	}
 
 	project := strings.TrimSpace(ev.Project)
 	if project == "" {
-		cwd := ev.Cwd
-		if cwd == "" {
-			var err error
-			cwd, err = os.Getwd()
-			if err != nil {
-				return err
-			}
-		}
-		root, ok := store.RepoRoot(cwd)
-		if ok {
-			project = root
-		}
+		//nolint:contextcheck // store.RepoRoot shells out to git; no context API exists upstream.
+		project = resolveUsageProject(ev.Cwd)
 	}
 
 	db, err := memory.DB(ctx)
@@ -98,32 +71,96 @@ func Record(ctx context.Context, ev Event) error {
 	}
 	defer memory.CloseDB(db)
 
-	actor := strings.TrimSpace(ev.Actor)
+	sessionID, actor, err := resolveUsageSession(ctx, host, ev.Actor)
+	if err != nil {
+		return err
+	}
+
+	return insertUsageEvent(ctx, db, host, project, sessionID, actor, kind, status, ev, preview)
+}
+
+func normalizeUsageEvent(ev Event) (host, kind, status, preview string, err error) {
+	host = strings.TrimSpace(ev.Host)
+	if host == "" {
+		return "", "", "", "", errors.New("fabrik: usage host is required")
+	}
+	if !validHosts[host] {
+		return "", "", "", "", fmt.Errorf("fabrik: invalid usage host %q", host)
+	}
+	kind = strings.TrimSpace(ev.Kind)
+	if kind == "" {
+		return "", "", "", "", errors.New("fabrik: usage kind is required")
+	}
+	if !validKinds[kind] {
+		return "", "", "", "", fmt.Errorf("fabrik: invalid usage kind %q", kind)
+	}
+	status = strings.TrimSpace(ev.Status)
+	if status == "" {
+		status = "ok"
+	}
+	if status != "ok" && status != "error" {
+		return "", "", "", "", fmt.Errorf("fabrik: invalid usage status %q", status)
+	}
+	preview = ev.Preview
+	if utf8.RuneCountInString(preview) > 512 {
+		preview = string([]rune(preview)[:512])
+	}
+	return host, kind, status, preview, nil
+}
+
+func resolveUsageProject(cwd string) string {
+	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		var err error
+		dir, err = os.Getwd()
+		if err != nil {
+			return ""
+		}
+	}
+	root, ok := store.RepoRoot(dir)
+	if ok {
+		return root
+	}
+	return ""
+}
+
+func resolveUsageSession(
+	ctx context.Context,
+	host, rawActor string,
+) (sql.NullString, string, error) {
+	actor := strings.TrimSpace(rawActor)
 	if actor == "" && host != "fabrik-mcp" {
 		actor = host
 	}
-	sessionID := sql.NullString{}
+	if actor == "" {
+		return sql.NullString{}, "", nil
+	}
 	if host == "fabrik-mcp" {
 		actor = memory.NormalizeActor(actor)
-		if _, err := memory.SessionStart(ctx, actor); err != nil {
-			return err
-		}
 	}
-	if actor != "" {
-		if host != "fabrik-mcp" {
-			if _, err := memory.SessionStart(ctx, actor); err != nil {
-				return err
-			}
-		}
-		sid, err := memory.OpenSessionID(ctx, actor)
-		if err != nil {
-			return err
-		}
-		if sid != "" {
-			sessionID = sql.NullString{String: sid, Valid: true}
-		}
+	if _, err := memory.SessionStart(ctx, actor); err != nil {
+		return sql.NullString{}, "", err
 	}
+	sid, err := memory.OpenSessionID(ctx, actor)
+	if err != nil {
+		return sql.NullString{}, "", err
+	}
+	if sid == "" {
+		return sql.NullString{}, actor, nil
+	}
+	return sql.NullString{String: sid, Valid: true}, actor, nil
+}
 
+func insertUsageEvent(
+	ctx context.Context,
+	db *sql.DB,
+	host, project string,
+	sessionID sql.NullString,
+	_ string,
+	kind, status string,
+	ev Event,
+	preview string,
+) error {
 	id, err := store.NewHashID("u-")
 	if err != nil {
 		return err
@@ -140,6 +177,7 @@ func Record(ctx context.Context, ev Event) error {
 	if err != nil {
 		return err
 	}
+	//nolint:contextcheck // listen.SignalMemory is fire-and-forget with no context API; out of scope here.
 	listen.SignalMemory()
 	return nil
 }
@@ -152,7 +190,14 @@ func RecordFromReader(ctx context.Context, r io.Reader) error {
 	return Record(ctx, ev)
 }
 
-func RecordMCPTool(ctx context.Context, toolName string, duration time.Duration, isError bool, cwd string, actor string) error {
+func RecordMCPTool(
+	ctx context.Context,
+	toolName string,
+	duration time.Duration,
+	isError bool,
+	cwd string,
+	actor string,
+) error {
 	status := "ok"
 	if isError {
 		status = "error"

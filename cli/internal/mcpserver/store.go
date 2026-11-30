@@ -22,6 +22,7 @@ func openIssueStore(ctx context.Context, projectPath string) (*issuestore.Store,
 		}
 		start = wd
 	}
+	//nolint:contextcheck // store.RequireRepo shells out to git; no context API exists upstream.
 	root, err := store.RequireRepo(start)
 	if err != nil {
 		return nil, mapStoreErr(err)

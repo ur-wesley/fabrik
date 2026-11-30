@@ -39,9 +39,9 @@ func Install(dryRun bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if st, err := os.Stat(home); err != nil || !st.IsDir() {
+	if st, serr := os.Stat(home); serr != nil || !st.IsDir() {
 		if dryRun {
-			fmt.Fprintf(out, "dry-run: skip dsh presets (no DeepSeek Harness home at %s)\n", home)
+			reportf(out, "dry-run: skip dsh presets (no DeepSeek Harness home at %s)\n", home)
 		}
 		return nil
 	}
@@ -62,9 +62,9 @@ func Install(dryRun bool, out io.Writer) error {
 	patched := 0
 	for _, dir := range profiles {
 		patchPath := filepath.Join(dir, "cordis.patch.yml")
-		wrote, err := upsertProfile(patchPath, block, dryRun, out)
-		if err != nil {
-			return err
+		wrote, uerr := upsertProfile(patchPath, block, dryRun, out)
+		if uerr != nil {
+			return uerr
 		}
 		if wrote {
 			patched++
@@ -81,9 +81,11 @@ func Install(dryRun bool, out io.Writer) error {
 	}
 
 	if !dryRun {
-		fmt.Fprintf(out, "dsh presets %d agents -> %s (%d profiles, %d skills)\n", len(agents), filepath.Join(home, "profiles"), patched, skills)
+		reportf(
+			out, "dsh presets %d agents -> %s (%d profiles, %d skills)\n",
+			len(agents), filepath.Join(home, "profiles"), patched, skills)
 		if removed > 0 {
-			fmt.Fprintf(out, "dsh presets removed %d legacy preset directories\n", removed)
+			reportf(out, "dsh presets removed %d legacy preset directories\n", removed)
 		}
 	}
 	return nil
@@ -167,7 +169,7 @@ func indentBlock(text string, n int) string {
 }
 
 func upsertProfile(patchPath, block string, dryRun bool, out io.Writer) (bool, error) {
-	data, err := os.ReadFile(patchPath)
+	data, err := os.ReadFile(filepath.Clean(patchPath)) //nolint:gosec // patchPath is a profile dir + fixed filename
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
@@ -176,12 +178,13 @@ func upsertProfile(patchPath, block string, dryRun bool, out io.Writer) (bool, e
 		return false, nil
 	}
 	if dryRun {
-		fmt.Fprintf(out, "dry-run: write %s\n", patchPath)
+		reportf(out, "dry-run: write %s\n", patchPath)
 		return true, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(patchPath), fileutil.DirPerm); err != nil {
 		return false, err
 	}
+	//nolint:gosec // G703: patchPath is a profile dir + fixed filename
 	if err := os.WriteFile(patchPath, []byte(updated), fileutil.ConfigPerm); err != nil {
 		return false, err
 	}
@@ -205,6 +208,9 @@ func skillNames() []string {
 func installUserSkills(home string, dryRun bool, out io.Writer) (int, error) {
 	created := 0
 	for _, name := range skillNames() {
+		if name == "" || name == "." || name == "/" || strings.ContainsAny(name, `/\`) {
+			continue
+		}
 		body, err := tmpl.Read("skills/" + name + ".md")
 		if err != nil {
 			continue
@@ -216,7 +222,7 @@ func installUserSkills(home string, dryRun bool, out io.Writer) (int, error) {
 			return created, err
 		}
 		if dryRun {
-			fmt.Fprintf(out, "dry-run: write %s\n", skillPath)
+			reportf(out, "dry-run: write %s\n", skillPath)
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(skillPath), fileutil.DirPerm); err != nil {
@@ -241,7 +247,7 @@ func removeLegacyPresetDirs(home string, agents []string, dryRun bool, out io.Wr
 			return removed, err
 		}
 		if dryRun {
-			fmt.Fprintf(out, "dry-run: remove %s\n", dir)
+			reportf(out, "dry-run: remove %s\n", dir)
 			removed++
 			continue
 		}

@@ -17,7 +17,10 @@ func newVcCmd() *cobra.Command {
 		Use:   "vc",
 		Short: "Version control for the issue store (git-backed)",
 	}
-	root.AddCommand(newVcStatusCmd(), newVcLogCmd(), newVcDiffCmd(), newVcCommitCmd(), newVcBranchCmd(), newVcCheckoutCmd(), newVcMergeCmd())
+	root.AddCommand(
+		newVcStatusCmd(), newVcLogCmd(), newVcDiffCmd(), newVcCommitCmd(),
+		newVcBranchCmd(), newVcCheckoutCmd(), newVcMergeCmd(),
+	)
 	return root
 }
 
@@ -31,7 +34,7 @@ func newVcStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.VCStatus(cmd.Context())
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -39,14 +42,14 @@ func newVcStatusCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "branch %s\nhead %s\n", res.Branch, res.Head)
+			writeOut(cmd, "branch %s\nhead %s\n", res.Branch, res.Head)
 			if res.Dirty {
-				fmt.Fprintln(cmd.OutOrStdout(), "dirty")
+				writeOutLn(cmd, "dirty")
 				for _, c := range res.Changes {
-					fmt.Fprintf(cmd.OutOrStdout(), "%s\n", c.Table)
+					writeOut(cmd, "%s\n", c.Table)
 				}
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "clean")
+				writeOutLn(cmd, "clean")
 			}
 			return nil
 		},
@@ -66,7 +69,7 @@ func newVcLogCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.VCLog(cmd.Context(), limit)
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -75,7 +78,7 @@ func newVcLogCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			for _, c := range res.Commits {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", shortHash(c.Hash), c.Date, c.Message)
+				writeOut(cmd, "%s %s %s\n", shortHash(c.Hash), c.Date, c.Message)
 			}
 			return nil
 		},
@@ -95,7 +98,7 @@ func newVcDiffCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			var res issuestore.VCDiff
 			switch len(args) {
 			case 0:
@@ -116,7 +119,7 @@ func newVcDiffCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			for _, t := range res.Tables {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  +%d ~%d -%d\n", t.Name, t.RowsAdded, t.RowsModified, t.RowsRemoved)
+				writeOut(cmd, "%s  +%d ~%d -%d\n", t.Name, t.RowsAdded, t.RowsModified, t.RowsRemoved)
 			}
 			return nil
 		},
@@ -146,7 +149,7 @@ func newVcCommitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.VCCommitMessage(cmd.Context(), message)
 			if issuestore.IsNothingToCommit(err) {
 				return fmt.Errorf("fabrik: nothing to commit")
@@ -157,7 +160,7 @@ func newVcCommitCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "committed %s\n", shortHash(res.Hash))
+			writeOut(cmd, "committed %s\n", shortHash(res.Hash))
 			return nil
 		},
 	}
@@ -176,18 +179,18 @@ func newVcBranchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			if len(args) >= 1 && args[0] == "create" {
 				if len(args) != 2 {
 					return clierr.Usage("fabrik: usage: fabrik vc branch create <name>")
 				}
-				if err := st.VCBranchCreate(cmd.Context(), args[1]); err != nil {
-					return issuestore.StoreErr(err)
+				if branchErr := st.VCBranchCreate(cmd.Context(), args[1]); branchErr != nil {
+					return issuestore.StoreErr(branchErr)
 				}
 				if asJSON {
 					return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"branch": args[1]})
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s\n", args[1])
+				writeOut(cmd, "created %s\n", args[1])
 				return nil
 			}
 			if len(args) != 0 {
@@ -205,7 +208,7 @@ func newVcBranchCmd() *cobra.Command {
 				if b == res.Current {
 					prefix = "* "
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s%s\n", prefix, b)
+				writeOut(cmd, "%s%s\n", prefix, b)
 			}
 			return nil
 		},
@@ -227,7 +230,7 @@ func newVcCheckoutCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			if err := st.VCCheckout(cmd.Context(), args[0]); err != nil {
 				var nf *issuestore.ErrBranchNotFound
 				if errors.As(err, &nf) {
@@ -238,7 +241,7 @@ func newVcCheckoutCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"branch": args[0]})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "checkout %s\n", args[0])
+			writeOut(cmd, "checkout %s\n", args[0])
 			return nil
 		},
 	}
@@ -260,7 +263,7 @@ func newVcMergeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.VCMerge(cmd.Context(), args[0], strategy)
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -268,18 +271,18 @@ func newVcMergeCmd() *cobra.Command {
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				if !res.Merged {
-					_ = enc.Encode(res)
+					writeJSONBestEffort(cmd.OutOrStdout(), res)
 					return fmt.Errorf("fabrik: merge has conflicts")
 				}
 				return enc.Encode(res)
 			}
 			if !res.Merged {
 				for _, c := range res.Conflicts {
-					fmt.Fprintln(cmd.OutOrStdout(), c)
+					writeOutLn(cmd, c)
 				}
 				return fmt.Errorf("fabrik: merge has conflicts")
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "merged %s\n", shortHash(res.Hash))
+			writeOut(cmd, "merged %s\n", shortHash(res.Hash))
 			return nil
 		},
 	}

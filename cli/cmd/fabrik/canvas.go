@@ -8,7 +8,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -81,7 +80,7 @@ func canvasErr(cmd *cobra.Command, err error) error {
 		return nil
 	}
 	if canvasWantsJSON(cmd) {
-		_ = json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"ok": false, "error": err.Error()})
+		writeJSONBestEffort(cmd.OutOrStdout(), map[string]any{"ok": false, "error": err.Error()})
 	}
 	return err
 }
@@ -133,7 +132,7 @@ func newCanvasProjectListCmd() *cobra.Command {
 				if p.RepoPath != nil && strings.TrimSpace(*p.RepoPath) != "" {
 					repo = *p.RepoPath
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s\n", p.ID, p.Title, repo)
+				writeOut(cmd, "%s  %s  %s\n", p.ID, p.Title, repo)
 			}
 			return nil
 		},
@@ -157,7 +156,7 @@ func newCanvasProjectCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, p)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", p.ID, p.Title)
+			writeOut(cmd, "%s  %s\n", p.ID, p.Title)
 			return nil
 		},
 	}
@@ -182,7 +181,7 @@ func newCanvasProjectLinkCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, p)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", p.ID, p.Title)
+			writeOut(cmd, "%s  %s\n", p.ID, p.Title)
 			return nil
 		},
 	}
@@ -207,7 +206,7 @@ func newCanvasProjectUnlinkCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, p)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", p.ID, p.Title)
+			writeOut(cmd, "%s  %s\n", p.ID, p.Title)
 			return nil
 		},
 	}
@@ -248,7 +247,7 @@ func newCanvasBoardListCmd() *cobra.Command {
 				return canvasOK(cmd, list)
 			}
 			for _, b := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", b.ID, b.Title)
+				writeOut(cmd, "%s  %s\n", b.ID, b.Title)
 			}
 			return nil
 		},
@@ -277,7 +276,7 @@ func newCanvasBoardCreateCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, b)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", b.ID, b.Title)
+			writeOut(cmd, "%s  %s\n", b.ID, b.Title)
 			return nil
 		},
 	}
@@ -308,7 +307,7 @@ func newCanvasBoardClusterCmd() *cobra.Command {
 				}
 				return canvasOK(cmd, map[string]any{"clusters": clusters, "positions": positions})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "clusters %d  positions %d\n", len(clusters), len(positions))
+			writeOut(cmd, "clusters %d  positions %d\n", len(clusters), len(positions))
 			return nil
 		},
 	}
@@ -335,7 +334,7 @@ func newCanvasBoardSortCmd() *cobra.Command {
 				}
 				return canvasOK(cmd, positions)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "sorted %d thoughts\n", len(positions))
+			writeOut(cmd, "sorted %d thoughts\n", len(positions))
 			return nil
 		},
 	}

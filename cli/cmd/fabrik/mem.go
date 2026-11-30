@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -55,7 +54,7 @@ func newMemExportCmd() *cobra.Command {
 					"path_observations": res.Path,
 				})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "exported %d observations\n", res.Count)
+			writeOut(cmd, "exported %d observations\n", res.Count)
 			return nil
 		},
 	}
@@ -191,7 +190,7 @@ func newMemSaveCmd() *cobra.Command {
 			if asJSON {
 				return memory.PrintObservationJSON(cmd.OutOrStdout(), o)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", o.ID, o.Title)
+			writeOut(cmd, "%s  %s\n", o.ID, o.Title)
 			return nil
 		},
 	}
@@ -202,8 +201,8 @@ func newMemSaveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&symbolID, "symbol-id", "", "optional sym:… id")
 	cmd.Flags().StringVar(&topicKey, "topic-key", "", "optional topic key")
 	cmd.Flags().StringVar(&capturePrompt, "capture-prompt", "", "optional prompt body")
-	_ = cmd.MarkFlagRequired("title")
-	_ = cmd.MarkFlagRequired("body")
+	mustMarkRequired(cmd, "title")
+	mustMarkRequired(cmd, "body")
 	return cmd
 }
 

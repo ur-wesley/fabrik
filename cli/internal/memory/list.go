@@ -25,9 +25,9 @@ type ListOptions struct {
 
 type ListResult struct {
 	Observations []Observation `json:"observations"`
+	Kinds        []KindCount   `json:"kinds"`
 	Total        int           `json:"total"`
 	SessionCount int           `json:"session_count"`
-	Kinds        []KindCount   `json:"kinds"`
 }
 
 func List(ctx context.Context, opt ListOptions) (ListResult, error) {
@@ -54,9 +54,9 @@ func List(ctx context.Context, opt ListOptions) (ListResult, error) {
 
 	var matchedProjects []string
 	if opt.Project != "" {
-		projects, err := listProjects(ctx, db)
-		if err != nil {
-			return ListResult{}, err
+		projects, listErr := listProjects(ctx, db)
+		if listErr != nil {
+			return ListResult{}, listErr
 		}
 		matchedProjects = matchProjects(projects, opt.Project)
 		if len(matchedProjects) == 0 {
@@ -76,10 +76,11 @@ func List(ctx context.Context, opt ListOptions) (ListResult, error) {
 	}
 
 	var sessionCount int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessionCount); err != nil {
-		return ListResult{}, err
+	if countErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessionCount); countErr != nil {
+		return ListResult{}, countErr
 	}
 
+	//nolint:gosec // where/pClause use allowlisted columns; values are bound args.
 	q := `
 		SELECT id, session_id, project, kind, title, body, symbol_id, created_at
 		FROM observations WHERE deleted_at IS NULL` + where +
@@ -90,17 +91,17 @@ func List(ctx context.Context, opt ListOptions) (ListResult, error) {
 	if err != nil {
 		return ListResult{}, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var obs []Observation
 	for rows.Next() {
-		o, err := scanObservation(rows)
-		if err != nil {
-			return ListResult{}, err
+		o, scanErr := scanObservation(rows)
+		if scanErr != nil {
+			return ListResult{}, scanErr
 		}
 		obs = append(obs, o)
 	}
-	if err := rows.Err(); err != nil {
-		return ListResult{}, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return ListResult{}, rowsErr
 	}
 	if obs == nil {
 		obs = []Observation{}
@@ -138,19 +139,19 @@ func countObservations(ctx context.Context, db *sql.DB, where string, args []any
 func loadKindCounts(ctx context.Context, db *sql.DB, projects []string) ([]KindCount, error) {
 	q := `SELECT kind, COUNT(*) FROM observations WHERE deleted_at IS NULL`
 	pClause, args := projectFilterSQL("project", projects)
-	q += pClause
+	q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
 	q += ` GROUP BY kind ORDER BY kind`
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []KindCount
 	for rows.Next() {
 		var k KindCount
-		if err := rows.Scan(&k.Kind, &k.Count); err != nil {
-			return nil, err
+		if scanErr := rows.Scan(&k.Kind, &k.Count); scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, k)
 	}
@@ -168,10 +169,10 @@ func PrintListJSON(w io.Writer, r ListResult) error {
 
 func PrintList(w io.Writer, r ListResult) {
 	if len(r.Observations) == 0 {
-		_, _ = fmt.Fprintln(w, "no observations")
+		writeln(w, "no observations")
 		return
 	}
 	for _, o := range r.Observations {
-		_, _ = fmt.Fprintf(w, "%s  %s\n", o.ID, o.Title)
+		writef(w, "%s  %s\n", o.ID, o.Title)
 	}
 }

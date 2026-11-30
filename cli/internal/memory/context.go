@@ -15,15 +15,15 @@ import (
 var ErrProjectNotFound = errors.New("fabrik: project not found in memory")
 
 type ContextOptions struct {
-	Project      string
-	Limit        int
-	AgentDefault bool
-	Cwd          string
-	Actor        string
+	Project string
+	Cwd     string
+	Actor   string
 	// Scope mirrors the mem_context scope argument (project|personal).
 	// v1: both scopes read the same table; personal is reserved.
 	// Accepted for spec compatibility; filtering is unchanged.
-	Scope string
+	Scope        string
+	Limit        int
+	AgentDefault bool
 }
 
 func Context(ctx context.Context, opt ContextOptions) (ContextResult, error) {
@@ -52,11 +52,13 @@ func Context(ctx context.Context, opt ContextOptions) (ContextResult, error) {
 		Observations: []Observation{},
 		Stats:        ContextStats{Projects: projects},
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM observations WHERE deleted_at IS NULL`).Scan(&res.Stats.ObservationCount); err != nil {
-		return ContextResult{}, err
+	if countErr := db.QueryRowContext(
+		ctx, `SELECT COUNT(*) FROM observations WHERE deleted_at IS NULL`,
+	).Scan(&res.Stats.ObservationCount); countErr != nil {
+		return ContextResult{}, countErr
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&res.Stats.SessionCount); err != nil {
-		return ContextResult{}, err
+	if sessErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&res.Stats.SessionCount); sessErr != nil {
+		return ContextResult{}, sessErr
 	}
 
 	sess, err := loadContextSession(ctx, db, opt.Actor)
@@ -109,9 +111,9 @@ func loadContextSession(ctx context.Context, db *sql.DB, actor string) (*Session
 func loadAgentContextObservations(ctx context.Context, db *sql.DB, cwd string, limit int) ([]Observation, error) {
 	cwdProject := ""
 	var cwdProjects []string
-	if root, ok := store.RepoRoot(cwd); ok {
+	if root, ok := store.RepoRoot(cwd); ok { //nolint:contextcheck // no ctx API.
 		cwdProject = root
-		if known, err := listProjects(ctx, db); err == nil {
+		if known, listErr := listProjects(ctx, db); listErr == nil {
 			cwdProjects = matchProjects(known, root)
 		}
 		if len(cwdProjects) == 0 {
@@ -127,7 +129,7 @@ func loadAgentContextObservations(ctx context.Context, db *sql.DB, cwd string, l
 	}
 	peek, err := loadRecentObservations(ctx, db, nil, limit*3)
 	if err != nil {
-		return full, nil
+		return nil, err
 	}
 	seen := map[string]bool{}
 	for _, o := range full {
@@ -168,7 +170,7 @@ func loadRecentObservations(ctx context.Context, db *sql.DB, projects []string, 
 		SELECT id, session_id, project, kind, title, body, symbol_id, created_at
 		FROM observations WHERE deleted_at IS NULL`
 	pClause, args := projectFilterSQL("project", projects)
-	q += pClause
+	q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
 	q += ` ORDER BY created_at DESC LIMIT ?`
 	args = append(args, limit)
 
@@ -176,12 +178,12 @@ func loadRecentObservations(ctx context.Context, db *sql.DB, projects []string, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Observation
 	for rows.Next() {
-		o, err := scanObservation(rows)
-		if err != nil {
-			return nil, err
+		o, scanErr := scanObservation(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, o)
 	}
@@ -208,12 +210,12 @@ func listProjects(ctx context.Context, db *sql.DB) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var projects []string
 	for rows.Next() {
 		var p string
-		if err := rows.Scan(&p); err != nil {
-			return nil, err
+		if scanErr := rows.Scan(&p); scanErr != nil {
+			return nil, scanErr
 		}
 		projects = append(projects, p)
 	}
@@ -226,25 +228,25 @@ func PrintContext(w io.Writer, r ContextResult) {
 		if r.Session.EndedAt != nil {
 			state = "ended"
 		}
-		_, _ = fmt.Fprintf(w, "session %s (%s)\n", r.Session.ID, state)
+		writef(w, "session %s (%s)\n", r.Session.ID, state)
 		if r.Session.Goal != "" {
-			_, _ = fmt.Fprintf(w, "goal: %s\n", r.Session.Goal)
+			writef(w, "goal: %s\n", r.Session.Goal)
 		}
 		if r.Session.NextSteps != "" {
-			_, _ = fmt.Fprintf(w, "next: %s\n", r.Session.NextSteps)
+			writef(w, "next: %s\n", r.Session.NextSteps)
 		}
-		_, _ = fmt.Fprintln(w)
+		writeln(w)
 	}
 	if len(r.Observations) == 0 {
-		_, _ = fmt.Fprintln(w, "no observations")
+		writeln(w, "no observations")
 		return
 	}
 	for _, o := range r.Observations {
-		_, _ = fmt.Fprintf(w, "[%s] %s\n", o.Kind, o.Title)
+		writef(w, "[%s] %s\n", o.Kind, o.Title)
 		if o.Project != "" {
-			_, _ = fmt.Fprintf(w, "project: %s\n", o.Project)
+			writef(w, "project: %s\n", o.Project)
 		}
-		_, _ = fmt.Fprintf(w, "%s\n\n", o.Body)
+		writef(w, "%s\n\n", o.Body)
 	}
 }
 

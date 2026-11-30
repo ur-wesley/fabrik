@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,46 +31,51 @@ func CollectProvenance(ctx context.Context, runner exec.Runner, repoRoot, genera
 		Generator:     generator,
 	}
 	if repo.IsGitRepo(repoRoot) {
-		// The five git invocations are independent; run them concurrently.
-		git := func(out *string, args ...string) func() {
-			return func() {
-				full := append([]string{"--no-optional-locks"}, args...)
-				if s, err := runner.RunIn(ctx, repoRoot, "git", full...); err == nil {
-					*out = s
-				}
-			}
-		}
-		var branch, sha, status, describe, remote string
-		var wg sync.WaitGroup
-		for _, f := range []func(){
-			git(&branch, "rev-parse", "--abbrev-ref", "HEAD"),
-			git(&sha, "rev-parse", "HEAD"),
-			git(&status, "status", "--porcelain"),
-			git(&describe, "describe", "--tags", "--always", "--dirty"),
-			git(&remote, "remote", "get-url", "origin"),
-		} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				f()
-			}()
-		}
-		wg.Wait()
-		prov.GitBranch = strings.TrimSpace(branch)
-		if c := strings.TrimSpace(sha); c != "" {
-			prov.GitCommit = c
-			if len(c) >= 7 {
-				prov.GitShortCommit = c[:7]
-			} else {
-				prov.GitShortCommit = c
-			}
-		}
-		prov.GitDirty = strings.TrimSpace(status) != ""
-		prov.GitDescribe = strings.TrimSpace(describe)
-		prov.GitRemote = sanitizeRemoteURL(remote)
+		collectGitProvenance(ctx, runner, repoRoot, &prov)
 	}
 	prov.Version = detectProjectVersion(repoRoot, prov.GitDescribe)
 	return prov
+}
+
+// collectGitProvenance fills the git fields of prov. The five git invocations
+// are independent, so they run concurrently.
+func collectGitProvenance(ctx context.Context, runner exec.Runner, repoRoot string, prov *Provenance) {
+	git := func(out *string, args ...string) func() {
+		return func() {
+			full := append([]string{"--no-optional-locks"}, args...)
+			if s, err := runner.RunIn(ctx, repoRoot, "git", full...); err == nil {
+				*out = s
+			}
+		}
+	}
+	var branch, sha, status, describe, remote string
+	var wg sync.WaitGroup
+	for _, f := range []func(){
+		git(&branch, "rev-parse", "--abbrev-ref", "HEAD"),
+		git(&sha, "rev-parse", "HEAD"),
+		git(&status, "status", "--porcelain"),
+		git(&describe, "describe", "--tags", "--always", "--dirty"),
+		git(&remote, "remote", "get-url", "origin"),
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f()
+		}()
+	}
+	wg.Wait()
+	prov.GitBranch = strings.TrimSpace(branch)
+	if c := strings.TrimSpace(sha); c != "" {
+		prov.GitCommit = c
+		if len(c) >= 7 {
+			prov.GitShortCommit = c[:7]
+		} else {
+			prov.GitShortCommit = c
+		}
+	}
+	prov.GitDirty = strings.TrimSpace(status) != ""
+	prov.GitDescribe = strings.TrimSpace(describe)
+	prov.GitRemote = sanitizeRemoteURL(remote)
 }
 
 func sanitizeRemoteURL(raw string) string {
@@ -91,6 +97,7 @@ var (
 
 func detectProjectVersion(repoRoot, gitDescribe string) string {
 	for _, rel := range []string{"package.json", "cli/package.json"} {
+		//nolint:gosec // G304: rel is a fixed filename joined to the repo root.
 		if raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel))); err == nil {
 			var pkg struct {
 				Version string `json:"version"`
@@ -101,17 +108,20 @@ func detectProjectVersion(repoRoot, gitDescribe string) string {
 		}
 	}
 	for _, rel := range []string{"VERSION", "version.txt"} {
+		//nolint:gosec // G304: rel is a fixed filename joined to the repo root.
 		if raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel))); err == nil {
 			if v := strings.TrimSpace(string(raw)); v != "" {
 				return normalizeSemverTag(v)
 			}
 		}
 	}
+	//nolint:gosec // G304: fixed Cargo.toml joined to the repo root.
 	if raw, err := os.ReadFile(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 		if m := cargoVersionRe.FindSubmatch(raw); len(m) == 2 {
 			return normalizeSemverTag(string(m[1]))
 		}
 	}
+	//nolint:gosec // G304: fixed pyproject.toml joined to the repo root.
 	if raw, err := os.ReadFile(filepath.Join(repoRoot, "pyproject.toml")); err == nil {
 		if m := pyprojVersionRe.FindSubmatch(raw); len(m) == 2 {
 			return normalizeSemverTag(string(m[1]))
@@ -180,7 +190,12 @@ func IsGeneratedPath(rel string) bool {
 
 // HashFile returns a hex SHA-256 hash of a workspace-relative file, or "" if missing.
 func HashFile(repoRoot, relPath string) string {
-	raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
+	clean, ok := safeRelPagePath(relPath)
+	if !ok {
+		return ""
+	}
+	//nolint:gosec // G304: clean passed safeRelPagePath validation above.
+	raw, err := os.ReadFile(filepath.Join(repoRoot, clean))
 	if err != nil {
 		return ""
 	}
@@ -205,6 +220,7 @@ func HashFiles(repoRoot string, relPaths []string) map[string]string {
 
 // LoadManifest reads <outDir>/manifest.json if present.
 func LoadManifest(outDir string) (Manifest, error) {
+	//nolint:gosec // G304: fixed manifest.json joined to the resolved output dir.
 	raw, err := os.ReadFile(filepath.Join(outDir, "manifest.json"))
 	if err != nil {
 		return Manifest{}, err
@@ -212,6 +228,14 @@ func LoadManifest(outDir string) (Manifest, error) {
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Manifest{}, err
+	}
+	for _, p := range m.Pages {
+		if _, ok := safeRelPagePath(p.Path); !ok {
+			return Manifest{}, fmt.Errorf("fabrik wiki: unsafe page path %q in manifest", p.Path)
+		}
+		if _, ok := safeRelPagePath(p.Slug); !ok {
+			return Manifest{}, fmt.Errorf("fabrik wiki: unsafe page slug %q in manifest", p.Slug)
+		}
 	}
 	return m, nil
 }

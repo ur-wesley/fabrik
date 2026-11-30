@@ -8,17 +8,17 @@ import (
 
 type smartCand struct {
 	id    string
-	fuzzy bool
-	rank  float64
 	why   string
+	rank  float64
 	pr    float64
 	depth int
+	fuzzy bool
 }
 
 type smartFullNode struct {
-	n    Node
 	c    *smartCand
 	proc string
+	n    Node
 }
 
 type smartGroupKey struct {
@@ -28,9 +28,9 @@ type smartGroupKey struct {
 
 type smartSortedGroup struct {
 	key   smartGroupKey
+	mems  []smartFullNode
 	seeds int
 	maxPR float64
-	mems  []smartFullNode
 }
 
 // Smart implements `graph smart <question>` (spec 4.1): the one-call answer.
@@ -95,7 +95,7 @@ func (d *DB) expandSmartSeeds(ctx context.Context, seeds []Seed) (map[string]*sm
 		for rows.Next() {
 			var src, dst, kind string
 			if err := rows.Scan(&src, &dst, &kind); err != nil {
-				rows.Close()
+				closeRows(rows)
 				return nil, err
 			}
 			other, why := smartExpansionReason(s.ID, src, dst, kind)
@@ -103,10 +103,11 @@ func (d *DB) expandSmartSeeds(ctx context.Context, seeds []Seed) (map[string]*sm
 				seen[other] = &smartCand{id: other, why: why, depth: 1}
 			}
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
+			closeRows(rows)
 			return nil, err
 		}
+		closeRows(rows)
 	}
 	return seen, nil
 }
@@ -180,7 +181,10 @@ func trimSmartNodes(all []smartFullNode, budget, maxNodes int) ([]smartFullNode,
 	tn := make([]TrimNode, len(all))
 	for i, f := range all {
 		score := f.c.pr*1e6 + f.c.rank
-		tn[i] = TrimNode{ID: f.n.ID, Bytes: len(f.n.Signature) + len(f.n.Doc) + 64, Fuzzy: f.c.fuzzy, Score: score, Depth: f.c.depth}
+		tn[i] = TrimNode{
+			ID: f.n.ID, Bytes: len(f.n.Signature) + len(f.n.Doc) + 64,
+			Fuzzy: f.c.fuzzy, Score: score, Depth: f.c.depth,
+		}
 	}
 	kept, b := TrimNodes(tn, budget, maxNodes)
 	keepSet := make(map[string]bool, len(kept))
@@ -206,7 +210,7 @@ func (d *DB) groupSmartNodes(ctx context.Context, keptAll []smartFullNode) ([]Sm
 	}
 	gs := sortSmartGroups(groups)
 	commLabel := d.loadCommunityLabels(ctx, gs)
-	outGroups := []SmartGroup{}
+	outGroups := make([]SmartGroup, 0, len(gs))
 	outNodes := []CompactNode{}
 	seenIDs := map[string]bool{}
 	for _, g := range gs {
@@ -214,8 +218,10 @@ func (d *DB) groupSmartNodes(ctx context.Context, keptAll []smartFullNode) ([]Sm
 		sg := SmartGroup{Community: SmartCommunity{ID: g.key.comm, Label: commLabel[g.key.comm]}}
 		if g.key.proc != "" {
 			var kind, label string
-			_ = d.sql.QueryRowContext(ctx,
-				`SELECT kind, label FROM processes WHERE id = ?`, g.key.proc).Scan(&kind, &label)
+			if err := d.sql.QueryRowContext(ctx,
+				`SELECT kind, label FROM processes WHERE id = ?`, g.key.proc).Scan(&kind, &label); err != nil {
+				kind, label = "", ""
+			}
 			sg.Process = &SmartProcess{ID: g.key.proc, Kind: kind, Label: label}
 		}
 		for _, f := range g.mems {
@@ -245,7 +251,7 @@ func sortSmartGroups(groups map[smartGroupKey][]smartFullNode) []smartSortedGrou
 				maxPR = f.c.pr
 			}
 		}
-		gs = append(gs, smartSortedGroup{k, seedsN, maxPR, mems})
+		gs = append(gs, smartSortedGroup{key: k, seeds: seedsN, maxPR: maxPR, mems: mems})
 	}
 	sort.Slice(gs, func(i, j int) bool {
 		if gs[i].seeds != gs[j].seeds {
@@ -270,8 +276,10 @@ func (d *DB) loadCommunityLabels(ctx context.Context, gs []smartSortedGroup) map
 		}
 		if _, ok := commLabel[g.key.comm]; !ok {
 			var label string
-			_ = d.sql.QueryRowContext(ctx,
-				`SELECT label FROM communities WHERE id = ?`, g.key.comm).Scan(&label)
+			if err := d.sql.QueryRowContext(ctx,
+				`SELECT label FROM communities WHERE id = ?`, g.key.comm).Scan(&label); err != nil {
+				label = ""
+			}
 			commLabel[g.key.comm] = label
 		}
 	}

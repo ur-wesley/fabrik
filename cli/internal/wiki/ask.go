@@ -11,12 +11,14 @@ import (
 )
 
 // Ask answers a natural-language question using wiki fuzzy search + optional graph.Smart + ACP synthesis.
-func Ask(ctx context.Context, runner exec.Runner, repoPath, outOverride, question string, synth Synthesizer) (AskResult, error) {
+func Ask(
+	ctx context.Context, runner exec.Runner, repoPath, outOverride, question string, synth Synthesizer,
+) (AskResult, error) {
 	q := strings.TrimSpace(question)
 	if q == "" {
 		return AskResult{}, fmt.Errorf("fabrik wiki ask: question required")
 	}
-	root, err := ResolveRepo(repoPath)
+	root, err := ResolveRepo(repoPath) //nolint:contextcheck
 	if err != nil {
 		return AskResult{}, err
 	}
@@ -46,7 +48,7 @@ func Ask(ctx context.Context, runner exec.Runner, repoPath, outOverride, questio
 		if res, serr := db.Smart(ctx, q, graph.ReadOpts{Budget: 2500, Nodes: 20, Snip: false}); serr == nil {
 			smartRes = &res
 		}
-		_ = db.Close()
+		closeQuiet(db)
 	}
 
 	if synth != nil && synth.Available(ctx) {
@@ -81,7 +83,7 @@ func Ask(ctx context.Context, runner exec.Runner, repoPath, outOverride, questio
 
 func formatDeterministicAnswer(question string, hits []SearchHit, smart *graph.SmartResult) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("## Answer Summary for: %s\n\n", question))
+	fmt.Fprintf(&b, "## Answer Summary for: %s\n\n", question)
 	if len(hits) == 0 && (smart == nil || len(smart.Nodes) == 0) {
 		b.WriteString("No matching wiki sections or code graph symbols were found.\n")
 		return b.String()
@@ -93,7 +95,8 @@ func formatDeterministicAnswer(question string, hits []SearchHit, smart *graph.S
 			if h.Anchor != "" {
 				anchor = "#" + h.Anchor
 			}
-			b.WriteString(fmt.Sprintf("- **%s — %s** (`%s%s`, %s): %s\n", h.Title, h.Heading, h.Slug, anchor, h.MatchKind, h.Snippet))
+			fmt.Fprintf(&b, "- **%s — %s** (`%s%s`, %s): %s\n",
+				h.Title, h.Heading, h.Slug, anchor, h.MatchKind, h.Snippet)
 		}
 		b.WriteString("\n")
 	}
@@ -104,7 +107,7 @@ func formatDeterministicAnswer(question string, hits []SearchHit, smart *graph.S
 			limit = 10
 		}
 		for _, n := range smart.Nodes[:limit] {
-			b.WriteString(fmt.Sprintf("- `%s` (`%s`) at `%s:%d`\n", n.ID, n.Kind, n.Path, n.Line))
+			fmt.Fprintf(&b, "- `%s` (`%s`) at `%s:%d`\n", n.ID, n.Kind, n.Path, n.Line)
 		}
 	}
 	return b.String()

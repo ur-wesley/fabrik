@@ -22,8 +22,8 @@ type StatusChange struct {
 type VCStatus struct {
 	Branch  string         `json:"branch"`
 	Head    string         `json:"head"`
-	Dirty   bool           `json:"dirty"`
 	Changes []StatusChange `json:"changes"`
+	Dirty   bool           `json:"dirty"`
 }
 
 type VCCommit struct {
@@ -58,9 +58,9 @@ type VCBranches struct {
 }
 
 type VCMergeResult struct {
-	Merged    bool     `json:"merged"`
 	Hash      string   `json:"hash,omitempty"`
 	Conflicts []string `json:"conflicts,omitempty"`
+	Merged    bool     `json:"merged"`
 }
 
 func (s *Store) VCStatus(ctx context.Context) (VCStatus, error) {
@@ -74,34 +74,41 @@ func (s *Store) VCStatus(ctx context.Context) (VCStatus, error) {
 		return VCStatus{}, err
 	}
 	var changes []StatusChange
-	if strings.TrimSpace(out) != "" {
-		for _, line := range strings.Split(out, "\n") {
-			if len(line) < 4 {
-				continue
-			}
-			x, y, path := line[0], line[1], strings.TrimSpace(line[3:])
-			if i := strings.Index(path, " -> "); i >= 0 {
-				path = path[i+4:]
-			}
-			if isLiveDBPath(path) {
-				continue
-			}
-			ch := StatusChange{Table: path, Status: strings.TrimSpace(string([]byte{x, y}))}
-			if x != ' ' && x != '?' {
-				ch.Staged = true
-			}
-			if y != ' ' {
-				ch.Unstaged = true
-			}
-			if !ch.Staged && !ch.Unstaged {
-				ch.Unstaged = true
-			}
-			changes = append(changes, ch)
+	for _, line := range strings.Split(out, "\n") {
+		ch, ok := parseStatusLine(line)
+		if !ok {
+			continue
 		}
+		changes = append(changes, ch)
 	}
 	return VCStatus{
 		Branch: branch, Head: head, Dirty: len(changes) > 0, Changes: changes,
 	}, nil
+}
+
+// parseStatusLine parses one `git status --porcelain` line.
+func parseStatusLine(line string) (StatusChange, bool) {
+	if len(line) < 4 {
+		return StatusChange{}, false
+	}
+	x, y, path := line[0], line[1], strings.TrimSpace(line[3:])
+	if i := strings.Index(path, " -> "); i >= 0 {
+		path = path[i+4:]
+	}
+	if isLiveDBPath(path) {
+		return StatusChange{}, false
+	}
+	ch := StatusChange{Table: path, Status: strings.TrimSpace(string([]byte{x, y}))}
+	if x != ' ' && x != '?' {
+		ch.Staged = true
+	}
+	if y != ' ' {
+		ch.Unstaged = true
+	}
+	if !ch.Staged && !ch.Unstaged {
+		ch.Unstaged = true
+	}
+	return ch, true
 }
 
 func isLiveDBPath(path string) bool {
@@ -168,30 +175,43 @@ func (s *Store) VCDiffRange(ctx context.Context, from, to string) (VCDiff, error
 }
 
 func numstatDiff(out string) (VCDiff, error) {
+	if strings.TrimSpace(out) == "" {
+		return VCDiff{Tables: []DiffTable{}}, nil
+	}
 	var tables []DiffTable
-	if strings.TrimSpace(out) != "" {
-		for _, line := range strings.Split(out, "\n") {
-			fields := strings.Split(line, "\t")
-			if len(fields) != 3 {
-				continue
-			}
-			added, _ := strconv.Atoi(strings.TrimSpace(fields[0]))
-			removed, _ := strconv.Atoi(strings.TrimSpace(fields[1]))
-			if fields[0] == "-" {
-				added = 0
-			}
-			if fields[1] == "-" {
-				removed = 0
-			}
-			tables = append(tables, DiffTable{
-				Name: fields[2], RowsAdded: added, RowsRemoved: removed,
-			})
+	for _, line := range strings.Split(out, "\n") {
+		t, ok := parseNumstatLine(line)
+		if !ok {
+			continue
 		}
+		tables = append(tables, t)
 	}
 	if tables == nil {
 		tables = []DiffTable{}
 	}
 	return VCDiff{Tables: tables}, nil
+}
+
+func parseNumstatLine(line string) (DiffTable, bool) {
+	fields := strings.Split(line, "\t")
+	if len(fields) != 3 {
+		return DiffTable{}, false
+	}
+	return DiffTable{
+		Name: fields[2], RowsAdded: parseNumstatCount(fields[0]), RowsRemoved: parseNumstatCount(fields[1]),
+	}, true
+}
+
+func parseNumstatCount(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "-" || s == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func (s *Store) VCCommitMessage(ctx context.Context, message string) (VCCommit, error) {
@@ -312,7 +332,10 @@ func (s *Store) VCMerge(ctx context.Context, branch, strategy string) (VCMergeRe
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "conflict") || strings.Contains(msg, "automatic merge failed") {
-			conflicts, _ := s.listConflicts(ctx)
+			conflicts, cerr := s.listConflicts(ctx)
+			if cerr != nil {
+				conflicts = []string{}
+			}
 			return VCMergeResult{Merged: false, Conflicts: conflicts}, nil
 		}
 		if isBranchNotFoundErr(err) {

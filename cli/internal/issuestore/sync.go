@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -29,11 +31,12 @@ type ImportResult struct {
 //   - deps: union by (blocker_id, blocked_id, kind) triple
 //   - notes: union by id
 func (s *Store) ImportFile(ctx context.Context, path string) (ImportResult, error) {
-	f, err := os.Open(path)
+	//nolint:gosec // G304: path is our own export snapshot or a caller-provided import file.
+	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return ImportResult{}, err
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 	var records []Record
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -45,16 +48,16 @@ func (s *Store) ImportFile(ctx context.Context, path string) (ImportResult, erro
 			continue
 		}
 		var rec Record
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-			return ImportResult{}, fmt.Errorf("fabrik: import %s line %d: %w", path, line, err)
+		if uerr := json.Unmarshal([]byte(raw), &rec); uerr != nil {
+			return ImportResult{}, fmt.Errorf("fabrik: import %s line %d: %w", path, line, uerr)
 		}
 		if strings.TrimSpace(rec.ID) == "" {
 			return ImportResult{}, fmt.Errorf("fabrik: import %s line %d: record without id", path, line)
 		}
 		records = append(records, rec)
 	}
-	if err := sc.Err(); err != nil {
-		return ImportResult{}, err
+	if serr := sc.Err(); serr != nil {
+		return ImportResult{}, serr
 	}
 	return s.ImportRecords(ctx, records)
 }
@@ -174,7 +177,7 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	var have string
 	var haveUpdated string
 	err = s.DB.QueryRowContext(ctx, `SELECT id, updated_at FROM issues WHERE id = ?`, e.ID).Scan(&have, &haveUpdated)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		_, err = s.DB.ExecContext(ctx, `
 			INSERT INTO issues (id, title, body, acceptance, status, priority, kind, assignee,
 				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at)
@@ -224,10 +227,16 @@ func newerThan(a, b string) bool {
 func applyImportedBlock(ctx context.Context, db *sql.DB, blocked, blocker, now string) error {
 	var blockerStatus, blockedStatus string
 	if err := db.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocker).Scan(&blockerStatus); err != nil {
-		return nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
 	}
 	if err := db.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&blockedStatus); err != nil {
-		return nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
 	}
 	if blockerStatus != "done" && blockedStatus == "open" {
 		_, err := db.ExecContext(ctx, `UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?`, now, blocked)

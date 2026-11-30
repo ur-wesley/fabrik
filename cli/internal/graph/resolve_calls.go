@@ -33,87 +33,145 @@ func resolveCall(rel string, c extractedCall, fe fileExtract, idx *resolveIndex,
 	}
 	callerQ := enclosingSym(fe.Symbols, c.Line)
 	recvTy := receiverType(rel, callerQ, c, fe, idx)
+	if out, ok := resolveQualifiedStage(rel, c, idx, impMap); ok {
+		return out
+	}
+	if out, ok := resolveAliasedStage(rel, c, idx, impMap, recvTy); ok {
+		return out
+	}
+	if out, ok := resolveRecvTypeStage(rel, c, idx, impMap, recvTy); ok {
+		return out
+	}
+	if out, ok := resolveScopeStage(rel, c, idx, impMap); ok {
+		return out
+	}
+	return resolveFallbackStage(c, idx, impMap, rel)
+}
 
+func resolveQualifiedStage(
+	rel string, c extractedCall, idx *resolveIndex, impMap importMap,
+) (resolveOutcome, bool) {
 	// Stage 1: exact qualified match (recv.Type or pkg.Sym).
 	// Single-candidate bindings through the import scope are `extracted`
 	// (spec 1.3: parser saw the syntactic construct; import scoping is
 	// exact, not heuristic). Ambiguous stays ambiguous + candidates.
-	if c.Qualified != "" && c.Qualified != c.Name {
-		if ids := idx.byQualified[c.Qualified]; len(ids) == 1 {
-			return single(ids, "extracted")
-		} else if len(ids) > 1 {
-			return ambig(ids, idx)
+	if c.Qualified == "" || c.Qualified == c.Name {
+		return resolveOutcome{}, false
+	}
+	if ids := idx.byQualified[c.Qualified]; len(ids) == 1 {
+		return single(ids, "extracted"), true
+	} else if len(ids) > 1 {
+		return ambig(ids, idx), true
+	}
+	// pkg.Sym where Sym defined in imported file.
+	if ids := idx.byShort[c.Name]; len(ids) == 0 {
+		return resolveOutcome{}, false
+	} else {
+		var scoped []scored
+		for _, id := range idx.byShort[c.Name] {
+			if inImportedFile(id, rel, c, impMap) {
+				scoped = append(scoped, scored{id: id, score: 80})
+			}
 		}
-		// pkg.Sym where Sym defined in imported file.
-		if ids := idx.byShort[c.Name]; len(ids) > 0 {
-			var scoped []scored
-			for _, id := range ids {
-				if inImportedFile(id, rel, c, impMap) {
-					scoped = append(scoped, scored{id: id, score: 80})
-				}
-			}
-			if len(scoped) == 1 {
-				return single([]string{scoped[0].id}, "extracted")
-			}
-			if len(scoped) > 1 {
-				return ambig(idsOf(scoped), idx)
-			}
+		if len(scoped) == 1 {
+			return single([]string{scoped[0].id}, "extracted"), true
+		}
+		if len(scoped) > 1 {
+			return ambig(idsOf(scoped), idx), true
 		}
 	}
+	return resolveOutcome{}, false
+}
+
+func resolveAliasedStage(
+	rel string, c extractedCall, idx *resolveIndex, impMap importMap, recvTy string,
+) (resolveOutcome, bool) {
 	// Stage 2: aliased import — receiver namespace maps to a target file.
 	// fileAliasTarget keys are local alias names; for default (unaliased)
 	// Go imports the key is the target package clause name (fe.Package),
 	// recorded below alongside explicit aliases.
-	if c.Receiver != "" {
-		if target, ok := impMap.fileAliasTarget[rel][c.Receiver]; ok {
-			if ids := idx.byFileShort[target+":"+c.Name]; len(ids) == 1 {
-				return single(ids, "extracted")
-			} else if len(ids) > 1 {
-				if recvTy != "" {
-					if m := methodOnType(ids, recvTy, idx); m != "" {
-						return single([]string{m}, scopeTierCall(rel, m, impMap))
-					}
-				}
-				return ambig(ids, idx)
-			}
+	if c.Receiver == "" {
+		return resolveOutcome{}, false
+	}
+	target, ok := impMap.fileAliasTarget[rel][c.Receiver]
+	if !ok {
+		return resolveNamespaceMethod(c, idx, impMap, rel, recvTy)
+	}
+	return resolveAliasTarget(target, c, idx, impMap, rel, recvTy)
+}
+
+func resolveAliasTarget(
+	target string, c extractedCall, idx *resolveIndex, impMap importMap, rel, recvTy string,
+) (resolveOutcome, bool) {
+	ids := idx.byFileShort[target+":"+c.Name]
+	if len(ids) == 1 {
+		return single(ids, "extracted"), true
+	}
+	if len(ids) == 0 {
+		return resolveNamespaceMethod(c, idx, impMap, rel, recvTy)
+	}
+	if recvTy != "" {
+		if m := methodOnType(ids, recvTy, idx); m != "" {
+			return single([]string{m}, scopeTierCall(rel, m, impMap)), true
 		}
-			// namespace import (ns.fn where ns = file): try type method.
-			if ids := idx.byShort[c.Name]; len(ids) > 0 && recvTy != "" {
-				if m := methodOnType(ids, recvTy, idx); m != "" {
-					return single([]string{m}, scopeTierCall(rel, m, impMap))
-				}
-			}
-		}
+	}
+	return ambig(ids, idx), true
+}
+
+func resolveNamespaceMethod(
+	c extractedCall, idx *resolveIndex, impMap importMap, rel, recvTy string,
+) (resolveOutcome, bool) {
+	// namespace import (ns.fn where ns = file): try type method.
+	ids := idx.byShort[c.Name]
+	if len(ids) == 0 || recvTy == "" {
+		return resolveOutcome{}, false
+	}
+	m := methodOnType(ids, recvTy, idx)
+	if m == "" {
+		return resolveOutcome{}, false
+	}
+	return single([]string{m}, scopeTierCall(rel, m, impMap)), true
+}
+
+func resolveRecvTypeStage(
+	rel string, c extractedCall, idx *resolveIndex, impMap importMap, recvTy string,
+) (resolveOutcome, bool) {
 	// Stage 2b: receiver-type method. Field tracking (var -> type via
 	// A single same-package method binding is extracted (import-scope
 	// exact, spec 1.3); cross-package stays inferred.
-	if recvTy != "" {
-		q := recvTy + "." + c.Name
-		if ids := idx.byQualified[q]; len(ids) == 1 {
-			return single(ids, scopeTierCall(rel, ids[0], impMap))
-		} else if len(ids) > 1 {
-			return ambig(ids, idx)
-		}
-		// Class.X static: recvTy may be a class; method match.
-		if ids := idx.byShort[c.Name]; len(ids) > 0 {
-			if m := methodOnType(ids, recvTy, idx); m != "" {
-				return single([]string{m}, scopeTierCall(rel, m, impMap))
-			}
-		}
-		// Bare Type.method without qualifier: same-package singleton binds here.
-		if ids := idx.byShort[c.Name]; len(ids) == 1 {
-			_, isType := idx.typeNames[recvTy]
-			if isType {
-				return single(ids, scopeTierCall(rel, ids[0], impMap))
-			}
+	if recvTy == "" {
+		return resolveOutcome{}, false
+	}
+	q := recvTy + "." + c.Name
+	if ids := idx.byQualified[q]; len(ids) == 1 {
+		return single(ids, scopeTierCall(rel, ids[0], impMap)), true
+	} else if len(ids) > 1 {
+		return ambig(ids, idx), true
+	}
+	// Class.X static: recvTy may be a class; method match.
+	if ids := idx.byShort[c.Name]; len(ids) > 0 {
+		if m := methodOnType(ids, recvTy, idx); m != "" {
+			return single([]string{m}, scopeTierCall(rel, m, impMap)), true
 		}
 	}
+	// Bare Type.method without qualifier: same-package singleton binds here.
+	if ids := idx.byShort[c.Name]; len(ids) == 1 {
+		_, isType := idx.typeNames[recvTy]
+		if isType {
+			return single(ids, scopeTierCall(rel, ids[0], impMap)), true
+		}
+	}
+	return resolveOutcome{}, false
+}
 
-// Stage 3: same file receives extracted; same-package singletons stay scoped-tier.
+func resolveScopeStage(
+	rel string, c extractedCall, idx *resolveIndex, impMap importMap,
+) (resolveOutcome, bool) {
+	// Stage 3: same file receives extracted; same-package singletons stay scoped-tier.
 	if ids := idx.byFileShort[rel+":"+c.Name]; len(ids) == 1 {
-		return single(ids, "extracted")
+		return single(ids, "extracted"), true
 	} else if len(ids) > 1 {
-		return ambig(ids, idx)
+		return ambig(ids, idx), true
 	}
 	if pkgFiles := samePackageFiles(rel, impMap); len(pkgFiles) > 0 {
 		var in []string
@@ -121,12 +179,18 @@ func resolveCall(rel string, c extractedCall, fe fileExtract, idx *resolveIndex,
 			in = append(in, idx.byFileShort[f+":"+c.Name]...)
 		}
 		if len(in) == 1 {
-			return single(in, "inferred")
+			return single(in, "inferred"), true
 		}
 		if len(in) > 1 {
-			return ambig(in, idx)
+			return ambig(in, idx), true
 		}
 	}
+	return resolveOutcome{}, false
+}
+
+func resolveFallbackStage(
+	c extractedCall, idx *resolveIndex, impMap importMap, rel string,
+) resolveOutcome {
 	// Stage 4: TS barrel one hop — name exported from a re-exported file.
 	if ids := idx.byShort[c.Name]; len(ids) == 1 {
 		if isBarrelReachable(rel, ids[0], impMap) {
@@ -167,8 +231,6 @@ func scopeTier(rel, target string, impMap importMap) string {
 	return "inferred"
 }
 
-
-
 // scopeTierCall tiers one id: extracted when the target file is in the caller's
 // package scope, else inferred.
 func scopeTierCall(rel, id string, impMap importMap) string {
@@ -179,7 +241,6 @@ func scopeTierCall(rel, id string, impMap importMap) string {
 	return scopeTier(rel, w, impMap)
 }
 
-
 func methodOnType(ids []string, recvTy string, idx *resolveIndex) string {
 	for _, id := range ids {
 		after := id[strings.LastIndex(id, ":")+1:]
@@ -188,18 +249,6 @@ func methodOnType(ids []string, recvTy string, idx *resolveIndex) string {
 		}
 	}
 	return ""
-}
-
-func countTypeMethods(ids []string, recvTy string, idx *resolveIndex) int {
-	n := 0
-	for _, id := range ids {
-		after := id[strings.LastIndex(id, ":")+1:]
-		if after == recvTy || strings.HasPrefix(after, recvTy+".") {
-			n++
-		}
-	}
-	_ = idx
-	return n
 }
 
 func inImportedFile(id, rel string, c extractedCall, impMap importMap) bool {
@@ -213,7 +262,7 @@ func inImportedFile(id, rel string, c extractedCall, impMap importMap) bool {
 		}
 	}
 	if q := c.Qualified; strings.Contains(q, ".") {
-		head := q[:strings.Index(q, ".")]
+		head, _, _ := strings.Cut(q, ".")
 		if t, ok := impMap.fileAliasTarget[rel][head]; ok && t == path {
 			return true
 		}
@@ -369,7 +418,7 @@ type persistSym struct {
 	Kind      string
 	Sig       string
 	Doc       string
+	Ret       string
 	Line      int
 	EndLine   int
-	Ret       string
 }

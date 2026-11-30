@@ -56,7 +56,8 @@ func TestAgentPromptLoadable(t *testing.T) {
 			assert.Greater(t, len(rendered), 250, "%s rendered file too short", d.Name)
 		}
 		oc := d.OpenCode()
-		prompt, _ := oc["prompt"].(string)
+		prompt, ok := oc["prompt"].(string)
+		require.True(t, ok, "%s opencode prompt must be a string", d.Name)
 		assert.NotContains(t, prompt, "Run: fabrik show agent ", d.Name)
 		assert.Greater(t, len(prompt), 150, "%s opencode prompt too short", d.Name)
 	}
@@ -88,8 +89,8 @@ func TestOpenCodeJSONMatchesGenerated(t *testing.T) {
 	require.NoError(t, err)
 
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
-		raw, err := json.MarshalIndent(want, "", "  ")
-		require.NoError(t, err)
+		raw, marshalErr := json.MarshalIndent(want, "", "  ")
+		require.NoError(t, marshalErr)
 		body := string(raw) + "\n"
 		root := repoRoot(t)
 		for _, rel := range []string{
@@ -130,9 +131,11 @@ func TestOrchestratorDefUpgradedAndOptions(t *testing.T) {
 		AllowedDelegates:  []string{"explore", "builder"},
 		ExternalDirectory: true,
 	})
-	perm := custom["permission"].(map[string]any)
+	perm, ok := custom["permission"].(map[string]any)
+	require.True(t, ok, "permission must be a map")
 	assert.Equal(t, "allow", perm["external_directory"])
-	task := perm["task"].(map[string]any)
+	task, ok := perm["task"].(map[string]any)
+	require.True(t, ok, "task must be a map")
 	assert.Equal(t, "deny", task["*"])
 	assert.Equal(t, "allow", task["explore"])
 	assert.Equal(t, "allow", task["builder"])
@@ -141,23 +144,35 @@ func TestOrchestratorDefUpgradedAndOptions(t *testing.T) {
 	deniedAll := orch.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
 		AllowedDelegates: []string{},
 	})
-	deniedTask := deniedAll["permission"].(map[string]any)["task"].(map[string]any)
+	deniedPerm, ok := deniedAll["permission"].(map[string]any)
+	require.True(t, ok, "permission must be a map")
+	deniedTask, ok := deniedPerm["task"].(map[string]any)
+	require.True(t, ok, "task must be a map")
 	assert.Equal(t, map[string]any{"*": "deny"}, deniedTask)
 
 	exp, err := agentdef.Load("explore")
 	require.NoError(t, err)
 	expRendered := exp.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{FastModel: "fast-model-1"})
 	assert.Equal(t, "fast-model-1", expRendered["model"])
-	expPin := exp.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{FastModel: "fast-model-1", ModelOverride: "google/gemini-2.5-flash"})
+	expPin := exp.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		FastModel:     "fast-model-1",
+		ModelOverride: "google/gemini-2.5-flash",
+	})
 	assert.Equal(t, "google/gemini-2.5-flash", expPin["model"])
-	expInherit := exp.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{FastModel: "fast-model-1", ModelOverride: agentdef.SubagentModelInherit})
+	expInherit := exp.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		FastModel:     "fast-model-1",
+		ModelOverride: agentdef.SubagentModelInherit,
+	})
 	assert.NotContains(t, expInherit, "model")
 
 	bldr, err := agentdef.Load("builder")
 	require.NoError(t, err)
 	bldrRendered := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{FastModel: "fast-model-1"})
 	assert.NotContains(t, bldrRendered, "model")
-	bldrFast := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{FastModel: "fast-model-1", ModelOverride: agentdef.SubagentModelFast})
+	bldrFast := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		FastModel:     "fast-model-1",
+		ModelOverride: agentdef.SubagentModelFast,
+	})
 	assert.Equal(t, "fast-model-1", bldrFast["model"])
 	bldrPin := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{ModelOverride: "anthropic/claude-sonnet-4-5"})
 	assert.Equal(t, "anthropic/claude-sonnet-4-5", bldrPin["model"])

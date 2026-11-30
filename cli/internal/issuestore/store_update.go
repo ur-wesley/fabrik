@@ -3,6 +3,7 @@ package issuestore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -41,86 +42,109 @@ func (s *Store) checkAssigneeGuard(i Issue, by string, force bool) error {
 	return nil
 }
 
+// parseTransitionInput trims and validates the Transition arguments.
+func parseTransitionInput(id, targetStatus, note, by string) (string, string, string, error) {
+	if verr := validateIssueID(id); verr != nil {
+		return "", "", "", verr
+	}
+	targetStatus = strings.TrimSpace(targetStatus)
+	if serr := validateStatus(targetStatus); serr != nil {
+		return "", "", "", serr
+	}
+	note = strings.TrimSpace(note)
+	if nerr := validateCloseReason(note); nerr != nil {
+		return "", "", "", nerr
+	}
+	by = strings.TrimSpace(by)
+	if aerr := validateAssignee(by); aerr != nil {
+		return "", "", "", aerr
+	}
+	return targetStatus, note, by, nil
+}
+
+// transitionNoteID inserts the audit note for a transition, if any.
+func (s *Store) transitionNoteID(ctx context.Context, issueID, note, ts string) (string, error) {
+	if note == "" {
+		return "", nil
+	}
+	return s.insertNoteTx(ctx, issueID, note, ts)
+}
+
+// transitionStamps derives the lifecycle columns for a status transition.
+func transitionStamps(cur Issue, targetStatus, by, ts string) (started, assignee, closed sql.NullString) {
+	if cur.StartedAt != nil && *cur.StartedAt != "" {
+		started = sql.NullString{String: *cur.StartedAt, Valid: true}
+	}
+	if targetStatus == "active" && !started.Valid {
+		started = sql.NullString{String: ts, Valid: true}
+	}
+	if cur.Assignee != nil && *cur.Assignee != "" {
+		assignee = sql.NullString{String: *cur.Assignee, Valid: true}
+	}
+	if targetStatus == "active" && !assignee.Valid && by != "" {
+		assignee = sql.NullString{String: by, Valid: true}
+	}
+	if IsTerminalStatus(targetStatus) {
+		closed = sql.NullString{String: ts, Valid: true}
+		if cur.ClosedAt != nil && *cur.ClosedAt != "" && cur.Status == targetStatus {
+			closed = sql.NullString{String: *cur.ClosedAt, Valid: true}
+		}
+	}
+	return started, assignee, closed
+}
+
+func (s *Store) execTransition(
+	ctx context.Context,
+	id, targetStatus string,
+	started, assignee, closed sql.NullString,
+	ts string,
+) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE issues
+		SET status = ?, assignee = ?, started_at = ?, closed_at = ?, updated_at = ?
+		WHERE id = ?
+	`, targetStatus, assignee, started, closed, ts, id)
+	return err
+}
+
 // Transition moves an issue to targetStatus, updating lifecycle timestamps,
 // optional audit note, and downstream blocker unblocking on done.
 func (s *Store) Transition(ctx context.Context, id, targetStatus, by, note string, force bool) (CloseResult, error) {
-	if err := validateIssueID(id); err != nil {
-		return CloseResult{}, err
-	}
-	targetStatus = strings.TrimSpace(targetStatus)
-	if err := validateStatus(targetStatus); err != nil {
-		return CloseResult{}, err
-	}
-	note = strings.TrimSpace(note)
-	if err := validateCloseReason(note); err != nil {
-		return CloseResult{}, err
-	}
-	by = strings.TrimSpace(by)
-	if err := validateAssignee(by); err != nil {
-		return CloseResult{}, err
+	targetStatus, note, by, terr := parseTransitionInput(id, targetStatus, note, by)
+	if terr != nil {
+		return CloseResult{}, terr
 	}
 
 	i, err := s.Get(ctx, id)
 	if err != nil {
 		return CloseResult{}, err
 	}
-	if err := s.checkAssigneeGuard(i, by, force); err != nil {
-		return CloseResult{}, err
+	if gerr := s.checkAssigneeGuard(i, by, force); gerr != nil {
+		return CloseResult{}, gerr
 	}
 
 	ts := nowRFC3339()
-	noteID := ""
-	if note != "" {
-		noteID, err = s.insertNoteTx(ctx, id, note, ts)
-		if err != nil {
-			return CloseResult{}, err
-		}
+	noteID, nerr := s.transitionNoteID(ctx, id, note, ts)
+	if nerr != nil {
+		return CloseResult{}, nerr
 	}
 
-	started := sql.NullString{}
-	if i.StartedAt != nil && *i.StartedAt != "" {
-		started = sql.NullString{String: *i.StartedAt, Valid: true}
-	}
-	if targetStatus == "active" && !started.Valid {
-		started = sql.NullString{String: ts, Valid: true}
-	}
-
-	assignee := sql.NullString{}
-	if i.Assignee != nil && *i.Assignee != "" {
-		assignee = sql.NullString{String: *i.Assignee, Valid: true}
-	}
-	if targetStatus == "active" && !assignee.Valid && by != "" {
-		assignee = sql.NullString{String: by, Valid: true}
-	}
-
-	closed := sql.NullString{}
-	if IsTerminalStatus(targetStatus) {
-		if i.ClosedAt != nil && *i.ClosedAt != "" && i.Status == targetStatus {
-			closed = sql.NullString{String: *i.ClosedAt, Valid: true}
-		} else {
-			closed = sql.NullString{String: ts, Valid: true}
-		}
-	}
-
-	if _, err = s.DB.ExecContext(ctx, `
-		UPDATE issues
-		SET status = ?, assignee = ?, started_at = ?, closed_at = ?, updated_at = ?
-		WHERE id = ?
-	`, targetStatus, assignee, started, closed, ts, id); err != nil {
-		return CloseResult{}, err
+	started, assignee, closed := transitionStamps(i, targetStatus, by, ts)
+	if eerr := s.execTransition(ctx, id, targetStatus, started, assignee, closed, ts); eerr != nil {
+		return CloseResult{}, eerr
 	}
 
 	if targetStatus == "done" {
-		if err := s.unblockDependents(ctx, id, ts); err != nil {
-			return CloseResult{}, err
+		if uerr := s.unblockDependents(ctx, id, ts); uerr != nil {
+			return CloseResult{}, uerr
 		}
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue transition %s %s", id, targetStatus)); err != nil {
-		return CloseResult{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue transition %s %s", id, targetStatus)); cerr != nil {
+		return CloseResult{}, cerr
 	}
-	updated, err := s.Get(ctx, id)
-	if err != nil {
-		return CloseResult{}, err
+	updated, uerr := s.Get(ctx, id)
+	if uerr != nil {
+		return CloseResult{}, uerr
 	}
 	return CloseResult{Issue: updated, NoteID: noteID}, nil
 }
@@ -138,7 +162,7 @@ func (s *Store) parentWouldCycle(ctx context.Context, childID, parentID string) 
 		seen[cur] = true
 		var next sql.NullString
 		err := s.DB.QueryRowContext(ctx, `SELECT parent_id FROM issues WHERE id = ?`, cur).Scan(&next)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
@@ -149,22 +173,119 @@ func (s *Store) parentWouldCycle(ctx context.Context, childID, parentID string) 
 	return nil
 }
 
+// optNull maps an optional string to its nullable column value.
+func optNull(v *string) sql.NullString {
+	if v != nil && *v != "" {
+		return sql.NullString{String: *v, Valid: true}
+	}
+	return sql.NullString{}
+}
+
+func resolveUpdateTitle(cur Issue, in UpdateInput) (string, error) {
+	if in.Title == nil {
+		return cur.Title, nil
+	}
+	return validateTitle(*in.Title)
+}
+
+func resolveUpdatePriority(cur Issue, in UpdateInput) (int, error) {
+	if in.Priority == nil {
+		return cur.Priority, nil
+	}
+	if perr := validatePriority(*in.Priority); perr != nil {
+		return 0, perr
+	}
+	return *in.Priority, nil
+}
+
+func resolveUpdateKind(cur Issue, in UpdateInput) (string, error) {
+	if in.Kind == nil {
+		return cur.Kind, nil
+	}
+	k := strings.TrimSpace(*in.Kind)
+	if kerr := validateKind(k); kerr != nil {
+		return "", kerr
+	}
+	return k, nil
+}
+
+func (s *Store) resolveUpdateParent(ctx context.Context, id string, cur Issue, in UpdateInput) (sql.NullString, error) {
+	if in.ClearParent {
+		return sql.NullString{}, nil
+	}
+	if in.ParentID == nil {
+		return optNull(cur.ParentID), nil
+	}
+	p := strings.TrimSpace(*in.ParentID)
+	if p == "" {
+		return sql.NullString{}, nil
+	}
+	if verr := validateIssueID(p); verr != nil {
+		return sql.NullString{}, verr
+	}
+	if _, gerr := s.Get(ctx, p); gerr != nil {
+		return sql.NullString{}, gerr
+	}
+	if cerr := s.parentWouldCycle(ctx, id, p); cerr != nil {
+		return sql.NullString{}, cerr
+	}
+	return sql.NullString{String: p, Valid: true}, nil
+}
+
+func resolveUpdateLabels(cur Issue, in UpdateInput) ([]string, error) {
+	if in.Labels == nil {
+		return cur.Labels, nil
+	}
+	return NormalizeLabels(*in.Labels)
+}
+
+func resolveUpdateAssignee(cur Issue, in UpdateInput) (sql.NullString, error) {
+	if in.ClearAssignee {
+		return sql.NullString{}, nil
+	}
+	if in.Assignee == nil {
+		return optNull(cur.Assignee), nil
+	}
+	a := strings.TrimSpace(*in.Assignee)
+	if aerr := validateAssignee(a); aerr != nil {
+		return sql.NullString{}, aerr
+	}
+	return optNull(&a), nil
+}
+
+func resolveUpdateReporter(cur Issue, in UpdateInput) (sql.NullString, error) {
+	if in.Reporter == nil {
+		return optNull(cur.Reporter), nil
+	}
+	r := strings.TrimSpace(*in.Reporter)
+	if utf8.RuneCountInString(r) > 128 {
+		return sql.NullString{}, fmt.Errorf("fabrik: reporter is too long")
+	}
+	return optNull(&r), nil
+}
+
+func (s *Store) applyUpdateStatus(ctx context.Context, id string, cur Issue, in UpdateInput) error {
+	if in.Status == nil || strings.TrimSpace(*in.Status) == "" ||
+		strings.TrimSpace(*in.Status) == cur.Status {
+		return s.Commit(ctx, fmt.Sprintf("issue update %s", id))
+	}
+	_, err := s.Transition(ctx, id, *in.Status, in.By, "", in.Force)
+	return err
+}
+
 // Update applies partial edits to an existing issue.
 func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (Issue, error) {
-	if err := validateIssueID(id); err != nil {
-		return Issue{}, err
+	if verr := validateIssueID(id); verr != nil {
+		return Issue{}, verr
 	}
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return Issue{}, err
 	}
 
-	title := cur.Title
-	if in.Title != nil {
-		title, err = validateTitle(*in.Title)
-		if err != nil {
-			return Issue{}, err
-		}
+	title, terr := resolveUpdateTitle(cur, in)
+	if terr != nil {
+		return Issue{}, terr
 	}
 	body := cur.Body
 	if in.Body != nil {
@@ -174,106 +295,44 @@ func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (Issue, e
 	if in.Acceptance != nil {
 		acceptance = *in.Acceptance
 	}
-	priority := cur.Priority
-	if in.Priority != nil {
-		if err := validatePriority(*in.Priority); err != nil {
-			return Issue{}, err
-		}
-		priority = *in.Priority
+	priority, perr := resolveUpdatePriority(cur, in)
+	if perr != nil {
+		return Issue{}, perr
 	}
-	kind := cur.Kind
-	if in.Kind != nil {
-		k := strings.TrimSpace(*in.Kind)
-		if err := validateKind(k); err != nil {
-			return Issue{}, err
-		}
-		kind = k
+	kind, kerr := resolveUpdateKind(cur, in)
+	if kerr != nil {
+		return Issue{}, kerr
 	}
-
-	parent := sql.NullString{}
-	if cur.ParentID != nil && *cur.ParentID != "" {
-		parent = sql.NullString{String: *cur.ParentID, Valid: true}
+	parent, paerr := s.resolveUpdateParent(ctx, id, cur, in)
+	if paerr != nil {
+		return Issue{}, paerr
 	}
-	if in.ClearParent {
-		parent = sql.NullString{}
-	} else if in.ParentID != nil {
-		p := strings.TrimSpace(*in.ParentID)
-		if p == "" {
-			parent = sql.NullString{}
-		} else {
-			if err := validateIssueID(p); err != nil {
-				return Issue{}, err
-			}
-			if _, err := s.Get(ctx, p); err != nil {
-				return Issue{}, err
-			}
-			if err := s.parentWouldCycle(ctx, id, p); err != nil {
-				return Issue{}, err
-			}
-			parent = sql.NullString{String: p, Valid: true}
-		}
+	labels, lerr := resolveUpdateLabels(cur, in)
+	if lerr != nil {
+		return Issue{}, lerr
 	}
-
-	labels := cur.Labels
-	if in.Labels != nil {
-		labels, err = NormalizeLabels(*in.Labels)
-		if err != nil {
-			return Issue{}, err
-		}
+	assignee, aerr := resolveUpdateAssignee(cur, in)
+	if aerr != nil {
+		return Issue{}, aerr
 	}
-
-	assignee := sql.NullString{}
-	if cur.Assignee != nil && *cur.Assignee != "" {
-		assignee = sql.NullString{String: *cur.Assignee, Valid: true}
-	}
-	if in.ClearAssignee {
-		assignee = sql.NullString{}
-	} else if in.Assignee != nil {
-		a := strings.TrimSpace(*in.Assignee)
-		if err := validateAssignee(a); err != nil {
-			return Issue{}, err
-		}
-		if a == "" {
-			assignee = sql.NullString{}
-		} else {
-			assignee = sql.NullString{String: a, Valid: true}
-		}
-	}
-
-	reporter := sql.NullString{}
-	if cur.Reporter != nil && *cur.Reporter != "" {
-		reporter = sql.NullString{String: *cur.Reporter, Valid: true}
-	}
-	if in.Reporter != nil {
-		r := strings.TrimSpace(*in.Reporter)
-		if utf8.RuneCountInString(r) > 128 {
-			return Issue{}, fmt.Errorf("fabrik: reporter is too long")
-		}
-		if r == "" {
-			reporter = sql.NullString{}
-		} else {
-			reporter = sql.NullString{String: r, Valid: true}
-		}
+	reporter, rerr := resolveUpdateReporter(cur, in)
+	if rerr != nil {
+		return Issue{}, rerr
 	}
 
 	ts := nowRFC3339()
-	if _, err := s.DB.ExecContext(ctx, `
+	if _, eerr := s.DB.ExecContext(ctx, `
 		UPDATE issues
 		SET title = ?, body = ?, acceptance = ?, priority = ?, kind = ?,
 			parent_id = ?, labels = ?, assignee = ?, reporter = ?, updated_at = ?
 		WHERE id = ?
-	`, title, body, acceptance, priority, kind, parent, encodeLabelsJSON(labels), assignee, reporter, ts, id); err != nil {
-		return Issue{}, err
+	`, title, body, acceptance, priority, kind, parent,
+		encodeLabelsJSON(labels), assignee, reporter, ts, id); eerr != nil {
+		return Issue{}, eerr
 	}
 
-	if in.Status != nil && strings.TrimSpace(*in.Status) != "" && strings.TrimSpace(*in.Status) != cur.Status {
-		if _, err := s.Transition(ctx, id, *in.Status, in.By, "", in.Force); err != nil {
-			return Issue{}, err
-		}
-	} else {
-		if err := s.Commit(ctx, fmt.Sprintf("issue update %s", id)); err != nil {
-			return Issue{}, err
-		}
+	if serr := s.applyUpdateStatus(ctx, id, cur, in); serr != nil {
+		return Issue{}, serr
 	}
 	return s.Get(ctx, id)
 }

@@ -19,18 +19,17 @@ import (
 // incSynth is a fake synthesizer for update-mode tests. It tells full writes from edits (CurrentBody set)
 // and records every request.
 type incSynth struct {
-	name        string
 	plan        *OutlinePlan
 	extendPlan  *OutlinePlan
-	garbageEdit map[string]bool // slugs whose edit answer is unusable
-
-	mu         sync.Mutex
-	planCalls  int
-	uncovered  [][]Subsystem
-	writeCalls int
-	editCalls  int
-	writeSlugs []string
-	edits      []PageSynthesisRequest
+	garbageEdit map[string]bool
+	name        string
+	uncovered   [][]Subsystem
+	writeSlugs  []string
+	edits       []PageSynthesisRequest
+	planCalls   int
+	writeCalls  int
+	editCalls   int
+	mu          sync.Mutex
 }
 
 func (f *incSynth) Name() string {
@@ -66,7 +65,8 @@ func (f *incSynth) SynthesizePage(_ context.Context, req PageSynthesisRequest) (
 	}
 	f.writeCalls++
 	f.writeSlugs = append(f.writeSlugs, req.Page.Slug)
-	return "# " + req.Page.Title + "\n\nAI enriched overview for " + req.Page.Slug + ".\n\n" + goodPageBody(req.Page.Title, req.Page.SourceFiles[0]), nil
+	return "# " + req.Page.Title + "\n\nAI enriched overview for " + req.Page.Slug + ".\n\n" +
+		goodPageBody(req.Page.Title, req.Page.SourceFiles[0]), nil
 }
 func (f *incSynth) AnswerQuestion(context.Context, AskRequest) (string, error) { return "", nil }
 
@@ -106,7 +106,8 @@ func writeIncFile(t *testing.T, repo string, i int, mutate func([]string) []stri
 	if mutate != nil {
 		lines = mutate(lines)
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(repo, filepath.FromSlash(incFile(i))), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, filepath.FromSlash(incFile(i))),
+		[]byte(strings.Join(lines, "\n")+"\n"), 0o644))
 }
 
 func editLine5(lines []string) []string {
@@ -120,7 +121,10 @@ func prependTwo(lines []string) []string {
 }
 
 func incPlan() *OutlinePlan {
-	titles := map[string]string{"index": "Overview", "architecture": "Architecture", "alpha": "Alpha", "beta": "Beta", "gamma": "Gamma", "delta": "Delta", "epsilon": "Epsilon", "development": "Development"}
+	titles := map[string]string{
+		"index": "Overview", "architecture": "Architecture", "alpha": "Alpha", "beta": "Beta",
+		"gamma": "Gamma", "delta": "Delta", "epsilon": "Epsilon", "development": "Development",
+	}
 	kinds := map[string]string{"index": "index", "architecture": "architecture", "development": "development"}
 	var pages []PlannedPage
 	for i, s := range incSlugs {
@@ -138,8 +142,8 @@ func incPlan() *OutlinePlan {
 }
 
 type incRun struct {
-	res    BuildResult
 	events []BuildProgressEvent
+	res    BuildResult
 }
 
 func (r incRun) status(slug string) string {
@@ -388,7 +392,8 @@ func TestUpdateBuildExtendsOutlineForUncoveredSubsystem(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 	synth.extendPlan = &OutlinePlan{Pages: []PlannedPage{
-		{Slug: "billing", ParentSlug: "architecture", Title: "Billing", Kind: "topic", Summary: "Billing", SourceFiles: files},
+		{Slug: "billing", ParentSlug: "architecture", Title: "Billing",
+			Kind: "topic", Summary: "Billing", SourceFiles: files},
 	}}
 
 	runBuild(t, repo, "ai", synth, nil)
@@ -408,7 +413,8 @@ func TestUpdateBuildExtendsOutlineForUncoveredSubsystem(t *testing.T) {
 
 func TestUpdateBuildKeepsPageWhenSourceRenamed(t *testing.T) {
 	repo, synth := firstAIBuild(t)
-	require.NoError(t, os.Rename(filepath.Join(repo, filepath.FromSlash(incFile(2))), filepath.Join(repo, "pkg", "core", "renamed.go")))
+	require.NoError(t, os.Rename(filepath.Join(repo, filepath.FromSlash(incFile(2))),
+		filepath.Join(repo, "pkg", "core", "renamed.go")))
 	r := runBuild(t, repo, "ai", synth, nil)
 	assert.Zero(t, synth.writeCalls+synth.editCalls)
 	assert.Equal(t, len(incSlugs), r.res.PagesTotal)
@@ -467,7 +473,8 @@ func TestDeterministicBuildNeverOverwritesAIPage(t *testing.T) {
 	writeIncFile(t, repo, 2, editLine5)  // alpha: change inside a cited range
 	writeIncFile(t, repo, 3, prependTwo) // beta: shift only
 	r := runBuild(t, repo, "deterministic", nil, nil)
-	assert.Equal(t, alphaBefore, readPageFile(t, repo, "alpha"), "an AI page must not change when its citations cannot be shifted")
+	assert.Equal(t, alphaBefore, readPageFile(t, repo, "alpha"),
+		"an AI page must not change when its citations cannot be shifted")
 	beta := readPageFile(t, repo, "beta")
 	assert.Contains(t, beta, "AI enriched overview for beta")
 	assert.Contains(t, beta, incFile(3)+":3-6")

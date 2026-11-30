@@ -26,7 +26,8 @@ func TestMemSearchGetSessionCLI(t *testing.T) {
 	var hits []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &hits))
 	require.Len(t, hits, 1)
-	id, _ := hits[0]["id"].(string)
+	id, idOK := hits[0]["id"].(string)
+	require.True(t, idOK, "hit id must be a string, got %T", hits[0]["id"])
 	require.NotEmpty(t, id)
 
 	out, err = run(t, "mem", "get", id, "--json")

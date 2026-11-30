@@ -178,6 +178,7 @@ func TestExecOpPanicIsContained(t *testing.T) {
 		Namespace: "t", Name: "boom", Signature: "boom(args: {}): void",
 		Risk: RiskAdditive,
 		Run: func(ctx context.Context, args json.RawMessage) (any, *OpCall, error) {
+			//nolint:forbidigo // deliberate panic: exercises the op panic recovery path.
 			panic("kaboom")
 		},
 	})

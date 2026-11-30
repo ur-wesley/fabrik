@@ -6,11 +6,11 @@ import (
 
 func TestCommunityLabel(t *testing.T) {
 	cases := []struct {
-		name    string
-		members []string
 		infos   map[string]nodeCommInfo
+		name    string
 		best    string
 		want    string
+		members []string
 	}{
 		{
 			name:    "windows backslash paths normalized and noise dirs stripped with generic hub skipped",
@@ -26,8 +26,10 @@ func TestCommunityLabel(t *testing.T) {
 			name:    "distinctive hub kept with clean forward-slash short dir",
 			members: []string{"s1", "s2"},
 			infos: map[string]nodeCommInfo{
-				"s1": {name: "OverviewWikiReader", kind: "func", path: `gui\frontend\src\features\overview\overview-wiki-reader.tsx`, pr: 0.9},
-				"s2": {name: "WikiNavSidebar", kind: "func", path: `gui\frontend\src\features\overview\overview-wiki-panels.tsx`, pr: 0.4},
+				"s1": {name: "OverviewWikiReader", kind: "func", path: `gui\frontend\src\features\overview\` +
+					`overview-wiki-reader.tsx`, pr: 0.9},
+				"s2": {name: "WikiNavSidebar", kind: "func", path: `gui\frontend\src\features\overview\` +
+					`overview-wiki-panels.tsx`, pr: 0.4},
 			},
 			best: "s1",
 			want: "frontend/overview · OverviewWikiReader",

@@ -21,13 +21,13 @@ func setupIndexRepo(t *testing.T) *DB {
 	require.NoError(t, st.Close())
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() { closeGraphDB(db) })
 	return db
 }
 
 func seedIndexNode(t *testing.T, db *DB, id, kind, name, path, sig, doc string) {
 	t.Helper()
-	_, err := db.sql.Exec(
+	_, err := db.sql.ExecContext(context.Background(),
 		`INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature, doc)
 		 VALUES (?, ?, ?, ?, 'go', 1, 1, ?, ?)`,
 		id, kind, name, path, sig, doc)
@@ -36,7 +36,7 @@ func seedIndexNode(t *testing.T, db *DB, id, kind, name, path, sig, doc string) 
 
 func seedIndexEdge(t *testing.T, db *DB, src, dst, kind, conf string) {
 	t.Helper()
-	_, err := db.sql.Exec(
+	_, err := db.sql.ExecContext(context.Background(),
 		`INSERT INTO edges (src, dst, kind, confidence, weight, candidates, line)
 		 VALUES (?, ?, ?, ?, ?, 1, 0)`,
 		src, dst, kind, conf, edgeWeight(conf))
@@ -136,9 +136,9 @@ func TestPageRankGodnode(t *testing.T) {
 		pr float64
 		gd int
 	}
-	rows, err := db.sql.Query(`SELECT id, pagerank, godnode FROM nodes`)
+	rows, err := db.sql.QueryContext(context.Background(), `SELECT id, pagerank, godnode FROM nodes`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	var all []row
 	maxPR := 0.0
 	sum := 0.0
@@ -207,15 +207,16 @@ func TestCommunitySplit(t *testing.T) {
 	require.NoError(t, db.computePageRank(ctx))
 	require.NoError(t, db.detectCommunities(ctx))
 
-	rows, err := db.sql.Query(`SELECT id, label, size, cohesion, godnode_id FROM communities ORDER BY id`)
+	rows, err := db.sql.QueryContext(context.Background(),
+		`SELECT id, label, size, cohesion, godnode_id FROM communities ORDER BY id`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	type crow struct {
-		id       int
 		label    string
+		god      string
+		id       int
 		size     int
 		cohesion float64
-		god      string
 	}
 	var comms []crow
 	total := 0
@@ -233,7 +234,8 @@ func TestCommunitySplit(t *testing.T) {
 	assert.GreaterOrEqual(t, len(comms), 2, "ring of cliques splits")
 
 	var nulls int
-	require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM nodes WHERE community IS NULL`).Scan(&nulls))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM nodes WHERE community IS NULL`).Scan(&nulls))
 	assert.Equal(t, 0, nulls, "nodes.community covers all nodes")
 }
 
@@ -269,7 +271,7 @@ func TestSplitOversizeForced(t *testing.T) {
 	a := clique("a")
 	b := clique("b")
 	add(a[0], b[0], 1.0)
-	members = append(a, b...)
+	members = append(append([]string{}, a...), b...)
 	loop := map[string]float64{}
 	deg := map[string]float64{}
 	m := 0.0
@@ -289,7 +291,8 @@ func TestSplitOversizeForced(t *testing.T) {
 	for _, u := range members {
 		forced[u] = 0
 	}
-	got := splitOversize(forced, communityGraph{ids: members, adj: adj, loop: loop, deg: deg, m: m}, isSymbol, len(members))
+	got := splitOversize(forced,
+		communityGraph{ids: members, adj: adj, loop: loop, deg: deg, m: m}, isSymbol, len(members))
 	labels := map[int][]string{}
 	for _, u := range members {
 		labels[got[u]] = append(labels[got[u]], u)
@@ -365,13 +368,14 @@ func TestProcessExtraction(t *testing.T) {
 	processFixture(t, dir)
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 	_, err = db.Build(context.Background())
 	require.NoError(t, err)
 
-	rows, err := db.sql.Query(`SELECT id, kind, entry, label, steps FROM processes ORDER BY id`)
+	rows, err := db.sql.QueryContext(context.Background(),
+		`SELECT id, kind, entry, label, steps FROM processes ORDER BY id`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	type prow struct {
 		id, kind, entry, label, steps string
 	}
@@ -394,15 +398,15 @@ func TestProcessExtraction(t *testing.T) {
 	}
 	// Entry-first order + 64 cap on the chain process.
 	var chainSteps string
-	require.NoError(t, db.sql.QueryRow(
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
 		`SELECT steps FROM processes WHERE entry = 'sym:chain.go:TestChain'`).Scan(&chainSteps))
 	assert.Contains(t, chainSteps[:60], "TestChain")
 	var members int
-	require.NoError(t, db.sql.QueryRow(
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
 		`SELECT COUNT(*) FROM process_members WHERE process_id = 'proc:test:sym:chain.go:TestChain'`).Scan(&members))
 	assert.Equal(t, 64, members, "BFS steps capped at 64")
 	var ord0 string
-	require.NoError(t, db.sql.QueryRow(
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
 		`SELECT node_id FROM process_members WHERE process_id = 'proc:test:sym:chain.go:TestChain' AND ord = 0`).Scan(&ord0))
 	assert.Contains(t, ord0, "TestChain", "ord 0 is the entry")
 }
@@ -449,6 +453,6 @@ func TestQueryLogCap(t *testing.T) {
 		db.logQuery(ctx, "query", "q", 1, 1)
 	}
 	var n int
-	require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM query_log`).Scan(&n))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM query_log`).Scan(&n))
 	assert.Equal(t, 1000, n)
 }

@@ -155,9 +155,26 @@
     renderHits();
   }
 
+  function safeSlug(slug) {
+    const s = String(slug || '').trim();
+    if (!s || s.startsWith('/') || s.includes('..') || s.includes('\\') || /[:<>"'\s]/.test(s)) {
+      return '';
+    }
+    return s;
+  }
+
+  function safeAnchor(anchor) {
+    const a = String(anchor || '').trim();
+    if (!a || /["'<>]/.test(a)) {
+      return '';
+    }
+    return '#' + a;
+  }
+
   function hitHref(h) {
-    const anchor = h.anchor ? '#' + h.anchor : '';
-    return relRoot + h.slug + '.html' + anchor;
+    const slug = safeSlug(h && h.slug);
+    if (!slug) return '#';
+    return relRoot + slug + '.html' + safeAnchor(h && h.anchor);
   }
 
   function renderHits() {
@@ -169,7 +186,7 @@
     resultsEl.innerHTML = currentHits
       .map((h, idx) => {
         const sel = idx === selectedIdx ? ' selected' : '';
-        return `<a class="hit${sel}" href="${hitHref(h)}">
+        return `<a class="hit${sel}" href="${escapeHtml(hitHref(h))}">
           <div class="hit-title"><span>${escapeHtml(h.title)} &rsaquo; ${escapeHtml(h.heading)}</span><span class="hit-badge">${escapeHtml(h.match_kind || 'fts')}</span></div>
           <div class="hit-snip">${escapeHtml(h.snippet || '')}</div>
         </a>`;

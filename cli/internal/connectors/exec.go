@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,9 +13,46 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
+	"github.com/ur-wesley/fabrik/cli/internal/rtk"
 )
 
 var varPattern = regexp.MustCompile(`\{\{([^}]+)\}\}`)
+
+// newShellCmd builds the exec.Cmd for a flow shell string, routing shell
+// metacharacters through cmd/sh and rewriting an rtk shim when configured.
+// It returns nil when the command line has no fields.
+func newShellCmd(ctx context.Context, cmdLine, rtkBin string) *exec.Cmd {
+	if hasShellMeta(cmdLine) {
+		return newMetaShellCmd(ctx, cmdLine)
+	}
+	fields := strings.Fields(cmdLine)
+	if len(fields) == 0 {
+		return nil
+	}
+	if rtkBin != "" && (strings.EqualFold(fields[0], "rtk") || strings.EqualFold(fields[0], "rtk.exe")) {
+		fields[0] = rtkBin
+	}
+	// #nosec G204 -- fields[0] is validated non-empty; args come from the authored flow command.
+	return exec.CommandContext(ctx, fields[0], fields[1:]...)
+}
+
+// hasShellMeta reports whether cmdLine needs a real shell (pipes, chains).
+func hasShellMeta(cmdLine string) bool {
+	return strings.Contains(cmdLine, "|") || strings.Contains(cmdLine, "&&") ||
+		strings.Contains(cmdLine, "||") || strings.Contains(cmdLine, ";")
+}
+
+// newMetaShellCmd routes a metacharacter command through cmd/sh.
+func newMetaShellCmd(ctx context.Context, cmdLine string) *exec.Cmd {
+	if runtime.GOOS == "windows" || os.Getenv("OS") == "Windows_NT" {
+		// #nosec G204 -- cmdLine is an authored flow shell string; metachars intentionally route via cmd.
+		return exec.CommandContext(ctx, "cmd", "/C", cmdLine)
+	}
+	// #nosec G204 -- same: explicit shell routing for pipelines/conditionals in flow commands.
+	return exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
+}
 
 // Interpolate replaces {{dot.path}} tokens using vars (dot segments).
 func Interpolate(s string, vars map[string]string) string {
@@ -50,33 +88,41 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 	if cmdLine == "" {
 		return ShellResult{}, fmt.Errorf("fabrik: empty shell command")
 	}
+	rtkBin := ""
+	if req.RTK != nil && req.RTK.Enabled && strings.TrimSpace(req.RTK.Bin) != "" {
+		rtkBin = filepath.Clean(strings.TrimSpace(req.RTK.Bin))
+		if req.RTK.AutoRewrite {
+			if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, cmdLine, req.RTK.UltraCompact); ok {
+				cmdLine = rewritten
+			}
+		}
+	}
 	timeout := time.Duration(req.Timeout) * time.Second
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var cmd *exec.Cmd
-	if strings.Contains(cmdLine, "|") || strings.Contains(cmdLine, "&&") || strings.Contains(cmdLine, "||") || strings.Contains(cmdLine, ";") {
-		if runtime.GOOS == "windows" || os.Getenv("OS") == "Windows_NT" {
-			cmd = exec.CommandContext(ctx, "cmd", "/C", cmdLine)
-		} else {
-			cmd = exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
-		}
-	} else {
-		fields := strings.Fields(cmdLine)
-		if len(fields) == 0 {
-			return ShellResult{}, fmt.Errorf("fabrik: empty shell command")
-		}
-		cmd = exec.CommandContext(ctx, fields[0], fields[1:]...)
+	cmd := newShellCmd(ctx, cmdLine, rtkBin)
+	if cmd == nil {
+		return ShellResult{}, fmt.Errorf("fabrik: empty shell command")
 	}
 	if strings.TrimSpace(req.Dir) != "" {
 		cmd.Dir = filepath.Clean(req.Dir)
 	}
-	cmd.Env = os.Environ()
-	for k, v := range req.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	iexec.HideWindow(cmd)
+	baseEnv := os.Environ()
+	if rtkBin != "" {
+		baseEnv = rtk.PrependPathEnv(baseEnv, rtkBin)
 	}
+	if len(req.Env) > 0 {
+		extra := make([]string, 0, len(req.Env))
+		for k, v := range req.Env {
+			extra = append(extra, k+"="+v)
+		}
+		baseEnv = iexec.MergeEnv(baseEnv, extra)
+	}
+	cmd.Env = baseEnv
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -84,13 +130,14 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 	if err != nil {
 		return ShellResult{}, err
 	}
-	defer null.Close()
+	defer closeQuiet(null)
 	cmd.Stdin = null
 	err = cmd.Run()
 	code := 0
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.ExitCode()
 		} else {
 			return ShellResult{}, err
 		}
@@ -123,7 +170,7 @@ func RunHTTP(ctx context.Context, req HTTPRequest) (HTTPResult, error) {
 	if err != nil {
 		return HTTPResult{}, err
 	}
-	defer res.Body.Close()
+	defer closeQuiet(res.Body)
 	b, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
 		return HTTPResult{}, err

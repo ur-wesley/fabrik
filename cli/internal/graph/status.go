@@ -11,6 +11,7 @@ import (
 // RepoStatus is status health for repoRoot. Legacy schema stores return
 // needs_fresh instead of an Open error (graph status / GUI banner).
 func RepoStatus(ctx context.Context, repoRoot string) (StatusResult, error) {
+	//nolint:contextcheck // RequireRepo has no ctx API.
 	root, err := store.RequireRepo(repoRoot)
 	if err != nil {
 		return StatusResult{}, err
@@ -26,7 +27,7 @@ func RepoStatus(ctx context.Context, repoRoot string) (StatusResult, error) {
 		}
 		return StatusResult{}, err
 	}
-	defer db.Close()
+	defer closeGraphDB(db)
 	return db.Status(ctx)
 }
 
@@ -39,18 +40,24 @@ func (d *DB) Status(ctx context.Context) (StatusResult, error) {
 		return StatusResult{Indexed: false, SchemaVersion: SchemaVersion}, nil
 	}
 	res := StatusResult{Indexed: true, SchemaVersion: SchemaVersion}
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM files`).Scan(&res.Files); err != nil {
-		return StatusResult{}, err
+	if countErr := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM files`).Scan(&res.Files); countErr != nil {
+		return StatusResult{}, countErr
 	}
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&res.Symbols); err != nil {
-		return StatusResult{}, err
+	if countErr := d.sql.QueryRowContext(
+		ctx, `SELECT COUNT(*) FROM nodes WHERE kind != 'file'`,
+	).Scan(&res.Symbols); countErr != nil {
+		return StatusResult{}, countErr
 	}
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges`).Scan(&res.Edges); err != nil {
-		return StatusResult{}, err
+	if countErr := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges`).Scan(&res.Edges); countErr != nil {
+		return StatusResult{}, countErr
 	}
 	res.FTSOk = d.ftsHealthy(ctx, res.Symbols)
-	res.Communities, _ = countAll(ctx, d, `SELECT COUNT(*) FROM communities`)
-	res.Processes, _ = countAll(ctx, d, `SELECT COUNT(*) FROM processes`)
+	if n, countErr := countAll(ctx, d, `SELECT COUNT(*) FROM communities`); countErr == nil {
+		res.Communities = n
+	}
+	if n, countErr := countAll(ctx, d, `SELECT COUNT(*) FROM processes`); countErr == nil {
+		res.Processes = n
+	}
 	stale, err := d.countStale(ctx)
 	if err != nil {
 		return StatusResult{}, err
@@ -58,9 +65,12 @@ func (d *DB) Status(ctx context.Context) (StatusResult, error) {
 	res.StaleFiles = stale
 	res.Stale = stale > 0
 	var last string
-	_ = d.sql.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'last_build'`).Scan(&last)
+	lastQuery := `SELECT value FROM meta WHERE key = 'last_build'`
+	if queryErr := d.sql.QueryRowContext(ctx, lastQuery).Scan(&last); queryErr != nil {
+		last = ""
+	}
 	if last != "" {
-		if unix, err := parseUnix(last); err == nil {
+		if unix, parseErr := parseUnix(last); parseErr == nil {
 			res.LastBuildAt = unix.UTC().Format(time.RFC3339)
 		} else {
 			res.LastBuildAt = last

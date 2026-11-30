@@ -9,9 +9,13 @@ import (
 // persistStruct writes inherits/implements/member edges (textual targets
 // bound via the symbol index; unresolvable dropped). scope mirrors
 // persistCalls.
-func (d *DB) persistStruct(ctx context.Context, extracts map[string]fileExtract, idx *resolveIndex, _ map[string]*LangStats, scope map[string]bool) error {
+func (d *DB) persistStruct(
+	ctx context.Context, extracts map[string]fileExtract, idx *resolveIndex,
+	_ map[string]*LangStats, scope map[string]bool,
+) error {
 	if scope == nil {
-		if _, err := d.sql.ExecContext(ctx, `DELETE FROM edges WHERE kind IN ('inherits','implements','member')`); err != nil {
+		const delStruct = `DELETE FROM edges WHERE kind IN ('inherits','implements','member')`
+		if _, err := d.sql.ExecContext(ctx, delStruct); err != nil {
 			return err
 		}
 	} else {
@@ -55,14 +59,14 @@ func (d *DB) persistStruct(ctx context.Context, extracts map[string]fileExtract,
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO edges (src, dst, kind, confidence, weight, candidates, line)
 		VALUES (?, ?, ?, ?, ?, 1, ?)`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt)
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.src, r.dst, r.kind, r.conf, edgeWeight(r.conf), 1, r.line); err != nil {
 			return err
@@ -112,14 +116,14 @@ func (d *DB) persistRoutes(ctx context.Context, extracts map[string]fileExtract,
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO routes (path_pattern, method, handler_id, framework)
 		VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt)
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.pattern, r.method, r.handler, r.fw); err != nil {
 			return err
@@ -150,10 +154,12 @@ func (d *DB) deleteScopedEdges(ctx context.Context, scope map[string]bool, kind 
 	for _, batch := range chunkStrings(srcs, 900) {
 		ph, args := inClauseArgs(batch)
 		prefixed := append([]any{kind}, args...)
-		if _, err := d.sql.ExecContext(ctx, `DELETE FROM edge_candidates WHERE kind = ? AND src IN (`+ph+`)`, prefixed...); err != nil {
+		const delCand = `DELETE FROM edge_candidates WHERE kind = ? AND src IN (`
+		if _, err := d.sql.ExecContext(ctx, delCand+ph+`)`, prefixed...); err != nil {
 			return err
 		}
-		if _, err := d.sql.ExecContext(ctx, `DELETE FROM edges WHERE kind = ? AND src IN (`+ph+`)`, prefixed...); err != nil {
+		const delEdge = `DELETE FROM edges WHERE kind = ? AND src IN (`
+		if _, err := d.sql.ExecContext(ctx, delEdge+ph+`)`, prefixed...); err != nil {
 			return err
 		}
 	}
@@ -171,6 +177,7 @@ func (d *DB) deleteScopedRoutes(ctx context.Context, scope map[string]bool) erro
 	}
 	for _, batch := range chunkStrings(handlers, 900) {
 		ph, args := inClauseArgs(batch)
+		//nolint:gosec // G202: ph is a generated placeholder list.
 		if _, err := d.sql.ExecContext(ctx, `DELETE FROM routes WHERE handler_id IN (`+ph+`)`, args...); err != nil {
 			return err
 		}

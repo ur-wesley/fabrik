@@ -86,7 +86,8 @@ func StoreErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	if _, ok := err.(*sqlmigrate.ErrSchemaNewer); ok {
+	var schemaNewer *sqlmigrate.ErrSchemaNewer
+	if errors.As(err, &schemaNewer) {
 		return err
 	}
 	return fmt.Errorf("fabrik: store: %w", err)

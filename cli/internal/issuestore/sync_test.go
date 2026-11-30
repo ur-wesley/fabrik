@@ -28,11 +28,11 @@ func writeSnapshot(t *testing.T, st *Store, ctx context.Context, path string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	f, err := os.Create(path)
 	require.NoError(t, err)
-	defer f.Close()
+	defer closeQuiet(f)
 	enc := json.NewEncoder(f)
 	for _, iss := range issues {
-		notes, err := st.IssueNotes(ctx, iss.ID)
-		require.NoError(t, err)
+		notes, nerr := st.IssueNotes(ctx, iss.ID)
+		require.NoError(t, nerr)
 		for i := range notes {
 			notes[i].IssueID = iss.ID
 		}
@@ -60,7 +60,7 @@ func TestImportLastWriteWinsOrderIndependent(t *testing.T) {
 	build := func(t *testing.T, dir string) (*Store, string, string) {
 		st, err := Open(ctx, dir)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = st.Close() })
+		t.Cleanup(func() { closeQuiet(st) })
 		blocker, err := st.Create(ctx, CreateInput{Title: "Blocker", Priority: &p2, Kind: "task"})
 		require.NoError(t, err)
 		blocked, err := st.Create(ctx, CreateInput{Title: "Blocked v1", Priority: &p2, Kind: "task"})
@@ -105,17 +105,17 @@ func TestImportLastWriteWinsOrderIndependent(t *testing.T) {
 
 	merge := func(t *testing.T, first, second string) Issue {
 		dir := t.TempDir()
-		st, err := Open(ctx, dir)
-		require.NoError(t, err)
-		defer st.Close()
-		r1, err := st.ImportFile(ctx, first)
-		require.NoError(t, err)
+		mst, merr := Open(ctx, dir)
+		require.NoError(t, merr)
+		defer closeQuiet(mst)
+		r1, merr := mst.ImportFile(ctx, first)
+		require.NoError(t, merr)
 		require.Equal(t, 2, r1.Issues)
-		r2, err := st.ImportFile(ctx, second)
-		require.NoError(t, err)
+		r2, merr := mst.ImportFile(ctx, second)
+		require.NoError(t, merr)
 		_ = r2
-		got, err := st.Show(ctx, blockedID)
-		require.NoError(t, err)
+		got, merr := mst.Show(ctx, blockedID)
+		require.NoError(t, merr)
 		return got
 	}
 
@@ -136,7 +136,7 @@ func TestImportLastWriteWinsOrderIndependent(t *testing.T) {
 	dir := t.TempDir()
 	st, err := Open(ctx, dir)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 	_, err = st.ImportFile(ctx, snapB)
 	require.NoError(t, err)
 	r, err := st.ImportFile(ctx, snapB)
@@ -156,7 +156,7 @@ func TestImportViaGitPlusJSONL(t *testing.T) {
 	ctx := context.Background()
 	runGit := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(context.Background(), "git", args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(),
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
@@ -191,7 +191,7 @@ func TestImportViaGitPlusJSONL(t *testing.T) {
 	runGit(t.TempDir(), "clone", repoA, repoB)
 	stB, err := Open(ctx, repoB)
 	require.NoError(t, err)
-	defer stB.Close()
+	defer closeQuiet(stB)
 	res, err := stB.ImportFile(ctx, filepath.Join(repoB, ".fabrik", "export", "issues.jsonl"))
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Issues)

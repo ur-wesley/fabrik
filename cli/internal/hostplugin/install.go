@@ -17,7 +17,6 @@ import (
 const PluginVersion = "0.3.0"
 
 func Install(ctx context.Context, selectedApps []string, repoAbs string, dryRun bool, out io.Writer) error {
-	_ = ctx
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -37,7 +36,7 @@ func Install(ctx context.Context, selectedApps []string, repoAbs string, dryRun 
 		for _, dest := range h.publish(home, staging) {
 			if filepath.Clean(dest) == filepath.Clean(staging) {
 				if dryRun {
-					fmt.Fprintf(out, "dry-run: materialize %s\n", staging)
+					reportf(out, "dry-run: materialize %s\n", staging)
 				}
 				continue
 			}
@@ -45,34 +44,45 @@ func Install(ctx context.Context, selectedApps []string, repoAbs string, dryRun 
 				return err
 			}
 		}
-		if err := h.afterPublish(home, repoAbs, staging, dryRun, out, w); err != nil {
+		if err := h.afterPublish(ctx, home, repoAbs, staging, dryRun, out, w); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "plugin %s %s installed\n", h.name, PluginVersion)
+		reportf(out, "plugin %s %s installed\n", h.name, PluginVersion)
 	}
 	return nil
 }
 
 type hostInstaller struct {
-	name string
-	build func(staging, repoAbs string, w writeSink) error
-	publish func(home, staging string) []string
-	afterPublish func(home, repoAbs, staging string, dryRun bool, out io.Writer, w writeSink) error
+	build        func(staging, repoAbs string, w writeSink) error
+	publish      func(home, staging string) []string
+	afterPublish func(ctx context.Context, home, repoAbs, staging string, dryRun bool, out io.Writer, w writeSink) error
+	name         string
 }
 
 func installHosts(selected []string) []hostInstaller {
 	var out []hostInstaller
 	if apps.Contains(selected, apps.Cursor) {
-		out = append(out, hostInstaller{name: "cursor", build: buildCursor, publish: publishCursor, afterPublish: func(string, string, string, bool, io.Writer, writeSink) error { return nil }})
+		out = append(out, hostInstaller{
+			name: "cursor", build: buildCursor, publish: publishCursor,
+			afterPublish: func(context.Context, string, string, string, bool, io.Writer, writeSink) error { return nil },
+		})
 	}
 	if apps.Contains(selected, apps.Pi) {
-		out = append(out, hostInstaller{name: "pi", build: buildPi, publish: publishPi, afterPublish: afterPublishPi})
+		out = append(out, hostInstaller{
+			name: "pi", build: buildPi, publish: publishPi, afterPublish: afterPublishPi,
+		})
 	}
 	if apps.Contains(selected, apps.OpenCode) {
-		out = append(out, hostInstaller{name: "opencode", build: buildOpenCode, publish: publishOpenCode, afterPublish: afterPublishOpenCode})
+		out = append(out, hostInstaller{
+			name: "opencode", build: buildOpenCode,
+			publish: publishOpenCode, afterPublish: afterPublishOpenCode,
+		})
 	}
 	if apps.Contains(selected, apps.Antigravity) || apps.Contains(selected, apps.Gemini) {
-		out = append(out, hostInstaller{name: "antigravity", build: buildAntigravity, publish: publishAntigravity, afterPublish: afterPublishAntigravity})
+		out = append(out, hostInstaller{
+			name: "antigravity", build: buildAntigravity,
+			publish: publishAntigravity, afterPublish: afterPublishAntigravity,
+		})
 	}
 	return out
 }
@@ -295,17 +305,17 @@ func antigravityMCPJSON() string {
 
 func patchJSONFile(path string, mutate func(map[string]any), dry bool, out io.Writer) error {
 	if dry {
-		fmt.Fprintf(out, "dry-run: patch %s\n", path)
+		reportf(out, "dry-run: patch %s\n", path)
 		return nil
 	}
 	var root map[string]any
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // path is a known settings/config file
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if len(strings.TrimSpace(string(data))) > 0 {
-		if err := json.Unmarshal(data, &root); err != nil {
-			return err
+		if uerr := json.Unmarshal(data, &root); uerr != nil {
+			return uerr
 		}
 	}
 	if root == nil {
@@ -317,8 +327,8 @@ func patchJSONFile(path string, mutate func(map[string]any), dry bool, out io.Wr
 		return err
 	}
 	outBytes = append(outBytes, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(path, outBytes, 0o644)
+	return os.WriteFile(path, outBytes, 0o600)
 }

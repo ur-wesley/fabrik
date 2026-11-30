@@ -31,21 +31,35 @@ const (
 // CopyFile copies src to dst, creating parent dirs (DirPerm) as needed and
 // creating/truncating dst with mode. A missing src is an error.
 func CopyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
+	cleanSrc := filepath.Clean(src)
+	//nolint:gosec // G304: explicit copy source, cleaned
+	in, err := os.Open(cleanSrc)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), DirPerm); err != nil {
-		return err
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			return
+		}
+	}()
+	if mkdirErr := os.MkdirAll(filepath.Dir(dst), DirPerm); mkdirErr != nil {
+		return mkdirErr
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
-		return err
+	cleanDst := filepath.Clean(dst)
+	openFlags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	//nolint:gosec // G304: explicit copy dest, cleaned
+	out, openErr := os.OpenFile(cleanDst, openFlags, mode)
+	if openErr != nil {
+		return openErr
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
+	if _, copyErr := io.Copy(out, in); copyErr != nil {
+		if cerr := out.Close(); cerr != nil {
+			return cerr
+		}
+		return copyErr
 	}
-	return out.Close()
+	if closeErr := out.Close(); closeErr != nil {
+		return closeErr
+	}
+	return nil
 }

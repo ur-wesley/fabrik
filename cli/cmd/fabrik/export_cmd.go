@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -20,7 +19,7 @@ func newExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			count, err := export.Issues(cmd.Context(), st)
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -32,7 +31,7 @@ func newExportCmd() *cobra.Command {
 					"path_issues": path,
 				})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "exported %d issues\n", count)
+			writeOut(cmd, "exported %d issues\n", count)
 			return nil
 		},
 	}

@@ -24,7 +24,7 @@ func TestPolyglotBuild(t *testing.T) {
 	require.NoError(t, st.Close())
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 	br, berr := db.Build(context.Background())
 	require.NoError(t, berr)
 	require.GreaterOrEqual(t, br.Parsed, 10)
@@ -32,34 +32,36 @@ func TestPolyglotBuild(t *testing.T) {
 	// 1. All 7 spec langs produce symbol nodes.
 	for _, lang := range []string{"go", "typescript", "tsx", "javascript", "jsx", "python", "rust"} {
 		var n int
-		require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM nodes WHERE kind != 'file' AND lang = ?`, lang).Scan(&n))
+		require.NoError(t, db.sql.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM nodes WHERE kind != 'file' AND lang = ?`, lang).Scan(&n))
 		assert.GreaterOrEqual(t, n, 1, "lang must contribute symbols "+lang)
 	}
 
 	// 2. TS path-alias import resolves to a repo file edge.
 	var aliasEdges int
-	require.NoError(t, db.sql.QueryRow(`
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `
 		SELECT COUNT(*) FROM edges
 		WHERE kind = 'imports' AND dst LIKE '%ui/widget.ts'`).Scan(&aliasEdges))
 	assert.GreaterOrEqual(t, aliasEdges, 1, "tsconfig @ui/* alias must resolve")
 
 	// 3. Rust implements edge from trait impl.
 	var implEdges int
-	require.NoError(t, db.sql.QueryRow(`
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `
 		SELECT COUNT(*) FROM edges WHERE kind = 'implements'`).Scan(&implEdges))
 	assert.GreaterOrEqual(t, implEdges, 1, "Rust impl Trait for Type must emit implements")
 
 	// 4. Ambiguous SameName: candidates rows at half weight.
 	var ambEdges int
-	require.NoError(t, db.sql.QueryRow(`
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `
 		SELECT COUNT(*) FROM edges WHERE confidence = 'ambiguous' AND candidates > 1`).Scan(&ambEdges))
 	assert.GreaterOrEqual(t, ambEdges, 1, "duplicate short names must yield ambiguous edges")
 	var halfWeight int
-	require.NoError(t, db.sql.QueryRow(`
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `
 		SELECT COUNT(*) FROM edges WHERE confidence = 'ambiguous' AND weight = 0.5`).Scan(&halfWeight))
 	assert.Equal(t, ambEdges, halfWeight, "ambiguous edges carry half weight")
 	var candRows int
-	require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM edge_candidates`).Scan(&candRows))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM edge_candidates`).Scan(&candRows))
 	assert.GreaterOrEqual(t, candRows, ambEdges, "ambiguous edges carry candidate rows")
 	// 5. Per-lang stats + warn list in build JSON.
 	for _, lang := range []string{"go", "typescript", "python", "rust"} {
@@ -72,28 +74,35 @@ func TestPolyglotBuild(t *testing.T) {
 	// 6. Nodes carry signature/endline (Go fixture is exact).
 	var sig string
 	var endline int
-	require.NoError(t, db.sql.QueryRow(`
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `
 		SELECT signature, endline FROM nodes WHERE id = 'sym:store.go:Counter.Inc'`).Scan(&sig, &endline))
 	assert.Contains(t, sig, "Inc")
 	assert.Greater(t, endline, 0)
 
 	// 7. Determinism: rebuild on the same tree yields identical rows.
 	type row struct {
-		id, kind, name, path, sig, lang string
-		line, end                       int
-		doc                             string
+		id   string
+		kind string
+		name string
+		path string
+		sig  string
+		lang string
+		doc  string
+		line int
+		end  int
 	}
 	snap := func() []row {
-		rows, err := db.sql.Query(`SELECT id, kind, name, path, signature, lang, line, endline, doc FROM nodes ORDER BY id`)
-		require.NoError(t, err)
-		defer rows.Close()
+		snapRows, snapErr := db.sql.QueryContext(context.Background(),
+			`SELECT id, kind, name, path, signature, lang, line, endline, doc FROM nodes ORDER BY id`)
+		require.NoError(t, snapErr)
+		defer closeRows(snapRows)
 		var out []row
-		for rows.Next() {
+		for snapRows.Next() {
 			var r row
-			require.NoError(t, rows.Scan(&r.id, &r.kind, &r.name, &r.path, &r.sig, &r.lang, &r.line, &r.end, &r.doc))
+			require.NoError(t, snapRows.Scan(&r.id, &r.kind, &r.name, &r.path, &r.sig, &r.lang, &r.line, &r.end, &r.doc))
 			out = append(out, r)
 		}
-		require.NoError(t, rows.Err())
+		require.NoError(t, snapRows.Err())
 		return out
 	}
 	type erow struct {
@@ -102,16 +111,17 @@ func TestPolyglotBuild(t *testing.T) {
 		n, l       int
 	}
 	esnap := func() []erow {
-		rows, err := db.sql.Query(`SELECT src, dst, kind, confidence, weight, candidates, line FROM edges ORDER BY src, dst, kind`)
-		require.NoError(t, err)
-		defer rows.Close()
+		edgeRows, edgeErr := db.sql.QueryContext(context.Background(),
+			`SELECT src, dst, kind, confidence, weight, candidates, line FROM edges ORDER BY src, dst, kind`)
+		require.NoError(t, edgeErr)
+		defer closeRows(edgeRows)
 		var out []erow
-		for rows.Next() {
+		for edgeRows.Next() {
 			var r erow
-			require.NoError(t, rows.Scan(&r.s, &r.d, &r.k, &r.c, &r.w, &r.n, &r.l))
+			require.NoError(t, edgeRows.Scan(&r.s, &r.d, &r.k, &r.c, &r.w, &r.n, &r.l))
 			out = append(out, r)
 		}
-		require.NoError(t, rows.Err())
+		require.NoError(t, edgeRows.Err())
 		return out
 	}
 	nodes1, edges1 := snap(), esnap()
@@ -133,7 +143,7 @@ func TestPolyglotParseFailureNeverFails(t *testing.T) {
 	require.NoError(t, writeFile(dir, "broken2.py", "def broken(:\n  ???"))
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 	r, err := db.Build(context.Background())
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, r.Parsed, 10)

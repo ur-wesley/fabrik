@@ -20,28 +20,28 @@ func newListCmd() *cobra.Command {
 			switch args[0] {
 			case "skills":
 				for _, n := range skillNames() {
-					fmt.Fprintln(out, n)
+					writeOutLnTo(out, n)
 				}
 				return nil
 			case "agents":
 				for _, n := range agentNames() {
-					fmt.Fprintln(out, n)
+					writeOutLnTo(out, n)
 				}
 				return nil
 			case "all":
 				for _, k := range showKeys {
 					if k == "prompt" {
-						fmt.Fprintln(out, "prompt plan")
-						fmt.Fprintln(out, "prompt build")
+						writeOutLnTo(out, "prompt plan")
+						writeOutLnTo(out, "prompt build")
 						continue
 					}
-					fmt.Fprintln(out, k)
+					writeOutLnTo(out, k)
 				}
 				for _, n := range skillNames() {
-					fmt.Fprintln(out, "skill "+n)
+					writeOutLnTo(out, "skill "+n)
 				}
 				for _, n := range agentNames() {
-					fmt.Fprintln(out, "agent "+n)
+					writeOutLnTo(out, "agent "+n)
 				}
 				return nil
 			}

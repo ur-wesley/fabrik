@@ -77,7 +77,10 @@ func registerMemory(r *Registry) {
 			if err != nil {
 				return nil, nil, err
 			}
-			undo := mustOpCall("memory.delete", map[string]string{"id": o.ID})
+			undo, err := newOpCall("memory.delete", map[string]string{"id": o.ID})
+			if err != nil {
+				return nil, nil, err
+			}
 			return o, undo, nil
 		},
 	})

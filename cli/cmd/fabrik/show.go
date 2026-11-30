@@ -10,7 +10,11 @@ import (
 )
 
 // showKeys lists the fixed single-word show keys (skill/agent/prompt take a second arg).
-var showKeys = []string{"workflow", "context", "config", "readme", "skills-index", "styleguide", "prompt", "skill", "agent"}
+//
+//nolint:gochecknoglobals // cobra command catalog: fixed list shared by help and validation.
+var showKeys = []string{
+	"workflow", "context", "config", "readme", "skills-index", "styleguide", "prompt", "skill", "agent",
+}
 
 // nameRe allows only safe skill/agent names (no traversal, no flags, no spaces).
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -31,7 +35,7 @@ skills-index, styleguide, prompt <plan|build>, skill <name>, agent <name>.`,
 			if rerr != nil {
 				return fmt.Errorf("unknown key %q: %s", strings.Join(args, " "), validShowKeys())
 			}
-			fmt.Fprint(cmd.OutOrStdout(), content)
+			writeOutTo(cmd.OutOrStdout(), "%s", content)
 			return nil
 		},
 	}

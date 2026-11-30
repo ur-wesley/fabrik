@@ -28,7 +28,7 @@ func Read(path string) (string, error) {
 func MustRead(path string) string {
 	s, err := Read(path)
 	if err != nil {
-		panic(err)
+		panic(err) //nolint:forbidigo // MustRead panics by design on missing embedded template.
 	}
 	return s
 }
@@ -36,12 +36,15 @@ func MustRead(path string) string {
 // List returns embedded paths under dir.
 func List(dir string) []string {
 	var out []string
-	_ = fs.WalkDir(files, dir, func(p string, d fs.DirEntry, err error) error {
+	if err := fs.WalkDir(files, dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			out = append(out, p)
 		}
 		return nil
-	})
+	}); err != nil {
+		// Embedded FS is compile-time; return partial list on unexpected error.
+		return out
+	}
 	return out
 }
 

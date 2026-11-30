@@ -195,7 +195,7 @@ func TestExportImportRoundtripAndLegacyV2JSONL(t *testing.T) {
 	dir := t.TempDir()
 	st, err := Open(ctx, dir)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 
 	epic, err := st.Create(ctx, CreateInput{
 		Title:    "Epic A",
@@ -221,7 +221,7 @@ func TestExportImportRoundtripAndLegacyV2JSONL(t *testing.T) {
 	dir2 := t.TempDir()
 	st2, err := Open(ctx, dir2)
 	require.NoError(t, err)
-	defer st2.Close()
+	defer closeQuiet(st2)
 	res, err := st2.ImportFile(ctx, st.ExportPath())
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Issues)
@@ -257,7 +257,7 @@ func TestExportImportRoundtripAndLegacyV2JSONL(t *testing.T) {
 	dir3 := t.TempDir()
 	st3, err := Open(ctx, dir3)
 	require.NoError(t, err)
-	defer st3.Close()
+	defer closeQuiet(st3)
 	resLegacy, err := st3.ImportFile(ctx, legacyPath)
 	require.NoError(t, err)
 	assert.Equal(t, 1, resLegacy.Issues)

@@ -30,19 +30,19 @@ func edgeWeight(confidence string) float64 {
 }
 
 type fileState struct {
-	mtime int64
-	size  int64
 	hash  string
 	pkg   string
+	mtime int64
+	size  int64
 }
 
 type fileRowInput struct {
 	rel   string
 	lang  string
-	mtime int64
-	size  int64
 	hash  string
 	pkg   string
+	mtime int64
+	size  int64
 	dirty int
 }
 
@@ -53,12 +53,12 @@ func (d *DB) loadFileRows(ctx context.Context) (map[string]fileState, error) {
 		// Pre-fresh stores lack ret/pkg/file_imports: fall back to the
 		// hash-less shape instead of failing the build.
 		if rows2, err2 := d.sql.QueryContext(ctx, `SELECT path, mtime, size, hash FROM files`); err2 == nil {
-			defer rows2.Close()
+			defer closeRows(rows2)
 			for rows2.Next() {
 				var p string
 				var fs fileState
-				if err := rows2.Scan(&p, &fs.mtime, &fs.size, &fs.hash); err != nil {
-					return nil, err
+				if scanErr := rows2.Scan(&p, &fs.mtime, &fs.size, &fs.hash); scanErr != nil {
+					return nil, scanErr
 				}
 				out[p] = fs
 			}
@@ -66,7 +66,7 @@ func (d *DB) loadFileRows(ctx context.Context) (map[string]fileState, error) {
 		}
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var p string
 		var fs fileState
@@ -96,6 +96,7 @@ func initImportMap(repo string) (importMap, string) {
 		pyPkg:           map[string]bool{},
 		rsMod:           map[string][]string{},
 	}
+	//nolint:gosec // G304: fixed go.mod joined to the repo root.
 	if data, err := os.ReadFile(filepath.Join(repo, "go.mod")); err == nil {
 		if mf, err := modfile.Parse("go.mod", data, nil); err == nil && mf.Module != nil {
 			m.goModule = mf.Module.Mod.Path
@@ -104,15 +105,6 @@ func initImportMap(repo string) (importMap, string) {
 	aliases, warn := loadTSAliases(repo)
 	m.tsAlias = aliases
 	return m, warn
-}
-
-// buildImportMapFromExtracts is the full-build import map that reuses the
-// already-parsed extracts (fresh.go): repo-wide tables need file-exists
-// probes only, and per-file extracts feed alias/re-export binds without
-// a second source read.
-func buildImportMapFromExtracts(repo string, indexed []string, extracts map[string]fileExtract) importMap {
-	m, _ := initImportMapWithWarn(repo, indexed, extracts)
-	return m
 }
 
 func initImportMapWithWarn(repo string, indexed []string, extracts map[string]fileExtract) (importMap, string) {
@@ -257,8 +249,7 @@ func (d *DB) loadFileStates(ctx context.Context) (map[string]fileState, error) {
 // RefreshStale is kept for API compatibility but is a no-op by design:
 // reads never auto-heal (spec section 5: stale surfaces as stale_warn,
 // never as a hidden write). Use Build, CheckStale, or RepairFTS explicitly.
-func (d *DB) RefreshStale(ctx context.Context) error {
-	_ = ctx
+func (d *DB) RefreshStale(_ context.Context) error {
 	return nil
 }
 
@@ -276,7 +267,7 @@ func (d *DB) deleteFile(ctx context.Context, rel string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	if err := d.purgePath(ctx, tx, rel); err != nil {
 		return err
 	}
@@ -292,30 +283,30 @@ func (d *DB) purgePath(ctx context.Context, tx *sql.Tx, rel string) error {
 		return err
 	}
 	var ids []string
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return scanErr
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return rowsErr
 	}
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM edge_candidates WHERE src = ? OR dst = ?`, id, id); err != nil {
-			return err
+		if _, execErr := tx.ExecContext(ctx, `DELETE FROM edge_candidates WHERE src = ? OR dst = ?`, id, id); execErr != nil {
+			return execErr
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE src = ? OR dst = ?`, id, id); err != nil {
-			return err
+		if _, execErr := tx.ExecContext(ctx, `DELETE FROM edges WHERE src = ? OR dst = ?`, id, id); execErr != nil {
+			return execErr
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM trigrams WHERE symbol_id = ?`, id); err != nil {
-			return err
+		if _, execErr := tx.ExecContext(ctx, `DELETE FROM trigrams WHERE symbol_id = ?`, id); execErr != nil {
+			return execErr
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM file_imports WHERE path = ?`, rel); err != nil {
-		return err
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM file_imports WHERE path = ?`, rel); execErr != nil {
+		return execErr
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE path = ?`, rel)
 	return err

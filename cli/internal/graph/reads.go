@@ -64,7 +64,7 @@ func (d *DB) resolveSymbolID(ctx context.Context, symbol string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var exact, qual, shrt []string
 	for rows.Next() {
 		var id, path, name string
@@ -128,7 +128,7 @@ func (d *DB) resolveSymbolBest(ctx context.Context, symbol string) (string, erro
 	if qerr != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -163,7 +163,9 @@ func (d *DB) logRead(ctx context.Context, tool, query string, ms int64, hits int
 // spec 1.4).
 func (d *DB) QueryLogCount(ctx context.Context) int {
 	var n int
-	_ = d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM query_log`).Scan(&n)
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM query_log`).Scan(&n); err != nil {
+		return 0
+	}
 	return n
 }
 
@@ -186,16 +188,16 @@ func edgeTuples(edges []Edge) []EdgeTuple {
 	return out
 }
 
-func startRead() time.Time { return time.Now() }
-
 func sinceMS(t time.Time) int64 { return time.Since(t).Milliseconds() }
 
 // nodePR loads pagerank + godnode + community for ranking/blast decisions
 // without a full node load.
 func (d *DB) nodePR(ctx context.Context, id string) (pr float64, god, community int) {
-	_ = d.sql.QueryRowContext(ctx,
+	if err := d.sql.QueryRowContext(ctx,
 		`SELECT pagerank, godnode, COALESCE(community, 0) FROM nodes WHERE id = ?`, id).
-		Scan(&pr, &god, &community)
+		Scan(&pr, &god, &community); err != nil {
+		return 0, 0, 0
+	}
 	return pr, god, community
 }
 
@@ -209,7 +211,7 @@ func (d *DB) procsForNode(ctx context.Context, id string) []C360Process {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []C360Process
 	for rows.Next() {
 		var p C360Process
@@ -217,6 +219,9 @@ func (d *DB) procsForNode(ctx context.Context, id string) []C360Process {
 			return out
 		}
 		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return out
 	}
 	return out
 }
@@ -229,7 +234,7 @@ func detectProcsForNode(ctx context.Context, d *DB, id string) []DetectProcess {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []DetectProcess
 	for rows.Next() {
 		var p DetectProcess
@@ -237,6 +242,9 @@ func detectProcsForNode(ctx context.Context, d *DB, id string) []DetectProcess {
 			return out
 		}
 		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return out
 	}
 	return out
 }
@@ -262,7 +270,7 @@ func (d *DB) communityInfo(ctx context.Context, cid int) *C360Community {
 	if err != nil {
 		return &c
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var n CompactNode
 		var sig sql.NullString
@@ -277,6 +285,12 @@ func (d *DB) communityInfo(ctx context.Context, cid int) *C360Community {
 			}
 		}
 		c.Members = append(c.Members, n)
+	}
+	if err := rows.Err(); err != nil {
+		if c.Members == nil {
+			c.Members = []CompactNode{}
+		}
+		return &c
 	}
 	if c.Members == nil {
 		c.Members = []CompactNode{}
@@ -294,6 +308,7 @@ func (d *DB) snippetForNode(ctx context.Context, id string) string {
 		Scan(&rel, &line, &endline); err != nil {
 		return ""
 	}
+	//nolint:gosec // G304: rel is from our node store.
 	data, err := os.ReadFile(filepath.Join(d.Repo, rel))
 	if err != nil {
 		return ""
@@ -337,13 +352,14 @@ func (d *DB) edgesAmong(ctx context.Context, ids []string) ([]Edge, error) {
 	for _, id := range ids {
 		args = append(args, id)
 	}
+	//nolint:gosec // G202: placeholders is a generated list.
 	rows, err := d.sql.QueryContext(ctx, `
 		SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
 		WHERE src IN (`+placeholders+`) AND (dst = '' OR dst IN (`+placeholders+`))`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []Edge
 	seen := map[string]bool{}
 	for rows.Next() {

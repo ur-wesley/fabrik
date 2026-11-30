@@ -44,15 +44,15 @@ func writeIssuesJSONL(ctx context.Context, st Store) (int, error) {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
 	dir := filepath.Join(st.RepoPath(), ".fabrik", "export")
-	if err := os.MkdirAll(dir, fileutil.DirPerm); err != nil {
-		return 0, err
+	if merr := os.MkdirAll(dir, fileutil.DirPerm); merr != nil {
+		return 0, merr
 	}
 	path := filepath.Join(dir, "issues.jsonl")
-	f, err := os.Create(path)
+	f, err := os.Create(filepath.Clean(path)) //nolint:gosec // path built from repo root + fixed filename
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer closeQuiet(f)
 	enc := json.NewEncoder(f)
 	for _, iss := range issues {
 		notes, err := st.IssueNotes(ctx, iss.ID)

@@ -5,15 +5,18 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
@@ -27,69 +30,33 @@ type siteNavItem struct {
 	Number   string
 	Title    string
 	Href     string
+	Children []siteNavItem
 	Active   bool
 	Open     bool
-	Children []siteNavItem
 }
 
 type sitePageData struct {
-	PageTitle       string
-	RepoName        string
-	Version         string
+	Prev            *siteNavItem
+	Next            *siteNavItem
+	FabrikVersion   string
 	GitBadge        string
 	GeneratedAt     string
 	Generator       string
-	FabrikVersion   string
+	PageTitle       string
 	RelRoot         string
-	Nav             []siteNavItem
 	BodyHTML        template.HTML
-	TOC             []HeadingLink
-	Prev            *siteNavItem
-	Next            *siteNavItem
+	Version         string
+	RepoName        string
 	SearchIndexJSON template.JS
+	Nav             []siteNavItem
+	TOC             []HeadingLink
 }
 
 // ExportSite renders the GitBook-style static HTML wiki + search-index.json into siteDir.
 func ExportSite(_ context.Context, manifest Manifest, pageContents map[string]string, siteDir string) error {
-	tmplRaw, err := siteAssets.ReadFile("assets/page.html")
+	tmpl, searchBytes, err := writeSiteStatic(siteDir, manifest, pageContents)
 	if err != nil {
 		return err
-	}
-	cssRaw, err := siteAssets.ReadFile("assets/app.css")
-	if err != nil {
-		return err
-	}
-	jsRaw, err := siteAssets.ReadFile("assets/app.js")
-	if err != nil {
-		return err
-	}
-	tmpl, err := template.New("page").Parse(string(tmplRaw))
-	if err != nil {
-		return err
-	}
-
-	if err := writeAtomic(filepath.Join(siteDir, "app.css"), cssRaw); err != nil {
-		return err
-	}
-	if err := writeAtomic(filepath.Join(siteDir, "app.js"), jsRaw); err != nil {
-		return err
-	}
-
-	entries := BuildStaticSearchEntries(manifest.Pages, pageContents, manifest.Capabilities)
-	searchBytes, err := json.Marshal(entries)
-	if err != nil {
-		return err
-	}
-	if err := writeAtomic(filepath.Join(siteDir, "search-index.json"), searchBytes); err != nil {
-		return err
-	}
-
-	// Copy machine files into siteDir so relative links in static site resolve cleanly.
-	wikiDir := filepath.Dir(siteDir)
-	for _, mf := range []string{"llms.txt", "llms-full.txt", "manifest.json"} {
-		if data, rerr := os.ReadFile(filepath.Join(wikiDir, mf)); rerr == nil {
-			_ = writeAtomic(filepath.Join(siteDir, mf), data)
-		}
 	}
 
 	ordered := append([]PageRecord(nil), manifest.Pages...)
@@ -125,6 +92,10 @@ func ExportSite(_ context.Context, manifest Manifest, pageContents map[string]st
 		bodyHTML := RenderMarkdownHTML(bodyMD, relRoot)
 		toc := ExtractHeadings(bodyMD)
 
+		//nolint:gosec // G203: bodyHTML is our own escaped markdown render, not user HTML.
+		safeBody := template.HTML(bodyHTML)
+		//nolint:gosec // G203: searchBytes is our own search index JSON, not user input.
+		safeIndex := template.JS(searchBytes)
 		data := sitePageData{
 			PageTitle:       p.Title,
 			RepoName:        manifest.RepoName,
@@ -135,23 +106,78 @@ func ExportSite(_ context.Context, manifest Manifest, pageContents map[string]st
 			FabrikVersion:   manifest.Provenance.FabrikVersion,
 			RelRoot:         relRoot,
 			Nav:             nav,
-			BodyHTML:        template.HTML(bodyHTML),
+			BodyHTML:        safeBody,
 			TOC:             toc,
 			Prev:            prevItem,
 			Next:            nextItem,
-			SearchIndexJSON: template.JS(searchBytes),
+			SearchIndexJSON: safeIndex,
 		}
 
+		cleanSlug, ok := safeRelPagePath(p.Slug)
+		if !ok {
+			return fmt.Errorf("fabrik wiki: unsafe page slug %q in manifest", p.Slug)
+		}
 		var buf bytes.Buffer
 		if err := tmpl.Execute(&buf, data); err != nil {
 			return err
 		}
-		outHTML := filepath.Join(siteDir, filepath.FromSlash(p.Slug)+".html")
+		outHTML := filepath.Join(siteDir, cleanSlug+".html")
 		if err := writeAtomic(outHTML, buf.Bytes()); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeSiteStatic writes the shared CSS/JS assets, the search index, and the
+// machine files, returning the parsed page template and search index bytes.
+func writeSiteStatic(
+	siteDir string, manifest Manifest, pageContents map[string]string,
+) (*template.Template, []byte, error) {
+	tmplRaw, err := siteAssets.ReadFile("assets/page.html")
+	if err != nil {
+		return nil, nil, err
+	}
+	cssRaw, err := siteAssets.ReadFile("assets/app.css")
+	if err != nil {
+		return nil, nil, err
+	}
+	jsRaw, err := siteAssets.ReadFile("assets/app.js")
+	if err != nil {
+		return nil, nil, err
+	}
+	tmpl, err := template.New("page").Parse(string(tmplRaw))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err = writeAtomic(filepath.Join(siteDir, "app.css"), cssRaw); err != nil {
+		return nil, nil, err
+	}
+	if err = writeAtomic(filepath.Join(siteDir, "app.js"), jsRaw); err != nil {
+		return nil, nil, err
+	}
+
+	entries := BuildStaticSearchEntries(manifest.Pages, pageContents, manifest.Capabilities)
+	searchBytes, err := json.Marshal(entries)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := writeAtomic(filepath.Join(siteDir, "search-index.json"), searchBytes); err != nil {
+		return nil, nil, err
+	}
+
+	// Copy machine files into siteDir so relative links in static site resolve cleanly.
+	wikiDir := filepath.Dir(siteDir)
+	for _, mf := range []string{"llms.txt", "llms-full.txt", "manifest.json"} {
+		//nolint:gosec // G304: mf is a fixed filename joined to resolved dirs.
+		if data, rerr := os.ReadFile(filepath.Join(wikiDir, mf)); rerr == nil {
+			if werr := writeAtomic(filepath.Join(siteDir, mf), data); werr != nil {
+				return nil, nil, werr
+			}
+		}
+	}
+	return tmpl, searchBytes, nil
 }
 
 // siteRelRoot is the relative path from a page's HTML file back to the site root: one "../" per slug segment
@@ -215,8 +241,10 @@ func siteNavTree(ordered []PageRecord, activeSlug, relRoot string) []siteNavItem
 }
 
 // ExportSiteFromRepo loads existing wiki markdown + manifest and exports siteDir.
-func ExportSiteFromRepo(ctx context.Context, runner exec.Runner, repoPath, outOverride, siteOverride string) (string, error) {
-	root, err := ResolveRepo(repoPath)
+func ExportSiteFromRepo(
+	ctx context.Context, runner exec.Runner, repoPath, outOverride, siteOverride string,
+) (string, error) {
+	root, err := ResolveRepo(repoPath) //nolint:contextcheck
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +255,12 @@ func ExportSiteFromRepo(ctx context.Context, runner exec.Runner, repoPath, outOv
 	}
 	contents := make(map[string]string, len(m.Pages))
 	for _, p := range m.Pages {
-		raw, rerr := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(p.Path)))
+		rel, ok := safeRelPagePath(p.Path)
+		if !ok {
+			return "", fmt.Errorf("fabrik wiki: unsafe page path %q in manifest", p.Path)
+		}
+		//nolint:gosec // G304: rel passed safeRelPagePath validation above.
+		raw, rerr := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
 		if rerr != nil {
 			return "", rerr
 		}
@@ -247,16 +280,16 @@ func ExportSiteFromRepo(ctx context.Context, runner exec.Runner, repoPath, outOv
 
 // ServeOpts configures the local GitBook HTTP server.
 type ServeOpts struct {
+	Synth    Synthesizer
+	Runner   exec.Runner
 	RepoPath string
 	OutDir   string
 	Addr     string
-	Synth    Synthesizer
-	Runner   exec.Runner
 }
 
 // NewSiteHandler builds the HTTP mux serving static site files + /api/search, /api/status, /api/ask.
 func NewSiteHandler(opts ServeOpts) (http.Handler, string, error) {
-	root, err := ResolveRepo(opts.RepoPath)
+	root, err := ResolveRepo(opts.RepoPath) //nolint:contextcheck
 	if err != nil {
 		return nil, "", err
 	}
@@ -279,13 +312,20 @@ func NewSiteHandler(opts ServeOpts) (http.Handler, string, error) {
 	})
 	mux.HandleFunc("/api/search", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("q")
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		limit, lerr := strconv.Atoi(r.URL.Query().Get("limit"))
+		if lerr != nil {
+			limit = 0
+		}
 		res, err := Search(r.Context(), root, outDir, q, limit)
 		writeJSONResp(w, res, err)
 	})
 	mux.HandleFunc("/api/ask", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !isSafeLocalPostRequest(r) {
+			http.Error(w, "forbidden cross-origin request", http.StatusForbidden)
 			return
 		}
 		var body struct {
@@ -306,7 +346,7 @@ func NewSiteHandler(opts ServeOpts) (http.Handler, string, error) {
 
 // ServeSite starts the local HTTP server until ctx is cancelled.
 func ServeSite(ctx context.Context, opts ServeOpts, onListen func(url string)) error {
-	handler, _, err := NewSiteHandler(opts)
+	handler, _, err := NewSiteHandler(opts) //nolint:contextcheck
 	if err != nil {
 		return err
 	}
@@ -314,20 +354,24 @@ func ServeSite(ctx context.Context, opts ServeOpts, onListen func(url string)) e
 	if addr == "" {
 		addr = "127.0.0.1:4321"
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: handler}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	if onListen != nil {
 		onListen("http://" + ln.Addr().String() + "/")
 	}
 	go func() {
 		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if serr := srv.Shutdown(shutdownCtx); serr != nil {
+			return
+		}
 	}()
 	err = srv.Serve(ln)
-	if err == http.ErrServerClosed {
+	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
@@ -337,8 +381,27 @@ func writeJSONResp(w http.ResponseWriter, v any, err error) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		//nolint:errcheck,gosec // best-effort error report; the client may already be gone (G104).
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	_ = json.NewEncoder(w).Encode(v)
+	//nolint:errcheck,gosec // best-effort response; encode failures mean the client is gone (G104).
+	json.NewEncoder(w).Encode(v)
+}
+
+func isSafeLocalPostRequest(r *http.Request) bool {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "application/json") {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return false
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	return true
 }

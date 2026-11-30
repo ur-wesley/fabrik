@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
@@ -58,7 +59,8 @@ func seedRepo(t *testing.T) string {
 	seed(t, repo, ".opencode/skills/ponytail.md", "# Fabrik skill ponytail\n\nRun: fabrik show skill ponytail\n")
 	seed(t, repo, ".pi/skills/ponytail.md", "# Fabrik skill ponytail\n\nRun: fabrik show skill ponytail\n")
 	seed(t, repo, ".pi/agent/agents/planner.md", "# Fabrik subagent planner\n\nRun: fabrik show agent planner\n")
-	seed(t, repo, ".cursor/agents/planner.md", "---\nname: planner\ndescription: Post-APPROVE land\nmodel: inherit\nreadonly: false\n---\n\n# Fabrik subagent planner\n\nRun: fabrik show agent planner\n")
+	seed(t, repo, ".cursor/agents/planner.md", "---\nname: planner\ndescription: Post-APPROVE land\n"+
+		"model: inherit\nreadonly: false\n---\n\n# Fabrik subagent planner\n\nRun: fabrik show agent planner\n")
 	// user files that must never be touched
 	seed(t, repo, ".fabrik/config.yaml", "version: 1\n")
 	seed(t, repo, ".fabrik/docs/PRD.md", "# user PRD\n")
@@ -75,7 +77,8 @@ func TestPlanListsGeneratedOnly(t *testing.T) {
 	require.NoError(t, err)
 	set := map[string]bool{}
 	for _, p := range got {
-		rel, _ := filepath.Rel(repo, p)
+		rel, rerr := filepath.Rel(repo, p)
+		require.NoError(t, rerr)
 		set[filepath.ToSlash(rel)] = true
 	}
 	joined := ""
@@ -204,7 +207,8 @@ func TestPlanGitignoreNestedAndFalseShim(t *testing.T) {
 	require.NoError(t, err)
 	set := map[string]bool{}
 	for _, p := range got {
-		rel, _ := filepath.Rel(repo, p)
+		rel, rerr := filepath.Rel(repo, p)
+		require.NoError(t, rerr)
 		set[filepath.ToSlash(rel)] = true
 	}
 	for _, want := range []string{
@@ -331,15 +335,20 @@ func testDeps(out *bytes.Buffer) Deps {
 
 func seedBeadsJSONL(t *testing.T, repo string) string {
 	t.Helper()
-	body := `{"id":"cli-hrq","title":"migrate import","description":"desc body","status":"open","priority":1,"issue_type":"task","created_at":"2026-10-14T07:19:11Z","updated_at":"2026-10-14T07:19:35Z"}` + "\n" +
-		`{"id":"cli-done","title":"finished thing","description":"done body","status":"closed","priority":0,"issue_type":"bug","assignee":"ur-wesley","created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-02T00:00:00Z","closed_at":"2026-10-02T00:00:00Z"}` + "\n"
+	body := `{"id":"cli-hrq","title":"migrate import","description":"desc body","status":"open","priority":1,` +
+		`"issue_type":"task","created_at":"2026-10-14T07:19:11Z","updated_at":"2026-10-14T07:19:35Z"}` + "\n" +
+		`{"id":"cli-done","title":"finished thing","description":"done body","status":"closed","priority":0,` +
+		`"issue_type":"bug","assignee":"ur-wesley","created_at":"2026-10-01T00:00:00Z",` +
+		`"updated_at":"2026-10-02T00:00:00Z","closed_at":"2026-10-02T00:00:00Z"}` + "\n"
 	seed(t, repo, ".beads/issues.jsonl", body)
 	return body
 }
 
 func seedGraphify(t *testing.T, repo string) string {
 	t.Helper()
-	body := `{"nodes":[{"id":"n1","kind":"function","name":"Migrate","path":"cli/internal/migrater/migrater.go","line":243,"lang":"go"},{"id":"n2","kind":"file","name":"migrater.go","path":"cli/internal/migrater/migrater.go","lang":"go"}],"edges":[{"src":"n1","dst":"n2","kind":"defined_in","label":""}]}`
+	body := `{"nodes":[{"id":"n1","kind":"function","name":"Migrate","path":"cli/internal/migrater/migrater.go",` +
+		`"line":243,"lang":"go"},{"id":"n2","kind":"file","name":"migrater.go","path":"cli/internal/migrater/migrater.go",` +
+		`"lang":"go"}],"edges":[{"src":"n1","dst":"n2","kind":"defined_in","label":""}]}`
 	seed(t, repo, "graphify-out/graph.json", body)
 	return body
 }
@@ -354,8 +363,8 @@ func seedEngramDB(t *testing.T, path, project string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.Exec(`CREATE TABLE observations (
+	defer closeQuiet(db)
+	_, err = db.ExecContext(context.Background(), `CREATE TABLE observations (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		session_id TEXT NOT NULL,
 		type TEXT NOT NULL,
@@ -367,15 +376,16 @@ func seedEngramDB(t *testing.T, path, project string) {
 		deleted_at TEXT
 	)`)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO observations
+	_, err = db.ExecContext(context.Background(), `INSERT INTO observations
 		(session_id, type, title, content, project, topic_key, created_at, deleted_at) VALUES
 		('s-1', 'decision', 'Keep SQLite', 'SQLite stays the source of truth', ?, 'arch/store', '2026-10-01T10:00:00Z', NULL),
 		('s-1', 'field-note', 'Unknown kind', 'kind falls back to discovery', ?, NULL, '2026-10-02T10:00:00Z', NULL),
 		('s-2', 'discovery', 'Old deleted', 'must not be imported', ?, NULL, '2026-09-01T10:00:00Z', '2026-09-02T10:00:00Z'),
-		('s-9', 'decision', 'Foreign project', 'must not be imported', 'other-project-zzz', NULL, '2026-10-03T10:00:00Z', NULL)`,
+		('s-9', 'decision', 'Foreign project', 'must not be imported', 'other-project-zzz', NULL,
+			'2026-10-03T10:00:00Z', NULL)`,
 		project, project, project)
 	require.NoError(t, err)
-	_, err = db.Exec(`CREATE TABLE sessions (
+	_, err = db.ExecContext(context.Background(), `CREATE TABLE sessions (
 		id TEXT PRIMARY KEY,
 		project TEXT NOT NULL,
 		directory TEXT NOT NULL,
@@ -384,7 +394,8 @@ func seedEngramDB(t *testing.T, path, project string) {
 		summary TEXT
 	)`)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO sessions (id, project, directory, started_at, ended_at, summary) VALUES
+	_, err = db.ExecContext(context.Background(),
+		`INSERT INTO sessions (id, project, directory, started_at, ended_at, summary) VALUES
 		('sess-1', ?, '/repo', '2026-10-01T09:00:00Z', NULL,
 		'## Goal' || char(10) || 'Ship migrate' || char(10) || char(10) ||
 		'## Instructions' || char(10) || 'Do not delete sources' || char(10) || char(10) ||
@@ -404,10 +415,10 @@ func queryStrings(t *testing.T, dbPath, query string, args ...any) [][]string {
 	require.FileExists(t, dbPath)
 	db, err := sql.Open("sqlite", dbPath)
 	require.NoError(t, err)
-	defer db.Close()
-	rows, err := db.Query(query, args...)
+	defer closeQuiet(db)
+	rows, err := db.QueryContext(context.Background(), query, args...)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeQuiet(rows)
 	cols, err := rows.Columns()
 	require.NoError(t, err)
 	var out [][]string
@@ -442,10 +453,10 @@ func TestImportEmptyPrintsNothingToMigrate(t *testing.T) {
 	memdir := isolateImportEnv(t)
 	repo := t.TempDir()
 	for name, cfg := range map[string]Config{
-		"plain":      {RepoPath: repo},
-		"dry-run":    {RepoPath: repo, DryRun: true},
-		"prune":      {RepoPath: repo, Prune: true},
-		"prune-dry":  {RepoPath: repo, Prune: true, DryRun: true},
+		"plain":     {RepoPath: repo},
+		"dry-run":   {RepoPath: repo, DryRun: true},
+		"prune":     {RepoPath: repo, Prune: true},
+		"prune-dry": {RepoPath: repo, Prune: true, DryRun: true},
 	} {
 		var out bytes.Buffer
 		require.NoError(t, Migrate(cfg, testDeps(&out)), name)
@@ -564,13 +575,21 @@ func TestImportGraphAndMemory(t *testing.T) {
 	assert.Equal(t, "cli/internal/migrater/migrater.go", files[0][0])
 
 	memDB := filepath.Join(memdir, "memory.db")
-	obs := queryStrings(t, memDB, `SELECT id, session_id, project, kind, title, body, topic_key, created_at FROM observations ORDER BY id`)
+	obs := queryStrings(t, memDB,
+		`SELECT id, session_id, project, kind, title, body, topic_key, created_at FROM observations ORDER BY id`)
 	require.Len(t, obs, 2, "soft-deleted and foreign-project Engram rows must not be imported")
-	assert.Equal(t, []string{"1", "s-1", project, "decision", "Keep SQLite", "SQLite stays the source of truth", "arch/store", "2026-10-01T10:00:00Z"}, obs[0])
-	assert.Equal(t, []string{"2", "s-1", project, "discovery", "Unknown kind", "kind falls back to discovery", "", "2026-10-02T10:00:00Z"}, obs[1])
+	assert.Equal(t, []string{
+		"1", "s-1", project, "decision", "Keep SQLite", "SQLite stays the source of truth",
+		"arch/store", "2026-10-01T10:00:00Z",
+	}, obs[0])
+	assert.Equal(t, []string{
+		"2", "s-1", project, "discovery", "Unknown kind", "kind falls back to discovery",
+		"", "2026-10-02T10:00:00Z",
+	}, obs[1])
 	assert.Len(t, queryStrings(t, memDB, `SELECT rowid FROM observations_fts`), 2, "FTS rows must mirror observations")
 
-	sess := queryStrings(t, memDB, `SELECT id, started_at, ended_at, goal, discoveries, accomplished, next_steps, files FROM sessions ORDER BY id`)
+	sess := queryStrings(t, memDB,
+		`SELECT id, started_at, ended_at, goal, discoveries, accomplished, next_steps, files FROM sessions ORDER BY id`)
 	require.Len(t, sess, 1, "foreign-project Engram sessions must not be imported")
 	assert.Equal(t, "sess-1", sess[0][0])
 	assert.Equal(t, "2026-10-01T09:00:00Z", sess[0][1])
@@ -603,9 +622,14 @@ func TestImportBeadsToIssues(t *testing.T) {
 	isolateImportEnv(t)
 	repo := t.TempDir()
 	seed(t, repo, ".beads/issues.jsonl",
-		`{"id":"cli-a","title":"open task","description":"body a","status":"open","priority":2,"issue_type":"task","created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}`+"\n"+
-			`{"id":"cli-b","title":"active bug","description":"body b","status":"in_progress","priority":1,"issue_type":"bug","assignee":"dev","created_at":"2026-10-02T00:00:00Z","updated_at":"2026-10-03T00:00:00Z"}`+"\n"+
-			`{"id":"cli-c","title":"closed feature","description":"body c","acceptance_criteria":"must work","status":"closed","priority":0,"issue_type":"feature","created_at":"2026-10-04T00:00:00Z","updated_at":"2026-10-05T00:00:00Z","closed_at":"2026-10-05T00:00:00Z"}`+"\n")
+		`{"id":"cli-a","title":"open task","description":"body a","status":"open","priority":2,`+
+			`"issue_type":"task","created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}`+"\n"+
+			`{"id":"cli-b","title":"active bug","description":"body b","status":"in_progress","priority":1,`+
+			`"issue_type":"bug","assignee":"dev","created_at":"2026-10-02T00:00:00Z",`+
+			`"updated_at":"2026-10-03T00:00:00Z"}`+"\n"+
+			`{"id":"cli-c","title":"closed feature","description":"body c","acceptance_criteria":"must work",`+
+			`"status":"closed","priority":0,"issue_type":"feature","created_at":"2026-10-04T00:00:00Z",`+
+			`"updated_at":"2026-10-05T00:00:00Z","closed_at":"2026-10-05T00:00:00Z"}`+"\n")
 
 	var out bytes.Buffer
 	require.NoError(t, Migrate(Config{RepoPath: repo}, testDeps(&out)))
@@ -614,7 +638,7 @@ func TestImportBeadsToIssues(t *testing.T) {
 	ctx := context.Background()
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 	a, err := st.Get(ctx, beadsImportID("cli-a"))
 	require.NoError(t, err)
 	assert.Equal(t, "open task", a.Title)
@@ -686,7 +710,9 @@ func TestMigrateCorruptSourceFails(t *testing.T) {
 
 func TestParseBeadsShapes(t *testing.T) {
 	// `bd list --json` array shape with Beads field names
-	arr := `[{"id":"x-1","title":"T","description":"D","acceptance_criteria":"A","status":"in_progress","priority":1,"issue_type":"bug","assignee":"me","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","started_at":"2026-01-02T00:00:00Z"}]`
+	arr := `[{"id":"x-1","title":"T","description":"D","acceptance_criteria":"A","status":"in_progress",` +
+		`"priority":1,"issue_type":"bug","assignee":"me","created_at":"2026-01-01T00:00:00Z",` +
+		`"updated_at":"2026-01-02T00:00:00Z","started_at":"2026-01-02T00:00:00Z"}]`
 	issues, err := parseBeadsBytes([]byte(arr), "test")
 	require.NoError(t, err)
 	require.Len(t, issues, 1)
@@ -698,7 +724,8 @@ func TestParseBeadsShapes(t *testing.T) {
 	assert.Equal(t, 1, issues[0].Priority)
 
 	// JSONL shape with Fabrik-native aliases, priority clamp, kind default
-	lines := "{\"id\":\"x-2\",\"title\":\"U\",\"body\":\"B\",\"status\":\"deferred\",\"priority\":9}\n\n{\"id\":\"x-3\",\"title\":\"V\",\"status\":\"closed\",\"priority\":\"high\"}\n"
+	lines := "{\"id\":\"x-2\",\"title\":\"U\",\"body\":\"B\",\"status\":\"deferred\",\"priority\":9}\n\n" +
+		"{\"id\":\"x-3\",\"title\":\"V\",\"status\":\"closed\",\"priority\":\"high\"}\n"
 	issues, err = parseBeadsBytes([]byte(lines), "test")
 	require.NoError(t, err)
 	require.Len(t, issues, 2)
@@ -723,11 +750,13 @@ func TestParseBeadsShapes(t *testing.T) {
 }
 
 func TestParseGraphifyShapes(t *testing.T) {
-	doc := `{"graph":{"nodes":[{"id":"a","type":"class","title":"Widget","file":"w.py","lineno":"10","language":"py"},{"no-id":"skip"}],"edges":[{"from":"a","to":"b","type":"uses","name":"e1"},{"src":"a"}]}}`
+	doc := `{"graph":{"nodes":[{"id":"a","type":"class","title":"Widget","file":"w.py","lineno":"10",` +
+		`"language":"py"},{"no-id":"skip"}],"edges":[{"from":"a","to":"b","type":"uses","name":"e1"},{"src":"a"}]}}`
 	payload, err := parseGraphifyBytes([]byte(doc), "test")
 	require.NoError(t, err)
 	require.Len(t, payload.nodes, 1)
-	assert.Equal(t, graphNode{ID: "a", Kind: "class", Name: "Widget", Path: "w.py", Line: 10, Lang: "py"}, payload.nodes[0])
+	assert.Equal(t, graphNode{ID: "a", Kind: "class", Name: "Widget", Path: "w.py", Line: 10, Lang: "py"},
+		payload.nodes[0])
 	require.Len(t, payload.edges, 1, "edges without both endpoints are skipped")
 	assert.Equal(t, graphEdge{Src: "a", Dst: "b", Kind: "uses", Label: "e1"}, payload.edges[0])
 
@@ -742,9 +771,16 @@ func TestParseGraphifyShapes(t *testing.T) {
 // cli-hrq: full-fidelity Beads parsing — `bd export` shape with dependencies,
 // comments, notes string, close reason, and design folded into the body.
 func TestParseBeadsDepsNotes(t *testing.T) {
-	doc := `{"_type":"issue","id":"x-1","title":"Blocked task","description":"body one","design":"the plan","status":"open","priority":1,"issue_type":"task","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z",` +
-		`"dependencies":[{"issue_id":"x-1","depends_on_id":"x-0","type":"blocks"},{"issue_id":"x-1","depends_on_id":"x-9","type":"relates-to"},{"issue_id":"x-1","depends_on_id":"x-8","type":"discovered-from"},{"issue_id":"x-1","depends_on_id":"x-1","type":"blocks"},{"issue_id":"","depends_on_id":"x-0","type":"blocks"}],` +
-		`"comments":[{"id":"c1","issue_id":"x-1","author":"dev","text":"first comment","created_at":"2026-01-03T00:00:00Z"},{"text":"no timestamp","created_at":null}],` +
+	doc := `{"_type":"issue","id":"x-1","title":"Blocked task","description":"body one","design":"the plan",` +
+		`"status":"open","priority":1,"issue_type":"task","created_at":"2026-01-01T00:00:00Z",` +
+		`"updated_at":"2026-01-02T00:00:00Z",` +
+		`"dependencies":[{"issue_id":"x-1","depends_on_id":"x-0","type":"blocks"},` +
+		`{"issue_id":"x-1","depends_on_id":"x-9","type":"relates-to"},` +
+		`{"issue_id":"x-1","depends_on_id":"x-8","type":"discovered-from"},` +
+		`{"issue_id":"x-1","depends_on_id":"x-1","type":"blocks"},` +
+		`{"issue_id":"","depends_on_id":"x-0","type":"blocks"}],` +
+		`"comments":[{"id":"c1","issue_id":"x-1","author":"dev","text":"first comment",` +
+		`"created_at":"2026-01-03T00:00:00Z"},{"text":"no timestamp","created_at":null}],` +
 		`"notes":"line one\nline two","close_reason":"Done"}` + "\n" +
 		`{"id":"x-0","title":"Blocker","status":"open","priority":2}` + "\n"
 	issues, err := parseBeadsBytes([]byte(doc), "test")
@@ -762,11 +798,13 @@ func TestParseBeadsDepsNotes(t *testing.T) {
 	assert.Equal(t, "dev: first comment", a.Notes[0].Body)
 	assert.Equal(t, "2026-01-03T00:00:00Z", a.Notes[0].CreatedAt)
 	assert.Equal(t, "no timestamp", a.Notes[1].Body)
-	assert.Equal(t, "2026-01-02T00:00:00Z", a.Notes[1].CreatedAt, "missing comment timestamp falls back to issue updated_at")
+	assert.Equal(t, "2026-01-02T00:00:00Z", a.Notes[1].CreatedAt,
+		"missing comment timestamp falls back to issue updated_at")
 	assert.Equal(t, "line one\nline two", a.Notes[2].Body, "notes string imports whole to preserve text exactly")
 	assert.Equal(t, "Close reason: Done", a.Notes[3].Body)
 
-	n1, n2 := beadsNoteID("x-1", 0, a.Notes[0].Body, a.Notes[0].CreatedAt), beadsNoteID("x-1", 0, a.Notes[0].Body, a.Notes[0].CreatedAt)
+	n1, n2 := beadsNoteID("x-1", 0, a.Notes[0].Body, a.Notes[0].CreatedAt),
+		beadsNoteID("x-1", 0, a.Notes[0].Body, a.Notes[0].CreatedAt)
 	assert.Equal(t, n1, n2, "note ids are deterministic for idempotent re-imports")
 	assert.NotEqual(t, n1, beadsNoteID("x-1", 1, a.Notes[0].Body, a.Notes[0].CreatedAt))
 	assert.Regexp(t, `^n-[0-9a-f]{8}$`, n1)
@@ -776,8 +814,12 @@ func TestParseSessionSummary(t *testing.T) {
 	goal, disc, acc, next, files := parseSessionSummary("just a goal, no headings")
 	assert.Equal(t, "just a goal, no headings", goal)
 	assert.Empty(t, disc)
+	assert.Empty(t, acc)
+	assert.Empty(t, next)
+	assert.Empty(t, files)
 
-	goal, disc, acc, next, files = parseSessionSummary("## Goal\nShip it\n\n## Instructions\nBe careful\n\n## Discoveries\nFound X\n\n## Accomplished\nDid Y\n\n## Next Steps\nDo Z\n\n## Files\na.go\n")
+	goal, disc, acc, next, files = parseSessionSummary("## Goal\nShip it\n\n## Instructions\nBe careful\n\n" +
+		"## Discoveries\nFound X\n\n## Accomplished\nDid Y\n\n## Next Steps\nDo Z\n\n## Files\na.go\n")
 	assert.Equal(t, "Ship it", goal)
 	assert.Equal(t, "Be careful\nFound X", disc, "## Instructions folds into discoveries")
 	assert.Equal(t, "Did Y", acc)
@@ -786,6 +828,10 @@ func TestParseSessionSummary(t *testing.T) {
 
 	goal, disc, acc, next, files = parseSessionSummary("## Goal\nG\n\n## Custom\nkept text\n")
 	assert.Equal(t, "G\n## Custom\nkept text", goal, "unknown headings keep heading and text in the current bucket")
+	assert.Empty(t, disc)
+	assert.Empty(t, acc)
+	assert.Empty(t, next)
+	assert.Empty(t, files)
 
 	goal, disc, acc, next, files = parseSessionSummary("")
 	assert.Empty(t, goal)
@@ -805,11 +851,16 @@ func TestImportBeadsDepsNotesToIssues(t *testing.T) {
 	isolateImportEnv(t)
 	repo := t.TempDir()
 	seed(t, repo, ".beads/issues.jsonl",
-		`{"id":"cli-a","title":"blocker","description":"body a","status":"open","priority":2,"issue_type":"task","created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}`+"\n"+
-			`{"id":"cli-b","title":"blocked bug","description":"body b","status":"open","priority":1,"issue_type":"bug","created_at":"2026-10-02T00:00:00Z","updated_at":"2026-10-03T00:00:00Z",`+
-			`"dependencies":[{"issue_id":"cli-b","depends_on_id":"cli-a","type":"blocks"},{"issue_id":"cli-b","depends_on_id":"cli-ghost","type":"blocks"}],`+
+		`{"id":"cli-a","title":"blocker","description":"body a","status":"open","priority":2,`+
+			`"issue_type":"task","created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}`+"\n"+
+			`{"id":"cli-b","title":"blocked bug","description":"body b","status":"open","priority":1,`+
+			`"issue_type":"bug","created_at":"2026-10-02T00:00:00Z","updated_at":"2026-10-03T00:00:00Z",`+
+			`"dependencies":[{"issue_id":"cli-b","depends_on_id":"cli-a","type":"blocks"},`+
+			`{"issue_id":"cli-b","depends_on_id":"cli-ghost","type":"blocks"}],`+
 			`"comments":[{"author":"dev","text":"look here","created_at":"2026-10-03T00:00:00Z"}],"notes":"note line"} `+"\n"+
-			`{"id":"cli-c","title":"closed feature","description":"body c","status":"closed","priority":0,"issue_type":"feature","created_at":"2026-10-04T00:00:00Z","updated_at":"2026-10-05T00:00:00Z","closed_at":"2026-10-05T00:00:00Z","close_reason":"Shipped",`+
+			`{"id":"cli-c","title":"closed feature","description":"body c","status":"closed","priority":0,`+
+			`"issue_type":"feature","created_at":"2026-10-04T00:00:00Z","updated_at":"2026-10-05T00:00:00Z",`+
+			`"closed_at":"2026-10-05T00:00:00Z","close_reason":"Shipped",`+
 			`"dependencies":[{"issue_id":"cli-c","depends_on_id":"cli-a","type":"discovered-from"}]}`+"\n")
 
 	var out bytes.Buffer
@@ -821,7 +872,7 @@ func TestImportBeadsDepsNotesToIssues(t *testing.T) {
 	ctx := context.Background()
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 
 	blocked, err := st.Show(ctx, beadsImportID("cli-b"))
 	require.NoError(t, err)
@@ -852,12 +903,15 @@ func TestImportDryRunBeadsDepsNotes(t *testing.T) {
 	memdir := isolateImportEnv(t)
 	repo := t.TempDir()
 	seed(t, repo, ".beads/issues.jsonl",
-		`{"id":"cli-a","title":"A","status":"open","dependencies":[{"issue_id":"cli-a","depends_on_id":"cli-b","type":"blocks"}],"comments":[{"text":"c"}],"notes":"n"}`+"\n"+
+		`{"id":"cli-a","title":"A","status":"open",`+
+			`"dependencies":[{"issue_id":"cli-a","depends_on_id":"cli-b","type":"blocks"}],`+
+			`"comments":[{"text":"c"}],"notes":"n"}`+"\n"+
 			`{"id":"cli-b","title":"B","status":"open"}`+"\n")
 	var out bytes.Buffer
 	require.NoError(t, Migrate(Config{RepoPath: repo, DryRun: true}, testDeps(&out)))
 	assert.Contains(t, out.String(), "would import 2 beads issues (.beads/issues.jsonl -> .fabrik/issues.db)")
-	assert.Contains(t, out.String(), "would import 1 beads deps and 2 beads notes (.beads/issues.jsonl -> .fabrik/issues.db)")
+	assert.Contains(t, out.String(),
+		"would import 1 beads deps and 2 beads notes (.beads/issues.jsonl -> .fabrik/issues.db)")
 	assert.NoDirExists(t, filepath.Join(repo, ".fabrik"))
 	assert.NoFileExists(t, filepath.Join(memdir, "memory.db"))
 }
@@ -871,12 +925,13 @@ func TestImportEngramWithoutSessionsTable(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "engram.db")
 	db, err := sql.Open("sqlite", src)
 	require.NoError(t, err)
-	_, err = db.Exec(`CREATE TABLE observations (
+	_, err = db.ExecContext(context.Background(), `CREATE TABLE observations (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, type TEXT NOT NULL,
 		title TEXT NOT NULL, content TEXT NOT NULL, project TEXT, topic_key TEXT,
 		created_at TEXT NOT NULL, deleted_at TEXT)`)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO observations (session_id, type, title, content, project, created_at, deleted_at) VALUES
+	_, err = db.ExecContext(context.Background(),
+		`INSERT INTO observations (session_id, type, title, content, project, created_at, deleted_at) VALUES
 		('s-1', 'decision', 'T', 'B', ?, '2026-10-01T10:00:00Z', NULL)`, project)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())

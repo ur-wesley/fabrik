@@ -14,24 +14,24 @@ import (
 
 // CanvasPatchEventIn is one patch op.
 type CanvasPatchEventIn struct {
-	Op            string         `json:"op"`
 	Payload       map[string]any `json:"payload,omitempty"`
 	ClientEventID *string        `json:"client_event_id,omitempty"`
+	Op            string         `json:"op"`
 }
 
 // CanvasAppliedItem reports one applied op with the new/existing row id.
 type CanvasAppliedItem struct {
-	Index int      `json:"index"`
-	Op    string   `json:"op"`
-	ID    string   `json:"id"`
 	X     *float64 `json:"x,omitempty"`
 	Y     *float64 `json:"y,omitempty"`
+	Op    string   `json:"op"`
+	ID    string   `json:"id"`
+	Index int      `json:"index"`
 }
 
 // CanvasSkippedItem reports one replay-skipped op.
 type CanvasSkippedItem struct {
-	Index  int    `json:"index"`
 	Reason string `json:"reason"`
+	Index  int    `json:"index"`
 }
 
 // CanvasPatchOut is the canvas_patch result shape (spec 8.2).
@@ -46,10 +46,10 @@ type canvasPatchIn struct {
 }
 
 type patchPlanItem struct {
-	idx     int
-	op      canvasacp.PatchOp
 	payload map[string]any
+	op      canvasacp.PatchOp
 	eventID string
+	idx     int
 }
 
 // CanvasApplyPatch validates every event (op shape + board membership) BEFORE
@@ -71,8 +71,8 @@ func CanvasApplyPatch(ctx context.Context, boardID string, events []CanvasPatchE
 		return CanvasPatchOut{}, err
 	}
 	for _, p := range plan {
-		if err := checkPatchMembership(ctx, boardID, p.op, p.payload); err != nil {
-			return CanvasPatchOut{}, fmt.Errorf("fabrik: event %d: %v", p.idx, err)
+		if merr := checkPatchMembership(ctx, boardID, p.op, p.payload); merr != nil {
+			return CanvasPatchOut{}, fmt.Errorf("fabrik: event %d: %w", p.idx, merr)
 		}
 	}
 	seen, err := scanAppliedClientEvents(ctx, boardID, plan)
@@ -81,12 +81,13 @@ func CanvasApplyPatch(ctx context.Context, boardID string, events []CanvasPatchE
 	}
 	for _, p := range plan {
 		if p.eventID != "" && seen[p.eventID] && idempotentOp(p.op) {
-			out.Skipped = append(out.Skipped, CanvasSkippedItem{Index: p.idx, Reason: fmt.Sprintf("client_event_id %q already applied", p.eventID)})
+			out.Skipped = append(out.Skipped, CanvasSkippedItem{Index: p.idx,
+				Reason: fmt.Sprintf("client_event_id %q already applied", p.eventID)})
 			continue
 		}
 		id, pos, err := applyOnePatch(ctx, boardID, p.op, p.payload, p.eventID)
 		if err != nil {
-			return out, fmt.Errorf("fabrik: event %d: %v", p.idx, err)
+			return out, fmt.Errorf("fabrik: event %d: %w", p.idx, err)
 		}
 		item := CanvasAppliedItem{Index: p.idx, Op: string(p.op), ID: id}
 		if pos != nil {
@@ -107,14 +108,15 @@ func buildPatchPlan(events []CanvasPatchEventIn) ([]patchPlanItem, error) {
 	for i, ev := range events {
 		op := canvasacp.PatchOp(strings.ToLower(strings.TrimSpace(ev.Op)))
 		if !op.Valid() {
-			return nil, fmt.Errorf("fabrik: event %d: invalid patch op %q (want create|split|merge|move|link|update|delete|branch|cluster|sort)", i, ev.Op)
+			return nil, fmt.Errorf("fabrik: event %d: invalid patch op %q "+
+				"(want create|split|merge|move|link|update|delete|branch|cluster|sort)", i, ev.Op)
 		}
 		if _, err := json.Marshal(ev.Payload); err != nil || len(ev.Payload) == 0 {
 			return nil, fmt.Errorf("fabrik: event %d: patch op %q needs a JSON payload", i, string(op))
 		}
 		pev := canvasacp.PatchEvent{Op: op, Payload: mustJSON(ev.Payload)}
 		if err := pev.Validate(); err != nil {
-			return nil, fmt.Errorf("fabrik: event %d: %v", i, err)
+			return nil, fmt.Errorf("fabrik: event %d: %w", i, err)
 		}
 		eid := ""
 		if ev.ClientEventID != nil {
@@ -142,7 +144,8 @@ func scanAppliedClientEvents(ctx context.Context, boardID string, plan []patchPl
 	return seen, nil
 }
 
-func handleCanvasPatch(ctx context.Context, _ *mcp.CallToolRequest, in canvasPatchIn) (*mcp.CallToolResult, CanvasPatchOut, error) {
+func handleCanvasPatch(ctx context.Context, _ *mcp.CallToolRequest,
+	in canvasPatchIn) (*mcp.CallToolResult, CanvasPatchOut, error) {
 	out, err := CanvasApplyPatch(ctx, in.BoardID, in.Events)
 	if err != nil {
 		return nil, out, err
@@ -154,6 +157,9 @@ func idempotentOp(op canvasacp.PatchOp) bool {
 	switch op {
 	case canvasacp.PatchOpCreate, canvasacp.PatchOpSplit, canvasacp.PatchOpMove:
 		return true
+	case canvasacp.PatchOpMerge, canvasacp.PatchOpLink, canvasacp.PatchOpUpdate, canvasacp.PatchOpDelete,
+		canvasacp.PatchOpBranch, canvasacp.PatchOpCluster, canvasacp.PatchOpSort:
+		return false
 	default:
 		return false
 	}
@@ -227,48 +233,9 @@ func requireBranchOnBoard(ctx context.Context, boardID, id string, optional bool
 func checkPatchMembership(ctx context.Context, boardID string, op canvasacp.PatchOp, p map[string]any) error {
 	switch op {
 	case canvasacp.PatchOpCreate:
-		if strings.TrimSpace(patchStr(p, "title")) == "" {
-			return fmt.Errorf("fabrik: create needs a title")
-		}
-		if _, err := canvasstore.NormalizeThoughtKind(patchStr(p, "kind")); err != nil {
-			return err
-		}
-		if anchor := strings.TrimSpace(patchStr(p, "parent_id", "near_thought_id", "after_thought_id")); anchor != "" {
-			if _, err := requireThoughtOnBoard(ctx, boardID, anchor, "parent_id"); err != nil {
-				return err
-			}
-		}
-		if _, hasX := p["x"]; hasX {
-			if _, ok := patchFloat(p, "x"); !ok {
-				return fmt.Errorf("fabrik: create x must be numeric")
-			}
-		}
-		if _, hasY := p["y"]; hasY {
-			if _, ok := patchFloat(p, "y"); !ok {
-				return fmt.Errorf("fabrik: create y must be numeric")
-			}
-		}
-		return requireBranchOnBoard(ctx, boardID, patchStr(p, "branch_id", "branch"), true)
+		return checkCreatePatch(ctx, boardID, p)
 	case canvasacp.PatchOpSplit:
-		if _, err := requireThoughtOnBoard(ctx, boardID, patchStr(p, "thought_id", "thought"), "thought_id"); err != nil {
-			return err
-		}
-		parts, err := decodeSplitParts(p["parts"])
-		if err != nil {
-			return err
-		}
-		if len(parts) == 0 {
-			return fmt.Errorf("fabrik: split needs at least one part")
-		}
-		for i, sp := range parts {
-			if _, err := canvasstore.NormalizeThoughtKind(sp.Kind); err != nil {
-				return err
-			}
-			if strings.TrimSpace(sp.Title) == "" {
-				return fmt.Errorf("fabrik: split part %d needs a title", i)
-			}
-		}
-		return nil
+		return checkSplitPatch(ctx, boardID, p)
 	case canvasacp.PatchOpMerge:
 		return checkMergePatch(ctx, boardID, p)
 	case canvasacp.PatchOpMove:
@@ -294,6 +261,55 @@ func checkPatchMembership(ctx context.Context, boardID string, op canvasacp.Patc
 	default:
 		return fmt.Errorf("fabrik: invalid patch op %q", string(op))
 	}
+}
+
+// checkCreatePatch validates a create patch payload.
+func checkCreatePatch(ctx context.Context, boardID string, p map[string]any) error {
+	if strings.TrimSpace(patchStr(p, "title")) == "" {
+		return fmt.Errorf("fabrik: create needs a title")
+	}
+	if _, err := canvasstore.NormalizeThoughtKind(patchStr(p, "kind")); err != nil {
+		return err
+	}
+	if anchor := strings.TrimSpace(patchStr(p, "parent_id", "near_thought_id", "after_thought_id")); anchor != "" {
+		if _, err := requireThoughtOnBoard(ctx, boardID, anchor, "parent_id"); err != nil {
+			return err
+		}
+	}
+	if _, hasX := p["x"]; hasX {
+		if _, ok := patchFloat(p, "x"); !ok {
+			return fmt.Errorf("fabrik: create x must be numeric")
+		}
+	}
+	if _, hasY := p["y"]; hasY {
+		if _, ok := patchFloat(p, "y"); !ok {
+			return fmt.Errorf("fabrik: create y must be numeric")
+		}
+	}
+	return requireBranchOnBoard(ctx, boardID, patchStr(p, "branch_id", "branch"), true)
+}
+
+// checkSplitPatch validates a split patch payload.
+func checkSplitPatch(ctx context.Context, boardID string, p map[string]any) error {
+	if _, err := requireThoughtOnBoard(ctx, boardID, patchStr(p, "thought_id", "thought"), "thought_id"); err != nil {
+		return err
+	}
+	parts, err := decodeSplitParts(p["parts"])
+	if err != nil {
+		return err
+	}
+	if len(parts) == 0 {
+		return fmt.Errorf("fabrik: split needs at least one part")
+	}
+	for i, sp := range parts {
+		if _, err := canvasstore.NormalizeThoughtKind(sp.Kind); err != nil {
+			return err
+		}
+		if strings.TrimSpace(sp.Title) == "" {
+			return fmt.Errorf("fabrik: split part %d needs a title", i)
+		}
+	}
+	return nil
 }
 
 func checkMergePatch(ctx context.Context, boardID string, p map[string]any) error {
@@ -388,11 +404,11 @@ func decodeSplitParts(v any) ([]canvasthink.SplitPart, error) {
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("fabrik: invalid split parts: %v", err)
+		return nil, fmt.Errorf("fabrik: invalid split parts: %w", err)
 	}
 	var parts []canvasthink.SplitPart
 	if err := json.Unmarshal(b, &parts); err != nil {
-		return nil, fmt.Errorf("fabrik: invalid split parts: %v", err)
+		return nil, fmt.Errorf("fabrik: invalid split parts: %w", err)
 	}
 	return parts, nil
 }

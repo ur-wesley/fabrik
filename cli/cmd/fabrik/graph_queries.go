@@ -8,6 +8,21 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 )
 
+// runGraphRead opens the graph DB once and runs fn with shared read flags.
+func runGraphRead(
+	cmd *cobra.Command,
+	fn func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error,
+) error {
+	budget, nodes, _ := graphReadFlags(cmd)
+	asJSON := getBoolFlag(cmd, "json")
+	db, err := openGraph(cmd)
+	if err != nil {
+		return err
+	}
+	defer closeQuiet(db)
+	return fn(db, graph.ReadOpts{Budget: budget, Nodes: nodes}, asJSON)
+}
+
 func newGraphImpactCmd() *cobra.Command {
 	var depth int
 	cmd := &cobra.Command{
@@ -17,22 +32,17 @@ func newGraphImpactCmd() *cobra.Command {
 			if len(args) != 1 {
 				return clierr.Usage("fabrik: usage: fabrik graph impact <symbol>")
 			}
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Impact(cmd.Context(), args[0], depth, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintImpactJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintImpact(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.Impact(cmd.Context(), args[0], depth, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintImpactJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintImpact(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -49,22 +59,17 @@ func newGraphTraceCmd() *cobra.Command {
 			if len(args) != 2 {
 				return clierr.Usage("fabrik: usage: fabrik graph trace <from> <to> [--via <symbol>]")
 			}
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Trace(cmd.Context(), args[0], args[1], via, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintTraceJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintTrace(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.Trace(cmd.Context(), args[0], args[1], via, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintTraceJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintTrace(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -78,22 +83,17 @@ func newGraphDetectChangesCmd() *cobra.Command {
 		Use:   "detect-changes",
 		Short: "Map git diff to symbols+processes+communities",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.DetectChanges(cmd.Context(), ref, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintDetectJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintDetect(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.DetectChanges(cmd.Context(), ref, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintDetectJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintDetect(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -110,22 +110,17 @@ func newGraphRenameCmd() *cobra.Command {
 			if len(args) != 1 {
 				return clierr.Usage("fabrik: usage: fabrik graph rename <symbol>")
 			}
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Rename(cmd.Context(), args[0], includeGods, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintRenameJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintRename(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.Rename(cmd.Context(), args[0], includeGods, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintRenameJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintRename(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -139,22 +134,17 @@ func newGraphRouteMapCmd() *cobra.Command {
 		Use:   "route-map",
 		Short: "Dump routes joined to handlers+processes",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.RouteMap(cmd.Context(), framework, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintRouteMapJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintRouteMap(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.RouteMap(cmd.Context(), framework, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintRouteMapJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintRouteMap(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -182,23 +172,18 @@ var.prop CONTAINS "lit".`,
 			if len(args) == 0 {
 				return clierr.Usage("fabrik: usage: fabrik graph cypher <query>")
 			}
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			q := strings.Join(args, " ")
-			r, err := db.Cypher(cmd.Context(), q, limit, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintCypherJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintCypher(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				q := strings.Join(args, " ")
+				r, err := db.Cypher(cmd.Context(), q, limit, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintCypherJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintCypher(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)
@@ -212,22 +197,17 @@ func newGraphGodNodesCmd() *cobra.Command {
 		Use:   "god-nodes",
 		Short: "Flagged hubs with in/out degree and pagerank",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			budget, nodes, _ := graphReadFlags(cmd)
-			asJSON, _ := cmd.Flags().GetBool("json")
-			db, err := openGraph(cmd)
-			if err != nil {
-				return err
-			}
-			defer db.Close()
-			r, err := db.Gods(cmd.Context(), top, graph.ReadOpts{Budget: budget, Nodes: nodes})
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return graph.PrintGodsJSON(cmd.OutOrStdout(), r)
-			}
-			graph.PrintGods(cmd.OutOrStdout(), r)
-			return nil
+			return runGraphRead(cmd, func(db *graph.DB, opts graph.ReadOpts, asJSON bool) error {
+				r, err := db.Gods(cmd.Context(), top, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return graph.PrintGodsJSON(cmd.OutOrStdout(), r)
+				}
+				graph.PrintGods(cmd.OutOrStdout(), r)
+				return nil
+			})
 		},
 	}
 	addReadFlags(cmd)

@@ -81,7 +81,9 @@ func extractRustFunc(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extract
 	return cx
 }
 
-func extractRustTypeItem(bt *gts.BoundTree, n *gts.Node, kind string, fe *fileExtract, cx extractCtx, withFields bool) extractCtx {
+func extractRustTypeItem(
+	bt *gts.BoundTree, n *gts.Node, kind string, fe *fileExtract, cx extractCtx, withFields bool,
+) extractCtx {
 	name := btText(bt, btField(bt, n, "name"))
 	if name == "" {
 		return cx

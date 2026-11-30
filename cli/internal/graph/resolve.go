@@ -13,45 +13,22 @@ import (
 // (5) qualified-name fallback across repo.
 
 type importMap struct {
-	repo            string
-	goModule        string
+	goPkg           map[string]string
+	fileAliasTarget map[string]map[string]string
 	byDir           map[string][]string
 	byName          map[string][]string
 	byPkg           map[string][]string
 	byNS            map[string][]string
+	rsMod           map[string][]string
 	symInFile       map[string]map[string]bool
+	pyPkg           map[string]bool
 	pkgOf           map[string]string
-	goPkg           map[string]string
-	fileAliasTarget map[string]map[string]string
 	fileSymKind     map[string]map[string][]string
 	symRet          map[string]string
 	tsAlias         map[string]string
 	tsReExport      map[string][]string
-	pyPkg           map[string]bool
-	rsMod           map[string][]string
-}
-
-// tsconfigPaths is the parsed subset of tsconfig.json compilerOptions.paths
-// (+ baseUrl): pattern prefix -> target dir. Only prefix* patterns.
-type tsconfigPaths map[string]string
-
-func buildImportMap(repo string, indexed []string) importMap {
-	extracts := make(map[string]fileExtract, len(indexed))
-	for _, rel := range indexed {
-		lang := langForPath(rel)
-		switch lang {
-		case "go", "typescript", "tsx", "javascript", "jsx", "python", "rust",
-			"java", "kotlin", "c_sharp":
-		default:
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(repo, rel))
-		if err != nil {
-			continue
-		}
-		extracts[rel] = parseFile(rel, lang, src)
-	}
-	return buildImportMapFromExtracts(repo, indexed, extracts)
+	repo            string
+	goModule        string
 }
 
 // loadTSAliases reads tsconfig.json (repo root) baseUrl/paths.
@@ -59,14 +36,15 @@ func buildImportMap(repo string, indexed []string) importMap {
 func loadTSAliases(repo string) (map[string]string, string) {
 	out := map[string]string{}
 	p := filepath.Join(repo, "tsconfig.json")
+	//nolint:gosec // G304: p is a repo-joined tsconfig path.
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return out, ""
 	}
 	var cfg struct {
 		CompilerOptions struct {
-			BaseURL string              `json:"baseUrl"`
 			Paths   map[string][]string `json:"paths"`
+			BaseURL string              `json:"baseUrl"`
 		} `json:"compilerOptions"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
@@ -200,7 +178,8 @@ func rustFileFor(repo string, segs []string) string {
 		return ""
 	}
 	joined := strings.Join(segs, "/")
-	for _, cand := range []string{joined + ".rs", joined + "/mod.rs", "src/" + joined + ".rs", "src/" + joined + "/mod.rs"} {
+	cands := []string{joined + ".rs", joined + "/mod.rs", "src/" + joined + ".rs", "src/" + joined + "/mod.rs"}
+	for _, cand := range cands {
 		if st, err := os.Stat(filepath.Join(repo, filepath.FromSlash(cand))); err == nil && !st.IsDir() {
 			return filepath.ToSlash(cand)
 		}
@@ -302,15 +281,4 @@ func resolveCSharpImport(imp string, m importMap) string {
 		return files[0]
 	}
 	return ""
-}
-
-// --- call resolution with tiers ---
-
-type callScope struct {
-	byFile    map[string][]string
-	byName    map[string][]string
-	file      string
-	fe        fileExtract
-	impMap    importMap
-	recvTypes map[string]string // var -> type short name in caller scope
 }

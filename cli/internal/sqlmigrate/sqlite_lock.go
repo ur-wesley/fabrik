@@ -6,8 +6,8 @@ import (
 )
 
 var (
-	applyMu   sync.Mutex
-	applyLock = map[string]*sync.Mutex{}
+	applyMu   sync.Mutex         //nolint:gochecknoglobals // guards applyLock map, process-wide by design.
+	applyLock = map[string]*sync.Mutex{} //nolint:gochecknoglobals // per-path locks, guarded by applyMu.
 )
 
 func lockForDBPath(dbPath string) *sync.Mutex {

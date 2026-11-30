@@ -41,11 +41,17 @@ func parseHunkHeader(line string) (Hunk, bool) {
 		if s == "" {
 			return 1
 		}
-		n, _ := strconv.Atoi(s)
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0
+		}
 		return n
 	}
-	a, _ := strconv.Atoi(m[1])
-	c, _ := strconv.Atoi(m[3])
+	a, aerr := strconv.Atoi(m[1])
+	c, cerr := strconv.Atoi(m[3])
+	if aerr != nil || cerr != nil {
+		return Hunk{}, false
+	}
 	return Hunk{OldStart: a, OldLines: num(m[2]), NewStart: c, NewLines: num(m[4])}, true
 }
 

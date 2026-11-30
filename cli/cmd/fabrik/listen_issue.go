@@ -20,7 +20,7 @@ func (listenIssueAPI) Note(ctx context.Context, repo, issueID, body string) (lis
 	if err != nil {
 		return listen.NoteJSON{}, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	note, err := st.Note(ctx, issueID, body)
 	if err != nil {
 		return listen.NoteJSON{}, mapListenStoreErr(issueID, err)
@@ -41,7 +41,7 @@ func (listenIssueAPI) ShowJSON(ctx context.Context, repo, issueID string) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	defer st.Close()
+	defer closeQuiet(st)
 	iss, err := st.Show(ctx, issueID)
 	if err != nil {
 		return nil, mapListenStoreErr(issueID, err)
@@ -50,6 +50,7 @@ func (listenIssueAPI) ShowJSON(ctx context.Context, repo, issueID string) ([]byt
 }
 
 func openStoreAt(ctx context.Context, repo string) (*issuestore.Store, error) {
+	//nolint:contextcheck // repo presence check is FS-scoped, no request context for RequireRepo.
 	if !hasRepoStore(repo) {
 		return nil, &listen.APIError{Status: http.StatusNotFound, Msg: "not found"}
 	}

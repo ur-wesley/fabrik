@@ -32,9 +32,9 @@ func setupFreshRepo(t *testing.T) (string, *DB) {
 
 func snapshotNodes(t *testing.T, db *DB) map[string]string {
 	t.Helper()
-	rows, err := db.sql.Query(`SELECT id, signature FROM nodes ORDER BY id`)
+	rows, err := db.sql.QueryContext(context.Background(), `SELECT id, signature FROM nodes ORDER BY id`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	out := map[string]string{}
 	for rows.Next() {
 		var id, sig string
@@ -47,9 +47,10 @@ func snapshotNodes(t *testing.T, db *DB) map[string]string {
 
 func snapshotEdges(t *testing.T, db *DB) map[string]string {
 	t.Helper()
-	rows, err := db.sql.Query(`SELECT src, dst, kind, confidence FROM edges ORDER BY src, dst, kind`)
+	rows, err := db.sql.QueryContext(context.Background(),
+		`SELECT src, dst, kind, confidence FROM edges ORDER BY src, dst, kind`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	out := map[string]string{}
 	for rows.Next() {
 		var s, d, k, c string
@@ -74,7 +75,7 @@ func touchFile(t *testing.T, path string) {
 // the store fresh (stale:false).
 func TestIncrementalNoOpReparsesNothing(t *testing.T) {
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 	nodes1, edges1 := snapshotNodes(t, db), snapshotEdges(t, db)
 	stale, err := db.CheckStale(ctx)
@@ -100,7 +101,7 @@ func TestIncrementalNoOpReparsesNothing(t *testing.T) {
 // byte-identical, and reports stale correctly before/after.
 func TestIncrementalTouchOneFileOnlyReparsesClosure(t *testing.T) {
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	// Sanity: lib.go and lib.rs both define Counter (ambiguous across
@@ -169,7 +170,7 @@ func nodePath(id string) string {
 func inClosure(t *testing.T, db *DB, rel string) bool {
 	t.Helper()
 	var n int
-	err := db.sql.QueryRow(`
+	err := db.sql.QueryRowContext(context.Background(), `
 		SELECT COUNT(*) FROM edges e JOIN nodes n ON n.id = e.dst
 		WHERE e.src LIKE 'file:' || ? OR e.src LIKE 'sym:' || ? || ':%'`,
 		rel, rel).Scan(&n)
@@ -182,7 +183,7 @@ func inClosure(t *testing.T, db *DB, rel string) bool {
 // real content change of equal size still dirties the file.
 func TestIncrementalHashOnChange(t *testing.T) {
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	mainGo := filepath.Join(dir, "main.go")
@@ -211,7 +212,7 @@ func TestIncrementalHashOnChange(t *testing.T) {
 // via the hash check and the rebuild parses nothing.
 func TestIncrementalPureTouchIsNoOp(t *testing.T) {
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 	mainGo := filepath.Join(dir, "main.go")
 	future := time.Now().Add(5 * time.Second)
@@ -230,7 +231,7 @@ func TestIncrementalPureTouchIsNoOp(t *testing.T) {
 // degrades to a full rebuild with Full=true.
 func TestIncrementalOversizeCap(t *testing.T) {
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	files, err := walkSourceFiles(dir)
@@ -239,8 +240,8 @@ func TestIncrementalOversizeCap(t *testing.T) {
 	future := time.Now().Add(5 * time.Second)
 	for _, rel := range files {
 		abs := filepath.Join(dir, rel)
-		data, err := os.ReadFile(abs)
-		require.NoError(t, err)
+		data, readErr := os.ReadFile(abs)
+		require.NoError(t, readErr)
 		require.NoError(t, os.WriteFile(abs, append(data, '\n'), 0o644))
 		require.NoError(t, os.Chtimes(abs, future, future))
 	}
@@ -255,13 +256,14 @@ func TestIncrementalOversizeCap(t *testing.T) {
 // mirror (row counts == symbol nodes) without touching nodes/edges.
 func TestRepairFTSDroppedTable(t *testing.T) {
 	_, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	nodes1 := snapshotNodes(t, db)
 	require.NotEmpty(t, nodes1)
 	var syms int
-	require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&syms))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&syms))
 
 	_, err := db.sql.ExecContext(ctx, `DROP TABLE fts_symbols`)
 	require.NoError(t, err)
@@ -286,7 +288,7 @@ func TestRepairFTSDroppedTable(t *testing.T) {
 // dropping the table still repairs to the full mirror.
 func TestRepairFTSDrift(t *testing.T) {
 	_, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	_, err := db.sql.ExecContext(ctx, `DELETE FROM fts_symbols WHERE rowid % 2 = 0`)
@@ -295,7 +297,8 @@ func TestRepairFTSDrift(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.Repaired)
 	var syms int
-	require.NoError(t, db.sql.QueryRow(`SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&syms))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&syms))
 	assert.Equal(t, syms, res.FTSRows)
 	assert.True(t, db.ftsHealthy(ctx, syms))
 }
@@ -304,7 +307,7 @@ func TestRepairFTSDrift(t *testing.T) {
 // the resolved worker count (explicit value, and auto clamped to [4,16]).
 func TestWorkerPoolJobsFlag(t *testing.T) {
 	_, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 	got := resolveJobs(0)
 	assert.GreaterOrEqual(t, got, 4)
@@ -327,7 +330,7 @@ func TestPerfAsserts(t *testing.T) {
 		t.Skip("perf asserts need the full timing run")
 	}
 	dir, db := setupFreshRepo(t)
-	defer db.Close()
+	defer closeGraphDB(db)
 	ctx := context.Background()
 
 	start := time.Now()
@@ -339,8 +342,8 @@ func TestPerfAsserts(t *testing.T) {
 	var worst []time.Duration
 	for i := 0; i < queries; i++ {
 		q0 := time.Now()
-		_, err := db.Smart(ctx, "counter widget", ReadOpts{Budget: 200, Nodes: 10})
-		require.NoError(t, err)
+		_, queryErr := db.Smart(ctx, "counter widget", ReadOpts{Budget: 200, Nodes: 10})
+		require.NoError(t, queryErr)
 		worst = append(worst, time.Since(q0))
 	}
 	// p95: sort, take the 95th percentile slot.
@@ -365,7 +368,7 @@ func TestPerfAsserts(t *testing.T) {
 	require.NoError(t, st2.Close())
 	db2, err := Open(ctx, coldDir)
 	require.NoError(t, err)
-	defer db2.Close()
+	defer closeGraphDB(db2)
 	t0 := time.Now()
 	_, err = db2.Build(ctx)
 	require.NoError(t, err)
@@ -417,10 +420,10 @@ func TestIncrementalEqualsFreshBuild(t *testing.T) {
 
 	incDB2, err := Open(ctx, incDir)
 	require.NoError(t, err)
-	defer incDB2.Close()
+	defer closeGraphDB(incDB2)
 	freshDB2, err := Open(ctx, freshDir)
 	require.NoError(t, err)
-	defer freshDB2.Close()
+	defer closeGraphDB(freshDB2)
 	assert.Equal(t, snapGraph(t, freshDB2), snapGraph(t, incDB2),
 		"incremental rebuild must equal fresh build row-for-row")
 }
@@ -432,7 +435,8 @@ func snapGraph(t *testing.T, db *DB) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	queries := map[string]string{
-		"n":  `SELECT id, kind, name, path, signature, lang, line, endline, doc, COALESCE(community,0), pagerank, godnode, ret FROM nodes ORDER BY id`,
+		"n": `SELECT id, kind, name, path, signature, lang, line, endline, doc, ` +
+			`COALESCE(community,0), pagerank, godnode, ret FROM nodes ORDER BY id`,
 		"e":  `SELECT src, dst, kind, confidence, weight, candidates, line FROM edges ORDER BY src, dst, kind`,
 		"c":  `SELECT src, dst, kind, candidate_id, score FROM edge_candidates ORDER BY src, dst, kind, candidate_id`,
 		"r":  `SELECT path_pattern, method, handler_id, framework FROM routes ORDER BY path_pattern, method`,
@@ -444,7 +448,7 @@ func snapGraph(t *testing.T, db *DB) map[string]string {
 		"fl": `SELECT path, lang, hash, pkg, dirty FROM files ORDER BY path`,
 	}
 	for tag, q := range queries {
-		rows, err := db.sql.Query(q)
+		rows, err := db.sql.QueryContext(context.Background(), q)
 		require.NoError(t, err)
 		cols, err := rows.Columns()
 		require.NoError(t, err)
@@ -462,7 +466,7 @@ func snapGraph(t *testing.T, db *DB) map[string]string {
 			out[s] = "1"
 		}
 		require.NoError(t, rows.Err())
-		rows.Close()
+		closeRows(rows)
 	}
 	return out
 }

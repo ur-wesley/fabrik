@@ -74,7 +74,7 @@ func (d *DB) loadContext360Siblings(ctx context.Context, sid, path string) ([]Co
 	if err != nil {
 		return nil, err
 	}
-	defer srows.Close()
+	defer closeRows(srows)
 	sibs := []CompactNode{}
 	for srows.Next() {
 		var cn CompactNode
@@ -95,14 +95,16 @@ type context360Adj struct {
 	pr float64
 }
 
-func (d *DB) loadContext360Adj(ctx context.Context, sid string) (callers, callees []CompactNode, allEdges []Edge, err error) {
+func (d *DB) loadContext360Adj(
+	ctx context.Context, sid string,
+) (callers, callees []CompactNode, allEdges []Edge, err error) {
 	erows, err := d.sql.QueryContext(ctx, `
 		SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
 		WHERE src = ? OR dst = ?`, sid, sid)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	defer erows.Close()
+	defer closeRows(erows)
 	var callerAdj, calleeAdj []context360Adj
 	for erows.Next() {
 		var e Edge
@@ -178,13 +180,16 @@ func (d *DB) loadContext360Imports(ctx context.Context, path string) []string {
 	if err != nil {
 		return imports
 	}
-	defer irows.Close()
+	defer closeRows(irows)
 	for irows.Next() {
 		var dst string
 		if err := irows.Scan(&dst); err != nil {
 			break
 		}
 		imports = append(imports, dst)
+	}
+	if err := irows.Err(); err != nil {
+		return imports
 	}
 	return imports
 }
@@ -197,7 +202,7 @@ func (d *DB) loadContext360Routes(ctx context.Context, sid string) []C360Route {
 	if err != nil {
 		return routes
 	}
-	defer rrows.Close()
+	defer closeRows(rrows)
 	for rrows.Next() {
 		var r C360Route
 		if err := rrows.Scan(&r.Method, &r.Pattern, &r.Framework); err != nil {
@@ -205,10 +210,15 @@ func (d *DB) loadContext360Routes(ctx context.Context, sid string) []C360Route {
 		}
 		routes = append(routes, r)
 	}
+	if err := rrows.Err(); err != nil {
+		return routes
+	}
 	return routes
 }
 
-func (d *DB) trimContext360Nodes(ctx context.Context, sid string, node Node, extra C360Extra, budget, maxNodes int) ([]CompactNode, TrimBudget) {
+func (d *DB) trimContext360Nodes(
+	ctx context.Context, sid string, node Node, extra C360Extra, budget, maxNodes int,
+) ([]CompactNode, TrimBudget) {
 	type candRow struct {
 		n     CompactNode
 		score float64

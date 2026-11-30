@@ -2,8 +2,23 @@ package flowcatalog
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var validSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// ValidateSlug verifies that slug is a safe, single-segment workflow identifier.
+func ValidateSlug(slug string) error {
+	trimmed := strings.TrimSpace(slug)
+	if trimmed == "" {
+		return fmt.Errorf("workflow slug is required")
+	}
+	if !validSlugRe.MatchString(trimmed) {
+		return fmt.Errorf("invalid workflow slug %q (must match ^[a-z0-9][a-z0-9_-]*$)", slug)
+	}
+	return nil
+}
 
 // NodePorts defines the input and output port names for a workflow node kind.
 type NodePorts struct {
@@ -40,9 +55,9 @@ type ValidationIssue struct {
 
 // ValidationReport summarizes blueprint validation checks.
 type ValidationReport struct {
-	Valid    bool              `json:"valid"`
 	Errors   []ValidationIssue `json:"errors"`
 	Warnings []ValidationIssue `json:"warnings"`
+	Valid    bool              `json:"valid"`
 }
 
 func (r *ValidationReport) addError(code, nodeID, edgeID, msg string) {
@@ -71,6 +86,8 @@ func ValidateDefinition(def PresetDefinition) ValidationReport {
 
 	if strings.TrimSpace(def.Slug) == "" {
 		rep.addError("missing_slug", "", "", "Workflow slug is required")
+	} else if err := ValidateSlug(def.Slug); err != nil {
+		rep.addError("invalid_slug", "", "", err.Error())
 	}
 	if strings.TrimSpace(def.Title) == "" {
 		rep.addError("missing_title", "", "", "Workflow title is required")
@@ -132,7 +149,8 @@ func validateNodeConfig(n PresetNode, rep *ValidationReport) {
 		}
 	case "connector.mcp_tool":
 		if strings.TrimSpace(cfgString(n.Config, "server")) == "" || strings.TrimSpace(cfgString(n.Config, "tool")) == "" {
-			rep.addError("missing_mcp_target", n.ID, "", fmt.Sprintf("Node %q (%s) requires config.server and config.tool", n.ID, kind))
+			rep.addError("missing_mcp_target", n.ID, "",
+				fmt.Sprintf("Node %q (%s) requires config.server and config.tool", n.ID, kind))
 		}
 	case "connector.http_request":
 		if strings.TrimSpace(cfgString(n.Config, "url")) == "" {
@@ -169,7 +187,8 @@ func validateEdges(edges []PresetEdge, byID map[string]PresetNode, rep *Validati
 		}
 		fromNode, okFrom := byID[e.From]
 		if !okFrom {
-			rep.addError("dangling_edge_from", e.From, eid, fmt.Sprintf("Edge %q references missing source node %q", eid, e.From))
+			rep.addError("dangling_edge_from", e.From, eid,
+				fmt.Sprintf("Edge %q references missing source node %q", eid, e.From))
 		}
 		toNode, okTo := byID[e.To]
 		if !okTo {
@@ -181,7 +200,8 @@ func validateEdges(edges []PresetEdge, byID map[string]PresetNode, rep *Validati
 				fromPort = "out"
 			}
 			if !containsString(PortsForKind(fromNode.Kind).Outputs, fromPort) {
-				rep.addError("invalid_from_port", e.From, eid, fmt.Sprintf("Edge %q uses unknown output port %q on %s", eid, fromPort, fromNode.Kind))
+				rep.addError("invalid_from_port", e.From, eid,
+					fmt.Sprintf("Edge %q uses unknown output port %q on %s", eid, fromPort, fromNode.Kind))
 			}
 		}
 		if okTo {
@@ -190,7 +210,8 @@ func validateEdges(edges []PresetEdge, byID map[string]PresetNode, rep *Validati
 				toPort = "in"
 			}
 			if !containsString(PortsForKind(toNode.Kind).Inputs, toPort) {
-				rep.addError("invalid_to_port", e.To, eid, fmt.Sprintf("Edge %q targets unsupported input port %q on %s", eid, toPort, toNode.Kind))
+				rep.addError("invalid_to_port", e.To, eid,
+					fmt.Sprintf("Edge %q targets unsupported input port %q on %s", eid, toPort, toNode.Kind))
 			}
 		}
 	}
@@ -256,7 +277,10 @@ func cfgString(cfg map[string]any, key string) string {
 	if cfg == nil {
 		return ""
 	}
-	s, _ := cfg[key].(string)
+	s, ok := cfg[key].(string)
+	if !ok {
+		return ""
+	}
 	return s
 }
 

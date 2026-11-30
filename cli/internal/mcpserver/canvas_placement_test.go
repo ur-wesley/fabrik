@@ -53,7 +53,8 @@ func TestCanvasPatchCreateAutoPlacesWithoutStacking(t *testing.T) {
 }
 
 func TestCanvasPatchCreateRejectsBadParentAndNonNumericCoords(t *testing.T) {
-	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 
 	otherDir := t.TempDir()
 	t.Setenv("FABRIK_CANVAS_DIR", otherDir)

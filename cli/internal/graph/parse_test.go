@@ -14,12 +14,12 @@ func TestParseCallgraphApp(t *testing.T) {
 	require.NoError(t, err)
 	fe := parseFile("pkg/app/app.go", "go", data)
 	assert.True(t, fe.OK)
-	var symNames []string
+	symNames := make([]string, 0, len(fe.Symbols))
 	for _, s := range fe.Symbols {
 		symNames = append(symNames, s.Name)
 	}
 	assert.Contains(t, symNames, "Run")
-	var names []string
+	names := make([]string, 0, len(fe.Calls))
 	for _, c := range fe.Calls {
 		names = append(names, c.Name)
 	}

@@ -7,57 +7,37 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 )
 
-type graphReadIn struct {
-	Budget      *int    `json:"budget,omitempty"`
-	Nodes       *int    `json:"nodes,omitempty"`
-	ProjectPath *string `json:"project_path,omitempty"`
-}
-
-func (g graphReadIn) opts(snip *bool) graph.ReadOpts {
-	var o graph.ReadOpts
-	if g.Budget != nil {
-		o.Budget = *g.Budget
-	}
-	if g.Nodes != nil {
-		o.Nodes = *g.Nodes
-	}
-	if snip != nil {
-		o.Snip = *snip
-	}
-	return o
-}
-
 type graphSmartIn struct {
-	Query       string  `json:"query"`
 	Snip        *bool   `json:"snip,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	Query       string  `json:"query"`
 }
 
 type graphSymbolIn struct {
-	Symbol      string  `json:"symbol"`
 	Snip        *bool   `json:"snip,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	Symbol      string  `json:"symbol"`
 }
 
 type graphImpactIn struct {
-	Symbol      string  `json:"symbol"`
 	Depth       *int    `json:"depth,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	Symbol      string  `json:"symbol"`
 }
 
 type graphTraceIn struct {
-	From        string  `json:"from"`
-	To          string  `json:"to"`
 	Via         *string `json:"via,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	From        string  `json:"from"`
+	To          string  `json:"to"`
 }
 
 type graphDetectIn struct {
@@ -68,11 +48,11 @@ type graphDetectIn struct {
 }
 
 type graphRenameIn struct {
-	Symbol      string  `json:"symbol"`
 	IncludeGods *bool   `json:"include_gods,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	Symbol      string  `json:"symbol"`
 }
 
 type graphRouteMapIn struct {
@@ -83,11 +63,11 @@ type graphRouteMapIn struct {
 }
 
 type graphCypherIn struct {
-	Query       string  `json:"query"`
 	Limit       *int    `json:"limit,omitempty"`
 	Budget      *int    `json:"budget,omitempty"`
 	Nodes       *int    `json:"nodes,omitempty"`
 	ProjectPath *string `json:"project_path,omitempty"`
+	Query       string  `json:"query"`
 }
 
 type graphGodsIn struct {
@@ -97,12 +77,13 @@ type graphGodsIn struct {
 	ProjectPath *string `json:"project_path,omitempty"`
 }
 
-func handleGraphSmart(ctx context.Context, _ *mcp.CallToolRequest, in graphSmartIn) (*mcp.CallToolResult, graph.SmartResult, error) {
+func handleGraphSmart(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphSmartIn) (*mcp.CallToolResult, graph.SmartResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.SmartResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes), Snip: boolVal(in.Snip)}
 	r, err := db.Smart(ctx, in.Query, opts)
 	if err != nil {
@@ -111,12 +92,13 @@ func handleGraphSmart(ctx context.Context, _ *mcp.CallToolRequest, in graphSmart
 	return nil, r, nil
 }
 
-func handleGraphContext360(ctx context.Context, _ *mcp.CallToolRequest, in graphSymbolIn) (*mcp.CallToolResult, graph.C360Result, error) {
+func handleGraphContext360(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphSymbolIn) (*mcp.CallToolResult, graph.C360Result, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.C360Result{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes), Snip: boolVal(in.Snip)}
 	r, err := db.Context360(ctx, in.Symbol, opts)
 	if err != nil {
@@ -125,12 +107,13 @@ func handleGraphContext360(ctx context.Context, _ *mcp.CallToolRequest, in graph
 	return nil, r, nil
 }
 
-func handleGraphImpact(ctx context.Context, _ *mcp.CallToolRequest, in graphImpactIn) (*mcp.CallToolResult, graph.ImpactResult, error) {
+func handleGraphImpact(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphImpactIn) (*mcp.CallToolResult, graph.ImpactResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.ImpactResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.Impact(ctx, in.Symbol, intVal(in.Depth), opts)
 	if err != nil {
@@ -139,12 +122,13 @@ func handleGraphImpact(ctx context.Context, _ *mcp.CallToolRequest, in graphImpa
 	return nil, r, nil
 }
 
-func handleGraphTrace(ctx context.Context, _ *mcp.CallToolRequest, in graphTraceIn) (*mcp.CallToolResult, graph.TraceResult, error) {
+func handleGraphTrace(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphTraceIn) (*mcp.CallToolResult, graph.TraceResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.TraceResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.Trace(ctx, in.From, in.To, strVal(in.Via), opts)
 	if err != nil {
@@ -153,12 +137,13 @@ func handleGraphTrace(ctx context.Context, _ *mcp.CallToolRequest, in graphTrace
 	return nil, r, nil
 }
 
-func handleGraphDetectChanges(ctx context.Context, _ *mcp.CallToolRequest, in graphDetectIn) (*mcp.CallToolResult, graph.DetectChangesResult, error) {
+func handleGraphDetectChanges(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphDetectIn) (*mcp.CallToolResult, graph.DetectChangesResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.DetectChangesResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.DetectChanges(ctx, strVal(in.Ref), opts)
 	if err != nil {
@@ -167,12 +152,13 @@ func handleGraphDetectChanges(ctx context.Context, _ *mcp.CallToolRequest, in gr
 	return nil, r, nil
 }
 
-func handleGraphRename(ctx context.Context, _ *mcp.CallToolRequest, in graphRenameIn) (*mcp.CallToolResult, graph.RenameResult, error) {
+func handleGraphRename(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphRenameIn) (*mcp.CallToolResult, graph.RenameResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.RenameResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.Rename(ctx, in.Symbol, boolVal(in.IncludeGods), opts)
 	if err != nil {
@@ -181,12 +167,13 @@ func handleGraphRename(ctx context.Context, _ *mcp.CallToolRequest, in graphRena
 	return nil, r, nil
 }
 
-func handleGraphRouteMap(ctx context.Context, _ *mcp.CallToolRequest, in graphRouteMapIn) (*mcp.CallToolResult, graph.RouteMapResult, error) {
+func handleGraphRouteMap(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphRouteMapIn) (*mcp.CallToolResult, graph.RouteMapResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.RouteMapResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.RouteMap(ctx, strVal(in.Framework), opts)
 	if err != nil {
@@ -195,12 +182,13 @@ func handleGraphRouteMap(ctx context.Context, _ *mcp.CallToolRequest, in graphRo
 	return nil, r, nil
 }
 
-func handleGraphCypher(ctx context.Context, _ *mcp.CallToolRequest, in graphCypherIn) (*mcp.CallToolResult, graph.CypherResult, error) {
+func handleGraphCypher(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphCypherIn) (*mcp.CallToolResult, graph.CypherResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.CypherResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	// CLI parity: `graph cypher` defaults --limit to 50 when the flag is
 	// absent; an explicit limit (even 0) passes through to the subset
@@ -216,12 +204,13 @@ func handleGraphCypher(ctx context.Context, _ *mcp.CallToolRequest, in graphCyph
 	return nil, r, nil
 }
 
-func handleGraphGodNodes(ctx context.Context, _ *mcp.CallToolRequest, in graphGodsIn) (*mcp.CallToolResult, graph.GodsResult, error) {
+func handleGraphGodNodes(ctx context.Context,
+	_ *mcp.CallToolRequest, in graphGodsIn) (*mcp.CallToolResult, graph.GodsResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.GodsResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	opts := graph.ReadOpts{Budget: intVal(in.Budget), Nodes: intVal(in.Nodes)}
 	r, err := db.Gods(ctx, intVal(in.Top), opts)
 	if err != nil {
@@ -230,12 +219,13 @@ func handleGraphGodNodes(ctx context.Context, _ *mcp.CallToolRequest, in graphGo
 	return nil, r, nil
 }
 
-func handleGraphBuild(ctx context.Context, _ *mcp.CallToolRequest, in projectPathIn) (*mcp.CallToolResult, graph.BuildResult, error) {
+func handleGraphBuild(ctx context.Context,
+	_ *mcp.CallToolRequest, in projectPathIn) (*mcp.CallToolResult, graph.BuildResult, error) {
 	db, err := openGraphDB(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.BuildResult{}, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	r, err := db.Build(ctx)
 	if err != nil {
 		return nil, graph.BuildResult{}, err
@@ -243,7 +233,8 @@ func handleGraphBuild(ctx context.Context, _ *mcp.CallToolRequest, in projectPat
 	return nil, r, nil
 }
 
-func handleGraphStatus(ctx context.Context, _ *mcp.CallToolRequest, in projectPathIn) (*mcp.CallToolResult, graph.StatusResult, error) {
+func handleGraphStatus(ctx context.Context,
+	_ *mcp.CallToolRequest, in projectPathIn) (*mcp.CallToolResult, graph.StatusResult, error) {
 	r, err := graph.RepoStatus(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, graph.StatusResult{}, err

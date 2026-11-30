@@ -11,14 +11,14 @@ const reanchorMaxChangedLines = 30
 
 // PageUpdateInput is everything ClassifyPageUpdate needs to pick a tier for one page.
 type PageUpdateInput struct {
-	Fresh            bool // --fresh: always a full rewrite
-	AIBuild          bool // this build uses an AI synthesizer
-	PrevIsAI         bool // the previous page body came from an AI generator
-	HasPrevBody      bool // a previous page body exists on disk
-	HandEdited       bool // the file on disk differs from the body the last build wrote
-	SnapshotsMissing bool // a needed source snapshot is absent, so the diffs are incomplete
+	PrevBody         string
 	Changes          []FileChange
-	PrevBody         string // current page content, used to find cited line ranges
+	Fresh            bool
+	AIBuild          bool
+	PrevIsAI         bool
+	HasPrevBody      bool
+	HandEdited       bool
+	SnapshotsMissing bool
 }
 
 // ClassifyPageUpdate picks how an update-mode build refreshes a page.

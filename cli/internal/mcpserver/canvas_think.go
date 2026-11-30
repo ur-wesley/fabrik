@@ -44,78 +44,112 @@ type canvasThinkClusterOut struct {
 func CanvasThink(ctx context.Context, in canvasThinkIn) (any, error) {
 	switch strings.ToLower(strings.TrimSpace(in.Action)) {
 	case "split":
-		thID := strings.TrimSpace(in.ThoughtID)
-		if thID == "" {
-			return nil, fmt.Errorf("fabrik: think split needs thought_id")
-		}
-		parts, err := decodeSplitParts(in.Parts)
-		if err != nil {
-			return nil, err
-		}
-		children, edges, err := canvasthink.SplitThought(ctx, thID, parts)
-		if err != nil {
-			return nil, err
-		}
-		if children == nil {
-			children = []canvasstore.Thought{}
-		}
-		if edges == nil {
-			edges = []canvasstore.Edge{}
-		}
-		return canvasThinkSplitOut{Children: children, Edges: edges}, nil
+		return thinkSplit(ctx, in)
 	case "cluster":
-		boardID := strings.TrimSpace(in.BoardID)
-		if boardID == "" {
-			return nil, fmt.Errorf("fabrik: think cluster needs board_id")
-		}
-		clusters, patch, err := canvasthink.ClusterThoughts(ctx, boardID)
-		if err != nil {
-			return nil, err
-		}
-		if clusters == nil {
-			clusters = []canvasthink.Cluster{}
-		}
-		if patch == nil {
-			patch = []canvasstore.Position{}
-		}
-		return canvasThinkClusterOut{Clusters: clusters, Positions: patch}, nil
+		return thinkCluster(ctx, in)
 	case "sort":
-		boardID := strings.TrimSpace(in.BoardID)
-		if boardID == "" {
-			return nil, fmt.Errorf("fabrik: think sort needs board_id")
-		}
-		patch, err := canvasthink.SortBoard(ctx, boardID, in.Mode)
-		if err != nil {
-			return nil, err
-		}
-		if patch == nil {
-			patch = []canvasstore.Position{}
-		}
-		return patch, nil
+		return thinkSort(ctx, in)
 	case "compare":
-		a, b := strings.TrimSpace(in.BranchAID), strings.TrimSpace(in.BranchBID)
-		if a == "" || b == "" {
-			return nil, fmt.Errorf("fabrik: think compare needs branch_a_id and branch_b_id")
-		}
-		return canvasthink.CompareBranches(ctx, a, b)
+		return thinkCompare(ctx, in)
 	case "merge":
-		winner, loser, rationale := strings.TrimSpace(in.WinnerID), strings.TrimSpace(in.LoserID), strings.TrimSpace(in.Rationale)
-		if winner == "" || loser == "" || rationale == "" {
-			return nil, fmt.Errorf("fabrik: think merge needs winner_id, loser_id, and rationale")
-		}
-		return canvasthink.MergeBranch(ctx, winner, loser, rationale)
+		return thinkMerge(ctx, in)
 	case "branch_create":
-		boardID, name := strings.TrimSpace(in.BoardID), strings.TrimSpace(in.Name)
-		if boardID == "" || name == "" {
-			return nil, fmt.Errorf("fabrik: think branch_create needs board_id and name")
-		}
-		return canvasthink.CreateBranch(ctx, boardID, strings.TrimSpace(in.ParentBranchID), name)
+		return thinkBranchCreate(ctx, in)
 	default:
-		return nil, fmt.Errorf("fabrik: invalid think action %q (want split|cluster|sort|compare|merge|branch_create)", in.Action)
+		return nil, fmt.Errorf("fabrik: invalid think action %q "+
+			"(want split|cluster|sort|compare|merge|branch_create)", in.Action)
 	}
 }
 
-func handleCanvasThink(ctx context.Context, _ *mcp.CallToolRequest, in canvasThinkIn) (*mcp.CallToolResult, any, error) {
+// thinkSplit splits a thought into parts.
+func thinkSplit(ctx context.Context, in canvasThinkIn) (any, error) {
+	thID := strings.TrimSpace(in.ThoughtID)
+	if thID == "" {
+		return nil, fmt.Errorf("fabrik: think split needs thought_id")
+	}
+	parts, err := decodeSplitParts(in.Parts)
+	if err != nil {
+		return nil, err
+	}
+	children, edges, err := canvasthink.SplitThought(ctx, thID, parts)
+	if err != nil {
+		return nil, err
+	}
+	if children == nil {
+		children = []canvasstore.Thought{}
+	}
+	if edges == nil {
+		edges = []canvasstore.Edge{}
+	}
+	return canvasThinkSplitOut{Children: children, Edges: edges}, nil
+}
+
+// thinkCluster clusters a board's thoughts.
+func thinkCluster(ctx context.Context, in canvasThinkIn) (any, error) {
+	boardID := strings.TrimSpace(in.BoardID)
+	if boardID == "" {
+		return nil, fmt.Errorf("fabrik: think cluster needs board_id")
+	}
+	clusters, patch, err := canvasthink.ClusterThoughts(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	if clusters == nil {
+		clusters = []canvasthink.Cluster{}
+	}
+	if patch == nil {
+		patch = []canvasstore.Position{}
+	}
+	return canvasThinkClusterOut{Clusters: clusters, Positions: patch}, nil
+}
+
+// thinkSort sorts a board's layout.
+func thinkSort(ctx context.Context, in canvasThinkIn) (any, error) {
+	boardID := strings.TrimSpace(in.BoardID)
+	if boardID == "" {
+		return nil, fmt.Errorf("fabrik: think sort needs board_id")
+	}
+	patch, err := canvasthink.SortBoard(ctx, boardID, in.Mode)
+	if err != nil {
+		return nil, err
+	}
+	if patch == nil {
+		patch = []canvasstore.Position{}
+	}
+	return patch, nil
+}
+
+// thinkCompare compares two branches.
+func thinkCompare(ctx context.Context, in canvasThinkIn) (any, error) {
+	a, b := strings.TrimSpace(in.BranchAID), strings.TrimSpace(in.BranchBID)
+	if a == "" || b == "" {
+		return nil, fmt.Errorf("fabrik: think compare needs branch_a_id and branch_b_id")
+	}
+	return canvasthink.CompareBranches(ctx, a, b)
+}
+
+// thinkMerge merges the loser branch into the winner.
+func thinkMerge(ctx context.Context, in canvasThinkIn) (any, error) {
+	winner := strings.TrimSpace(in.WinnerID)
+	loser := strings.TrimSpace(in.LoserID)
+	rationale := strings.TrimSpace(in.Rationale)
+	if winner == "" || loser == "" || rationale == "" {
+		return nil, fmt.Errorf("fabrik: think merge needs winner_id, loser_id, and rationale")
+	}
+	return canvasthink.MergeBranch(ctx, winner, loser, rationale)
+}
+
+// thinkBranchCreate creates a branch from a parent.
+func thinkBranchCreate(ctx context.Context, in canvasThinkIn) (any, error) {
+	boardID, name := strings.TrimSpace(in.BoardID), strings.TrimSpace(in.Name)
+	if boardID == "" || name == "" {
+		return nil, fmt.Errorf("fabrik: think branch_create needs board_id and name")
+	}
+	return canvasthink.CreateBranch(ctx, boardID, strings.TrimSpace(in.ParentBranchID), name)
+}
+
+func handleCanvasThink(ctx context.Context,
+	_ *mcp.CallToolRequest, in canvasThinkIn) (*mcp.CallToolResult, any, error) {
 	out, err := CanvasThink(ctx, in)
 	if err != nil {
 		return nil, nil, err
@@ -142,7 +176,8 @@ func CanvasHandoff(ctx context.Context, in canvasHandoffIn) (any, error) {
 	return map[string]any{"markdown": md, "packet": pkt}, nil
 }
 
-func handleCanvasHandoff(ctx context.Context, _ *mcp.CallToolRequest, in canvasHandoffIn) (*mcp.CallToolResult, any, error) {
+func handleCanvasHandoff(ctx context.Context,
+	_ *mcp.CallToolRequest, in canvasHandoffIn) (*mcp.CallToolResult, any, error) {
 	out, err := CanvasHandoff(ctx, in)
 	if err != nil {
 		return nil, nil, err
@@ -158,7 +193,8 @@ func CanvasSyncStatus(ctx context.Context, in canvasSyncStatusIn) (canvashandoff
 	return canvashandoff.SyncBoardIssueStatusDetail(ctx, in.BoardID)
 }
 
-func handleCanvasSyncStatus(ctx context.Context, _ *mcp.CallToolRequest, in canvasSyncStatusIn) (*mcp.CallToolResult, canvashandoff.SyncStatusResult, error) {
+func handleCanvasSyncStatus(ctx context.Context,
+	_ *mcp.CallToolRequest, in canvasSyncStatusIn) (*mcp.CallToolResult, canvashandoff.SyncStatusResult, error) {
 	out, err := CanvasSyncStatus(ctx, in)
 	if err != nil {
 		return nil, canvashandoff.SyncStatusResult{}, err
@@ -167,8 +203,8 @@ func handleCanvasSyncStatus(ctx context.Context, _ *mcp.CallToolRequest, in canv
 }
 
 type canvasAutolinkIn struct {
-	BoardID string `json:"board_id"`
 	DryRun  *bool  `json:"dry_run,omitempty"`
+	BoardID string `json:"board_id"`
 }
 
 func CanvasAutoLink(ctx context.Context, in canvasAutolinkIn) (canvaslink.Result, error) {
@@ -183,7 +219,8 @@ func CanvasAutoLink(ctx context.Context, in canvasAutolinkIn) (canvaslink.Result
 	return canvaslink.AutoLinkBoard(ctx, boardID, dryRun)
 }
 
-func handleCanvasAutolink(ctx context.Context, _ *mcp.CallToolRequest, in canvasAutolinkIn) (*mcp.CallToolResult, canvaslink.Result, error) {
+func handleCanvasAutolink(ctx context.Context,
+	_ *mcp.CallToolRequest, in canvasAutolinkIn) (*mcp.CallToolResult, canvaslink.Result, error) {
 	out, err := CanvasAutoLink(ctx, in)
 	if err != nil {
 		return nil, canvaslink.Result{}, err
@@ -232,12 +269,15 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 		return CanvasQueueOut{Action: "cancel", Job: &job}, nil
 	case "process":
 		if strings.TrimSpace(os.Getenv("FABRIK_MCP_AGENT")) == "1" {
-			return CanvasQueueOut{}, fmt.Errorf(`fabrik: canvas_queue process is disabled for agents; the Fabrik app runs the queue. Enqueue jobs, then ask the user to press "Build it" (or offer the build_subtree action chip)`)
+			return CanvasQueueOut{}, fmt.Errorf(`fabrik: canvas_queue process is disabled for agents; ` +
+				`the Fabrik app runs the queue. Enqueue jobs, then ask the user to press "Build it" ` +
+				`(or offer the build_subtree action chip)`)
 		}
 		if boardID == "" {
 			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue process needs board_id")
 		}
-		if err := scheduler.NewSequentialQueue(nil, canvasapi.SchedulerQueueExecutor()).ProcessBoard(ctx, boardID); err != nil {
+		if err := scheduler.NewSequentialQueue(nil,
+			canvasapi.SchedulerQueueExecutor()).ProcessBoard(ctx, boardID); err != nil {
 			return CanvasQueueOut{}, err
 		}
 		return canvasQueueList(ctx, boardID, "process")
@@ -311,7 +351,8 @@ func canvasQueueEnqueue(ctx context.Context, boardID string, in canvasQueueIn) (
 	return CanvasQueueOut{Action: "enqueue", Job: &job}, nil
 }
 
-func handleCanvasQueue(ctx context.Context, _ *mcp.CallToolRequest, in canvasQueueIn) (*mcp.CallToolResult, CanvasQueueOut, error) {
+func handleCanvasQueue(ctx context.Context,
+	_ *mcp.CallToolRequest, in canvasQueueIn) (*mcp.CallToolResult, CanvasQueueOut, error) {
 	out, err := CanvasQueue(ctx, in)
 	if err != nil {
 		return nil, CanvasQueueOut{}, err

@@ -44,7 +44,6 @@ CREATE INDEX IF NOT EXISTS idx_wiki_trigrams_trigram ON wiki_trigrams(trigram);
 `
 
 type sectionChunk struct {
-	ID       int64
 	Slug     string
 	Title    string
 	Heading  string
@@ -52,6 +51,7 @@ type sectionChunk struct {
 	Kind     string
 	Body     string
 	Keywords string
+	ID       int64
 }
 
 // StaticSearchEntry is the JSON record emitted into site/search-index.json for zero-backend fuzzy search.
@@ -111,19 +111,9 @@ func ExtractSectionChunks(page PageRecord, markdown string, caps []Capability) [
 			continue
 		}
 		if !inCode {
-			if m := headingLineRe.FindStringSubmatch(line); len(m) == 3 {
+			if title, anchor, ok := sectionHeading(line, seenAnchors); ok {
 				flush()
-				hTitle := strings.TrimSpace(strings.TrimRight(m[2], "#"))
-				anchor := anchorKeepRe.ReplaceAllString(strings.ToLower(hTitle), "")
-				anchor = strings.ReplaceAll(strings.TrimSpace(anchor), " ", "-")
-				if anchor == "" {
-					anchor = "section"
-				}
-				seenAnchors[anchor]++
-				if seenAnchors[anchor] > 1 {
-					anchor = fmt.Sprintf("%s-%d", anchor, seenAnchors[anchor])
-				}
-				curHeading = hTitle
+				curHeading = title
 				curAnchor = anchor
 				continue
 			}
@@ -148,22 +138,44 @@ func ExtractSectionChunks(page PageRecord, markdown string, caps []Capability) [
 	return chunks
 }
 
+// sectionHeading parses a chunk heading line, deduplicating its anchor.
+// It reports ok false when the line is not a heading.
+func sectionHeading(line string, seenAnchors map[string]int) (title, anchor string, ok bool) {
+	m := headingLineRe.FindStringSubmatch(line)
+	if len(m) != 3 {
+		return "", "", false
+	}
+	title = strings.TrimSpace(strings.TrimRight(m[2], "#"))
+	anchor = anchorKeepRe.ReplaceAllString(strings.ToLower(title), "")
+	anchor = strings.ReplaceAll(strings.TrimSpace(anchor), " ", "-")
+	if anchor == "" {
+		anchor = "section"
+	}
+	seenAnchors[anchor]++
+	if seenAnchors[anchor] > 1 {
+		anchor = fmt.Sprintf("%s-%d", anchor, seenAnchors[anchor])
+	}
+	return title, anchor, true
+}
+
 // IndexWiki rebuilds <outDir>/wiki.db with FTS5 and 3-gram trigram fuzzy tables.
-func IndexWiki(ctx context.Context, outDir string, pages []PageRecord, pageContents map[string]string, caps []Capability) (int, error) {
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+func IndexWiki(
+	ctx context.Context, outDir string, pages []PageRecord, pageContents map[string]string, caps []Capability,
+) (int, error) {
+	if err := os.MkdirAll(outDir, 0o750); err != nil {
 		return 0, err
 	}
 	dbPath := WikiDBPath(outDir)
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
-		_ = os.Remove(p)
+		removeQuiet(p)
 	}
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return 0, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 
-	if _, err := db.ExecContext(ctx, wikiSearchSchema); err != nil {
+	if _, err = db.ExecContext(ctx, wikiSearchSchema); err != nil {
 		return 0, err
 	}
 
@@ -171,25 +183,27 @@ func IndexWiki(ctx context.Context, outDir string, pages []PageRecord, pageConte
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 
-	insSec, err := tx.PrepareContext(ctx, `INSERT INTO wiki_sections (slug, title, heading, anchor, kind, body, keywords) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	insSec, err := tx.PrepareContext(ctx, `INSERT INTO wiki_sections
+		(slug, title, heading, anchor, kind, body, keywords) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return 0, err
 	}
-	defer insSec.Close()
+	defer closeQuiet(insSec)
 
-	insFTS, err := tx.PrepareContext(ctx, `INSERT INTO fts_wiki_sections (title, heading, keywords, body, section_id) VALUES (?, ?, ?, ?, ?)`)
+	insFTS, err := tx.PrepareContext(ctx, `INSERT INTO fts_wiki_sections
+		(title, heading, keywords, body, section_id) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return 0, err
 	}
-	defer insFTS.Close()
+	defer closeQuiet(insFTS)
 
 	insTri, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO wiki_trigrams (section_id, trigram) VALUES (?, ?)`)
 	if err != nil {
 		return 0, err
 	}
-	defer insTri.Close()
+	defer closeQuiet(insTri)
 
 	total := 0
 	for _, page := range pages {
@@ -222,7 +236,9 @@ func IndexWiki(ctx context.Context, outDir string, pages []PageRecord, pageConte
 }
 
 // BuildStaticSearchEntries constructs lightweight JSON records for static client-side fuzzy search.
-func BuildStaticSearchEntries(pages []PageRecord, pageContents map[string]string, caps []Capability) []StaticSearchEntry {
+func BuildStaticSearchEntries(
+	pages []PageRecord, pageContents map[string]string, caps []Capability,
+) []StaticSearchEntry {
 	var out []StaticSearchEntry
 	for _, page := range pages {
 		chunks := ExtractSectionChunks(page, pageContents[page.Slug], caps)
@@ -252,7 +268,7 @@ func BuildStaticSearchEntries(pages []PageRecord, pageContents map[string]string
 
 // Search runs hybrid exact -> FTS5 BM25 -> 3-gram + edit-distance fuzzy search over wiki.db.
 func Search(ctx context.Context, repoPath, outOverride, query string, limit int) (SearchResult, error) {
-	root, err := ResolveRepo(repoPath)
+	root, err := ResolveRepo(repoPath) //nolint:contextcheck
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -263,7 +279,11 @@ func Search(ctx context.Context, repoPath, outOverride, query string, limit int)
 	if limit > 100 {
 		limit = 100
 	}
-	status, _ := CheckStatus(ctx, nil, root, outOverride)
+	status, serr := CheckStatus(ctx, nil, root, outOverride)
+	if serr != nil {
+		// Search proceeds without staleness metadata; hits still resolve.
+		status = StatusResult{}
+	}
 	res := SearchResult{
 		Query:      query,
 		Hits:       []SearchHit{},
@@ -272,14 +292,14 @@ func Search(ctx context.Context, repoPath, outOverride, query string, limit int)
 	}
 
 	dbPath := WikiDBPath(outDir)
-	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+	if _, err = os.Stat(dbPath); os.IsNotExist(err) {
 		return res, fmt.Errorf("wiki search index not found (%s); run: fabrik wiki build", dbPath)
 	}
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if err != nil {
 		return res, err
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 
 	tokens := searchTokens(query)
 	if len(tokens) == 0 {
@@ -332,17 +352,19 @@ func Search(ctx context.Context, repoPath, outOverride, query string, limit int)
 }
 
 type scoredSectionHit struct {
-	id  int64
 	hit SearchHit
+	id  int64
 }
 
-func searchExactSections(ctx context.Context, db *sql.DB, rawQuery string, tokens []string, limit int) (map[int64]SearchHit, error) {
+func searchExactSections(
+	ctx context.Context, db *sql.DB, rawQuery string, tokens []string, limit int,
+) (map[int64]SearchHit, error) {
 	qLower := strings.ToLower(strings.TrimSpace(rawQuery))
 	rows, err := db.QueryContext(ctx, `SELECT id, slug, title, heading, anchor, kind, body FROM wiki_sections`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := map[int64]SearchHit{}
 	for rows.Next() {
 		var id int64
@@ -372,7 +394,9 @@ func searchExactSections(ctx context.Context, db *sql.DB, rawQuery string, token
 	return out, rows.Err()
 }
 
-func searchFTSSections(ctx context.Context, db *sql.DB, tokens []string, seen map[int64]bool, limit int) ([]scoredSectionHit, error) {
+func searchFTSSections(
+	ctx context.Context, db *sql.DB, tokens []string, seen map[int64]bool, limit int,
+) ([]scoredSectionHit, error) {
 	quoted := make([]string, 0, len(tokens))
 	for _, t := range tokens {
 		quoted = append(quoted, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
@@ -390,7 +414,9 @@ func searchFTSSections(ctx context.Context, db *sql.DB, tokens []string, seen ma
 	return res, nil
 }
 
-func runFTSQuery(ctx context.Context, db *sql.DB, matchExpr string, tokens []string, seen map[int64]bool, limit int) ([]scoredSectionHit, error) {
+func runFTSQuery(
+	ctx context.Context, db *sql.DB, matchExpr string, tokens []string, seen map[int64]bool, limit int,
+) ([]scoredSectionHit, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT s.id, s.slug, s.title, s.heading, s.anchor, s.kind, s.body,
 		       bm25(fts_wiki_sections, 4.0, 4.0, 3.0, 1.0) AS rank
@@ -402,7 +428,7 @@ func runFTSQuery(ctx context.Context, db *sql.DB, matchExpr string, tokens []str
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []scoredSectionHit
 	for rows.Next() {
 		var id int64
@@ -435,7 +461,9 @@ func runFTSQuery(ctx context.Context, db *sql.DB, matchExpr string, tokens []str
 	return out, rows.Err()
 }
 
-func searchFuzzySections(ctx context.Context, db *sql.DB, tokens []string, seen map[int64]bool, limit int) ([]scoredSectionHit, error) {
+func searchFuzzySections(
+	ctx context.Context, db *sql.DB, tokens []string, seen map[int64]bool, limit int,
+) ([]scoredSectionHit, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -459,6 +487,7 @@ func searchFuzzySections(ctx context.Context, db *sql.DB, tokens []string, seen 
 		args = append(args, t)
 	}
 
+	//nolint:gosec // G202: ph is a run of "?" placeholders sized by the token count; values stay bound args.
 	rows, err := db.QueryContext(ctx, `
 		SELECT s.id, s.slug, s.title, s.heading, s.anchor, s.kind, s.body, COUNT(*) AS hits
 		FROM wiki_trigrams wt
@@ -470,7 +499,7 @@ func searchFuzzySections(ctx context.Context, db *sql.DB, tokens []string, seen 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 
 	var cands []scoredSectionHit
 	for rows.Next() {

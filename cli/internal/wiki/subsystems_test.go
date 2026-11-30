@@ -194,7 +194,8 @@ func TestBuildPrunesObsoletePagesFromV1(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "modules", "old.md"), []byte("# old\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "site"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "site", "custom.md"), []byte("keep me"), 0o644))
-	v1 := `{"schema_version":1,"repo_name":"demo","pages":[{"slug":"modules/old","title":"Old","kind":"module","path":"modules/old.md","summary":"","order":10,"tokens_est":1}],"capabilities":[]}`
+	v1 := `{"schema_version":1,"repo_name":"demo","pages":[{"slug":"modules/old","title":"Old",` +
+		`"kind":"module","path":"modules/old.md","summary":"","order":10,"tokens_est":1}],"capabilities":[]}`
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "manifest.json"), []byte(v1), 0o644))
 
 	// A v1 manifest must still load.
@@ -271,7 +272,9 @@ func TestDefaultOutlineTitlesAreNeverFolderNamesAndUnique(t *testing.T) {
 		assert.False(t, seen[key], "title %q repeated", sp.Title)
 		seen[key] = true
 		byslug[sp.Slug] = sp
-		for _, bad := range []string{"internal", "lib", "types", "stores", "src", "pkg", "utils", "components", "common", "shared"} {
+		for _, bad := range []string{
+			"internal", "lib", "types", "stores", "src", "pkg", "utils", "components", "common", "shared",
+		} {
 			assert.NotEqual(t, bad, key, "page %q is titled by a folder name", sp.Slug)
 		}
 	}
@@ -279,8 +282,10 @@ func TestDefaultOutlineTitlesAreNeverFolderNamesAndUnique(t *testing.T) {
 	assert.Equal(t, "Wiki", byslug["cli/internal-wiki"].Title)
 	assert.Equal(t, "cli", byslug["cli/internal-wiki"].ParentSlug)
 	assert.Equal(t, "API", byslug["gui/frontend-src-lib-api"].Title)
-	assert.Equal(t, "Stores (GUI)", byslug["gui/frontend-src-stores"].Title, "a generic folder name is qualified with its section")
-	assert.Equal(t, "Overview (GUI)", byslug["gui/frontend-src-features-overview"].Title, "a subsystem may not reuse the index title")
+	assert.Equal(t, "Stores (GUI)", byslug["gui/frontend-src-stores"].Title,
+		"a generic folder name is qualified with its section")
+	assert.Equal(t, "Overview (GUI)", byslug["gui/frontend-src-features-overview"].Title,
+		"a subsystem may not reuse the index title")
 	_, hasTypes := byslug["cli/internal-types"]
 	assert.False(t, hasTypes, "a container folder gets no page of its own")
 }
@@ -297,7 +302,8 @@ func TestSubsystemPageH1UsesDedupedOutlineTitle(t *testing.T) {
 	}
 	require.Equal(t, "Stores (GUI)", spec.Title)
 	body := RenderDeterministicPage(facts, spec, Provenance{})
-	assert.True(t, strings.HasPrefix(body, "# Stores (GUI)\n"), "page H1 must match the outline title, got %q", body[:min(len(body), 40)])
+	assert.True(t, strings.HasPrefix(body, "# Stores (GUI)\n"),
+		"page H1 must match the outline title, got %q", body[:min(len(body), 40)])
 }
 
 func TestSectionPageListsFoldedSubsystemSymbolsWithoutDanglingLinks(t *testing.T) {
@@ -336,7 +342,8 @@ func TestDefaultOutlineNeverMakesContainerFolderSection(t *testing.T) {
 		if sp.Kind != "section" {
 			continue
 		}
-		assert.NotContains(t, []string{"src", "internal", "types", "lib", "pkg"}, strings.ToLower(sp.Title), "section %q is a container folder", sp.Slug)
+		assert.NotContains(t, []string{"src", "internal", "types", "lib", "pkg"}, strings.ToLower(sp.Title),
+			"section %q is a container folder", sp.Slug)
 		assert.NotContains(t, sp.Slug, "internal-types")
 	}
 	var slugs []string
@@ -486,7 +493,10 @@ func TestDefaultOutlineSlugsRespectThreeSegmentCapForDeepSections(t *testing.T) 
 
 func TestDiscoverSubsystemsSkipsNonProductDirs(t *testing.T) {
 	var rows []graph.WikiFileRow
-	for _, d := range []string{"testdata", "fixtures", "__fixtures__", "examples", "example", "vendor", "node_modules", "bindings", "generated", "mocks", "__mocks__", "e2e"} {
+	for _, d := range []string{
+		"testdata", "fixtures", "__fixtures__", "examples", "example", "vendor",
+		"node_modules", "bindings", "generated", "mocks", "__mocks__", "e2e",
+	} {
 		for _, f := range []string{"a.go", "b.go", "c.go"} {
 			rows = append(rows, graph.WikiFileRow{Path: "cli/internal/graph/" + d + "/" + f, Lang: "go"})
 			rows = append(rows, graph.WikiFileRow{Path: "gui/frontend/src/features/" + d + "/" + f, Lang: "ts"})
@@ -590,7 +600,10 @@ func TestBuildAndDistFoldersAreOutputOnlyAtOutputPositions(t *testing.T) {
 		assert.True(t, isNonProductPath(p), "%s is non-product", p)
 	}
 	// build is output only at the repo root; a build folder under a top-level dir is source.
-	for _, p := range []string{"cli/build/x.go", "scripts/build/x.go", "gui/frontend/build/app.js", "cli/internal/build/x.go", "cli/cmd/dist/main.go", "gui/frontend/src/features/build/x.ts"} {
+	for _, p := range []string{
+		"cli/build/x.go", "scripts/build/x.go", "gui/frontend/build/app.js", "cli/internal/build/x.go",
+		"cli/cmd/dist/main.go", "gui/frontend/src/features/build/x.ts",
+	} {
 		assert.False(t, isBuildOutputPath(p), "%s is product code", p)
 		assert.False(t, IsGeneratedPath(p), "%s is not generated", p)
 		assert.False(t, isNonProductPath(p), "%s is product code", p)
@@ -614,11 +627,13 @@ func TestNonProductPathsStayOutOfEveryPage(t *testing.T) {
 		},
 		Symbols: []graph.Node{
 			{ID: "prod", Kind: "function", Name: "Prod", Path: "cli/internal/graph/x.go", Line: 3, Lang: "go", Pagerank: 0.5},
-			{ID: "fix", Kind: "function", Name: "FixtureOnlyStore", Path: "cli/internal/graph/testdata/polyglot/store.py", Line: 9, Lang: "py", Pagerank: 0.9},
+			{ID: "fix", Kind: "function", Name: "FixtureOnlyStore", Path: "cli/internal/graph/testdata/polyglot/store.py",
+				Line: 9, Lang: "py", Pagerank: 0.9},
 		},
-		Edges:     []graph.Edge{{Src: "prod", Dst: "fix", Kind: "calls"}},
-		Routes:    []graph.RouteRow{{Method: "GET", Pattern: "/fixture", Handler: "fix", Framework: "test"}},
-		Processes: []graph.WikiProcessRow{{ID: "p1", Kind: "cli", Entry: "fix", Label: "fixture flow", Steps: []string{"fix", "prod"}}},
+		Edges:  []graph.Edge{{Src: "prod", Dst: "fix", Kind: "calls"}},
+		Routes: []graph.RouteRow{{Method: "GET", Pattern: "/fixture", Handler: "fix", Framework: "test"}},
+		Processes: []graph.WikiProcessRow{{ID: "p1", Kind: "cli", Entry: "fix", Label: "fixture flow",
+			Steps: []string{"fix", "prod"}}},
 	}
 	filterNonProductGraph(&g)
 	symByID := map[string]graph.Node{}
@@ -649,10 +664,13 @@ func TestBuildKeepsNonProductFoldersOutOfWikiOutput(t *testing.T) {
 	fixtureDir := filepath.Join(repo, "cli", "internal", "graph", "testdata", "polyglot")
 	require.NoError(t, os.MkdirAll(fixtureDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(fixtureDir, "store.go"),
-		[]byte("package polyglot\n\n// FixtureOnlyStore is sample code.\nfunc FixtureOnlyStore() string { return \"fixture\" }\n"), 0o644))
+		[]byte("package polyglot\n\n// FixtureOnlyStore is sample code.\n"+
+			"func FixtureOnlyStore() string { return \"fixture\" }\n"),
+		0o644))
 
 	outDir := t.TempDir()
-	_, err := Build(context.Background(), nil, BuildOpts{RepoPath: repo, OutDir: outDir, Mode: "deterministic", Fresh: true}, nil)
+	_, err := Build(context.Background(), nil,
+		BuildOpts{RepoPath: repo, OutDir: outDir, Mode: "deterministic", Fresh: true}, nil)
 	require.NoError(t, err)
 
 	checked := 0

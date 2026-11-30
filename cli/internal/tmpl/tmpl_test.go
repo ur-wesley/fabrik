@@ -15,7 +15,7 @@ func repoRoot(t *testing.T) string {
 	// cli/internal/tmpl -> cli -> fabrik
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	require.NoError(t, err)
-	if _, err := os.Stat(filepath.Join(root, "install", "deps.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "install", "templates")); err != nil {
 		t.Skipf("not inside fabrik checkout: %v", err)
 	}
 	return root
@@ -153,29 +153,29 @@ func TestOpencodeJsonHasNoFileRefs(t *testing.T) {
 func TestInSyncWithRepo(t *testing.T) {
 	root := repoRoot(t)
 	pairs := map[string]string{
-		"workflow-note.md":       "install/templates/workflow-note.md",
-		"opencode.json":          "install/templates/opencode.json",
-		"fabrik/README.md":       "install/templates/fabrik/README.md",
-		"fabrik/CONTEXT.md":      "install/templates/fabrik/CONTEXT.md",
-		"fabrik/config.yaml":     "install/templates/fabrik/config.yaml",
-		"fabrik/skills.md":       "install/templates/fabrik/skills.md",
-		"fabrik/gitignore":       "install/templates/fabrik/gitignore",
-		"agents/plan.md":         "install/templates/agents/plan.md",
-		"agents/orchestrator.md": "install/templates/agents/orchestrator.md",
-		"agents/build.md":        "install/templates/agents/build.md",
-		"agents/explore.md":      "install/templates/agents/explore.md",
-		"agents/researcher.md":   "install/templates/agents/researcher.md",
-		"agents/briefer.md":      "install/templates/agents/briefer.md",
-		"agents/wiki-writer.md":  "install/templates/agents/wiki-writer.md",
-		"agents/planner.md":      "install/templates/agents/planner.md",
-		"agents/builder.md":      "install/templates/agents/builder.md",
-		"agents/tester.md":       "install/templates/agents/tester.md",
-		"agents/reviewer.md":     "install/templates/agents/reviewer.md",
-		"agents/style-smells.md": "install/templates/agents/style-smells.md",
-		"agents/security.md":     "install/templates/agents/security.md",
-		"agents/backlog.md":      "install/templates/agents/backlog.md",
-		"agents/cta.md":          "install/templates/agents/cta.md",
-		"agents/contract.md":     "install/templates/agents/contract.md",
+		"workflow-note.md":           "install/templates/workflow-note.md",
+		"opencode.json":              "install/templates/opencode.json",
+		"fabrik/README.md":           "install/templates/fabrik/README.md",
+		"fabrik/CONTEXT.md":          "install/templates/fabrik/CONTEXT.md",
+		"fabrik/config.yaml":         "install/templates/fabrik/config.yaml",
+		"fabrik/skills.md":           "install/templates/fabrik/skills.md",
+		"fabrik/gitignore":           "install/templates/fabrik/gitignore",
+		"agents/plan.md":             "install/templates/agents/plan.md",
+		"agents/orchestrator.md":     "install/templates/agents/orchestrator.md",
+		"agents/build.md":            "install/templates/agents/build.md",
+		"agents/explore.md":          "install/templates/agents/explore.md",
+		"agents/researcher.md":       "install/templates/agents/researcher.md",
+		"agents/briefer.md":          "install/templates/agents/briefer.md",
+		"agents/wiki-writer.md":      "install/templates/agents/wiki-writer.md",
+		"agents/planner.md":          "install/templates/agents/planner.md",
+		"agents/builder.md":          "install/templates/agents/builder.md",
+		"agents/tester.md":           "install/templates/agents/tester.md",
+		"agents/reviewer.md":         "install/templates/agents/reviewer.md",
+		"agents/style-smells.md":     "install/templates/agents/style-smells.md",
+		"agents/security.md":         "install/templates/agents/security.md",
+		"agents/backlog.md":          "install/templates/agents/backlog.md",
+		"agents/cta.md":              "install/templates/agents/cta.md",
+		"agents/contract.md":         "install/templates/agents/contract.md",
 		"agents/agent.md":            "install/templates/agents/agent.md",
 		"agents/canvas.md":           "install/templates/agents/canvas.md",
 		"agents/canvas-discuss.md":   "install/templates/agents/canvas-discuss.md",
@@ -189,10 +189,10 @@ func TestInSyncWithRepo(t *testing.T) {
 		"agents/canvas-fabrik.md":    "install/templates/agents/canvas-fabrik.md",
 		"agents/visualize.md":        "install/templates/agents/visualize.md",
 		"hub/PROMPT_plan.md":         "install/templates/hub/PROMPT_plan.md",
-		"hub/PROMPT_build.md":    "install/templates/hub/PROMPT_build.md",
-		"hub/PROMPT_backlog.md":  "install/templates/hub/PROMPT_backlog.md",
-		"hub/STYLEGUIDE.md":      "install/templates/hub/STYLEGUIDE.md",
-		"hub/AGENTS.md":          "install/templates/hub/AGENTS.md",
+		"hub/PROMPT_build.md":        "install/templates/hub/PROMPT_build.md",
+		"hub/PROMPT_backlog.md":      "install/templates/hub/PROMPT_backlog.md",
+		"hub/STYLEGUIDE.md":          "install/templates/hub/STYLEGUIDE.md",
+		"hub/AGENTS.md":              "install/templates/hub/AGENTS.md",
 	}
 	for emb, repo := range pairs {
 		want, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(repo)))

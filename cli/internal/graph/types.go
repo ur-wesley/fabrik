@@ -9,9 +9,9 @@ type Node struct {
 	Path      string  `json:"path"`
 	Signature string  `json:"signature,omitempty"`
 	Lang      string  `json:"lang"`
+	Doc       string  `json:"doc,omitempty"`
 	Line      int     `json:"line"`
 	Endline   int     `json:"endline,omitempty"`
-	Doc       string  `json:"doc,omitempty"`
 	Community int     `json:"community,omitempty"`
 	Pagerank  float64 `json:"pagerank,omitempty"`
 	Godnode   int     `json:"godnode,omitempty"`
@@ -34,8 +34,8 @@ type CompactNode struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Path string `json:"path"`
-	Line int    `json:"line"`
 	Sig  string `json:"sig,omitempty"`
+	Line int    `json:"line"`
 }
 
 // EdgeTuple is the shared --json edge row: [src, dst, kind].
@@ -51,18 +51,18 @@ type ReadOpts struct {
 }
 
 type StatusResult struct {
-	Indexed       bool   `json:"indexed"`
+	LastBuildAt   string `json:"last_build,omitempty"`
 	SchemaVersion int    `json:"schema_version,omitempty"`
-	NeedsFresh    bool   `json:"needs_fresh,omitempty"`
 	Files         int    `json:"files,omitempty"`
 	Symbols       int    `json:"symbols,omitempty"`
 	Edges         int    `json:"edges,omitempty"`
-	FTSOk         bool   `json:"fts_ok,omitempty"`
 	StaleFiles    int    `json:"stale_files,omitempty"`
-	Stale         bool   `json:"stale,omitempty"`
-	LastBuildAt   string `json:"last_build,omitempty"`
 	Communities   int    `json:"communities,omitempty"`
 	Processes     int    `json:"processes,omitempty"`
+	Indexed       bool   `json:"indexed"`
+	NeedsFresh    bool   `json:"needs_fresh,omitempty"`
+	FTSOk         bool   `json:"fts_ok,omitempty"`
+	Stale         bool   `json:"stale,omitempty"`
 }
 
 // SmartGroup is one process/community answer block: the matched symbols,
@@ -81,29 +81,29 @@ type SmartProcess struct {
 }
 
 type SmartCommunity struct {
-	ID    int    `json:"id"`
 	Label string `json:"label"`
+	ID    int    `json:"id"`
 }
 
 type SmartNode struct {
 	ID        string  `json:"id"`
 	Kind      string  `json:"kind"`
 	Path      string  `json:"path"`
-	Line      int     `json:"line"`
 	Sig       string  `json:"sig,omitempty"`
 	Why       string  `json:"why"`
+	Line      int     `json:"line"`
 	PR        float64 `json:"pr"`
 	Community int     `json:"community,omitempty"`
 }
 
 type SmartExtra struct {
-	Groups    []SmartGroup    `json:"groups"`
 	Snippets  map[string]string `json:"snippets,omitempty"`
-	StaleWarn bool            `json:"stale_warn,omitempty"`
+	Groups    []SmartGroup      `json:"groups"`
+	StaleWarn bool              `json:"stale_warn,omitempty"`
 }
 
 type SmartResult struct {
-	Q      string       `json:"q"`
+	Q      string        `json:"q"`
 	Nodes  []CompactNode `json:"nodes"`
 	Edges  []EdgeTuple   `json:"edges"`
 	Extra  SmartExtra    `json:"extra"`
@@ -113,10 +113,10 @@ type SmartResult struct {
 // C360Community carries the symbol's community with its top-5 members by
 // pagerank.
 type C360Community struct {
-	ID      int           `json:"id"`
 	Label   string        `json:"label"`
-	Size    int           `json:"size"`
 	Members []CompactNode `json:"members"`
+	ID      int           `json:"id"`
+	Size    int           `json:"size"`
 }
 
 type C360Process struct {
@@ -132,41 +132,41 @@ type C360Route struct {
 }
 
 type C360Extra struct {
-	File      []CompactNode `json:"file"`
-	Callers   []CompactNode `json:"callers"`
-	Callees   []CompactNode `json:"callees"`
-	Imports   []string      `json:"imports"`
-	Community *C360Community `json:"community,omitempty"`
-	Processes []C360Process `json:"processes"`
-	Routes    []C360Route   `json:"routes"`
+	Community *C360Community    `json:"community,omitempty"`
 	Snippets  map[string]string `json:"snippets,omitempty"`
-	StaleWarn bool            `json:"stale_warn,omitempty"`
+	File      []CompactNode     `json:"file"`
+	Callers   []CompactNode     `json:"callers"`
+	Callees   []CompactNode     `json:"callees"`
+	Imports   []string          `json:"imports"`
+	Processes []C360Process     `json:"processes"`
+	Routes    []C360Route       `json:"routes"`
+	StaleWarn bool              `json:"stale_warn,omitempty"`
 }
 
 type C360Result struct {
-	Symbol Node         `json:"symbol"`
+	Extra  C360Extra     `json:"extra"`
 	Nodes  []CompactNode `json:"nodes"`
 	Edges  []EdgeTuple   `json:"edges"`
-	Extra  C360Extra     `json:"extra"`
+	Symbol Node          `json:"symbol"`
 	Budget TrimBudget    `json:"budget"`
 }
 
 // ImpactNode is one blast-radius row; Amb=1 marks nodes reached only over
 // ambiguous edges.
 type ImpactNode struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Path  string `json:"path"`
-	Line  int    `json:"line"`
-	Sig   string `json:"sig,omitempty"`
-	Amb   int    `json:"amb,omitempty"`
-	PR    float64 `json:"pr,omitempty"`
+	ID   string  `json:"id"`
+	Kind string  `json:"kind"`
+	Path string  `json:"path"`
+	Sig  string  `json:"sig,omitempty"`
+	Line int     `json:"line"`
+	Amb  int     `json:"amb,omitempty"`
+	PR   float64 `json:"pr,omitempty"`
 }
 
 type ImpactDepth struct {
+	Nodes []ImpactNode `json:"nodes"`
 	Depth int          `json:"depth"`
 	Count int          `json:"count"`
-	Nodes []ImpactNode `json:"nodes"`
 }
 
 type ImpactExtra struct {
@@ -177,11 +177,11 @@ type ImpactExtra struct {
 
 type ImpactResult struct {
 	Symbol string        `json:"symbol"`
-	Total  int           `json:"total"`
 	Nodes  []CompactNode `json:"nodes"`
 	Edges  []EdgeTuple   `json:"edges"`
 	Extra  ImpactExtra   `json:"extra"`
 	Budget TrimBudget    `json:"budget"`
+	Total  int           `json:"total"`
 }
 
 // TraceHop records the edge kind + confidence of one directed path step.
@@ -191,8 +191,8 @@ type TraceHop struct {
 }
 
 type TraceStep struct {
-	Node CompactNode `json:"node"`
 	Via  *TraceHop   `json:"via,omitempty"`
+	Node CompactNode `json:"node"`
 }
 
 type TraceNearest struct {
@@ -201,10 +201,10 @@ type TraceNearest struct {
 }
 
 type TraceExtra struct {
-	Found     bool          `json:"found"`
+	Nearest   *TraceNearest `json:"nearest,omitempty"`
 	Chain     []TraceStep   `json:"chain,omitempty"`
 	Alt       []TraceStep   `json:"alt,omitempty"`
-	Nearest   *TraceNearest `json:"nearest,omitempty"`
+	Found     bool          `json:"found"`
 	StaleWarn bool          `json:"stale_warn,omitempty"`
 }
 
@@ -222,8 +222,8 @@ type DetectProcess struct {
 }
 
 type DetectCommunity struct {
-	ID    int    `json:"id"`
 	Label string `json:"label"`
+	ID    int    `json:"id"`
 }
 
 type DetectExtra struct {
@@ -246,17 +246,17 @@ type DetectChangesResult struct {
 // binding, or raw text match. Amb=1 marks ambiguous-edge hits.
 type RenameOccurrence struct {
 	Path string `json:"path"`
-	Line int    `json:"line"`
 	Conf string `json:"conf"`
+	Line int    `json:"line"`
 	Amb  int    `json:"amb,omitempty"`
 }
 
 type RenameExtra struct {
 	Symbol       string             `json:"symbol"`
-	FilesTouched int                `json:"files_touched"`
-	Occurrences  []RenameOccurrence `json:"occurrences"`
 	Refused      string             `json:"refused,omitempty"`
+	Occurrences  []RenameOccurrence `json:"occurrences"`
 	Callers      []CompactNode      `json:"callers,omitempty"`
+	FilesTouched int                `json:"files_touched"`
 	StaleWarn    bool               `json:"stale_warn,omitempty"`
 }
 
@@ -276,8 +276,8 @@ type RouteRow struct {
 }
 
 type RouteExtra struct {
-	Routes    []RouteRow `json:"routes"`
 	Hint      string     `json:"hint,omitempty"`
+	Routes    []RouteRow `json:"routes"`
 	StaleWarn bool       `json:"stale_warn,omitempty"`
 }
 
@@ -304,11 +304,11 @@ type CypherResult struct {
 
 type GodEntry struct {
 	ID        string  `json:"id"`
+	Reason    string  `json:"reason"`
 	PR        float64 `json:"pr"`
 	In        int     `json:"in"`
 	Out       int     `json:"out"`
 	Community int     `json:"community,omitempty"`
-	Reason    string  `json:"reason"`
 }
 
 type GodsExtra struct {
@@ -327,6 +327,8 @@ type GodsResult struct {
 // freshness fields (spec section 5): Full pins a capped full rebuild
 // (closure > 30% of files) and Jobs records the resolved worker count.
 type BuildResult struct {
+	Langs           map[string]*LangStats `json:"langs,omitempty"`
+	Warns           []string              `json:"warns,omitempty"`
 	Files           int                   `json:"files"`
 	Parsed          int                   `json:"parsed"`
 	Skipped         int                   `json:"skipped"`
@@ -334,11 +336,9 @@ type BuildResult struct {
 	Edges           int                   `json:"edges"`
 	UnresolvedCalls int                   `json:"unresolved_calls"`
 	AmbiguousEdges  int                   `json:"ambiguous_edges"`
-	Langs           map[string]*LangStats `json:"langs,omitempty"`
-	Warns           []string              `json:"warns,omitempty"`
+	Jobs            int                   `json:"jobs,omitempty"`
 	Fresh           bool                  `json:"fresh,omitempty"`
 	Full            bool                  `json:"full,omitempty"`
-	Jobs            int                   `json:"jobs,omitempty"`
 }
 
 // LangStats carries per-language build counters (spec 2.4).

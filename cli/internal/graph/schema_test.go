@@ -25,13 +25,16 @@ func seedLegacyV1(t *testing.T, dir string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	db, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.Exec(`
+	defer closeSQLDB(db)
+	_, err = db.ExecContext(context.Background(), `
 		CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, filename TEXT NOT NULL, applied_at TEXT NOT NULL);
 		INSERT INTO schema_migrations (version, filename, applied_at) VALUES (1, '001_init.sql', '2026-10-01T00:00:00Z');
-		CREATE TABLE graph_nodes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0, lang TEXT NOT NULL DEFAULT '');
-		CREATE TABLE graph_edges (src TEXT NOT NULL, dst TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT 'extracted');
-		CREATE TABLE graph_files (path TEXT PRIMARY KEY, mtime TEXT NOT NULL, lang TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL DEFAULT 1);
+		CREATE TABLE graph_nodes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+			path TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0, lang TEXT NOT NULL DEFAULT '');
+		CREATE TABLE graph_edges (src TEXT NOT NULL, dst TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
+			label TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT 'extracted');
+		CREATE TABLE graph_files (path TEXT PRIMARY KEY, mtime TEXT NOT NULL,
+			lang TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL DEFAULT 1);
 		INSERT INTO graph_nodes (id, kind, name, path, line, lang) VALUES ('sym:a.go:Old', 'symbol', 'Old', 'a.go', 1, 'go');
 	`)
 	require.NoError(t, err)
@@ -79,9 +82,9 @@ func TestFreshBuildRepairsLegacyV1(t *testing.T) {
 
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 	var schema string
-	require.NoError(t, db.sql.QueryRow(
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), 
 		`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&schema))
 	assert.Equal(t, "3", schema)
 }
@@ -94,7 +97,7 @@ func TestGreenfieldCreatesV3Tables(t *testing.T) {
 
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 
 	for _, table := range []string{
 		"meta", "nodes", "edges", "edge_candidates", "files",
@@ -102,22 +105,22 @@ func TestGreenfieldCreatesV3Tables(t *testing.T) {
 		"process_members", "routes", "query_log",
 	} {
 		var n int
-		require.NoError(t, db.sql.QueryRow(
+		require.NoError(t, db.sql.QueryRowContext(context.Background(), 
 			`SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, table).Scan(&n),
 			"table %s must exist", table)
 		assert.Equal(t, 1, n, "table %s must exist", table)
 	}
 
 	var journal, sync string
-	require.NoError(t, db.sql.QueryRow(`PRAGMA journal_mode`).Scan(&journal))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `PRAGMA journal_mode`).Scan(&journal))
 	assert.Equal(t, "wal", journal)
-	require.NoError(t, db.sql.QueryRow(`PRAGMA synchronous`).Scan(&sync))
+	require.NoError(t, db.sql.QueryRowContext(context.Background(), `PRAGMA synchronous`).Scan(&sync))
 	assert.Equal(t, "1", sync, "synchronous=NORMAL")
 
 	cols := map[string]bool{}
-	rows, err := db.sql.Query(`PRAGMA table_info(nodes)`)
+	rows, err := db.sql.QueryContext(context.Background(), `PRAGMA table_info(nodes)`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var cid int
 		var name, ctype string
@@ -135,9 +138,9 @@ func TestGreenfieldCreatesV3Tables(t *testing.T) {
 	}
 
 	ecols := map[string]bool{}
-	erows, err := db.sql.Query(`PRAGMA table_info(edges)`)
+	erows, err := db.sql.QueryContext(context.Background(), `PRAGMA table_info(edges)`)
 	require.NoError(t, err)
-	defer erows.Close()
+	defer closeRows(erows)
 	for erows.Next() {
 		var cid int
 		var name, ctype string
@@ -162,7 +165,7 @@ func TestStatusReportsV3Fields(t *testing.T) {
 
 	db, err := Open(context.Background(), dir)
 	require.NoError(t, err)
-	defer db.Close()
+	defer closeGraphDB(db)
 	_, err = db.Build(context.Background())
 	require.NoError(t, err)
 

@@ -14,26 +14,29 @@ import (
 )
 
 type resetApplier struct {
+	d       Deps
 	ctx     context.Context
 	out     io.Writer
 	plan    *PlanResult
-	d       Deps
-	deleted int
 	errs    []error
+	deleted int
 }
 
 func (a *resetApplier) applyOpencode() {
 	plan := a.plan
-	if plan.OpencodeAction == OpencodeDelete {
+	switch plan.OpencodeAction {
+	case OpencodeNone:
+		// nothing to remove
+	case OpencodeDelete:
 		if err := os.Remove(plan.OpencodePath); err == nil || os.IsNotExist(err) {
-			fmt.Fprintln(a.out, "deleted opencode.json")
+			outln(a.out, "deleted opencode.json")
 			a.deleted++
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("remove opencode.json: %w", err))
 		}
-	} else if plan.OpencodeAction == OpencodeUpdate {
+	case OpencodeUpdate:
 		if err := os.WriteFile(plan.OpencodePath, []byte(plan.OpencodeContent), fileutil.ConfigPerm); err == nil {
-			fmt.Fprintln(a.out, "updated opencode.json (removed Fabrik agents)")
+			outln(a.out, "updated opencode.json (removed Fabrik agents)")
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("write opencode.json: %w", err))
 		}
@@ -46,9 +49,9 @@ func (a *resetApplier) applyOpencode() {
 func (a *resetApplier) deletePlannedFiles() {
 	abs := a.plan.RepoDir
 	for _, f := range a.plan.FilesToDelete {
-		rel, _ := filepath.Rel(abs, f)
+		rel := relQuiet(abs, f)
 		if err := os.Remove(f); err == nil || os.IsNotExist(err) {
-			fmt.Fprintf(a.out, "deleted %s\n", filepath.ToSlash(rel))
+			outf(a.out, "deleted %s\n", rel)
 			a.deleted++
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("remove %s: %w", filepath.ToSlash(rel), err))
@@ -58,16 +61,19 @@ func (a *resetApplier) deletePlannedFiles() {
 
 func (a *resetApplier) applyAgentsMd() {
 	plan := a.plan
-	if plan.AgentsMdAction == AgentsMdDelete {
+	switch plan.AgentsMdAction {
+	case AgentsMdNone:
+		// nothing to remove
+	case AgentsMdDelete:
 		if err := os.Remove(plan.AgentsMdPath); err == nil || os.IsNotExist(err) {
-			fmt.Fprintln(a.out, "deleted AGENTS.md")
+			outln(a.out, "deleted AGENTS.md")
 			a.deleted++
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("remove AGENTS.md: %w", err))
 		}
-	} else if plan.AgentsMdAction == AgentsMdUpdate {
+	case AgentsMdUpdate:
 		if err := os.WriteFile(plan.AgentsMdPath, []byte(plan.AgentsMdContent), fileutil.ConfigPerm); err == nil {
-			fmt.Fprintln(a.out, "updated AGENTS.md (removed Fabrik workflow)")
+			outln(a.out, "updated AGENTS.md (removed Fabrik workflow)")
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("write AGENTS.md: %w", err))
 		}
@@ -77,9 +83,9 @@ func (a *resetApplier) applyAgentsMd() {
 func (a *resetApplier) removeFabrikState() {
 	abs := a.plan.RepoDir
 	for _, dir := range a.plan.DirsToDelete {
-		rel, _ := filepath.Rel(abs, dir)
+		rel := relQuiet(abs, dir)
 		if err := os.RemoveAll(dir); err == nil || os.IsNotExist(err) {
-			fmt.Fprintf(a.out, "deleted %s\n", filepath.ToSlash(rel))
+			outf(a.out, "deleted %s\n", rel)
 			a.deleted++
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("remove %s: %w", filepath.ToSlash(rel), err))
@@ -105,7 +111,7 @@ func (a *resetApplier) removeBeadsWiring() {
 	}
 	if exists(plan.BeadsDirPath) {
 		if err := os.RemoveAll(plan.BeadsDirPath); err == nil {
-			fmt.Fprintln(a.out, "deleted .beads/")
+			outln(a.out, "deleted .beads/")
 			a.deleted++
 		} else {
 			a.errs = append(a.errs, fmt.Errorf("remove .beads: %w", err))
@@ -157,7 +163,7 @@ func (a *resetApplier) pruneEmptyDirs() {
 func removeIfEmpty(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err == nil && len(entries) == 0 {
-		_ = os.Remove(dir)
+		removeQuiet(dir)
 	}
 }
 
@@ -166,6 +172,9 @@ func exists(p string) bool {
 	return err == nil
 }
 
+// fabrikGitignoreLines lists tracked Fabrik state stripped from .gitignore on reset. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only gitignore template, intentionally package-level.
 var fabrikGitignoreLines = []string{
 	".fabrik/graph.db",
 	".fabrik/export/",
@@ -178,6 +187,7 @@ func stripOpencodeFabrikMCP(path string) error {
 	if path == "" {
 		return nil
 	}
+	//nolint:gosec // G304: path is the in-plan opencode.json path, never user input.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -186,8 +196,8 @@ func stripOpencodeFabrikMCP(path string) error {
 		return fmt.Errorf("read opencode.json: %w", err)
 	}
 	var root map[string]interface{}
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return nil
+	if uerr := json.Unmarshal(raw, &root); uerr != nil {
+		return nil //nolint:nilerr // unparseable opencode.json carries no Fabrik MCP entry to strip; not a reset failure.
 	}
 	mcp, ok := root["mcp"].(map[string]interface{})
 	if !ok {
@@ -209,6 +219,7 @@ func stripOpencodeFabrikMCP(path string) error {
 
 func stripFabrikGitignore(abs string, out io.Writer) error {
 	path := filepath.Join(abs, ".gitignore")
+	//nolint:gosec // G304: path is always <abs>/.gitignore, a fixed filename.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -234,9 +245,10 @@ func stripFabrikGitignore(abs string, out io.Writer) error {
 	if body != "" {
 		body += nl
 	}
+	//nolint:gosec // G703: path is always <abs>/.gitignore, a fixed filename.
 	if err := os.WriteFile(path, []byte(body), fileutil.ConfigPerm); err != nil {
 		return fmt.Errorf("write .gitignore: %w", err)
 	}
-	fmt.Fprintln(out, "updated .gitignore")
+	outln(out, "updated .gitignore")
 	return nil
 }

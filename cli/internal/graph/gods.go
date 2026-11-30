@@ -36,7 +36,7 @@ func (d *DB) Gods(ctx context.Context, top int, opts ReadOpts) (GodsResult, erro
 		var g GodEntry
 		var god int
 		if err := rows.Scan(&g.ID, &g.PR, &god, &g.Community); err != nil {
-			rows.Close()
+			closeRows(rows)
 			return GodsResult{}, err
 		}
 		in, out := d.degrees(ctx, g.ID)
@@ -52,10 +52,11 @@ func (d *DB) Gods(ctx context.Context, top int, opts ReadOpts) (GodsResult, erro
 			nodes = append(nodes, compactNode(n))
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
+		closeRows(rows)
 		return GodsResult{}, err
 	}
+	closeRows(rows)
 	if gods == nil {
 		gods = []GodEntry{}
 	}
@@ -75,9 +76,15 @@ func (d *DB) Gods(ctx context.Context, top int, opts ReadOpts) (GodsResult, erro
 
 // degrees counts distinct in/out neighbors over rank-flow edges.
 func (d *DB) degrees(ctx context.Context, id string) (in, out int) {
-	_ = d.sql.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT src) FROM edges WHERE dst = ? AND kind IN ('calls','imports','references','member')`, id).Scan(&in)
-	_ = d.sql.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT dst) FROM edges WHERE src = ? AND kind IN ('calls','imports','references','member')`, id).Scan(&out)
+	if err := d.sql.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT src) FROM edges WHERE dst = ? AND kind IN ('calls','imports','references','member')`,
+		id).Scan(&in); err != nil {
+		in = 0
+	}
+	if err := d.sql.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT dst) FROM edges WHERE src = ? AND kind IN ('calls','imports','references','member')`,
+		id).Scan(&out); err != nil {
+		out = 0
+	}
 	return in, out
 }

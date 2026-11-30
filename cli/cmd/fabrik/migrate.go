@@ -27,7 +27,8 @@ nothing to do prints "migrate: nothing to migrate".`,
 	}
 	f := cmd.Flags()
 	f.BoolVar(&cfg.Prune, "prune", false, "also delete legacy generated dump files (import runs first)")
-	f.BoolVar(&cfg.DryRun, "dry-run", false, "print would-import (and, with --prune, would-delete) list without changing anything")
+	f.BoolVar(&cfg.DryRun, "dry-run", false,
+		"print would-import (and, with --prune, would-delete) list without changing anything")
 	f.StringVar(&cfg.RepoPath, "repo", "", "repo path (default: cwd)")
 	return cmd
 }

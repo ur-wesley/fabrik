@@ -33,7 +33,7 @@ func newHomeAPICmd() *cobra.Command {
 			if desc == "" {
 				return fmt.Errorf("no operations in namespace %q", ns)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), desc)
+			writeOutLn(cmd, desc)
 			return nil
 		},
 	}
@@ -60,7 +60,7 @@ func newHomeExecCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(b))
+			writeOutLn(cmd, string(b))
 			if !res.OK {
 				cmd.SilenceUsage = true
 				return fmt.Errorf("script failed: %s", res.Error)
@@ -112,7 +112,7 @@ Actions:
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(b))
+			writeOutLn(cmd, string(b))
 			return nil
 		},
 	}

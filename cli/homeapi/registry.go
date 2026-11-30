@@ -31,11 +31,13 @@ type OpCall struct {
 
 // Op is a single operation exposed to scripts as fabrik.<Namespace>.<Name>.
 type Op struct {
-	Namespace, Name, Signature, Doc string // Signature: TS, e.g. "addItem(args: {target: string; label?: string}): Item"
+	Run func(ctx context.Context, args json.RawMessage) (result any, undo *OpCall, err error)
+	// Summarize and Validate are optional (default FullName); Validate errors throw into JS unrecorded.
+	Summarize func(args json.RawMessage) string
+	Validate  func(args json.RawMessage) error
+	// Signature is TypeScript, e.g. "addItem(args: {target: string; label?: string}): Item".
+	Namespace, Name, Signature, Doc string
 	Risk                            Risk
-	Run                             func(ctx context.Context, args json.RawMessage) (result any, undo *OpCall, err error)
-	Summarize                       func(args json.RawMessage) string // optional; default FullName()
-	Validate                        func(args json.RawMessage) error  // optional; Exec calls it before running/staging (error -> JS throw, nothing recorded)
 }
 
 // FullName returns "namespace.name".
@@ -63,10 +65,12 @@ func Default() *Registry {
 // Register adds an op. It panics on an empty namespace/name or a duplicate FullName.
 func (r *Registry) Register(op Op) {
 	if op.Namespace == "" || op.Name == "" {
+		//nolint:forbidigo // init-time wiring; invalid ops are programmer errors.
 		panic("homeapi: op namespace and name must be non-empty")
 	}
 	name := op.FullName()
 	if _, dup := r.ops[name]; dup {
+		//nolint:forbidigo // init-time wiring; invalid ops are programmer errors.
 		panic(fmt.Sprintf("homeapi: duplicate op %q", name))
 	}
 	r.ops[name] = op

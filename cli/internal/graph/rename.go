@@ -49,7 +49,7 @@ func (d *DB) Rename(ctx context.Context, symbol string, includeGods bool, opts R
 		return RenameResult{}, err
 	}
 	d.collectRenameRouteOccs(ctx, sid, occMap)
-	for _, hit := range d.textOccurrences(node.Name, node.Path) {
+	for _, hit := range d.textOccurrences(ctx, node.Name, node.Path) {
 		addRenameOcc(occMap, hit.path, hit.line, "text", 0)
 	}
 	occs, filesTouched := finalizeRenameOccs(occMap)
@@ -68,7 +68,7 @@ func (d *DB) topGodNodeCallers(ctx context.Context, sid string) []CompactNode {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	type pc struct {
 		id string
 		pr float64
@@ -81,6 +81,9 @@ func (d *DB) topGodNodeCallers(ctx context.Context, sid string) []CompactNode {
 		}
 		pr, _, _ := d.nodePR(ctx, src)
 		all = append(all, pc{src, pr})
+	}
+	if err := rows.Err(); err != nil {
+		return nil
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].pr != all[j].pr {
@@ -111,47 +114,74 @@ func addRenameOcc(occMap map[string]RenameOccurrence, path string, line int, con
 	}
 }
 
-func (d *DB) collectRenameEdgeOccs(ctx context.Context, sid string, node Node, occMap map[string]RenameOccurrence) ([]Edge, error) {
+func (d *DB) collectRenameEdgeOccs(
+	ctx context.Context, sid string, node Node, occMap map[string]RenameOccurrence,
+) ([]Edge, error) {
 	rows, err := d.sql.QueryContext(ctx, `
 		SELECT src, dst, kind, confidence, line FROM edges
 		WHERE src = ? OR dst = ?`, sid, sid)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var envEdges []Edge
 	for rows.Next() {
 		var src, dst, kind, conf string
 		var line int
-		if err := rows.Scan(&src, &dst, &kind, &conf, &line); err != nil {
-			return nil, err
+		if scanErr := rows.Scan(&src, &dst, &kind, &conf, &line); scanErr != nil {
+			return nil, scanErr
 		}
-		other := src
-		if other == sid {
-			other = dst
-		}
-		otherPath := node.Path
-		if other != "" {
-			if n, lerr := d.loadNode(ctx, other); lerr == nil {
-				if n.Path != "" {
-					otherPath = n.Path
-				}
-				if line <= 0 && n.Line > 0 {
-					line = n.Line
-				}
-			}
-		}
-		if line <= 0 {
-			line = node.Line
-		}
-		amb := 0
-		if conf == "ambiguous" {
-			amb = 1
-		}
-		addRenameOcc(occMap, otherPath, line, kind+"/"+conf, amb)
+		line = resolveRenameLine(ctx, d, sid, src, dst, node, line)
+		otherPath := resolveRenamePath(ctx, d, sid, src, dst, node)
+		addRenameOcc(occMap, otherPath, line, kind+"/"+conf, ambFlag(conf))
 		envEdges = append(envEdges, Edge{Src: src, Dst: dst, Kind: kind, Confidence: conf, Line: line})
 	}
 	return envEdges, rows.Err()
+}
+
+func resolveRenamePath(
+	ctx context.Context, d *DB, sid, src, dst string, node Node,
+) string {
+	other := renameOther(sid, src, dst)
+	if other == "" {
+		return node.Path
+	}
+	n, lerr := d.loadNode(ctx, other)
+	if lerr != nil || n.Path == "" {
+		return node.Path
+	}
+	return n.Path
+}
+
+func resolveRenameLine(
+	ctx context.Context, d *DB, sid, src, dst string, node Node, line int,
+) int {
+	other := renameOther(sid, src, dst)
+	if other != "" {
+		if n, lerr := d.loadNode(ctx, other); lerr == nil {
+			if line <= 0 && n.Line > 0 {
+				line = n.Line
+			}
+		}
+	}
+	if line <= 0 {
+		return node.Line
+	}
+	return line
+}
+
+func renameOther(sid, src, dst string) string {
+	if src == sid {
+		return dst
+	}
+	return src
+}
+
+func ambFlag(conf string) int {
+	if conf == "ambiguous" {
+		return 1
+	}
+	return 0
 }
 
 func (d *DB) collectRenameRouteOccs(ctx context.Context, sid string, occMap map[string]RenameOccurrence) {
@@ -160,13 +190,16 @@ func (d *DB) collectRenameRouteOccs(ctx context.Context, sid string, occMap map[
 	if err != nil {
 		return
 	}
-	defer rrows.Close()
+	defer closeRows(rrows)
 	for rrows.Next() {
 		var pat, method string
 		if err := rrows.Scan(&pat, &method); err != nil {
 			break
 		}
 		addRenameOcc(occMap, "routes:"+method+" "+pat, 0, "route", 0)
+	}
+	if err := rrows.Err(); err != nil {
+		return
 	}
 }
 
@@ -196,15 +229,15 @@ type textHit struct {
 
 // textOccurrences greps indexed source files for the short name (word
 // boundary, case-sensitive), capped at 500 hits.
-func (d *DB) textOccurrences(short, _ string) []textHit {
+func (d *DB) textOccurrences(ctx context.Context, short, _ string) []textHit {
 	if short == "" {
 		return nil
 	}
-	rows, err := d.sql.Query(`SELECT path, lang FROM files ORDER BY path`)
+	rows, err := d.sql.QueryContext(ctx, `SELECT path, lang FROM files ORDER BY path`)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var files []string
 	for rows.Next() {
 		var p, lang string
@@ -215,8 +248,12 @@ func (d *DB) textOccurrences(short, _ string) []textHit {
 			files = append(files, p)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil
+	}
 	var out []textHit
 	for _, rel := range files {
+		//nolint:gosec // G304: rel is from our text index.
 		data, err := os.ReadFile(filepath.Join(d.Repo, rel))
 		if err != nil {
 			continue

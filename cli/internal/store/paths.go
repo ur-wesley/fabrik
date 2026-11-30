@@ -1,24 +1,202 @@
 package store
 
 import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 )
 
-// FabrikDir returns ~/.fabrik or FABRIK_MEMORY_DIR.
-func FabrikDir() (string, error) {
-	dir := os.Getenv("FABRIK_MEMORY_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".fabrik")
-	}
-	return dir, nil
+// AppDirName is the OS AppData / config folder name for Fabrik's global files.
+const AppDirName = "io.w4y.fabrik"
+
+const legacyMigrationMarker = ".migrated_from_home"
+
+var (
+	//nolint:gochecknoglobals // process-wide migration cache, guarded by mutex
+	legacyMigrateMu sync.Mutex
+	//nolint:gochecknoglobals // process-wide migration cache, guarded by mutex
+	legacyMigratedDirs = map[string]bool{}
+)
+
+// ResetLegacyMigrationForTest clears the in-process migration cache for unit tests.
+func ResetLegacyMigrationForTest() {
+	legacyMigrateMu.Lock()
+	legacyMigratedDirs = map[string]bool{}
+	legacyMigrateMu.Unlock()
 }
 
-// MemoryDBPath returns ~/.fabrik/memory.db or FABRIK_MEMORY_DIR/memory.db.
+// DefaultGlobalDir returns $FABRIK_DATA_DIR if set, else <UserConfigDir>/io.w4y.fabrik.
+// On first access without an explicit override, it non-destructively copies any
+// existing global files from legacy ~/.fabrik into <UserConfigDir>/io.w4y.fabrik.
+func DefaultGlobalDir() (string, error) {
+	if override := strings.TrimSpace(os.Getenv("FABRIK_DATA_DIR")); override != "" {
+		return filepath.Clean(override), nil
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(cfgDir) == "" {
+		home, herr := os.UserHomeDir()
+		if herr != nil || strings.TrimSpace(home) == "" {
+			if err != nil {
+				return "", err
+			}
+			return "", herr
+		}
+		cfgDir = filepath.Join(home, ".config")
+	}
+	target := filepath.Join(cfgDir, AppDirName)
+	ensureMigratedFromLegacyHomeDir(target)
+	return target, nil
+}
+
+func ensureMigratedFromLegacyHomeDir(targetDir string) {
+	cleanTarget := filepath.Clean(targetDir)
+	legacyMigrateMu.Lock()
+	defer legacyMigrateMu.Unlock()
+	if legacyMigratedDirs[cleanTarget] {
+		return
+	}
+	legacyMigratedDirs[cleanTarget] = true
+
+	markerPath := filepath.Join(cleanTarget, legacyMigrationMarker)
+	if _, err := os.Stat(markerPath); err == nil {
+		return
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return
+	}
+	legacyDir := filepath.Clean(filepath.Join(home, ".fabrik"))
+	if legacyDir == cleanTarget {
+		return
+	}
+	info, err := os.Stat(legacyDir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if mkdirErr := os.MkdirAll(cleanTarget, fileutil.DirPerm); mkdirErr != nil {
+		return
+	}
+
+	legacyFiles := []string{
+		"canvas.db", "canvas.db-wal", "canvas.db-shm",
+		"memory.db", "memory.db-wal", "memory.db-shm",
+		"quick-reach.db", "quick-reach.db-wal", "quick-reach.db-shm",
+		"gui-cli.json", "listen.json", "settings.toml",
+	}
+	for _, name := range legacyFiles {
+		src := filepath.Join(legacyDir, name)
+		dst := filepath.Join(cleanTarget, name)
+		if copyErr := copyFileIfAbsent(src, dst); copyErr != nil {
+			continue
+		}
+	}
+
+	legacyDirs := []string{"bin", "plugins", "flows", "home", "canvas-runtime", "cache"}
+	for _, name := range legacyDirs {
+		src := filepath.Join(legacyDir, name)
+		dst := filepath.Join(cleanTarget, name)
+		if dirErr := copyDirIfAbsent(src, dst); dirErr != nil {
+			continue
+		}
+	}
+
+	markerBody := "migrated_from=" + legacyDir + "\nmigrated_at=" + time.Now().UTC().Format(time.RFC3339) + "\n"
+	if writeErr := os.WriteFile(markerPath, []byte(markerBody), fileutil.ConfigPerm); writeErr != nil {
+		return
+	}
+}
+
+func copyFileIfAbsent(src, dst string) error {
+	srcInfo, statErr := os.Stat(src)
+	if statErr != nil || srcInfo.IsDir() {
+		return statErr
+	}
+	if _, statErr := os.Stat(dst); statErr == nil {
+		return nil
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	if mkdirErr := os.MkdirAll(filepath.Dir(dst), fileutil.DirPerm); mkdirErr != nil {
+		return mkdirErr
+	}
+	cleanSrc := filepath.Clean(src)
+	//nolint:gosec // G304: migration copies explicit legacy paths
+	in, err := os.Open(cleanSrc)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			return
+		}
+	}()
+
+	tmp := dst + ".migrating"
+	cleanTmp := filepath.Clean(tmp)
+	//nolint:gosec // G304: migration staging file in our own dir
+	out, err := os.OpenFile(cleanTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, srcInfo.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		if cerr := out.Close(); cerr != nil {
+			return cerr
+		}
+		if rmErr := os.Remove(tmp); rmErr != nil {
+			return rmErr
+		}
+		return err
+	}
+	if err := out.Close(); err != nil {
+		if rmErr := os.Remove(tmp); rmErr != nil {
+			return rmErr
+		}
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func copyDirIfAbsent(srcRoot, dstRoot string) error {
+	info, err := os.Stat(srcRoot)
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	return filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			//nolint:nilerr // skip unreadable entries, continue walk
+			return nil
+		}
+		rel, relErr := filepath.Rel(srcRoot, path)
+		if relErr != nil {
+			//nolint:nilerr // skip unrelatable entries, continue walk
+			return nil
+		}
+		dst := filepath.Join(dstRoot, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, fileutil.DirPerm)
+		}
+		return copyFileIfAbsent(path, dst)
+	})
+}
+
+// FabrikDir returns $FABRIK_MEMORY_DIR if set, else <UserConfigDir>/io.w4y.fabrik.
+func FabrikDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("FABRIK_MEMORY_DIR")); dir != "" {
+		return filepath.Clean(dir), nil
+	}
+	return DefaultGlobalDir()
+}
+
+// MemoryDBPath returns <AppData>/io.w4y.fabrik/memory.db or FABRIK_MEMORY_DIR/memory.db.
 func MemoryDBPath() (string, error) {
 	dir, err := FabrikDir()
 	if err != nil {
@@ -27,7 +205,7 @@ func MemoryDBPath() (string, error) {
 	return filepath.Join(dir, "memory.db"), nil
 }
 
-// ListenJSONPath returns ~/.fabrik/listen.json or FABRIK_MEMORY_DIR/listen.json.
+// ListenJSONPath returns <AppData>/io.w4y.fabrik/listen.json or FABRIK_MEMORY_DIR/listen.json.
 func ListenJSONPath() (string, error) {
 	dir, err := FabrikDir()
 	if err != nil {
@@ -36,7 +214,7 @@ func ListenJSONPath() (string, error) {
 	return filepath.Join(dir, "listen.json"), nil
 }
 
-// PluginsDir returns ~/.fabrik/plugins or FABRIK_MEMORY_DIR/plugins.
+// PluginsDir returns <AppData>/io.w4y.fabrik/plugins or FABRIK_MEMORY_DIR/plugins.
 func PluginsDir() (string, error) {
 	dir, err := FabrikDir()
 	if err != nil {
@@ -45,13 +223,72 @@ func PluginsDir() (string, error) {
 	return filepath.Join(dir, "plugins"), nil
 }
 
+// QuickReachDBPath returns $FABRIK_QUICK_REACH_DB if set, else <AppData>/io.w4y.fabrik/quick-reach.db.
+func QuickReachDBPath() (string, error) {
+	if override := strings.TrimSpace(os.Getenv("FABRIK_QUICK_REACH_DB")); override != "" {
+		return filepath.Clean(override), nil
+	}
+	dir, err := DefaultGlobalDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "quick-reach.db"), nil
+}
+
+// HomeChangesetsDir returns $FABRIK_HOME_DIR if set, else <AppData>/io.w4y.fabrik/home.
+func HomeChangesetsDir() (string, error) {
+	if override := strings.TrimSpace(os.Getenv("FABRIK_HOME_DIR")); override != "" {
+		return filepath.Clean(override), nil
+	}
+	dir, err := FabrikDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "home"), nil
+}
+
+// CustomCLIConfigPath returns <AppData>/io.w4y.fabrik/gui-cli.json.
+func CustomCLIConfigPath() (string, error) {
+	dir, err := FabrikDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "gui-cli.json"), nil
+}
+
+// ManagedCLIBinPath returns <AppData>/io.w4y.fabrik/bin/<baseName>.
+func ManagedCLIBinPath(baseName string) (string, error) {
+	dir, err := FabrikDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "bin", baseName), nil
+}
+
+// WebView2DataDir returns <UserCacheDir>/io.w4y.fabrik/webview2 (or <AppData>/io.w4y.fabrik/webview2).
+func WebView2DataDir() (string, error) {
+	if cacheDir, err := os.UserCacheDir(); err == nil && strings.TrimSpace(cacheDir) != "" {
+		return filepath.Join(cacheDir, AppDirName, "webview2"), nil
+	}
+	dir, err := DefaultGlobalDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "webview2"), nil
+}
+
 // RepoRoot finds the Fabrik repo that owns issues for start (git worktrees share main .fabrik/issues.db).
 func RepoRoot(start string) (string, bool) {
+	return RepoRootContext(context.Background(), start)
+}
+
+// RepoRootContext finds the Fabrik repo that owns issues for start, bounding git lookups with ctx.
+func RepoRootContext(ctx context.Context, start string) (string, bool) {
 	abs, err := filepath.Abs(start)
 	if err != nil {
 		return "", false
 	}
-	if root, ok := repoRootFromGit(abs); ok {
+	if root, ok := repoRootFromGitContext(ctx, abs); ok {
 		return root, true
 	}
 	for {
@@ -81,21 +318,16 @@ func WikiDir(repoRoot string) string {
 	return filepath.Join(repoRoot, ".fabrik", "wiki")
 }
 
-// CanvasDir returns FABRIK_CANVAS_DIR or ~/.fabrik.
+// CanvasDir returns FABRIK_CANVAS_DIR or <UserConfigDir>/io.w4y.fabrik.
 // The global canvas sidecar always lives here; NEVER inside a repo.
 func CanvasDir() (string, error) {
-	dir := os.Getenv("FABRIK_CANVAS_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".fabrik")
+	if dir := strings.TrimSpace(os.Getenv("FABRIK_CANVAS_DIR")); dir != "" {
+		return filepath.Clean(dir), nil
 	}
-	return dir, nil
+	return DefaultGlobalDir()
 }
 
-// CanvasDBPath returns FABRIK_CANVAS_DIR/canvas.db or ~/.fabrik/canvas.db.
+// CanvasDBPath returns FABRIK_CANVAS_DIR/canvas.db or <AppData>/io.w4y.fabrik/canvas.db.
 func CanvasDBPath() (string, error) {
 	dir, err := CanvasDir()
 	if err != nil {
@@ -104,7 +336,16 @@ func CanvasDBPath() (string, error) {
 	return filepath.Join(dir, "canvas.db"), nil
 }
 
-// GlobalFlowsDir returns ~/.fabrik/flows for machine-global workflow blueprints.
+// SettingsTOMLPath returns FABRIK_CANVAS_DIR/settings.toml or <AppData>/io.w4y.fabrik/settings.toml.
+func SettingsTOMLPath() (string, error) {
+	dir, err := CanvasDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "settings.toml"), nil
+}
+
+// GlobalFlowsDir returns <AppData>/io.w4y.fabrik/flows for machine-global workflow blueprints.
 func GlobalFlowsDir() (string, error) {
 	dir, err := FabrikDir()
 	if err != nil {

@@ -11,7 +11,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
-	"github.com/ur-wesley/fabrik/cli/internal/mcpconfig"
 	"github.com/ur-wesley/fabrik/cli/internal/repo"
 	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
@@ -19,23 +18,25 @@ import (
 )
 
 type Config struct {
+	RepoPath string
+	Apps     []string
+	// Deprecated: no-op, kept for flag compatibility.
 	SkipToolInstall bool
+	// Deprecated: no-op, kept for flag compatibility.
 	SkipEngramSetup bool
-	SkipPiPackages  bool
-	RepoPath        string
-	Yes             bool
-	DryRun          bool
-	Apps            []string
+	// Deprecated: no-op, kept for flag compatibility.
+	SkipPiPackages bool
+	Yes            bool
+	DryRun         bool
 }
 
 type Deps struct {
-	Exec        exec.Runner
-	Out         io.Writer
-	InitRepo    func(repoPath string, apps []string) error
-	Confirm     func(question string, yes bool) bool
-	SelectApps  func(defaults []string, yes bool) ([]string, error)
+	Exec         exec.Runner
+	Out          io.Writer
+	InitRepo     func(repoPath string, apps []string) error
+	Confirm      func(question string, yes bool) bool
+	SelectApps   func(defaults []string, yes bool) ([]string, error)
 	EnsureMemory func(ctx context.Context) (string, error)
-	RegisterMCP func(apps []string, repo string) error
 }
 
 func (d *Deps) defaults() {
@@ -53,9 +54,6 @@ func (d *Deps) defaults() {
 	}
 	if d.EnsureMemory == nil {
 		d.EnsureMemory = ensureMemoryDB
-	}
-	if d.RegisterMCP == nil {
-		d.RegisterMCP = mcpconfig.Register
 	}
 }
 
@@ -86,17 +84,17 @@ func Setup(ctx context.Context, cfg Config, d Deps) error {
 
 	var memoryPath string
 	if cfg.DryRun {
-		p, err := store.MemoryDBPath()
-		if err != nil {
-			return err
+		p, merr := store.MemoryDBPath()
+		if merr != nil {
+			return merr
 		}
-		fmt.Fprintf(out, "dry-run: memory %s\n", p)
+		reportf(out, "dry-run: memory %s\n", p)
 	} else {
 		memoryPath, err = d.EnsureMemory(ctx)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "memory %s\n", memoryPath)
+		reportf(out, "memory %s\n", memoryPath)
 	}
 
 	initOut, err := initCurrentRepo(out, cfg, d)
@@ -104,28 +102,9 @@ func Setup(ctx context.Context, cfg Config, d Deps) error {
 		return err
 	}
 	if initOut != "" {
-		fmt.Fprint(out, initOut)
+		report(out, initOut)
 	}
 	return nil
-}
-
-// setupRepoAbs resolves the repo dir for MCP registration so
-// `fabrik setup --repo <dir>` patches <dir>/opencode.json (not cwd).
-// Best effort: falls back to "" (caller cwd behavior) when unresolvable.
-func setupRepoAbs(cfg Config) string {
-	repoPath := cfg.RepoPath
-	if repoPath == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return ""
-		}
-		repoPath = cwd
-	}
-	abs, err := filepath.Abs(repoPath)
-	if err != nil {
-		return ""
-	}
-	return abs
 }
 
 func resolveApps(cfg Config, d Deps) ([]string, error) {
@@ -156,7 +135,9 @@ func initCurrentRepo(out io.Writer, cfg Config, d Deps) (string, error) {
 		return "", err
 	}
 	if !repo.IsGitRepo(abs) {
-		fmt.Fprintf(out, "%s\n", ui.Warn.Render("Not a git repository (no .git found). Run `git init` first — Fabrik works best in git repos."))
+		msg := ui.Warn.Render(
+			"Not a git repository (no .git found). Run `git init` first — Fabrik works best in git repos.")
+		reportf(out, "%s\n", msg)
 	}
 	if cfg.DryRun {
 		return fmt.Sprintf("dry-run: init %s\n", abs), nil

@@ -25,6 +25,7 @@ func goPackageDoc(absDir string) string {
 	}
 	sort.Strings(names)
 	for _, n := range names {
+		//nolint:gosec // G304: n is a ReadDir entry name (*.go, no dirs), joined to absDir.
 		raw, err := os.ReadFile(filepath.Join(absDir, n))
 		if err != nil {
 			continue
@@ -61,7 +62,8 @@ func readmeParagraph(raw string) string {
 			inCode = !inCode
 			continue
 		}
-		if inCode || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "![") || strings.HasPrefix(t, "[![") || strings.HasPrefix(t, "<") {
+		if inCode || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "![") ||
+			strings.HasPrefix(t, "[![") || strings.HasPrefix(t, "<") {
 			continue
 		}
 		if t == "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 
@@ -43,7 +44,9 @@ func newFlowListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List workflow blueprints",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = canvasapi.CanvasSeedFlowPresets()
+			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
 			list, err := canvasapi.CanvasListWorkflows("")
 			if err != nil {
 				return err
@@ -54,9 +57,13 @@ func newFlowListCmd() *cobra.Command {
 			for _, w := range list {
 				desc := strings.TrimSpace(w.Description)
 				if desc != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", w.Slug, w.Scope, w.Title, desc)
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", w.Slug, w.Scope, w.Title, desc); err != nil {
+						return err
+					}
 				} else {
-					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", w.Slug, w.Scope, w.Title)
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", w.Slug, w.Scope, w.Title); err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -71,7 +78,9 @@ func newFlowShowCmd() *cobra.Command {
 		Short: "Show one workflow blueprint",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = canvasapi.CanvasSeedFlowPresets()
+			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
 			w, err := canvasapi.CanvasGetWorkflow(args[0], "")
 			if err != nil {
 				return err
@@ -79,9 +88,15 @@ func newFlowShowCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return encodeFlowJSON(cmd.OutOrStdout(), w)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), w.Title)
-			fmt.Fprintln(cmd.OutOrStdout(), w.Description)
-			fmt.Fprintln(cmd.OutOrStdout(), w.DefinitionJSON)
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), w.Title); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), w.Description); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), w.DefinitionJSON); err != nil {
+				return err
+			}
 			return nil
 		},
 	}
@@ -97,12 +112,14 @@ func newFlowRunCmd() *cobra.Command {
 		Short: "Run a workflow headlessly (sandbox nodes skipped)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = canvasapi.CanvasSeedFlowPresets()
+			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
 			w, err := canvasapi.CanvasGetWorkflow(args[0], "")
 			if err != nil {
 				return err
 			}
-			def, err := scheduler.LoadWorkflowDefinition(canvasstore.Workflow(w))
+			def, err := scheduler.LoadWorkflowDefinition(w)
 			if err != nil {
 				return err
 			}
@@ -124,27 +141,14 @@ func newFlowRunCmd() *cobra.Command {
 				Fallback:       true,
 				SubagentRunner: runner,
 				Emit: func(ev scheduler.WorkflowEvent) {
-					if !jsonOut {
-						fmt.Fprintf(cmd.ErrOrStderr(), "[%s] %s (%s)\n", ev.Status, ev.NodeID, ev.NodeKind)
-					}
-					if ev.Status != scheduler.StepStatusRunning {
-						outJSON, _ := json.Marshal(ev.Output)
-						_ = canvasstore.UpsertWorkflowStepRun(context.Background(), canvasstore.WorkflowStepRun{
-							RunID:      run.ID,
-							NodeID:     ev.NodeID,
-							NodeKind:   ev.NodeKind,
-							Title:      ev.Title,
-							Status:     ev.Status,
-							Attempt:    ev.Attempt,
-							OutputJSON: string(outJSON),
-							ErrorText:  ev.Message,
-							StartedAt:  ev.Output.StartedAt,
-							FinishedAt: ev.Output.FinishedAt,
-						})
-					}
+					emitFlowEvent(cmd, jsonOut, run.ID, ev)
 				},
 			}
-			_ = canvasstore.UpdateWorkflowRunStatus(cmd.Context(), run.ID, "running", "", false)
+			if statusErr := canvasstore.UpdateWorkflowRunStatus(
+				cmd.Context(), run.ID, "running", "", false,
+			); statusErr != nil {
+				return statusErr
+			}
 			err = engine.Run(cmd.Context(), def, scheduler.WorkflowRunOptions{
 				RunID:    run.ID,
 				RepoPath: repoPath,
@@ -158,14 +162,20 @@ func newFlowRunCmd() *cobra.Command {
 					status = "waiting_human"
 				}
 			}
-			_ = canvasstore.UpdateWorkflowRunStatus(cmd.Context(), run.ID, status, "", status != "waiting_human")
+			if updateErr := canvasstore.UpdateWorkflowRunStatus(
+				cmd.Context(), run.ID, status, "", status != "waiting_human",
+			); updateErr != nil && err == nil {
+				return updateErr
+			}
 			if jsonOut {
-				_ = encodeFlowJSON(cmd.OutOrStdout(), map[string]any{
+				if jerr := encodeFlowJSON(cmd.OutOrStdout(), map[string]any{
 					"run_id": run.ID,
 					"status": status,
 					"ok":     err == nil,
 					"error":  errString(err),
-				})
+				}); jerr != nil {
+					return jerr
+				}
 			}
 			return err
 		},
@@ -191,7 +201,12 @@ func newFlowConnectorsCmd() *cobra.Command {
 				return encodeFlowJSON(cmd.OutOrStdout(), list)
 			}
 			for _, s := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", s.Name, s.Source, strings.Join(s.Command, " "))
+				if _, listErr := fmt.Fprintf(
+					cmd.OutOrStdout(), "%s\t%s\t%s\n",
+					s.Name, s.Source, strings.Join(s.Command, " "),
+				); listErr != nil {
+					return listErr
+				}
 			}
 			return nil
 		},
@@ -207,8 +222,10 @@ func flowRepoRoot(override string) string {
 	if root, ok := store.RepoRoot("."); ok {
 		return root
 	}
-	cwd, _ := os.Getwd()
-	return cwd
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return "."
 }
 
 func encodeFlowJSON(w io.Writer, v any) error {
@@ -222,4 +239,39 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+func emitFlowEvent(cmd *cobra.Command, jsonOut bool, runID string, ev scheduler.WorkflowEvent) {
+	if !jsonOut {
+		if _, emitErr := fmt.Fprintf(
+			cmd.ErrOrStderr(), "[%s] %s (%s)\n", ev.Status, ev.NodeID, ev.NodeKind,
+		); emitErr != nil {
+			log.Printf("flow emit: %v", emitErr)
+		}
+	}
+	if ev.Status == scheduler.StepStatusRunning {
+		return
+	}
+	outJSON, marshalErr := json.Marshal(ev.Output)
+	if marshalErr != nil {
+		log.Printf("flow marshal output: %v", marshalErr)
+		outJSON = []byte("{}")
+	}
+	if recordErr := canvasstore.UpsertWorkflowStepRun(
+		context.Background(),
+		canvasstore.WorkflowStepRun{
+			RunID:      runID,
+			NodeID:     ev.NodeID,
+			NodeKind:   ev.NodeKind,
+			Title:      ev.Title,
+			Status:     ev.Status,
+			Attempt:    ev.Attempt,
+			OutputJSON: string(outJSON),
+			ErrorText:  ev.Message,
+			StartedAt:  ev.Output.StartedAt,
+			FinishedAt: ev.Output.FinishedAt,
+		},
+	); recordErr != nil {
+		log.Printf("flow record step: %v", recordErr)
+	}
 }

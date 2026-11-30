@@ -25,9 +25,9 @@ type Observation struct {
 }
 
 type ContextStats struct {
+	Projects         []string `json:"projects"`
 	ObservationCount int      `json:"observation_count"`
 	SessionCount     int      `json:"session_count"`
-	Projects         []string `json:"projects"`
 }
 
 type ContextResult struct {

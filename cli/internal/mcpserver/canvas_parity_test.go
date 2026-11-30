@@ -72,7 +72,8 @@ func TestCanvasToolsRegistered(t *testing.T) {
 }
 
 func TestCanvasHandoffParity(t *testing.T) {
-	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 	todo, err := canvasstore.CreateThought(ctx, boardID, canvasstore.ThoughtInput{
 		Kind: canvasstore.ThoughtKindTodoDraft, Title: "Do parity", Body: "build",
 	})
@@ -116,8 +117,10 @@ func TestCanvasStateParity(t *testing.T) {
 		pos, perr := canvasstore.GetPosition(ctx, th.ID)
 		if perr != nil {
 			assert.True(t, byID[th.ID].PositionDefault)
+			continue
 		}
-		_ = pos
+		assert.Equal(t, byID[th.ID].X, pos.X)
+		assert.Equal(t, byID[th.ID].Y, pos.Y)
 	}
 	assert.NotNil(t, out.Branches)
 	assert.NotNil(t, out.Edges)
@@ -285,15 +288,18 @@ func TestCanvasDecideParity(t *testing.T) {
 
 func TestCanvasDecideUsesHostedModelOverride(t *testing.T) {
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
-	ctx, _, _, _, b := setupCanvasBoard(t)
+	ctx, _, branchID, _, b := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{
 				"is_type1":  map[string]any{"noul": 0.92},
 				"door_type": map[string]any{"choice": "type1", "confidence": 0.94},
 			},
-		})
+		}); err != nil {
+			t.Logf("encode test response: %v", err)
+		}
 	}))
 	defer srv.Close()
 
@@ -362,7 +368,8 @@ func TestCanvasPromoteParity(t *testing.T) {
 }
 
 func TestCanvasChatFakeParity(t *testing.T) {
-	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
 
 	// start persists the session row (same store call as CLI chat send).
 	start, err := CanvasChat(ctx, canvasChatIn{
@@ -408,7 +415,7 @@ func countIssues(t *testing.T, ctx context.Context, repoDir string) int {
 	t.Helper()
 	st, err := issuestore.Open(ctx, repoDir)
 	require.NoError(t, err)
-	defer st.Close()
+	defer closeQuiet(st)
 	list, err := st.List(ctx, "")
 	require.NoError(t, err)
 	return len(list)

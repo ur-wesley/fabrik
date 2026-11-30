@@ -39,3 +39,27 @@ func TestRenderMarkdownHTMLBoldSourcesParagraph(t *testing.T) {
 		t.Fatalf("a bold word that merely starts with Sources must stay body text: %q", plain)
 	}
 }
+
+func TestRenderMarkdownHTMLBlocksUnsafeHrefSchemes(t *testing.T) {
+	for _, link := range []string{
+		"[xss](javascript:alert(1))",
+		"[xss](JAVASCRIPT:alert(1))",
+		"[xss](data:text/html,<script>alert(1)</script>)",
+		"[xss](vbscript:msgbox(1))",
+	} {
+		got := RenderMarkdownHTML(link, "")
+		if strings.Contains(strings.ToLower(got), "javascript:") ||
+			strings.Contains(strings.ToLower(got), "data:") ||
+			strings.Contains(strings.ToLower(got), "vbscript:") {
+			t.Fatalf("unsafe scheme leaked into HTML for %s: %q", link, got)
+		}
+		if !strings.Contains(got, `href="#"`) {
+			t.Fatalf("expected unsafe link to sanitize to #, got %q", got)
+		}
+	}
+
+	safe := RenderMarkdownHTML("[site](https://example.com) and [doc](cli/wiki.md#sec)", "../")
+	if !strings.Contains(safe, `href="https://example.com"`) || !strings.Contains(safe, `href="cli/wiki.html#sec"`) {
+		t.Fatalf("expected safe links preserved, got %q", safe)
+	}
+}

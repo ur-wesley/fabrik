@@ -17,11 +17,11 @@ import (
 
 // countingRunner counts every process call and optionally forces the git calls to overlap.
 type countingRunner struct {
-	calls   atomic.Int64
-	barrier int // when >0, RunIn waits until this many callers are in flight
-	mu      sync.Mutex
-	waiting int
 	release chan struct{}
+	calls   atomic.Int64
+	barrier int
+	waiting int
+	mu      sync.Mutex
 	timeout atomic.Bool
 }
 
@@ -212,7 +212,8 @@ func TestReadPageConcurrentRace(t *testing.T) {
 			defer wg.Done()
 			ctx := context.Background()
 			if i%4 == 0 {
-				_, _ = CheckStatus(ctx, rn, repo, "")
+				_, cerr := CheckStatus(ctx, rn, repo, "")
+				assert.NoError(t, cerr)
 			}
 			if i%5 == 0 {
 				invalidateWikiCaches()

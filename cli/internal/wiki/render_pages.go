@@ -23,10 +23,14 @@ const (
 	quickStartLanguages         = 5
 )
 
-// quickCommandHints marks capability names that are most useful to a newcomer.
+// quickCommandHints marks capability names most useful to a newcomer. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only hint table, intentionally package-level.
 var quickCommandHints = []string{"build", "dev", "run", "start", "install"}
 
-// toolchainFiles maps a manifest or task-runner file to the tool it implies.
+// toolchainFiles maps a manifest or task-runner file to the tool it implies. Read-only after init.
+//
+//nolint:gochecknoglobals // read-only manifest table, intentionally package-level.
 var toolchainFiles = []struct{ file, tool string }{
 	{"go.mod", "Go"},
 	{"Cargo.toml", "Rust (Cargo)"},
@@ -52,12 +56,17 @@ func renderIndexBody(facts *RepoFacts, spec PageSpec, prov Provenance) string {
 	}
 
 	b.WriteString("## What's in this wiki\n\n")
-	b.WriteString(fmt.Sprintf("- [Getting Started](%s) — what the project is, its toolchain, and the commands to run it\n", RelLink(spec.RelPath, "getting-started.md")))
-	b.WriteString(fmt.Sprintf("- [Architecture](%s) — how the subsystems depend on each other, plus entry points and routes\n", RelLink(spec.RelPath, "architecture.md")))
+	fmt.Fprintf(&b, "- [Getting Started](%s) — what the project is, its toolchain, and the commands to run it\n",
+		RelLink(spec.RelPath, "getting-started.md"))
+	fmt.Fprintf(&b, "- [Architecture](%s) - how the subsystems depend on each other, "+
+		"plus entry points and routes\n",
+		RelLink(spec.RelPath, "architecture.md"))
 	for _, g := range sectionGroups(facts.Subsystems) {
-		b.WriteString(fmt.Sprintf("- [%s](%s) — %d subsystems, %d files\n", escapeCell(g.Title), RelLink(spec.RelPath, g.Slug+".md"), len(g.Subs), g.Files))
+		fmt.Fprintf(&b, "- [%s](%s) — %d subsystems, %d files\n",
+			escapeCell(g.Title), RelLink(spec.RelPath, g.Slug+".md"), len(g.Subs), g.Files)
 	}
-	b.WriteString(fmt.Sprintf("- [Development](%s) — tasks, flows, tests, lint, and configuration files\n\n", RelLink(spec.RelPath, "development.md")))
+	fmt.Fprintf(&b, "- [Development](%s) — tasks, flows, tests, lint, and configuration files\n\n",
+		RelLink(spec.RelPath, "development.md"))
 
 	b.WriteString(renderRepoStats(facts, prov))
 	return b.String()
@@ -67,13 +76,13 @@ func renderIndexBody(facts *RepoFacts, spec PageSpec, prov Provenance) string {
 func renderRepoStats(facts *RepoFacts, prov Provenance) string {
 	var b strings.Builder
 	b.WriteString("## Repository statistics\n\n")
-	b.WriteString(fmt.Sprintf("Indexed `%d` files, `%d` symbols, `%d` communities, and `%d` processes.\n\n",
-		len(facts.Graph.Files), len(facts.Graph.Symbols), len(facts.Modules), len(facts.Graph.Processes)))
+	fmt.Fprintf(&b, "Indexed `%d` files, `%d` symbols, `%d` communities, and `%d` processes.\n\n",
+		len(facts.Graph.Files), len(facts.Graph.Symbols), len(facts.Modules), len(facts.Graph.Processes))
 
 	if len(facts.Languages) > 0 {
 		b.WriteString("**Languages**\n\n| Language | Files |\n|---|---:|\n")
 		for _, l := range facts.Languages {
-			b.WriteString(fmt.Sprintf("| `%s` | %d |\n", escapeCell(l.Lang), l.Files))
+			fmt.Fprintf(&b, "| `%s` | %d |\n", escapeCell(l.Lang), l.Files)
 		}
 		b.WriteString("\n")
 	}
@@ -83,21 +92,22 @@ func renderRepoStats(facts *RepoFacts, prov Provenance) string {
 			if i >= quickStatsMaxTopDirs {
 				break
 			}
-			b.WriteString(fmt.Sprintf("| `%s/` | %d |\n", escapeCell(d.Dir), d.Files))
+			fmt.Fprintf(&b, "| `%s/` | %d |\n", escapeCell(d.Dir), d.Files)
 		}
 		b.WriteString("\n")
 	}
 
 	b.WriteString("**Snapshot**\n\n| Field | Value |\n|---|---|\n")
-	b.WriteString(fmt.Sprintf("| Project version | `%s` |\n", escapeCell(prov.Version)))
+	fmt.Fprintf(&b, "| Project version | `%s` |\n", escapeCell(prov.Version))
 	if prov.GitBranch != "" || prov.GitShortCommit != "" {
 		state := "clean"
 		if prov.GitDirty {
 			state = "dirty"
 		}
-		b.WriteString(fmt.Sprintf("| Git state | `%s@%s` (%s) |\n", escapeCell(prov.GitBranch), escapeCell(prov.GitShortCommit), state))
+		fmt.Fprintf(&b, "| Git state | `%s@%s` (%s) |\n",
+			escapeCell(prov.GitBranch), escapeCell(prov.GitShortCommit), state)
 	}
-	b.WriteString(fmt.Sprintf("| Generated at | `%s` |\n", escapeCell(prov.GeneratedAt)))
+	fmt.Fprintf(&b, "| Generated at | `%s` |\n", escapeCell(prov.GeneratedAt))
 	return b.String()
 }
 
@@ -121,13 +131,15 @@ func renderGettingStartedBody(facts *RepoFacts, spec PageSpec) string {
 	b.WriteString("## Common Commands\n\n")
 	cmds := quickStartCommands(facts.Capabilities)
 	if len(cmds) == 0 {
-		b.WriteString("No build or run tasks were detected. See [Development](" + RelLink(spec.RelPath, "development.md") + ").\n\n")
+		b.WriteString("No build or run tasks were detected. See [Development](" +
+			RelLink(spec.RelPath, "development.md") + ").\n\n")
 		return b.String()
 	}
 	for i, c := range cmds {
-		b.WriteString(fmt.Sprintf("%d. **%s** — `%s`\n", i+1, c.Name, c.How))
+		fmt.Fprintf(&b, "%d. **%s** — `%s`\n", i+1, c.Name, c.How)
 	}
-	b.WriteString("\nFor the full task table, test and lint commands, and configuration files, see [Development](" + RelLink(spec.RelPath, "development.md") + ").\n")
+	b.WriteString("\nFor the full task table, test and lint commands, and configuration files, see [Development](" +
+		RelLink(spec.RelPath, "development.md") + ").\n")
 	return b.String()
 }
 
@@ -228,7 +240,7 @@ func renderDevelopmentBody(facts *RepoFacts, spec PageSpec) string {
 	} else {
 		b.WriteString("| Action | How | Source |\n|---|---|---|\n")
 		for _, c := range checks {
-			b.WriteString(fmt.Sprintf("| %s | `%s` | %s |\n", escapeCell(c.Name), escapeCell(c.How), sourceRefCell(c)))
+			fmt.Fprintf(&b, "| %s | `%s` | %s |\n", escapeCell(c.Name), escapeCell(c.How), sourceRefCell(c))
 		}
 		b.WriteString("\n")
 	}
@@ -238,7 +250,7 @@ func renderDevelopmentBody(facts *RepoFacts, spec PageSpec) string {
 		b.WriteString("No configuration or manifest files were detected.\n\n")
 	} else {
 		for _, kf := range facts.KeyFiles {
-			b.WriteString(fmt.Sprintf("- `%s`\n", escapeCell(kf)))
+			fmt.Fprintf(&b, "- `%s`\n", escapeCell(kf))
 		}
 		b.WriteString("\n")
 	}
@@ -259,11 +271,11 @@ func renderCapabilityTables(facts *RepoFacts) string {
 		if len(items) == 0 {
 			continue
 		}
-		b.WriteString(fmt.Sprintf("## Capabilities: `%s`\n\n", cat))
+		fmt.Fprintf(&b, "## Capabilities: `%s`\n\n", cat)
 		b.WriteString("| Action | How | Details | Source |\n|---|---|---|---|\n")
 		for _, item := range items {
-			b.WriteString(fmt.Sprintf("| %s | `%s` | %s | %s |\n",
-				escapeCell(item.Name), escapeCell(item.How), escapeCell(item.Description), sourceRefCell(item)))
+			fmt.Fprintf(&b, "| %s | `%s` | %s | %s |\n",
+				escapeCell(item.Name), escapeCell(item.How), escapeCell(item.Description), sourceRefCell(item))
 		}
 		b.WriteString("\n")
 	}
@@ -283,7 +295,8 @@ func renderArchitectureBody(facts *RepoFacts, spec PageSpec) string {
 	slugs := subsystemPageSlugs(facts.Subsystems)
 	titles := outlineTitlesByDir(facts)
 	b.WriteString("# Architecture\n\n")
-	b.WriteString("The repository is organised into subsystems, listed below. An arrow points from a subsystem to the subsystems it calls into.\n\n")
+	b.WriteString("The repository is organised into subsystems, listed below. " +
+		"An arrow points from a subsystem to the subsystems it calls into.\n\n")
 
 	b.WriteString("## Dependency Map\n\n```mermaid\n" + subsystemDependencyMermaid(facts.Subsystems) + "\n```\n\n")
 
@@ -296,7 +309,8 @@ func renderArchitectureBody(facts *RepoFacts, spec PageSpec) string {
 			if slug, ok := slugs[s.Dir]; ok {
 				name = fmt.Sprintf("[%s](%s)", name, RelLink(spec.RelPath, slug+".md"))
 			}
-			b.WriteString(fmt.Sprintf("| %s | `%s` | %s |\n", name, escapeCell(s.Dir), escapeCell(firstSentence(subsystemSummary(s)))))
+			fmt.Fprintf(&b, "| %s | `%s` | %s |\n",
+				name, escapeCell(s.Dir), escapeCell(firstSentence(subsystemSummary(s))))
 		}
 	}
 	b.WriteString("\n")
@@ -305,7 +319,8 @@ func renderArchitectureBody(facts *RepoFacts, spec PageSpec) string {
 		b.WriteString("## Core Symbols\n\nHigh-centrality symbols that much of the code depends on.\n\n")
 		b.WriteString("| Symbol | Kind | Location |\n|---|---|---|\n")
 		for _, g := range core {
-			b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s |\n", escapeCell(g.Name), escapeCell(g.Kind), codeLink(g.Path, g.Line)))
+			fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n",
+				escapeCell(g.Name), escapeCell(g.Kind), codeLink(g.Path, g.Line))
 		}
 		b.WriteString("\n")
 	}
@@ -325,7 +340,7 @@ func renderArchitectureBody(facts *RepoFacts, spec PageSpec) string {
 				name = n.Name
 				loc = codeLink(n.Path, n.Line)
 			}
-			b.WriteString(fmt.Sprintf("| %s | %s |\n", escapeCell(name), loc))
+			fmt.Fprintf(&b, "| %s | %s |\n", escapeCell(name), loc)
 		}
 		b.WriteString("\n")
 	}
@@ -339,7 +354,7 @@ func renderArchitectureBody(facts *RepoFacts, spec PageSpec) string {
 			if n, ok := facts.SymbolByID[r.Handler]; ok {
 				handler = codeLink(n.Path, n.Line)
 			}
-			b.WriteString(fmt.Sprintf("| `%s %s` | %s |\n", escapeCell(r.Method), escapeCell(r.Pattern), handler))
+			fmt.Fprintf(&b, "| `%s %s` | %s |\n", escapeCell(r.Method), escapeCell(r.Pattern), handler)
 		}
 		b.WriteString("\n")
 	}
@@ -386,12 +401,12 @@ func subsystemDependencyMermaid(subs []Subsystem) string {
 	for i, s := range shown {
 		id := fmt.Sprintf("s%d", i)
 		ids[s.Dir] = id
-		b.WriteString(fmt.Sprintf("  %s[\"%s\"]\n", id, mermaidLabel(s.Title)))
+		fmt.Fprintf(&b, "  %s[\"%s\"]\n", id, mermaidLabel(s.Title))
 	}
 	for _, s := range shown {
 		for _, d := range s.DependsOn {
 			if to, ok := ids[d]; ok {
-				b.WriteString(fmt.Sprintf("  %s --> %s\n", ids[s.Dir], to))
+				fmt.Fprintf(&b, "  %s --> %s\n", ids[s.Dir], to)
 			}
 		}
 	}
@@ -416,12 +431,12 @@ func renderSectionBody(facts *RepoFacts, spec PageSpec) string {
 	}
 	slugs := subsystemPageSlugs(facts.Subsystems)
 	titles := outlineTitlesByDir(facts)
-	b.WriteString(fmt.Sprintf("The `%s/` directory is grouped into the subsystems below. Each subsystem page lists its key components and dependencies.\n\n",
-		escapeCell(group.Top)))
+	fmt.Fprintf(&b, "The `%s/` directory is grouped into the subsystems below. "+
+		"Each subsystem page lists its key components and dependencies.\n\n", escapeCell(group.Top))
 	b.WriteString("| Subsystem | Location | Summary |\n|---|---|---|\n")
 	row := func(s Subsystem) {
-		b.WriteString(fmt.Sprintf("| [%s](%s) | `%s` | %s |\n",
-			escapeCell(titles[s.Dir]), RelLink(spec.RelPath, slugs[s.Dir]+".md"), escapeCell(s.Dir), escapeCell(firstSentence(subsystemSummary(s)))))
+		fmt.Fprintf(&b, "| [%s](%s) | `%s` | %s |\n", escapeCell(titles[s.Dir]),
+			RelLink(spec.RelPath, slugs[s.Dir]+".md"), escapeCell(s.Dir), escapeCell(firstSentence(subsystemSummary(s))))
 	}
 	// Folded subsystems have no page, so they are not linked; their key symbols are listed below instead.
 	var folded []SymbolRef
@@ -441,8 +456,9 @@ func renderSectionBody(facts *RepoFacts, spec PageSpec) string {
 			for _, m := range e.Category.Subs {
 				dirs = append(dirs, m.Dir)
 			}
-			b.WriteString(fmt.Sprintf("| [%s](%s) | `%s` | %d subsystems |\n",
-				escapeCell(e.Category.Title), RelLink(spec.RelPath, e.Category.Slug+".md"), escapeCell(commonDirOf(dirs)), len(e.Category.Subs)))
+			fmt.Fprintf(&b, "| [%s](%s) | `%s` | %d subsystems |\n",
+				escapeCell(e.Category.Title), RelLink(spec.RelPath, e.Category.Slug+".md"),
+				escapeCell(commonDirOf(dirs)), len(e.Category.Subs))
 		case isFoldedSubsystem(e.Sub, group.Top):
 			folded = append(folded, e.Sub.KeySymbols...)
 		default:
@@ -458,7 +474,8 @@ func renderSectionBody(facts *RepoFacts, spec PageSpec) string {
 		b.WriteString("## Key components\n\n")
 		b.WriteString("| Component | Location | Responsibility |\n|---|---|---|\n")
 		for _, s := range folded {
-			b.WriteString(fmt.Sprintf("| `%s` | %s | %s |\n", escapeCell(s.Name), codeLink(s.Path, s.Line), symbolResponsibility(s)))
+			fmt.Fprintf(&b, "| `%s` | %s | %s |\n",
+				escapeCell(s.Name), codeLink(s.Path, s.Line), symbolResponsibility(s))
 		}
 		b.WriteString("\n")
 	}
@@ -499,7 +516,8 @@ func renderSubsystemBody(facts *RepoFacts, spec PageSpec) string {
 	} else {
 		b.WriteString("| Component | Location | Responsibility |\n|---|---|---|\n")
 		for _, s := range sub.KeySymbols {
-			b.WriteString(fmt.Sprintf("| `%s` | %s | %s |\n", escapeCell(s.Name), codeLink(s.Path, s.Line), symbolResponsibility(s)))
+			fmt.Fprintf(&b, "| `%s` | %s | %s |\n",
+				escapeCell(s.Name), codeLink(s.Path, s.Line), symbolResponsibility(s))
 		}
 		b.WriteString("\n")
 	}
@@ -571,7 +589,7 @@ func neighborLinks(dirs []string, from string, titles map[string]string, slugs m
 func subsystemNeighborhoodMermaid(sub Subsystem, title string, titles map[string]string) string {
 	var nodes, edges strings.Builder
 	ids := map[string]string{sub.Dir: "c"}
-	nodes.WriteString(fmt.Sprintf("  c[\"%s\"]\n", mermaidLabel(title)))
+	fmt.Fprintf(&nodes, "  c[\"%s\"]\n", mermaidLabel(title))
 	node := func(dir string) (string, bool) {
 		if id, ok := ids[dir]; ok {
 			return id, true
@@ -582,17 +600,17 @@ func subsystemNeighborhoodMermaid(sub Subsystem, title string, titles map[string
 		}
 		id := fmt.Sprintf("n%d", len(ids))
 		ids[dir] = id
-		nodes.WriteString(fmt.Sprintf("  %s[\"%s\"]\n", id, mermaidLabel(title)))
+		fmt.Fprintf(&nodes, "  %s[\"%s\"]\n", id, mermaidLabel(title))
 		return id, true
 	}
 	for _, d := range sub.DependsOn {
 		if id, ok := node(d); ok {
-			edges.WriteString(fmt.Sprintf("  c --> %s\n", id))
+			fmt.Fprintf(&edges, "  c --> %s\n", id)
 		}
 	}
 	for _, u := range sub.UsedBy {
 		if id, ok := node(u); ok {
-			edges.WriteString(fmt.Sprintf("  %s --> c\n", id))
+			fmt.Fprintf(&edges, "  %s --> c\n", id)
 		}
 	}
 	if len(ids) == 1 {

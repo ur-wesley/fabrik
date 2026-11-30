@@ -23,10 +23,11 @@ func setupParityRepo(t *testing.T) string {
 	src := filepath.Join("..", "graph", "testdata", "callgraph")
 	entries, err := os.ReadDir(src)
 	require.NoError(t, err)
+	require.NotEmpty(t, entries, "callgraph fixture must not be empty")
 	var copy func(s, d string)
 	copy = func(s, d string) {
-		ents, err := os.ReadDir(s)
-		require.NoError(t, err)
+		ents, rerr := os.ReadDir(s)
+		require.NoError(t, rerr)
 		require.NoError(t, os.MkdirAll(d, 0o755))
 		for _, e := range ents {
 			sp, dp := filepath.Join(s, e.Name()), filepath.Join(d, e.Name())
@@ -34,17 +35,16 @@ func setupParityRepo(t *testing.T) string {
 				copy(sp, dp)
 				continue
 			}
-			data, err := os.ReadFile(sp)
-			require.NoError(t, err)
+			data, derr := os.ReadFile(sp)
+			require.NoError(t, derr)
 			require.NoError(t, os.WriteFile(dp, data, 0o644))
 		}
 	}
 	copy(src, dir)
-	_ = entries
 	st, err := issuestore.Open(context.Background(), dir)
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
-	if err := exec.Command("git", "init", dir).Run(); err != nil {
+	if cerr := exec.CommandContext(t.Context(), "git", "init", dir).Run(); cerr != nil {
 		t.Skip("git unavailable for detect-changes parity")
 	}
 	db, err := graph.Open(context.Background(), dir)
@@ -106,9 +106,9 @@ func TestOldGraphToolsGone(t *testing.T) {
 // parityCase binds one tool: run the MCP handler, run the DB method the
 // CLI command calls, and demand byte-identical JSON via EncodeJSON.
 type parityCase struct {
-	name string
 	mcp  func(t *testing.T, dir string) any
 	db   func(t *testing.T, dir string) any
+	name string
 }
 
 func TestGraphCLIvsMCPParity(t *testing.T) {
@@ -129,7 +129,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Smart(ctx, "Helper", graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -147,7 +147,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Context360(ctx, "Helper", graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -166,7 +166,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Impact(ctx, "Helper", 2, graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -186,7 +186,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Trace(ctx, "Helper", "Helper", "", graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -205,7 +205,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.DetectChanges(ctx, "HEAD", graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -223,7 +223,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Rename(ctx, "Helper", false, graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -241,7 +241,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.RouteMap(ctx, "", graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -251,7 +251,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			name: "cypher",
 			mcp: func(t *testing.T, dir string) any {
 				_, out, err := handleGraphCypher(ctx, nil, graphCypherIn{
-					Query: `MATCH (a {name:"Helper"}) RETURN a LIMIT 10`,
+					Query:  `MATCH (a {name:"Helper"}) RETURN a LIMIT 10`,
 					Budget: &budget, Nodes: &nodes, ProjectPath: pp,
 				})
 				require.NoError(t, err)
@@ -260,9 +260,10 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				// CLI parity: absent --limit flag means 50.
-				r, err := db.Cypher(ctx, `MATCH (a {name:"Helper"}) RETURN a LIMIT 10`, 50, graph.ReadOpts{Budget: budget, Nodes: nodes})
+				r, err := db.Cypher(ctx, `MATCH (a {name:"Helper"}) RETURN a LIMIT 10`, 50,
+					graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
 			},
@@ -280,7 +281,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Gods(ctx, 20, graph.ReadOpts{Budget: budget, Nodes: nodes})
 				require.NoError(t, err)
 				return r
@@ -296,7 +297,7 @@ func TestGraphCLIvsMCPParity(t *testing.T) {
 			db: func(t *testing.T, dir string) any {
 				db, err := graph.Open(ctx, dir)
 				require.NoError(t, err)
-				defer db.Close()
+				defer closeQuiet(db)
 				r, err := db.Status(ctx)
 				require.NoError(t, err)
 				return r
@@ -365,7 +366,7 @@ func TestReadToolsLogQueries(t *testing.T) {
 	count := func() int {
 		db, err := graph.Open(ctx, dir)
 		require.NoError(t, err)
-		defer db.Close()
+		defer closeQuiet(db)
 		return db.QueryLogCount(ctx)
 	}
 	before := count()

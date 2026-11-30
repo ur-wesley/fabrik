@@ -52,7 +52,9 @@ func TestFlowCLIAuthoringLifecycle(t *testing.T) {
 func TestFlowCLIValidateRejectsInvalidFile(t *testing.T) {
 	dir := t.TempDir()
 	badFile := filepath.Join(dir, "bad.yaml")
-	require.NoError(t, os.WriteFile(badFile, []byte("slug: bad\ntitle: Bad\nnodes:\n  - id: a\n    kind: subagent.subagent.builder\n    title: Bad\nedges: []\n"), 0o644))
+	badYAML := "slug: bad\ntitle: Bad\nnodes:\n  - id: a\n" +
+		"    kind: subagent.subagent.builder\n    title: Bad\nedges: []\n"
+	require.NoError(t, os.WriteFile(badFile, []byte(badYAML), 0o644))
 
 	out, err := run(t, "flow", "validate", "--file", badFile, "--json")
 	require.Error(t, err)

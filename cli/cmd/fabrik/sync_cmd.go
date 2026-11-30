@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 	"github.com/ur-wesley/fabrik/cli/internal/export"
@@ -20,7 +19,7 @@ func newSyncCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.Sync(cmd.Context())
 			if errors.Is(err, issuestore.ErrNoGitRemote) {
 				return err
@@ -32,14 +31,14 @@ func newSyncCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			if res.Pulled {
-				fmt.Fprintf(cmd.OutOrStdout(), "pulled %d commits from %s\n", res.Commits, res.Remote)
+				writeOut(cmd, "pulled %d commits from %s\n", res.Commits, res.Remote)
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "already up to date")
+				writeOutLn(cmd, "already up to date")
 			}
 			if res.Pushed {
-				fmt.Fprintf(cmd.OutOrStdout(), "pushed to %s\n", res.Remote)
+				writeOut(cmd, "pushed to %s\n", res.Remote)
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "nothing to push")
+				writeOutLn(cmd, "nothing to push")
 			}
 			return nil
 		},
@@ -59,7 +58,7 @@ func newSyncPushCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.SyncPush(cmd.Context())
 			if errors.Is(err, issuestore.ErrNoGitRemote) {
 				return err
@@ -71,9 +70,9 @@ func newSyncPushCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			if res.Pushed && res.Commits > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "pushed %d commits to %s\n", res.Commits, res.Remote)
+				writeOut(cmd, "pushed %d commits to %s\n", res.Commits, res.Remote)
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "nothing to push")
+				writeOutLn(cmd, "nothing to push")
 			}
 			return nil
 		},
@@ -92,7 +91,7 @@ func newSyncPullCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.SyncPull(cmd.Context())
 			if errors.Is(err, issuestore.ErrNoGitRemote) {
 				return err
@@ -107,9 +106,9 @@ func newSyncPullCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			if res.Pulled && res.Commits > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "pulled %d commits from %s\n", res.Commits, res.Remote)
+				writeOut(cmd, "pulled %d commits from %s\n", res.Commits, res.Remote)
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "already up to date")
+				writeOutLn(cmd, "already up to date")
 			}
 			return nil
 		},
@@ -137,11 +136,11 @@ func newSyncRemoteAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			if err := st.RemoteAdd(cmd.Context(), args[0], args[1]); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "remote %s %s\n", args[0], args[1])
+			writeOut(cmd, "remote %s %s\n", args[0], args[1])
 			return nil
 		},
 	}
@@ -158,7 +157,7 @@ func newSyncRemoteListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			remotes, err := st.ListRemotes(cmd.Context())
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -167,7 +166,7 @@ func newSyncRemoteListCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(remotes)
 			}
 			for _, r := range remotes {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", r.Name, r.URL)
+				writeOut(cmd, "%s\t%s\n", r.Name, r.URL)
 			}
 			return nil
 		},

@@ -12,12 +12,12 @@ import (
 type engramSession struct {
 	id           string
 	startedAt    string
-	endedAt      sql.NullString
 	goal         string
 	discoveries  string
 	accomplished string
 	nextSteps    string
 	files        string
+	endedAt      sql.NullString
 }
 
 // readEngramSessions reads this repo's Engram sessions rows (project-scoped).
@@ -39,11 +39,12 @@ func readEngramSessions(ctx context.Context, sdb *sql.DB, candidates []string) (
 	where := ""
 	var args []any
 	projectFilter(&where, &args, scols, candidates)
+	//nolint:gosec // G202: cols are allowlisted fixed names; values stay bound args.
 	rows, err := sdb.QueryContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM sessions`+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	pos := map[string]int{}
 	for i, c := range cols {
 		pos[c] = i
@@ -84,7 +85,9 @@ func readEngramSessions(ctx context.Context, sdb *sql.DB, candidates []string) (
 	return out, rows.Err()
 }
 
-func insertEngramSessions(ctx context.Context, tx *sql.Tx, sessions []engramSession) (sessIns, sessPresent int, err error) {
+func insertEngramSessions(
+	ctx context.Context, tx *sql.Tx, sessions []engramSession,
+) (sessIns, sessPresent int, err error) {
 	for _, s := range sessions {
 		var have string
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE id = ?`, s.id).Scan(&have); err == nil {

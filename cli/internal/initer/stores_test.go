@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
@@ -22,14 +23,13 @@ func TestInitRepoStoresCreatesIssuesAndGraph(t *testing.T) {
 	assert.FileExists(t, res.IssuesPath)
 	assert.FileExists(t, res.GraphPath)
 	assert.FileExists(t, filepath.Join(repo, ".gitignore"))
-	assert.Contains(t, string(mustRead(filepath.Join(repo, ".gitignore"))), ".fabrik/issues.db")
+	assert.Contains(t, string(mustRead(t, filepath.Join(repo, ".gitignore"))), ".fabrik/issues.db")
 }
 
-func mustRead(path string) []byte {
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
 	b, err := os.ReadFile(path)
-	if err != nil {
-		panic(err)
-	}
+	require.NoError(t, err)
 	return b
 }
 
@@ -49,7 +49,7 @@ func TestInitRepoStoresStripsLegacyExportIgnore(t *testing.T) {
 		[]byte("node_modules\n.fabrik/export/\n"), 0o644))
 	_, err := InitRepoStores(context.Background(), repo, exec.OSRunner{})
 	require.NoError(t, err)
-	body := string(mustRead(filepath.Join(repo, ".gitignore")))
+	body := string(mustRead(t, filepath.Join(repo, ".gitignore")))
 	assert.NotContains(t, body, ".fabrik/export/")
 	assert.Contains(t, body, "node_modules")
 	assert.Contains(t, body, ".fabrik/issues.db")

@@ -45,6 +45,7 @@ func (d *issueLoopStore) Close() error {
 }
 
 func openIssueLoopStore(ctx context.Context, repo string) (flow.LoopStore, error) {
+	//nolint:contextcheck // repo root lookup is FS-scoped, no request context flows into git/repo resolution.
 	if _, ok := store.RepoRoot(repo); !ok {
 		return nil, store.ErrNoStore
 	}

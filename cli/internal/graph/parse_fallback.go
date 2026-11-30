@@ -9,8 +9,9 @@ import (
 // output shape as tree-sitter extraction, coarser. Parse failures route here
 // and record Warn — the build never fails on a single file.
 var (
-	reFuncLine   = regexp.MustCompile(`^\s*(?:func\b|fn\b|def\b|function\b|class\b|struct\b|enum\b|trait\b|interface\b|type\b)\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reMethodLine = regexp.MustCompile(`\)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reFuncLine = regexp.MustCompile(
+		`^\s*(?:func\b|fn\b|def\b|function\b|class\b|struct\b|enum\b|trait\b|interface\b|type\b)\s+([A-Za-z_][A-Za-z0-9_]*)`,
+	)
 	reImportLine = regexp.MustCompile(`^\s*(?:import\b|use\b|from\b)`)
 	reCallLine   = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_.:]*)\s*\(`)
 )

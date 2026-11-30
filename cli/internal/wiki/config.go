@@ -24,6 +24,7 @@ func LoadConfig(repoRoot string) Config {
 	siteDefault := true
 	cfg.Site = &siteDefault
 
+	//nolint:gosec // G304: fixed .fabrik/config.yaml joined to the repo root.
 	raw, err := os.ReadFile(filepath.Join(repoRoot, ".fabrik", "config.yaml"))
 	if err != nil {
 		return cfg

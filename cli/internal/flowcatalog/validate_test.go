@@ -46,3 +46,18 @@ func TestValidateDefinitionCatchesErrorsAndWarnings(t *testing.T) {
 	require.True(t, warnCodes["no_trigger"])
 	require.True(t, warnCodes["disconnected_node"])
 }
+
+func TestValidateSlugRejectsTraversalAndUnsafeChars(t *testing.T) {
+	require.NoError(t, ValidateSlug("build-and-verify"))
+	require.NoError(t, ValidateSlug("my_flow_1"))
+
+	for _, bad := range []string{"", "  ", "../evil", "..\\evil", "a/b", "a\\b", ".hidden", "Upper", "a b"} {
+		require.Error(t, ValidateSlug(bad), "slug %q must be rejected", bad)
+		rep := ValidateDefinition(PresetDefinition{
+			Slug:  bad,
+			Title: "Test",
+			Nodes: []PresetNode{{ID: "n1", Kind: "trigger.manual", Title: "Start"}},
+		})
+		require.False(t, rep.Valid, "definition with slug %q must be invalid", bad)
+	}
+}

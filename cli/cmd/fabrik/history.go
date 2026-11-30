@@ -28,7 +28,7 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.History(cmd.Context(), id)
 			if err != nil {
 				return err
@@ -37,22 +37,22 @@ func newHistoryCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res)
 			}
 			for _, ver := range res.Versions {
-				hash, _ := ver["commit_hash"].(string)
-				date, _ := ver["date"].(string)
+				hash := stringField(ver, "commit_hash")
+				date := stringField(ver, "date")
 				if hash == "" {
-					hash, _ = ver["to_commit"].(string)
+					hash = stringField(ver, "to_commit")
 				}
 				if date == "" {
-					date, _ = ver["commit_date"].(string)
+					date = stringField(ver, "commit_date")
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", shortHash(hash), date)
+				writeOut(cmd, "%s %s\n", shortHash(hash), date)
 				for k, v := range ver {
 					if k == "commit_hash" || k == "date" || k == "to_commit" || k == "commit_date" {
 						continue
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "  %s: %v\n", k, v)
+					writeOut(cmd, "  %s: %v\n", k, v)
 				}
-				fmt.Fprintln(cmd.OutOrStdout())
+				writeOutLn(cmd)
 			}
 			return nil
 		},

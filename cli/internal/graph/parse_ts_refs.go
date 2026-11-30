@@ -232,25 +232,43 @@ func tsScanBodyForVars(bt *gts.BoundTree, fn *gts.Node, fe *fileExtract, qname s
 		if n == nil {
 			return
 		}
-		if bt.NodeType(n) == "variable_declarator" {
-			name := btText(bt, btField(bt, n, "name"))
-			val := btField(bt, n, "value")
-			if name != "" && val != nil {
-				switch bt.NodeType(val) {
-				case "new_expression":
-					if ctor := tsNewTarget(bt, val); ctor != "" {
-						setTSVarType(fe, qname, name, baseType(ctor))
-					}
-				case "call_expression":
-					if cn, _ := tsCallee(bt, btField(bt, val, "function")); cn != "" {
-						setTSVarType(fe, qname, name, "call:"+cn)
-					}
-				}
-			}
-		}
+		recordTSVarDecl(bt, n, fe, qname)
 		for i := 0; i < n.NamedChildCount(); i++ {
 			walk(n.NamedChild(i))
 		}
 	}
 	walk(body)
+}
+
+func recordTSVarDecl(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, qname string) {
+	if bt.NodeType(n) != "variable_declarator" {
+		return
+	}
+	name := btText(bt, btField(bt, n, "name"))
+	val := btField(bt, n, "value")
+	if name == "" || val == nil {
+		return
+	}
+	switch bt.NodeType(val) {
+	case "new_expression":
+		recordTSNew(bt, val, fe, qname, name)
+	case "call_expression":
+		recordTSCall(bt, val, fe, qname, name)
+	}
+}
+
+func recordTSNew(bt *gts.BoundTree, val *gts.Node, fe *fileExtract, qname, name string) {
+	ctor := tsNewTarget(bt, val)
+	if ctor == "" {
+		return
+	}
+	setTSVarType(fe, qname, name, baseType(ctor))
+}
+
+func recordTSCall(bt *gts.BoundTree, val *gts.Node, fe *fileExtract, qname, name string) {
+	cn, _ := tsCallee(bt, btField(bt, val, "function"))
+	if cn == "" {
+		return
+	}
+	setTSVarType(fe, qname, name, "call:"+cn)
 }

@@ -22,12 +22,12 @@ func ObservationsForSymbol(ctx context.Context, project, symbolID string) ([]Sym
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []SymbolObservation
 	for rows.Next() {
 		var o SymbolObservation
-		if err := rows.Scan(&o.ID, &o.Title, &o.Kind); err != nil {
-			return nil, err
+		if scanErr := rows.Scan(&o.ID, &o.Title, &o.Kind); scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, o)
 	}

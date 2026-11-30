@@ -3,6 +3,7 @@ package issuestore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,12 +19,12 @@ func (s *Store) Ready(ctx context.Context) ([]Issue, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Issue
 	for rows.Next() {
-		i, err := scanIssueWithReady(rows)
-		if err != nil {
-			return nil, err
+		i, serr := scanIssueWithReady(rows)
+		if serr != nil {
+			return nil, serr
 		}
 		out = append(out, i)
 	}
@@ -42,7 +43,7 @@ func (s *Store) firstIncompleteBlocker(ctx context.Context, blockedID string) (s
 		ORDER BY b.id ASC
 		LIMIT 1
 	`, blockedID).Scan(&id)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
@@ -60,7 +61,7 @@ func (s *Store) firstBlockerID(ctx context.Context, blockedID string) (string, e
 		ORDER BY b.id ASC
 		LIMIT 1
 	`, blockedID).Scan(&id)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
@@ -81,7 +82,10 @@ func (s *Store) ReclaimStaleActive(ctx context.Context, ttl time.Duration) error
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return rerr
+	}
 	if n == 0 {
 		return nil
 	}
@@ -96,14 +100,16 @@ func (s *Store) firstReadyID(ctx context.Context) (string, error) {
 		ORDER BY i.priority ASC, i.id ASC
 		LIMIT 1
 	`).Scan(&id)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoReady
 	}
 	return id, err
 }
 
 func (s *Store) ClaimNext(ctx context.Context, by string) (Issue, error) {
-	_ = s.ReclaimStaleActive(ctx, defaultStaleActive)
+	if rerr := s.ReclaimStaleActive(ctx, defaultStaleActive); rerr != nil {
+		return Issue{}, rerr
+	}
 	id, err := s.firstReadyID(ctx)
 	if err != nil {
 		return Issue{}, err
@@ -116,15 +122,15 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	if id == "" {
 		return s.ClaimNext(ctx, by)
 	}
-	if err := validateIssueID(id); err != nil {
-		return Issue{}, err
+	if verr := validateIssueID(id); verr != nil {
+		return Issue{}, verr
 	}
 	by = strings.TrimSpace(by)
 	if by == "" {
 		by = "fabrik"
 	}
-	if err := validateAssignee(by); err != nil {
-		return Issue{}, err
+	if aerr := validateAssignee(by); aerr != nil {
+		return Issue{}, aerr
 	}
 	i, err := s.Get(ctx, id)
 	if err != nil {
@@ -137,20 +143,7 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 		return Issue{}, fmt.Errorf("fabrik: issue %s is an epic; break it into tasks to claim", id)
 	}
 	if !i.Ready {
-		blocker, err := s.firstIncompleteBlocker(ctx, id)
-		if err != nil {
-			return Issue{}, err
-		}
-		if blocker == "" {
-			blocker, err = s.firstBlockerID(ctx, id)
-			if err != nil {
-				return Issue{}, err
-			}
-		}
-		if blocker == "" && i.Status == "blocked" {
-			return Issue{}, &ErrIssueStatus{ID: id, Status: "blocked"}
-		}
-		return Issue{}, &ErrIssueBlocked{ID: id, BlockerID: blocker}
+		return Issue{}, s.blockedErr(ctx, id, i.Status)
 	}
 	ts := nowRFC3339()
 	started := ts
@@ -164,11 +157,15 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return Issue{}, rerr
+	}
+	if n == 0 {
 		return Issue{}, &ErrClaimLost{ID: id}
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue claim %s", id)); err != nil {
-		return Issue{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue claim %s", id)); cerr != nil {
+		return Issue{}, cerr
 	}
 	i.Status = "active"
 	i.Assignee = &by
@@ -178,9 +175,28 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	return i, nil
 }
 
+// blockedErr resolves why a not-ready issue cannot be claimed.
+func (s *Store) blockedErr(ctx context.Context, id, status string) error {
+	blocker, err := s.firstIncompleteBlocker(ctx, id)
+	if err != nil {
+		return err
+	}
+	if blocker == "" {
+		var ferr error
+		blocker, ferr = s.firstBlockerID(ctx, id)
+		if ferr != nil {
+			return ferr
+		}
+	}
+	if blocker == "" && status == "blocked" {
+		return &ErrIssueStatus{ID: id, Status: "blocked"}
+	}
+	return &ErrIssueBlocked{ID: id, BlockerID: blocker}
+}
+
 func (s *Store) Unclaim(ctx context.Context, id, by string, force bool) (Issue, error) {
-	if err := validateIssueID(id); err != nil {
-		return Issue{}, err
+	if verr := validateIssueID(id); verr != nil {
+		return Issue{}, verr
 	}
 	by = strings.TrimSpace(by)
 	if by == "" {
@@ -204,11 +220,15 @@ func (s *Store) Unclaim(ctx context.Context, id, by string, force bool) (Issue, 
 	if err != nil {
 		return Issue{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return Issue{}, rerr
+	}
+	if n == 0 {
 		return Issue{}, &ErrClaimLost{ID: id}
 	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue unclaim %s", id)); err != nil {
-		return Issue{}, err
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue unclaim %s", id)); cerr != nil {
+		return Issue{}, cerr
 	}
 	return s.Get(ctx, id)
 }
@@ -229,29 +249,29 @@ func (s *Store) unblockDependents(ctx context.Context, blockerID string, ts stri
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var dependents []string
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
+		if serr := rows.Scan(&id); serr != nil {
+			return serr
 		}
 		dependents = append(dependents, id)
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	if rerr := rows.Err(); rerr != nil {
+		return rerr
 	}
 	for _, depID := range dependents {
 		var status string
-		if err := s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, depID).Scan(&status); err != nil {
-			return err
+		if qerr := s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, depID).Scan(&status); qerr != nil {
+			return qerr
 		}
 		if status != "blocked" {
 			continue
 		}
-		ok, err := s.allBlockersDone(ctx, depID)
-		if err != nil {
-			return err
+		ok, derr := s.allBlockersDone(ctx, depID)
+		if derr != nil {
+			return derr
 		}
 		if !ok {
 			continue

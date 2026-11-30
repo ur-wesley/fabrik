@@ -10,9 +10,6 @@ import (
 
 // GetState loads the complete Quick Reach and WorkspaceLauncher state from SQLite.
 func (s *Store) GetState(ctx context.Context) (*State, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	groups, err := s.ListGroups(ctx)
 	if err != nil {
 		return nil, err
@@ -134,12 +131,14 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]Group, 0)
 	for rows.Next() {
 		var g Group
 		var collapsed int
-		if err := rows.Scan(&g.ID, &g.Name, &g.Icon, &g.Color, &collapsed, &g.SortOrder, &g.ProjectKey, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&g.ID, &g.Name, &g.Icon, &g.Color, &collapsed, &g.SortOrder, &g.ProjectKey, &g.CreatedAt, &g.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		g.Collapsed = collapsed != 0
@@ -181,7 +180,8 @@ func (s *Store) UpsertGroup(ctx context.Context, g Group) (Group, error) {
 			sort_order = excluded.sort_order,
 			project_key = excluded.project_key,
 			updated_at = excluded.updated_at`,
-		g.ID, strings.TrimSpace(g.Name), g.Icon, g.Color, boolToInt(g.Collapsed), g.SortOrder, g.ProjectKey, g.CreatedAt, g.UpdatedAt,
+		g.ID, strings.TrimSpace(g.Name), g.Icon, g.Color, boolToInt(g.Collapsed), g.SortOrder,
+		g.ProjectKey, g.CreatedAt, g.UpdatedAt,
 	)
 	return g, err
 }
@@ -194,8 +194,9 @@ func (s *Store) DeleteGroup(ctx context.Context, groupID string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE quick_reach_items SET group_id = '' WHERE group_id = ?`, groupID); err != nil {
+	defer rollbackQuiet(tx)
+	if _, err := tx.ExecContext(ctx, `UPDATE quick_reach_items SET group_id = '' WHERE group_id = ?`,
+		groupID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM quick_reach_groups WHERE id = ?`, groupID); err != nil {
@@ -212,10 +213,12 @@ func (s *Store) ReorderGroups(ctx context.Context, orderedIDs []string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	now := nowISO()
 	for i, id := range orderedIDs {
-		if _, err := tx.ExecContext(ctx, `UPDATE quick_reach_groups SET sort_order = ?, updated_at = ? WHERE id = ?`, i, now, id); err != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE quick_reach_groups SET sort_order = ?, updated_at = ? WHERE id = ?`,
+			i, now, id); err != nil {
 			return err
 		}
 	}
@@ -227,12 +230,13 @@ func (s *Store) ListItems(ctx context.Context) ([]Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, label, kind, target, args, working_dir, open_with, group_id, stack_id, project_key, icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at
+		SELECT id, label, kind, target, args, working_dir, open_with, group_id, stack_id, project_key,
+			icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at
 		FROM quick_reach_items ORDER BY sort_order ASC, created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	out := make([]Item, 0)
 	for rows.Next() {
 		var it Item
@@ -257,7 +261,8 @@ func (s *Store) GetItem(ctx context.Context, id string) (*Item, error) {
 	var it Item
 	var pinned int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, label, kind, target, args, working_dir, open_with, group_id, stack_id, project_key, icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at
+		SELECT id, label, kind, target, args, working_dir, open_with, group_id, stack_id, project_key,
+			icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at
 		FROM quick_reach_items WHERE id = ?`, id).Scan(
 		&it.ID, &it.Label, &it.Kind, &it.Target, &it.Args, &it.WorkingDir, &it.OpenWith,
 		&it.GroupID, &it.StackID, &it.ProjectKey, &it.Icon, &it.Color, &pinned,
@@ -299,7 +304,8 @@ func (s *Store) UpsertItem(ctx context.Context, it Item) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO quick_reach_items(id, label, kind, target, args, working_dir, open_with, group_id, stack_id, project_key, icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at)
+		INSERT INTO quick_reach_items(id, label, kind, target, args, working_dir, open_with, group_id, stack_id,
+			project_key, icon, color, pinned_to_rail, sort_order, use_count, last_used_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			label = excluded.label,
@@ -348,10 +354,12 @@ func (s *Store) ReorderItems(ctx context.Context, moves []ReorderItemMove) error
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	now := nowISO()
 	for _, mv := range moves {
-		if _, err := tx.ExecContext(ctx, `UPDATE quick_reach_items SET group_id = ?, sort_order = ?, updated_at = ? WHERE id = ?`, mv.GroupID, mv.SortOrder, now, mv.ID); err != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE quick_reach_items SET group_id = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
+			mv.GroupID, mv.SortOrder, now, mv.ID); err != nil {
 			return err
 		}
 	}
@@ -363,7 +371,9 @@ func (s *Store) RecordItemUsed(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := nowISO()
-	_, err := s.db.ExecContext(ctx, `UPDATE quick_reach_items SET use_count = use_count + 1, last_used_at = ?, updated_at = ? WHERE id = ?`, now, now, id)
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE quick_reach_items SET use_count = use_count + 1, last_used_at = ?, updated_at = ? WHERE id = ?`,
+		now, now, id)
 	return err
 }
 
@@ -502,7 +512,7 @@ func (s *Store) PutCachedIcons(ctx context.Context, entries []IconCacheEntry) er
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackQuiet(tx)
 	now := nowISO()
 	for _, entry := range entries {
 		key := strings.ToLower(strings.TrimSpace(entry.CacheKey))

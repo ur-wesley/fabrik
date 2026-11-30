@@ -2,6 +2,7 @@ package export
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ type pendingExport struct {
 	op      string
 }
 
+//nolint:gochecknoglobals // debounce state shared across saves by design.
 var (
 	exportMu      sync.Mutex
 	exportPending *pendingExport
@@ -44,8 +46,11 @@ func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string,
 		if err != nil {
 			return
 		}
-		_, _ = Issues(bg, st2)
-		_ = st2.Close()
+		if _, ierr := Issues(bg, st2); ierr != nil {
+			log.Printf("export: background export: %v", ierr)
+		}
+		closeQuiet(st2)
+		//nolint:contextcheck // SignalIssues is fire-and-forget notify without a context API.
 		listen.SignalIssues(p.repo, p.issueID, p.op)
 	})
 	return nil
@@ -55,6 +60,7 @@ func PublishIssues(ctx context.Context, st *issuestore.Store) error {
 	if _, err := Issues(ctx, st); err != nil {
 		return err
 	}
+	//nolint:contextcheck // SignalIssues is fire-and-forget notify without a context API.
 	listen.SignalIssues(st.Repo, "", "export")
 	return nil
 }

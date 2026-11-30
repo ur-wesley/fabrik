@@ -17,12 +17,13 @@ type nodeCommInfo struct {
 }
 
 type finCommunity struct {
-	members  []string
 	label    string
-	cohesion float64
 	god      string
+	members  []string
+	cohesion float64
 }
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var communityFlowKinds = []struct {
 	kind string
 	w    float64
@@ -63,7 +64,7 @@ func (d *DB) loadCommunityNodes(ctx context.Context) (map[string]nodeCommInfo, [
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	infos := map[string]nodeCommInfo{}
 	var ids []string
 	totalSymbols := 0
@@ -82,18 +83,20 @@ func (d *DB) loadCommunityNodes(ctx context.Context) (map[string]nodeCommInfo, [
 	return infos, ids, totalSymbols, rows.Err()
 }
 
-func buildFinalCommunities(ids []string, part map[string]int, cg communityGraph, infos map[string]nodeCommInfo) []finCommunity {
+func buildFinalCommunities(
+	ids []string, part map[string]int, cg communityGraph, infos map[string]nodeCommInfo,
+) []finCommunity {
 	groups := map[int][]string{}
 	for _, id := range ids {
 		groups[part[id]] = append(groups[part[id]], id)
 	}
-	var fins []finCommunity
+	fins := make([]finCommunity, 0, len(groups))
 	for _, members := range groups {
 		sort.Strings(members)
 		cohesion := communityCohesion(members, cg)
 		best, god := communityLeaders(members, infos)
 		label := communityLabel(members, infos, best)
-		fins = append(fins, finCommunity{members, label, cohesion, god})
+		fins = append(fins, finCommunity{members: members, label: label, cohesion: cohesion, god: god})
 	}
 	sort.Slice(fins, func(i, j int) bool {
 		if fins[i].label != fins[j].label {
@@ -190,21 +193,21 @@ func (d *DB) persistCommunities(ctx context.Context, fins []finCommunity) error 
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	upd, err := tx.PrepareContext(ctx, `UPDATE nodes SET community = ? WHERE id = ?`)
 	if err != nil {
 		return err
 	}
-	defer upd.Close()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM communities`); err != nil {
-		return err
+	defer closeStmt(upd)
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM communities`); execErr != nil {
+		return execErr
 	}
 	ins, err := tx.PrepareContext(ctx, `
 		INSERT INTO communities (id, label, size, cohesion, godnode_id) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer ins.Close()
+	defer closeStmt(ins)
 	for i, f := range fins {
 		cid := i + 1
 		for _, u := range f.members {
@@ -229,11 +232,12 @@ func (d *DB) louvainGraph(ctx context.Context, ids []string) communityGraph {
 		kindW[e.kind] = e.w
 	}
 	ph, args := inClauseArgs(kinds)
+	//nolint:gosec // G202: ph is a generated placeholder list.
 	erows, err := d.sql.QueryContext(ctx, `SELECT src, dst, kind, weight FROM edges WHERE kind IN (`+ph+`)`, args...)
 	if err != nil {
 		return cg
 	}
-	defer erows.Close()
+	defer closeRows(erows)
 	for erows.Next() {
 		var src, dst, kind string
 		var w float64
@@ -246,11 +250,15 @@ func (d *DB) louvainGraph(ctx context.Context, ids []string) communityGraph {
 		}
 		cg.addEdge(src, dst, w)
 	}
-	_ = erows.Err()
+	if err := erows.Err(); err != nil {
+		return newCommunityGraph(ids)
+	}
 	return cg
 }
 
-func attachOrphanSymbols(ctx context.Context, d *DB, part map[string]int, ids []string, infos map[string]nodeCommInfo) map[string]int {
+func attachOrphanSymbols(
+	ctx context.Context, d *DB, part map[string]int, ids []string, infos map[string]nodeCommInfo,
+) map[string]int {
 	if len(part) == 0 {
 		return part
 	}
@@ -265,7 +273,7 @@ func attachOrphanSymbols(ctx context.Context, d *DB, part map[string]int, ids []
 	if err != nil {
 		return part
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	for rows.Next() {
 		var src, dst string
 		if err := rows.Scan(&src, &dst); err != nil {
@@ -273,7 +281,9 @@ func attachOrphanSymbols(ctx context.Context, d *DB, part map[string]int, ids []
 		}
 		fileOf[dst] = src
 	}
-	_ = rows.Err()
+	if err := rows.Err(); err != nil {
+		return part
+	}
 	out := make(map[string]int, len(part))
 	for id, c := range part {
 		out[id] = c
@@ -293,12 +303,14 @@ func attachOrphanSymbols(ctx context.Context, d *DB, part map[string]int, ids []
 	return renumberPart(out)
 }
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var dirNoiseSegments = map[string]bool{
 	"src": true, "internal": true, "lib": true, "pkg": true,
 	"app": true, "features": true, "components": true, "modules": true,
 	"utils": true, "helpers": true, "shared": true,
 }
 
+//nolint:gochecknoglobals // lookup table, intentionally package-level.
 var genericHubNames = map[string]bool{
 	"error": true, "new": true, "open": true, "close": true, "init": true,
 	"main": true, "run": true, "start": true, "stop": true, "build": true,
@@ -367,7 +379,7 @@ func dominantDir(members []string, infos map[string]nodeCommInfo) string {
 	}
 	dir := ""
 	bestCount := 0
-	var dirs []string
+	dirs := make([]string, 0, len(dirCounts))
 	for d, n := range dirCounts {
 		dirs = append(dirs, d)
 		if n > bestCount || (n == bestCount && d < dir) {

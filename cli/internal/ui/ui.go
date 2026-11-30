@@ -8,19 +8,25 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
+
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
 )
 
 var (
 	// Step renders "==> ..." section headers.
+	//nolint:gochecknoglobals // shared lipgloss style, intentionally package-level and read-only.
 	Step = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
 	// OK renders success lines.
+	//nolint:gochecknoglobals // shared lipgloss style, intentionally package-level and read-only.
 	OK = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("2"))
 	// Warn renders advisory lines.
+	//nolint:gochecknoglobals // shared lipgloss style, intentionally package-level and read-only.
 	Warn = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	// Err renders failure lines.
+	//nolint:gochecknoglobals // shared lipgloss style, intentionally package-level and read-only.
 	Err = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("1"))
 	// Dim renders hints.
+	//nolint:gochecknoglobals // shared lipgloss style, intentionally package-level and read-only.
 	Dim = lipgloss.NewStyle().Faint(true)
 )
 
@@ -92,11 +98,14 @@ func SelectApps(defaults []string, yes bool) ([]string, error) {
 
 // Header prints a blank line plus "==> text".
 func Header(out *os.File, text string) {
+	//nolint:errcheck // best-effort CLI output; write failures have no handler.
 	fmt.Fprintln(out, "")
+	//nolint:errcheck // best-effort CLI output; write failures have no handler.
 	fmt.Fprintln(out, Step.Render("==> "+text))
 }
 
 // Line prints a plain line.
 func Line(out *os.File, text string) {
+	//nolint:errcheck // best-effort CLI output; write failures have no handler.
 	fmt.Fprintln(out, text)
 }

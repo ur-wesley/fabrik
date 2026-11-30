@@ -3,6 +3,7 @@ package sqlmigrate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -26,10 +27,10 @@ func TestApplySQLiteMemoryIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 3 {
 		t.Fatalf("expected 3 migration rows, got %d", n)
@@ -47,10 +48,10 @@ func TestApplySQLiteGraphCreatesTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM graph_files`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM graph_files`).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 }
 
@@ -99,10 +100,10 @@ func TestApplySQLiteCanvasConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var nMig int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&nMig); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&nMig); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	max, err := MaxVersion("canvas")
 	if err != nil {
@@ -124,16 +125,22 @@ func TestApplySQLiteCanvasMigration002(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'provider_session_id'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'provider_session_id'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected provider_session_id column")
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_chat_messages') WHERE name = 'activity_json'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_chat_messages') `+
+			`WHERE name = 'activity_json'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected activity_json column")
@@ -151,17 +158,23 @@ func TestApplySQLiteCanvasMigration005(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'thinking_level'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'thinking_level'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected thinking_level column")
 	}
 	var dflt string
-	if err := db.QueryRow(`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'thinking_level'`).Scan(&dflt); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'thinking_level'`,
+	).Scan(&dflt); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if dflt != "''" {
 		t.Fatalf("expected thinking_level default '', got %q", dflt)
@@ -179,17 +192,23 @@ func TestApplySQLiteCanvasMigration006(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'archived_at'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'archived_at'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected archived_at column")
 	}
 	var dflt string
-	if err := db.QueryRow(`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'archived_at'`).Scan(&dflt); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'archived_at'`,
+	).Scan(&dflt); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if dflt != "''" {
 		t.Fatalf("expected archived_at default '', got %q", dflt)
@@ -207,17 +226,23 @@ func TestApplySQLiteCanvasMigration007(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'title'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'title'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected title column")
 	}
 	var dflt string
-	if err := db.QueryRow(`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'title'`).Scan(&dflt); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'title'`,
+	).Scan(&dflt); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if dflt != "''" {
 		t.Fatalf("expected title default '', got %q", dflt)
@@ -235,10 +260,13 @@ func TestApplySQLiteCanvasMigration008(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var notnull int
-	if err := db.QueryRow(`SELECT "notnull" FROM pragma_table_info('canvas_drop_items') WHERE name = 'project_id'`).Scan(&notnull); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT "notnull" FROM pragma_table_info('canvas_drop_items') `+
+			`WHERE name = 'project_id'`,
+	).Scan(&notnull); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if notnull != 0 {
 		t.Fatalf("expected project_id notnull = 0, got %d", notnull)
@@ -256,17 +284,23 @@ func TestApplySQLiteCanvasMigration010(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'access_mode'`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'access_mode'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if n != 1 {
 		t.Fatal("expected access_mode column")
 	}
 	var dflt string
-	if err := db.QueryRow(`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') WHERE name = 'access_mode'`).Scan(&dflt); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT dflt_value FROM pragma_table_info('canvas_acp_sessions') `+
+			`WHERE name = 'access_mode'`,
+	).Scan(&dflt); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if dflt != "''" {
 		t.Fatalf("expected access_mode default '', got %q", dflt)
@@ -284,7 +318,7 @@ func TestApplySQLiteCanvasMigration017(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 
 	wantCols := []struct {
 		name string
@@ -302,12 +336,12 @@ func TestApplySQLiteCanvasMigration017(t *testing.T) {
 		var typ string
 		var notnull int
 		var dflt sql.NullString
-		err := db.QueryRow(
+		scanErr := db.QueryRowContext(ctx,
 			`SELECT type, "notnull", dflt_value FROM pragma_table_info('canvas_queue_jobs') WHERE name = ?`,
 			want.name,
 		).Scan(&typ, &notnull, &dflt)
-		if err != nil {
-			t.Fatalf("column %s: %v", want.name, err)
+		if scanErr != nil {
+			t.Fatalf("column %s: %v", want.name, scanErr)
 		}
 		if typ != want.typ {
 			t.Fatalf("column %s type: got %q, want %q", want.name, typ, want.typ)
@@ -322,15 +356,104 @@ func TestApplySQLiteCanvasMigration017(t *testing.T) {
 
 	for _, idxName := range []string{"canvas_queue_jobs_lane_status", "canvas_queue_jobs_wave"} {
 		var n int
-		if err := db.QueryRow(
+		if scanErr := db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM pragma_index_list('canvas_queue_jobs') WHERE name = ?`,
 			idxName,
-		).Scan(&n); err != nil {
-			t.Fatal(err)
+		).Scan(&n); scanErr != nil {
+			t.Fatal(scanErr)
 		}
 		if n != 1 {
 			t.Fatalf("expected index %s to exist, count=%d", idxName, n)
 		}
+	}
+}
+
+func applyLegacy017Base(t *testing.T, ctx context.Context, db *sql.DB, files []migrationFile) {
+	t.Helper()
+	for _, f := range files {
+		if f.Version > 16 {
+			continue
+		}
+		if _, applyErr := applyOneSQLite(ctx, db, f); applyErr != nil {
+			closeQuiet(db)
+			t.Fatalf("apply v%d (%s): %v", f.Version, f.Filename, applyErr)
+		}
+	}
+}
+
+func insertLegacy017Fixtures(t *testing.T, ctx context.Context, db *sql.DB, ts string) {
+	t.Helper()
+	if _, execErr := db.ExecContext(ctx,
+		`INSERT INTO canvas_projects (id, title, repo_path, last_opened_at, created_at) VALUES ('cp-1', 'Legacy', '', ?, ?)`,
+		ts, ts,
+	); execErr != nil {
+		closeQuiet(db)
+		t.Fatal(execErr)
+	}
+	if _, execErr := db.ExecContext(ctx,
+		`INSERT INTO canvas_boards (id, project_id, title, created_at, updated_at) VALUES ('cb-1', 'cp-1', 'Board', ?, ?)`,
+		ts, ts,
+	); execErr != nil {
+		closeQuiet(db)
+		t.Fatal(execErr)
+	}
+	if _, execErr := db.ExecContext(ctx, `
+		INSERT INTO canvas_queue_jobs
+		  (id, board_id, repo_path, title, kind, lane, status, position, run_id,
+		   depends_on_job_id, step_index, created_at, updated_at)
+		VALUES
+		  ('cq-parent', 'cb-1', '', 'Parent', 'build', 'sequential', 'done', 0, '', '', 0, ?, ?),
+		  ('cq-child', 'cb-1', '', 'Verify', 'verify', 'sequential', 'queued', 1, 'cqr-1', ' cq-parent ', 1, ?, ?)`,
+		ts, ts, ts, ts,
+	); execErr != nil {
+		closeQuiet(db)
+		t.Fatal(execErr)
+	}
+}
+
+type legacy017Row struct {
+	depsJSON   string
+	depScalar  string
+	runID      string
+	failPolicy string
+	isolation  string
+	wtPath     string
+	blockedBy  string
+	title      string
+	status     string
+	stepIdx    int
+	wave       int
+}
+
+func scanLegacy017Row(t *testing.T, ctx context.Context, db *sql.DB, id string) legacy017Row {
+	t.Helper()
+	var r legacy017Row
+	if err := db.QueryRowContext(ctx, `
+		SELECT depends_on_job_ids_json, depends_on_job_id, run_id, step_index,
+		       wave, fail_policy, isolation, worktree_path, blocked_by_job_id, title, status
+		FROM canvas_queue_jobs WHERE id = ?`, id).Scan(
+		&r.depsJSON, &r.depScalar, &r.runID, &r.stepIdx,
+		&r.wave, &r.failPolicy, &r.isolation, &r.wtPath, &r.blockedBy, &r.title, &r.status,
+	); err != nil {
+		t.Fatalf("query %s: %v", id, err)
+	}
+	return r
+}
+
+func checkLegacy017Parent(t *testing.T, p legacy017Row) {
+	t.Helper()
+	if p.depsJSON != "[]" || p.wave != 0 || p.failPolicy != "dag" || p.isolation != "shared" ||
+		p.wtPath != "" || p.blockedBy != "" || p.title != "Parent" || p.status != "done" {
+		t.Fatalf("unexpected parent row after migration 017: %+v", p)
+	}
+}
+
+func checkLegacy017Child(t *testing.T, c legacy017Row) {
+	t.Helper()
+	if c.depsJSON != `["cq-parent"]` || c.depScalar != " cq-parent " || c.runID != "cqr-1" ||
+		c.stepIdx != 1 || c.wave != 0 || c.failPolicy != "dag" || c.isolation != "shared" ||
+		c.wtPath != "" || c.blockedBy != "" || c.title != "Verify" || c.status != "queued" {
+		t.Fatalf("unexpected child row after migration 017: %+v", c)
 	}
 }
 
@@ -348,44 +471,13 @@ func TestApplySQLiteCanvasMigration017LegacyBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	for _, f := range files {
-		if f.Version <= 16 {
-			if _, err := applyOneSQLite(ctx, db, f); err != nil {
-				_ = db.Close()
-				t.Fatalf("apply v%d (%s): %v", f.Version, f.Filename, err)
-			}
-		}
-	}
+	applyLegacy017Base(t, ctx, db, files)
 
 	const ts = "2026-01-01T00:00:00Z"
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO canvas_projects (id, title, repo_path, last_opened_at, created_at) VALUES ('cp-1', 'Legacy', '', ?, ?)`,
-		ts, ts,
-	); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO canvas_boards (id, project_id, title, created_at, updated_at) VALUES ('cb-1', 'cp-1', 'Board', ?, ?)`,
-		ts, ts,
-	); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO canvas_queue_jobs
-		  (id, board_id, repo_path, title, kind, lane, status, position, run_id, depends_on_job_id, step_index, created_at, updated_at)
-		VALUES
-		  ('cq-parent', 'cb-1', '', 'Parent', 'build', 'sequential', 'done', 0, '', '', 0, ?, ?),
-		  ('cq-child', 'cb-1', '', 'Verify', 'verify', 'sequential', 'queued', 1, 'cqr-1', ' cq-parent ', 1, ?, ?)`,
-		ts, ts, ts, ts,
-	); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
+	insertLegacy017Fixtures(t, ctx, db, ts)
 	// Close handle before ApplySQLite so Windows WAL checkpoint/backup has no lock.
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := db.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 
 	changed, err := ApplySQLite(ctx, "canvas", dbPath)
@@ -408,7 +500,7 @@ func TestApplySQLiteCanvasMigration017LegacyBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db2.Close()
+	defer closeQuiet(db2)
 
 	ver, err := CurrentVersion(ctx, db2)
 	if err != nil {
@@ -418,45 +510,8 @@ func TestApplySQLiteCanvasMigration017LegacyBackfill(t *testing.T) {
 		t.Fatalf("expected version >= 17, got %d", ver)
 	}
 
-	type row struct {
-		depsJSON   string
-		depScalar  string
-		runID      string
-		stepIdx    int
-		wave       int
-		failPolicy string
-		isolation  string
-		wtPath     string
-		blockedBy  string
-		title      string
-		status     string
-	}
-	scanRow := func(id string) row {
-		var r row
-		if err := db2.QueryRowContext(ctx, `
-			SELECT depends_on_job_ids_json, depends_on_job_id, run_id, step_index,
-			       wave, fail_policy, isolation, worktree_path, blocked_by_job_id, title, status
-			FROM canvas_queue_jobs WHERE id = ?`, id).Scan(
-			&r.depsJSON, &r.depScalar, &r.runID, &r.stepIdx,
-			&r.wave, &r.failPolicy, &r.isolation, &r.wtPath, &r.blockedBy, &r.title, &r.status,
-		); err != nil {
-			t.Fatalf("query %s: %v", id, err)
-		}
-		return r
-	}
-
-	p := scanRow("cq-parent")
-	if p.depsJSON != "[]" || p.wave != 0 || p.failPolicy != "dag" || p.isolation != "shared" ||
-		p.wtPath != "" || p.blockedBy != "" || p.title != "Parent" || p.status != "done" {
-		t.Fatalf("unexpected parent row after migration 017: %+v", p)
-	}
-
-	c := scanRow("cq-child")
-	if c.depsJSON != `["cq-parent"]` || c.depScalar != " cq-parent " || c.runID != "cqr-1" ||
-		c.stepIdx != 1 || c.wave != 0 || c.failPolicy != "dag" || c.isolation != "shared" ||
-		c.wtPath != "" || c.blockedBy != "" || c.title != "Verify" || c.status != "queued" {
-		t.Fatalf("unexpected child row after migration 017: %+v", c)
-	}
+	checkLegacy017Parent(t, scanLegacy017Row(t, ctx, db2, "cq-parent"))
+	checkLegacy017Child(t, scanLegacy017Row(t, ctx, db2, "cq-child"))
 }
 
 func TestMaxVersionIssues(t *testing.T) {
@@ -483,16 +538,18 @@ func TestApplySQLiteIssuesCreatesTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 	for _, table := range []string{"issues", "issue_deps", "issue_notes", "meta"} {
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
-			t.Fatalf("table %s: %v", table, err)
+		if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); scanErr != nil {
+			t.Fatalf("table %s: %v", table, scanErr)
 		}
 	}
 	var ver string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE name = 'schema_version'`).Scan(&ver); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(
+		ctx, `SELECT value FROM meta WHERE name = 'schema_version'`,
+	).Scan(&ver); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if ver != "3" {
 		t.Fatalf("expected schema_version 3, got %q", ver)
@@ -510,34 +567,30 @@ func TestErrSchemaNewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	_, err = db.Exec(`INSERT INTO schema_migrations (version, filename, applied_at) VALUES (999, '999_fake.sql', '2026-01-01T00:00:00Z')`)
-	if err != nil {
-		t.Fatal(err)
+	defer closeQuiet(db)
+	_, execErr := db.ExecContext(
+		ctx,
+		`INSERT INTO schema_migrations (version, filename, applied_at) `+
+			`VALUES (999, '999_fake.sql', '2026-01-01T00:00:00Z')`,
+	)
+	if execErr != nil {
+		t.Fatal(execErr)
 	}
-	_, err = ApplySQLite(ctx, "memory", dbPath)
-	if err == nil {
+	_, applyErr := ApplySQLite(ctx, "memory", dbPath)
+	if applyErr == nil {
 		t.Fatal("expected error")
 	}
-	var newer *ErrSchemaNewer
-	if _, ok := err.(*ErrSchemaNewer); !ok {
-		if e, ok := unwrapNewer(err); ok {
-			newer = e
-		}
-	}
-	if newer == nil {
-		if e, ok := err.(*ErrSchemaNewer); ok {
-			newer = e
-		}
-	}
-	if newer == nil {
-		t.Fatalf("expected ErrSchemaNewer, got %T %v", err, err)
+	if target, ok := unwrapNewer(applyErr); !ok || target == nil {
+		t.Fatalf("expected ErrSchemaNewer, got %T %v", applyErr, applyErr)
 	}
 }
 
 func unwrapNewer(err error) (*ErrSchemaNewer, bool) {
-	e, ok := err.(*ErrSchemaNewer)
-	return e, ok
+	var target *ErrSchemaNewer
+	if errors.As(err, &target) {
+		return target, true
+	}
+	return nil, false
 }
 
 func TestApplySQLiteCanvasMigration021(t *testing.T) {
@@ -551,11 +604,14 @@ func TestApplySQLiteCanvasMigration021(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeQuiet(db)
 
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'canvas_notifications'`).Scan(&count); err != nil {
-		t.Fatal(err)
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master `+
+			`WHERE type = 'table' AND name = 'canvas_notifications'`,
+	).Scan(&count); scanErr != nil {
+		t.Fatal(scanErr)
 	}
 	if count != 1 {
 		t.Fatalf("expected canvas_notifications table, got count=%d", count)
@@ -567,8 +623,12 @@ func TestApplySQLiteCanvasMigration021(t *testing.T) {
 		"canvas_notifications_unread",
 	} {
 		var idxCount int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_index_list('canvas_notifications') WHERE name = ?`, idxName).Scan(&idxCount); err != nil {
-			t.Fatal(err)
+		if scanErr := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_index_list('canvas_notifications') `+
+				`WHERE name = ?`,
+			idxName,
+		).Scan(&idxCount); scanErr != nil {
+			t.Fatal(scanErr)
 		}
 		if idxCount != 1 {
 			t.Fatalf("expected index %s on canvas_notifications", idxName)

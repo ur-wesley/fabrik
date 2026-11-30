@@ -25,38 +25,61 @@ func TestClassifyPageUpdate(t *testing.T) {
 	}
 	rows := []struct {
 		name string
-		in   PageUpdateInput
 		want UpdateTier
+		in   PageUpdateInput
 	}{
-		{"fresh", with(func(i *PageUpdateInput) { i.Fresh = true; i.Changes = far }), TierWrite},
-		{"no prev body", with(func(i *PageUpdateInput) { i.HasPrevBody = false }), TierWrite},
-		{"ai build over deterministic", with(func(i *PageUpdateInput) { i.PrevIsAI = false }), TierWrite},
-		{"no changes", base, TierReuse},
-		{"no changes hand edited", with(func(i *PageUpdateInput) { i.HandEdited = true }), TierReuse},
-		{"far small", with(func(i *PageUpdateInput) { i.Changes = far }), TierReanchor},
-		{"far big", with(func(i *PageUpdateInput) { i.Changes = farBig }), TierEdit},
-		{"two files totalling over cap", with(func(i *PageUpdateInput) {
+		{name: "fresh", in: with(func(i *PageUpdateInput) { i.Fresh = true; i.Changes = far }), want: TierWrite},
+		{name: "no prev body", in: with(func(i *PageUpdateInput) { i.HasPrevBody = false }), want: TierWrite},
+		{name: "ai build over deterministic", in: with(func(i *PageUpdateInput) { i.PrevIsAI = false }), want: TierWrite},
+		{name: "no changes", in: base, want: TierReuse},
+		{name: "no changes hand edited", in: with(func(i *PageUpdateInput) { i.HandEdited = true }), want: TierReuse},
+		{name: "far small", in: with(func(i *PageUpdateInput) { i.Changes = far }), want: TierReanchor},
+		{name: "far big", in: with(func(i *PageUpdateInput) { i.Changes = farBig }), want: TierEdit},
+		{name: "two files totalling over cap", in: with(func(i *PageUpdateInput) {
 			i.Changes = []FileChange{
 				{Path: "a.go", Hunks: []Hunk{{50, 1, 50, 1}}, ChangedLines: 16},
 				{Path: "b.go", Hunks: []Hunk{{5, 1, 5, 1}}, ChangedLines: 16},
 			}
-		}), TierEdit},
-		{"overlap", with(func(i *PageUpdateInput) { i.Changes = over }), TierEdit},
-		{"insertion inside range", with(func(i *PageUpdateInput) {
+		}), want: TierEdit},
+		{name: "overlap", in: with(func(i *PageUpdateInput) { i.Changes = over }), want: TierEdit},
+		{name: "insertion inside range", in: with(func(i *PageUpdateInput) {
 			i.Changes = []FileChange{{Path: "a.go", Hunks: []Hunk{{14, 0, 15, 2}}, ChangedLines: 2}}
-		}), TierEdit},
-		{"added", with(func(i *PageUpdateInput) { i.Changes = []FileChange{{Path: "n.go", Added: true, ChangedLines: 1}} }), TierEdit},
-		{"deleted", with(func(i *PageUpdateInput) { i.Changes = []FileChange{{Path: "a.go", Deleted: true}} }), TierEdit},
-		{"substantial", with(func(i *PageUpdateInput) {
+		}), want: TierEdit},
+		{name: "added", in: with(func(i *PageUpdateInput) {
+			i.Changes = []FileChange{{Path: "n.go", Added: true, ChangedLines: 1}}
+		}), want: TierEdit},
+		{name: "deleted", in: with(func(i *PageUpdateInput) {
+			i.Changes = []FileChange{{Path: "a.go", Deleted: true}}
+		}), want: TierEdit},
+		{name: "substantial", in: with(func(i *PageUpdateInput) {
 			i.Changes = []FileChange{{Path: "a.go", Substantial: true, Hunks: []Hunk{{50, 1, 50, 1}}, ChangedLines: 2}}
-		}), TierEdit},
-		{"binary", with(func(i *PageUpdateInput) { i.Changes = []FileChange{{Path: "a.go", Binary: true}} }), TierEdit},
-		{"snapshots missing", with(func(i *PageUpdateInput) { i.SnapshotsMissing = true; i.Changes = far }), TierEdit},
-		{"hand edited overlap", with(func(i *PageUpdateInput) { i.HandEdited = true; i.Changes = over }), TierEdit},
-		{"hand edited deterministic page is never write", with(func(i *PageUpdateInput) { i.HandEdited = true; i.PrevIsAI = false; i.Changes = far }), TierReanchor},
-		{"deterministic build over ai page", with(func(i *PageUpdateInput) { i.AIBuild = false; i.Changes = over }), TierReanchor},
-		{"deterministic build no changes", with(func(i *PageUpdateInput) { i.AIBuild = false }), TierReuse},
-		{"deterministic build over deterministic page", with(func(i *PageUpdateInput) { i.AIBuild = false; i.PrevIsAI = false; i.Changes = far }), TierReanchor},
+		}), want: TierEdit},
+		{name: "binary", in: with(func(i *PageUpdateInput) {
+			i.Changes = []FileChange{{Path: "a.go", Binary: true}}
+		}), want: TierEdit},
+		{name: "snapshots missing", in: with(func(i *PageUpdateInput) {
+			i.SnapshotsMissing = true
+			i.Changes = far
+		}), want: TierEdit},
+		{name: "hand edited overlap", in: with(func(i *PageUpdateInput) {
+			i.HandEdited = true
+			i.Changes = over
+		}), want: TierEdit},
+		{name: "hand edited deterministic page is never write", in: with(func(i *PageUpdateInput) {
+			i.HandEdited = true
+			i.PrevIsAI = false
+			i.Changes = far
+		}), want: TierReanchor},
+		{name: "deterministic build over ai page", in: with(func(i *PageUpdateInput) {
+			i.AIBuild = false
+			i.Changes = over
+		}), want: TierReanchor},
+		{name: "deterministic build no changes", in: with(func(i *PageUpdateInput) { i.AIBuild = false }), want: TierReuse},
+		{name: "deterministic build over deterministic page", in: with(func(i *PageUpdateInput) {
+			i.AIBuild = false
+			i.PrevIsAI = false
+			i.Changes = far
+		}), want: TierReanchor},
 	}
 	for _, r := range rows {
 		if got := ClassifyPageUpdate(r.in); got != r.want {

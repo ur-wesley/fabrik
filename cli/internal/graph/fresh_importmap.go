@@ -25,8 +25,8 @@ func (d *DB) loadImportMap(ctx context.Context) (importMap, []reExportBind, stri
 	if err != nil {
 		return m, nil, "", err
 	}
-	if err := d.populateImportMapSymbols(ctx, &m, rels); err != nil {
-		return m, nil, "", err
+	if symErr := d.populateImportMapSymbols(ctx, &m, rels); symErr != nil {
+		return m, nil, "", symErr
 	}
 	reExports, err := d.populateImportMapBinds(ctx, &m)
 	if err != nil {
@@ -40,7 +40,7 @@ func (d *DB) populateImportMapFiles(ctx context.Context, m *importMap) ([]string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var rels []string
 	for rows.Next() {
 		var rel, lang, pkg string
@@ -91,7 +91,7 @@ func (d *DB) populateImportMapSymbols(ctx context.Context, m *importMap, rels []
 	if err != nil {
 		return err
 	}
-	defer srows.Close()
+	defer closeRows(srows)
 	for srows.Next() {
 		var id, path, short, kind, ret, qname string
 		if err := srows.Scan(&id, &path, &short, &kind, &ret, &qname); err != nil {
@@ -134,7 +134,7 @@ func (d *DB) populateImportMapBinds(ctx context.Context, m *importMap) ([]reExpo
 	if err != nil {
 		return nil, err
 	}
-	defer brows.Close()
+	defer closeRows(brows)
 	var reExports []reExportBind
 	for brows.Next() {
 		var path, alias, orig, target, kind string
@@ -260,14 +260,18 @@ type RepairResult struct {
 // RepairFTS rebuilds the FTS5 + trigram seed tables from nodes.
 func (d *DB) RepairFTS(ctx context.Context) (RepairResult, error) {
 	var res RepairResult
-	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM nodes WHERE kind != 'file'`).Scan(&res.Symbols); err != nil {
+	if err := d.sql.QueryRowContext(
+		ctx, `SELECT COUNT(*) FROM nodes WHERE kind != 'file'`,
+	).Scan(&res.Symbols); err != nil {
 		return RepairResult{}, err
 	}
 	if err := ensureSearchTables(ctx, d.sql); err != nil {
 		return RepairResult{}, err
 	}
 	var before int
-	_ = d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM fts_symbols`).Scan(&before)
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM fts_symbols`).Scan(&before); err != nil {
+		before = 0
+	}
 	if err := d.rebuildSearchIndex(ctx); err != nil {
 		return RepairResult{}, err
 	}

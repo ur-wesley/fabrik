@@ -18,7 +18,7 @@ func (d *DB) persistFile(ctx context.Context, rel, lang string, _ []byte, fe fil
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	if err := d.purgePath(ctx, tx, rel); err != nil {
 		return err
 	}
@@ -52,7 +52,8 @@ func persistFileSymbols(ctx context.Context, tx *sql.Tx, rel, lang, fid string, 
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature, doc, ret, qname)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			sid, symbolKind(s.Kind), s.Short, rel, lang, s.Line, s.EndLine, s.Signature, s.Doc, s.ReturnType, s.Name); err != nil {
+			sid, symbolKind(s.Kind), s.Short, rel, lang, s.Line, s.EndLine,
+			s.Signature, s.Doc, s.ReturnType, s.Name); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -65,13 +66,15 @@ func persistFileSymbols(ctx context.Context, tx *sql.Tx, rel, lang, fid string, 
 	return nil
 }
 
-func (d *DB) persistFileImportBinds(ctx context.Context, tx *sql.Tx, rel, fid string, fe fileExtract, impMap importMap) error {
+func (d *DB) persistFileImportBinds(
+	ctx context.Context, tx *sql.Tx, rel, fid string, fe fileExtract, impMap importMap,
+) error {
 	bindStmt, err := tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO file_imports (path, alias, orig, target, kind) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer bindStmt.Close()
+	defer closeStmt(bindStmt)
 	for _, rx := range fe.ReExports {
 		if target := resolveTSPath(impMap.repo, rel, rx, impMap); target != "" {
 			if _, err := bindStmt.ExecContext(ctx, rel, "", rx, target, "reexport"); err != nil {
@@ -122,22 +125,26 @@ func symbolKind(k string) string {
 }
 
 // persistCalls resolves + writes calls/member-field refs repo-wide.
-func (d *DB) persistCalls(ctx context.Context, files []string, extracts map[string]fileExtract, idx *resolveIndex, impMap importMap, stats map[string]*LangStats, scope map[string]bool) (unresolved, ambiguous int, err error) {
-	if err := d.clearCallRefEdges(ctx, scope); err != nil {
-		return 0, 0, err
+func (d *DB) persistCalls(
+	ctx context.Context, files []string, extracts map[string]fileExtract,
+	idx *resolveIndex, impMap importMap, stats map[string]*LangStats,
+	scope map[string]bool,
+) (unresolved, ambiguous int, err error) {
+	if clearErr := d.clearCallRefEdges(ctx, scope); clearErr != nil {
+		return 0, 0, clearErr
 	}
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx)
 	callStmt, candStmt, refStmt, err := prepareCallRefStmts(ctx, tx)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer callStmt.Close()
-	defer candStmt.Close()
-	defer refStmt.Close()
+	defer closeStmt(callStmt)
+	defer closeStmt(candStmt)
+	defer closeStmt(refStmt)
 
 	for _, rel := range files {
 		fe, ok := extracts[rel]
@@ -190,21 +197,24 @@ func prepareCallRefStmts(ctx context.Context, tx *sql.Tx) (callStmt, candStmt, r
 		INSERT OR IGNORE INTO edge_candidates (src, dst, kind, candidate_id, score)
 		VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
-		_ = callStmt.Close()
+		closeStmt(callStmt)
 		return nil, nil, nil, err
 	}
 	refStmt, err = tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO edges (src, dst, kind, confidence, weight, candidates, line)
 		VALUES (?, ?, 'references', ?, ?, ?, ?)`)
 	if err != nil {
-		_ = callStmt.Close()
-		_ = candStmt.Close()
+		closeStmt(callStmt)
+		closeStmt(candStmt)
 		return nil, nil, nil, err
 	}
 	return callStmt, candStmt, refStmt, nil
 }
 
-func persistFileCalls(ctx context.Context, rel string, fe fileExtract, idx *resolveIndex, impMap importMap, stat *LangStats, callStmt, candStmt *sql.Stmt) (unresolved, ambiguous int, err error) {
+func persistFileCalls(
+	ctx context.Context, rel string, fe fileExtract, idx *resolveIndex,
+	impMap importMap, stat *LangStats, callStmt, candStmt *sql.Stmt,
+) (unresolved, ambiguous int, err error) {
 	calls := append([]extractedCall{}, fe.Calls...)
 	sort.Slice(calls, func(i, j int) bool {
 		if calls[i].Line != calls[j].Line {
@@ -233,7 +243,9 @@ func persistFileCalls(ctx context.Context, rel string, fe fileExtract, idx *reso
 				stat.AmbiguousEdges++
 			}
 		}
-		if _, err := callStmt.ExecContext(ctx, src, out.dst, out.confidence, edgeWeight(out.confidence), n, c.Line); err != nil {
+		if _, err := callStmt.ExecContext(
+			ctx, src, out.dst, out.confidence, edgeWeight(out.confidence), n, c.Line,
+		); err != nil {
 			return 0, 0, err
 		}
 		if stat != nil {
@@ -241,7 +253,9 @@ func persistFileCalls(ctx context.Context, rel string, fe fileExtract, idx *reso
 		}
 		if out.confidence == "ambiguous" {
 			for i, cand := range out.candidates {
-				if _, err := candStmt.ExecContext(ctx, src, out.dst, "calls", cand, float64(len(out.candidates)-i)); err != nil {
+				if _, err := candStmt.ExecContext(
+					ctx, src, out.dst, "calls", cand, float64(len(out.candidates)-i),
+				); err != nil {
 					return 0, 0, err
 				}
 			}
@@ -250,7 +264,10 @@ func persistFileCalls(ctx context.Context, rel string, fe fileExtract, idx *reso
 	return unresolved, ambiguous, nil
 }
 
-func persistFileRefs(ctx context.Context, rel string, fe fileExtract, extracts map[string]fileExtract, idx *resolveIndex, stat *LangStats, refStmt *sql.Stmt) error {
+func persistFileRefs(
+	ctx context.Context, rel string, fe fileExtract, extracts map[string]fileExtract,
+	idx *resolveIndex, stat *LangStats, refStmt *sql.Stmt,
+) error {
 	refs := append([]extractedRef{}, fe.Refs...)
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].Line != refs[j].Line {

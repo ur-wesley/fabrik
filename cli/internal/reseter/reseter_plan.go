@@ -148,6 +148,7 @@ func stripAgentsMd(body string, removeBeads bool) (action AgentsMdAction, newCon
 }
 
 func planOpencode(filePath string) (OpencodeAction, string) {
+	//nolint:gosec // G304: filePath is the in-plan opencode.json path, never user input.
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return OpencodeNone, ""
@@ -181,7 +182,9 @@ func looksLikeFabrikOpencode(content string) bool {
 		strings.Contains(content, `"default_agent": "plan"`)
 }
 
-func hasCustomOpencodeContent(root map[string]interface{}, agentsRaw map[string]interface{}, fabrikAgents map[string]bool) bool {
+func hasCustomOpencodeContent(
+	root map[string]interface{}, agentsRaw map[string]interface{}, fabrikAgents map[string]bool,
+) bool {
 	for name := range agentsRaw {
 		if !fabrikAgents[name] {
 			return true
@@ -210,7 +213,9 @@ func hasCustomOpencodeContent(root map[string]interface{}, agentsRaw map[string]
 	return false
 }
 
-func stripFabrikOpencode(root map[string]interface{}, agentsRaw map[string]interface{}, fabrikAgents map[string]bool) (OpencodeAction, string) {
+func stripFabrikOpencode(
+	root map[string]interface{}, agentsRaw map[string]interface{}, fabrikAgents map[string]bool,
+) (OpencodeAction, string) {
 	for a := range fabrikAgents {
 		delete(agentsRaw, a)
 	}
@@ -279,16 +284,21 @@ func planSkillFilesInto(result *PlanResult, abs string) {
 		filepath.Join(abs, ".pi", "skills"),
 		filepath.Join(abs, ".dsh", "skills"),
 	} {
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		walkQuiet(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				//nolint:nilerr // skip unreadable entries, continue walk
+				return nil
+			}
+			if d.IsDir() {
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(p))
 			if ext != ".md" && ext != ".mdc" {
 				return nil
 			}
-			body, err := os.ReadFile(p)
-			if err == nil && isFabrikSkill(p, body) {
+			//nolint:gosec // G304: p comes from WalkDir under fixed repo dirs.
+			body, rerr := os.ReadFile(p)
+			if rerr == nil && isFabrikSkill(p, body) {
 				result.FilesToDelete = append(result.FilesToDelete, p)
 			}
 			return nil
@@ -302,16 +312,30 @@ func planAgentFilesInto(result *PlanResult, abs string) {
 		filepath.Join(abs, ".pi", "agent", "agents"),
 		filepath.Join(abs, ".opencode", "agents"),
 	} {
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || strings.ToLower(filepath.Ext(p)) != ".md" {
+		walkQuiet(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				//nolint:nilerr // skip unreadable entries, continue walk
 				return nil
 			}
-			body, err := os.ReadFile(p)
-			if err == nil && isFabrikAgent(p, body) {
+			if d.IsDir() || strings.ToLower(filepath.Ext(p)) != ".md" {
+				return nil
+			}
+			//nolint:gosec // G304: p comes from WalkDir under fixed repo dirs.
+			body, rerr := os.ReadFile(p)
+			if rerr == nil && isFabrikAgent(p, body) {
 				result.FilesToDelete = append(result.FilesToDelete, p)
 			}
 			return nil
 		})
+	}
+}
+
+// walkQuiet walks dir for plan collection, dropping walk errors: plan inputs
+// are best-effort over paths that may not exist.
+func walkQuiet(dir string, fn fs.WalkDirFunc) {
+	// Best-effort plan collection: nothing to report to the caller.
+	if err := filepath.WalkDir(dir, fn); err != nil {
+		return
 	}
 }
 
@@ -328,6 +352,7 @@ func planBeadsFilesInto(result *PlanResult, abs string) {
 
 func planAgentsMdInto(result *PlanResult, abs string) {
 	agentsPath := filepath.Join(abs, "AGENTS.md")
+	//nolint:gosec // G304: agentsPath is <abs>/AGENTS.md, a fixed filename.
 	if body, err := os.ReadFile(agentsPath); err == nil {
 		action, updated := stripAgentsMd(string(body), result.RemoveBeads)
 		result.AgentsMdAction = action

@@ -34,23 +34,24 @@ type CanvasThoughtView struct {
 
 // CanvasStateOut is the canvas_state shape (spec 8.2).
 type CanvasStateOut struct {
-	Project       canvasstore.Project                   `json:"project"`
+	Decisions     map[string]canvasstore.DecisionRecord `json:"decisions"`
 	Board         canvasstore.Board                     `json:"board"`
+	Project       canvasstore.Project                   `json:"project"`
 	Branches      []canvasstore.Branch                  `json:"branches"`
 	Thoughts      []CanvasThoughtView                   `json:"thoughts"`
 	Edges         []canvasstore.Edge                    `json:"edges"`
-	Decisions     map[string]canvasstore.DecisionRecord `json:"decisions"`
 	ACPSessions   []canvasstore.ACPSession              `json:"acp_sessions"`
+	Notes         []string                              `json:"notes,omitempty"`
 	LayoutSummary canvasstore.BoardLayoutBounds         `json:"layout_summary"`
 	TotalThoughts int                                   `json:"total_thoughts"`
 	Truncated     bool                                  `json:"truncated,omitempty"`
-	Notes         []string                              `json:"notes,omitempty"`
 }
 
 type canvasStateIn struct {
 	BoardID         string   `json:"board_id"`
-	FocusIDs        []string `json:"focus_ids,omitempty"`        // only these cards and their neighborhood
-	Depth           int      `json:"depth,omitempty"`            // hops from focus_ids over edges in both directions; default 2, max 5
+	FocusIDs        []string `json:"focus_ids,omitempty"` // only these cards and their neighborhood
+	// Depth hops from focus_ids over edges in both directions; default 2, max 5.
+	Depth           int      `json:"depth,omitempty"`
 	IncludeArchived bool     `json:"include_archived,omitempty"` // archived cards are left out by default
 	Full            bool     `json:"full,omitempty"`             // skip the size budget (may exceed agent limits)
 }
@@ -59,7 +60,8 @@ const (
 	maxCanvasStateChars     = 60000
 	canvasStateDefaultDepth = 2
 	canvasStateMaxDepth     = 5
-	canvasStateFinalNote    = "board too large for one snapshot: call canvas_state with focus_ids (e.g. a feature card id) and depth for full detail"
+	canvasStateFinalNote = "board too large for one snapshot: call canvas_state with focus_ids " +
+		"(e.g. a feature card id) and depth for full detail"
 )
 
 // CanvasState loads the full board snapshot (read-only).
@@ -429,7 +431,8 @@ func shrinkCanvasStateThoughts(out *CanvasStateOut) {
 	fits := func(n int) bool {
 		c := restrictCanvasState(*out, keepTop(n))
 		c.Truncated = true
-		c.Notes = append(append([]string(nil), out.Notes...), fmt.Sprintf("showing %d of %d cards (most recently updated)", n, out.TotalThoughts))
+		c.Notes = append(append([]string(nil), out.Notes...),
+			fmt.Sprintf("showing %d of %d cards (most recently updated)", n, out.TotalThoughts))
 		return sizeWithNote(c) <= maxCanvasStateChars
 	}
 	lo, hi := 0, len(sorted)
@@ -446,7 +449,8 @@ func shrinkCanvasStateThoughts(out *CanvasStateOut) {
 	out.Notes = append(out.Notes, fmt.Sprintf("showing %d of %d cards (most recently updated)", lo, out.TotalThoughts))
 }
 
-func handleCanvasState(ctx context.Context, _ *mcp.CallToolRequest, in canvasStateIn) (*mcp.CallToolResult, CanvasStateOut, error) {
+func handleCanvasState(ctx context.Context, _ *mcp.CallToolRequest,
+	in canvasStateIn) (*mcp.CallToolResult, CanvasStateOut, error) {
 	out, err := CanvasStateView(ctx, in)
 	if err != nil {
 		return nil, CanvasStateOut{}, err
@@ -506,7 +510,7 @@ func jsonValueString(v any, def string) (string, error) {
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return "", fmt.Errorf("fabrik: invalid JSON document: %v", err)
+		return "", fmt.Errorf("fabrik: invalid JSON document: %w", err)
 	}
 	return string(b), nil
 }

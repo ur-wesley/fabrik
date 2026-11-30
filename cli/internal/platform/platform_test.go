@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
 func TestKey(t *testing.T) {
 	cases := map[[2]string]string{
 		{"windows", "amd64"}: "windows_amd64",

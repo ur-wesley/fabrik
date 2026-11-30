@@ -110,7 +110,7 @@ func TestSaveSnapshotsRejectsEscapingPaths(t *testing.T) {
 	if err := os.WriteFile(outside, secret, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(outside)
+	defer removeQuiet(outside)
 
 	hashes := map[string]string{"../" + filepath.Base(outside): snapTestSHA(secret)}
 	if err := SaveSnapshots(outDir, repo, hashes); err != nil {

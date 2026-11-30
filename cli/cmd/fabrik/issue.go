@@ -67,7 +67,8 @@ func newIssueListCmd() *cobra.Command {
 		Short: "List issues",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if status != "" && !issuestore.IsValidStatus(status) {
-				return clierr.Usage("fabrik: status must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled")
+				return clierr.Usage(
+					"fabrik: status must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled")
 			}
 			if kind != "" && !issuestore.IsValidKind(kind) {
 				return clierr.Usage("fabrik: kind must be task, bug, feature, epic, or chore")
@@ -79,7 +80,7 @@ func newIssueListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			issues, err := st.ListFiltered(cmd.Context(), issuestore.ListFilter{
 				Status:   status,
 				Kind:     kind,
@@ -193,7 +194,7 @@ func newIssueCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			p := priority
 			iss, err := st.Create(cmd.Context(), issuestore.CreateInput{
 				Title:      title,
@@ -246,13 +247,14 @@ func newIssueMoveCmd() *cobra.Command {
 			}
 			id, status := args[0], args[1]
 			if !issuestore.IsValidStatus(status) {
-				return clierr.Usage("fabrik: status must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled")
+				return clierr.Usage(
+					"fabrik: status must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled")
 			}
 			st, err := openIssueStore(cmd)
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.Transition(cmd.Context(), id, status, by, note, force)
 			if err != nil {
 				return issueStoreErr(id, err)
@@ -265,7 +267,7 @@ func newIssueMoveCmd() *cobra.Command {
 			}
 			issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
 			if res.NoteID != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "note %s\n", res.NoteID)
+				writeOut(cmd, "note %s\n", res.NoteID)
 			}
 			return nil
 		},
@@ -310,7 +312,7 @@ func newIssueEditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			in := issuestore.UpdateInput{
 				ClearParent:   clearParent,
 				ClearAssignee: clearAssignee,
@@ -348,9 +350,9 @@ func newIssueEditCmd() *cobra.Command {
 			if flags.Changed("label") {
 				in.Labels = &labels
 			} else if len(addLabels) > 0 || len(removeLabels) > 0 {
-				cur, err := st.Get(cmd.Context(), id)
-				if err != nil {
-					return issueStoreErr(id, err)
+				cur, getErr := st.Get(cmd.Context(), id)
+				if getErr != nil {
+					return issueStoreErr(id, getErr)
 				}
 				merged := mergeLabels(cur.Labels, addLabels, removeLabels)
 				in.Labels = &merged
@@ -403,7 +405,7 @@ func newIssueShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			iss, err := st.Show(cmd.Context(), id)
 			if errors.Is(err, issuestore.ErrNotFound) {
 				return fmt.Errorf("fabrik: issue %s not found", id)
@@ -432,7 +434,7 @@ func newIssueReadyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			issues, err := st.Ready(cmd.Context())
 			if err != nil {
 				return issuestore.StoreErr(err)
@@ -471,7 +473,7 @@ func newIssueClaimCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			iss, err := st.Claim(cmd.Context(), id, by)
 			if err != nil {
 				return issueStoreErr(id, err)
@@ -506,7 +508,7 @@ func newIssueUnclaimCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			iss, err := st.Unclaim(cmd.Context(), args[0], by, force)
 			if err != nil {
 				return issueStoreErr(args[0], err)
@@ -547,7 +549,7 @@ func newIssueCloseCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.CloseIssueBy(cmd.Context(), id, reason, by, force)
 			if err != nil {
 				return issueStoreErr(id, err)
@@ -560,7 +562,7 @@ func newIssueCloseCmd() *cobra.Command {
 			}
 			issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
 			if res.NoteID != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "note %s\n", res.NoteID)
+				writeOut(cmd, "note %s\n", res.NoteID)
 			}
 			return nil
 		},
@@ -587,7 +589,7 @@ func newIssueDepCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			res, err := st.Dep(cmd.Context(), blocked, blocker, kind)
 			if err != nil {
 				if errors.Is(err, issuestore.ErrNotFound) {
@@ -607,9 +609,9 @@ func newIssueDepCmd() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res.Issue)
 			}
 			if res.AlreadyExists {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s already blocks %s\n", blocker, blocked)
+				writeOut(cmd, "%s already blocks %s\n", blocker, blocked)
 			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s blocks %s\n", blocker, blocked)
+				writeOut(cmd, "%s blocks %s\n", blocker, blocked)
 			}
 			issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
 			return nil
@@ -635,7 +637,7 @@ func newIssueNoteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer closeQuiet(st)
 			note, err := st.Note(cmd.Context(), id, body)
 			if err != nil {
 				return issueStoreErr(id, err)
@@ -646,8 +648,8 @@ func newIssueNoteCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(note)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s\n", note.ID, note.IssueID, note.CreatedAt)
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\n", note.Body)
+			writeOut(cmd, "%s  %s  %s\n", note.ID, note.IssueID, note.CreatedAt)
+			writeOut(cmd, "%s\n", note.Body)
 			return nil
 		},
 	}

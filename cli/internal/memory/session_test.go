@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/clierr"
 )
 
@@ -53,7 +54,9 @@ func TestSessionSummaryAndEnd(t *testing.T) {
 	_, err := SessionStart(ctx, "")
 	require.NoError(t, err)
 
-	s, err := SessionSummary(ctx, SessionSummaryOptions{GoalSet: true, Goal: "Ship mem", NextStepsSet: true, NextSteps: "MCP"})
+	s, err := SessionSummary(ctx, SessionSummaryOptions{
+		GoalSet: true, Goal: "Ship mem", NextStepsSet: true, NextSteps: "MCP",
+	})
 	require.NoError(t, err)
 	assert.Equal(t, "Ship mem", s.Goal)
 

@@ -14,10 +14,10 @@ import (
 
 type SearchOptions struct {
 	Query   string
-	Limit   int
-	Offset  int
 	Project string
 	Kind    string
+	Limit   int
+	Offset  int
 	// AllProjects mirrors the mem_search all_projects argument
 	// (default true when Project is omitted). When Project is set,
 	// results narrow to that project regardless of this flag.
@@ -55,9 +55,9 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 
 	var matchedProjects []string
 	if opt.Project != "" {
-		projects, err := listProjects(ctx, db)
-		if err != nil {
-			return nil, err
+		projects, listErr := listProjects(ctx, db)
+		if listErr != nil {
+			return nil, listErr
 		}
 		matchedProjects = matchProjects(projects, opt.Project)
 		if len(matchedProjects) == 0 {
@@ -72,7 +72,7 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 		WHERE observations_fts MATCH ? AND o.deleted_at IS NULL`
 	args := []any{ftsQ}
 	if pClause, pArgs := projectFilterSQL("o.project", matchedProjects); pClause != "" {
-		q += pClause
+		q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
 		args = append(args, pArgs...)
 	}
 	if opt.Kind != "" {
@@ -86,12 +86,12 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuiet(rows)
 	var out []Observation
 	for rows.Next() {
-		o, err := scanObservation(rows)
-		if err != nil {
-			return nil, err
+		o, scanErr := scanObservation(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, o)
 	}
@@ -133,10 +133,10 @@ func PrintSearchJSON(w io.Writer, obs []Observation) error {
 
 func PrintSearch(w io.Writer, obs []Observation) {
 	if len(obs) == 0 {
-		_, _ = fmt.Fprintln(w, "no matches")
+		writeln(w, "no matches")
 		return
 	}
 	for _, o := range obs {
-		_, _ = fmt.Fprintf(w, "%s  %s\n", o.ID, o.Title)
+		writef(w, "%s  %s\n", o.ID, o.Title)
 	}
 }

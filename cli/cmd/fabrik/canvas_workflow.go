@@ -35,7 +35,7 @@ func newCanvasAutolinkCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "scanned %d  refs stripped %d  refs updated %d  edge suggestions %d  edges applied %d\n",
+			writeOut(cmd, "scanned %d  refs stripped %d  refs updated %d  edge suggestions %d  edges applied %d\n",
 				res.ThoughtsScanned, res.RefsStripped, res.RefsUpdated, res.EdgeSuggestions, res.EdgesApplied)
 			return nil
 		},
@@ -51,7 +51,10 @@ func newCanvasPromoteCmd() *cobra.Command {
 	return root
 }
 
-func parsePromoteSpec(epic, epicBody, epicThought, featuresJSON, disagree string, dryRun bool) (canvaspromote.PromoteSpec, error) {
+func parsePromoteSpec(
+	epic, epicBody, epicThought, featuresJSON, disagree string,
+	dryRun bool,
+) (canvaspromote.PromoteSpec, error) {
 	spec := canvaspromote.PromoteSpec{
 		EpicTitle:         strings.TrimSpace(epic),
 		EpicBody:          epicBody,
@@ -76,7 +79,9 @@ func newCanvasPromotePlanCmd() *cobra.Command {
 		Short: "Preview the Epic -> Features -> Tasks plan (writes nothing)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(winner) == "" || strings.TrimSpace(epic) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas promote plan --board BID --winner BR --epic TITLE --features JSON"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas promote plan " +
+						"--board BID --winner BR --epic TITLE --features JSON"))
 			}
 			spec, err := parsePromoteSpec(epic, epicBody, epicThought, features, disagree, true)
 			if err != nil {
@@ -89,7 +94,7 @@ func newCanvasPromotePlanCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, res)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "epic %q  features %d  planned blocks %d  (dry-run, writes nothing)\n",
+			writeOut(cmd, "epic %q  features %d  planned blocks %d  (dry-run, writes nothing)\n",
 				res.EpicTitle, len(res.Features), res.PlannedBlocks)
 			return nil
 		},
@@ -112,7 +117,9 @@ func newCanvasPromoteRunCmd() *cobra.Command {
 		Short: "Promote a branch (commit, or preview with --dry-run)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(winner) == "" || strings.TrimSpace(epic) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas promote run --board BID --winner BR --epic TITLE --features JSON [--dry-run]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas promote run --board BID --winner BR " +
+						"--epic TITLE --features JSON [--dry-run]"))
 			}
 			spec, err := parsePromoteSpec(epic, epicBody, epicThought, features, disagree, dryRun)
 			if err != nil {
@@ -126,11 +133,11 @@ func newCanvasPromoteRunCmd() *cobra.Command {
 				return canvasOK(cmd, res)
 			}
 			if res.DryRun {
-				fmt.Fprintf(cmd.OutOrStdout(), "epic %q  features %d  planned blocks %d  (dry-run, writes nothing)\n",
+				writeOut(cmd, "epic %q  features %d  planned blocks %d  (dry-run, writes nothing)\n",
 					res.EpicTitle, len(res.Features), res.PlannedBlocks)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "epic %s  features %d\n", res.EpicIssueID, len(res.Features))
+			writeOut(cmd, "epic %s  features %d\n", res.EpicIssueID, len(res.Features))
 			return nil
 		},
 	}
@@ -166,7 +173,9 @@ func newCanvasChatSendCmd() *cobra.Command {
 			}
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(provider) == "" ||
 				strings.TrimSpace(model) == "" || strings.TrimSpace(message) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas chat send --board BID --provider P --model M --message MSG"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas chat send " +
+						"--board BID --provider P --model M --message MSG"))
 			}
 			return runCanvasChatSend(cmd, board, provider, model, message, scope)
 		},
@@ -188,16 +197,23 @@ func runCanvasChatSend(cmd *cobra.Command, board, provider, model, message, scop
 	if scopeJSON == "" {
 		scopeJSON = "{}"
 	}
-	sess, err := canvasstore.CreateACPSession(cmd.Context(), strings.TrimSpace(board), string(prov), strings.TrimSpace(model), scopeJSON)
+	sess, err := canvasstore.CreateACPSession(
+		cmd.Context(), strings.TrimSpace(board), string(prov),
+		strings.TrimSpace(model), scopeJSON,
+	)
 	if err != nil {
 		return canvasErr(cmd, err)
 	}
-	if _, err := canvasstore.AppendChatMessage(cmd.Context(), sess.ID, "user", message, "", ""); err != nil {
-		return canvasErr(cmd, err)
+	if _, appendErr := canvasstore.AppendChatMessage(
+		cmd.Context(), sess.ID, "user", message, "", "",
+	); appendErr != nil {
+		return canvasErr(cmd, appendErr)
 	}
 	var scopeList []string
 	if s := strings.TrimSpace(scope); s != "" {
-		_ = json.Unmarshal([]byte(s), &scopeList)
+		if unmarshalErr := json.Unmarshal([]byte(s), &scopeList); unmarshalErr != nil {
+			scopeList = nil
+		}
 	}
 	acp := selectCanvasACPProvider(prov)
 	handle, err := acp.StartSession(cmd.Context(), sess.BoardID, sess.Model, scopeList)
@@ -209,14 +225,16 @@ func runCanvasChatSend(cmd *cobra.Command, board, provider, model, message, scop
 		return canvasErr(cmd, err)
 	}
 	events, replies, patchJSON := collectChatEvents(ch)
-	if _, err := canvasstore.AppendChatMessage(cmd.Context(), sess.ID, "assistant", strings.Join(replies, "\n"), patchJSON, ""); err != nil {
-		return canvasErr(cmd, err)
+	if _, replyErr := canvasstore.AppendChatMessage(
+		cmd.Context(), sess.ID, "assistant", strings.Join(replies, "\n"), patchJSON, "",
+	); replyErr != nil {
+		return canvasErr(cmd, replyErr)
 	}
 	if canvasWantsJSON(cmd) {
 		return canvasOK(cmd, map[string]any{"session_id": sess.ID, "session": sess, "events": events})
 	}
 	for _, r := range replies {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\n", r)
+		writeOut(cmd, "%s\n", r)
 	}
 	return nil
 }
@@ -227,6 +245,10 @@ func selectCanvasACPProvider(prov canvasacp.Provider) canvasacp.ACPProvider {
 		return canvasacp.NewCursorAdapter(nil)
 	case canvasacp.ProviderAntigravity:
 		return canvasacp.NewAntigravityAdapter(nil)
+	case canvasacp.ProviderClaude:
+		return canvasacp.NewClaudeAdapter(nil)
+	case canvasacp.ProviderOpenCode:
+		return canvasacp.NewOpenCodeAdapter(nil)
 	default:
 		return canvasacp.NewOpenCodeAdapter(nil)
 	}
@@ -266,7 +288,9 @@ func newCanvasHandoffCmd() *cobra.Command {
 		Short: "Build or dispatch an execution context packet for a thought",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
-				return canvasErr(cmd, clierr.Usage("fabrik: usage: fabrik canvas handoff --thought TID [--provider opencode|cursor|antigravity] [--model M] [--dry-run] [--execute]"))
+				return canvasErr(cmd, clierr.Usage(
+					"fabrik: usage: fabrik canvas handoff --thought TID " +
+						"[--provider opencode|cursor|antigravity] [--model M] [--dry-run] [--execute]"))
 			}
 			if execute {
 				res, err := canvashandoff.ExecuteHandoff(cmd.Context(), thought, provider, model, dryRun)
@@ -276,11 +300,11 @@ func newCanvasHandoffCmd() *cobra.Command {
 				if canvasWantsJSON(cmd) {
 					return canvasOK(cmd, res)
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), res.Markdown)
+				writeOutLn(cmd, res.Markdown)
 				if res.Dispatched {
-					fmt.Fprintf(cmd.OutOrStdout(), "dispatched session %s\n", res.SessionID)
+					writeOut(cmd, "dispatched session %s\n", res.SessionID)
 				} else {
-					fmt.Fprintf(cmd.OutOrStdout(), "suggested: %s\n", res.SuggestedCommand)
+					writeOut(cmd, "suggested: %s\n", res.SuggestedCommand)
 				}
 				return nil
 			}
@@ -291,7 +315,7 @@ func newCanvasHandoffCmd() *cobra.Command {
 			if canvasWantsJSON(cmd) {
 				return canvasOK(cmd, map[string]any{"markdown": md, "packet": pkt})
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), md)
+			writeOutLn(cmd, md)
 			return nil
 		},
 	}
@@ -320,7 +344,7 @@ func newCanvasSyncStatusCmd() *cobra.Command {
 				return canvasOK(cmd, res)
 			}
 			for _, e := range res.Entries {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s\n", e.ThoughtID, e.IssueID, e.Status)
+				writeOut(cmd, "%s  %s  %s\n", e.ThoughtID, e.IssueID, e.Status)
 			}
 			return nil
 		},

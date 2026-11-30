@@ -122,12 +122,13 @@ func (d *DB) exactNameSeeds(ctx context.Context, tokens []string) ([]string, err
 	for _, t := range tokens {
 		args = append(args, t)
 	}
+	//nolint:gosec // G202: ph is a generated placeholder list.
 	rows, err := d.sql.QueryContext(ctx, `
 		SELECT id FROM nodes WHERE kind != 'file' AND lower(name) IN (`+ph+`) ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []string
 	for rows.Next() {
 		var id string
@@ -168,7 +169,7 @@ func (d *DB) ftsMatch(ctx context.Context, q string) ([]Seed, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	var out []Seed
 	for rows.Next() {
 		var s Seed
@@ -183,7 +184,9 @@ func (d *DB) ftsMatch(ctx context.Context, q string) ([]Seed, error) {
 // fuzzySeeds tops up from the trigram index when FTS yields fewer than
 // 3 rows: count query-trigram overlap per symbol, keep overlap/len >=
 // 0.4, top 10 by overlap (spec 3.2).
-func (d *DB) fuzzySeeds(ctx context.Context, tokens []string, known map[string]bool) ([]Seed, error) {
+func (d *DB) fuzzySeeds(
+	ctx context.Context, tokens []string, known map[string]bool,
+) ([]Seed, error) {
 	seen := map[string]bool{}
 	var qtris []string
 	for _, t := range tokens {
@@ -203,20 +206,20 @@ func (d *DB) fuzzySeeds(ctx context.Context, tokens []string, known map[string]b
 	for _, tri := range qtris {
 		args = append(args, tri)
 	}
+	//nolint:gosec // G202: ph is a generated placeholder list.
 	rows, err := d.sql.QueryContext(ctx, `
-		SELECT symbol_id, trigram FROM trigrams WHERE trigram IN (`+ph+`)`, args...)
+		SELECT symbol_id FROM trigrams WHERE trigram IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	counts := map[string]int{}
 	for rows.Next() {
-		var id, tri string
-		if err := rows.Scan(&id, &tri); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
 		// (symbol_id, trigram) is the PK, so each pair counts once.
-		_ = tri
 		counts[id]++
 	}
 	if err := rows.Err(); err != nil {
@@ -259,7 +262,9 @@ func (d *DB) logQuery(ctx context.Context, tool, query string, ms int64, hits in
 		time.Now().UTC().Unix(), query, tool, ms, hits); err != nil {
 		return
 	}
-	_, _ = d.sql.ExecContext(ctx, `
+	if _, err := d.sql.ExecContext(ctx, `
 		DELETE FROM query_log WHERE rowid NOT IN (
-			SELECT rowid FROM query_log ORDER BY ts DESC, rowid DESC LIMIT 1000)`)
+			SELECT rowid FROM query_log ORDER BY ts DESC, rowid DESC LIMIT 1000)`); err != nil {
+		return
+	}
 }

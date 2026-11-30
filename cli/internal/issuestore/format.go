@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+//nolint:errcheck // best-effort CLI output; write errors have no caller to report to.
 func PrintIssueLine(w io.Writer, i Issue) {
 	labels := ""
 	if len(i.Labels) > 0 {
@@ -14,6 +15,7 @@ func PrintIssueLine(w io.Writer, i Issue) {
 	fmt.Fprintf(w, "%s  %-13s p%d  %-7s  %s%s\n", i.ID, i.Status, i.Priority, i.Kind, i.Title, labels)
 }
 
+//nolint:errcheck // best-effort CLI output; write errors have no caller to report to.
 func PrintShowText(w io.Writer, i Issue) {
 	fmt.Fprintf(w, "%s  %s  p%d  %s\n", i.ID, i.Status, i.Priority, i.Kind)
 	if i.ParentID != nil && *i.ParentID != "" {
