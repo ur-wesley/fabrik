@@ -88,5 +88,5 @@ func TestRunStdioPipedSessionAnswersAll(t *testing.T) {
 	require.True(t, ids[idKey(float64(1))], "missing initialize response: %q", out)
 	require.True(t, ids[idKey(float64(2))], "missing ping response: %q", out)
 	require.True(t, ids[idKey(float64(3))], "missing tools/list response: %q", out)
-	require.Contains(t, out, "graph_explore")
+	require.Contains(t, out, "graph_smart")
 }

@@ -4,6 +4,7 @@ apps:
   - antigravity
   - gemini
   - opencode
+  - deepseek
 
 agent: pi
 
@@ -32,6 +33,7 @@ skills:
   - to-prd
   - to-issues
   - to-backlog
+  - wiki
 
 subagents:
   - plan
@@ -39,6 +41,7 @@ subagents:
   - explore
   - researcher
   - briefer
+  - wiki-writer
   - planner
   - builder
   - tester
@@ -46,3 +49,9 @@ subagents:
   - style-smells
   - security
   - backlog
+
+wiki:
+  dir: .fabrik/wiki
+  mode: auto # auto | deterministic | ai
+  site: true
+  root_llms_txt: false

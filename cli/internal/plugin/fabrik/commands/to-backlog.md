@@ -1,6 +1,6 @@
 ---
 name: to-backlog
-description: Discover and groom backlog ideas into Beads.
+description: Discover and groom backlog ideas into Fabrik issues.
 ---
 
 # /to-backlog

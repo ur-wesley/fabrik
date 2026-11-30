@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
 func connectTestClient(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
@@ -92,10 +93,12 @@ func TestMemSaveAndSearch(t *testing.T) {
 	assert.Contains(t, body, "xyzzy")
 }
 
-func TestGraphExploreNotIndexed(t *testing.T) {
+func TestGraphSmartNotIndexed(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("FABRIK_MCP_TOOLS", "graph_explore")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".fabrik", "dolt"), 0o755))
+	t.Setenv("FABRIK_MCP_TOOLS", "graph_smart")
+	st, err := issuestore.Open(context.Background(), dir)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
 
 	prev, err := os.Getwd()
 	require.NoError(t, err)
@@ -105,16 +108,12 @@ func TestGraphExploreNotIndexed(t *testing.T) {
 	srv := NewServer()
 	cs := connectTestClient(t, srv)
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "graph_explore",
+		Name:      "graph_smart",
 		Arguments: map[string]any{"query": "main"},
 	})
 	require.NoError(t, err)
-	require.False(t, res.IsError)
-	var out struct {
-		Indexed bool `json:"indexed"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(toolResultJSON(t, res)), &out))
-	assert.False(t, out.Indexed)
+	require.True(t, res.IsError, "unindexed repo must fail naming graph build, got: %s", toolResultJSON(t, res))
+	assert.Contains(t, toolResultJSON(t, res), "graph build")
 }
 
 func toolResultJSON(t *testing.T, res *mcp.CallToolResult) string {
@@ -131,4 +130,130 @@ func toolResultJSON(t *testing.T, res *mcp.CallToolResult) string {
 	}
 	t.Fatal("no tool result content")
 	return ""
+}
+
+func TestCanvasQueueMCPTool(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_CANVAS_FAKE", "1")
+	t.Setenv("FABRIK_MCP_TOOLS", "canvas_queue")
+	canvasstore.ResetSharedPoolForTest()
+	t.Cleanup(canvasstore.ResetSharedPoolForTest)
+
+	ctx := context.Background()
+	proj, err := canvasstore.CreateProject(ctx, "Queue project", "")
+	require.NoError(t, err)
+	board, err := canvasstore.CreateBoard(ctx, proj.ID, "Queue board")
+	require.NoError(t, err)
+	thought, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind:  "task",
+		Title: "Implement auth token check",
+		Body:  "Acceptance: tests pass",
+	})
+	require.NoError(t, err)
+
+	srv := NewServer()
+	cs := connectTestClient(t, srv)
+
+	enqRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "canvas_queue",
+		Arguments: map[string]any{
+			"action":     "enqueue",
+			"board_id":   board.ID,
+			"thought_id": thought.ID,
+			"kind":       "build",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, enqRes.IsError, toolResultJSON(t, enqRes))
+	assert.Contains(t, toolResultJSON(t, enqRes), `"kind":"build"`)
+
+	listRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "canvas_queue",
+		Arguments: map[string]any{
+			"action":   "list",
+			"board_id": board.ID,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, listRes.IsError)
+	assert.Contains(t, toolResultJSON(t, listRes), `"status":"queued"`)
+
+	procRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "canvas_queue",
+		Arguments: map[string]any{
+			"action":   "process",
+			"board_id": board.ID,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, procRes.IsError)
+	assert.Contains(t, toolResultJSON(t, procRes), `"status":"done"`)
+}
+
+func TestIssueTransitionAndUpdateMCPTools(t *testing.T) {
+	dir := t.TempDir()
+	st, err := issuestore.Open(context.Background(), dir)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+
+	t.Setenv("FABRIK_MCP_TOOLS", "all")
+	srv := NewServer()
+	cs := connectTestClient(t, srv)
+	ctx := context.Background()
+
+	createRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "issue_create",
+		Arguments: map[string]any{
+			"title":        "Epic ticket",
+			"kind":         "epic",
+			"status":       "backlog",
+			"labels":       []string{"ui", "workflow"},
+			"project_path": dir,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, createRes.IsError, toolResultJSON(t, createRes))
+	var epic issuestore.Issue
+	require.NoError(t, json.Unmarshal([]byte(toolResultJSON(t, createRes)), &epic))
+
+	taskRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "issue_create",
+		Arguments: map[string]any{
+			"title":        "Child task",
+			"kind":         "task",
+			"parent_id":    epic.ID,
+			"project_path": dir,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, taskRes.IsError, toolResultJSON(t, taskRes))
+	var task issuestore.Issue
+	require.NoError(t, json.Unmarshal([]byte(toolResultJSON(t, taskRes)), &task))
+
+	transRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "issue_transition",
+		Arguments: map[string]any{
+			"id":           task.ID,
+			"status":       "in_review",
+			"note":         "ready for review",
+			"project_path": dir,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, transRes.IsError, toolResultJSON(t, transRes))
+	assert.Contains(t, toolResultJSON(t, transRes), `"status":"in_review"`)
+
+	updRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "issue_update",
+		Arguments: map[string]any{
+			"id":           task.ID,
+			"status":       "needs_testing",
+			"labels":       []string{"qa"},
+			"project_path": dir,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, updRes.IsError, toolResultJSON(t, updRes))
+	assert.Contains(t, toolResultJSON(t, updRes), `"status":"needs_testing"`)
+	assert.Contains(t, toolResultJSON(t, updRes), `"qa"`)
 }

@@ -10,6 +10,7 @@
 
 ### Tokens
 rtk-usage on: `rtk exec` for noisy output.
+When `.fabrik/wiki/llms.txt` exists, consult `wiki_read` / `wiki_search` (or `fabrik wiki show`) for system context before deep exploration.
 
 ### Backpressure
 Before `fabrik issue close`, run the project's test, lint, and build commands from this repo's AGENTS.md. Self-correct until green.

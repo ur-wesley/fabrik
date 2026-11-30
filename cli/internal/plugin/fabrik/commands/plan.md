@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Explore and write discussable plan to .fabrik/specs/. No Beads, no code.
+description: Explore and write discussable plan to .fabrik/specs/. No Fabrik issues, no code.
 ---
 
 # /plan

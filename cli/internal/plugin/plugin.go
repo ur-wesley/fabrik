@@ -126,6 +126,12 @@ func NeedsSync(home string) bool {
 	return cmpVersion(installed, embedded) < 0
 }
 
+// ReadEmbedded returns bytes for a path relative to the plugin root (e.g. "plugin.json").
+func ReadEmbedded(rel string) ([]byte, error) {
+	rel = filepath.ToSlash(strings.TrimPrefix(rel, "/"))
+	return dist.ReadFile("fabrik/" + rel)
+}
+
 // Files lists embedded plugin paths (slash-separated, "fabrik/..." prefix).
 func Files() []string {
 	var out []string

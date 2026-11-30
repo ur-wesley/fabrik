@@ -1,0 +1,21 @@
+{
+  "fabrik-usage": {
+    "SessionStart": [
+      {"type": "command", "command": "fabrik usage hook antigravity sessionStart"}
+    ],
+    "PreInvocation": [
+      {"type": "command", "command": "fabrik usage hook antigravity PreInvocation"}
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {"type": "command", "command": "fabrik usage hook antigravity postToolUse"}
+        ]
+      }
+    ],
+    "Stop": [
+      {"type": "command", "command": "fabrik usage hook antigravity stop"}
+    ]
+  }
+}

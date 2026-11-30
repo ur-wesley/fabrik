@@ -1,0 +1,314 @@
+package mcpserver
+
+import (
+	"context"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
+)
+
+type projectPathIn struct {
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueShowIn struct {
+	ID          string  `json:"id"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueClaimIn struct {
+	ID          string  `json:"id,omitempty"`
+	Actor       *string `json:"actor,omitempty"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueCloseIn struct {
+	ID          string  `json:"id"`
+	Reason      *string `json:"reason,omitempty"`
+	Force       *bool   `json:"force,omitempty"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueTransitionIn struct {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	Note        *string `json:"note,omitempty"`
+	Actor       *string `json:"actor,omitempty"`
+	Force       *bool   `json:"force,omitempty"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueUpdateIn struct {
+	ID            string    `json:"id"`
+	Title         *string   `json:"title,omitempty"`
+	Body          *string   `json:"body,omitempty"`
+	Acceptance    *string   `json:"acceptance,omitempty"`
+	Priority      *int      `json:"priority,omitempty"`
+	Kind          *string   `json:"kind,omitempty"`
+	Status        *string   `json:"status,omitempty"`
+	ParentID      *string   `json:"parent_id,omitempty"`
+	ClearParent   *bool     `json:"clear_parent,omitempty"`
+	Labels        *[]string `json:"labels,omitempty"`
+	Assignee      *string   `json:"assignee,omitempty"`
+	ClearAssignee *bool     `json:"clear_assignee,omitempty"`
+	Reporter      *string   `json:"reporter,omitempty"`
+	Actor         *string   `json:"actor,omitempty"`
+	Force         *bool     `json:"force,omitempty"`
+	ProjectPath   *string   `json:"project_path,omitempty"`
+}
+
+type issueListIn struct {
+	Status      *string `json:"status,omitempty"`
+	Kind        *string `json:"kind,omitempty"`
+	Label       *string `json:"label,omitempty"`
+	ParentID    *string `json:"parent_id,omitempty"`
+	Assignee    *string `json:"assignee,omitempty"`
+	Tier        *string `json:"tier,omitempty"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueReadyIn struct {
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+// issueSlimListOut wraps slice results so the MCP outputSchema is
+// type object (strict clients reject top-level array output schemas).
+type issueSlimListOut struct {
+	Issues []issuestore.IssueSlim `json:"issues"`
+	Count  int                    `json:"count"`
+}
+
+type issueCreateIn struct {
+	Title       string   `json:"title"`
+	Body        *string  `json:"body,omitempty"`
+	Acceptance  *string  `json:"acceptance,omitempty"`
+	Priority    *int     `json:"priority,omitempty"`
+	Kind        *string  `json:"kind,omitempty"`
+	Status      *string  `json:"status,omitempty"`
+	ParentID    *string  `json:"parent_id,omitempty"`
+	Labels      []string `json:"labels,omitempty"`
+	Reporter    *string  `json:"reporter,omitempty"`
+	ProjectPath *string  `json:"project_path,omitempty"`
+}
+
+type issueDepIn struct {
+	BlockedID   string  `json:"blocked_id"`
+	BlockerID   string  `json:"blocker_id"`
+	Kind        *string `json:"kind,omitempty"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+type issueNoteIn struct {
+	IssueID     string  `json:"issue_id"`
+	Body        string  `json:"body"`
+	ProjectPath *string `json:"project_path,omitempty"`
+}
+
+func handleIssueReady(ctx context.Context, _ *mcp.CallToolRequest, in issueReadyIn) (*mcp.CallToolResult, issueSlimListOut, error) {
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issueSlimListOut{}, err
+	}
+	defer st.Close()
+	issues, err := st.Ready(ctx)
+	if err != nil {
+		return nil, issueSlimListOut{}, mapStoreErr(err)
+	}
+	if issues == nil {
+		return nil, issueSlimListOut{Issues: []issuestore.IssueSlim{}}, nil
+	}
+	slim := issuestore.SlimIssues(issues)
+	return nil, issueSlimListOut{Issues: slim, Count: len(slim)}, nil
+}
+
+func handleIssueShow(ctx context.Context, _ *mcp.CallToolRequest, in issueShowIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	iss, err := st.Show(ctx, in.ID)
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	return nil, iss, nil
+}
+
+func handleIssueClaim(ctx context.Context, req *mcp.CallToolRequest, in issueClaimIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	by := strVal(in.Actor)
+	if by == "" {
+		by = actorFrom(req)
+	}
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	iss, err := st.Claim(ctx, in.ID, by)
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, iss.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, iss, nil
+}
+
+func handleIssueClose(ctx context.Context, req *mcp.CallToolRequest, in issueCloseIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	force := in.Force != nil && *in.Force
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	res, err := st.CloseIssueBy(ctx, in.ID, strVal(in.Reason), actorFrom(req), force)
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, res.Issue.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, res.Issue, nil
+}
+
+func handleIssueTransition(ctx context.Context, req *mcp.CallToolRequest, in issueTransitionIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	by := strVal(in.Actor)
+	if by == "" {
+		by = actorFrom(req)
+	}
+	force := in.Force != nil && *in.Force
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	res, err := st.Transition(ctx, in.ID, in.Status, by, strVal(in.Note), force)
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, res.Issue.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, res.Issue, nil
+}
+
+func handleIssueUpdate(ctx context.Context, req *mcp.CallToolRequest, in issueUpdateIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	by := strVal(in.Actor)
+	if by == "" {
+		by = actorFrom(req)
+	}
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	iss, err := st.Update(ctx, in.ID, issuestore.UpdateInput{
+		Title:         in.Title,
+		Body:          in.Body,
+		Acceptance:    in.Acceptance,
+		Priority:      in.Priority,
+		Kind:          in.Kind,
+		Status:        in.Status,
+		ParentID:      in.ParentID,
+		ClearParent:   in.ClearParent != nil && *in.ClearParent,
+		Labels:        in.Labels,
+		Assignee:      in.Assignee,
+		ClearAssignee: in.ClearAssignee != nil && *in.ClearAssignee,
+		Reporter:      in.Reporter,
+		By:            by,
+		Force:         in.Force != nil && *in.Force,
+	})
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, iss.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, iss, nil
+}
+
+func handleIssueList(ctx context.Context, _ *mcp.CallToolRequest, in issueListIn) (*mcp.CallToolResult, issueSlimListOut, error) {
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issueSlimListOut{}, err
+	}
+	defer st.Close()
+	issues, err := st.ListFiltered(ctx, issuestore.ListFilter{
+		Status:   strVal(in.Status),
+		Kind:     strVal(in.Kind),
+		Label:    strVal(in.Label),
+		ParentID: strVal(in.ParentID),
+		Assignee: strVal(in.Assignee),
+		Tier:     strVal(in.Tier),
+	})
+	if err != nil {
+		return nil, issueSlimListOut{}, mapStoreErr(err)
+	}
+	if issues == nil {
+		return nil, issueSlimListOut{Issues: []issuestore.IssueSlim{}}, nil
+	}
+	slim := issuestore.SlimIssues(issues)
+	return nil, issueSlimListOut{Issues: slim, Count: len(slim)}, nil
+}
+
+func handleIssueCreate(ctx context.Context, _ *mcp.CallToolRequest, in issueCreateIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer st.Close()
+	iss, err := st.Create(ctx, issuestore.CreateInput{
+		Title:      in.Title,
+		Body:       strVal(in.Body),
+		Acceptance: strVal(in.Acceptance),
+		Priority:   in.Priority,
+		Kind:       strVal(in.Kind),
+		Status:     strVal(in.Status),
+		ParentID:   strVal(in.ParentID),
+		Labels:     in.Labels,
+		Reporter:   strVal(in.Reporter),
+	})
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, iss.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, iss, nil
+}
+
+func handleIssueDep(ctx context.Context, _ *mcp.CallToolRequest, in issueDepIn) (*mcp.CallToolResult, issuestore.DepResult, error) {
+	kind := strVal(in.Kind)
+	if kind == "" {
+		kind = "blocks"
+	}
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.DepResult{}, err
+	}
+	defer st.Close()
+	res, err := st.Dep(ctx, in.BlockedID, in.BlockerID, kind)
+	if err != nil {
+		return nil, issuestore.DepResult{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, res.Issue.ID, !res.AlreadyExists); err != nil {
+		return nil, issuestore.DepResult{}, err
+	}
+	return nil, res, nil
+}
+
+func handleIssueNote(ctx context.Context, _ *mcp.CallToolRequest, in issueNoteIn) (*mcp.CallToolResult, issuestore.Note, error) {
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Note{}, err
+	}
+	defer st.Close()
+	note, err := st.Note(ctx, in.IssueID, in.Body)
+	if err != nil {
+		return nil, issuestore.Note{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, in.IssueID, true); err != nil {
+		return nil, issuestore.Note{}, err
+	}
+	return nil, note, nil
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fabrik": {
+      "command": "fabrik",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -37,7 +37,7 @@
   "pi": {
     "mcpAdapter": "npm:@piarium/pi-mcp-adapter"
   },
-  "agents": ["cursor", "pi", "antigravity", "gemini", "opencode"],
+  "agents": ["cursor", "pi", "antigravity", "gemini", "opencode", "deepseek"],
   "skills": [
     "i-have-adhd",
     "ponytail",
@@ -48,7 +48,8 @@
     "grill-with-docs",
     "to-prd",
     "to-issues",
-    "to-backlog"
+    "to-backlog",
+    "wiki"
   ],
-  "subagents": ["plan", "orchestrator", "build", "explore", "researcher", "briefer", "planner", "builder", "tester", "reviewer", "style-smells", "security", "backlog", "cta"]
+  "subagents": ["plan", "orchestrator", "build", "explore", "researcher", "briefer", "wiki-writer", "planner", "builder", "tester", "reviewer", "style-smells", "security", "backlog", "cta"]
 }

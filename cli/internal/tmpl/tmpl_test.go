@@ -35,6 +35,7 @@ func TestExpectedFilesEmbedded(t *testing.T) {
 		"agents/explore.md",
 		"agents/researcher.md",
 		"agents/briefer.md",
+		"agents/wiki-writer.md",
 		"agents/planner.md",
 		"agents/builder.md",
 		"agents/tester.md",
@@ -43,6 +44,18 @@ func TestExpectedFilesEmbedded(t *testing.T) {
 		"agents/security.md",
 		"agents/backlog.md",
 		"agents/cta.md",
+		"agents/agent.md",
+		"agents/canvas.md",
+		"agents/canvas-discuss.md",
+		"agents/canvas-architect.md",
+		"agents/canvas-dispatch.md",
+		"agents/canvas-planner.md",
+		"agents/canvas-tasks.md",
+		"agents/canvas-context.md",
+		"agents/canvas-queue.md",
+		"agents/canvas-writer.md",
+		"agents/canvas-fabrik.md",
+		"agents/visualize.md",
 		"hub/PROMPT_plan.md",
 		"hub/PROMPT_build.md",
 		"hub/PROMPT_backlog.md",
@@ -91,7 +104,7 @@ func TestPromptBacklogGate(t *testing.T) {
 
 // Fabrik-only stack (cli-7eu): templates must not invoke the legacy `bd`,
 // `engram`, or `graphify` tools. Work queue is `fabrik issue ...`, memory is
-// Fabrik MCP (`mem_*`), code map is `graph_explore`.
+// Fabrik MCP (`mem_*`), code map is `graph_smart`.
 // fabrik/gitignore is exempt: ignoring legacy artifacts stays intentional
 // for repos still migrating.
 func TestTemplatesNoLegacyTools(t *testing.T) {
@@ -119,7 +132,7 @@ func TestTemplatesNoLegacyTools(t *testing.T) {
 func TestOpencodeJsonHasNoFileRefs(t *testing.T) {
 	body := MustRead("opencode.json")
 	assert.NotContains(t, body, "{file:")
-	assert.Contains(t, body, "Run: fabrik show agent ")
+	assert.NotContains(t, body, "Run: fabrik show agent ")
 	assert.Contains(t, body, `"default_agent": "plan"`)
 
 	// Canonical is the embedded plan-default (default_agent plan + plan
@@ -153,6 +166,7 @@ func TestInSyncWithRepo(t *testing.T) {
 		"agents/explore.md":      "install/templates/agents/explore.md",
 		"agents/researcher.md":   "install/templates/agents/researcher.md",
 		"agents/briefer.md":      "install/templates/agents/briefer.md",
+		"agents/wiki-writer.md":  "install/templates/agents/wiki-writer.md",
 		"agents/planner.md":      "install/templates/agents/planner.md",
 		"agents/builder.md":      "install/templates/agents/builder.md",
 		"agents/tester.md":       "install/templates/agents/tester.md",
@@ -161,7 +175,20 @@ func TestInSyncWithRepo(t *testing.T) {
 		"agents/security.md":     "install/templates/agents/security.md",
 		"agents/backlog.md":      "install/templates/agents/backlog.md",
 		"agents/cta.md":          "install/templates/agents/cta.md",
-		"hub/PROMPT_plan.md":     "install/templates/hub/PROMPT_plan.md",
+		"agents/contract.md":     "install/templates/agents/contract.md",
+		"agents/agent.md":            "install/templates/agents/agent.md",
+		"agents/canvas.md":           "install/templates/agents/canvas.md",
+		"agents/canvas-discuss.md":   "install/templates/agents/canvas-discuss.md",
+		"agents/canvas-architect.md": "install/templates/agents/canvas-architect.md",
+		"agents/canvas-dispatch.md":  "install/templates/agents/canvas-dispatch.md",
+		"agents/canvas-planner.md":   "install/templates/agents/canvas-planner.md",
+		"agents/canvas-tasks.md":     "install/templates/agents/canvas-tasks.md",
+		"agents/canvas-context.md":   "install/templates/agents/canvas-context.md",
+		"agents/canvas-queue.md":     "install/templates/agents/canvas-queue.md",
+		"agents/canvas-writer.md":    "install/templates/agents/canvas-writer.md",
+		"agents/canvas-fabrik.md":    "install/templates/agents/canvas-fabrik.md",
+		"agents/visualize.md":        "install/templates/agents/visualize.md",
+		"hub/PROMPT_plan.md":         "install/templates/hub/PROMPT_plan.md",
 		"hub/PROMPT_build.md":    "install/templates/hub/PROMPT_build.md",
 		"hub/PROMPT_backlog.md":  "install/templates/hub/PROMPT_backlog.md",
 		"hub/STYLEGUIDE.md":      "install/templates/hub/STYLEGUIDE.md",

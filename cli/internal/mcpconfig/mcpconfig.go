@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
+	"github.com/ur-wesley/fabrik/cli/internal/dshpatch"
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 )
+
 func fabrikEntry() map[string]any {
 	return map[string]any{
 		"command": "fabrik",
@@ -20,7 +22,8 @@ func fabrikEntry() map[string]any {
 // fabrikOpenCodeEntry is the OpenCode mcp.fabrik shape per
 // https://opencode.ai/docs/mcp-servers/ (local server: type local,
 // command array, enabled flag). Cursor/Pi/Antigravity/Gemini CLI keep the
-// mcpServers shape (command string + args) via fabrikEntry.
+// mcpServers shape (command string + args) via fabrikEntry. DeepSeek Harness
+// uses its own Cordis patch row (deepSeekMCPEntry).
 func fabrikOpenCodeEntry() map[string]any {
 	return map[string]any{
 		"type":    "local",
@@ -50,6 +53,10 @@ func Register(selected []string, repoRoot string) error {
 			}
 		case apps.Gemini:
 			if err := registerGemini(); err != nil {
+				return err
+			}
+		case apps.DeepSeek:
+			if err := registerDeepSeek(repoRoot); err != nil {
 				return err
 			}
 		}
@@ -115,7 +122,12 @@ func registerPi() error {
 	if err != nil {
 		return err
 	}
-	return patchCursorMCP(filepath.Join(home, ".pi", "mcp.json"))
+	return patchCursorMCP(PiMCPConfigPath(home))
+}
+
+// PiMCPConfigPath is where Pi reads global MCP servers (same as registerPi).
+func PiMCPConfigPath(home string) string {
+	return filepath.Join(home, ".pi", "agent", "mcp.json")
 }
 
 func registerAntigravity() error {
@@ -132,6 +144,108 @@ func registerGemini() error {
 		return err
 	}
 	return patchCursorMCP(filepath.Join(home, ".gemini", "settings.json"))
+}
+
+// deepSeekMCPBlock is the managed Cordis patch that mounts dsh-mcp-client
+// with the Fabrik stdio server. DeepSeek Harness has no project-level MCP
+// file: servers live in each profile's ~/.dsh/profiles/<profile>/cordis.patch.yml.
+// The row must sit inside an "- insert:" list; a bare "- id: mcp-fabrik"
+// entry only targets an existing row and is skipped with a warning.
+func deepSeekMCPBlock(repoRoot string) string {
+	row := `    - id: mcp-fabrik
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: fabrik
+        transport: stdio
+        command: fabrik
+        args: ['mcp']`
+	if repoRoot != "" {
+		row += "\n        cwd: '" + strings.ReplaceAll(repoRoot, "'", "''") + "'"
+	}
+	return "- insert:\n" + row
+}
+
+// registerDeepSeek patches every installed DSH profile. A missing profiles
+// directory means DeepSeek Harness is not installed; that is not an error.
+func registerDeepSeek(repoRoot string) error {
+	home, err := dshpatch.Home()
+	if err != nil {
+		return err
+	}
+	profiles, err := dshpatch.Profiles(home)
+	if err != nil {
+		return err
+	}
+	for _, dir := range profiles {
+		if err := patchDeepSeekProfile(filepath.Join(dir, "cordis.patch.yml"), repoRoot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// patchDeepSeekProfile writes the managed Fabrik MCP block, preserving the
+// profile patch's comments and user entries. Re-running init replaces the
+// managed block, so another repo updates cwd instead of duplicating the row.
+// Legacy bare override rows are removed because the Loader skips them.
+func patchDeepSeekProfile(path, repoRoot string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := stripLegacyMCPOverride(string(data))
+	updated := dshpatch.Upsert(content, dshpatch.MCPKey, deepSeekMCPBlock(repoRoot))
+	if updated == string(data) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(updated), fileutil.ConfigPerm)
+}
+
+// stripLegacyMCPOverride removes pre-managed Fabrik MCP override rows from a
+// Cordis patch document. Those bare top-level rows never mounted the server.
+// A dangling empty "- insert:" immediately before the legacy row is removed
+// with it. Rows inside Fabrik's managed block are indented and are kept.
+func stripLegacyMCPOverride(content string) string {
+	crlf := strings.Contains(content, "\r\n")
+	lf := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(lf, "\n")
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "- id: mcp-fabrik" {
+			continue
+		}
+		if indentWidth(lines[i]) >= 4 {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && indentWidth(lines[end]) > 0 {
+			end++
+		}
+		start := i
+		if start > 0 && strings.TrimSpace(lines[start-1]) == "- insert:" {
+			start--
+		}
+		lines = append(append([]string{}, lines[:start]...), lines[end:]...)
+		i = start - 1
+	}
+	out := strings.TrimRight(strings.Join(lines, "\n"), "\n")
+	if out == "" {
+		return out
+	}
+	if crlf {
+		out = strings.ReplaceAll(out, "\n", "\r\n")
+	}
+	return out + "\n"
+}
+
+func indentWidth(line string) int {
+	n := 0
+	for n < len(line) && (line[n] == ' ' || line[n] == '\t') {
+		n++
+	}
+	return n
 }
 
 // removeLegacyMCP strips pre-Fabrik MCP servers so registration stays

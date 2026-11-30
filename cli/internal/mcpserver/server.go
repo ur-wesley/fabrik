@@ -11,15 +11,17 @@ import (
 )
 
 const serverInstructions = `1. mem_current_project then mem_context (cwd project full bodies; other projects titles). mem_search is machine-wide.
-2. Code questions: graph_explore first when .fabrik/graph.db exists; do not grep the whole repo first.
-3. Work queue: issue_claim (omit id for claim-next) → issue_show → implement → issue_close (as assignee).
+2. Code & architecture questions: consult wiki_read/wiki_search (when .fabrik/wiki exists) and graph_smart (when .fabrik/graph.db exists); do not grep the whole repo first.
+3. Work queue: issue_claim (omit id for claim-next) → issue_show → implement → issue_transition (in_review / needs_testing) or issue_close (as assignee).
 4. Hand off with mem_session_summary and mem_save for durable decisions.
-5. Shared repo: human or script runs fabrik sync (or dolt pull / push); MCP does not auto-sync.`
+5. Shared repo: human or script runs fabrik sync; MCP does not auto-sync.
+6. Fabrik itself (Quick Reach, settings, docs, cross-project issues/memory): call fabrik_api, then fabrik_exec with a short JS script against fabrik.*.`
 
 func NewServer() *mcp.Server {
 	impl := &mcp.Implementation{Name: "fabrik", Version: version.Get()}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: serverInstructions})
 	registerTools(srv, EnabledToolNames())
+	registerWikiResources(srv)
 	return srv
 }
 
@@ -67,8 +69,14 @@ var defaultTools = []string{
 	"issue_ready",
 	"issue_show",
 	"issue_claim",
+	"issue_transition",
 	"issue_close",
-	"graph_explore",
+	"graph_smart",
+	"wiki_read",
+	"wiki_search",
+	"fabrik_api",
+	"fabrik_exec",
+	"fabrik_changes",
 }
 
 var extraTools = []string{
@@ -82,14 +90,46 @@ var extraTools = []string{
 	"mem_suggest_topic_key",
 	"issue_list",
 	"issue_create",
+	"issue_update",
 	"issue_dep",
 	"issue_note",
-	"graph_context",
+	"graph_context360",
 	"graph_impact",
+	"graph_trace",
 	"graph_detect_changes",
-	"graph_path",
-	"graph_explain",
+	"graph_rename",
+	"graph_route_map",
+	"graph_cypher",
+	"graph_god_nodes",
+	"graph_build",
 	"graph_status",
+	"canvas_state",
+	"canvas_patch",
+	"canvas_decide",
+	"canvas_promote",
+	"canvas_chat",
+	"canvas_think",
+	"canvas_autolink",
+	"canvas_handoff",
+	"canvas_sync_status",
+	"canvas_queue",
+	"flow_gate",
+	"mcp_discover",
+	"mcp_list_tools",
+	"mcp_call_tool",
+	"flow_catalog",
+	"flow_list",
+	"flow_get",
+	"flow_validate",
+	"flow_save",
+	"flow_delete",
+	"flow_sync",
+	"flow_run",
+	"flow_runs",
+	"wiki_status",
+	"wiki_list",
+	"wiki_build",
+	"wiki_ask",
 }
 
 var knownTools = map[string]bool{
@@ -98,8 +138,21 @@ var knownTools = map[string]bool{
 	"mem_current_project": true, "mem_stats": true,
 	"mem_update": true, "mem_delete": true, "mem_timeline": true,
 	"mem_save_prompt": true, "mem_suggest_topic_key": true,
-	"issue_ready": true, "issue_show": true, "issue_claim": true, "issue_close": true,
-	"issue_list": true, "issue_create": true, "issue_dep": true, "issue_note": true,
-	"graph_explore": true, "graph_context": true, "graph_impact": true,
-	"graph_detect_changes": true, "graph_path": true, "graph_explain": true, "graph_status": true,
+	"issue_ready": true, "issue_show": true, "issue_claim": true, "issue_transition": true, "issue_close": true,
+	"issue_list": true, "issue_create": true, "issue_update": true, "issue_dep": true, "issue_note": true,
+	"graph_smart": true, "graph_context360": true, "graph_impact": true,
+	"graph_trace": true, "graph_detect_changes": true, "graph_rename": true,
+	"graph_route_map": true, "graph_cypher": true, "graph_god_nodes": true,
+	"graph_build": true, "graph_status": true,
+	"canvas_state": true, "canvas_patch": true, "canvas_decide": true,
+	"canvas_promote": true, "canvas_chat": true, "canvas_think": true,
+	"canvas_autolink": true,
+	"flow_gate": true,
+	"canvas_handoff": true, "canvas_sync_status": true, "canvas_queue": true,
+	"mcp_discover": true, "mcp_list_tools": true, "mcp_call_tool": true,
+	"flow_catalog": true, "flow_list": true, "flow_get": true,
+	"flow_validate": true, "flow_save": true, "flow_delete": true,
+	"flow_sync": true, "flow_run": true, "flow_runs": true,
+	"wiki_status": true, "wiki_list": true, "wiki_read": true, "wiki_search": true, "wiki_build": true, "wiki_ask": true,
+	"fabrik_api": true, "fabrik_exec": true, "fabrik_changes": true,
 }

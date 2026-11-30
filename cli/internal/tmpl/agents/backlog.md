@@ -1,3 +1,10 @@
+---
+description: "Backlog capture: discovers an idea against open issues, writes a discussable .fabrik/specs/backlog-<slug>.md, then halts for APPROVE. Use for future ideas, not for work to do now. Never builds."
+role: subagent
+edit: false
+bash: ["*"]
+delegates: [explore, researcher]
+---
 # Backlog subagent
 
 Future-feature discover + plan. Write a discussable backlog spec, then halt. No build.

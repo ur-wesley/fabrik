@@ -13,8 +13,9 @@ func TestAllApps(t *testing.T) {
 	assert.Contains(t, All, Antigravity)
 	assert.Contains(t, All, Gemini)
 	assert.Contains(t, All, OpenCode)
-	assert.Len(t, All, 5)
-	assert.Equal(t, []string{Cursor, Pi, Antigravity, Gemini, OpenCode}, All)
+	assert.Contains(t, All, DeepSeek)
+	assert.Len(t, All, 6)
+	assert.Equal(t, []string{Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek}, All)
 }
 
 func TestNormalizeEmptyGivesAll(t *testing.T) {
@@ -51,6 +52,11 @@ func TestNormalizeValid(t *testing.T) {
 	res4, err := Normalize([]string{"all"})
 	require.NoError(t, err)
 	assert.Equal(t, All, res4)
+
+	// deepseek normalizes
+	resDeepSeek, err := Normalize([]string{"deepseek"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deepseek"}, resDeepSeek)
 }
 
 func TestNormalizeInvalid(t *testing.T) {
@@ -71,5 +77,7 @@ func TestContains(t *testing.T) {
 func TestFormatList(t *testing.T) {
 	assert.Equal(t, "Cursor, Antigravity", FormatList([]string{"cursor", "antigravity"}))
 	assert.Equal(t, "Gemini", DisplayName("gemini"))
+	assert.Equal(t, "DeepSeek Harness", DisplayName("deepseek"))
 	assert.True(t, IsValid("gemini"))
+	assert.True(t, IsValid("deepseek"))
 }

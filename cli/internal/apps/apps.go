@@ -14,10 +14,11 @@ const (
 	Antigravity = "antigravity"
 	Gemini      = "gemini"
 	OpenCode    = "opencode"
+	DeepSeek    = "deepseek"
 )
 
 // All lists all supported applications in canonical display order.
-var All = []string{Cursor, Pi, Antigravity, Gemini, OpenCode}
+var All = []string{Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek}
 
 // DisplayName returns a human-friendly display name for an app.
 func DisplayName(app string) string {
@@ -32,6 +33,8 @@ func DisplayName(app string) string {
 		return "Gemini"
 	case OpenCode:
 		return "OpenCode"
+	case DeepSeek:
+		return "DeepSeek Harness"
 	default:
 		return app
 	}
@@ -40,7 +43,7 @@ func DisplayName(app string) string {
 // IsValid reports whether app is one of the supported applications.
 func IsValid(app string) bool {
 	switch strings.ToLower(strings.TrimSpace(app)) {
-	case Cursor, Pi, Antigravity, Gemini, OpenCode:
+	case Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek:
 		return true
 	default:
 		return false

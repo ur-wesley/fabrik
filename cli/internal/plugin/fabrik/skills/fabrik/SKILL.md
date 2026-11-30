@@ -5,7 +5,7 @@ description: Core Fabrik CLI workflow assistant. Use for initializing repositori
 
 # Fabrik CLI Assistant
 
-Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, and Gemini CLI.
+Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, Gemini CLI, and DeepSeek Harness.
 
 ## Session start
 
@@ -16,9 +16,9 @@ Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, 
 
 ## Commands
 
-- `fabrik init [PATH] [--apps cursor,pi,antigravity,gemini,opencode]`: init `.fabrik/` hub + app shims.
+- `fabrik init [PATH] [--apps cursor,pi,antigravity,gemini,opencode,deepseek]`: init `.fabrik/` hub + app shims.
 - `fabrik setup [--apps ...]`: machine setup + repo init.
-- `fabrik check`: dolt/graph store status (advisory tool probe).
+- `fabrik check`: issues/graph store status (advisory tool probe).
 - `fabrik show workflow|skill|agent|prompt ...`: hub content (single source of truth).
 - `fabrik list <skills|agents|all>`: what `fabrik show` can print.
 - `fabrik run [--auto -p "goals"]` / `fabrik loop <plan|build>`: AFK waves.

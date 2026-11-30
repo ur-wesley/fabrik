@@ -19,7 +19,7 @@ func fakeHome(t *testing.T) string {
 }
 
 func TestVersionMatchesEmbeddedManifest(t *testing.T) {
-	assert.Equal(t, "0.2.0", Version())
+	assert.Equal(t, "0.3.0", Version())
 }
 
 func TestInstalledVersionMissing(t *testing.T) {
@@ -38,20 +38,20 @@ func TestInstalledVersionUnparsable(t *testing.T) {
 }
 
 func TestCmpVersion(t *testing.T) {
-	assert.Equal(t, 0, cmpVersion("0.2.0", "0.2.0"))
-	assert.Equal(t, -1, cmpVersion("0.1.0", "0.2.0"))
+	assert.Equal(t, 0, cmpVersion("0.3.0", "0.3.0"))
+	assert.Equal(t, -1, cmpVersion("0.1.0", "0.3.0"))
 	assert.Equal(t, 1, cmpVersion("0.3.0", "0.2.0"))
 	assert.Equal(t, 0, cmpVersion("0.2", "0.2.0"), "missing parts count as 0")
-	assert.Equal(t, 0, cmpVersion("v0.2.0", "0.2.0"))
-	assert.Equal(t, 1, cmpVersion("0.10.0", "0.2.0"), "numeric, not lexicographic")
+	assert.Equal(t, 0, cmpVersion("v0.3.0", "0.3.0"))
+	assert.Equal(t, 1, cmpVersion("0.10.0", "0.3.0"), "numeric, not lexicographic")
 }
 
 func TestSyncCopiesTree(t *testing.T) {
 	home := fakeHome(t)
 	var out bytes.Buffer
 	require.NoError(t, Sync(home, false, &out))
-	assert.Contains(t, out.String(), "plugin fabrik missing -> 0.2.0")
-	assert.Equal(t, "0.2.0", InstalledVersion(home))
+	assert.Contains(t, out.String(), "plugin fabrik missing -> 0.3.0")
+	assert.Equal(t, "0.3.0", InstalledVersion(home))
 	assert.False(t, NeedsSync(home))
 	assert.Equal(t, "", Advisory(home))
 	// Spot-check a nested skill file landed with repo content.
@@ -72,7 +72,7 @@ func TestSyncUpToDateIsNoop(t *testing.T) {
 
 	out.Reset()
 	require.NoError(t, Sync(home, false, &out))
-	assert.Contains(t, out.String(), "plugin fabrik 0.2.0 up to date")
+	assert.Contains(t, out.String(), "plugin fabrik 0.3.0 up to date")
 	after, err := os.ReadFile(skillPath)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
@@ -105,8 +105,8 @@ func TestSyncOverwritesStaleCopy(t *testing.T) {
 
 	var out bytes.Buffer
 	require.NoError(t, Sync(home, false, &out))
-	assert.Contains(t, out.String(), "plugin fabrik 0.1.0 -> 0.2.0")
-	assert.Equal(t, "0.2.0", InstalledVersion(home))
+	assert.Contains(t, out.String(), "plugin fabrik 0.1.0 -> 0.3.0")
+	assert.Equal(t, "0.3.0", InstalledVersion(home))
 }
 
 func TestSyncNewerInstalledLeftAlone(t *testing.T) {

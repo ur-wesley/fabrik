@@ -37,7 +37,7 @@
   "pi": {
     "mcpAdapter": "npm:@piarium/pi-mcp-adapter"
   },
-  "agents": ["cursor", "pi", "antigravity", "gemini", "opencode"],
+  "agents": ["cursor", "pi", "antigravity", "gemini", "opencode", "deepseek"],
   "skills": [
     "i-have-adhd",
     "ponytail",
