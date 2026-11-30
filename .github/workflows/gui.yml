@@ -1,22 +1,14 @@
 # CI for the Fabrik Wails v3 + SolidJS desktop GUI.
 #
 # Verifies the frontend (guard, lint/format, typecheck, unit tests) and the Go
-# backend (vet, test). The GUI imports the CLI module via a local replace, so
-# changes under cli/ also trigger this workflow.
+# backend (vet, test) on release tag pushes (v*).
 # Packaging lives in release.yml; this workflow only verifies.
 name: gui
 
 on:
   push:
-    paths:
-      - "gui/**"
-      - "cli/**"
-      - ".github/workflows/gui.yml"
-  pull_request:
-    paths:
-      - "gui/**"
-      - "cli/**"
-      - ".github/workflows/gui.yml"
+    tags:
+      - "v*"
 
 permissions:
   contents: read

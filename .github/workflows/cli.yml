@@ -2,25 +2,8 @@ name: cli
 
 on:
   push:
-    paths:
-      - "cli/**"
-      - ".github/workflows/cli.yml"
-      - "package.json"
-      - "cli/package.json"
-      - "cli/internal/version/package.json"
-      - "npm/**"
-      - "bin/**"
-      - "scripts/sync-versions.mjs"
-  pull_request:
-    paths:
-      - "cli/**"
-      - ".github/workflows/cli.yml"
-      - "package.json"
-      - "cli/package.json"
-      - "cli/internal/version/package.json"
-      - "npm/**"
-      - "bin/**"
-      - "scripts/sync-versions.mjs"
+    tags:
+      - "v*"
 
 permissions:
   contents: read
