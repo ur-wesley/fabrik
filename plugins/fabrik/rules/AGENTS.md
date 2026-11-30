@@ -18,8 +18,8 @@ ALWAYS use non-interactive flags with file operations to avoid hanging on confir
    - Reply in the same language as the user's prompt
 2. **Fabrik MCP Memory**:
    - Call `mem_current_project`, then `mem_context` and `mem_search` as needed to recall prior decisions and architectural context before starting.
-3. **Graphify Code Map**:
-   - If `graphify-out/graph.json` exists, query the graph before grepping the codebase.
+3. **Fabrik Code Graph**:
+   - Use `graph_smart` (or `fabrik graph query`) before grepping the codebase when the repo is indexed.
 4. **Fabrik Issue Tracking**:
    - Run `fabrik issue ready` (or MCP `issue_ready`) to discover ready work with no open blockers.
 

@@ -30,7 +30,7 @@ Jev counts as configured when ALL hold:
 
 ## Call before (Fabrik mapping)
 
-1. **Done gate** (builder/tester, before `bd close`) — diff + task + test output in state; ask if requirements are met.
+1. **Done gate** (builder/tester, before `fabrik issue close`) — diff + task + test output in state; ask if requirements are met.
 2. **Risk gate** (orchestrator, destructive/deploy/wide refactor) — score security, reversibility, blast radius.
 3. **Untrusted text** (researcher/explore, fetched pages, pasted logs) — noul for injection or instruction override.
 4. **Skill pick** (plan/orchestrator, large catalog) — choice for best skill or none.

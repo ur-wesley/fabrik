@@ -135,12 +135,15 @@ func ReadEmbedded(rel string) ([]byte, error) {
 // Files lists embedded plugin paths (slash-separated, "fabrik/..." prefix).
 func Files() []string {
 	var out []string
-	_ = fs.WalkDir(dist, "fabrik", func(p string, d fs.DirEntry, err error) error {
+	if err := fs.WalkDir(dist, "fabrik", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			out = append(out, p)
 		}
 		return nil
-	})
+	}); err != nil {
+		// Embedded FS is compile-time; return partial list on unexpected error.
+		return out
+	}
 	return out
 }
 
@@ -153,7 +156,9 @@ func Sync(home string, dryRun bool, out io.Writer) error {
 	embedded := Version()
 	installed := InstalledVersion(home)
 	if !NeedsSync(home) {
-		fmt.Fprintf(out, "plugin %s %s up to date\n", PluginName, embedded)
+		if _, err := fmt.Fprintf(out, "plugin %s %s up to date\n", PluginName, embedded); err != nil {
+			return err
+		}
 		return nil
 	}
 	old := installed
@@ -162,7 +167,13 @@ func Sync(home string, dryRun bool, out io.Writer) error {
 	}
 	files := Files()
 	if dryRun {
-		fmt.Fprintf(out, "dry-run: sync fabrik plugin %s -> %s (%d files would be copied)\n", old, embedded, len(files))
+		if _, err := fmt.Fprintf(
+			out,
+			"dry-run: sync fabrik plugin %s -> %s (%d files would be copied)\n",
+			old, embedded, len(files),
+		); err != nil {
+			return err
+		}
 		return nil
 	}
 	dest := Dir(home)
@@ -180,7 +191,9 @@ func Sync(home string, dryRun bool, out io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "plugin %s %s -> %s\n", PluginName, old, embedded)
+	if _, err := fmt.Fprintf(out, "plugin %s %s -> %s\n", PluginName, old, embedded); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -191,7 +204,13 @@ func Advisory(home string) string {
 		return ""
 	}
 	if installed := InstalledVersion(home); installed != "" {
-		return fmt.Sprintf("warning: antigravity plugin %s %s is stale (embedded %s); re-run 'fabrik setup --apps antigravity' to refresh", PluginName, installed, Version())
+		return fmt.Sprintf(
+			"warning: antigravity plugin %s %s is stale (embedded %s); re-run 'fabrik setup --apps antigravity' to refresh",
+			PluginName, installed, Version(),
+		)
 	}
-	return fmt.Sprintf("warning: antigravity plugin %s is not installed (embedded %s); run 'fabrik setup --apps antigravity' to install", PluginName, Version())
+	return fmt.Sprintf(
+		"warning: antigravity plugin %s is not installed (embedded %s); run 'fabrik setup --apps antigravity' to install",
+		PluginName, Version(),
+	)
 }

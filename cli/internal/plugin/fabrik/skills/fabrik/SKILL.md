@@ -11,7 +11,7 @@ Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, 
 
 1. ADHD output: next action first, numbered steps, Done/Next at end.
 2. Memory via Fabrik MCP: `mem_current_project`, then `mem_context` / `mem_search` when needed.
-3. Code map: `graph_explore` when the repo is indexed (Fabrik graph).
+3. Code map: `graph_smart` when the repo is indexed (Fabrik graph).
 4. Work queue: `issue_ready` (or `fabrik issue ready`) for unblocked work.
 
 ## Commands
@@ -31,7 +31,7 @@ Fabrik is the cross-platform AI workflow for Cursor, OpenCode, Pi, Antigravity, 
 |-------|------|
 | Issues | Fabrik (`fabrik issue ready/show/claim/close`) - dependency-aware tasks, atomic claim |
 | Memory | Fabrik MCP (`mem_current_project`, `mem_context`, `mem_search`, `mem_save`, `mem_session_summary`) |
-| Code map | Fabrik graph (`graph_explore`) - structural map, indexed per repo |
+| Code map | Fabrik graph (`graph_smart`) - structural map, indexed per repo |
 | Pi MCP | `@piarium/pi-mcp-adapter` |
 
 No `bun`/`uv` requirement. Jev (`noul`/`choice`/`score`/`evaluate`) is optional — decision gates only when configured.
