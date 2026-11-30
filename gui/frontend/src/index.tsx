@@ -1,13 +1,21 @@
 import { render } from 'solid-js/web';
-import { FabrikGuiRoot } from './components/fabrik-gui-root';
-import { initTheme } from './lib/theme';
+import { hydrateGuiPersistence } from './core/gui-persistence';
 import './index.css';
 
-// Before render: sets data-theme so the first paint uses the saved System/Light/Dark choice.
-initTheme();
+async function bootstrap(): Promise<void> {
+  await hydrateGuiPersistence();
+  const [{ initTheme }, { FabrikGuiRoot }] = await Promise.all([
+    import('./lib/theme'),
+    import('./components/fabrik-gui-root'),
+  ]);
 
-const root = document.querySelector('#root');
+  // Before render: sets data-theme so the first paint uses the saved System/Light/Dark choice.
+  initTheme();
 
-if (root) {
-  render(() => <FabrikGuiRoot />, root);
+  const root = document.querySelector('#root');
+  if (root) {
+    render(() => <FabrikGuiRoot />, root);
+  }
 }
+
+void bootstrap();

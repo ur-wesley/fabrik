@@ -1,13 +1,4 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  onMount,
-  Show,
-  untrack,
-  type JSX,
-} from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { Badge } from '../../components/ui/badge';
 import { Input } from '../../components/ui/input';
 import { PopoverAnchor, PopoverContent, PopoverRoot } from '../../components/ui/popover';
@@ -66,10 +57,14 @@ export function WikiSearchBox(props: WikiSearchBoxProps): JSX.Element {
   };
 
   // Hits belong to one repo, so the search starts over when the repo changes.
-  createEffect(() => {
-    void props.repo;
-    untrack(clearSearch);
-  });
+  createEffect(
+    on(
+      () => props.repo,
+      () => {
+        clearSearch();
+      },
+    ),
+  );
 
   // Keep the keyboard-selected option scrolled into view inside the popover list.
   createEffect(() => {
@@ -246,6 +241,7 @@ export function WikiSearchBox(props: WikiSearchBoxProps): JSX.Element {
               listboxEl = el;
             }}
             id={listboxId}
+            // guard-allow no-role-widgets: custom combobox listbox keeps input-focus arrow-key nav; Listbox primitive would steal focus
             role="listbox"
             aria-label="Wiki search results"
           >

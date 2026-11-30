@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { GitDiffSnapshot } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { api } from '../../lib/api';
+import { trackSignals } from '../../lib/utils';
 import {
   createAsyncDecisionPreset,
   createConfirmGatePreset,
@@ -138,7 +139,7 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
     const sc = scope();
     const r = repo();
     const ignoreWs = prefsStore.prefs().ignoreWhitespace;
-    void ignoreWs;
+    trackSignals(ignoreWs);
     discardGate.disarm();
     if (sc !== 'job' && r !== '') {
       void refreshGitDiff();

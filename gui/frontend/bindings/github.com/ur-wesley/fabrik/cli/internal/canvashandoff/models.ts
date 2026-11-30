@@ -17,17 +17,17 @@ export interface CompileOut {
 }
 
 export interface ContextPacket {
+    "decision"?: DecisionGuardrail | null;
+    "parent_feature"?: FeatureContext | null;
     "thought_id": string;
     "board_id": string;
     "project_id": string;
     "repo_path"?: string;
-    "lineage": LineageThought[] | null;
-    "decision"?: DecisionGuardrail | null;
-    "archived_branches": ArchivedBranch[] | null;
-    "parent_feature"?: FeatureContext | null;
-    "todo": TodoSpec;
-    "verified_file_refs": VerifiedRef[] | null;
     "issue_status"?: string;
+    "lineage": LineageThought[] | null;
+    "archived_branches": ArchivedBranch[] | null;
+    "verified_file_refs": VerifiedRef[] | null;
+    "todo": TodoSpec;
 }
 
 export interface DecisionGuardrail {
@@ -40,19 +40,19 @@ export interface DecisionGuardrail {
 
 export interface ExecuteResult {
     "markdown": string;
-    "packet": ContextPacket;
     "suggested_command": string;
-    "dispatched": boolean;
     "session_id"?: string;
     "provider"?: string;
     "model"?: string;
+    "packet": ContextPacket;
+    "dispatched": boolean;
 }
 
 export interface FeatureContext {
+    "issue_id"?: string | null;
     "id": string;
     "title": string;
     "body": string;
-    "issue_id"?: string | null;
 }
 
 export interface IssueStatusEntry {
@@ -84,9 +84,9 @@ export interface TodoSpec {
 }
 
 export interface VerifiedRef {
-    "ref": string;
-    "verified": boolean;
     "context360"?: graph$0.C360Result | null;
     "smart"?: graph$0.SmartResult | null;
+    "ref": string;
     "skip_reason"?: string;
+    "verified": boolean;
 }

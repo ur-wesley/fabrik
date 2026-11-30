@@ -1,6 +1,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_EDITOR_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -79,8 +80,8 @@ export interface EditorPrefsStore {
   readonly setCustomCommand: (command: string) => void;
 }
 
-export function useEditorPrefs(): EditorPrefsStore {
-  const loaded = loadZodPersistedOrLegacy({
+function loadInitialEditorPrefs(): EditorPrefs {
+  return loadZodPersistedOrLegacy({
     config: EDITOR_PREFS_CONFIG,
     fallback: defaultEditorPrefs,
     parseLegacy: (rawJson) => {
@@ -88,7 +89,13 @@ export function useEditorPrefs(): EditorPrefsStore {
       return parsed.success ? normalizeEditorPrefs(parsed.data) : null;
     },
   });
-  const [prefs, setPrefs] = createSignal<EditorPrefs>(loaded);
+}
+
+export function useEditorPrefs(): EditorPrefsStore {
+  const [prefs, setPrefs] = createSignal<EditorPrefs>(loadInitialEditorPrefs());
+  onExternalSettingsReload(() => {
+    setPrefs(loadInitialEditorPrefs());
+  });
   const persist = (next: EditorPrefs): void => {
     setPrefs(next);
     saveZodPersisted(EDITOR_PREFS_CONFIG, next);

@@ -14,19 +14,19 @@ export type EditorInfo = launcher$0.EditorInfo;
  * FilePreview is a bounded snippet preview for hover cards.
  */
 export interface FilePreview {
-    "path": string;
+    "preview_kind": string;
     "abs_path": string;
-    "exists": boolean;
-    "is_dir": boolean;
-    "size_bytes": number;
+    "preview_base64"?: string;
+    "snippet": string;
+    "path": string;
     "language": string;
     "mime_type": string;
-    "preview_kind": string;
-    "start_line": number;
     "end_line": number;
+    "start_line": number;
+    "size_bytes": number;
     "total_lines": number;
-    "snippet": string;
-    "preview_base64"?: string;
+    "is_dir": boolean;
+    "exists": boolean;
     "binary": boolean;
     "truncated": boolean;
 }
@@ -50,12 +50,12 @@ export interface NotificationRequest {
 export interface RepoBinaryContent {
     "path": string;
     "abs_path": string;
-    "exists": boolean;
-    "is_dir": boolean;
-    "size_bytes": number;
     "mime_type": string;
     "preview_kind": string;
     "data_base64": string;
+    "size_bytes": number;
+    "exists": boolean;
+    "is_dir": boolean;
     "too_large": boolean;
 }
 
@@ -63,18 +63,18 @@ export interface RepoBinaryContent {
  * RepoFileContent carries full (bounded) read-only file contents for the in-app viewer.
  */
 export interface RepoFileContent {
-    "path": string;
-    "abs_path": string;
-    "exists": boolean;
-    "is_dir": boolean;
-    "size_bytes": number;
-    "language": string;
     "mime_type": string;
-    "preview_kind": string;
-    "focus_line": number;
-    "focus_col": number;
-    "line_count": number;
+    "abs_path": string;
     "content": string;
+    "path": string;
+    "preview_kind": string;
+    "language": string;
+    "focus_col": number;
+    "size_bytes": number;
+    "focus_line": number;
+    "line_count": number;
+    "is_dir": boolean;
+    "exists": boolean;
     "binary": boolean;
     "truncated": boolean;
 }

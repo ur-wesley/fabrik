@@ -106,6 +106,14 @@ function isExplicitMockAllowed(): boolean {
   }
 }
 
+function isProdBuild(): boolean {
+  try {
+    return import.meta.env.PROD;
+  } catch {
+    return false;
+  }
+}
+
 export function toApiError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
@@ -122,7 +130,12 @@ function isBindingServiceFailure(error: unknown): boolean {
     return true;
   }
   const msg = describeBackendError(error);
-  return /failed \(/i.test(msg) || /unknown flag/i.test(msg) || /unknown command/i.test(msg);
+  return (
+    /failed \(/i.test(msg) ||
+    /unknown flag/i.test(msg) ||
+    /unknown command/i.test(msg) ||
+    /returned empty response/i.test(msg)
+  );
 }
 
 function backendUnreachable(method: string, bindingError: unknown): Error {
@@ -164,7 +177,7 @@ export async function callBackend<T>(
   const strictNoMock =
     mockFallback === undefined ||
     NO_MOCK_METHODS.has(method) ||
-    (isWailsRuntime() && !isExplicitMockAllowed());
+    ((isWailsRuntime() || isProdBuild()) && !isExplicitMockAllowed());
   if (strictNoMock) {
     setMock(false);
     throw backendUnreachable(method, bindingError);

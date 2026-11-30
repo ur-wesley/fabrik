@@ -11,10 +11,10 @@ import * as canvasstore$0 from "../canvasstore/models.js";
  * signals_json storage by later D02/commit steps.
  */
 export interface Classification {
-    "reversibility": string;
-    "confidence": number;
-    "reasons": string[] | null;
     "signals": { [_ in string]?: any } | null;
+    "reversibility": string;
+    "reasons": string[] | null;
+    "confidence": number;
 }
 
 /**
@@ -33,11 +33,11 @@ export interface CommitResult {
  * recommended answer and confidence for one QuestionField.
  */
 export interface FieldRecommendation {
+    "probabilities"?: { [_ in string]?: number } | null;
     "key": string;
     "recommended_value"?: string;
     "recommended_values"?: string[] | null;
     "confidence"?: number;
-    "probabilities"?: { [_ in string]?: number } | null;
 }
 
 /**
@@ -45,18 +45,18 @@ export interface FieldRecommendation {
  */
 export interface ModelTestResult {
     "model_key": string;
-    "ok": boolean;
-    "latency_ms": number;
     "message"?: string;
+    "latency_ms": number;
+    "ok": boolean;
 }
 
 /**
  * OptionScoreSuggestion is one suggested criterion score from a decision model.
  */
 export interface OptionScoreSuggestion {
+    "scores": { [_ in string]?: number } | null;
     "branch_id": string;
     "label": string;
-    "scores": { [_ in string]?: number } | null;
 }
 
 /**
@@ -72,7 +72,7 @@ export interface OptionTotal {
  * QuestionRecommendation holds per-field recommendations for a QuestionRequest.
  */
 export interface QuestionRecommendation {
+    "fields": { [_ in string]?: FieldRecommendation } | null;
     "question_id": string;
     "model_key"?: string;
-    "fields": { [_ in string]?: FieldRecommendation } | null;
 }

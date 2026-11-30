@@ -26,6 +26,10 @@ export function AutoLink(boardID: string, dryRun: boolean): $CancellablePromise<
     return $Call.ByID(1910507578, boardID, dryRun);
 }
 
+export function CompressionStatus(): $CancellablePromise<$models.CanvasCompressionStatus | null> {
+    return $Call.ByID(1103163035);
+}
+
 export function CreateBoard(projectID: string, title: string): $CancellablePromise<$models.CanvasBoard | null> {
     return $Call.ByID(3319732551, projectID, title);
 }
@@ -188,6 +192,10 @@ export function MostRecentProject(): $CancellablePromise<$models.CanvasProject |
 
 export function MoveThoughtToBranch(id: string, branchID: string): $CancellablePromise<$models.CanvasThought | null> {
     return $Call.ByID(2099135588, id, branchID);
+}
+
+export function MoveThoughtsToBoard(ids: string[] | null, destBoardID: string): $CancellablePromise<$models.CanvasThought[] | null> {
+    return $Call.ByID(242535517, ids, destBoardID);
 }
 
 export function PromotePlan(boardID: string, winnerBranchID: string, specJSON: string): $CancellablePromise<$models.CanvasPromoteResult | null> {

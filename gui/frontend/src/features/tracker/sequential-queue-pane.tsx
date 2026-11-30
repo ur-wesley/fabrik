@@ -1,9 +1,11 @@
 import { RowButton } from '../../components/ui/row-button';
 import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
+import { IconButton } from '../../components/ui/icon-button';
 import { Button } from '../../components/ui/button';
+import { runStatusTone, toneDotClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import {
   formatElapsedFromStart,
@@ -34,19 +36,7 @@ export interface SequentialQueuePaneProps {
 }
 
 function statusDot(status: string): string {
-  if (status === 'running') {
-    return 'bg-success animate-pulse';
-  }
-  if (status === 'queued') {
-    return 'bg-warning';
-  }
-  if (status === 'failed') {
-    return 'bg-danger';
-  }
-  if (status === 'done') {
-    return 'bg-success';
-  }
-  return 'bg-muted';
+  return toneDotClass(runStatusTone(status)) + (status === 'running' ? ' animate-pulse' : '');
 }
 
 function runStatusVariant(
@@ -226,84 +216,68 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
           </span>
           <span class="flex shrink-0 items-center">
             <Show when={allowReorder}>
-              <ActionTipButton
+              <IconButton
+                icon="i-mdi-chevron-up"
                 label={`Move ${job.id} up`}
-                ariaLabel={`Move ${job.id} up`}
                 disabled={job.status !== 'queued' || local.busy}
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onMoveStandalone(job.id, -1);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <span class="i-mdi-chevron-up size-4" aria-hidden="true" />
-              </ActionTipButton>
-              <ActionTipButton
+              />
+              <IconButton
+                icon="i-mdi-chevron-down"
                 label={`Move ${job.id} down`}
-                ariaLabel={`Move ${job.id} down`}
                 disabled={job.status !== 'queued' || local.busy}
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onMoveStandalone(job.id, 1);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <span class="i-mdi-chevron-down size-4" aria-hidden="true" />
-              </ActionTipButton>
+              />
             </Show>
             <Show when={(job.thought_id ?? '') !== ''}>
-              <ActionTipButton
-                label="Open chat"
-                ariaLabel={`Open chat for ${job.id}`}
+              <IconButton
+                icon="i-mdi-chat-outline"
+                label={`Open chat for ${job.id}`}
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onOpenChat?.(job);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-              >
-                <span class="i-mdi-chat-outline size-4" aria-hidden="true" />
-              </ActionTipButton>
+              />
             </Show>
             <Show when={job.status === 'running' || job.status === 'queued'}>
-              <ActionTipButton
+              <IconButton
+                icon="i-mdi-close"
                 label={`Cancel ${job.id}`}
-                ariaLabel={`Cancel ${job.id}`}
+                variant="danger"
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onCancel(job.id);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger-bg hover:text-danger"
-              >
-                <span class="i-mdi-close size-4" aria-hidden="true" />
-              </ActionTipButton>
+              />
             </Show>
             <Show
               when={job.status === 'failed' || job.status === 'cancelled' || job.status === 'done'}
             >
-              <ActionTipButton
+              <IconButton
+                icon="i-mdi-refresh"
                 label={job.status === 'done' ? 'Re-run job' : 'Retry from this step'}
-                ariaLabel={`Retry ${job.id}`}
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onRetryJob(job);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-              >
-                <span class="i-mdi-refresh size-4" aria-hidden="true" />
-              </ActionTipButton>
+              />
             </Show>
             <Show when={job.status !== 'running' && job.status !== 'queued'}>
-              <ActionTipButton
-                label="Remove job"
-                ariaLabel={`Remove ${job.id}`}
+              <IconButton
+                icon="i-mdi-trash-can-outline"
+                label={`Remove ${job.id}`}
+                variant="danger"
                 onClick={(event) => {
                   event.stopPropagation();
                   local.onDelete(job.id);
                 }}
-                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger-bg hover:text-danger"
-              >
-                <span class="i-mdi-trash-can-outline size-4" aria-hidden="true" />
-              </ActionTipButton>
+              />
             </Show>
           </span>
         </div>
@@ -315,7 +289,7 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
     <div class="min-h-0 flex-1 overflow-y-auto">
       <Show
         when={local.runs.length > 0 || local.standalone.length > 0}
-        fallback={<EmptyState icon="i-mdi-tray-outline" title="Queue is empty" />}
+        fallback={<EmptyState icon="i-mdi-tray" title="Queue is empty" />}
       >
         <div class="flex flex-col divide-y divide-card-line">
           <For each={local.runs}>

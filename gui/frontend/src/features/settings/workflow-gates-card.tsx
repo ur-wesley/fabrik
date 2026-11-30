@@ -13,6 +13,12 @@ const MODE_OPTIONS: readonly SelectFieldOption[] = FLOW_MODES.map((mode) => ({
   label: MODE_LABEL[mode],
 }));
 
+const FLOW_BAR_OPTIONS: readonly SelectFieldOption[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'always', label: 'Always' },
+  { value: 'never', label: 'Never' },
+];
+
 const TYPE2_RANGE = { min: 50, max: 100 } as const;
 const AUTO_BUILD_RANGE = { min: 1, max: 20 } as const;
 const COUNTDOWN_RANGE = { min: 0, max: 30 } as const;
@@ -77,6 +83,24 @@ export function WorkflowGatesCard(props: { readonly class?: string }): JSX.Eleme
             options={MODE_OPTIONS}
             aria-label="Default workflow mode"
             data-testid="workflow-default-mode"
+            class="w-40"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Build flow bar"
+          hint="Auto shows the stage bar only once a chat has a plan, pending changes or runs."
+          searchKeywords="build flow bar stage bar visibility auto always never"
+        >
+          <SelectField
+            value={store.prefs().flowBar}
+            onChange={(value) => {
+              if (value === 'auto' || value === 'always' || value === 'never') {
+                store.update({ flowBar: value });
+              }
+            }}
+            options={FLOW_BAR_OPTIONS}
+            aria-label="Build flow bar"
+            data-testid="workflow-flow-bar"
             class="w-40"
           />
         </SettingRow>

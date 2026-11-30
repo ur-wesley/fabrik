@@ -6,13 +6,13 @@
 import * as json$0 from "../../../../../../encoding/json/models.js";
 
 export interface DiscoveredServer {
+    "env"?: { [_ in string]?: string } | null;
+    "headers"?: { [_ in string]?: string } | null;
     "name": string;
     "transport": string;
     "source": string;
-    "command"?: string[] | null;
     "url"?: string;
-    "env"?: { [_ in string]?: string } | null;
-    "headers"?: { [_ in string]?: string } | null;
+    "command"?: string[] | null;
     "enabled": boolean;
 }
 
@@ -32,14 +32,14 @@ export interface MCPTool {
     "name": string;
     "title"?: string;
     "description": string;
+    "resource_uri"?: string;
     "input_schema": json$0.RawMessage;
     "read_only"?: boolean;
     "destructive"?: boolean;
-    "resource_uri"?: string;
 }
 
 export interface MCPToolResult {
-    "content": MCPContent[] | null;
     "structured_content"?: any;
+    "content": MCPContent[] | null;
     "is_error": boolean;
 }

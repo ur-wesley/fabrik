@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
+import { FastTip } from '../../../components/ui/action-tooltip';
 import { IconButton } from '../../../components/ui/icon-button';
 import { cn } from '../../../lib/utils';
 import {
@@ -41,6 +42,12 @@ export interface FlowStageBarProps {
   readonly notes: readonly GateNote[];
   readonly onOpenCanvas: () => void;
   readonly onOpenTracker: () => void;
+  /** True when the thread has a plan root, so "Show on Canvas" can act. */
+  readonly hasRoot: boolean;
+  /** True when the thread has runs or jobs, so "Open Tracker" can act. */
+  readonly hasRuns: boolean;
+  /** Hides the build flow bar for this thread (overflow menu). */
+  readonly onHide: () => void;
   /** Opens the Why panel on the current gate (driven by `/why`). */
   readonly whyOpen?: boolean;
 }
@@ -264,32 +271,6 @@ export function FlowStageBar(props: FlowStageBarProps): JSX.Element {
     <div class="flex shrink-0 flex-col border-b border-line-subtle bg-sunken/45 text-meta">
       <div class="flex items-center gap-2 px-3 py-1.5">
         <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <DropdownMenuRoot placement="bottom-start">
-            <DropdownMenuTrigger class="inline-flex shrink-0 items-center gap-1 rounded-pill bg-fg/6 px-2 py-0.5 text-muted transition-colors hover:bg-fg/10 hover:text-fg focus:outline-none">
-              {MODE_LABEL[props.view.mode]}
-              <span class="i-mdi-chevron-down size-3" aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent class="min-w-44">
-              <DropdownMenuRadioGroup
-                value={props.view.mode}
-                onChange={(value) => {
-                  if (isFlowMode(value)) {
-                    props.onMode(value);
-                  }
-                }}
-              >
-                <For each={FLOW_MODES}>
-                  {(mode) => (
-                    <DropdownMenuRadioItem value={mode}>{MODE_LABEL[mode]}</DropdownMenuRadioItem>
-                  )}
-                </For>
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem iconClass="i-mdi-restore" onSelect={() => props.onMode(null)}>
-                Use default
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenuRoot>
           <Index each={props.view.gates}>
             {(gate, index) => (
               <>
@@ -346,25 +327,64 @@ export function FlowStageBar(props: FlowStageBarProps): JSX.Element {
               </>
             )}
           </Show>
-          <IconButton
-            label="Show on Canvas"
-            icon="i-mdi-graph-outline"
-            size="sm"
-            onClick={() => props.onOpenCanvas()}
-          />
-          <IconButton
-            label="Open Tracker"
-            icon="i-mdi-format-list-checks"
-            size="sm"
-            onClick={() => props.onOpenTracker()}
-          />
-          <IconButton
-            label="Stage history"
-            icon="i-mdi-history"
-            size="sm"
-            active={historyOpen()}
-            onClick={() => setHistoryOpen(!historyOpen())}
-          />
+          <Show when={props.hasRoot}>
+            <IconButton
+              label="Show on Canvas"
+              icon="i-mdi-graph-outline"
+              size="sm"
+              onClick={() => props.onOpenCanvas()}
+            />
+          </Show>
+          <Show when={props.hasRuns}>
+            <IconButton
+              label="Open Tracker"
+              icon="i-mdi-format-list-checks"
+              size="sm"
+              onClick={() => props.onOpenTracker()}
+            />
+          </Show>
+          <DropdownMenuRoot placement="bottom-end">
+            <FastTip label="Flow options">
+              <DropdownMenuTrigger
+                aria-label="Flow options"
+                class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg focus:outline-none"
+              >
+                <span class="i-mdi-dots-horizontal size-4" aria-hidden="true" />
+              </DropdownMenuTrigger>
+            </FastTip>
+            <DropdownMenuContent class="min-w-48">
+              <div class="px-2 py-1 text-muted">Mode: {MODE_LABEL[props.view.mode]}</div>
+              <DropdownMenuRadioGroup
+                value={props.view.mode}
+                onChange={(value) => {
+                  if (isFlowMode(value)) {
+                    props.onMode(value);
+                  }
+                }}
+              >
+                <For each={FLOW_MODES}>
+                  {(mode) => (
+                    <DropdownMenuRadioItem value={mode}>{MODE_LABEL[mode]}</DropdownMenuRadioItem>
+                  )}
+                </For>
+              </DropdownMenuRadioGroup>
+              <DropdownMenuItem iconClass="i-mdi-restore" onSelect={() => props.onMode(null)}>
+                Use default
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Show when={props.notes.length > 0}>
+                <DropdownMenuItem
+                  iconClass="i-mdi-history"
+                  onSelect={() => setHistoryOpen(!historyOpen())}
+                >
+                  Stage history
+                </DropdownMenuItem>
+              </Show>
+              <DropdownMenuItem iconClass="i-mdi-eye-off-outline" onSelect={() => props.onHide()}>
+                Hide build flow
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenuRoot>
         </div>
       </div>
       <Show when={whyView()}>

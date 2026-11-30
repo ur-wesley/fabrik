@@ -3,7 +3,14 @@ import type { CanvasChatAgentId, ThinkingLevel } from '../../types/canvas';
 import type { TerminalShellProfile } from '../../types/terminal';
 import type { OverviewSubroute, Screen } from '../../types/workspace';
 
-export type PaletteMode = 'all' | 'actions' | 'threads' | 'issues' | 'files' | 'memory';
+export type PaletteMode =
+  | 'all'
+  | 'actions'
+  | 'projects'
+  | 'threads'
+  | 'issues'
+  | 'files'
+  | 'memory';
 
 export type PaletteSubPage = 'root' | 'models' | 'agents' | 'thinking' | 'branches' | 'boards';
 
@@ -29,6 +36,14 @@ export interface CommandPaletteThread {
   readonly thoughtTitle?: string;
   readonly lastMessageAt?: string;
   readonly working?: boolean;
+}
+
+export interface CommandPaletteProject {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string;
+  /** True when the project is already open as a workspace tab. */
+  readonly open: boolean;
 }
 
 export interface CommandPaletteModel {
@@ -74,11 +89,14 @@ export function parsePaletteInput(
   }
   const trimmed = raw.trimStart();
   if (explicitMode !== 'all') {
-    const stripped = trimmed.replace(/^[>@#/?]\s*/u, '');
+    const stripped = trimmed.replace(/^[>~@#/?]\s*/u, '');
     return { mode: explicitMode, search: stripped.trim(), captureBody: null };
   }
   if (trimmed.startsWith('>')) {
     return { mode: 'actions', search: trimmed.slice(1).trim(), captureBody: null };
+  }
+  if (trimmed.startsWith('~')) {
+    return { mode: 'projects', search: trimmed.slice(1).trim(), captureBody: null };
   }
   if (trimmed.startsWith('@')) {
     return { mode: 'threads', search: trimmed.slice(1).trim(), captureBody: null };
@@ -104,6 +122,7 @@ export interface PaletteModeChip {
 export const PALETTE_MODE_CHIPS: readonly PaletteModeChip[] = [
   { id: 'all', prefix: '', label: 'All' },
   { id: 'actions', prefix: '>', label: 'Actions' },
+  { id: 'projects', prefix: '~', label: 'Projects' },
   { id: 'threads', prefix: '@', label: 'Chats' },
   { id: 'issues', prefix: '#', label: 'Issues' },
   { id: 'files', prefix: '/', label: 'Files' },
@@ -134,6 +153,7 @@ export interface CommandPaletteProps {
   readonly activeScreen?: Screen;
   readonly boardId?: string | null;
   readonly repoPath?: string | null;
+  readonly projects?: readonly CommandPaletteProject[];
   readonly nodes?: readonly CommandPaletteNode[];
   readonly issues?: readonly CommandPaletteIssue[];
   readonly threads?: readonly CommandPaletteThread[];
@@ -153,6 +173,8 @@ export interface CommandPaletteProps {
   readonly onSelectNode?: (id: string) => void;
   readonly onSelectIssue?: (id: string) => void;
   readonly onSelectThread?: (boardId: string, sessionId: string) => void;
+  readonly onSelectProject?: (path: string) => void;
+  readonly onOpenProjectPicker?: () => void;
   readonly onSelectFile?: (filePath: string) => void;
   readonly onRevealFileInExplorer?: (filePath: string) => void;
   readonly onOpenFileInEditor?: (filePath: string) => void;
@@ -189,5 +211,6 @@ export interface CommandPaletteProps {
   readonly rightWorkbenchTabs?: readonly WorkbenchTab[];
   readonly shells?: readonly TerminalShellProfile[];
   readonly onOpenShell?: (shell: TerminalShellProfile) => void;
+  readonly onOpenAbout?: () => void;
   readonly onReload?: () => void;
 }

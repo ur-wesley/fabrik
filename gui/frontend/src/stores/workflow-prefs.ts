@@ -6,6 +6,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_WORKFLOW_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -13,8 +14,11 @@ import {
 } from '../lib/decision-machine';
 import type { FlowMode } from '../features/chats/build-flow/flow-gates';
 
+export type FlowBarDefault = 'auto' | 'always' | 'never';
+
 export interface WorkflowPrefs {
   readonly defaultMode: FlowMode;
+  readonly flowBar: FlowBarDefault;
   readonly type2Threshold: number;
   readonly autoBuildMaxTasks: number;
   readonly countdownSec: number;
@@ -22,6 +26,7 @@ export interface WorkflowPrefs {
 
 export const DEFAULT_WORKFLOW_PREFS: WorkflowPrefs = {
   defaultMode: 'guided',
+  flowBar: 'auto',
   type2Threshold: 70,
   autoBuildMaxTasks: 3,
   countdownSec: 5,
@@ -43,9 +48,12 @@ function clampInt(
 }
 
 const FlowModeSchema = z.enum(['manual', 'guided', 'autopilot']);
+const FlowBarDefaultSchema = z.enum(['auto', 'always', 'never']);
 
 const WorkflowPrefsSchema = z.object({
   defaultMode: FlowModeSchema,
+  // Optional on disk so payloads saved before this field existed still load.
+  flowBar: FlowBarDefaultSchema.optional().default(DEFAULT_WORKFLOW_PREFS.flowBar),
   type2Threshold: z.number().finite(),
   autoBuildMaxTasks: z.number().finite(),
   countdownSec: z.number().finite(),
@@ -56,8 +64,10 @@ export function normalizeWorkflowPrefs(raw: unknown): WorkflowPrefs {
   const parsed = z.record(z.string(), z.unknown()).safeParse(raw);
   const rec: Readonly<Record<string, unknown>> = parsed.success ? parsed.data : {};
   const mode = FlowModeSchema.safeParse(rec['defaultMode']);
+  const flowBar = FlowBarDefaultSchema.safeParse(rec['flowBar']);
   return {
     defaultMode: mode.success ? mode.data : DEFAULT_WORKFLOW_PREFS.defaultMode,
+    flowBar: flowBar.success ? flowBar.data : DEFAULT_WORKFLOW_PREFS.flowBar,
     type2Threshold: clampInt(
       rec['type2Threshold'],
       TYPE2_THRESHOLD_RANGE,
@@ -89,15 +99,21 @@ const WORKFLOW_PREFS_CONFIG: PersistenceConfig<'ready', WorkflowPrefs> = {
   contextSchema: WorkflowPrefsSchema,
 };
 
-function createWorkflowPrefsStoreInner(): WorkflowPrefsStore {
-  const initial = normalizeWorkflowPrefs(
+function loadInitialWorkflowPrefs(): WorkflowPrefs {
+  return normalizeWorkflowPrefs(
     loadZodPersistedOrLegacy({
       config: WORKFLOW_PREFS_CONFIG,
       fallback: () => DEFAULT_WORKFLOW_PREFS,
       parseLegacy: (raw) => normalizeWorkflowPrefs(raw),
     }),
   );
-  const [prefs, setPrefsSignal] = createSignal<WorkflowPrefs>(initial);
+}
+
+function createWorkflowPrefsStoreInner(): WorkflowPrefsStore {
+  const [prefs, setPrefsSignal] = createSignal<WorkflowPrefs>(loadInitialWorkflowPrefs());
+  onExternalSettingsReload(() => {
+    setPrefsSignal(loadInitialWorkflowPrefs());
+  });
 
   return {
     prefs,

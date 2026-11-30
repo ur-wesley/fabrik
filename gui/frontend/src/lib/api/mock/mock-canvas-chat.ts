@@ -1,4 +1,9 @@
 import { boolArg, rawStrArg, strArg } from './helpers';
+import {
+  MOCK_PROVIDER_VERSIONS_STATE,
+  mockSessionToolsResponse,
+  runMockProviderAction,
+} from './mock-canvas-chat-tools';
 import { GATE_ORDER, type GateVerdict } from '../../../features/chats/build-flow/flow-gates';
 
 function mockProviderDefaults() {
@@ -102,6 +107,8 @@ const MOCK_CONFIG = () => ({
     score_scale_max: 5,
     auto_score_options_with_model: true,
   },
+  compression: { in_enabled: false, in_mode: 'smart_max', out_enabled: false, out_mode: 'full' },
+  rtk: { enabled: true, auto_rewrite_workflows: true, ultra_compact: false, binary_path: '' },
 });
 
 const MOCK_CODEX = {
@@ -145,6 +152,7 @@ function mockSessionFields(overrides: {
   readonly agent?: string;
   readonly access_mode?: string;
   readonly archived_at?: string;
+  readonly tools_config_json?: string;
 }) {
   const now = new Date().toISOString();
   return {
@@ -161,6 +169,17 @@ function mockSessionFields(overrides: {
     title: overrides.title ?? '',
     tokens_in: 0,
     tokens_out: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_usd: 0,
+    last_context_tokens: 0,
+    last_input_tokens: 0,
+    last_output_tokens: 0,
+    last_reasoning_tokens: 0,
+    last_cache_read_tokens: 0,
+    last_cache_write_tokens: 0,
+    tools_config_json: overrides.tools_config_json ?? '{}',
     created_at: now,
     last_message_at: now,
     message_count: 0,
@@ -176,125 +195,6 @@ const mockChatSend = (args: readonly unknown[]) => {
     replies: [`mock reply to: ${message}`],
   };
 };
-
-const mockProviderVersionsState = [
-  {
-    provider: 'opencode',
-    binary: 'opencode',
-    resolved_path: 'opencode',
-    installed: true,
-    installed_version: '2.4.1',
-    installed_raw: 'opencode v2.4.1',
-    latest_version: '2.4.2',
-    update_available: true,
-    status: 'update_available',
-    install_source: 'Bun',
-    install_method: 'Bun (opencode upgrade --method bun)',
-    manual_command: 'opencode upgrade --method bun',
-    can_install: false,
-    can_update: true,
-    checked_at: new Date().toISOString(),
-  },
-  {
-    provider: 'cursor',
-    binary: 'cursor-agent',
-    resolved_path: 'cursor-agent',
-    installed: true,
-    installed_version: '2026.11.22-e9042b2',
-    installed_raw: '2026.11.22-e9042b2',
-    latest_version: '2026.11.22-e9042b2',
-    update_available: false,
-    status: 'up_to_date',
-    install_source: 'Official CLI',
-    install_method: 'cursor-agent update',
-    manual_command: 'cursor-agent update',
-    can_install: false,
-    can_update: true,
-    checked_at: new Date().toISOString(),
-  },
-  {
-    provider: 'antigravity',
-    binary: 'agy',
-    resolved_path: '',
-    installed: false,
-    installed_version: '',
-    installed_raw: '',
-    latest_version: '1.5.18',
-    update_available: false,
-    status: 'not_installed',
-    install_source: 'Official installer',
-    install_method: 'Official install script',
-    manual_command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
-    can_install: true,
-    can_update: false,
-    checked_at: new Date().toISOString(),
-  },
-  {
-    provider: 'claude',
-    binary: 'claude',
-    resolved_path: 'claude',
-    installed: true,
-    installed_version: '2.1.63',
-    installed_raw: '2.1.63 (Claude Code)',
-    latest_version: '2.1.332',
-    update_available: true,
-    status: 'update_available',
-    install_source: 'WinGet',
-    install_method: 'WinGet (Anthropic.ClaudeCode)',
-    manual_command:
-      'winget upgrade --id Anthropic.ClaudeCode -e --accept-source-agreements --accept-package-agreements',
-    can_install: false,
-    can_update: true,
-    checked_at: new Date().toISOString(),
-  },
-];
-
-function runMockProviderAction(provider: string) {
-  const idx = mockProviderVersionsState.findIndex((item) => item.provider === provider);
-  const current = idx >= 0 ? mockProviderVersionsState[idx] : undefined;
-  if (current === undefined) {
-    return {
-      provider,
-      action: 'install',
-      success: false,
-      error: `unknown provider ${provider}`,
-      status: {
-        provider,
-        binary: provider,
-        installed: false,
-        update_available: false,
-        status: 'unknown',
-        can_install: false,
-        can_update: false,
-        checked_at: new Date().toISOString(),
-      },
-    };
-  }
-  const action = current.installed ? 'update' : 'install';
-  const prev = current.installed_version;
-  const next = {
-    ...current,
-    resolved_path: current.resolved_path || current.binary,
-    installed: true,
-    installed_version: current.latest_version || current.installed_version || '1.0.0',
-    installed_raw: current.latest_version || current.installed_raw || '1.0.0',
-    update_available: false,
-    status: 'up_to_date',
-    can_install: false,
-    can_update: true,
-    checked_at: new Date().toISOString(),
-  };
-  mockProviderVersionsState[idx] = next;
-  return {
-    provider,
-    action,
-    success: true,
-    previous_version: prev,
-    current_version: next.installed_version,
-    output: `Mock ${action} ${provider} -> ${next.installed_version}`,
-    status: next,
-  };
-}
 
 export const CANVAS_CHAT_MOCK_HANDLERS = {
   CanvasChatSetThinking: (args: readonly unknown[]) => {
@@ -443,7 +343,7 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     ],
   }),
   CanvasACPDiscovery: () =>
-    mockProviderVersionsState.map((item) => ({
+    MOCK_PROVIDER_VERSIONS_STATE.map((item) => ({
       provider: item.provider,
       binary: item.binary,
       installed: item.installed,
@@ -460,13 +360,13 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
       available_models: [...MOCK_MODELS],
     })),
   CanvasCheckProviderVersions: (_args: readonly unknown[]) =>
-    mockProviderVersionsState.map((item) => ({ ...item, checked_at: new Date().toISOString() })),
+    MOCK_PROVIDER_VERSIONS_STATE.map((item) => ({ ...item, checked_at: new Date().toISOString() })),
   CanvasInstallOrUpdateProvider: (args: readonly unknown[]) =>
     runMockProviderAction(strArg(args, 0, 'opencode')),
   CanvasUpdateAllProviders: () =>
-    mockProviderVersionsState
-      .filter((item) => item.installed && item.update_available)
-      .map((item) => runMockProviderAction(item.provider)),
+    MOCK_PROVIDER_VERSIONS_STATE.filter((item) => item.installed && item.update_available).map(
+      (item) => runMockProviderAction(item.provider),
+    ),
   CanvasGetConfig: MOCK_CONFIG,
   CanvasResetConfig: MOCK_CONFIG,
   CanvasSaveConfig: () => MOCK_CONFIG(),
@@ -493,6 +393,14 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
       agent: strArg(args, 4, 'canvas'),
       thinking_level: rawStrArg(args, 5) || undefined,
       access_mode: strArg(args, 6, 'full'),
+      tools_config_json: strArg(args, 7, '{}'),
+    }),
+  CanvasChatGetSessionTools: (args: readonly unknown[]) =>
+    mockSessionToolsResponse(rawStrArg(args, 0)),
+  CanvasChatSetSessionTools: (args: readonly unknown[]) =>
+    mockSessionFields({
+      id: strArg(args, 0, 'cas-mock'),
+      tools_config_json: strArg(args, 2, '{}'),
     }),
   CanvasChatWarmup: () => undefined,
   CanvasChatSend: mockChatSend,

@@ -1,4 +1,5 @@
 import { RowButton } from '../../components/ui/row-button';
+import { Button } from '../../components/ui/button';
 import { createEffect, createMemo, For, Show, splitProps, untrack, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { AgentStreamConsole } from '../../components/agent-stream/agent-stream-console';
@@ -25,10 +26,10 @@ import { InteractivePermissionCard, InteractiveQuestionCard } from './interactiv
 import { clampThinkingLevelForModel } from './model-picker-data';
 import { appliedEventIds, collectLatestPendingPatches } from './build-flow/pending-patches';
 import { useChatFlow } from './build-flow/use-chat-flow';
-import { FlowStageBar } from './build-flow/flow-stage-bar';
+import { ChatFlowBars } from './build-flow/chat-flow-bars';
 import { BUILD_STAGE_LABEL, type BuildStage } from './build-flow/build-flow-model';
 import { STAGE_PLACEHOLDER, turnEnded, useStageAgent } from './build-flow/stage-agent';
-import { useAutoAnchor } from './build-flow/auto-anchor';
+import { threadWroteCanvas, useAutoAnchor } from './build-flow/auto-anchor';
 import {
   buildFlowForSlashId,
   slashSubmitDecision,
@@ -68,9 +69,14 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     'onAutoTitle',
     'onBoardMutated',
     'onOpenThought',
+    'draftToolsConfigJSON',
+    'onClearDraftTools',
     'onSessionCreated',
+    'onSessionUpdated',
     'onStreamingChange',
     'onEventsSnapshot',
+    'onLiveUsageSnapshot',
+    'onModelsSnapshot',
     'onJumpAnchorReady',
     'onActiveOutlineChange',
   ]);
@@ -98,10 +104,15 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     sessionTitle: () => local.sessionTitle,
     scopeThoughtIds: () => local.scopeThoughtIds,
     initialAgent: () => local.initialAgent,
+    draftToolsConfigJSON: () => local.draftToolsConfigJSON ?? '{}',
+    onClearDraftTools: () => local.onClearDraftTools?.(),
     onSessionCreated: (bid, session) => local.onSessionCreated(bid, session),
+    onSessionUpdated: () => local.onSessionUpdated,
     onAutoTitle: () => local.onAutoTitle,
     onBoardMutated: () => local.onBoardMutated,
     onEventsSnapshot: () => local.onEventsSnapshot,
+    onLiveUsageSnapshot: () => local.onLiveUsageSnapshot,
+    onModelsSnapshot: () => local.onModelsSnapshot,
     onThinkingChange: (next) => handleThinkingChangeFn(next),
     onAgentChange: (next) => handleAgentChangeFn(next),
     onAccessModeChange: (next) => handleAccessModeChangeFn(next),
@@ -125,6 +136,14 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     },
     acceptPlan: () => handleAcceptPlanFn(),
     switchAgent: (agent) => switchAgent(agent),
+    compact: () => local.compact === true,
+    intent: () => {
+      if (state.turnCount() === 0) {
+        return false;
+      }
+      const agent = state.agent();
+      return agent === 'architect' || agent === 'dispatch' || threadWroteCanvas(state.events());
+    },
   });
   const { flow, view, runStep } = chatFlow;
 
@@ -278,17 +297,13 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
         onCopyTranscript={() => void actions.handleCopyTranscript()}
         onRegenerateTitle={() => void actions.handleRegenerateTitle()}
         onOpenThought={local.onOpenThought}
+        flowSuggest={chatFlow.tier() === 'suggest'}
+        flowBarShown={chatFlow.tier() === 'full' || chatFlow.tier() === 'done'}
+        onStartFlow={chatFlow.startFlow}
+        onDismissFlowSuggest={chatFlow.dismissSuggest}
+        onToggleFlowBar={chatFlow.toggleBar}
       />
-      <Show when={local.sessionId !== null && local.compact !== true}>
-        <FlowStageBar
-          view={view()}
-          pending={chatFlow.autopilot.pending()}
-          busy={state.sending() || actions.acceptingPlan()}
-          notes={chatFlow.flowPrefs.prefs().notes}
-          {...chatFlow.stageBar}
-          whyOpen={chatFlow.whyOpen()}
-        />
-      </Show>
+      <ChatFlowBars chatFlow={chatFlow} busy={state.sending() || actions.acceptingPlan()} />
       <Show when={state.loadError() !== null}>
         <p
           role="alert"
@@ -405,7 +420,9 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
                 />
               )}
             </For>
-            <ChangeSetCard />
+            <Show when={local.homeMode === true}>
+              <ChangeSetCard />
+            </Show>
             <ChatComposer
               boardId={local.boardId}
               repoPath={local.repoPath ?? null}
@@ -474,14 +491,14 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
                     {normalizeCanvasACPProvider(entry.provider)} provider offline — fallback models
                     only.
                   </span>
-                  {/* guard-allow raw-button: inline text link styled as body copy */}
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => appActions.openSettings('provider')}
-                    class="cursor-pointer font-medium text-accent-text underline-offset-2 hover:underline"
+                    class="h-auto gap-1 px-1 py-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
                   >
                     Install in Settings
-                  </button>
+                  </Button>
                 </p>
               )}
             </For>

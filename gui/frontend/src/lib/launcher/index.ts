@@ -16,14 +16,29 @@ export {
 export {
   FABRIK_DROP_MIME,
   FABRIK_FILE_REF_MIME,
+  FABRIK_POINTER_DROP_EVENT,
   WAILS_FILES_DROPPED_EVENT,
   buildRepoFileRefPayload,
+  extractCopyableSourcesFromDataTransfer,
   extractDroppedEntriesFromDataTransfer,
   isExternalIntakeDrag,
   parseWailsFilesDroppedEvent,
+  repoFileDragAttrs,
+  resolveRepoFileDragPath,
+  startRepoFileDrag,
   subscribeWailsFilesDropped,
+  type PointerFileDropDetail,
+  type RepoFileDragAttrs,
+  type ResolvedRepoFileDragPath,
   type WailsFilesDroppedPayload,
 } from './drop-intake';
+export {
+  PointerFileDragOverlay,
+  attachPointerFileDrag,
+  createPointerDropBinder,
+  parsePointerFileDropDetail,
+  type PointerDragState,
+} from './pointer-file-drag';
 export {
   ansiSegmentClass,
   parseAnsiSpans,

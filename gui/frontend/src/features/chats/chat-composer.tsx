@@ -1,11 +1,14 @@
 import { Show, createMemo, createSignal, createUniqueId, type JSX } from 'solid-js';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { IconButton } from '../../components/ui/icon-button';
 import { Textarea } from '../../components/ui/textarea';
+import { createPointerDropBinder } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import type { CanvasAccessMode, CanvasChatAgentId, CanvasProjectFile } from '../../types/canvas';
 import { AccessModePopover } from './access-mode-popover';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { CompressionPopover } from './compression-popover';
 import type { ChatAttachment } from './chat-attachments';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import type { FlowSlashCommand, SlashSubmitDecision } from './slash-commands';
@@ -167,6 +170,23 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     ctrl.handleComposerKeyDown(event);
   };
 
+  const bindComposerPointerDrop = createPointerDropBinder((detail) => {
+    const repoClean = (props.repoPath ?? '').trim().replace(/[\\/]+$/u, '');
+    const repoNorm = repoClean.replaceAll('\\', '/');
+    const mentions = detail.sources.map((src) => {
+      const srcNorm = src.replaceAll('\\', '/');
+      if (repoNorm !== '' && srcNorm.toLowerCase().startsWith(`${repoNorm.toLowerCase()}/`)) {
+        return `@${srcNorm.slice(repoNorm.length + 1)}`;
+      }
+      return `@${srcNorm}`;
+    });
+    if (mentions.length === 0) {
+      return;
+    }
+    const sep = props.draft === '' || /\s$/u.test(props.draft) ? '' : ' ';
+    props.onDraftChange(`${props.draft}${sep}${mentions.join(' ')} `);
+  });
+
   return (
     <div class="pointer-events-none mx-auto w-full max-w-3xl px-4 pb-2.5 pt-1">
       <form
@@ -189,7 +209,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         <div
           ref={(el) => {
             surfaceRef = el;
+            bindComposerPointerDrop(el);
           }}
+          data-drop-zone="chat-composer"
           onDragOver={(event) => {
             event.preventDefault();
             setDragActive(true);
@@ -239,44 +261,48 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             onRemoveAttachment={props.onRemoveAttachment}
           />
 
-          <label class="sr-only" for="chats-composer-input">
-            Message
-          </label>
-          <div class="relative">
-            <ComposerMentionHighlight
-              draft={props.draft}
-              knownPaths={knownPaths()}
-              scrollTop={scrollTop()}
-            />
-            <Textarea
-              ref={(element) => {
-                textareaRef = element;
-              }}
-              id="chats-composer-input"
-              variant="bare"
-              spellcheck={false}
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={overlayOpen()}
-              aria-controls={overlayOpen() ? listboxId : undefined}
-              aria-activedescendant={activeOptionId()}
-              rows={1}
-              value={props.draft}
-              placeholder={props.placeholder ?? 'Ask Canvas…'}
-              onPaste={(event) => ctrl.handlePaste(event)}
-              class="relative max-h-48 min-h-7 text-transparent caret-fg selection:bg-accent/25 selection:text-transparent"
-              onInput={(event) => {
-                props.onDraftChange(event.currentTarget.value);
-                autoGrow(event.currentTarget);
-                setScrollTop(event.currentTarget.scrollTop);
-                ctrl.setMenuIndex(0);
-              }}
-              onScroll={(event) => {
-                setScrollTop(event.currentTarget.scrollTop);
-              }}
-              onKeyDown={handleEditorKeyDown}
-            />
-          </div>
+          <FormField
+            label="Message"
+            for="chats-composer-input"
+            labelClass="sr-only"
+            class="contents"
+          >
+            <div class="relative">
+              <ComposerMentionHighlight
+                draft={props.draft}
+                knownPaths={knownPaths()}
+                scrollTop={scrollTop()}
+              />
+              <Textarea
+                ref={(element) => {
+                  textareaRef = element;
+                }}
+                id="chats-composer-input"
+                variant="bare"
+                spellcheck={false}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={overlayOpen()}
+                aria-controls={overlayOpen() ? listboxId : undefined}
+                aria-activedescendant={activeOptionId()}
+                rows={1}
+                value={props.draft}
+                placeholder={props.placeholder ?? 'Ask Canvas…'}
+                onPaste={(event) => ctrl.handlePaste(event)}
+                class="relative max-h-48 min-h-7 text-transparent caret-fg selection:bg-accent/25 selection:text-transparent"
+                onInput={(event) => {
+                  props.onDraftChange(event.currentTarget.value);
+                  autoGrow(event.currentTarget);
+                  setScrollTop(event.currentTarget.scrollTop);
+                  ctrl.setMenuIndex(0);
+                }}
+                onScroll={(event) => {
+                  setScrollTop(event.currentTarget.scrollTop);
+                }}
+                onKeyDown={handleEditorKeyDown}
+              />
+            </div>
+          </FormField>
 
           <div class="flex flex-nowrap items-center gap-1">
             <div class="flex shrink-0 items-center gap-0.5">
@@ -311,6 +337,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 disabled={composerBusy()}
                 onCloseFocusInput={focusInput}
               />
+              <CompressionPopover disabled={composerBusy()} onCloseFocusInput={focusInput} />
             </div>
 
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">

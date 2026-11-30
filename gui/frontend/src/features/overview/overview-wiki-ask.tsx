@@ -5,6 +5,7 @@ import type {
   SearchHit,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/wiki/models';
 import { RichMarkdown } from '../../components/markdown/rich-markdown';
+import { trackSignals } from '../../lib/utils';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -113,8 +114,7 @@ export function WikiAskPanel(props: WikiAskPanelProps): JSX.Element {
   createEffect(() => {
     const count = local.turns.length;
     const lastStatus = local.turns.at(-1)?.status;
-    void count;
-    void lastStatus;
+    trackSignals(count, lastStatus);
     if (scrollEl !== undefined) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
     }

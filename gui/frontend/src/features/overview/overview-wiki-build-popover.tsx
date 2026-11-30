@@ -126,7 +126,9 @@ export function WikiBuildPopover(props: WikiBuildPopoverProps): JSX.Element {
         onInteractOutside={(e) => {
           if (
             e.target instanceof Element &&
-            e.target.closest('[role="dialog"], [role="listbox"]') !== null
+            /* guard-allow no-role-widgets: selector string probes nested dialog/listbox, not a widget role */ e.target.closest(
+              '[role="dialog"], [role="listbox"]',
+            ) !== null
           ) {
             e.preventDefault();
           }

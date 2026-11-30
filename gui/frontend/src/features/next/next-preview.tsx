@@ -162,7 +162,7 @@ function IssuePreview(props: {
           <Badge variant="default">P{issue().priority}</Badge>
         </FastTip>
       </div>
-      <h4 class="m-0 text-sm font-semibold leading-snug text-fg">{issue().title}</h4>
+      <h4 class="m-0 text-body font-semibold leading-snug text-fg">{issue().title}</h4>
       <Show when={props.loading}>
         <p class="text-meta italic">Loading issue detail…</p>
       </Show>
@@ -232,7 +232,7 @@ function DropPreview(props: {
         <SectionLabel class="flex-1">Drop · {drop().kind}</SectionLabel>
         <Badge variant="warning">{drop().status}</Badge>
       </div>
-      <p class="whitespace-pre-wrap text-sm leading-relaxed text-fg">{drop().body}</p>
+      <p class="whitespace-pre-wrap text-body leading-relaxed text-fg">{drop().body}</p>
       <Show
         when={props.suggestion !== null}
         fallback={<EmptyState variant="compact" title="No AI suggestion yet — run AI Triage" />}

@@ -77,6 +77,18 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       score_scale_max: 5,
       auto_score_options_with_model: true,
     },
+    compression: {
+      in_enabled: false,
+      in_mode: 'smart_max',
+      out_enabled: false,
+      out_mode: 'full',
+    },
+    rtk: {
+      enabled: true,
+      auto_rewrite_workflows: true,
+      ultra_compact: false,
+      binary_path: '',
+    },
   };
 }
 
@@ -142,6 +154,18 @@ export interface SaveRequestShape {
       readonly score_scale_min: number;
       readonly score_scale_max: number;
       readonly auto_score_options_with_model: boolean;
+    };
+    readonly compression: {
+      readonly in_enabled: boolean;
+      readonly in_mode: string;
+      readonly out_enabled: boolean;
+      readonly out_mode: string;
+    };
+    readonly rtk: {
+      readonly enabled: boolean;
+      readonly auto_rewrite_workflows: boolean;
+      readonly ultra_compact: boolean;
+      readonly binary_path: string;
     };
   };
   readonly api_key_updates: Record<string, string>;
@@ -217,6 +241,18 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
         score_scale_min: config.rubric?.score_scale_min ?? 1,
         score_scale_max: config.rubric?.score_scale_max ?? 5,
         auto_score_options_with_model: config.rubric?.auto_score_options_with_model ?? true,
+      },
+      compression: {
+        in_enabled: config.compression?.in_enabled ?? false,
+        in_mode: config.compression?.in_mode ?? 'smart_max',
+        out_enabled: config.compression?.out_enabled ?? false,
+        out_mode: config.compression?.out_mode ?? 'full',
+      },
+      rtk: {
+        enabled: config.rtk?.enabled ?? true,
+        auto_rewrite_workflows: config.rtk?.auto_rewrite_workflows ?? true,
+        ultra_compact: config.rtk?.ultra_compact ?? false,
+        binary_path: config.rtk?.binary_path ?? '',
       },
     },
     api_key_updates: {},

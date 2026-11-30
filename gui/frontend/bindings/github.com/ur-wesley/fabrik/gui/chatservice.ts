@@ -58,6 +58,10 @@ export function GetSession(id: string): $CancellablePromise<$models.CanvasACPSes
     return $Call.ByID(3954836575, id);
 }
 
+export function GetSessionTools(sessionID: string, repoPath: string): $CancellablePromise<canvasapi$0.ChatSessionToolsState | null> {
+    return $Call.ByID(3169259582, sessionID, repoPath);
+}
+
 export function History(sessionID: string, limit: number): $CancellablePromise<$models.CanvasChatMessage[] | null> {
     return $Call.ByID(2781216029, sessionID, limit);
 }
@@ -126,6 +130,10 @@ export function SetScope(sessionID: string, scopeJSON: string): $CancellableProm
     return $Call.ByID(1731703375, sessionID, scopeJSON);
 }
 
+export function SetSessionTools(sessionID: string, repoPath: string, toolsConfigJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(3986030970, sessionID, repoPath, toolsConfigJSON);
+}
+
 export function SetThinking(sessionID: string, thinkingLevel: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(2020971785, sessionID, thinkingLevel);
 }
@@ -136,6 +144,10 @@ export function Start(boardID: string, provider: string, model: string, scopeJSO
 
 export function StartWithOptions(boardID: string, provider: string, model: string, scopeJSON: string, agent: string, thinkingLevel: string, accessMode: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(2727790661, boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode);
+}
+
+export function StartWithToolsOptions(boardID: string, provider: string, model: string, scopeJSON: string, agent: string, thinkingLevel: string, accessMode: string, toolsConfigJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(1844319010, boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode, toolsConfigJSON);
 }
 
 export function UpdateAllProviders(): $CancellablePromise<$models.CanvasProviderActionResult[] | null> {

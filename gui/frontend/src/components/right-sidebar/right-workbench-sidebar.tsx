@@ -24,7 +24,8 @@ import {
 import type { Screen } from '../../types/workspace';
 import { DiffInspector } from '../diff-inspector/diff-inspector';
 import { Sidebar } from '../layout/sidebar';
-import { ActionTipButton, FastTip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { ScopedErrorBoundary } from '../scoped-error-boundary';
 import { TerminalSurfaceArea } from '../../features/terminal/terminal-surface-area';
 import { WorkbenchChecksPanel } from './workbench-checks-panel';
@@ -180,15 +181,15 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
         local.class,
       )}
     >
-      <ActionTipButton
+      <IconButton
         label="Expand Right Workbench"
-        kbd={hotkeys.format('workspace.toggleWorkbench', { emptyAsBlank: true }) || undefined}
-        ariaLabel="Expand Right Workbench"
+        shortcut={hotkeys.format('workspace.toggleWorkbench', { emptyAsBlank: true }) || undefined}
+        aria-label="Expand Right Workbench"
         onClick={() => workbench.toggleForScreen(local.screen)}
         class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/60 hover:text-fg"
       >
         <span class="i-mdi-chevron-left size-4" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
 
       <div class="my-0.5 h-px w-5 bg-line" />
 
@@ -238,14 +239,14 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
 
       <div class="flex-1" />
 
-      <ActionTipButton
+      <IconButton
         label="Hide sidebar rail completely"
-        ariaLabel="Hide sidebar rail"
+        aria-label="Hide sidebar rail"
         onClick={() => workbench.hideRailForScreen(local.screen)}
         class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/60 hover:text-fg"
       >
         <span class="i-mdi-close size-3.5" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
     </div>
   );
 
@@ -319,27 +320,27 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
               </Tabs>
 
               <Show when={screenPrefs().activeTab === 'diff'}>
-                <ActionTipButton
+                <IconButton
                   label="Fullscreen Diff Review"
-                  ariaLabel="Fullscreen Diff Review"
+                  aria-label="Fullscreen Diff Review"
                   onClick={local.onToggleFullscreenDiff}
                   class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/60 hover:text-fg"
                 >
                   <span class="i-mdi-fullscreen size-3.5" aria-hidden="true" />
-                </ActionTipButton>
+                </IconButton>
               </Show>
 
-              <ActionTipButton
+              <IconButton
                 label="Minimize Right Sidebar"
-                kbd={
+                shortcut={
                   hotkeys.format('workspace.toggleWorkbench', { emptyAsBlank: true }) || undefined
                 }
-                ariaLabel="Minimize Right Sidebar"
+                aria-label="Minimize Right Sidebar"
                 onClick={() => workbench.minimizeForScreen(local.screen)}
                 class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/60 hover:text-fg"
               >
                 <span class="i-mdi-chevron-right size-4" aria-hidden="true" />
-              </ActionTipButton>
+              </IconButton>
             </PaneHeader>
 
             <div class="flex min-h-0 flex-1 flex-col overflow-hidden">

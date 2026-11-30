@@ -290,6 +290,17 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     opts.setSelectedIds(new Set([id]));
   };
 
+  const selectSubtree = (ids: readonly string[]): void => {
+    if (ids.length === 0 || opts.connectMode()) {
+      return;
+    }
+    opts.setSelectedEdgeId(null);
+    opts.setSplitOpen(false);
+    opts.setSelectedId(ids[0] ?? null);
+    opts.setSelectedIds(new Set(ids));
+    opts.setActivePanelTab('node');
+  };
+
   const toggleSelect = (id: string): void => {
     if (opts.connectMode()) {
       void handleConnectPick(id);
@@ -327,6 +338,7 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     deleteSelectedNodes,
     clearCanvasBoard,
     selectSingle,
+    selectSubtree,
     toggleSelect,
     clearSelection,
     selectEdge,

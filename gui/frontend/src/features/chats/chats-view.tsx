@@ -17,6 +17,8 @@ import { createAppHotkey } from '../../lib/hotkeys';
 import { cn } from '../../lib/utils';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
+import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
+import type { ChatCenterModel } from './use-chat-center-state';
 import {
   CHAT_CONTEXT_PANE_ID,
   CHAT_THREAD_LIST_PANE_ID,
@@ -74,6 +76,10 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   const [activeEvents, setActiveEvents] = createSignal<readonly AgentStreamEvent[]>([]);
   const [activeEventsSessionId, setActiveEventsSessionId] = createSignal<string | null>(null);
   const [activeStreaming, setActiveStreaming] = createSignal(false);
+  const [activeLiveUsage, setActiveLiveUsage] = createSignal<ChatLiveUsageSnapshot | null>(null);
+  const [activeLiveUsageSessionId, setActiveLiveUsageSessionId] = createSignal<string | null>(null);
+  const [activeModels, setActiveModels] = createSignal<readonly ChatCenterModel[]>([]);
+  const [draftToolsConfigJSON, setDraftToolsConfigJSON] = createSignal('{}');
   const [activeOutlineAnchorId, setActiveOutlineAnchorId] = createSignal<string | null>(null);
   let jumpToChatAnchor: ((anchorId: string) => void) | null = null;
 
@@ -188,13 +194,21 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onDelete={vm.handleDelete}
             onRename={vm.handleRename}
             onAutoTitle={vm.handleAutoTitle}
+            draftToolsConfigJSON={draftToolsConfigJSON()}
+            onClearDraftTools={() => setDraftToolsConfigJSON('{}')}
             onSessionCreated={vm.handleSessionCreated}
+            onSessionUpdated={vm.handleSessionUpdated}
             onStreamingChange={vm.markWorking}
             onEventsSnapshot={(sid, evs, isStreaming) => {
               setActiveEventsSessionId(sid);
               setActiveEvents(evs);
               setActiveStreaming(isStreaming);
             }}
+            onLiveUsageSnapshot={(sid, usage) => {
+              setActiveLiveUsageSessionId(sid);
+              setActiveLiveUsage(usage);
+            }}
+            onModelsSnapshot={(models) => setActiveModels(models)}
             onJumpAnchorReady={(jump) => {
               jumpToChatAnchor = jump;
             }}
@@ -214,6 +228,12 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             thread={vm.selectedThread()}
             events={activeEventsSessionId() === vm.selectedSessionId() ? activeEvents() : undefined}
             streaming={activeEventsSessionId() === vm.selectedSessionId() && activeStreaming()}
+            models={activeModels()}
+            liveUsage={
+              activeLiveUsageSessionId() === vm.selectedSessionId() ? activeLiveUsage() : null
+            }
+            draftToolsConfigJSON={draftToolsConfigJSON()}
+            onDraftToolsConfigChange={setDraftToolsConfigJSON}
             activeOutlineAnchorId={activeOutlineAnchorId()}
             onJumpToOutline={(anchorId) => jumpToChatAnchor?.(anchorId)}
             collapsed={rightCollapsed()}

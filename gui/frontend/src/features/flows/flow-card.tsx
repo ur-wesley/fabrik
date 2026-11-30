@@ -2,6 +2,7 @@ import { For, Show, splitProps, type JSX } from 'solid-js';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
+import { runStatusTone, toneTextClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import {
   portsForKind,
@@ -47,15 +48,6 @@ const statusRing: Record<WorkflowStepStatus, string> = {
   failed: 'border-danger',
   waiting_human: 'border-warning ring-2 ring-warning/40',
   skipped: 'opacity-60',
-};
-
-const statusBadgeColor: Record<WorkflowStepStatus, string> = {
-  pending: 'text-muted',
-  running: 'text-accent-text',
-  passed: 'text-success',
-  failed: 'text-danger',
-  waiting_human: 'text-warning',
-  skipped: 'text-muted',
 };
 
 function portDotClass(port: string): string {
@@ -261,7 +253,7 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
             <div
               class={cn(
                 'mt-1.5 flex items-center justify-between gap-1 text-label',
-                statusBadgeColor[st()],
+                toneTextClass(runStatusTone(st())),
               )}
             >
               <span>{st().replace('_', ' ')}</span>

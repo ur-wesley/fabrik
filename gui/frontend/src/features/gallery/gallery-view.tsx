@@ -1,4 +1,5 @@
 import { For, type JSX } from 'solid-js';
+import { Button } from '../../components/ui/button';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import { isThemePref, resolvedTheme, setThemePref, themePref } from '../../lib/theme';
@@ -79,14 +80,14 @@ export function GalleryView(): JSX.Element {
       >
         <For each={SECTION_LINKS}>
           {(link) => (
-            // guard-allow raw-button: in-page section jump link, styled as inline text
-            <button
-              type="button"
-              class="rounded-control px-2 text-meta text-muted hover:bg-fg/6 hover:text-fg"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => scrollToSection(link.id)}
+              class="h-auto px-2 py-1 text-meta"
             >
               {link.label}
-            </button>
+            </Button>
           )}
         </For>
       </nav>

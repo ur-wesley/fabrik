@@ -1,4 +1,4 @@
-import { For, Show, createMemo, onMount, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, onMount, splitProps, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -41,6 +41,14 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
 
   onMount(() => {
     void store.ensureInitialized();
+  });
+
+  createEffect(() => {
+    const currentRepo = repo();
+    const active = activeTab();
+    if (currentRepo !== '' && active !== null) {
+      void store.ensureInitialized().then(() => store.wakeTabIfDormant(currentRepo, active.id));
+    }
   });
 
   createTabHotkeys({
@@ -184,15 +192,24 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
                       fallback={
                         <Show when={panes()[0]}>
                           {(sid) => (
-                            <GhosttySurface
-                              sessionId={sid()}
-                              repoPath={repo()}
-                              active={isTabActive()}
-                              focused={isTabActive()}
-                              onFocusPane={() => store.focusPane(repo(), tabId, sid())}
-                              onRestart={() => void store.restartSession(repo(), tabId, sid())}
-                              onOpenFile={local.onOpenFile}
-                            />
+                            <Show
+                              when={!sid().startsWith('dormant:')}
+                              fallback={
+                                <div class="flex flex-1 items-center justify-center text-meta text-muted">
+                                  Restoring terminal session…
+                                </div>
+                              }
+                            >
+                              <GhosttySurface
+                                sessionId={sid()}
+                                repoPath={repo()}
+                                active={isTabActive()}
+                                focused={isTabActive()}
+                                onFocusPane={() => store.focusPane(repo(), tabId, sid())}
+                                onRestart={() => void store.restartSession(repo(), tabId, sid())}
+                                onOpenFile={local.onOpenFile}
+                              />
+                            </Show>
                           )}
                         </Show>
                       }
@@ -205,15 +222,24 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
                       >
                         <For each={panes()}>
                           {(sid) => (
-                            <GhosttySurface
-                              sessionId={sid}
-                              repoPath={repo()}
-                              active={isTabActive()}
-                              focused={isTabActive() && tab()?.focusedSessionId === sid}
-                              onFocusPane={() => store.focusPane(repo(), tabId, sid)}
-                              onRestart={() => void store.restartSession(repo(), tabId, sid)}
-                              onOpenFile={local.onOpenFile}
-                            />
+                            <Show
+                              when={!sid.startsWith('dormant:')}
+                              fallback={
+                                <div class="flex flex-1 items-center justify-center text-meta text-muted">
+                                  Restoring terminal session…
+                                </div>
+                              }
+                            >
+                              <GhosttySurface
+                                sessionId={sid}
+                                repoPath={repo()}
+                                active={isTabActive()}
+                                focused={isTabActive() && tab()?.focusedSessionId === sid}
+                                onFocusPane={() => store.focusPane(repo(), tabId, sid)}
+                                onRestart={() => void store.restartSession(repo(), tabId, sid)}
+                                onOpenFile={local.onOpenFile}
+                              />
+                            </Show>
                           )}
                         </For>
                       </ResizableSplitPane>

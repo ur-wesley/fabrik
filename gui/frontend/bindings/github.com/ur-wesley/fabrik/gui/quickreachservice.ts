@@ -30,6 +30,13 @@ export function ClearRunHistory(stackID: string): $CancellablePromise<void> {
 }
 
 /**
+ * CopyToItemDir copies one or more filesystem paths into a Quick Reach directory shortcut.
+ */
+export function CopyToItemDir(req: $models.QuickReachCopyToDirInput): $CancellablePromise<launcher$0.CopyToDirResult> {
+    return $Call.ByID(2700298235, req);
+}
+
+/**
  * DeleteGroup removes a Quick Reach group and moves its items to ungrouped.
  */
 export function DeleteGroup(groupID: string): $CancellablePromise<void> {

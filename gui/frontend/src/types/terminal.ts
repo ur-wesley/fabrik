@@ -27,6 +27,7 @@ export interface TerminalTab {
   readonly repoPath: string;
   readonly title: string;
   readonly customTitle: boolean;
+  readonly shellId?: string;
   readonly panes: readonly string[];
   readonly splitDirection: TerminalSplitDirection;
   readonly focusedSessionId: string;

@@ -5,32 +5,32 @@
  * AskResult holds a wiki Q&A response with citations.
  */
 export interface AskResult {
+    "provenance": Provenance;
     "question": string;
     "answer": string;
-    "citations": SearchHit[] | null;
     "mode_used": string;
-    "provenance": Provenance;
+    "citations": SearchHit[] | null;
 }
 
 /**
  * BuildResult summarizes a completed wiki build.
  */
 export interface BuildResult {
+    "provenance": Provenance;
     "out_dir": string;
     "site_dir"?: string;
     "mode_used": string;
     "generator": string;
-    "pages_total": number;
-    "pages_written": number;
-    "pages_skipped": number;
-    "pages_failed": number;
+    "warnings"?: string[] | null;
     "pages_updated": number;
+    "pages_failed": number;
+    "pages_skipped": number;
     "pages_reanchored": number;
     "pages_kept": number;
     "capabilities": number;
     "indexed_chunks": number;
-    "provenance": Provenance;
-    "warnings"?: string[] | null;
+    "pages_written": number;
+    "pages_total": number;
     "elapsed_ms": number;
 }
 
@@ -53,28 +53,29 @@ export interface Capability {
  * HeadingLink represents a table-of-contents entry for a wiki page.
  */
 export interface HeadingLink {
-    "level": number;
     "title": string;
     "anchor": string;
+    "level": number;
 }
 
 /**
  * Manifest is the machine-readable wiki catalog stored at <wiki_dir>/manifest.json.
  */
 export interface Manifest {
-    "schema_version": number;
+    "provenance": Provenance;
     "repo_name": string;
     "repo_summary": string;
-    "provenance": Provenance;
+    "site_dir"?: string;
     "pages": PageRecord[] | null;
     "capabilities": Capability[] | null;
-    "site_dir"?: string;
+    "schema_version": number;
 }
 
 /**
  * PageContent is returned by ReadPage for CLI/MCP/GUI consumption.
  */
 export interface PageContent {
+    "provenance": Provenance;
     "slug": string;
     "title": string;
     "kind": string;
@@ -82,52 +83,35 @@ export interface PageContent {
     "markdown": string;
     "body": string;
     "headings"?: HeadingLink[] | null;
-    "stale": boolean;
     "stale_reasons"?: string[] | null;
     "source_files"?: string[] | null;
-    "provenance": Provenance;
+    "stale": boolean;
 }
 
 /**
  * PageRecord describes one generated page in manifest.json.
  */
 export interface PageRecord {
+    "source_hashes"?: { [_ in string]?: string } | null;
     "slug": string;
     "parent_slug"?: string;
     "title": string;
     "dir"?: string;
-
-    /**
-     * index|getting-started|architecture|section|subsystem|development|topic
-     */
     "kind": string;
-
-    /**
-     * relative to wiki dir, e.g. index.md or cli/internal-wiki.md
-     */
     "path": string;
     "summary": string;
-    "order": number;
+    "body_hash"?: string;
     "generator"?: string;
-    "communities"?: number[] | null;
     "processes"?: string[] | null;
     "source_files"?: string[] | null;
-    "source_hashes"?: { [_ in string]?: string } | null;
-
-    /**
-     * BodyHash is the sha256 of the page file as last written by a build; a different on-disk hash means a hand edit.
-     */
-    "body_hash"?: string;
-
-    /**
-     * Edited is set once a hand edit is detected and stays set (across re-anchors and AI edits) until a fresh build.
-     */
-    "edited"?: boolean;
+    "communities"?: number[] | null;
     "focus_questions"?: string[] | null;
     "headings"?: HeadingLink[] | null;
-    "tokens_est": number;
-    "stale"?: boolean;
     "stale_reasons"?: string[] | null;
+    "order": number;
+    "tokens_est": number;
+    "edited"?: boolean;
+    "stale"?: boolean;
 }
 
 /**
@@ -139,11 +123,11 @@ export interface Provenance {
     "git_branch"?: string;
     "git_commit"?: string;
     "git_short_commit"?: string;
-    "git_dirty": boolean;
     "git_describe"?: string;
     "git_remote"?: string;
     "fabrik_version": string;
     "generator": string;
+    "git_dirty": boolean;
 }
 
 /**
@@ -156,40 +140,36 @@ export interface SearchHit {
     "anchor": string;
     "kind": string;
     "snippet": string;
+    "match_kind": string;
     "score": number;
     "fuzzy": boolean;
-
-    /**
-     * exact|fts|fuzzy
-     */
-    "match_kind": string;
 }
 
 /**
  * SearchResult wraps search hits and provenance.
  */
 export interface SearchResult {
+    "provenance": Provenance;
     "query": string;
     "hits": SearchHit[] | null;
     "total": number;
     "stale": boolean;
-    "provenance": Provenance;
 }
 
 /**
  * StatusResult reports live freshness of an existing wiki against current git/workspace files.
  */
 export interface StatusResult {
-    "exists": boolean;
-    "out_dir": string;
-    "site_exists": boolean;
-    "site_dir"?: string;
-    "stale": boolean;
-    "stale_pages": number;
-    "stale_files"?: string[] | null;
-    "pages_total": number;
-    "capabilities": number;
     "current_git": Provenance;
     "generated": Provenance;
+    "out_dir": string;
+    "site_dir"?: string;
+    "stale_files"?: string[] | null;
     "pages"?: PageRecord[] | null;
+    "stale_pages": number;
+    "pages_total": number;
+    "capabilities": number;
+    "exists": boolean;
+    "site_exists": boolean;
+    "stale": boolean;
 }

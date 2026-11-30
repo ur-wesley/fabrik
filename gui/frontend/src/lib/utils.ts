@@ -38,3 +38,6 @@ const twMerge = extendTailwindMerge({
 export function cn(...inputs: readonly ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
+
+/** Documents reactive signal reads inside SolidJS `createEffect`/`createMemo` without `void` expressions. */
+export function trackSignals(..._deps: readonly unknown[]): void {}

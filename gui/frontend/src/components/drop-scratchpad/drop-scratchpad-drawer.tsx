@@ -12,7 +12,7 @@ import {
 } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
-import { subscribeWailsFilesDropped } from '../../lib/launcher';
+import { createPointerDropBinder, subscribeWailsFilesDropped } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import {
   FABRIK_FOCUS_QUICK_REACH,
@@ -26,6 +26,7 @@ import type { QuickReachItem, QuickReachStack } from '../../types/quick-reach';
 import { ResizableSplitPane } from '../layout/resizable-split-pane';
 import { Sidebar } from '../layout/sidebar';
 import { QuickReachCollapsedRail } from '../quick-reach/quick-reach-collapsed-rail';
+import { QuickReachCopyConflictDialog } from '../quick-reach/quick-reach-copy-conflict-dialog';
 import { QuickReachPanel } from '../quick-reach/quick-reach-panel';
 import { FastTip } from '../ui/action-tooltip';
 import { Button } from '../ui/button';
@@ -200,6 +201,13 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
     });
   };
 
+  const bindDropPointerTarget = createPointerDropBinder((detail) => {
+    const bodies = detail.sources.map((f) => `@${f}`);
+    if (bodies.length > 0) {
+      local.onDropItems?.(bodies, 'os-drop', effectiveScopeId());
+    }
+  });
+
   const startEdit = (item: DropItem): void => {
     setEditingId(item.id);
   };
@@ -273,6 +281,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
 
   const renderDropSection = (): JSX.Element => (
     <div
+      ref={bindDropPointerTarget}
       data-file-drop-target="true"
       data-drop-zone="drop-scratchpad"
       onDragOver={handleDragOver}
@@ -344,7 +353,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
               onInput={(event) => setQuery(event.currentTarget.value)}
               placeholder="Filter drops…"
               aria-label="Filter drops"
-              class="h-8 border-line-subtle bg-base/70 text-sm"
+              class="h-8 border-line-subtle bg-base/70 text-body"
             />
             <Show when={query().trim() !== ''}>
               <FastTip label="Clear filter">
@@ -429,6 +438,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
         repoPath={local.repoPath}
         activeProjectLabel={local.activeProjectLabel}
         collapsed={quickReachCollapsed()}
+        showConflictDialog={false}
         onToggleCollapse={() => quickReach.actions.setQuickReachCollapsed(!quickReachCollapsed())}
         onOpenInTerminal={local.onOpenInTerminal}
         onOpenInViewer={local.onOpenInViewer}
@@ -446,6 +456,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
       {...others}
     >
       <div
+        ref={bindDropPointerTarget}
         data-file-drop-target="true"
         data-drop-zone="drop-scratchpad"
         onDragOver={handleDragOver}
@@ -483,25 +494,31 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
   );
 
   return (
-    <Sidebar
-      side="left"
-      mode={useOverlay() ? 'overlay' : 'docked'}
-      open={isOpen()}
-      onOpenChange={local.onOpenChange}
-      defaultSize={280}
-      railWidth={44}
-      modal={useOverlay()}
-      closeOnEscape={useOverlay()}
-      ariaLabel="Drop scratchpad"
-      backdropClass="scrim-blur z-50"
-      class={cn(
-        useOverlay() ? 'surface-floating border-r border-pop-line text-pop-fg' : 'bg-sunken',
-        local.class,
-      )}
-      rail={renderCollapsedRail()}
-      {...others}
-    >
-      {renderPanelBody()}
-    </Sidebar>
+    <>
+      <Sidebar
+        side="left"
+        mode={useOverlay() ? 'overlay' : 'docked'}
+        open={isOpen()}
+        onOpenChange={local.onOpenChange}
+        defaultSize={280}
+        railWidth={44}
+        modal={useOverlay()}
+        closeOnEscape={useOverlay()}
+        ariaLabel="Drop scratchpad"
+        backdropClass="scrim-blur z-50"
+        class={cn(
+          useOverlay() ? 'surface-floating border-r border-pop-line text-pop-fg' : 'bg-sunken',
+          local.class,
+        )}
+        rail={renderCollapsedRail()}
+        {...others}
+      >
+        {renderPanelBody()}
+      </Sidebar>
+      <QuickReachCopyConflictDialog
+        conflict={quickReach.state.pendingCopyConflict()}
+        onResolve={(decision) => void quickReach.actions.resolvePendingCopyConflict(decision)}
+      />
+    </>
   );
 }

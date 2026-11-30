@@ -5,51 +5,62 @@
  * ACPConfig holds agent provider defaults and per-provider overrides.
  */
 export interface ACPConfig {
+    "providers": { [_ in string]?: ACPProviderConfig } | null;
     "default_provider": string;
     "default_agent"?: string;
     "default_access_mode"?: string;
     "timeout_seconds": number;
-    "providers": { [_ in string]?: ACPProviderConfig } | null;
 }
 
 /**
  * ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude).
  */
 export interface ACPProviderConfig {
-    "enabled": boolean;
+    "env": { [_ in string]?: string } | null;
     "binary_path": string;
     "default_model": string;
-    "thinking_enabled": boolean;
     "thinking_level": string;
-    "title_enabled": boolean;
     "title_model": string;
     "model_access"?: string;
     "disabled_models"?: string[] | null;
     "enabled_models"?: string[] | null;
     "extra_args": string[] | null;
-    "env": { [_ in string]?: string } | null;
+    "enabled": boolean;
+    "thinking_enabled": boolean;
+    "title_enabled": boolean;
 }
 
 /**
  * ACPSession is an agent chat session scoped to a board.
  */
 export interface ACPSession {
-    "id": string;
-    "board_id": string;
+    "thinking_level"?: string;
+    "title"?: string;
     "provider": string;
     "model": string;
     "scope_json": string;
     "provider_session_id": string;
-    "thinking_level"?: string;
-    "agent"?: string;
+    "board_id": string;
     "access_mode"?: string;
+    "tools_config_json": string;
     "archived_at"?: string;
-    "title"?: string;
-    "tokens_in": number;
-    "tokens_out": number;
-    "last_turn_at"?: string;
-    "created_at": string;
+    "agent"?: string;
     "last_message_at": string;
+    "created_at": string;
+    "last_turn_at"?: string;
+    "id": string;
+    "cache_read_tokens": number;
+    "cost_usd": number;
+    "last_context_tokens": number;
+    "last_input_tokens": number;
+    "last_output_tokens": number;
+    "last_reasoning_tokens": number;
+    "last_cache_read_tokens": number;
+    "last_cache_write_tokens": number;
+    "cache_write_tokens": number;
+    "reasoning_tokens": number;
+    "tokens_out": number;
+    "tokens_in": number;
     "message_count": number;
 }
 
@@ -82,10 +93,10 @@ export interface Branch {
  * BuildOrchestrationConfig holds default build orchestrator and subagent settings.
  */
 export interface BuildOrchestrationConfig {
-    "default_orchestrator": string;
-    "default_subagents": string[] | null;
-    "fast_subagent_model"?: string;
     "subagent_models"?: { [_ in string]?: string } | null;
+    "default_orchestrator": string;
+    "fast_subagent_model"?: string;
+    "default_subagents": string[] | null;
     "max_retries": number;
 }
 
@@ -93,22 +104,26 @@ export interface BuildOrchestrationConfig {
  * CanvasConfig is the full persisted Canvas sidecar configuration.
  */
 export interface CanvasConfig {
-    "acp": ACPConfig;
-    "build": BuildOrchestrationConfig;
     "decision": DecisionConfig;
-    "classifier": LocalClassifierConfig;
+    "rtk": RTKConfig;
+    "acp": ACPConfig;
+    "compression": CompressionConfig;
+    "build": BuildOrchestrationConfig;
     "rubric": RubricConfig;
+    "classifier": LocalClassifierConfig;
 }
 
 /**
  * CanvasConfigPublic is CanvasConfig with API keys stripped for UI reads.
  */
 export interface CanvasConfigPublic {
-    "acp": ACPConfig;
-    "build": BuildOrchestrationConfig;
     "decision": DecisionConfigPublic;
-    "classifier": LocalClassifierConfig;
+    "rtk": RTKConfig;
+    "acp": ACPConfig;
+    "compression": CompressionConfig;
+    "build": BuildOrchestrationConfig;
     "rubric": RubricConfig;
+    "classifier": LocalClassifierConfig;
 }
 
 /**
@@ -126,21 +141,31 @@ export interface ChatMessage {
 }
 
 /**
+ * CompressionConfig controls opt-in input (trim2) and output (Caveman) compression.
+ */
+export interface CompressionConfig {
+    "in_mode": string;
+    "out_mode": string;
+    "in_enabled": boolean;
+    "out_enabled": boolean;
+}
+
+/**
  * DecisionConfig selects decision models and their API settings.
  */
 export interface DecisionConfig {
+    "models": { [_ in string]?: DecisionModelConfig } | null;
     "default_model": string;
     "auto_fallback_to_local": boolean;
-    "models": { [_ in string]?: DecisionModelConfig } | null;
 }
 
 /**
  * DecisionConfigPublic masks stored API keys.
  */
 export interface DecisionConfigPublic {
+    "models": { [_ in string]?: DecisionModelConfigPublic } | null;
     "default_model": string;
     "auto_fallback_to_local": boolean;
-    "models": { [_ in string]?: DecisionModelConfigPublic } | null;
 }
 
 /**
@@ -148,7 +173,6 @@ export interface DecisionConfigPublic {
  */
 export interface DecisionInput {
     "Reversibility": string;
-    "InfoConfidence": number;
     "WorkingBackwardsJSON": string;
     "CriteriaJSON": string;
     "OptionsJSON": string;
@@ -156,13 +180,13 @@ export interface DecisionInput {
     "DisagreeAndCommit": string;
     "DecidedBy": string;
     "DecidedAt": string;
+    "InfoConfidence": number;
 }
 
 /**
  * DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-1).
  */
 export interface DecisionModelConfig {
-    "enabled": boolean;
     "model_id": string;
     "endpoint": string;
     "api_key_env": string;
@@ -170,37 +194,38 @@ export interface DecisionModelConfig {
     "noul_type1_threshold": number;
     "confidence_floor": number;
     "timeout_ms": number;
+    "enabled": boolean;
 }
 
 /**
  * DecisionModelConfigPublic is returned to clients with secrets masked.
  */
 export interface DecisionModelConfigPublic {
-    "enabled": boolean;
     "model_id": string;
     "endpoint": string;
     "api_key_env": string;
-    "api_key_set": boolean;
     "api_key_preview"?: string;
     "noul_type1_threshold": number;
     "confidence_floor": number;
     "timeout_ms": number;
+    "enabled": boolean;
+    "api_key_set": boolean;
 }
 
 /**
  * DecisionRecord is the Working Backwards / trade-off record for a decision thought.
  */
 export interface DecisionRecord {
+    "selected_branch_id"?: string | null;
+    "decided_at"?: string | null;
     "thought_id": string;
     "reversibility": string;
-    "info_confidence": number;
     "working_backwards_json": string;
     "criteria_json": string;
     "options_json": string;
-    "selected_branch_id"?: string | null;
     "disagree_and_commit": string;
     "decided_by": string;
-    "decided_at"?: string | null;
+    "info_confidence": number;
 }
 
 /**
@@ -225,7 +250,6 @@ export interface DropItem {
  */
 export interface DropItemInput {
     "ProjectID": string;
-    "ClearProject": boolean;
     "BoardID": string;
     "Body": string;
     "Kind": string;
@@ -233,6 +257,7 @@ export interface DropItemInput {
     "TagsJSON": string;
     "Status": string;
     "TargetThoughtID": string;
+    "ClearProject": boolean;
 }
 
 /**
@@ -244,30 +269,30 @@ export interface Edge {
     "from_id": string;
     "to_id": string;
     "kind": string;
-    "auto_linked": boolean;
-    "confidence": number;
     "created_at": string;
+    "confidence": number;
+    "auto_linked": boolean;
 }
 
 /**
  * ImproveItem is one async-improve suggestion.
  */
 export interface ImproveItem {
-    "id": string;
-    "board_id": string;
-    "repo_path": string;
+    "root_thought_id"?: string | null;
+    "issue_id"?: string | null;
+    "file_path": string;
     "category": string;
     "title": string;
     "rationale": string;
-    "file_path": string;
-    "line_start": number;
-    "line_end": number;
+    "id": string;
     "code_snippet": string;
     "status": string;
-    "root_thought_id"?: string | null;
-    "issue_id"?: string | null;
+    "repo_path": string;
+    "board_id": string;
     "created_at": string;
     "updated_at": string;
+    "line_start": number;
+    "line_end": number;
 }
 
 /**
@@ -279,25 +304,25 @@ export interface ImproveItemInput {
     "Title": string;
     "Rationale": string;
     "FilePath": string;
-    "LineStart": number;
-    "LineEnd": number;
     "CodeSnippet": string;
     "Status": string;
     "RootThoughtID": string;
     "IssueID": string;
+    "LineStart": number;
+    "LineEnd": number;
 }
 
 /**
  * LocalClassifierConfig tunes graph + heuristic D01 classification.
  */
 export interface LocalClassifierConfig {
-    "fast_path_confidence_threshold": number;
-    "require_working_backwards_for_type1": boolean;
-    "graph_communities_threshold": number;
-    "graph_impacted_threshold": number;
     "type1_keywords": string[] | null;
     "type2_keywords": string[] | null;
     "migration_path_patterns": string[] | null;
+    "fast_path_confidence_threshold": number;
+    "graph_communities_threshold": number;
+    "graph_impacted_threshold": number;
+    "require_working_backwards_for_type1": boolean;
 }
 
 /**
@@ -411,104 +436,114 @@ export interface Project {
  * QueueJob is one unit of work in the Tracker queue.
  */
 export interface QueueJob {
-    "id": string;
-    "board_id": string;
-    "repo_path": string;
+    "started_at"?: string | null;
+    "subagent_models"?: { [_ in string]?: string } | null;
+    "finished_at"?: string | null;
     "thought_id"?: string | null;
     "issue_id"?: string | null;
-    "title": string;
-    "kind": string;
+    "error_text": string;
+    "repo_path": string;
     "lane": string;
     "provider": string;
     "model": string;
     "status": string;
-    "position": number;
+    "board_id": string;
     "log_text": string;
     "diff_text": string;
-    "tokens_in": number;
-    "tokens_out": number;
-    "error_text": string;
-    "started_at"?: string | null;
-    "finished_at"?: string | null;
+    "agent"?: string;
+    "blocked_by_job_id"?: string;
+    "id": string;
+    "title": string;
+    "kind": string;
     "created_at": string;
     "updated_at": string;
     "run_id"?: string;
     "depends_on_job_id"?: string;
-    "step_index": number;
-    "depends_on_job_ids"?: string[] | null;
-    "wave": number;
-    "fail_policy"?: string;
-    "isolation"?: string;
     "worktree_path"?: string;
-    "blocked_by_job_id"?: string;
-    "agent"?: string;
+    "isolation"?: string;
+    "fail_policy"?: string;
+    "depends_on_job_ids"?: string[] | null;
     "allowed_subagents"?: string[] | null;
-    "subagent_models"?: { [_ in string]?: string } | null;
+    "wave": number;
+    "step_index": number;
+    "tokens_out": number;
+    "tokens_in": number;
+    "position": number;
 }
 
 /**
  * QueueJobInput carries writable queue fields on create.
  */
 export interface QueueJobInput {
-    "RepoPath": string;
-    "ThoughtID": string;
-    "IssueID": string;
+    "SubagentModels": { [_ in string]?: string } | null;
+    "RunID": string;
+    "DependsOnJobID": string;
     "Title": string;
-    "Kind": string;
+    "RepoPath": string;
     "Lane": string;
     "Provider": string;
     "Model": string;
     "Status": string;
-    "Position": number;
-    "RunID": string;
-    "DependsOnJobID": string;
-    "StepIndex": number;
-    "DependsOnJobIDs": string[] | null;
-    "Wave": number;
-    "FailPolicy": string;
-    "Isolation": string;
+    "IssueID": string;
+    "ThoughtID": string;
+    "Kind": string;
     "Agent": string;
+    "Isolation": string;
+    "FailPolicy": string;
+    "DependsOnJobIDs": string[] | null;
     "AllowedSubagents": string[] | null;
-    "SubagentModels": { [_ in string]?: string } | null;
+    "Wave": number;
+    "StepIndex": number;
+    "Position": number;
 }
 
 /**
  * QueueJobUpdate carries mutable queue fields on update.
  */
 export interface QueueJobUpdate {
-    "Title": string;
-    "Kind": string;
-    "Lane": string;
+    "SubagentModels": { [_ in string]?: string } | null;
+    "DependsOnJobID": string;
+    "BlockedByJobID": string;
     "Provider": string;
     "Model": string;
     "Status": string;
-    "Position": number;
-    "HasPos": boolean;
+    "Kind": string;
+    "Agent": string;
     "LogText": string;
-    "DiffText": string;
-    "TokensIn": number;
-    "TokensOut": number;
-    "HasTokens": boolean;
+    "FinishedAt": string;
+    "Title": string;
+    "WorktreePath": string;
+    "Isolation": string;
     "ErrorText": string;
     "StartedAt": string;
-    "FinishedAt": string;
-    "DependsOnJobID": string;
-    "DependsOnJobIDs": string[] | null;
-    "HasDependsOn": boolean;
-    "Wave": number;
-    "HasWave": boolean;
+    "Lane": string;
     "FailPolicy": string;
-    "Isolation": string;
-    "WorktreePath": string;
-    "HasWorktreePath": boolean;
-    "BlockedByJobID": string;
-    "HasBlockedBy": boolean;
-    "Agent": string;
-    "HasAgent": boolean;
+    "DiffText": string;
+    "DependsOnJobIDs": string[] | null;
     "AllowedSubagents": string[] | null;
+    "TokensIn": number;
+    "Position": number;
+    "Wave": number;
+    "TokensOut": number;
+    "HasTokens": boolean;
+    "HasWorktreePath": boolean;
+    "HasBlockedBy": boolean;
+    "HasPos": boolean;
+    "HasAgent": boolean;
+    "HasDependsOn": boolean;
     "HasAllowedSubagents": boolean;
-    "SubagentModels": { [_ in string]?: string } | null;
+    "HasWave": boolean;
     "HasSubagentModels": boolean;
+}
+
+/**
+ * RTKConfig controls bundled/managed rtk (Rust Token Killer) PATH injection and rewriting.
+ */
+export interface RTKConfig {
+    "binary_path": string;
+    "enabled": boolean;
+    "auto_rewrite_workflows": boolean;
+    "ultra_compact": boolean;
 }
 
 /**
@@ -575,41 +610,41 @@ export interface Workflow {
 }
 
 export interface WorkflowRun {
-    "id": string;
-    "workflow_id": string;
+    "status": string;
+    "current_node_id": string;
     "board_id"?: string;
     "repo_path": string;
     "trigger_kind": string;
     "trigger_ref": string;
-    "status": string;
-    "current_node_id": string;
+    "workflow_id": string;
+    "updated_at": string;
+    "id": string;
+    "created_at": string;
     "context_json": string;
-    "tokens_in": number;
-    "tokens_out": number;
     "started_at"?: string;
     "finished_at"?: string;
-    "created_at": string;
-    "updated_at": string;
+    "tokens_in": number;
+    "tokens_out": number;
 }
 
 export interface WorkflowStepRun {
-    "id": string;
-    "run_id": string;
+    "session_id"?: string;
+    "output_json": string;
     "node_id": string;
-    "node_kind": string;
+    "input_json": string;
     "title": string;
     "status": string;
-    "attempt": number;
+    "updated_at": string;
     "queue_job_id"?: string;
-    "session_id"?: string;
-    "input_json": string;
-    "output_json": string;
+    "run_id": string;
+    "id": string;
+    "node_kind": string;
     "diff_text": string;
     "error_text": string;
-    "tokens_in": number;
-    "tokens_out": number;
-    "started_at"?: string;
-    "finished_at"?: string;
     "created_at": string;
-    "updated_at": string;
+    "finished_at"?: string;
+    "started_at"?: string;
+    "tokens_out": number;
+    "tokens_in": number;
+    "attempt": number;
 }

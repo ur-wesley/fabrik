@@ -1,6 +1,8 @@
-import { Collapsible } from '@kobalte/core/collapsible';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
+import { runStatusTone } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
+import { StatusDot } from '../ui/status-dot';
 import { TruncateTooltip } from '../ui/action-tooltip';
 import type { StreamWorkStep } from './stream-coalescer';
 import { stepBadgeClass, SubagentStepDetails } from './stream-step-rows';
@@ -55,16 +57,6 @@ function longestDuration(steps: readonly StreamWorkStep[]): string | undefined {
   return best;
 }
 
-function statusDotClass(status: RosterStatus): string {
-  if (status === 'running') {
-    return 'bg-accent animate-pulse';
-  }
-  if (status === 'error') {
-    return 'bg-danger';
-  }
-  return 'bg-success';
-}
-
 function SubagentAvatar(props: {
   readonly provider?: string;
   readonly class?: string;
@@ -113,8 +105,8 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
   };
 
   return (
-    <Collapsible disabled={!hasDetails()} class="min-w-0">
-      <Collapsible.Trigger
+    <CollapsibleRoot disabled={!hasDetails()} class="min-w-0">
+      <CollapsibleTrigger
         class={cn(
           'group flex w-full items-start gap-2.5 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent',
           hasDetails() ? 'cursor-pointer hover:bg-panel/40' : 'cursor-default',
@@ -122,12 +114,10 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
       >
         <span class={cn('relative mt-px shrink-0')}>
           <SubagentAvatar provider={props.provider} class="border border-purple/30" />
-          <span
-            class={cn(
-              'absolute -bottom-0.5 -right-0.5 size-2.5 rounded-pill ring-2 ring-card',
-              statusDotClass(status()),
-            )}
-            aria-hidden="true"
+          <StatusDot
+            tone={runStatusTone(status())}
+            pulse={status() === 'running'}
+            class="absolute -bottom-0.5 -right-0.5 size-2.5 ring-2 ring-card"
           />
         </span>
         <span class={cn('min-w-0 flex-1')}>
@@ -181,18 +171,18 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
             />
           </Show>
         </span>
-      </Collapsible.Trigger>
+      </CollapsibleTrigger>
       <Show when={hasDetails()}>
-        <Collapsible.Content class={cn('stream-collapsible-content pb-2 pl-[3.25rem] pr-3')}>
+        <CollapsibleContent class={cn('stream-collapsible-content pb-2 pl-[3.25rem] pr-3')}>
           <SubagentStepDetails
             step={props.step}
             streaming={props.streaming}
             actionsDisabled={props.actionsDisabled}
             onWidgetChatAction={props.onWidgetChatAction}
           />
-        </Collapsible.Content>
+        </CollapsibleContent>
       </Show>
-    </Collapsible>
+    </CollapsibleRoot>
   );
 }
 
@@ -235,13 +225,13 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
 
   return (
     <div class={cn('min-w-0 overflow-hidden rounded-card border border-card-line bg-card/60')}>
-      <Collapsible
+      <CollapsibleRoot
         open={isOpen()}
         onOpenChange={(next: boolean) => {
           setManual(next);
         }}
       >
-        <Collapsible.Trigger
+        <CollapsibleTrigger
           class={cn(
             'group flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent',
           )}
@@ -284,8 +274,8 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
             )}
             aria-hidden="true"
           />
-        </Collapsible.Trigger>
-        <Collapsible.Content class={cn('stream-collapsible-content')}>
+        </CollapsibleTrigger>
+        <CollapsibleContent class={cn('stream-collapsible-content')}>
           <div class={cn('divide-y divide-line/60 border-t border-line/60')}>
             <For each={props.steps}>
               {(step) => (
@@ -300,8 +290,8 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
               )}
             </For>
           </div>
-        </Collapsible.Content>
-      </Collapsible>
+        </CollapsibleContent>
+      </CollapsibleRoot>
       <Show when={props.streaming === true && anyRunning()}>
         <div
           class={cn(

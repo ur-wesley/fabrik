@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 import { isDarkTheme } from '../../lib/theme';
 import Graphology from 'graphology';
 import SigmaRenderer from 'sigma';
@@ -237,8 +237,12 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
       }
     }
     for (const e of built.edges) {
+      // Read the base edge color without tracking: theme flips are handled by
+      // the refresh effect below (reducers re-read palette()), so a System /
+      // Light / Dark switch must not tear down and rebuild the whole graph.
+      const baseEdgeColor = untrack(() => palette().edgeColor);
       if (graph.hasNode(e.src) && graph.hasNode(e.dst) && !graph.hasEdge(e.src, e.dst)) {
-        graph.addUndirectedEdge(e.src, e.dst, { size: e.size, color: palette().edgeColor });
+        graph.addUndirectedEdge(e.src, e.dst, { size: e.size, color: baseEdgeColor });
       }
     }
     const overlayState = (): ReducerOverlayState => ({

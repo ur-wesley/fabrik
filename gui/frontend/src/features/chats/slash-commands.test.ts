@@ -54,6 +54,45 @@ describe('flow slash commands', () => {
     expect(flowSlashCommand('/why')).toEqual({ kind: 'why' });
   });
 
+  it('lists flow after why in SLASH_COMMANDS', () => {
+    const ids = SLASH_COMMANDS.map((cmd) => cmd.id);
+    expect(ids).toContain('flow');
+    expect(ids.indexOf('flow')).toBe(ids.indexOf('why') + 1);
+  });
+
+  it('parses /flow on|show as shown and /flow off|hide as hidden', () => {
+    expect(flowSlashCommand('/flow on')).toEqual({ kind: 'flow', bar: 'shown', invalid: null });
+    expect(flowSlashCommand('/flow show')).toEqual({ kind: 'flow', bar: 'shown', invalid: null });
+    expect(flowSlashCommand('/flow off')).toEqual({ kind: 'flow', bar: 'hidden', invalid: null });
+    expect(flowSlashCommand('/flow hide')).toEqual({ kind: 'flow', bar: 'hidden', invalid: null });
+  });
+
+  it('parses /flow auto', () => {
+    expect(flowSlashCommand('/flow auto')).toEqual({ kind: 'flow', bar: 'auto', invalid: null });
+  });
+
+  it('treats a bare /flow as a toggle', () => {
+    expect(flowSlashCommand('/flow')).toEqual({ kind: 'flow', bar: null, invalid: null });
+    expect(flowSlashCommand('  /FLOW  ')).toEqual({ kind: 'flow', bar: null, invalid: null });
+  });
+
+  it('is case-insensitive for /flow arguments', () => {
+    expect(flowSlashCommand('/Flow ON')).toEqual({ kind: 'flow', bar: 'shown', invalid: null });
+    expect(flowSlashCommand('/flow  Hide ')).toEqual({
+      kind: 'flow',
+      bar: 'hidden',
+      invalid: null,
+    });
+  });
+
+  it('maps an unknown /flow argument to bar null with the argument in invalid', () => {
+    expect(flowSlashCommand('/flow maybe')).toEqual({
+      kind: 'flow',
+      bar: null,
+      invalid: 'maybe',
+    });
+  });
+
   it('returns null for plain text and other commands', () => {
     expect(flowSlashCommand('skip the plan')).toBeNull();
     expect(flowSlashCommand('/plan dark mode')).toBeNull();

@@ -8,13 +8,13 @@ export interface Branch {
     "name": string;
     "short_sha": string;
     "upstream"?: string;
+    "subject": string;
+    "committed_at": string;
     "ahead": number;
     "behind": number;
     "gone": boolean;
     "current": boolean;
     "remote": boolean;
-    "subject": string;
-    "committed_at": string;
 }
 
 /**
@@ -22,18 +22,18 @@ export interface Branch {
  */
 export interface BranchList {
     "current": string;
-    "detached": boolean;
     "local": Branch[] | null;
     "remote": Branch[] | null;
+    "detached": boolean;
 }
 
 /**
  * CommitDetail carries one commit's metadata, changed files and unified patch.
  */
 export interface CommitDetail {
+    "patch": string;
     "commit": CommitInfo;
     "files": FileStat[] | null;
-    "patch": string;
     "truncated": boolean;
 }
 
@@ -79,9 +79,9 @@ export interface FileStat {
     "path": string;
     "old_path"?: string;
     "status": string;
-    "staged": boolean;
     "additions": number;
     "deletions": number;
+    "staged": boolean;
     "binary": boolean;
 }
 
@@ -98,17 +98,17 @@ export interface Remote {
  * RepoStatus summarizes branch position and working tree state of a repo.
  */
 export interface RepoStatus {
-    "is_git": boolean;
     "branch": string;
-    "detached": boolean;
     "head_sha": string;
     "upstream": string;
-    "ahead": number;
-    "behind": number;
     "staged": RepoStatusFile[] | null;
     "unstaged": RepoStatusFile[] | null;
     "untracked": RepoStatusFile[] | null;
     "conflicted": RepoStatusFile[] | null;
+    "ahead": number;
+    "behind": number;
+    "is_git": boolean;
+    "detached": boolean;
     "clean": boolean;
 }
 
@@ -146,9 +146,9 @@ export interface Snapshot {
  * StashEntry describes one entry in the stash list.
  */
 export interface StashEntry {
-    "index": number;
     "ref": string;
     "message": string;
     "branch": string;
     "created_at": string;
+    "index": number;
 }

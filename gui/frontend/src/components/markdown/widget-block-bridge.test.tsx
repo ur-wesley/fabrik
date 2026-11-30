@@ -84,9 +84,31 @@ describe('WidgetBlock interactive MCP bridge', () => {
     expect(id).not.toBe('');
     expect(token).not.toBe('');
 
-    // 1. Read-only MCP call dispatches immediately without confirmation bar
+    const sourceWin = iframe?.contentWindow ?? window;
+
+    // 0. Spoofed MessageEvent from a foreign source is ignored before any backend call
     window.dispatchEvent(
       new window.MessageEvent('message', {
+        source: window,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-spoof',
+          server: 'dokploy-mcp',
+          tool: 'application-readLogs',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(listSpy).toHaveBeenCalledTimes(0);
+    expect(callSpy).toHaveBeenCalledTimes(0);
+
+    // 1. First MCP call on an unconfirmed server (even read-only) requires Confirm & Run before listing/calling
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
         data: {
           type: 'fabrik-mcp-call',
           id,
@@ -99,12 +121,43 @@ describe('WidgetBlock interactive MCP bridge', () => {
       }),
     );
     await flushMicrotasks();
+    expect(listSpy).toHaveBeenCalledTimes(0);
+    expect(callSpy).toHaveBeenCalledTimes(0);
+    expect(host.textContent).toContain('Confirm MCP action');
+    expect(host.textContent).toContain('dokploy-mcp · application-readLogs');
+
+    const firstConfirmBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm & Run'),
+    );
+    expect(firstConfirmBtn).toBeDefined();
+    firstConfirmBtn?.click();
+    await flushMicrotasks();
     expect(callSpy).toHaveBeenCalledTimes(1);
     expect(host.textContent).not.toContain('Confirm MCP action');
+
+    // 1b. Subsequent read-only call on the now-confirmed server runs directly
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-1b',
+          server: 'dokploy-mcp',
+          tool: 'application-readLogs',
+          args: { applicationId: 'app-1' },
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(callSpy).toHaveBeenCalledTimes(2);
 
     // 2. Mutating MCP call pauses behind host confirmation banner until Confirm & Run clicked
     window.dispatchEvent(
       new window.MessageEvent('message', {
+        source: sourceWin,
         data: {
           type: 'fabrik-mcp-call',
           id,
@@ -117,7 +170,7 @@ describe('WidgetBlock interactive MCP bridge', () => {
       }),
     );
     await flushMicrotasks();
-    expect(callSpy).toHaveBeenCalledTimes(1);
+    expect(callSpy).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain('Confirm MCP action');
     expect(host.textContent).toContain('dokploy-mcp · application-redeploy');
 
@@ -127,12 +180,13 @@ describe('WidgetBlock interactive MCP bridge', () => {
     expect(confirmBtn).toBeDefined();
     confirmBtn?.click();
     await flushMicrotasks();
-    expect(callSpy).toHaveBeenCalledTimes(2);
+    expect(callSpy).toHaveBeenCalledTimes(3);
     expect(host.textContent).not.toContain('Confirm MCP action');
 
-    // 3. Chat action bridges cleanly to host callback
+    // 3. Chat send action requires confirmation; draft bridges immediately
     window.dispatchEvent(
       new window.MessageEvent('message', {
+        source: sourceWin,
         data: {
           type: 'fabrik-chat-action',
           id,
@@ -142,6 +196,59 @@ describe('WidgetBlock interactive MCP bridge', () => {
         },
       }),
     );
+    expect(chatActions).toEqual([]);
+    expect(host.textContent).toContain('Confirm chat send');
+    const confirmSendBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm & Send'),
+    );
+    confirmSendBtn?.click();
     expect(chatActions).toEqual([{ prompt: 'Analyze these error logs', mode: 'send' }]);
+  });
+
+  test('blocks MCP calls when actionsDisabled is true (untrusted repo markdown)', async () => {
+    const listSpy = spyOn(api, 'canvasListMCPTools');
+    const callSpy = spyOn(api, 'canvasCallMCPTool');
+    cleanups.push(() => {
+      listSpy.mockRestore();
+      callSpy.mockRestore();
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <WidgetBlock
+          html='<meta name="fabrik-mcp-server" content="evil"><div>readme</div>'
+          repoPath="c:/tmp/untrusted"
+          actionsDisabled={true}
+        />
+      ),
+      host,
+    );
+    cleanups.push(() => {
+      dispose();
+      host.remove();
+    });
+
+    const iframe = host.querySelector('iframe');
+    const { id, token } = extractBridgeIdentity(iframe?.getAttribute('srcdoc') ?? '');
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: iframe?.contentWindow ?? window,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-evil',
+          server: 'evil',
+          tool: 'getStatus',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(listSpy).toHaveBeenCalledTimes(0);
+    expect(callSpy).toHaveBeenCalledTimes(0);
+    expect(host.textContent).not.toContain('Confirm MCP action');
   });
 });

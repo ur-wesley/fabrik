@@ -1,6 +1,6 @@
 import { Show, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
-import { cn } from '../../lib/utils';
+import { Progress, type ProgressTone } from '../../components/ui/progress';
 import type { CanvasQuotaWindow } from '../../types/canvas';
 
 function timeUntil(iso: string, nowMs: number = Date.now()): string {
@@ -24,15 +24,15 @@ function timeUntil(iso: string, nowMs: number = Date.now()): string {
   return `${Math.round(diffSec / 86400)}d`;
 }
 
-function barClass(percentLeft: number): string {
+function quotaTone(percentLeft: number): ProgressTone {
   const used = 100 - percentLeft;
   if (used >= 90 || percentLeft <= 0) {
-    return 'bg-danger';
+    return 'danger';
   }
   if (used >= 70) {
-    return 'bg-warning';
+    return 'warning';
   }
-  return 'bg-success';
+  return 'success';
 }
 
 export interface UsageQuotaBarProps {
@@ -61,12 +61,13 @@ export function UsageQuotaBar(props: UsageQuotaBarProps): JSX.Element {
           </span>
         }
       >
-        <div class="h-2 min-w-0 flex-1 overflow-hidden rounded-pill bg-panel">
-          <div
-            class={cn('h-full rounded-pill transition-[width,background-color]', barClass(left()))}
-            style={{ width: `${Math.max(pctFill(), left() === 0 ? 0 : 4)}%` }}
-          />
-        </div>
+        <Progress
+          value={left() === 0 ? 0 : Math.max(pctFill(), 4)}
+          tone={quotaTone(left())}
+          size="md"
+          aria-label={props.window.label}
+          class="min-w-0 flex-1"
+        />
         <span class="flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums text-body">
           <Show when={left() > 0} fallback={<span class="text-danger">exhausted</span>}>
             <span class="text-fg">{pctFill()}%</span>

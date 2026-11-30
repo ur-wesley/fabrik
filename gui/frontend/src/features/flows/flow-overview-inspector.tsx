@@ -3,6 +3,7 @@ import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { cn } from '../../lib/utils';
@@ -69,7 +70,7 @@ export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.El
   return (
     <div class="flex flex-col gap-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-base text-fg">Workflow Overview</h2>
+        <h2 class="text-title text-fg">Workflow Overview</h2>
         <div class="flex items-center gap-1.5">
           <Show when={local.workflowScope}>
             {(scope) => <Badge variant="neutral">{scope()}</Badge>}
@@ -82,23 +83,29 @@ export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.El
         </div>
       </div>
 
-      <label class="flex flex-col gap-1">
-        <span class="text-meta font-medium">Title</span>
-        <Input
-          value={local.definition.title}
-          onInput={(e) => local.onUpdateWorkflowMeta?.({ title: e.currentTarget.value })}
-        />
-      </label>
+      <FormField label="Title">
+        {(f) => (
+          <Input
+            id={f.id}
+            aria-describedby={f.describedBy}
+            value={local.definition.title}
+            onInput={(e) => local.onUpdateWorkflowMeta?.({ title: e.currentTarget.value })}
+          />
+        )}
+      </FormField>
 
-      <label class="flex flex-col gap-1">
-        <span class="text-meta font-medium">Description</span>
-        <Textarea
-          rows={3}
-          value={local.definition.description}
-          placeholder="Describe what this CI / automation flow does…"
-          onInput={(e) => local.onUpdateWorkflowMeta?.({ description: e.currentTarget.value })}
-        />
-      </label>
+      <FormField label="Description">
+        {(f) => (
+          <Textarea
+            id={f.id}
+            aria-describedby={f.describedBy}
+            rows={3}
+            value={local.definition.description}
+            placeholder="Describe what this CI / automation flow does…"
+            onInput={(e) => local.onUpdateWorkflowMeta?.({ description: e.currentTarget.value })}
+          />
+        )}
+      </FormField>
 
       <div class="flex items-center gap-2 text-code text-muted">
         <span>{local.definition.slug}</span>

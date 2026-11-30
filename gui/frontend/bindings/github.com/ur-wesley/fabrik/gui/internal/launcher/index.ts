@@ -6,6 +6,8 @@ export {
 } from "./models.js";
 
 export type {
+    CopyEntryResult,
+    CopyToDirResult,
     DiscoverRequest,
     DiscoverResult,
     EditorInfo,

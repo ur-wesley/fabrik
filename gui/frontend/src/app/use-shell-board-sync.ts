@@ -243,8 +243,9 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
         return false;
       }
       return (
-        document.activeElement.closest('[data-tab-scope="terminal"], [data-testid="terminal-dock"]') !==
-        null
+        document.activeElement.closest(
+          '[data-tab-scope="terminal"], [data-testid="terminal-dock"]',
+        ) !== null
       );
     };
 

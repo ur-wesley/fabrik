@@ -14,8 +14,7 @@ import { canvasPatchKindOf, isPatchReplyChunk } from './chats-types';
  * Pure helpers, `readonly` everywhere, zero `any`.
  */
 
-export function canvasChatMessageBody(role: string, body: string): string {
-  void role;
+export function canvasChatMessageBody(_role: string, body: string): string {
   return body;
 }
 

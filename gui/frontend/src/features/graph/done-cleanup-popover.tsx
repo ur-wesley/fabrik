@@ -1,13 +1,14 @@
-import { Popover } from '@kobalte/core/popover';
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import {
+  PopoverBody,
   PopoverContent,
   PopoverFooter,
   PopoverHeader,
-  PopoverBody,
+  PopoverRoot,
+  PopoverTrigger,
 } from '../../components/ui/popover';
 import { cn } from '../../lib/utils';
 import type { DoneCandidate } from './done-candidates';
@@ -59,11 +60,11 @@ export function DoneCleanupPopover(props: DoneCleanupPopoverProps): JSX.Element 
   return (
     <Show when={props.candidates.length > 0}>
       <FastTip label="Completed nodes ready to close & archive">
-        <Popover open={open()} onOpenChange={setOpen}>
-          <Popover.Trigger class={props.triggerClass} aria-label="Completed nodes cleanup">
+        <PopoverRoot open={open()} onOpenChange={setOpen}>
+          <PopoverTrigger class={props.triggerClass} aria-label="Completed nodes cleanup">
             <span class="i-mdi-check-decagram-outline size-4 text-success" aria-hidden="true" />
             <span class="text-fg">{props.candidates.length} look done</span>
-          </Popover.Trigger>
+          </PopoverTrigger>
           <PopoverContent class={cn(props.popoverClass, 'w-96 max-w-[min(25rem,92vw)]')}>
             <PopoverHeader
               title={`Ready to Close & Archive (${props.candidates.length})`}
@@ -147,7 +148,7 @@ export function DoneCleanupPopover(props: DoneCleanupPopoverProps): JSX.Element 
               </Button>
             </PopoverFooter>
           </PopoverContent>
-        </Popover>
+        </PopoverRoot>
       </FastTip>
     </Show>
   );

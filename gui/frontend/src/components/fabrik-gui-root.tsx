@@ -43,7 +43,7 @@ export function FabrikGuiRoot(): JSX.Element {
   });
 
   return (
-    <ErrorBoundary fallback={(err, reset) => <AppErrorScreen err={err} reset={reset} />}>
+    <ErrorBoundary fallback={(err: unknown, reset) => <AppErrorScreen err={err} reset={reset} />}>
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={fabrikRouter} />
       </QueryClientProvider>

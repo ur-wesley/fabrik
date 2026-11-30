@@ -1,7 +1,7 @@
 import { Button } from '../ui/button';
 import { createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { parseTabularData, type TabularDelimiter } from '../../lib/tabular-parse';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { SelectField } from '../ui/select';
 import { DataGridTable } from './data-grid-table';
 
@@ -31,7 +31,7 @@ export function TabularPreview(props: TabularPreviewProps): JSX.Element {
   const [hasHeader, setHasHeader] = createSignal(true);
 
   createEffect(() => {
-    void local.path;
+    trackSignals(local.path);
     setDelimiter('auto');
     setHasHeader(true);
   });

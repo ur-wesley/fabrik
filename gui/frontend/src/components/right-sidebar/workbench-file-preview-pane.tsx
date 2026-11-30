@@ -5,9 +5,11 @@ import {
   resolveFilePreviewKind,
   type PreviewKind,
 } from '../../lib/file-preview-kind';
-import { cn } from '../../lib/utils';
+import { repoFileDragAttrs } from '../../lib/launcher';
+import { cn, trackSignals } from '../../lib/utils';
 import { RichFileViewer } from '../file-viewer/rich-file-viewer';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { Spinner } from '../ui/spinner';
 
 export interface LoadedPreviewState {
@@ -25,6 +27,7 @@ export interface LoadedPreviewState {
 }
 
 export interface WorkbenchFilePreviewPaneProps {
+  readonly repoPath?: string | null;
   readonly selectedPath: string | null;
   readonly preview: LoadedPreviewState | null;
   readonly loadingFile: boolean;
@@ -48,7 +51,7 @@ export function WorkbenchFilePreviewPane(props: WorkbenchFilePreviewPaneProps): 
   });
 
   createEffect(() => {
-    void props.selectedPath;
+    trackSignals(props.selectedPath);
     setViewMode(hasRichTextPreviewMode(resolvedKind()) ? 'preview' : 'code');
   });
 
@@ -71,12 +74,17 @@ export function WorkbenchFilePreviewPane(props: WorkbenchFilePreviewPaneProps): 
         {(path) => (
           <>
             <div class="flex h-8 shrink-0 items-center gap-2 border-b border-card-line bg-panel/40 px-2.5">
-              <TruncateTooltip
-                title={path()}
-                triggerClass="min-w-0 flex-1 truncate text-code text-fg"
+              <div
+                {...repoFileDragAttrs(props.repoPath, path(), false)}
+                class="flex min-w-0 flex-1 items-center"
               >
-                {path()}
-              </TruncateTooltip>
+                <TruncateTooltip
+                  title={path()}
+                  triggerClass="min-w-0 flex-1 truncate text-code text-fg"
+                >
+                  {path()}
+                </TruncateTooltip>
+              </div>
               <Show when={props.preview}>
                 {(pv) => (
                   <Show when={!pv().binary}>
@@ -140,24 +148,24 @@ export function WorkbenchFilePreviewPane(props: WorkbenchFilePreviewPaneProps): 
                   </FastTip>
                 </Show>
                 <Show when={props.onRevealInExplorer !== undefined}>
-                  <ActionTipButton
+                  <IconButton
                     label="Reveal in Explorer"
-                    ariaLabel={`Reveal ${path()} in Explorer`}
+                    aria-label={`Reveal ${path()} in Explorer`}
                     onClick={() => props.onRevealInExplorer?.(path())}
                     class="flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted transition-colors hover:bg-panel hover:text-fg"
                   >
                     <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
-                  </ActionTipButton>
+                  </IconButton>
                 </Show>
                 <Show when={props.onOpenInEditor !== undefined}>
-                  <ActionTipButton
+                  <IconButton
                     label="Open in Code Editor"
-                    ariaLabel={`Open ${path()} in Code Editor`}
+                    aria-label={`Open ${path()} in Code Editor`}
                     onClick={() => props.onOpenInEditor?.(path())}
                     class="flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted transition-colors hover:bg-panel hover:text-fg"
                   >
                     <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-                  </ActionTipButton>
+                  </IconButton>
                 </Show>
               </div>
             </div>

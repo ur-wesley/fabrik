@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
 import { IconButton } from '../../components/ui/icon-button';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Textarea } from '../../components/ui/textarea';
@@ -206,7 +207,7 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
               {(edge) => (
                 <div class="flex flex-col gap-3">
                   <div>
-                    <h2 class="text-base text-fg">Connection</h2>
+                    <h2 class="text-title text-fg">Connection</h2>
                     <p class="mt-1 text-code text-muted">
                       {edge().from}:{edge().from_port} → {edge().to}:{edge().to_port}
                     </p>
@@ -253,51 +254,63 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
                 )}
               </Show>
 
-              <label class="flex flex-col gap-1">
-                <span class="text-meta font-medium">Title</span>
-                <Input
-                  value={node().title}
-                  onInput={(e) => local.onUpdateNode(node().id, { title: e.currentTarget.value })}
-                />
-              </label>
+              <FormField label="Title">
+                {(f) => (
+                  <Input
+                    id={f.id}
+                    aria-describedby={f.describedBy}
+                    value={node().title}
+                    onInput={(e) => local.onUpdateNode(node().id, { title: e.currentTarget.value })}
+                  />
+                )}
+              </FormField>
 
-              <label class="flex flex-col gap-1">
-                <span class="text-meta font-medium">Step Description</span>
-                <Textarea
-                  rows={2}
-                  value={node().description ?? ''}
-                  placeholder="Explain what this step verifies or produces…"
-                  onInput={(e) =>
-                    local.onUpdateNode(node().id, { description: e.currentTarget.value })
-                  }
-                />
-              </label>
+              <FormField label="Step Description">
+                {(f) => (
+                  <Textarea
+                    id={f.id}
+                    aria-describedby={f.describedBy}
+                    rows={2}
+                    value={node().description ?? ''}
+                    placeholder="Explain what this step verifies or produces…"
+                    onInput={(e) =>
+                      local.onUpdateNode(node().id, { description: e.currentTarget.value })
+                    }
+                  />
+                )}
+              </FormField>
 
               <Show when={node().kind.startsWith('subagent.')}>
-                <label class="flex flex-col gap-1">
-                  <span class="text-meta font-medium">Provider</span>
-                  <Input
-                    value={node().provider ?? ''}
-                    placeholder="default"
-                    onInput={(e) =>
-                      local.onUpdateNode(node().id, { provider: e.currentTarget.value })
-                    }
-                  />
-                </label>
+                <FormField label="Provider">
+                  {(f) => (
+                    <Input
+                      id={f.id}
+                      aria-describedby={f.describedBy}
+                      value={node().provider ?? ''}
+                      placeholder="default"
+                      onInput={(e) =>
+                        local.onUpdateNode(node().id, { provider: e.currentTarget.value })
+                      }
+                    />
+                  )}
+                </FormField>
 
-                <label class="flex flex-col gap-1">
-                  <span class="text-meta font-medium">Task Prompt Override</span>
-                  <Textarea
-                    rows={3}
-                    value={configTextValue(node().config, 'prompt', '')}
-                    placeholder="Optional task prompt appended to agent template…"
-                    onInput={(e) =>
-                      local.onUpdateNode(node().id, {
-                        config: { ...node().config, prompt: e.currentTarget.value },
-                      })
-                    }
-                  />
-                </label>
+                <FormField label="Task Prompt Override">
+                  {(f) => (
+                    <Textarea
+                      id={f.id}
+                      aria-describedby={f.describedBy}
+                      rows={3}
+                      value={configTextValue(node().config, 'prompt', '')}
+                      placeholder="Optional task prompt appended to agent template…"
+                      onInput={(e) =>
+                        local.onUpdateNode(node().id, {
+                          config: { ...node().config, prompt: e.currentTarget.value },
+                        })
+                      }
+                    />
+                  )}
+                </FormField>
 
                 <Checkbox
                   size="sm"
@@ -358,32 +371,33 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
                 onUpdateConfig={(next) => local.onUpdateNode(node().id, { config: next })}
               />
 
-              <label class="flex flex-col gap-1">
-                <span class="text-meta font-medium">Config (JSON)</span>
-                <Textarea
-                  rows={4}
-                  class="text-code"
-                  value={configText()}
-                  onInput={(e) => {
-                    const raw = e.currentTarget.value;
-                    setConfigText(raw);
-                    try {
-                      const parsed = parseConfigObject(raw);
-                      if (parsed === null) {
-                        setConfigError('Config must be a JSON object');
-                        return;
+              <FormField label="Config (JSON)" error={configError()}>
+                {(f) => (
+                  <Textarea
+                    id={f.id}
+                    aria-describedby={f.describedBy}
+                    invalid={f.invalid}
+                    rows={4}
+                    class="text-code"
+                    value={configText()}
+                    onInput={(e) => {
+                      const raw = e.currentTarget.value;
+                      setConfigText(raw);
+                      try {
+                        const parsed = parseConfigObject(raw);
+                        if (parsed === null) {
+                          setConfigError('Config must be a JSON object');
+                          return;
+                        }
+                        setConfigError(null);
+                        local.onUpdateNode(node().id, { config: parsed });
+                      } catch (err) {
+                        setConfigError(err instanceof Error ? err.message : 'Invalid JSON');
                       }
-                      setConfigError(null);
-                      local.onUpdateNode(node().id, { config: parsed });
-                    } catch (err) {
-                      setConfigError(err instanceof Error ? err.message : 'Invalid JSON');
-                    }
-                  }}
-                />
-                <Show when={configError()}>
-                  <span class="text-body text-danger">{configError()}</span>
-                </Show>
-              </label>
+                    }}
+                  />
+                )}
+              </FormField>
 
               <Show when={local.stepState}>
                 {(step) => (

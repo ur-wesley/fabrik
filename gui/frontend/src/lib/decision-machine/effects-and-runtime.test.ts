@@ -108,11 +108,10 @@ describe('runtime effects, cancellation, SolidJS lifecycle, and edge cases', () 
                 effects: [
                   invokeTask({
                     id: 'search',
-                    run: (ctx, signal) => {
+                    run: (_ctx, signal) => {
                       signals.push(signal);
                       return new Promise<string>((resolve) => {
                         resolvers.push(resolve);
-                        void ctx;
                       });
                     },
                     onOk: (value) => ({ type: '$OK', value }),

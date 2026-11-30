@@ -2,7 +2,8 @@ import { Button } from '../ui/button';
 import { For, Show, createEffect, createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
 import { decodeBase64ToBytes, inferImageMimeType } from '../../lib/file-preview-kind';
 import { cn } from '../../lib/utils';
-import { ActionTipButton, FastTip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 
 export type ImageBackdrop = 'checker' | 'light' | 'dark';
 
@@ -131,8 +132,8 @@ export function ImagePreview(props: ImagePreviewProps): JSX.Element {
 
   const backdropClass = (): string => {
     const mode = backdrop();
-    if (mode === 'light') return 'bg-white';
-    if (mode === 'dark') return 'bg-zinc-950';
+    if (mode === 'light') return 'bg-surface';
+    if (mode === 'dark') return 'bg-base';
     return 'preview-checkerboard';
   };
 
@@ -186,14 +187,15 @@ export function ImagePreview(props: ImagePreviewProps): JSX.Element {
             aria-label="Image zoom"
             class="inline-flex items-center divide-x divide-line overflow-hidden rounded-control border border-line bg-base"
           >
-            <ActionTipButton
+            <IconButton
+              size="sm"
               label="Zoom out"
-              ariaLabel="Zoom out image"
+              aria-label="Zoom out image"
               onClick={() => stepZoom(-1)}
               class="flex size-6 cursor-pointer items-center justify-center text-muted hover:bg-panel hover:text-fg"
             >
               <span class="i-mdi-minus size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
             <FastTip label="Fit to viewport" triggerClass="inline-flex">
               <Button
                 variant="ghost"
@@ -222,14 +224,15 @@ export function ImagePreview(props: ImagePreviewProps): JSX.Element {
                 1:1
               </Button>
             </FastTip>
-            <ActionTipButton
+            <IconButton
+              size="sm"
               label="Zoom in"
-              ariaLabel="Zoom in image"
+              aria-label="Zoom in image"
               onClick={() => stepZoom(1)}
               class="flex size-6 cursor-pointer items-center justify-center text-muted hover:bg-panel hover:text-fg"
             >
               <span class="i-mdi-plus size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </div>
         </div>
       </div>

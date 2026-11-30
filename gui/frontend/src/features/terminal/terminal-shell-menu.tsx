@@ -1,6 +1,7 @@
 import { For, Show, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { ActionTipButton, FastTip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -42,19 +43,19 @@ export function TerminalShellMenu(props: TerminalShellMenuProps): JSX.Element {
 
   return (
     <div class="flex shrink-0 items-center rounded-control border border-line bg-card/70 p-0.5">
-      <ActionTipButton
+      <IconButton
         label={
           defaultShell() !== null
             ? `New ${defaultShell()?.label ?? 'Terminal'} tab`
             : 'New terminal tab'
         }
-        kbd={hotkeys.format('workspace.newTerminalTab', { emptyAsBlank: true }) || undefined}
-        ariaLabel="New terminal tab"
+        shortcut={hotkeys.format('workspace.newTerminalTab', { emptyAsBlank: true }) || undefined}
+        aria-label="New terminal tab"
         onClick={() => local.onNewTab()}
         class="flex size-5 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
       >
         <span class="i-mdi-plus size-3.5" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
 
       <DropdownMenuRoot placement="top-start">
         <FastTip label="Select shell profile or run command" triggerClass="inline-flex shrink-0">
@@ -93,10 +94,10 @@ export function TerminalShellMenu(props: TerminalShellMenuProps): JSX.Element {
                     >
                       {sh.label}
                     </DropdownMenuItem>
-                    <ActionTipButton
+                    <IconButton
                       label={isDefault() ? `${sh.label} is default` : `Set ${sh.label} as default`}
-                      ariaLabel={`Set ${sh.label} as default`}
-                      ariaPressed={isDefault()}
+                      aria-label={`Set ${sh.label} as default`}
+                      active={isDefault()}
                       onClick={(e) => {
                         e.stopPropagation();
                         store.setDefaultShellId(sh.id);
@@ -111,7 +112,7 @@ export function TerminalShellMenu(props: TerminalShellMenuProps): JSX.Element {
                         class={cn('size-3.5', isDefault() ? 'i-mdi-star' : 'i-mdi-star-outline')}
                         aria-hidden="true"
                       />
-                    </ActionTipButton>
+                    </IconButton>
                   </div>
                 );
               }}

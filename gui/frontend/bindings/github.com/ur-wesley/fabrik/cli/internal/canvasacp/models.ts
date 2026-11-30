@@ -12,32 +12,18 @@ import * as json$0 from "../../../../../../encoding/json/models.js";
 export interface ModelInfo {
     "id": string;
     "label": string;
-
-    /**
-     * ReasoningMode: "effort" (levels via a separate effort setting, see ReasoningLevels),
-     * "variant" (level baked into the ID; siblings share Family), "none", or "" (unknown).
-     */
     "reasoning_mode"?: string;
 
     /**
-     * effort mode, ascending
-     */
-    "reasoning_levels"?: string[] | null;
-
-    /**
-     * variant mode: ID with the level token removed
+     * ReasoningMode: "effort" (levels via ReasoningLevels), "variant" (level
+     * baked into the ID; siblings share Family), "none", or "" (unknown).
      */
     "family"?: string;
-
-    /**
-     * variant mode: Label with the level words removed
-     */
     "family_label"?: string;
-
-    /**
-     * variant mode: this ID's level; "default" when unsuffixed but has suffixed siblings
-     */
     "reasoning"?: string;
+    "reasoning_levels"?: string[] | null;
+    "context_window"?: number;
+    "max_output"?: number;
 }
 
 /**
@@ -47,6 +33,8 @@ export interface ModelInfo {
  * MUST use a valid patch op with valid JSON payload (or Kind "patch" with op).
  */
 export interface PatchEvent {
+    "question"?: QuestionRequest | null;
+    "permission"?: PermissionRequest | null;
     "kind"?: string;
     "task_id"?: string;
     "agent"?: string;
@@ -54,17 +42,20 @@ export interface PatchEvent {
     "title"?: string;
     "status"?: string;
     "detail"?: string;
+    "provider_session_id"?: string;
+    "reply"?: string;
+    "op"?: PatchOp;
+    "suggested_actions"?: SuggestedAction[] | null;
+    "payload"?: json$0.RawMessage;
     "tokens_in"?: number;
     "tokens_out"?: number;
+    "context_tokens"?: number;
+    "reasoning_tokens"?: number;
+    "cache_read_tokens"?: number;
+    "cache_write_tokens"?: number;
+    "cost_usd"?: number;
     "confirm"?: boolean;
-    "question"?: QuestionRequest | null;
-    "permission"?: PermissionRequest | null;
-    "suggested_actions"?: SuggestedAction[] | null;
-    "provider_session_id"?: string;
     "board_dirty"?: boolean;
-    "op"?: PatchOp;
-    "payload"?: json$0.RawMessage;
-    "reply"?: string;
 }
 
 /**
@@ -104,17 +95,17 @@ export interface PermissionRequest {
  * QuestionField describes one input field in an interactive agent question form.
  */
 export interface QuestionField {
+    "default"?: any;
     "key": string;
     "title"?: string;
     "description"?: string;
     "type": string;
-    "required"?: boolean;
-    "hidden"?: boolean;
     "placeholder"?: string;
-    "default"?: any;
-    "custom"?: boolean;
     "options"?: QuestionOption[] | null;
     "when"?: QuestionWhen[] | null;
+    "required"?: boolean;
+    "hidden"?: boolean;
+    "custom"?: boolean;
 }
 
 /**
@@ -140,9 +131,9 @@ export interface QuestionRequest {
  * QuestionWhen conditionally shows a QuestionField based on another field's answer.
  */
 export interface QuestionWhen {
+    "value": any;
     "key": string;
     "op": string;
-    "value": any;
 }
 
 /**

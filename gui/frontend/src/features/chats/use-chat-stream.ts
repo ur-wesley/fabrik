@@ -20,8 +20,9 @@ import { normalizeThinkingLevel, thinkingForCard } from './chat-center-helpers';
 import { extractMentionedFiles } from './chat-composer';
 import { deriveChatTitle, parseFileRefs } from './chats-types';
 import { createChatAcpCatalog } from './use-chat-acp-catalog';
-import type { ChatCenterStateStore } from './use-chat-center-state';
+import type { ChatCenterModel, ChatCenterStateStore } from './use-chat-center-state';
 import { createLiveStreamIngestor } from './use-chat-live-stream';
+import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
 
 export interface UseChatStreamOptions {
   readonly state: ChatCenterStateStore;
@@ -32,12 +33,19 @@ export interface UseChatStreamOptions {
   readonly sessionTitle: () => string | null | undefined;
   readonly scopeThoughtIds: () => readonly string[] | undefined;
   readonly initialAgent: () => CanvasChatAgentId | undefined;
+  readonly draftToolsConfigJSON?: () => string;
+  readonly onClearDraftTools?: () => void;
   readonly onSessionCreated: (boardId: string, session: CanvasACPSession) => void;
+  readonly onSessionUpdated?: () => ((session: CanvasACPSession) => void) | undefined;
   readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
   readonly onBoardMutated: () => (() => void) | undefined;
   readonly onEventsSnapshot: () =>
     | ((sessionId: string | null, events: readonly AgentStreamEvent[], streaming: boolean) => void)
     | undefined;
+  readonly onLiveUsageSnapshot?: () =>
+    | ((sessionId: string | null, usage: ChatLiveUsageSnapshot | null) => void)
+    | undefined;
+  readonly onModelsSnapshot?: () => ((models: readonly ChatCenterModel[]) => void) | undefined;
   readonly onThinkingChange: (next: string) => Promise<void>;
   readonly onAgentChange: (next: CanvasChatAgentId) => Promise<void>;
   readonly onAccessModeChange?: (next: CanvasAccessMode) => Promise<void>;
@@ -136,12 +144,14 @@ export function useChatStream(opts: UseChatStreamOptions) {
         agent: state.agent(),
         thinkingLevel: state.thinkingLevel(),
         accessMode: state.accessMode(),
+        toolsConfigJSON: opts.draftToolsConfigJSON?.() ?? '{}',
       });
       if (!res.isOk()) {
         toast.error(`Chat start failed: ${res.error.message}`);
         return null;
       }
       state.flags.justCreatedSessionId = res.value.id;
+      opts.onClearDraftTools?.();
       opts.onSessionCreated(targetBoard, res.value);
       return res.value.id;
     } finally {
@@ -213,6 +223,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
       }
     }
     live.flushPendingDeltas();
+    state.setLiveUsage(null);
+    opts.onSessionUpdated?.()?.(res.value.session);
     state.setSendingForSession(target, false);
     await loadHistory(target);
   };
@@ -297,6 +309,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       },
       onDone: (data) => {
         live.flushPendingDeltas();
+        state.setLiveUsage(null);
         state.setPendingQuestions([]);
         state.setPendingPermissions([]);
         state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: opts.sessionId() });
@@ -304,6 +317,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
           state.setSendingForSession(data.session_id, false);
           if (state.flags.inFlightSendSessionId !== data.session_id) {
             void loadHistory(data.session_id);
+            void api.canvasGetACPSession(data.session_id).then((sessRes) => {
+              if (sessRes.isOk()) {
+                opts.onSessionUpdated?.()?.(sessRes.value);
+              }
+            });
           }
         }
       },
@@ -363,7 +381,16 @@ export function useChatStream(opts: UseChatStreamOptions) {
   });
 
   createEffect(() => {
+    opts.onLiveUsageSnapshot?.()?.(opts.sessionId(), state.liveUsage());
+  });
+
+  createEffect(() => {
+    opts.onModelsSnapshot?.()?.(state.models());
+  });
+
+  createEffect(() => {
     const id = opts.sessionId();
+    state.setLiveUsage(null);
     live.discardPendingDeltas();
     state.deleteChatGate.disarm();
     state.setRenaming(false);

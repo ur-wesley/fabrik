@@ -3,6 +3,8 @@ import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
+import { Disclosure } from '../../components/ui/collapsible';
+import { FormField } from '../../components/ui/form-field';
 import { SectionTitle } from './detail-sections';
 import { Spinner } from '../../components/ui/spinner';
 
@@ -135,12 +137,11 @@ export function DetailOpsForm(props: DetailOpsFormProps): JSX.Element {
           Working…
         </p>
       </Show>
-      <details class="mt-1.5">
-        <summary class="cursor-pointer text-meta text-muted">Advanced</summary>
+      <Disclosure summary="Advanced" class="mt-1.5" summaryClass="text-meta text-muted">
         <div class="mt-1.5 space-y-1.5">
-          <label class="flex items-center gap-1.5 text-meta">
-            <span class="w-12 shrink-0 text-muted">by</span>
+          <FormField label="by" for="detail-ops-by">
             <Input
+              id="detail-ops-by"
               placeholder="fabrik"
               aria-label="Operator name"
               value={props.by}
@@ -148,10 +149,10 @@ export function DetailOpsForm(props: DetailOpsFormProps): JSX.Element {
               class="h-7 text-body"
               disabled={props.busy}
             />
-          </label>
-          <label class="flex items-center gap-1.5 text-meta">
-            <span class="w-12 shrink-0 text-muted">reason</span>
+          </FormField>
+          <FormField label="reason" for="detail-ops-reason">
             <Input
+              id="detail-ops-reason"
               placeholder="close reason — --reason …"
               aria-label="Close reason"
               value={props.closeReason}
@@ -159,7 +160,7 @@ export function DetailOpsForm(props: DetailOpsFormProps): JSX.Element {
               class="h-7 text-body"
               disabled={props.busy}
             />
-          </label>
+          </FormField>
           <Checkbox
             size="sm"
             checked={props.force}
@@ -170,7 +171,7 @@ export function DetailOpsForm(props: DetailOpsFormProps): JSX.Element {
             label="force"
           />
         </div>
-      </details>
+      </Disclosure>
       <Show when={props.error !== null}>
         <p role="alert" class="mt-1 text-meta text-danger">
           {props.error ?? ''}

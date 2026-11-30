@@ -19,11 +19,13 @@ import {
   currentVerdictReady,
   deriveFlow,
   markGate,
+  setBarMode,
   setGatePolicy,
   setMode,
   skipConfirmMessage,
   skipNeedsConfirm,
   withContinue,
+  type FlowBarMode,
   type FlowFacts,
   type FlowMode,
   type FlowView,
@@ -32,6 +34,7 @@ import {
   type GateVerdict,
 } from './flow-gates';
 import { FLOW_AGENT } from './stage-agent';
+import { flowBarTier, type FlowBarTier } from './flow-visibility';
 import type { FlowSlashCommand } from '../slash-commands';
 
 export interface UseChatFlowOptions {
@@ -45,6 +48,10 @@ export interface UseChatFlowOptions {
   /** Raw plan accept from the pane; the wrapper below records the approval. */
   readonly acceptPlan: () => Promise<void>;
   readonly switchAgent: (agent: CanvasChatAgentId) => Promise<void>;
+  /** Compact panes never show the bar. */
+  readonly compact: () => boolean;
+  /** The thread looks like build work and has at least one turn (see `flowBarTier`). */
+  readonly intent: () => boolean;
 }
 
 /** Handlers for the stage bar's controls; each one writes the flow prefs or runs through the runner. */
@@ -58,6 +65,7 @@ export interface FlowStageHandlers {
   readonly onReopen: (g: GateId) => void;
   readonly onOpenCanvas: () => void;
   readonly onOpenTracker: () => void;
+  readonly onHide: () => void;
 }
 
 export interface ChatFlow {
@@ -80,6 +88,18 @@ export interface ChatFlow {
   readonly onFlowCommand: (cmd: FlowSlashCommand) => void;
   /** True while `/why` asks the stage bar to open its Why panel. */
   readonly whyOpen: () => boolean;
+  /** Which bar the thread shows: nothing, the suggest chip, the full stage bar, or the shipped strip. */
+  readonly tier: () => FlowBarTier;
+  /** Sets this thread's bar override. */
+  readonly setBar: (bar: FlowBarMode) => void;
+  /** Shows the bar and drafts the plan (the suggest chip's action). */
+  readonly startFlow: () => void;
+  /** Hides the "Shipped" strip for this thread until the thread changes. */
+  readonly dismissDone: () => void;
+  /** Hides the suggest chip for this thread until the thread changes. */
+  readonly dismissSuggest: () => void;
+  /** Bare `/flow`: hides the bar when it shows, shows it otherwise. */
+  readonly toggleBar: () => void;
 }
 
 const now = (): string => new Date().toISOString();
@@ -244,6 +264,45 @@ export function useChatFlow(opts: UseChatFlowOptions): ChatFlow {
     }
   };
 
+  // Sessions whose "Shipped" strip or suggest chip was dismissed; both stay gone until the thread
+  // changes. Not persisted, so a real plan later still shows the bar.
+  const [doneDismissedFor, setDoneDismissedFor] = createSignal<string | null>(null);
+  const [suggestDismissedFor, setSuggestDismissedFor] = createSignal<string | null>(null);
+  const tier = createMemo<FlowBarTier>(() => {
+    const sid = opts.sessionId();
+    const derived = flowBarTier({
+      sessionId: sid,
+      compact: opts.compact(),
+      facts: facts(),
+      prefs: flowPrefs.prefs(),
+      view: view(),
+      autopilotPending: autopilot.pending() !== null,
+      globalDefault: workflow.prefs().flowBar,
+      intent: opts.intent(),
+    });
+    if (derived === 'done' && doneDismissedFor() === sid) {
+      return 'hidden';
+    }
+    if (derived === 'suggest' && suggestDismissedFor() === sid) {
+      return 'hidden';
+    }
+    return derived;
+  });
+  const setBar = (bar: FlowBarMode): void => {
+    flowPrefs.update((p) => setBarMode(p, bar));
+  };
+  const hideBar = (): void => {
+    setBar('hidden');
+    toast.message('Build flow hidden', {
+      description: 'Type /flow or use the thread menu to show it again',
+      action: { label: 'Undo', onClick: () => setBar('auto') },
+    });
+  };
+  const startFlow = (): void => {
+    setBar('shown');
+    runStep({ name: 'draft_plan', target: null });
+  };
+
   const stageBar: FlowStageHandlers = {
     onNext,
     onCancelAuto: () => autopilot.cancel(),
@@ -256,6 +315,7 @@ export function useChatFlow(opts: UseChatFlowOptions): ChatFlow {
     onReopen: (g) => runner.reopen(g),
     onOpenCanvas: () => runFlow({ name: 'open_canvas', target: null }),
     onOpenTracker: () => runFlow({ name: 'open_tracker', target: null }),
+    onHide: hideBar,
   };
 
   const [whyOpen, setWhyOpen] = createSignal(false);
@@ -303,6 +363,24 @@ export function useChatFlow(opts: UseChatFlowOptions): ChatFlow {
       flowPrefs.update((p) => setMode(p, mode));
       return;
     }
+    if (cmd.kind === 'flow') {
+      if (cmd.invalid !== null) {
+        toast.error(`Unknown option "${cmd.invalid}" — use /flow on, off or auto`);
+        return;
+      }
+      if (cmd.bar !== null) {
+        setBar(cmd.bar);
+        return;
+      }
+      // Bare /flow toggles what the thread shows right now.
+      const shown = tier() === 'full' || tier() === 'done';
+      if (shown) {
+        hideBar();
+      } else {
+        setBar('shown');
+      }
+      return;
+    }
     // Reset on the next tick so a repeated /why opens the panel again.
     setWhyOpen(true);
     queueMicrotask(() => setWhyOpen(false));
@@ -321,5 +399,11 @@ export function useChatFlow(opts: UseChatFlowOptions): ChatFlow {
     stageBar,
     onFlowCommand,
     whyOpen,
+    tier,
+    setBar,
+    startFlow,
+    dismissDone: () => setDoneDismissedFor(opts.sessionId()),
+    dismissSuggest: () => setSuggestDismissedFor(opts.sessionId()),
+    toggleBar: () => onFlowCommand({ kind: 'flow', bar: null, invalid: null }),
   };
 }

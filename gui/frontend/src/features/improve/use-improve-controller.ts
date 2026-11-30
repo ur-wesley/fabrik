@@ -10,31 +10,41 @@ import {
   invokeTask,
   notifyEffect,
 } from '../../lib/decision-machine';
-import { fabrikKeys, queryImproveItems } from '../../lib/queries';
+import { fabrikKeys, invalidateImproveQueries, queryImproveItems } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import { useWorkbenchStore } from '../../stores/workbench-prefs';
 import type { CanvasImproveItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import {
   IMPROVE_FILTERS,
+  IMPROVE_SORT_OPTIONS,
   IMPROVE_STATUS_FILTERS,
   dismissInput,
+  improveCategoryLabel,
+  nextSelectedIdAfterRemoval,
   openInput,
   rangeLabel,
   restoreInput,
+  sortImproveItems,
   type ImproveFilter,
+  type ImproveSort,
   type ImproveStatusFilter,
 } from './improve-helpers';
 
 export {
   IMPROVE_FILTERS,
+  IMPROVE_SORT_OPTIONS,
   IMPROVE_STATUS_FILTERS,
+  improveCategoryLabel,
   rangeLabel,
   type ImproveFilter,
+  type ImproveSort,
   type ImproveStatusFilter,
 };
 
-type ImproveOpState = 'idle' | 'scanning' | 'acting';
+type ImproveOpState = 'idle' | 'scanning' | 'deep-scanning' | 'acting';
 type ImproveOpEvent =
   | { readonly type: 'SCAN'; readonly task: (signal: AbortSignal) => Promise<void> }
+  | { readonly type: 'DEEP_SCAN'; readonly task: (signal: AbortSignal) => Promise<void> }
   | {
       readonly type: 'ACT';
       readonly itemId: string;
@@ -43,17 +53,36 @@ type ImproveOpEvent =
   | { readonly type: 'RESET' }
   | { readonly type: '$DONE' };
 
+function updateImproveCache(
+  bid: string,
+  updater: (prev: readonly CanvasImproveItem[]) => readonly CanvasImproveItem[],
+): void {
+  queryClient.setQueryData<readonly CanvasImproveItem[]>(fabrikKeys.canvas.improve(bid), (prev) =>
+    updater(prev ?? []),
+  );
+}
+
 export function useImproveController(props: {
   readonly boardId?: string;
   readonly repoPath?: string;
 }) {
   const [state, actions] = useAppContext();
-  const [items, setItems] = createSignal<readonly CanvasImproveItem[]>([]);
   const [autoBoardId, setAutoBoardId] = createSignal<string | null>(null);
   const [filter, setFilter] = createSignal<ImproveFilter>('all');
   const [statusFilter, setStatusFilter] = createSignal<ImproveStatusFilter>('open');
+  const [sortBy, setSortBy] = createSignal<ImproveSort>('priority');
   const [search, setSearch] = createSignal('');
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
+
+  const runOpEffect = (task: (signal: AbortSignal) => Promise<void>) => [
+    invokeTask<{ readonly actingId: string | null }, ImproveOpEvent, void>({
+      id: 'improve-view:op',
+      cancelPrevious: true,
+      run: (_ctx, signal) => task(signal),
+      onOk: () => ({ type: '$DONE' }),
+      onErr: () => ({ type: '$DONE' }),
+    }),
+  ];
 
   const opMachine = createDecisionMachine<
     ImproveOpState,
@@ -70,35 +99,29 @@ export function useImproveController(props: {
             target: 'scanning',
             reduce: (_snap, ev) => ({
               context: { actingId: null },
-              effects: [
-                invokeTask<{ readonly actingId: string | null }, ImproveOpEvent, void>({
-                  id: 'improve-view:op',
-                  cancelPrevious: true,
-                  run: (_ctx, signal) => ev.task(signal),
-                  onOk: () => ({ type: '$DONE' }),
-                  onErr: () => ({ type: '$DONE' }),
-                }),
-              ],
+              effects: runOpEffect(ev.task),
+            }),
+          },
+          DEEP_SCAN: {
+            target: 'deep-scanning',
+            reduce: (_snap, ev) => ({
+              context: { actingId: null },
+              effects: runOpEffect(ev.task),
             }),
           },
           ACT: {
             target: 'acting',
             reduce: (_snap, ev) => ({
               context: { actingId: ev.itemId },
-              effects: [
-                invokeTask<{ readonly actingId: string | null }, ImproveOpEvent, void>({
-                  id: 'improve-view:op',
-                  cancelPrevious: true,
-                  run: (_ctx, signal) => ev.task(signal),
-                  onOk: () => ({ type: '$DONE' }),
-                  onErr: () => ({ type: '$DONE' }),
-                }),
-              ],
+              effects: runOpEffect(ev.task),
             }),
           },
         },
       },
       scanning: {
+        on: { $DONE: { target: 'idle', reduce: () => ({ context: { actingId: null } }) } },
+      },
+      'deep-scanning': {
         on: { $DONE: { target: 'idle', reduce: () => ({ context: { actingId: null } }) } },
       },
       acting: {
@@ -121,15 +144,28 @@ export function useImproveController(props: {
   });
 
   const scanning = (): boolean => opMachine.status() === 'scanning';
+  const deepScanning = (): boolean => opMachine.status() === 'deep-scanning';
+  const busyScanning = (): boolean => scanning() || deepScanning();
   const acting = (): string | null => opMachine.context().actingId;
   const boardId = (): string | null => props.boardId ?? state.canvas.boardId ?? autoBoardId();
   const repo = (): string => props.repoPath ?? state.currentRepo ?? '';
+
+  const improveQuery = createQuery(() => {
+    const bid = boardId() ?? '';
+    return {
+      queryKey: fabrikKeys.canvas.improve(bid),
+      enabled: bid !== '',
+      queryFn: () => queryImproveItems(boardId() ?? ''),
+    };
+  });
+
+  const items = (): readonly CanvasImproveItem[] => improveQuery.data ?? [];
 
   const filtered = createMemo(() => {
     const status = statusFilter();
     const active = filter();
     const query = search().trim().toLowerCase();
-    return items().filter((item) => {
+    const matched = items().filter((item) => {
       if (status !== 'all' && item.status !== status) return false;
       if (active !== 'all' && item.category !== active) return false;
       if (query !== '') {
@@ -138,6 +174,7 @@ export function useImproveController(props: {
       }
       return true;
     });
+    return sortImproveItems(matched, sortBy());
   });
 
   const selected = createMemo(
@@ -174,37 +211,21 @@ export function useImproveController(props: {
     return all.all;
   };
 
-  const improveQuery = createQuery(() => {
-    const bid = boardId() ?? '';
-    return {
-      queryKey: fabrikKeys.canvas.improve(bid),
-      enabled: bid !== '',
-      queryFn: () => queryImproveItems(boardId() ?? ''),
-    };
-  });
+  const hasActiveFilters = (): boolean => filter() !== 'all' || search().trim() !== '';
 
-  createEffect(() => {
-    const data = improveQuery.data;
-    if (data !== undefined) setItems(data);
-  });
-
-  const clearImproveForBoardSwitch = (): void => {
-    opMachine.send({ type: 'RESET' });
-    setSelectedId(null);
-    setItems([]);
+  const resetFilters = (): void => {
     setFilter('all');
-    setStatusFilter('open');
     setSearch('');
-    if ((props.boardId ?? '').trim() === '') setAutoBoardId(null);
   };
 
   const refresh = async (): Promise<void> => {
     const bid = boardId();
     if (bid === null || bid === '') return;
-    void improveQuery.refetch().then((result) => {
-      if (result.isError) toast.error(`Improve load failed: ${String(result.error)}`);
-      return undefined;
-    });
+    invalidateImproveQueries(bid);
+    const result = await improveQuery.refetch();
+    if (result.isError) {
+      toast.error(`Improve load failed: ${String(result.error)}`);
+    }
   };
 
   const resolveBoard = async (): Promise<void> => {
@@ -213,10 +234,20 @@ export function useImproveController(props: {
     const resolved = await ensureProjectBoardForRepo(repo(), explicit);
     if (resolved === null) {
       setAutoBoardId(null);
-      setItems([]);
       return;
     }
     setAutoBoardId(resolved.boardId);
+  };
+
+  const handleOpenInGraph = (thoughtId: string): void => {
+    const bid = boardId();
+    if (bid === null || bid === '' || thoughtId === '') return;
+    actions.navigateCanvas({ sub: 'viewport', boardId: bid, thoughtId });
+    actions.setScreen('graph');
+  };
+
+  const handleOpenWorkbenchFiles = (): void => {
+    workbenchStore.openTabForScreen('improve', 'files');
   };
 
   const handleScan = (): void => {
@@ -231,10 +262,41 @@ export function useImproveController(props: {
         const res = await api.canvasSchedulerScanImprove(bid, repo());
         if (signal.aborted) return;
         if (res.isOk()) {
-          setItems(res.value);
-          toast.success(`Found ${res.value.length} improve suggestions`);
+          await refresh();
+          const count = res.value.length;
+          toast.success(
+            count > 0
+              ? `Found ${count} new improve suggestion${count === 1 ? '' : 's'}`
+              : 'Scan complete — no new suggestions',
+          );
         } else {
           toast.error(`Scan failed: ${res.error.message}`);
+        }
+      },
+    });
+  };
+
+  const handleDeepScan = (): void => {
+    const bid = boardId();
+    if (bid === null || bid === '') {
+      toast.error('Pick a canvas board first');
+      return;
+    }
+    opMachine.send({
+      type: 'DEEP_SCAN',
+      task: async (signal) => {
+        const res = await api.canvasSchedulerDeepScanImprove(bid, repo());
+        if (signal.aborted) return;
+        if (res.isOk()) {
+          await refresh();
+          const count = res.value.length;
+          toast.success(
+            count > 0
+              ? `AI deep scan found ${count} new suggestion${count === 1 ? '' : 's'}`
+              : 'AI deep scan complete — no new suggestions',
+          );
+        } else {
+          toast.error(`AI deep scan failed: ${res.error.message}`);
         }
       },
     });
@@ -246,6 +308,7 @@ export function useImproveController(props: {
       toast.error('Pick a canvas board first');
       return;
     }
+    const nextId = nextSelectedIdAfterRemoval(filtered(), item.id);
     opMachine.send({
       type: 'ACT',
       itemId: item.id,
@@ -253,11 +316,32 @@ export function useImproveController(props: {
         const res = await api.canvasSchedulerImportImprove(bid, item.id, createIssue, repo());
         if (signal.aborted) return;
         if (res.isOk()) {
+          const createdThoughtId = res.value.id;
+          updateImproveCache(bid, (prev) =>
+            prev.map((candidate) =>
+              candidate.id === item.id
+                ? {
+                    ...candidate,
+                    status: 'imported',
+                    root_thought_id: createdThoughtId,
+                    issue_id: res.value.issue_id ?? candidate.issue_id,
+                  }
+                : candidate,
+            ),
+          );
+          if (statusFilter() === 'open') {
+            setSelectedId(nextId);
+          }
+          invalidateImproveQueries(bid);
           toast.success(
             createIssue ? 'Adopted as Fabrik issue + root node' : 'Adopted as root node',
+            {
+              action: {
+                label: 'Open in Graph',
+                onClick: () => handleOpenInGraph(createdThoughtId),
+              },
+            },
           );
-          await refresh();
-          actions.setScreen('graph');
         } else {
           toast.error(`Adopt failed: ${res.error.message}`);
         }
@@ -266,19 +350,34 @@ export function useImproveController(props: {
   };
 
   const handleUndoDismiss = async (item: CanvasImproveItem): Promise<void> => {
+    const bid = boardId();
     const res = await api.canvasUpdateImproveItem(item.id, openInput(item));
     if (res.isOk()) {
+      if (bid !== null && bid !== '') {
+        updateImproveCache(bid, (prev) =>
+          prev.map((candidate) => (candidate.id === item.id ? res.value : candidate)),
+        );
+        invalidateImproveQueries(bid);
+      }
       toast.success('Suggestion restored');
-      await refresh();
     } else {
       toast.error(`Restore failed: ${res.error.message}`);
     }
   };
 
   const handleDismiss = async (item: CanvasImproveItem): Promise<void> => {
+    const bid = boardId();
+    if (bid === null || bid === '') return;
     const previous = items();
-    setItems(previous.filter((candidate) => candidate.id !== item.id));
-    if (selectedId() === item.id) setSelectedId(null);
+    const nextId = nextSelectedIdAfterRemoval(filtered(), item.id);
+    updateImproveCache(bid, (prev) =>
+      prev.map((candidate) =>
+        candidate.id === item.id ? { ...candidate, status: 'dismissed' } : candidate,
+      ),
+    );
+    if (statusFilter() === 'open' && selected()?.id === item.id) {
+      setSelectedId(nextId);
+    }
     toast('Suggestion dismissed', {
       description: item.title.length > 80 ? `${item.title.slice(0, 80)}…` : item.title,
       duration: 6000,
@@ -286,9 +385,9 @@ export function useImproveController(props: {
     });
     const res = await api.canvasUpdateImproveItem(item.id, dismissInput(item));
     if (res.isOk()) {
-      await refresh();
+      invalidateImproveQueries(bid);
     } else {
-      setItems(previous);
+      updateImproveCache(bid, () => previous);
       toast.error(`Dismiss failed: ${res.error.message}`);
     }
   };
@@ -312,7 +411,8 @@ export function useImproveController(props: {
 
   const handleDelete = (item: CanvasImproveItem): void => {
     const snapshot = item;
-    const board = boardId();
+    const bid = boardId();
+    const nextId = nextSelectedIdAfterRemoval(filtered(), item.id);
     opMachine.send({
       type: 'ACT',
       itemId: item.id,
@@ -320,14 +420,19 @@ export function useImproveController(props: {
         const res = await api.canvasDeleteImproveItem(item.id);
         if (signal.aborted) return;
         if (res.isOk()) {
-          setItems((prev) => prev.filter((candidate) => candidate.id !== item.id));
-          if (selectedId() === item.id) setSelectedId(null);
+          if (bid !== null && bid !== '') {
+            updateImproveCache(bid, (prev) => prev.filter((candidate) => candidate.id !== item.id));
+            invalidateImproveQueries(bid);
+          }
+          if (selected()?.id === item.id) {
+            setSelectedId(nextId);
+          }
           toast('Suggestion deleted', {
             description: item.title.length > 80 ? `${item.title.slice(0, 80)}…` : item.title,
             duration: 6000,
             action: {
               label: 'Undo',
-              onClick: () => void handleRestoreDeleted(snapshot, board),
+              onClick: () => void handleRestoreDeleted(snapshot, bid),
             },
           });
         } else {
@@ -337,41 +442,83 @@ export function useImproveController(props: {
     });
   };
 
+  const moveSelection = (delta: number): void => {
+    const list = filtered();
+    if (list.length === 0) return;
+    const currentId = selected()?.id ?? null;
+    const idx = currentId === null ? -1 : list.findIndex((item) => item.id === currentId);
+    let nextIdx: number;
+    if (idx < 0) {
+      nextIdx = delta > 0 ? 0 : list.length - 1;
+    } else {
+      nextIdx = (idx + delta + list.length) % list.length;
+    }
+    const target = list[nextIdx];
+    if (target === undefined) return;
+    setSelectedId(target.id);
+    const rowEl = document.getElementById(`improve-row-${target.id}`);
+    rowEl?.scrollIntoView({ block: 'nearest' });
+  };
+
   onMount(() => {
     const bid = boardId();
     if (bid === null || bid === '') void resolveBoard();
   });
 
   const workbenchStore = useWorkbenchStore();
-  let lastImproveBoardKey = '';
+  let previousBoardKey = '';
 
   createEffect(() => {
-    const key = `${boardId() ?? ''}::${repo()}`;
-    if (key === lastImproveBoardKey) return;
-    lastImproveBoardKey = key;
-    clearImproveForBoardSwitch();
+    const bid = boardId() ?? '';
+    const r = repo();
+    const key = `${bid}::${r}`;
+    if (previousBoardKey !== '' && key !== previousBoardKey) {
+      opMachine.send({ type: 'RESET' });
+      setSelectedId(null);
+      setFilter('all');
+      setStatusFilter('open');
+      setSearch('');
+      if ((props.boardId ?? '').trim() === '' && (state.canvas.boardId ?? '').trim() === '') {
+        setAutoBoardId(null);
+        void resolveBoard();
+      }
+    }
+    if (bid !== '' || r !== '') {
+      previousBoardKey = key;
+    }
   });
 
   return {
     workbenchStore,
     boardId,
+    items,
     filter,
     setFilter,
     statusFilter,
     setStatusFilter,
+    sortBy,
+    setSortBy,
     search,
     setSearch,
     setSelectedId,
     scanning,
+    deepScanning,
+    busyScanning,
     acting,
-    loading: () => improveQuery.isFetching,
+    loading: () => improveQuery.isLoading && items().length === 0,
     filtered,
     selected,
     counts,
     statusCounts,
     statusCountFor,
+    hasActiveFilters,
+    resetFilters,
+    moveSelection,
     handleScan,
+    handleDeepScan,
     handleImport,
+    handleOpenInGraph,
+    handleOpenWorkbenchFiles,
     handleUndoDismiss,
     handleDismiss,
     handleDelete,

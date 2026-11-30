@@ -102,7 +102,7 @@ describe('settings-search pure helpers', () => {
     ]);
   });
 
-  it('indexes settings across all 7 sections and counts matches per section', () => {
+  it('indexes settings across all 8 sections and counts matches per section', () => {
     const catalog = buildSettingsSearchCatalog({
       config: createDefaultCanvasConfig(),
       discovery: null,
@@ -122,6 +122,13 @@ describe('settings-search pure helpers', () => {
 
     const shortcutCounts = countMatchesBySection(catalog, 'Command Palette');
     expect(shortcutCounts.shortcuts).toBeGreaterThan(0);
+
+    const aboutCounts = countMatchesBySection(catalog, 'caveman trim2');
+    expect(aboutCounts.about).toBeGreaterThan(0);
+
+    const rtkCounts = countMatchesBySection(catalog, 'rtk');
+    expect(rtkCounts.cli).toBeGreaterThan(0);
+    expect(rtkCounts.about).toBeGreaterThan(0);
   });
 });
 
@@ -290,7 +297,23 @@ describe('SettingsView search and highlight integration', () => {
         ),
       ).toBe(true);
 
-      // 5. Clear search via Escape key inside search input
+      // 5. Search for "caveman" -> jumps to About and highlights Caveman (trim2)
+      searchInput.value = 'caveman';
+      searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      const aboutJumpBtn = (await waitForSelector(
+        host,
+        '[data-testid="settings-search-jump-about"]',
+      )) as HTMLButtonElement | null;
+      expect(aboutJumpBtn).not.toBeNull();
+      aboutJumpBtn?.click();
+      expect(await waitForSelector(host, '[data-testid="settings-about"]')).not.toBeNull();
+      expect(
+        [...host.querySelectorAll('[data-testid="settings-about"] mark')].some((m) =>
+          m.textContent?.toLowerCase().includes('caveman'),
+        ),
+      ).toBe(true);
+
+      // 6. Clear search via Escape key inside search input
       searchInput.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       );

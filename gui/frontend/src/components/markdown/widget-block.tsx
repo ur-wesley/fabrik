@@ -33,12 +33,18 @@ export interface WidgetBlockProps {
   readonly onChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
-interface PendingMCPAction {
-  readonly requestId: string;
-  readonly server: string;
-  readonly tool: string;
-  readonly args: Readonly<Record<string, unknown>>;
-}
+type PendingWidgetAction =
+  | {
+      readonly kind: 'mcp_call';
+      readonly requestId: string;
+      readonly server: string;
+      readonly tool: string;
+      readonly args: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: 'chat_send';
+      readonly prompt: string;
+    };
 
 const DEFAULT_HEIGHT_PX = 220;
 const MIN_HEIGHT_PX = 80;
@@ -98,12 +104,13 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
   const dark = isDarkTheme;
   const [measuredHeight, setMeasuredHeight] = createSignal<number>(DEFAULT_HEIGHT_PX);
   const [inFlightCount, setInFlightCount] = createSignal(0);
-  const [pendingQueue, setPendingQueue] = createSignal<readonly PendingMCPAction[]>([]);
+  const [pendingQueue, setPendingQueue] = createSignal<readonly PendingWidgetAction[]>([]);
   let iframeRef: HTMLIFrameElement | undefined;
   const readOnlyCache = new Map<string, Map<string, boolean>>();
+  const confirmedServers = new Set<string>();
 
   const declaredServer = createMemo((): string | null => extractDeclaredMcpServer(local.html));
-  const activePending = createMemo((): PendingMCPAction | null => pendingQueue()[0] ?? null);
+  const activePending = createMemo((): PendingWidgetAction | null => pendingQueue()[0] ?? null);
 
   const replyToWidget = (
     requestId: string,
@@ -144,7 +151,9 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
     return isReadOnlyMCPTool(tool, annotated);
   };
 
-  const executeMCPCall = async (call: PendingMCPAction): Promise<void> => {
+  const executeMCPCall = async (
+    call: Extract<PendingWidgetAction, { readonly kind: 'mcp_call' }>,
+  ): Promise<void> => {
     setInFlightCount((count) => count + 1);
     try {
       const repo = (local.repoPath ?? '').trim();
@@ -164,12 +173,19 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
     }
   };
 
-  const handleIncomingMCPCall = async (call: PendingMCPAction): Promise<void> => {
+  const handleIncomingMCPCall = async (
+    call: Extract<PendingWidgetAction, { readonly kind: 'mcp_call' }>,
+  ): Promise<void> => {
     if (local.actionsDisabled === true) {
       replyToWidget(call.requestId, {
         ok: false,
-        error: 'Actions are temporarily disabled while the chat is busy',
+        error: 'Widget actions are disabled in this view',
       });
+      return;
+    }
+    // Never inspect or connect to an MCP server before explicit user confirmation.
+    if (!confirmedServers.has(call.server)) {
+      setPendingQueue((prev) => [...prev, call]);
       return;
     }
     const readOnly = await resolveToolReadOnly(call.server, call.tool);
@@ -186,6 +202,11 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
       return;
     }
     setPendingQueue((prev) => prev.slice(1));
+    if (current.kind === 'chat_send') {
+      local.onChatAction?.(current.prompt, 'send');
+      return;
+    }
+    confirmedServers.add(current.server);
     void executeMCPCall(current);
   };
 
@@ -195,10 +216,20 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
       return;
     }
     setPendingQueue((prev) => prev.slice(1));
-    replyToWidget(current.requestId, { ok: false, error: 'Cancelled by user' });
+    if (current.kind === 'mcp_call') {
+      replyToWidget(current.requestId, { ok: false, error: 'Cancelled by user' });
+    }
   };
 
   const onHostMessage = (event: MessageEvent): void => {
+    const expectedWindow = iframeRef?.contentWindow;
+    if (
+      expectedWindow === null ||
+      expectedWindow === undefined ||
+      event.source !== expectedWindow
+    ) {
+      return;
+    }
     const parsed = parseWidgetHostMessage(event.data, widgetId, bridgeToken);
     if (parsed === null) {
       return;
@@ -211,6 +242,7 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
     }
     if (parsed.kind === 'mcp_call') {
       void handleIncomingMCPCall({
+        kind: 'mcp_call',
         requestId: parsed.requestId,
         server: parsed.server,
         tool: parsed.tool,
@@ -221,6 +253,10 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
     if (parsed.kind === 'chat_action') {
       if (local.actionsDisabled === true || local.onChatAction === undefined) {
         toast.message('Chat actions are unavailable right now');
+        return;
+      }
+      if (parsed.mode === 'send') {
+        setPendingQueue((prev) => [...prev, { kind: 'chat_send', prompt: parsed.prompt }]);
         return;
       }
       local.onChatAction(parsed.prompt, parsed.mode);
@@ -327,23 +363,41 @@ export function WidgetBlock(props: WidgetBlockProps): JSX.Element {
                 aria-hidden="true"
               />
               <span class="min-w-0 flex-1 font-medium text-fg">
-                Confirm MCP action:{' '}
-                <span class="font-mono">
-                  {pending().server} · {pending().tool}
-                </span>
+                <Show
+                  when={pending().kind === 'mcp_call'}
+                  fallback={<span>Confirm chat send</span>}
+                >
+                  Confirm MCP action:{' '}
+                  <span class="font-mono">
+                    {(() => {
+                      const item = pending();
+                      return item.kind === 'mcp_call' ? `${item.server} · ${item.tool}` : '';
+                    })()}
+                  </span>
+                </Show>
               </span>
               <div class="flex items-center gap-1.5">
                 <Button size="sm" variant="outline" onClick={cancelPending}>
                   Cancel
                 </Button>
                 <Button size="sm" variant="primary" onClick={confirmPending}>
-                  Confirm &amp; Run
+                  {pending().kind === 'chat_send' ? 'Confirm & Send' : 'Confirm & Run'}
                 </Button>
               </div>
             </div>
-            <Show when={Object.keys(pending().args).length > 0}>
+            <Show
+              when={(() => {
+                const item = pending();
+                return item.kind === 'mcp_call'
+                  ? Object.keys(item.args).length > 0
+                  : item.prompt !== '';
+              })()}
+            >
               <pre class="max-h-28 overflow-auto rounded-control border border-line bg-panel px-2 py-1 text-code text-fg">
-                {formatToolArgsPreview(pending().args)}
+                {(() => {
+                  const item = pending();
+                  return item.kind === 'mcp_call' ? formatToolArgsPreview(item.args) : item.prompt;
+                })()}
               </pre>
             </Show>
           </div>

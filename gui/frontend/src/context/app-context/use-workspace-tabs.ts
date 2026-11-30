@@ -11,7 +11,12 @@ import { normalizeRepoPath, repoPathKey, toRecentRepo } from '../../lib/repo';
 import { notifyRepoInitialized } from '../../lib/repo-events';
 import { useTerminalStore } from '../../stores/terminal-store';
 import type { RecentRepo, Screen } from '../../types/workspace';
-import { savePersistedWorkspace, type PersistedWorkspace } from '../workspace-persistence';
+import {
+  hasPersistedWorkspace,
+  resolveInitialSelectedRepo,
+  savePersistedWorkspace,
+  type PersistedWorkspace,
+} from '../workspace-persistence';
 import { MAX_RECENTS, MAX_TABS, MAX_TAB_SLOT } from './types';
 
 export interface UseWorkspaceTabsOptions {
@@ -23,10 +28,8 @@ export interface UseWorkspaceTabsOptions {
 
 export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
   const { initial, screen, onRepoReset, onRepoSwitched } = opts;
-  const initialRepo =
-    initial.selectedTab !== null && initial.openTabs.includes(initial.selectedTab)
-      ? initial.selectedTab
-      : (initial.openTabs[0] ?? initial.recents[0] ?? null);
+  const hadSavedWorkspace = hasPersistedWorkspace();
+  const initialRepo = resolveInitialSelectedRepo(initial);
 
   const [currentRepo, setCurrentRepoSignal] = createSignal<string | null>(initialRepo);
   const [recentRepos, setRecentRepos] = createSignal<readonly RecentRepo[]>(
@@ -310,7 +313,12 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
         mergedPaths.push(normalized);
       }
       setRecentRepos(mergedPaths.slice(0, MAX_RECENTS).map(toRecentRepo));
-      if (currentRepo() === null && mergedPaths.length > 0) {
+      if (
+        !hadSavedWorkspace &&
+        currentRepo() === null &&
+        openTabs().length === 0 &&
+        mergedPaths.length > 0
+      ) {
         const first = mergedPaths[0];
         if (first !== undefined) {
           pushTab(first);
@@ -354,7 +362,7 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     }
   };
 
-  // Mirror PersistedState to localStorage (recents12/tabs8/selected).
+  // Persist workspace state (recents12/tabs8/selected) to SQLite gui_state.
   createEffect(() => {
     const snapshot: PersistedWorkspace = {
       recents: recentRepos().map((r) => r.path),

@@ -42,6 +42,10 @@ export function CreateQueueJob(boardID: string, $in: $models.CanvasQueueJobInput
     return $Call.ByID(4017362086, boardID, $in);
 }
 
+export function DeepScanImprove(boardID: string, repoPath: string, provider: string, model: string): $CancellablePromise<$models.CanvasImproveItem[] | null> {
+    return $Call.ByID(2107593381, boardID, repoPath, provider, model);
+}
+
 export function DeleteDropItem(id: string): $CancellablePromise<void> {
     return $Call.ByID(336988405, id);
 }

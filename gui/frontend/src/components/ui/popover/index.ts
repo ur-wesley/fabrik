@@ -1,5 +1,6 @@
 export {
   Anchor as PopoverAnchor,
+  CloseButton as PopoverCloseButton,
   Root as PopoverRoot,
   Trigger as PopoverTrigger,
 } from '@kobalte/core/popover';

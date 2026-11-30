@@ -2,6 +2,7 @@ import { createEffect, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { trackSignals } from '../../lib/utils';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
 import { formatIssueStatusLabel } from './board-model';
 import { canPostComment, canSubmitDep, type DepKind } from './detail-helpers';
@@ -40,7 +41,7 @@ export function useIssueDetailController(props: IssueDetailModalProps) {
   const displayed = (): IssueDetail | null => localDetail() ?? props.issue;
 
   createEffect(() => {
-    void props.issue?.id;
+    trackSignals(props.issue?.id);
     setEditing(false);
     setSubtaskTitle('');
     navMachine.send({ type: 'RESET' });

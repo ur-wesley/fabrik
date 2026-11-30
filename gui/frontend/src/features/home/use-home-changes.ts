@@ -2,6 +2,8 @@ import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { Events } from '@wailsio/runtime';
 import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { STORAGE_HOME_DISMISSED_CHANGESETS_KEY } from '../../core/constants';
+import { readStringArray, removeKey, writeJSON } from '../../core/storage';
 import { api } from '../../lib/api';
 import { HOME_EVENT_CHANGED, type HomeChangeSet } from '../../types/home';
 
@@ -16,6 +18,19 @@ export interface HomeChangesState {
   readonly apply: (id: string) => Promise<void>;
   readonly discard: (id: string) => Promise<void>;
   readonly undo: (id: string) => Promise<void>;
+  readonly dismiss: (id: string) => void;
+}
+
+export function loadDismissedChangeSetIds(): ReadonlySet<string> {
+  return new Set(readStringArray(STORAGE_HOME_DISMISSED_CHANGESETS_KEY));
+}
+
+export function saveDismissedChangeSetIds(ids: ReadonlySet<string>): void {
+  if (ids.size === 0) {
+    removeKey(STORAGE_HOME_DISMISSED_CHANGESETS_KEY);
+    return;
+  }
+  writeJSON(STORAGE_HOME_DISMISSED_CHANGESETS_KEY, [...ids]);
 }
 
 export function isRecentlyApplied(cs: HomeChangeSet, nowMs: number): boolean {
@@ -40,24 +55,43 @@ export function failedChangeLines(cs: HomeChangeSet): readonly string[] {
 export function splitChangeSets(
   all: readonly HomeChangeSet[],
   nowMs: number,
+  dismissedIds: ReadonlySet<string> = new Set(),
 ): { readonly pending: readonly HomeChangeSet[]; readonly recent: readonly HomeChangeSet[] } {
   return {
     pending: all.filter((cs) => cs.status === 'pending'),
-    recent: all.filter((cs) => isRecentlyApplied(cs, nowMs)),
+    recent: all.filter((cs) => !dismissedIds.has(cs.id) && isRecentlyApplied(cs, nowMs)),
   };
 }
 
 export function useHomeChanges(): HomeChangesState {
   const [pending, setPending] = createSignal<readonly HomeChangeSet[]>([]);
   const [recent, setRecent] = createSignal<readonly HomeChangeSet[]>([]);
+  let dismissedIds = loadDismissedChangeSetIds();
 
   const reload = async (): Promise<void> => {
     const res = await api.homeListChangeSets('');
     if (res.isOk()) {
-      const split = splitChangeSets(res.value, Date.now());
+      const nowMs = Date.now();
+      const activeRecentIds = new Set(
+        res.value.filter((cs) => isRecentlyApplied(cs, nowMs)).map((cs) => cs.id),
+      );
+      const pruned = new Set([...dismissedIds].filter((id) => activeRecentIds.has(id)));
+      if (pruned.size !== dismissedIds.size) {
+        dismissedIds = pruned;
+        saveDismissedChangeSetIds(pruned);
+      }
+      const split = splitChangeSets(res.value, nowMs, dismissedIds);
       setPending([...split.pending]);
       setRecent([...split.recent]);
     }
+  };
+
+  const dismiss = (id: string): void => {
+    const next = new Set(dismissedIds);
+    next.add(id);
+    dismissedIds = next;
+    saveDismissedChangeSetIds(next);
+    setRecent((prev) => prev.filter((cs) => cs.id !== id));
   };
 
   const act = async (
@@ -110,5 +144,6 @@ export function useHomeChanges(): HomeChangesState {
     apply: (id) => act('Apply', () => api.homeApplyChangeSet(id)),
     discard: (id) => act('Discard', () => api.homeDiscardChangeSet(id)),
     undo: (id) => act('Undo', () => api.homeUndoChangeSet(id)),
+    dismiss,
   };
 }

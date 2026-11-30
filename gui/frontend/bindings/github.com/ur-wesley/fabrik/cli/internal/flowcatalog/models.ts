@@ -42,6 +42,7 @@ export interface CatalogSkill {
     "title": string;
     "source": string;
     "summary": string;
+    "scope"?: string;
 }
 
 /**
@@ -94,7 +95,7 @@ export interface ValidationIssue {
  * ValidationReport summarizes blueprint validation checks.
  */
 export interface ValidationReport {
-    "valid": boolean;
     "errors": ValidationIssue[] | null;
     "warnings": ValidationIssue[] | null;
+    "valid": boolean;
 }

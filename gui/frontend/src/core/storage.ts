@@ -1,72 +1,101 @@
 /**
- * FOUC-free sync storage wrappers (solidjs-ui contract).
- *
- * Boot-critical prefs read synchronously via these helpers; large domains
- * use memory cache + IndexedDB elsewhere. Never touch `localStorage`
- * directly outside this module — import keys from `./constants.ts`.
+ * Synchronous storage wrappers backed by hydrated AppData/io.w4y.fabrik persistence
+ * (settings.toml + canvas.db gui_state). Never relies on `localStorage` at runtime.
  */
 
-function hasWindow(): boolean {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+import {
+  isGuiPersistenceHydrated,
+  readCachedString,
+  removeCachedKey,
+  writeCachedString,
+} from './gui-persistence';
+
+const fallbackMemoryStore = new Map<string, string>();
+
+function isUnitTestMode(): boolean {
+  if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+    return true;
+  }
+  if (typeof navigator !== 'undefined' && /happy-dom|jsdom/iu.test(navigator.userAgent)) {
+    return true;
+  }
+  return import.meta.env?.MODE === 'test';
+}
+
+function testLocalStorage(): Storage | null {
+  if (typeof globalThis.localStorage !== 'undefined') {
+    return globalThis.localStorage;
+  }
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    return window.localStorage;
+  }
+  return null;
 }
 
 export function canUseStorage(): boolean {
-  if (!hasWindow()) {
-    return false;
-  }
-  try {
-    const probe = '__fabrik_probe__';
-    window.localStorage.setItem(probe, '1');
-    window.localStorage.removeItem(probe);
+  if (isGuiPersistenceHydrated()) {
     return true;
-  } catch {
-    return false;
   }
+  return isUnitTestMode() ? testLocalStorage() !== null : true;
 }
 
 export function readString(key: string, fallback: string | null = null): string | null {
-  if (!hasWindow()) {
-    return fallback;
+  if (isGuiPersistenceHydrated()) {
+    const val = readCachedString(key);
+    return val === null ? fallback : val;
   }
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw === null ? fallback : raw;
-  } catch {
-    return fallback;
+  const ls = isUnitTestMode() ? testLocalStorage() : null;
+  if (ls !== null) {
+    try {
+      const raw = ls.getItem(key);
+      return raw === null ? fallback : raw;
+    } catch {
+      return fallback;
+    }
   }
+  return fallbackMemoryStore.get(key) ?? fallback;
 }
 
 export function writeString(key: string, value: string): void {
-  if (!hasWindow()) {
+  if (isGuiPersistenceHydrated()) {
+    writeCachedString(key, value);
     return;
   }
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // Storage full or unavailable: caller keeps in-memory state.
+  const ls = isUnitTestMode() ? testLocalStorage() : null;
+  if (ls !== null) {
+    try {
+      ls.setItem(key, value);
+    } catch {
+      // Storage unavailable in test harness: keep running.
+    }
+    return;
   }
+  fallbackMemoryStore.set(key, value);
 }
 
 export function removeKey(key: string): void {
-  if (!hasWindow()) {
+  if (isGuiPersistenceHydrated()) {
+    removeCachedKey(key);
     return;
   }
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // Ignore: key simply won't persist.
+  const ls = isUnitTestMode() ? testLocalStorage() : null;
+  if (ls !== null) {
+    try {
+      ls.removeItem(key);
+    } catch {
+      // Ignore.
+    }
+    return;
   }
+  fallbackMemoryStore.delete(key);
 }
 
 export function readJSON(key: string, fallback: unknown): unknown {
-  if (!hasWindow()) {
+  const raw = readString(key, null);
+  if (raw === null || raw.trim() === '') {
     return fallback;
   }
   try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === null || raw.trim() === '') {
-      return fallback;
-    }
     const parsed: unknown = JSON.parse(raw);
     return parsed;
   } catch {
@@ -75,13 +104,10 @@ export function readJSON(key: string, fallback: unknown): unknown {
 }
 
 export function writeJSON(key: string, value: unknown): void {
-  if (!hasWindow()) {
-    return;
-  }
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    writeString(key, JSON.stringify(value));
   } catch {
-    // Storage full or unavailable: caller keeps in-memory state.
+    // Unserializable value: ignore.
   }
 }
 

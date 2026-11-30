@@ -1,46 +1,104 @@
 import { Show, createMemo, splitProps, type JSX } from 'solid-js';
+import { toast } from 'solid-sonner';
+import { FastTip, TruncateTip } from '../../../components/ui/action-tooltip';
 import { Badge } from '../../../components/ui/badge';
+import { IconButton } from '../../../components/ui/icon-button';
+import { Progress, type ProgressTone } from '../../../components/ui/progress';
 import { SectionLabel } from '../../../components/ui/section-label';
 import { cn } from '../../../lib/utils';
 import { formatCompactTokens } from '../../../stores/provider-usage-store';
-import type { CanvasACPSession } from '../../../types/canvas';
+import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
 import { providerBadgeVariant } from '../chats-types';
+import {
+  computeSessionUsageSummary,
+  formatUsdCost,
+  resolveModelContextLimit,
+  type ChatLiveUsageSnapshot,
+  type ContextModelMeta,
+} from './chat-context-helpers';
 
 export interface ChatContextWindowProps {
   readonly session: CanvasACPSession | null;
+  readonly messages?: readonly CanvasChatMessage[];
+  readonly scopedThoughts?: readonly CanvasThought[];
+  readonly constraints?: readonly CanvasThought[];
+  readonly models?: readonly ContextModelMeta[];
+  readonly liveUsage?: ChatLiveUsageSnapshot | null;
+  readonly filesCount?: number;
+  readonly toolEventsCount?: number;
+  readonly activeSkillsCount?: number;
+  readonly activeMCPCount?: number;
   readonly estimatedPromptTokens: number;
   readonly messageCount: number;
 }
 
-const CONTEXT_SOFT_LIMIT = 128_000;
+function copyProviderSessionId(id: string): void {
+  void navigator.clipboard
+    .writeText(id)
+    .then(() => toast.success('Copied provider session ID'))
+    .catch(() => toast.error('Copy failed'));
+}
 
 export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
-  const [local] = splitProps(props, ['session', 'estimatedPromptTokens', 'messageCount']);
+  const [local] = splitProps(props, [
+    'session',
+    'messages',
+    'scopedThoughts',
+    'constraints',
+    'models',
+    'liveUsage',
+    'filesCount',
+    'toolEventsCount',
+    'activeSkillsCount',
+    'activeMCPCount',
+    'estimatedPromptTokens',
+    'messageCount',
+  ]);
 
-  const persistedIn = (): number => local.session?.tokens_in ?? 0;
-  const persistedOut = (): number => local.session?.tokens_out ?? 0;
-  const totalPersisted = (): number => persistedIn() + persistedOut();
-
-  const contextUsed = createMemo(() => {
-    const pIn = persistedIn();
-    if (pIn > 0) {
-      return pIn;
+  const modelLimits = createMemo(() => {
+    const sess = local.session;
+    if (sess === null) {
+      return { contextWindow: 128_000, maxOutput: 16_384 };
     }
-    return local.estimatedPromptTokens;
+    return resolveModelContextLimit(sess.model, sess.provider, local.models ?? []);
   });
 
-  const fillPct = createMemo(() =>
-    Math.min(100, Math.round((contextUsed() / CONTEXT_SOFT_LIMIT) * 100)),
+  const summary = createMemo(() =>
+    computeSessionUsageSummary({
+      session: local.session,
+      messages: local.messages ?? [],
+      scopedThoughts: local.scopedThoughts ?? [],
+      constraints: local.constraints ?? [],
+      liveUsage: local.liveUsage ?? null,
+      contextLimit: modelLimits().contextWindow,
+      maxOutput: modelLimits().maxOutput,
+      toolEventsCount: local.toolEventsCount ?? 0,
+    }),
   );
 
-  const barClass = createMemo(() => {
-    if (fillPct() >= 85) {
-      return 'bg-danger';
+  const progressTone = createMemo((): ProgressTone => {
+    const pct = summary().fillPct;
+    if (pct >= 85) {
+      return 'danger';
     }
-    if (fillPct() >= 65) {
-      return 'bg-warning';
+    if (pct >= 65) {
+      return 'warning';
     }
-    return 'bg-accent';
+    return 'accent';
+  });
+
+  const segmentShares = createMemo(() => {
+    const s = summary();
+    const hasSegments = !s.isEstimated && (s.lastCacheRead > 0 || s.lastCacheWrite > 0);
+    if (!hasSegments || s.contextLimit <= 0) {
+      return null;
+    }
+    const toPct = (n: number): number => Math.min(100, (Math.max(0, n) / s.contextLimit) * 100);
+    return {
+      inputPct: toPct(s.lastInput),
+      cacheReadPct: toPct(s.lastCacheRead),
+      cacheWritePct: toPct(s.lastCacheWrite),
+    };
   });
 
   return (
@@ -49,48 +107,230 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
       <div class="rounded-card border border-card-line bg-card px-2.5 py-2">
         <Show
           when={local.session}
-          fallback={<p class="text-meta">Draft thread — send a prompt to start tracking tokens.</p>}
+          fallback={
+            <div class="flex flex-col gap-1.5">
+              <p class="text-meta">Draft thread — send a prompt to start tracking tokens.</p>
+              <Show
+                when={
+                  local.estimatedPromptTokens > 0 ||
+                  (local.activeSkillsCount ?? 0) > 0 ||
+                  (local.activeMCPCount ?? 0) > 0
+                }
+              >
+                <div class="flex flex-wrap items-center gap-2 border-t border-line-subtle pt-1.5 text-code tabular-nums text-muted">
+                  <Show when={local.estimatedPromptTokens > 0}>
+                    <span>~{formatCompactTokens(local.estimatedPromptTokens)} scoped</span>
+                  </Show>
+                  <Show when={(local.activeSkillsCount ?? 0) > 0}>
+                    <span>{local.activeSkillsCount} skills</span>
+                  </Show>
+                  <Show when={(local.activeMCPCount ?? 0) > 0}>
+                    <span>{local.activeMCPCount} MCP</span>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          }
         >
           {(sess) => (
-            <div class="flex flex-col gap-2">
+            <div class="flex flex-col gap-2.5">
               <div class="flex flex-wrap items-center gap-1">
                 <Badge variant={providerBadgeVariant(sess().provider)}>{sess().provider}</Badge>
-                <Badge variant="neutral" class="max-w-40 truncate font-mono">
-                  {sess().model}
-                </Badge>
+                <TruncateTip title={sess().model} triggerClass="inline-flex max-w-40">
+                  <Badge variant="neutral" class="max-w-40 truncate font-mono">
+                    {sess().model}
+                  </Badge>
+                </TruncateTip>
                 <Show when={(sess().agent ?? '') !== ''}>
                   <Badge variant="neutral">{sess().agent}</Badge>
                 </Show>
                 <Show when={(sess().thinking_level ?? '') !== ''}>
                   <Badge variant="neutral">{sess().thinking_level}</Badge>
                 </Show>
+                <Show when={(sess().access_mode ?? '') !== ''}>
+                  <Badge variant="neutral">{sess().access_mode}</Badge>
+                </Show>
+                <Show when={sess().provider_session_id !== ''}>
+                  <FastTip label={`Copy session ID: ${sess().provider_session_id}`}>
+                    <IconButton
+                      label={`Copy session ID ${sess().provider_session_id}`}
+                      aria-label="Copy provider session ID"
+                      onClick={() => copyProviderSessionId(sess().provider_session_id)}
+                      class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-pill bg-panel px-1.5 text-code text-muted hover:text-fg"
+                    >
+                      <span class="i-mdi-content-copy size-3" aria-hidden="true" />
+                      <span>ID</span>
+                    </IconButton>
+                  </FastTip>
+                </Show>
               </div>
 
               <div class="flex flex-col gap-1">
                 <div class="flex items-center justify-between text-meta">
-                  <span>Context est.</span>
-                  <span class="font-mono tabular-nums text-fg">
-                    ~{formatCompactTokens(contextUsed())} / 128k ({fillPct()}%)
+                  <span>{summary().isEstimated ? 'Context (est.)' : 'Context window'}</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {summary().isEstimated ? '~' : ''}
+                    {formatCompactTokens(summary().contextUsed)} /{' '}
+                    {formatCompactTokens(summary().contextLimit)} ({summary().fillPct}%)
                   </span>
                 </div>
-                <div class="h-1.5 w-full overflow-hidden rounded-pill bg-panel">
-                  <div
+                <Show
+                  when={segmentShares()}
+                  fallback={
+                    <Progress
+                      value={Math.max(summary().fillPct, summary().contextUsed > 0 ? 4 : 0)}
+                      max={100}
+                      tone={progressTone()}
+                      aria-label="Context usage"
+                      aria-valuetext={`${summary().fillPct}% of ${formatCompactTokens(summary().contextLimit)} context used`}
+                    />
+                  }
+                >
+                  {(shares) => (
+                    <div
+                      role="progressbar"
+                      aria-label="Context usage breakdown"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={summary().fillPct}
+                      aria-valuetext={`${summary().fillPct}% of ${formatCompactTokens(summary().contextLimit)} context used`}
+                      class="flex h-1.5 w-full overflow-hidden rounded-pill bg-panel ring-1 ring-line-subtle"
+                    >
+                      <Show when={shares().inputPct > 0}>
+                        <div
+                          class="h-full bg-accent transition-[width] duration-base"
+                          style={{ width: `${shares().inputPct}%` }}
+                        />
+                      </Show>
+                      <Show when={shares().cacheReadPct > 0}>
+                        <div
+                          class="h-full bg-success transition-[width] duration-base"
+                          style={{ width: `${shares().cacheReadPct}%` }}
+                        />
+                      </Show>
+                      <Show when={shares().cacheWritePct > 0}>
+                        <div
+                          class="h-full bg-purple transition-[width] duration-base"
+                          style={{ width: `${shares().cacheWritePct}%` }}
+                        />
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+                <Show
+                  when={
+                    !summary().isEstimated &&
+                    (summary().lastCacheRead > 0 || summary().lastCacheWrite > 0)
+                  }
+                >
+                  <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-code tabular-nums text-muted">
+                    <span class="inline-flex items-center gap-1">
+                      <span class="size-1.5 rounded-pill bg-accent" aria-hidden="true" />
+                      in {formatCompactTokens(summary().lastInput)}
+                    </span>
+                    <Show when={summary().lastCacheRead > 0}>
+                      <span class="inline-flex items-center gap-1">
+                        <span class="size-1.5 rounded-pill bg-success" aria-hidden="true" />
+                        cache {formatCompactTokens(summary().lastCacheRead)}
+                      </span>
+                    </Show>
+                    <Show when={summary().lastCacheWrite > 0}>
+                      <span class="inline-flex items-center gap-1">
+                        <span class="size-1.5 rounded-pill bg-purple" aria-hidden="true" />
+                        write {formatCompactTokens(summary().lastCacheWrite)}
+                      </span>
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={summary().fillPct >= 80}>
+                  <p
                     class={cn(
-                      'h-full rounded-pill transition-[width,background-color]',
-                      barClass(),
+                      'text-meta',
+                      summary().fillPct >= 90 ? 'text-danger' : 'text-warning',
                     )}
-                    style={{ width: `${Math.max(fillPct(), contextUsed() > 0 ? 4 : 0)}%` }}
-                  />
+                  >
+                    Near context limit — consider starting a fresh thread.
+                  </p>
+                </Show>
+              </div>
+
+              <div class="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-line-subtle pt-2 text-dense">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Input</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {formatCompactTokens(summary().totalIn)}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Output</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {formatCompactTokens(summary().totalOut)}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Reasoning</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {summary().totalReasoning > 0
+                      ? formatCompactTokens(summary().totalReasoning)
+                      : '—'}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Cache read</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {summary().totalCacheRead > 0
+                      ? formatCompactTokens(summary().totalCacheRead)
+                      : '—'}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Cache hit</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {summary().cacheHitPct !== null ? `${summary().cacheHitPct}%` : '—'}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Cost</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {formatUsdCost(summary().costUSD)}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Messages</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {local.messageCount}
+                    <Show when={summary().userMessages > 0 || summary().assistantMessages > 0}>
+                      <span class="text-muted">
+                        {' '}
+                        ({summary().userMessages}u/{summary().assistantMessages}a)
+                      </span>
+                    </Show>
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-muted">Max out</span>
+                  <span class="font-mono tabular-nums tnum text-fg">
+                    {formatCompactTokens(summary().maxOutput)}
+                  </span>
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-2 text-code tabular-nums text-muted">
-                <span>
-                  {totalPersisted() > 0
-                    ? `in ${formatCompactTokens(persistedIn())} · out ${formatCompactTokens(persistedOut())}`
-                    : `~${formatCompactTokens(local.estimatedPromptTokens)} prompt`}
-                </span>
-                <span>{local.messageCount} msgs</span>
+              <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-t border-line-subtle pt-1.5 text-code tabular-nums text-muted">
+                <span>Msgs ~{formatCompactTokens(summary().messagesEstTokens)}</span>
+                <Show when={summary().scopedContextEstTokens > 0}>
+                  <span>Scope ~{formatCompactTokens(summary().scopedContextEstTokens)}</span>
+                </Show>
+                <Show when={(local.filesCount ?? 0) > 0}>
+                  <span>{local.filesCount} files</span>
+                </Show>
+                <Show when={summary().toolEventsCount > 0}>
+                  <span>{summary().toolEventsCount} tool calls</span>
+                </Show>
+                <Show when={(local.activeSkillsCount ?? 0) > 0 || (local.activeMCPCount ?? 0) > 0}>
+                  <span>
+                    {local.activeSkillsCount ?? 0} skills · {local.activeMCPCount ?? 0} MCP
+                  </span>
+                </Show>
               </div>
             </div>
           )}

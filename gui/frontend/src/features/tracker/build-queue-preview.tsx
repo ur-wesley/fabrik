@@ -13,6 +13,7 @@ import {
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
+import { trackSignals } from '../../lib/utils';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { SectionLabel } from '../../components/ui/section-label';
 import { api } from '../../lib/api';
@@ -81,11 +82,7 @@ export function BuildQueuePreview(props: BuildQueuePreviewProps): JSX.Element {
     const ag = props.job.agent;
     const subs = (props.job.allowed_subagents ?? []).join(',');
     const subModels = JSON.stringify(props.job.subagent_models ?? {});
-    void prov;
-    void mod;
-    void ag;
-    void subs;
-    void subModels;
+    trackSignals(prov, mod, ag, subs, subModels);
     previewMachine.send({ type: 'LOAD', input: id, force: true });
   });
 

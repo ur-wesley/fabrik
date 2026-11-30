@@ -1,4 +1,4 @@
-import { Collapsible } from '@kobalte/core/collapsible';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
@@ -296,7 +296,7 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
       fallback={<AssistantTurnPartRows parts={props.turn.parts} {...rowProps()} />}
     >
       <div class="flex flex-col gap-2">
-        <Collapsible
+        <CollapsibleRoot
           defaultOpen={false}
           open={workOpen()}
           onOpenChange={(next: boolean) => {
@@ -309,7 +309,7 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
           }}
         >
           <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-            <Collapsible.Trigger
+            <CollapsibleTrigger
               class={cn(
                 'group flex w-full cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-1 text-left text-meta outline-none transition-colors hover:bg-panel/60 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent',
               )}
@@ -326,9 +326,9 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
               >
                 {workFoldLabel()}
               </TruncateTooltip>
-            </Collapsible.Trigger>
+            </CollapsibleTrigger>
           </FastTip>
-          <Collapsible.Content class="stream-collapsible-content">
+          <CollapsibleContent class="stream-collapsible-content">
             <div class="max-h-80 overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
               <AssistantTurnPartRows
                 parts={workParts()}
@@ -337,8 +337,8 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
                 {...rowProps()}
               />
             </div>
-          </Collapsible.Content>
-        </Collapsible>
+          </CollapsibleContent>
+        </CollapsibleRoot>
         <AssistantTurnPartRows parts={replyParts()} {...rowProps()} />
       </div>
     </Show>

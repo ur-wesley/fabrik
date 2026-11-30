@@ -45,9 +45,7 @@ function makeDemoDefinition(
     invariant: (ctx) => ctx.count >= 0,
     states: {
       idle: {
-        onExit: (snap) => {
-          void snap;
-        },
+        onExit: () => {},
         on: {
           START: [
             {

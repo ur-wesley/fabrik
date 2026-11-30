@@ -106,7 +106,7 @@ export function DropCardEditor(props: DropCardEditorProps): JSX.Element {
         }}
         aria-label={`Edit drop ${local.item.id}`}
         rows={2}
-        class="min-h-14 resize-y px-2 py-1.5 text-sm"
+        class="min-h-14 resize-y px-2 py-1.5 text-body"
       />
       <div class="flex items-center gap-1.5">
         <FastTip label="Drop kind" triggerClass="min-w-0">
@@ -241,7 +241,8 @@ export function DropCard(props: DropCardProps): JSX.Element {
         <ContextMenuRoot>
           <ContextMenuTrigger
             as="li"
-            draggable
+            draggable={false}
+            data-drop-copy-body={local.item.body}
             onDragStart={(event: DragEvent) => local.onDragStart(event, local.item)}
             class="group rounded-card border border-card-line bg-card px-2.5 py-2 text-card-fg transition-colors hover:border-line"
           >
@@ -291,7 +292,7 @@ export function DropCard(props: DropCardProps): JSX.Element {
               aria-label={`Edit drop ${local.item.id}`}
               class="mt-1 block px-0.5 py-0.5 outline-hidden focus-visible:ring-2 focus-visible:ring-accent hover:bg-transparent"
             >
-              <p class="line-clamp-5 whitespace-pre-wrap break-words text-sm leading-snug text-fg">
+              <p class="line-clamp-5 whitespace-pre-wrap break-words text-body leading-snug text-fg">
                 {local.item.body}
               </p>
             </RowButton>

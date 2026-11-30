@@ -21,31 +21,31 @@ export interface BoardQueueState {
  * execution bar on the feature Gantt timeline.
  */
 export interface FeatureGanttBar {
-    "id": string;
-    "lane_id": string;
+    "thought_id"?: string;
+    "issue_id"?: string;
     "title": string;
     "kind": string;
     "status": string;
     "run_id"?: string;
-    "step_index": number;
+    "lane_id": string;
+    "id": string;
+    "duration_source": string;
     "job_id"?: string;
-    "thought_id"?: string;
-    "issue_id"?: string;
     "provider"?: string;
     "model"?: string;
     "start_at": string;
     "end_at": string;
-    "duration_sec": number;
-    "is_live": boolean;
-    "is_projected": boolean;
-    "is_milestone": boolean;
-    "is_critical": boolean;
-    "duration_source": string;
+    "depends_on_job_id"?: string;
+    "error_text"?: string;
+    "step_index": number;
     "tokens_in": number;
     "tokens_out": number;
-    "error_text"?: string;
+    "duration_sec": number;
+    "is_milestone": boolean;
+    "is_critical": boolean;
+    "is_projected": boolean;
+    "is_live": boolean;
     "has_diff": boolean;
-    "depends_on_job_id"?: string;
     "archived": boolean;
 }
 
@@ -86,27 +86,27 @@ export interface FeatureGanttNode {
     "kind": string;
     "title": string;
     "issue_id"?: string;
-    "archived": boolean;
     "archived_at"?: string;
-    "depth": number;
     "created_at"?: string;
+    "depth": number;
+    "archived": boolean;
 }
 
 /**
  * FeatureGanttRunSummary aggregates a run_id batch (or ad-hoc/planned group).
  */
 export interface FeatureGanttRunSummary {
-    "run_id": string;
+    "start_at"?: string;
     "label": string;
     "status": string;
+    "run_id": string;
+    "end_at"?: string;
     "step_count": number;
-    "done_count": number;
-    "failed_count": number;
     "running_count": number;
     "queued_count": number;
     "planned_count": number;
-    "start_at"?: string;
-    "end_at"?: string;
+    "failed_count": number;
+    "done_count": number;
     "tokens_in": number;
     "tokens_out": number;
 }
@@ -115,8 +115,11 @@ export interface FeatureGanttRunSummary {
  * FeatureGanttSnapshot is the complete backend payload for FeatureGanttView.
  */
 export interface FeatureGanttSnapshot {
-    "board_id": string;
     "root_thought": canvasstore$0.Thought;
+    "projected_finish_at"?: string;
+    "board_id": string;
+    "generated_at": string;
+    "cycle_warning"?: string;
     "available_roots": FeatureRootOption[] | null;
     "nodes": FeatureGanttNode[] | null;
     "bars": FeatureGanttBar[] | null;
@@ -124,14 +127,11 @@ export interface FeatureGanttSnapshot {
     "dependencies": FeatureGanttDep[] | null;
     "runs": FeatureGanttRunSummary[] | null;
     "estimated_build_sec": number;
-    "estimated_verify_sec": number;
-    "ahead_in_queue_count": number;
-    "ahead_estimated_sec": number;
     "critical_path_sec": number;
-    "projected_finish_at"?: string;
+    "ahead_estimated_sec": number;
+    "ahead_in_queue_count": number;
+    "estimated_verify_sec": number;
     "has_dependency_cycle": boolean;
-    "cycle_warning"?: string;
-    "generated_at": string;
 }
 
 /**
@@ -149,18 +149,19 @@ export interface FeatureRootOption {
  * SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep.
  */
 export interface SandboxExecResult {
+    "files"?: { [_ in string]?: string } | null;
     "step_id": string;
-    "exit_code": number;
     "stdout": string;
     "stderr": string;
     "error"?: string;
-    "files"?: { [_ in string]?: string } | null;
+    "exit_code": number;
 }
 
 /**
  * SubtreeBuildInput enqueues a dependency-ordered build batch for one Canvas node.
  */
 export interface SubtreeBuildInput {
+    "subagent_models"?: { [_ in string]?: string } | null;
     "repo_path": string;
     "thought_id": string;
     "provider": string;
@@ -169,7 +170,6 @@ export interface SubtreeBuildInput {
     "fail_policy"?: string;
     "agent"?: string;
     "allowed_subagents"?: string[] | null;
-    "subagent_models"?: { [_ in string]?: string } | null;
 }
 
 /**
@@ -184,11 +184,11 @@ export interface SubtreeBuildResult {
  * TriageSuggestion is one placement proposal for an unsorted drop item.
  */
 export interface TriageSuggestion {
-    "drop_item_id": string;
-    "action": string;
     "target_thought_id"?: string | null;
     "target_branch_id"?: string | null;
-    "group_with"?: string[] | null;
+    "drop_item_id": string;
+    "action": string;
     "rationale": string;
+    "group_with"?: string[] | null;
     "confidence": number;
 }

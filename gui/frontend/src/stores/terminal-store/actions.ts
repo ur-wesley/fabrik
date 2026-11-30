@@ -167,6 +167,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       repoPath: key,
       title: hasCustom ? (opts?.title ?? sess.title) : sess.title,
       customTitle: hasCustom,
+      shellId: sess.shell_id,
       panes: [sess.id],
       splitDirection: 'horizontal',
       focusedSessionId: sess.id,
@@ -246,7 +247,9 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
     }
     for (const sid of target.panes) {
       ctx.removeSessionLocally(sid);
-      await api.terminalClose(sid);
+      if (!sid.startsWith('dormant:')) {
+        await api.terminalClose(sid);
+      }
     }
   };
 
@@ -268,7 +271,9 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       ),
     }));
     ctx.removeSessionLocally(sessionId);
-    await api.terminalClose(sessionId);
+    if (!sessionId.startsWith('dormant:')) {
+      await api.terminalClose(sessionId);
+    }
     ctx.bumpFocus();
   };
 

@@ -15,6 +15,7 @@ export function registerEscapeHandler(close: CloseHandler): () => void {
     if (openOverlayStack[openOverlayStack.length - 1] !== close) {
       return;
     }
+    // guard-allow no-role-widgets: selector string probes active listbox overlay, not a widget role
     if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]') !== null) {
       return;
     }

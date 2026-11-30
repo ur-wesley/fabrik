@@ -283,6 +283,20 @@ export const schedulerQueueApi = {
     );
   },
 
+  canvasSchedulerDeepScanImprove(
+    boardID: string,
+    repoPath: string,
+    provider = '',
+    model = '',
+  ): ResultAsync<readonly CanvasImproveItem[], Error> {
+    return callResult<readonly CanvasImproveItem[]>(
+      async () =>
+        (await SchedulerService.DeepScanImprove(boardID, repoPath, provider, model)) ?? [],
+      'CanvasSchedulerDeepScanImprove',
+      SCHEDULER_MOCK_HANDLERS.CanvasSchedulerDeepScanImprove,
+    );
+  },
+
   canvasSchedulerImportImprove(
     boardID: string,
     improveID: string,

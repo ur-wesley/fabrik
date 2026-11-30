@@ -130,6 +130,8 @@ export function useShellActions(opts: UseShellActionsOptions) {
           decision: current.decision,
           classifier: current.classifier,
           rubric: current.rubric,
+          compression: current.compression,
+          rtk: current.rtk,
         },
         api_key_updates: {},
         clear_api_keys: {},

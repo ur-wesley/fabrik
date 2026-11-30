@@ -66,6 +66,7 @@ const SETTINGS_SECTION_LABELS: Record<SectionId, string> = {
   decision: 'Decision Models',
   notifications: 'Sounds & Alerts',
   shortcuts: 'Shortcuts',
+  about: 'About',
 };
 
 function repoShortName(repo: string | null | undefined): string {

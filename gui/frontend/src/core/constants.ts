@@ -1,8 +1,8 @@
 /**
  * Single-source storage keys + Loop Factory defaults.
  *
- * solidjs-ui contract: never hardcode storage keys outside this module.
- * All `localStorage` access goes through `src/core/storage.ts`.
+ * All persistence goes through `src/core/storage.ts` -> `src/core/gui-persistence.ts`
+ * (backed by AppData/io.w4y.fabrik/settings.toml and canvas.db gui_state).
  */
 
 import type { Screen } from '../types/workspace';
@@ -63,6 +63,16 @@ export const STORAGE_TERMINAL_PREFS_KEY = 'fabrik.terminal.prefs.v1' as const;
 
 export const STORAGE_TERMINAL_DOCK_KEY = 'fabrik.terminal.dock.v1' as const;
 
+export const STORAGE_TERMINAL_TABS_KEY = 'fabrik.terminal.tabs.v1' as const;
+
+export const STORAGE_OVERVIEW_SUBROUTE_KEY = 'fabrik.overview.subroute.v1' as const;
+
+export const STORAGE_SETTINGS_SECTION_KEY = 'fabrik.settings.section.v1' as const;
+
+export const STORAGE_GIT_AUTO_COMMIT_KEY = 'fabrik.git.autoCommitMessage' as const;
+
+export const STORAGE_APPLIED_PATCHES_PREFIX = 'fabrik.chat.appliedPatches.' as const;
+
 export const STORAGE_WORKBENCH_PREFS_KEY = 'fabrik.workbench.prefs.v1' as const;
 
 export const STORAGE_PALETTE_RECENTS_KEY = 'fabrik.palette.recents.v1' as const;
@@ -85,6 +95,8 @@ export const STORAGE_WIKI_LEFT_SIDEBAR_WIDTH_KEY = 'fabrik.wiki.left-sidebar.wid
 export const STORAGE_WIKI_RIGHT_SIDEBAR_WIDTH_KEY = 'fabrik.wiki.right-sidebar.width.v1' as const;
 
 export const STORAGE_THEME_PREF_KEY = 'fabrik.theme.v1' as const;
+
+export const STORAGE_HOME_DISMISSED_CHANGESETS_KEY = 'fabrik.home.dismissedChangeSets.v1' as const;
 
 export const DEFAULT_SCREEN: Screen = 'overview';
 
@@ -116,4 +128,8 @@ export function splitPaneKey(paneId: string): string {
 
 export function canvasModelKey(boardId: string, provider: string): string {
   return `${STORAGE_CANVAS_MODEL_PREFIX}.${boardId}.${provider}`;
+}
+
+export function appliedPatchesKey(sessionId: string): string {
+  return `${STORAGE_APPLIED_PATCHES_PREFIX}${sessionId}`;
 }

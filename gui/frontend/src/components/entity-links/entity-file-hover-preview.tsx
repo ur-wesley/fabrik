@@ -17,6 +17,7 @@ import {
 } from '../../lib/file-preview-kind';
 import { parseTabularData } from '../../lib/tabular-parse';
 import { splitPreviewLines } from './entity-preview-format';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 
 function FileImageHoverPreview(props: {
   readonly detail: FilePreview;
@@ -106,34 +107,34 @@ function FileCsvHoverPreview(props: {
         class="overflow-hidden rounded-control border border-line bg-panel text-meta"
       >
         <div class="max-h-[220px] overflow-auto">
-          <table class="w-full border-collapse text-left text-code">
-            <thead class="bg-raised">
-              <tr>
+          <Table class="w-full border-collapse text-left text-code">
+            <TableHeader class="bg-raised">
+              <TableRow>
                 <For each={visibleCols()}>
                   {(col) => (
-                    <th class="border-r border-b border-line px-2 py-1 font-semibold text-fg last:border-r-0">
+                    <TableHead class="border-r border-b border-line px-2 py-1 font-semibold text-fg last:border-r-0">
                       {col}
-                    </th>
+                    </TableHead>
                   )}
                 </For>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
+              </TableRow>
+            </TableHeader>
+            <TableBody class="divide-y divide-line">
               <For each={visibleRows()}>
                 {(row) => (
-                  <tr>
+                  <TableRow>
                     <For each={visibleCols()}>
                       {(_, idx) => (
-                        <td class="max-w-28 truncate border-r border-line px-2 py-1 text-fg last:border-r-0">
+                        <TableCell class="max-w-28 truncate border-r border-line px-2 py-1 text-fg last:border-r-0">
                           {row[idx()] ?? ''}
-                        </td>
+                        </TableCell>
                       )}
                     </For>
-                  </tr>
+                  </TableRow>
                 )}
               </For>
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
         <Show when={extraCols() > 0 || extraRows() > 0 || props.detail.truncated}>
           <div class="border-t border-line bg-base/60 px-2 py-1 text-meta">

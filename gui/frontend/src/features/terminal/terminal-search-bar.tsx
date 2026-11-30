@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onMount, splitProps, type JSX } from 'solid-js';
 import type { Terminal } from 'ghostty-web';
-import { ActionTipButton } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 
@@ -158,39 +158,39 @@ export function TerminalSearchBar(props: TerminalSearchBarProps): JSX.Element {
       <span class="min-w-10 text-center text-code tabular-nums tnum text-muted">
         {countLabel()}
       </span>
-      <ActionTipButton
+      <IconButton
         label="Match case"
-        ariaLabel="Match case"
-        ariaPressed={caseSensitive()}
+        aria-label="Match case"
+        active={caseSensitive()}
         onClick={() => setCaseSensitive((v) => !v)}
         class="flex size-6 cursor-pointer items-center justify-center rounded-control text-code transition-colors hover:bg-panel hover:text-fg"
       >
         Aa
-      </ActionTipButton>
-      <ActionTipButton
+      </IconButton>
+      <IconButton
         label="Previous match"
-        kbd="Shift+Enter"
-        ariaLabel="Previous match"
+        shortcut="Shift+Enter"
+        aria-label="Previous match"
         disabled={matches().length === 0}
         onClick={() => step(-1)}
         class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span class="i-mdi-chevron-up size-4" aria-hidden="true" />
-      </ActionTipButton>
-      <ActionTipButton
+      </IconButton>
+      <IconButton
         label="Next match"
-        kbd="Enter"
-        ariaLabel="Next match"
+        shortcut="Enter"
+        aria-label="Next match"
         disabled={matches().length === 0}
         onClick={() => step(1)}
         class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span class="i-mdi-chevron-down size-4" aria-hidden="true" />
-      </ActionTipButton>
-      <ActionTipButton
+      </IconButton>
+      <IconButton
         label="Close search"
-        kbd="Esc"
-        ariaLabel="Close search"
+        shortcut="Esc"
+        aria-label="Close search"
         onClick={() => {
           local.terminal?.clearSelection();
           local.onClose();
@@ -198,7 +198,7 @@ export function TerminalSearchBar(props: TerminalSearchBarProps): JSX.Element {
         class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
       >
         <span class="i-mdi-close size-3.5" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
     </div>
   );
 }

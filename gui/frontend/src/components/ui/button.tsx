@@ -4,9 +4,15 @@ import { cn } from '../../lib/utils';
 export type ButtonVariant = 'default' | 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
-export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'ref'> {
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
+  readonly type?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['type'];
+  readonly disabled?: boolean;
+  readonly name?: string;
+  readonly value?: string;
+  readonly form?: string;
+  readonly ref?: (el: HTMLElement) => void;
   readonly class?: string;
   readonly children?: JSX.Element;
 }
@@ -57,8 +63,37 @@ export function splitLayoutClasses(cls?: string): { layout: string; rest: string
   return { layout: layout.join(' '), rest: rest.join(' ') };
 }
 
+/**
+ * Forwards keyboard Enter/Space activation for `<div role="button">` fallbacks used when
+ * `draggable` is active (Blink/WebView2 suppresses HTML5 dragstart on native `<button>`).
+ */
+export function forwardDivButtonKeyDown(
+  event: KeyboardEvent & { currentTarget: HTMLElement; target: Element },
+  disabled: boolean | undefined,
+  onKeyDown: JSX.EventHandlerUnion<HTMLElement, KeyboardEvent> | undefined,
+): void {
+  if (typeof onKeyDown === 'function') {
+    onKeyDown(event);
+  }
+  if (event.defaultPrevented || disabled === true) {
+    return;
+  }
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    event.currentTarget.click();
+  }
+}
+
+export function isDraggableProp(value: unknown): boolean {
+  return value === true || value === 'true';
+}
+
 export function Button(props: ButtonProps): JSX.Element {
-  const [local, others] = splitProps(props, ['variant', 'size', 'class', 'children']);
+  const [local, btnAttrs, others] = splitProps(
+    props,
+    ['variant', 'size', 'class', 'children', 'draggable', 'onClick', 'onKeyDown'],
+    ['type', 'disabled', 'name', 'value', 'form'],
+  );
 
   // NOTE: never use `disabled:pointer-events-none` here — disabled controls
   // suppress mouse events by default, so a native `title=` tooltip would never
@@ -69,8 +104,7 @@ export function Button(props: ButtonProps): JSX.Element {
     return typeof raw === 'string' ? raw : '';
   };
 
-  const disabledWithTitle = (): boolean =>
-    (others as { disabled?: boolean }).disabled === true && titleText() !== '';
+  const disabledWithTitle = (): boolean => btnAttrs.disabled === true && titleText() !== '';
 
   // Layout utilities move to the wrapper so a w-full / flex-1 / grid-child button
   // keeps its size when it becomes disabled-with-title.
@@ -80,21 +114,59 @@ export function Button(props: ButtonProps): JSX.Element {
       .split(' ')
       .some((token) => WIDTH_TOKEN.test(token));
 
-  const renderButton = (fillWidth: boolean): JSX.Element => (
-    <button
-      type={others.type ?? 'button'}
-      class={cn(
+  const renderButton = (fillWidth: boolean): JSX.Element => {
+    const sharedClass = (): string =>
+      cn(
         'inline-flex items-center justify-center font-medium select-none transition-fast outline-hidden focus-visible:ring-2 focus-visible:ring-accent aria-invalid:ring-2 aria-invalid:ring-danger/50 aria-invalid:border-danger disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer active:scale-[0.98]',
+        btnAttrs.disabled === true && 'cursor-not-allowed opacity-45',
         variantClasses[local.variant ?? 'default'],
         sizeClasses[local.size ?? 'md'],
         fillWidth && 'w-full',
         local.class,
-      )}
-      {...others}
-    >
-      {local.children}
-    </button>
-  );
+      );
+
+    return (
+      <Show
+        when={isDraggableProp(local.draggable)}
+        fallback={
+          <button
+            type={btnAttrs.type ?? 'button'}
+            disabled={btnAttrs.disabled}
+            name={btnAttrs.name}
+            value={btnAttrs.value}
+            form={btnAttrs.form}
+            class={sharedClass()}
+            onClick={local.onClick}
+            onKeyDown={local.onKeyDown}
+            {...others}
+          >
+            {local.children}
+          </button>
+        }
+      >
+        <div
+          role="button"
+          tabIndex={btnAttrs.disabled === true ? -1 : (others.tabIndex ?? 0)}
+          aria-disabled={btnAttrs.disabled === true ? 'true' : undefined}
+          draggable={btnAttrs.disabled !== true}
+          class={sharedClass()}
+          onClick={(e) => {
+            if (btnAttrs.disabled === true) {
+              e.preventDefault();
+              return;
+            }
+            if (typeof local.onClick === 'function') {
+              local.onClick(e);
+            }
+          }}
+          onKeyDown={(e) => forwardDivButtonKeyDown(e, btnAttrs.disabled, local.onKeyDown)}
+          {...others}
+        >
+          {local.children}
+        </div>
+      </Show>
+    );
+  };
 
   return (
     <Show when={disabledWithTitle()} fallback={renderButton(false)}>

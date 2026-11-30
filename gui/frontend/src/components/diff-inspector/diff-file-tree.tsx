@@ -1,7 +1,9 @@
 import { diffStatusTone, toneTintClass } from '../../lib/status-tone';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
-import { ActionTipButton, FastTip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { buildPrefixOffsets, computeVirtualWindow, offsetForIndex } from '../../lib/virtual-list';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { RowButton } from '../ui/row-button';
@@ -17,6 +19,7 @@ const TREE_OVERSCAN_PX = 240;
 export interface DiffFileTreeProps {
   readonly files: readonly DiffDocumentFile[];
   readonly totalCount: number;
+  readonly repoPath?: string;
   readonly filter: string;
   readonly onFilterChange: (next: string) => void;
   readonly activePath: string | null;
@@ -148,14 +151,15 @@ export function DiffFileTree(props: DiffFileTreeProps): JSX.Element {
             class="h-7 pr-6 pl-7 text-body"
           />
           <Show when={props.filter !== ''}>
-            <ActionTipButton
+            <IconButton
+              size="sm"
               label="Clear file filter"
-              ariaLabel="Clear file filter"
+              aria-label="Clear file filter"
               onClick={() => props.onFilterChange('')}
               class="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-control text-muted hover:text-fg"
             >
               <span class="i-mdi-close size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </Show>
         </div>
       </div>
@@ -187,6 +191,7 @@ export function DiffFileTree(props: DiffFileTreeProps): JSX.Element {
                   >
                     <FastTip label={file.path} triggerClass="min-w-0 flex-1">
                       <RowButton
+                        {...repoFileDragAttrs(props.repoPath, file.path, false)}
                         onClick={() => props.onSelectFile(file.path)}
                         class={cn(
                           'min-w-0 gap-1.5 px-1.5 py-1 text-body transition-colors',
@@ -219,11 +224,12 @@ export function DiffFileTree(props: DiffFileTreeProps): JSX.Element {
                         </span>
                       </RowButton>
                     </FastTip>
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label={
                         props.focusedPath === file.path ? 'Show all files' : 'Focus only this file'
                       }
-                      ariaLabel={
+                      aria-label={
                         props.focusedPath === file.path ? 'Unfocus file' : `Focus ${file.name}`
                       }
                       onClick={() =>
@@ -235,7 +241,7 @@ export function DiffFileTree(props: DiffFileTreeProps): JSX.Element {
                       )}
                     >
                       <span class="i-mdi-target size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    </IconButton>
                   </li>
                 );
               }}

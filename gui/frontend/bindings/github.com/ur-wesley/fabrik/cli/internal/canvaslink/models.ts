@@ -5,11 +5,12 @@ export interface EdgeSuggestion {
     "from_id": string;
     "to_id": string;
     "kind": string;
-    "confidence": number;
     "reason"?: string;
+    "confidence": number;
 }
 
 export interface Result {
+    "suggestions"?: EdgeSuggestion[] | null;
     "thoughts_scanned": number;
     "refs_stripped": number;
     "refs_updated": number;
@@ -17,5 +18,4 @@ export interface Result {
     "edges_applied": number;
     "dry_run": boolean;
     "virtual": boolean;
-    "suggestions"?: EdgeSuggestion[] | null;
 }

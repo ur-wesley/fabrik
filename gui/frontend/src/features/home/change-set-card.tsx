@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { IconButton } from '../../components/ui/icon-button';
 import type { HomeChange, HomeChangeSet, HomeRisk } from '../../types/home';
 import { useHomeChanges } from './use-home-changes';
 
@@ -9,6 +10,7 @@ export interface ChangeSetCardViewProps {
   readonly onApply: (id: string) => void;
   readonly onDiscard: (id: string) => void;
   readonly onUndo: (id: string) => void;
+  readonly onDismiss: (id: string) => void;
 }
 
 const RISK_MARK: Record<HomeRisk, string> = {
@@ -83,14 +85,24 @@ export function ChangeSetCardView(props: ChangeSetCardViewProps): JSX.Element {
             <div class="mt-2 flex flex-col gap-1">
               <div class="flex items-center justify-between gap-2">
                 <p class="text-title text-fg">Applied</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => props.onUndo(cs.id)}
-                >
-                  Undo
-                </Button>
+                <div class="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => props.onUndo(cs.id)}
+                  >
+                    Undo
+                  </Button>
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon="i-mdi-close"
+                    label="Dismiss"
+                    onClick={() => props.onDismiss(cs.id)}
+                  />
+                </div>
               </div>
               <ChangeRows changes={cs.changes} />
             </div>
@@ -110,6 +122,7 @@ export function ChangeSetCard(): JSX.Element {
       onApply={(id) => void home.apply(id)}
       onDiscard={(id) => void home.discard(id)}
       onUndo={(id) => void home.undo(id)}
+      onDismiss={(id) => home.dismiss(id)}
     />
   );
 }

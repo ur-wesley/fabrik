@@ -1,4 +1,7 @@
 import type {
+  ChatMCPStatus as CanvasChatMCPStatus,
+  ChatSessionToolsState as CanvasChatSessionToolsState,
+  ChatSkillStatus as CanvasChatSkillStatus,
   ModelUsageStat as CanvasModelUsageStat,
   PatchEvent as CanvasPatchEvent,
   PromoteResult as CanvasPromoteResult,
@@ -56,6 +59,9 @@ export type {
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasstore/models';
 
 export type {
+  CanvasChatMCPStatus,
+  CanvasChatSessionToolsState,
+  CanvasChatSkillStatus,
   CanvasModelUsageStat,
   CanvasPatchEvent,
   CanvasPromoteResult,

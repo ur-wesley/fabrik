@@ -1,9 +1,14 @@
-import { Popover } from '@kobalte/core/popover';
 import { For, Show, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
-import { PopoverBody, PopoverContent, PopoverHeader } from '../../components/ui/popover';
+import {
+  PopoverBody,
+  PopoverContent,
+  PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import type { CanvasBranch, CanvasThought } from '../../types/canvas';
 import { CanvasOptionsPopover } from './canvas-options-popover';
 import type { DoneCandidate } from './done-candidates';
@@ -177,11 +182,11 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
               label="Pick a feature root to open its build Gantt"
               triggerClass="inline-flex h-7 items-center"
             >
-              <Popover>
-                <Popover.Trigger class={triggerClass} aria-label="Open feature build Gantt">
+              <PopoverRoot>
+                <PopoverTrigger class={triggerClass} aria-label="Open feature build Gantt">
                   <span class="i-mdi-chart-gantt size-4 text-accent" aria-hidden="true" />
                   Gantt
-                </Popover.Trigger>
+                </PopoverTrigger>
                 <PopoverContent class={graphPopoverClass}>
                   <PopoverHeader
                     title="Feature Build Gantt"
@@ -205,7 +210,7 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
                     </For>
                   </PopoverBody>
                 </PopoverContent>
-              </Popover>
+              </PopoverRoot>
             </FastTip>
           </Show>
         </Show>

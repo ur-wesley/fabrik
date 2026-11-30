@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
-import { ActionTipButton, FastTip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { cn } from '../../lib/utils';
 import { useNotificationCenter } from '../../stores/notification-center-store';
 import { chatActivityFor, type ChatActivityState } from '../chats/chat-activity';
@@ -8,6 +9,7 @@ import type { CanvasThought } from '../../types/canvas';
 import type { CanvasChatTab, CanvasSidePanelTabId } from './canvas-chat-tabs';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { DOC_TAB_CLASS, docTabClass } from '../../components/ui/tabs/doc-tab-classes';
+import { DocTabList, DocTabTrigger } from '../../components/ui/tabs';
 
 export interface CanvasSidePanelTabsProps {
   readonly selectedThought: CanvasThought | null;
@@ -29,23 +31,22 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
   const notificationCenter = useNotificationCenter();
   return (
     <PaneHeader>
-      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <DocTabList class="flex-1">
         <Show when={props.selectedThought !== null}>
           <FastTip
             label={`Open node ${props.selectedThought?.title.trim() || props.selectedThought?.id || 'Node'}`}
             triggerClass="max-w-36 shrink-0"
           >
-            {/* guard-allow raw-button: document tab trigger inside the docTabClass strip */}
-            <button
-              type="button"
+            <DocTabTrigger
+              active={props.activeTabId === 'node'}
               onClick={() => props.onSelectTab('node')}
-              class={docTabClass(props.activeTabId === 'node', 'max-w-36')}
+              class="max-w-36"
             >
               <span class="i-mdi-card-text-outline size-3.5 shrink-0" aria-hidden="true" />
               <span class="truncate">
                 {props.selectedThought?.title.trim() || props.selectedThought?.id || 'Node'}
               </span>
-            </button>
+            </DocTabTrigger>
           </FastTip>
         </Show>
 
@@ -56,12 +57,7 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
             return (
               <div class={docTabClass(isActive(), 'group max-w-44 pl-2 pr-1')}>
                 <FastTip label={`Open chat ${tab.title}`} triggerClass="min-w-0 flex-1">
-                  {/* guard-allow raw-button: document tab trigger inside the docTabClass strip */}
-                  <button
-                    type="button"
-                    onClick={() => props.onSelectTab(tab.tabId)}
-                    class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                  >
+                  <DocTabTrigger onClick={() => props.onSelectTab(tab.tabId)}>
                     <Show
                       when={
                         sid() !== '' &&
@@ -79,11 +75,11 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
                       />
                     </Show>
                     <span class="truncate">{tab.title}</span>
-                  </button>
+                  </DocTabTrigger>
                 </FastTip>
-                <ActionTipButton
+                <IconButton
                   label={`Close ${tab.title}`}
-                  ariaLabel={`Close ${tab.title}`}
+                  aria-label={`Close ${tab.title}`}
                   onClick={(event: MouseEvent) => {
                     event.stopPropagation();
                     props.onCloseTab(tab.tabId);
@@ -91,27 +87,27 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
                   class={DOC_TAB_CLASS.closeButton}
                 >
                   <span class="i-mdi-close size-3" aria-hidden="true" />
-                </ActionTipButton>
+                </IconButton>
               </div>
             );
           }}
         </For>
-      </div>
+      </DocTabList>
 
-      <ActionTipButton
+      <IconButton
         label="New chat tab"
-        ariaLabel="New canvas chat"
+        aria-label="New canvas chat"
         onClick={() => props.onNewBoardChat()}
         class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
       >
         <span class="i-mdi-plus size-4" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
 
       <Show when={props.hasActiveChatTab}>
-        <ActionTipButton
+        <IconButton
           label={props.showChatContext ? 'Back to chat' : 'Inspect chat context'}
-          ariaLabel="Toggle chat context"
-          ariaPressed={props.showChatContext}
+          aria-label="Toggle chat context"
+          active={props.showChatContext}
           onClick={() => props.onToggleChatContext()}
           class={cn(
             'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors',
@@ -121,30 +117,30 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
           )}
         >
           <span class="i-mdi-layers-outline size-3.5" aria-hidden="true" />
-        </ActionTipButton>
+        </IconButton>
       </Show>
 
       <Show when={props.activeSessionId}>
         {(sid) => (
-          <ActionTipButton
+          <IconButton
             label="Open in full Chats view"
-            ariaLabel="Expand in Chats"
+            aria-label="Expand in Chats"
             onClick={() => props.onPopOutChat(sid())}
             class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
           >
             <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         )}
       </Show>
 
-      <ActionTipButton
+      <IconButton
         label="Close panel"
-        ariaLabel="Close workbench"
+        aria-label="Close workbench"
         onClick={() => props.onClosePanel()}
         class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
       >
         <span class="i-mdi-chevron-right size-4" aria-hidden="true" />
-      </ActionTipButton>
+      </IconButton>
     </PaneHeader>
   );
 }

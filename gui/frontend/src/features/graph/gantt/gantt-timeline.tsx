@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../../components/ui/action-tooltip';
+import { IconButton } from '../../../components/ui/icon-button';
+import { RowButton } from '../../../components/ui/row-button';
 import { cn } from '../../../lib/utils';
 import type { FeatureGanttBar, FeatureGanttDep } from '../../../types/canvas';
 import { formatTokenCount } from '../../tracker/queue-progress';
@@ -148,14 +150,12 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                       label={`${lane.label} (${lane.kind}) — Open on Canvas`}
                       triggerClass="min-w-0 flex-1"
                     >
-                      {/* guard-allow raw-button: inline text link naming a timeline lane */}
-                      <button
-                        type="button"
+                      <RowButton
                         onClick={() => props.onOpenThought?.(lane.thoughtId)}
-                        class="min-w-0 flex-1 cursor-pointer truncate text-left text-body-strong leading-4 text-fg transition-colors hover:text-accent-text"
+                        class="min-w-0 flex-1 truncate text-body-strong leading-4 text-fg hover:text-accent-text"
                       >
                         {lane.label}
-                      </button>
+                      </RowButton>
                     </FastTip>
                   </Show>
                   <Show when={lane.archived}>
@@ -165,14 +165,12 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                   </Show>
                   <Show when={lane.issueId !== ''}>
                     <FastTip label={`Open issue ${lane.issueId}`}>
-                      {/* guard-allow raw-button: inline id chip linking to an issue */}
-                      <button
-                        type="button"
+                      <RowButton
                         onClick={() => props.onOpenIssue?.(lane.issueId)}
-                        class="shrink-0 cursor-pointer rounded-pill border border-line bg-panel px-1.5 py-px text-code text-accent-text hover:border-accent"
+                        class="w-auto shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-accent-text hover:border-accent"
                       >
                         {lane.issueId}
-                      </button>
+                      </RowButton>
                     </FastTip>
                   </Show>
                 </div>
@@ -319,9 +317,9 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                               style={{ left: `${String(x())}px`, width: `${String(spanW())}px` }}
                             />
                           </Show>
-                          <ActionTipButton
+                          <IconButton
                             label={`${milestone.title} (${milestone.kind}) @ ${formatWhenStamp(ms(), props.nowMs)}`}
-                            ariaLabel={milestone.title}
+                            aria-label={milestone.title}
                             onClick={() => props.onSelect({ type: 'milestone', milestone })}
                             class={milestoneClasses(
                               milestone.kind,
@@ -333,7 +331,7 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                               class={cn('size-3.5', milestoneIcon(milestone.kind))}
                               aria-hidden="true"
                             />
-                          </ActionTipButton>
+                          </IconButton>
                         </Show>
                       );
                     }}
@@ -370,9 +368,9 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                         <Show
                           when={!bar.is_milestone}
                           fallback={
-                            <ActionTipButton
+                            <IconButton
                               label={`${bar.title} (${bar.status}, ${barWhen()})`}
-                              ariaLabel={`${bar.title} ${barWhen()}`}
+                              aria-label={`${bar.title} ${barWhen()}`}
                               onClick={() => props.onSelect({ type: 'bar', bar })}
                               class={cn(
                                 'absolute top-3 z-10 flex size-6 -translate-x-1/2 cursor-pointer items-center justify-center rounded-pill border border-danger/60 bg-danger-bg text-danger hover:scale-110 focus-visible:ring-2 focus-visible:ring-accent',
@@ -384,12 +382,12 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                                 class="i-mdi-alert-circle-outline size-3.5"
                                 aria-hidden="true"
                               />
-                            </ActionTipButton>
+                            </IconButton>
                           }
                         >
-                          <ActionTipButton
+                          <IconButton
                             label={`${bar.title} (${bar.status}, ${durationLabel()} · ${clockLabel()})`}
-                            ariaLabel={`${bar.title} (${bar.status}, ${barWhen()})`}
+                            aria-label={`${bar.title} (${bar.status}, ${barWhen()})`}
                             onClick={() => props.onSelect({ type: 'bar', bar })}
                             class={cn(barClasses(bar, props.selectedId === bar.id), 'z-10')}
                             style={{
@@ -421,7 +419,7 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                                 · {formatTokenCount(liveTok())}t
                               </span>
                             </Show>
-                          </ActionTipButton>
+                          </IconButton>
                         </Show>
                       );
                     }}

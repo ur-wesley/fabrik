@@ -1,20 +1,6 @@
-import { createSignal, For, Show, splitProps, type JSX } from 'solid-js';
-import { isExternalIntakeDrag, resolveAccentClasses } from '../../lib/launcher';
-import { cn } from '../../lib/utils';
-import type { QuickReachGroup, QuickReachItem } from '../../types/quick-reach';
-import { Button } from '../ui/button';
-import { RowButton } from '../ui/row-button';
-import {
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRoot,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../ui/dropdown-menu';
-import { QUICK_REACH_DRAG_MIME, QuickReachRow } from './quick-reach-row';
-import { QuickReachMiniItemButton } from './quick-reach-mini-button';
-
-export const GROUP_DRAG_MIME = 'application/x-fabrik-quickreach-group';
+import { createMemo, For, Show, splitProps, type JSX } from 'solid-js';
+import type { QuickReachGroup, QuickReachGroupMode, QuickReachItem } from '../../types/quick-reach';
+import { DroppableStaticSection, SortableCustomGroupSection } from './quick-reach-group-section';
 
 export interface QuickReachSection {
   readonly id: string;
@@ -29,11 +15,16 @@ export interface QuickReachSection {
 export interface QuickReachGroupListProps {
   readonly sections: readonly QuickReachSection[];
   readonly groups: readonly QuickReachGroup[];
+  readonly groupMode: QuickReachGroupMode;
   readonly repoPath: string | null;
   readonly activeProjectKey: string;
   readonly activeProjectLabel: string;
   readonly manualSortable: boolean;
+  readonly pendingDropGroupId?: string | null;
+  readonly pendingCopyDirItemId?: string | null;
+  readonly isClickSuppressed?: () => boolean;
   readonly runningStackIds?: ReadonlySet<string>;
+  readonly canCopyQuickReachItem?: (draggedId: string) => boolean;
   readonly onToggleGroupCollapsed: (groupId: string) => void;
   readonly onAddItemToGroup: (groupId: string) => void;
   readonly onCustomizeGroup: (group: QuickReachGroup) => void;
@@ -48,9 +39,9 @@ export interface QuickReachGroupListProps {
   readonly onMoveToGroup: (item: QuickReachItem, groupId: string) => void;
   readonly onMoveItemStep: (item: QuickReachItem, delta: -1 | 1) => void;
   readonly onDeleteItem: (item: QuickReachItem) => void;
-  readonly onDropItemOnRow: (draggedId: string, targetItem: QuickReachItem) => void;
-  readonly onDropItemOnGroup: (draggedId: string, targetGroupId: string) => void;
-  readonly onDropGroupOnGroup: (dragGroupId: string, targetGroupId: string) => void;
+  readonly onDropFilesToDir?: (targetDirItem: QuickReachItem, sources: readonly string[]) => void;
+  readonly onDropItemToDir?: (draggedId: string, targetDirItem: QuickReachItem) => void;
+  readonly onPointerDrop?: (sources: readonly string[], targetGroupId: string) => void;
   readonly onOSDrop: (event: DragEvent, targetGroupId: string) => void;
 }
 
@@ -58,11 +49,16 @@ export function QuickReachGroupList(props: QuickReachGroupListProps): JSX.Elemen
   const [local] = splitProps(props, [
     'sections',
     'groups',
+    'groupMode',
     'repoPath',
     'activeProjectKey',
     'activeProjectLabel',
     'manualSortable',
+    'pendingDropGroupId',
+    'pendingCopyDirItemId',
+    'isClickSuppressed',
     'runningStackIds',
+    'canCopyQuickReachItem',
     'onToggleGroupCollapsed',
     'onAddItemToGroup',
     'onCustomizeGroup',
@@ -74,197 +70,105 @@ export function QuickReachGroupList(props: QuickReachGroupListProps): JSX.Elemen
     'onMoveToGroup',
     'onMoveItemStep',
     'onDeleteItem',
-    'onDropItemOnRow',
-    'onDropItemOnGroup',
-    'onDropGroupOnGroup',
+    'onDropFilesToDir',
+    'onDropItemToDir',
+    'onPointerDrop',
     'onOSDrop',
   ]);
-  const [dragHoverGroupId, setDragHoverGroupId] = createSignal('');
+
+  const sectionById = createMemo(
+    () => new Map<string, QuickReachSection>(local.sections.map((s) => [s.id, s])),
+  );
+
+  const sectionIds = createMemo((): readonly string[] => local.sections.map((s) => s.id));
+
+  const customIndexById = createMemo((): ReadonlyMap<string, number> => {
+    const map = new Map<string, number>();
+    let idx = 0;
+    for (const sec of local.sections) {
+      if (sec.customGroup !== null) {
+        map.set(sec.id, idx);
+        idx += 1;
+      }
+    }
+    return map;
+  });
 
   return (
     <div class="flex flex-col gap-2.5">
-      <For each={local.sections}>
-        {(section) => {
-          const accent = () => resolveAccentClasses(section.color);
-          const isCustom = () => section.customGroup !== null;
-          const isDropHighlighted = () =>
-            isCustom() && section.id !== '' && dragHoverGroupId() === section.id;
+      <For each={sectionIds()}>
+        {(sectionId) => {
+          const section = (): QuickReachSection | undefined => sectionById().get(sectionId);
           return (
-            <div
-              data-file-drop-target={isCustom() ? 'true' : undefined}
-              data-drop-zone={isCustom() ? 'quick-reach' : undefined}
-              data-group-id={isCustom() ? section.id : undefined}
-              onDragOver={(e) => {
-                const isInternalReorder =
-                  isCustom() &&
-                  (e.dataTransfer?.types.includes(QUICK_REACH_DRAG_MIME) === true ||
-                    e.dataTransfer?.types.includes(GROUP_DRAG_MIME) === true);
-                const isExternal = isCustom() && isExternalIntakeDrag(e.dataTransfer);
-                if (isInternalReorder || isExternal) {
-                  e.preventDefault();
-                  if (e.dataTransfer !== null) {
-                    e.dataTransfer.dropEffect = isExternal ? 'copy' : 'move';
-                  }
-                  if (section.id !== '') {
-                    setDragHoverGroupId(section.id);
-                  }
-                }
-              }}
-              onDragLeave={(e) => {
-                const rel = e.relatedTarget;
-                if (!(rel instanceof Node) || !e.currentTarget.contains(rel)) {
-                  setDragHoverGroupId('');
-                }
-              }}
-              onDrop={(e) => {
-                setDragHoverGroupId('');
-                const draggedGroup = e.dataTransfer?.getData(GROUP_DRAG_MIME) ?? '';
-                if (draggedGroup !== '' && section.customGroup !== null) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  local.onDropGroupOnGroup(draggedGroup, section.customGroup.id);
-                  return;
-                }
-                const draggedItem = e.dataTransfer?.getData(QUICK_REACH_DRAG_MIME) ?? '';
-                if (draggedItem !== '' && isCustom()) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  local.onDropItemOnGroup(draggedItem, section.id);
-                  return;
-                }
-                local.onOSDrop(e, isCustom() ? section.id : '');
-              }}
-              class={cn(
-                'flex flex-col gap-1 rounded-card transition-colors',
-                isDropHighlighted() ? 'bg-accent-bg/15 ring-1 ring-accent/70' : '',
-              )}
-            >
-              <Show when={section.name !== ''}>
-                <div
-                  draggable={isCustom() && local.manualSortable}
-                  onDragStart={(e) => {
-                    if (section.customGroup !== null) {
-                      e.dataTransfer?.setData(GROUP_DRAG_MIME, section.customGroup.id);
-                    }
-                  }}
-                  class="flex items-center gap-1 px-1"
-                >
-                  <RowButton
-                    onClick={() => {
-                      if (section.customGroup !== null) {
-                        local.onToggleGroupCollapsed(section.customGroup.id);
-                      }
-                    }}
-                    class="min-w-0 flex-1 gap-1.5 py-0.5 text-label hover:text-fg"
-                  >
-                    <Show when={isCustom()}>
-                      <span
-                        class={cn(
-                          'size-3.5 shrink-0',
-                          section.collapsed ? 'i-mdi-chevron-right' : 'i-mdi-chevron-down',
-                        )}
-                        aria-hidden="true"
-                      />
-                    </Show>
-                    <span
-                      class={cn(section.icon || 'i-mdi-folder-outline', 'size-3.5 shrink-0')}
-                      aria-hidden="true"
+            <Show when={section()}>
+              {(sec) => (
+                <Show
+                  when={sec().customGroup !== null}
+                  fallback={
+                    <DroppableStaticSection
+                      section={sec()}
+                      groups={local.groups}
+                      groupMode={local.groupMode}
+                      repoPath={local.repoPath}
+                      activeProjectKey={local.activeProjectKey}
+                      activeProjectLabel={local.activeProjectLabel}
+                      manualSortable={local.manualSortable}
+                      pendingDropGroupId={local.pendingDropGroupId}
+                      pendingCopyDirItemId={local.pendingCopyDirItemId}
+                      isClickSuppressed={local.isClickSuppressed}
+                      runningStackIds={local.runningStackIds}
+                      canCopyQuickReachItem={local.canCopyQuickReachItem}
+                      onToggleGroupCollapsed={local.onToggleGroupCollapsed}
+                      onAddItemToGroup={local.onAddItemToGroup}
+                      onCustomizeGroup={local.onCustomizeGroup}
+                      onDeleteGroup={local.onDeleteGroup}
+                      onLaunchItem={local.onLaunchItem}
+                      onCustomizeItem={local.onCustomizeItem}
+                      onTogglePinRail={local.onTogglePinRail}
+                      onToggleScope={local.onToggleScope}
+                      onMoveToGroup={local.onMoveToGroup}
+                      onMoveItemStep={local.onMoveItemStep}
+                      onDeleteItem={local.onDeleteItem}
+                      onDropFilesToDir={local.onDropFilesToDir}
+                      onDropItemToDir={local.onDropItemToDir}
+                      onPointerDrop={local.onPointerDrop}
+                      onOSDrop={local.onOSDrop}
                     />
-                    <Show when={section.color !== 'default'}>
-                      <span class={cn('size-1.5 shrink-0 rounded-pill', accent().dotClass)} />
-                    </Show>
-                    <span class="truncate">{section.name}</span>
-                    <span class="tnum text-muted">({section.items.length})</span>
-                  </RowButton>
-                  <Show when={section.customGroup}>
-                    {(grp) => (
-                      <DropdownMenuRoot>
-                        <DropdownMenuTrigger
-                          as={Button}
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Group options for ${grp().name}`}
-                          class="size-5"
-                        >
-                          <span class="i-mdi-dots-horizontal size-3.5" aria-hidden="true" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent>
-                          <DropdownMenuItem
-                            iconClass="i-mdi-plus"
-                            onSelect={() => local.onAddItemToGroup(grp().id)}
-                          >
-                            Add Item Here…
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            iconClass="i-mdi-tune"
-                            onSelect={() => local.onCustomizeGroup(grp())}
-                          >
-                            Customize Group…
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            iconClass="i-mdi-trash-can-outline"
-                            onSelect={() => local.onDeleteGroup(grp().id)}
-                          >
-                            Delete Group
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenuRoot>
-                    )}
-                  </Show>
-                </div>
-              </Show>
-
-              <Show
-                when={!section.collapsed}
-                fallback={
-                  <Show when={section.items.length > 0}>
-                    <div
-                      data-testid={`quick-reach-group-minimized-${section.id}`}
-                      class="flex flex-wrap items-center gap-1 px-1 pb-0.5"
-                    >
-                      <For each={section.items}>
-                        {(item) => (
-                          <QuickReachMiniItemButton
-                            item={item}
-                            repoPath={local.repoPath}
-                            running={
-                              item.stack_id !== '' &&
-                              local.runningStackIds?.has(item.stack_id) === true
-                            }
-                            onLaunch={(it) => local.onLaunchItem(it)}
-                          />
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                }
-              >
-                <ul class="flex flex-col gap-1">
-                  <For each={section.items}>
-                    {(item) => (
-                      <QuickReachRow
-                        item={item}
-                        groups={local.groups}
-                        repoPath={local.repoPath}
-                        activeProjectKey={local.activeProjectKey}
-                        activeProjectLabel={local.activeProjectLabel}
-                        manualSortable={local.manualSortable}
-                        onLaunch={local.onLaunchItem}
-                        onCustomize={local.onCustomizeItem}
-                        onTogglePinRail={local.onTogglePinRail}
-                        onToggleScope={local.onToggleScope}
-                        onMoveToGroup={local.onMoveToGroup}
-                        onMoveStep={local.onMoveItemStep}
-                        onDelete={local.onDeleteItem}
-                        onDropOnRow={local.onDropItemOnRow}
-                      />
-                    )}
-                  </For>
-                </ul>
-              </Show>
-            </div>
+                  }
+                >
+                  <SortableCustomGroupSection
+                    section={sec()}
+                    customGroupIndex={customIndexById().get(sectionId) ?? 0}
+                    groups={local.groups}
+                    groupMode={local.groupMode}
+                    repoPath={local.repoPath}
+                    activeProjectKey={local.activeProjectKey}
+                    activeProjectLabel={local.activeProjectLabel}
+                    manualSortable={local.manualSortable}
+                    pendingDropGroupId={local.pendingDropGroupId}
+                    pendingCopyDirItemId={local.pendingCopyDirItemId}
+                    isClickSuppressed={local.isClickSuppressed}
+                    runningStackIds={local.runningStackIds}
+                    canCopyQuickReachItem={local.canCopyQuickReachItem}
+                    onToggleGroupCollapsed={local.onToggleGroupCollapsed}
+                    onAddItemToGroup={local.onAddItemToGroup}
+                    onCustomizeGroup={local.onCustomizeGroup}
+                    onDeleteGroup={local.onDeleteGroup}
+                    onLaunchItem={local.onLaunchItem}
+                    onCustomizeItem={local.onCustomizeItem}
+                    onTogglePinRail={local.onTogglePinRail}
+                    onToggleScope={local.onToggleScope}
+                    onMoveToGroup={local.onMoveToGroup}
+                    onMoveItemStep={local.onMoveItemStep}
+                    onDeleteItem={local.onDeleteItem}
+                    onDropFilesToDir={local.onDropFilesToDir}
+                    onDropItemToDir={local.onDropItemToDir}
+                    onPointerDrop={local.onPointerDrop}
+                    onOSDrop={local.onOSDrop}
+                  />
+                </Show>
+              )}
+            </Show>
           );
         }}
       </For>

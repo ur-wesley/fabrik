@@ -56,6 +56,9 @@ function noopProps(view: FlowView, extra: Partial<FlowStageBarProps> = {}): Flow
     notes: [],
     onOpenCanvas: () => {},
     onOpenTracker: () => {},
+    hasRoot: false,
+    hasRuns: false,
+    onHide: () => {},
     ...extra,
   };
 }
@@ -247,6 +250,36 @@ describe('FlowStageBar component', () => {
     try {
       expect(host.textContent).toContain('Why Plan?');
       expect(host.textContent).toContain('Plan is small and reversible');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows Show on Canvas and Open Tracker only when the thread has a root and runs', () => {
+    const view = makeView([gate('shape', 'current', { resolution: 'auto' })], null);
+    const hidden = mount(noopProps(view));
+    try {
+      expect(hidden.host.querySelector('[aria-label="Show on Canvas"]')).toBeNull();
+      expect(hidden.host.querySelector('[aria-label="Open Tracker"]')).toBeNull();
+    } finally {
+      hidden.dispose();
+    }
+
+    const shown = mount(noopProps(view, { hasRoot: true, hasRuns: true }));
+    try {
+      expect(shown.host.querySelector('[aria-label="Show on Canvas"]')).not.toBeNull();
+      expect(shown.host.querySelector('[aria-label="Open Tracker"]')).not.toBeNull();
+    } finally {
+      shown.dispose();
+    }
+  });
+
+  test('renders one Flow options overflow trigger and no standalone history button', () => {
+    const view = makeView([gate('shape', 'current', { resolution: 'auto' })], null);
+    const { host, dispose } = mount(noopProps(view, { notes: [] }));
+    try {
+      expect(host.querySelectorAll('button[aria-label="Flow options"]').length).toBe(1);
+      expect(host.querySelector('[aria-label="Stage history"]')).toBeNull();
     } finally {
       dispose();
     }

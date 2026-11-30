@@ -14,7 +14,8 @@ import { cn } from '../../lib/utils';
 import type { WorkbenchTab } from '../../stores/workbench-prefs';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { RowButton } from '../ui/row-button';
 import { SectionLabel } from '../ui/section-label';
 import { Spinner } from '../ui/spinner';
@@ -229,9 +230,9 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
       <div class="flex flex-col gap-2.5">
         <div class="flex items-center justify-between gap-2">
           <SectionLabel>Workspace Checks</SectionLabel>
-          <ActionTipButton
+          <IconButton
             label="Refresh status"
-            ariaLabel="Refresh status"
+            aria-label="Refresh status"
             onClick={() => void refreshAll()}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
           >
@@ -241,7 +242,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
             >
               <Spinner size="sm" />
             </Show>
-          </ActionTipButton>
+          </IconButton>
         </div>
 
         <Show

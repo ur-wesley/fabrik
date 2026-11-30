@@ -1,8 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { TruncateTooltip } from '../ui/action-tooltip';
 import { Input } from '../ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { EmptyState } from '../ui/empty-state';
 
 export interface DataGridTableProps {
@@ -45,8 +46,7 @@ export function DataGridTable(props: DataGridTableProps): JSX.Element {
   const [page, setPage] = createSignal(0);
 
   createEffect(() => {
-    void local.columns;
-    void local.rows;
+    trackSignals(local.columns, local.rows);
     setSortCol(null);
     setPage(0);
   });
@@ -167,17 +167,17 @@ export function DataGridTable(props: DataGridTableProps): JSX.Element {
         }
       >
         <div class="min-h-0 flex-1 overflow-auto select-text">
-          <table class="w-full border-collapse text-left text-code">
-            <thead class="sticky top-0 z-10 bg-panel text-fg shadow-xs">
-              <tr>
-                <th class="w-10 border-r border-b border-line px-2 py-1.5 text-right font-medium text-muted">
+          <Table class="w-full border-collapse text-left text-code">
+            <TableHeader class="sticky top-0 z-10 bg-panel text-fg shadow-xs">
+              <TableRow>
+                <TableHead class="w-10 border-r border-b border-line px-2 py-1.5 text-right font-medium text-muted">
                   #
-                </th>
+                </TableHead>
                 <For each={local.columns}>
                   {(col, idx) => {
                     const active = () => sortCol() === idx();
                     return (
-                      <th class="border-r border-b border-line px-2.5 py-1.5 font-semibold whitespace-nowrap last:border-r-0">
+                      <TableHead class="border-r border-b border-line px-2.5 py-1.5 font-semibold whitespace-nowrap last:border-r-0">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -196,24 +196,24 @@ export function DataGridTable(props: DataGridTableProps): JSX.Element {
                             />
                           </Show>
                         </Button>
-                      </th>
+                      </TableHead>
                     );
                   }}
                 </For>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
+              </TableRow>
+            </TableHeader>
+            <TableBody class="divide-y divide-line">
               <For each={pagedRows()}>
                 {(row, rowIdx) => (
-                  <tr class="hover:bg-panel/40">
-                    <td class="tnum border-r border-line bg-panel/20 px-2 py-1 text-right text-muted">
+                  <TableRow class="hover:bg-panel/40">
+                    <TableCell class="tnum border-r border-line bg-panel/20 px-2 py-1 text-right text-muted">
                       {page() * PAGE_SIZE + rowIdx() + 1}
-                    </td>
+                    </TableCell>
                     <For each={local.columns}>
                       {(_, colIdx) => {
                         const cell = () => row[colIdx()] ?? '';
                         return (
-                          <td
+                          <TableCell
                             class={cn(
                               'max-w-xs truncate border-r border-line px-2.5 py-1 text-fg last:border-r-0',
                               local.compact ? 'py-1' : 'py-1.5',
@@ -222,15 +222,15 @@ export function DataGridTable(props: DataGridTableProps): JSX.Element {
                             <TruncateTooltip title={cell()} triggerClass="block truncate">
                               {cell()}
                             </TruncateTooltip>
-                          </td>
+                          </TableCell>
                         );
                       }}
                     </For>
-                  </tr>
+                  </TableRow>
                 )}
               </For>
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       </Show>
     </div>

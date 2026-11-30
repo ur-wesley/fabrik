@@ -59,6 +59,8 @@ export interface BuildPaletteActionsInput {
   readonly onRevealRepoInExplorer?: () => void;
   readonly onOpenRepoInEditor?: () => void;
   readonly onOpenOverviewSubroute?: (subroute: OverviewSubroute) => void;
+  readonly onOpenProjectPicker?: () => void;
+  readonly onOpenAbout?: () => void;
   readonly onReload?: () => void;
   readonly quickReachItems?: readonly QuickReachItem[];
   readonly quickReachStacks?: readonly QuickReachStack[];
@@ -385,6 +387,28 @@ export function buildPaletteActions(input: BuildPaletteActionsInput): readonly A
       run: () => {
         input.onLaunchQuickReachStack?.(stack);
         input.commitPick(`action:qr-stack:${stack.id}`);
+      },
+    });
+  }
+  if (input.onOpenAbout !== undefined) {
+    out.push({
+      id: 'open-about',
+      label: 'About Fabrik (Version & Usages)',
+      keywords: [
+        'about',
+        'version',
+        'credits',
+        'licenses',
+        'acknowledgments',
+        'caveman',
+        'trim2',
+        'open source',
+      ],
+      icon: 'i-mdi-information-outline',
+      group: 'action',
+      run: () => {
+        input.onOpenAbout?.();
+        input.commitPick('action:open-about');
       },
     });
   }

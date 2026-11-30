@@ -6,7 +6,8 @@
 
 import { Show, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { TriageList } from './triage-list';
@@ -51,15 +52,15 @@ export function NextView(): JSX.Element {
             <span>AI Triage</span>
           </Button>
         </FastTip>
-        <ActionTipButton
+        <IconButton
           label="Refresh"
-          ariaLabel="Refresh"
+          aria-label="Refresh"
           disabled={ctrl.loading()}
           onClick={() => void ctrl.fetchAll()}
           class="inline-flex size-7 items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span class="i-mdi-refresh size-4" aria-hidden="true" />
-        </ActionTipButton>
+        </IconButton>
       </PaneHeader>
       <Show when={ctrl.loadError() !== null}>
         <div

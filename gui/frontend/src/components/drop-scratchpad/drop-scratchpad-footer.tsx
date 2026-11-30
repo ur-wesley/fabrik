@@ -33,7 +33,7 @@ export function DropScratchpadFooter(props: DropScratchpadFooterProps): JSX.Elem
           size="sm"
           disabled={local.isSorting || !local.hasItems}
           onClick={local.onAutoSort}
-          class="h-8 min-w-0 flex-1 text-sm"
+          class="h-8 min-w-0 flex-1 text-body"
         >
           <Show
             when={local.isSorting}
@@ -51,7 +51,7 @@ export function DropScratchpadFooter(props: DropScratchpadFooterProps): JSX.Elem
             size="sm"
             aria-label="Clear all drops"
             onClick={local.onClearAll}
-            class="h-8 shrink-0 gap-1.5 px-2.5 text-sm"
+            class="h-8 shrink-0 gap-1.5 px-2.5 text-body"
           >
             <span
               class={cn('size-4', local.clearArmed ? 'i-mdi-alert-outline' : 'i-mdi-broom')}

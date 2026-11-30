@@ -1,6 +1,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_DIFF_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -107,6 +108,9 @@ export function getDiffPrefsStore(): DiffPrefsStore {
   }
   singleton = createRoot(() => {
     const [prefs, setPrefs] = createSignal<DiffPrefs>(loadDiffPrefs());
+    onExternalSettingsReload(() => {
+      setPrefs(loadDiffPrefs());
+    });
     const update = (patch: Partial<DiffPrefs>): void => {
       const next = normalizePrefs({ ...prefs(), ...patch });
       setPrefs(next);

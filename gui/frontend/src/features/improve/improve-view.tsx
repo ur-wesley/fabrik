@@ -1,65 +1,42 @@
-import { RowButton } from '../../components/ui/row-button';
-import { For, Show, type JSX } from 'solid-js';
+import { Show, createMemo, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { EmptyState } from '../../components/ui/empty-state';
+import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
+import { PaneHeader } from '../../components/ui/pane-header';
 import { SectionLabel } from '../../components/ui/section-label';
+import {
+  SegmentedControl,
+  type SegmentedControlOption,
+} from '../../components/ui/segmented-control';
+import { SelectField, type SelectFieldOption } from '../../components/ui/select';
+import { Spinner } from '../../components/ui/spinner';
 import { cn } from '../../lib/utils';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { ImproveDetailPane } from './improve-detail-pane';
+import { ImproveList } from './improve-list';
 import {
   IMPROVE_FILTERS,
+  IMPROVE_SORT_OPTIONS,
   IMPROVE_STATUS_FILTERS,
-  rangeLabel,
-  useImproveController,
-} from './use-improve-controller';
-import { PaneHeader } from '../../components/ui/pane-header';
-import { Spinner } from '../../components/ui/spinner';
-import { EmptyState } from '../../components/ui/empty-state';
+  isImproveFilter,
+  isImproveSort,
+  isImproveStatusFilter,
+} from './improve-helpers';
+import { useImproveController } from './use-improve-controller';
 
 export interface ImproveViewProps {
   readonly boardId?: string;
   readonly repoPath?: string;
 }
 
-interface FilterPillProps {
-  readonly label: string;
-  readonly active: boolean;
-  readonly count?: number;
-  readonly onSelect: () => void;
-}
-
-function FilterPill(props: FilterPillProps): JSX.Element {
-  return (
-    <FastTip label={`Filter: ${props.label}`}>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => props.onSelect()}
-        aria-pressed={props.active}
-        aria-label={`Filter: ${props.label}`}
-        class={cn(
-          'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-pill border px-2.5 text-meta font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent',
-          props.active
-            ? 'border-accent/50 bg-accent-bg text-accent-fg'
-            : 'border-line bg-card text-muted hover:text-fg',
-        )}
-      >
-        <span>{props.label}</span>
-        <Show when={props.count !== undefined}>
-          <span class="tnum">{props.count}</span>
-        </Show>
-      </Button>
-    </FastTip>
-  );
-}
-
 /**
  * Split-review layout (`/improve`) for async improve suggestions.
- * Left: filterable flat card list. Right: code location + rationale +
- * one-click adopt (root node / Fabrik issue) or optimistic dismiss + undo.
+ * Left: compact 2-row filter header + dense left-aligned list.
+ * Right: code location + numbered snippet + rationale + context-aware actions.
  */
 export function ImproveView(props: ImproveViewProps): JSX.Element {
   const ctrl = useImproveController(props);
@@ -68,6 +45,29 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
     const kbd = hotkeys.format('workspace.toggleWorkbench', { emptyAsBlank: true });
     return kbd !== '' ? `Toggle Files & Diff Workbench (${kbd})` : 'Toggle Files & Diff Workbench';
   };
+
+  const statusOptions = createMemo<readonly SegmentedControlOption[]>(() =>
+    IMPROVE_STATUS_FILTERS.map((entry) => ({
+      value: entry.id,
+      label: (
+        <span class="inline-flex items-center gap-1">
+          <span>{entry.label}</span>
+          <span class="tnum text-muted">{ctrl.statusCountFor(entry.id)}</span>
+        </span>
+      ),
+    })),
+  );
+
+  const categoryOptions = createMemo<readonly SelectFieldOption[]>(() => {
+    const c = ctrl.counts();
+    return IMPROVE_FILTERS.map((entry) => {
+      const count = entry.id === 'all' ? c.total : (c.byCategory.get(entry.id) ?? 0);
+      return {
+        value: entry.id,
+        label: `${entry.label} (${count})`,
+      };
+    });
+  });
 
   return (
     <div class="flex h-full min-h-0 w-full flex-col bg-base text-fg">
@@ -88,7 +88,7 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
             onClick={() => ctrl.workbenchStore.toggleForScreen('improve')}
             aria-label={toggleWorkbenchLabel()}
             class={cn(
-              'flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-control border px-2 text-meta font-medium transition-colors',
+              'flex h-control-md shrink-0 cursor-pointer items-center gap-1 rounded-control border px-2 text-meta font-medium transition-colors',
               ctrl.workbenchStore.prefsForScreen('improve').open
                 ? 'border-accent bg-accent-bg text-accent-text'
                 : 'border-line bg-panel text-muted hover:text-fg',
@@ -105,15 +105,39 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
             </Show>
           </Button>
         </FastTip>
-        <FastTip label="Scan repository for improve suggestions" disabled={ctrl.scanning()}>
-          <Button size="sm" variant="primary" disabled={ctrl.scanning()} onClick={ctrl.handleScan}>
+        <FastTip
+          label="Run read-only AI review on recent changes and Code Graph hubs"
+          disabled={ctrl.busyScanning()}
+        >
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={ctrl.busyScanning()}
+            onClick={ctrl.handleDeepScan}
+          >
+            <Show
+              when={ctrl.deepScanning()}
+              fallback={<span class="i-mdi-creation-outline size-4" aria-hidden="true" />}
+            >
+              <Spinner size="sm" />
+            </Show>
+            <span>{ctrl.deepScanning() ? 'Deep scanning…' : 'AI Deep Scan'}</span>
+          </Button>
+        </FastTip>
+        <FastTip label="Fast polyglot static + Code Graph scan" disabled={ctrl.busyScanning()}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={ctrl.busyScanning()}
+            onClick={ctrl.handleScan}
+          >
             <Show
               when={ctrl.scanning()}
-              fallback={<span class="size-4 i-mdi-magnify" aria-hidden="true" />}
+              fallback={<span class="i-mdi-magnify size-4" aria-hidden="true" />}
             >
-              <Spinner size="md" />
+              <Spinner size="sm" />
             </Show>
-            <span>{ctrl.scanning() ? 'Scanning…' : 'Scan repository'}</span>
+            <span>{ctrl.scanning() ? 'Scanning…' : 'Scan'}</span>
           </Button>
         </FastTip>
       </PaneHeader>
@@ -130,121 +154,83 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
         }
       >
         <div class="min-h-0 flex-1">
-          <ResizableSplitPane storageKey="improve-split" defaultSizes={[40, 60]} minSize={260}>
+          <ResizableSplitPane storageKey="improve-split" defaultSizes={[40, 60]} minSize={280}>
             <section
               aria-label="Improve suggestions"
               class="flex h-full min-h-0 flex-col bg-sunken"
             >
-              <PaneHeader
-                variant="toolbar"
-                divider="none"
-                class="flex-nowrap gap-1.5 overflow-x-auto px-2"
-              >
-                <For each={IMPROVE_STATUS_FILTERS}>
-                  {(entry) => (
-                    <FilterPill
-                      label={entry.label}
-                      active={ctrl.statusFilter() === entry.id}
-                      count={ctrl.statusCountFor(entry.id)}
-                      onSelect={() => ctrl.setStatusFilter(entry.id)}
-                    />
-                  )}
-                </For>
-              </PaneHeader>
-              <PaneHeader
-                variant="toolbar"
-                divider="none"
-                class="flex-nowrap gap-1.5 overflow-x-auto px-2"
-              >
-                <For each={IMPROVE_FILTERS}>
-                  {(entry) => (
-                    <FilterPill
-                      label={entry.label}
-                      active={ctrl.filter() === entry.id}
-                      count={
-                        entry.id === 'all'
-                          ? ctrl.counts().total
-                          : (ctrl.counts().byCategory.get(entry.id) ?? 0)
-                      }
-                      onSelect={() => ctrl.setFilter(entry.id)}
-                    />
-                  )}
-                </For>
-              </PaneHeader>
-              <PaneHeader variant="toolbar" divider="subtle" class="gap-1.5 px-2">
-                <span class="i-mdi-magnify size-4 shrink-0 text-muted" aria-hidden="true" />
-                <Input
-                  type="text"
-                  value={ctrl.search()}
-                  onInput={(event) => ctrl.setSearch(event.currentTarget.value)}
-                  placeholder="Filter suggestions…"
-                  aria-label="Filter suggestions"
-                  class="h-8 text-sm"
+              <div class="border-b border-line-subtle px-2.5 py-2">
+                <SegmentedControl
+                  size="sm"
+                  fullWidth
+                  aria-label="Filter by status"
+                  options={statusOptions()}
+                  value={ctrl.statusFilter()}
+                  onChange={(next) => {
+                    if (isImproveStatusFilter(next)) ctrl.setStatusFilter(next);
+                  }}
                 />
-                <Show when={ctrl.search().trim() !== ''}>
-                  <ActionTipButton
-                    label="Clear filter"
-                    ariaLabel="Clear suggestion filter"
-                    onClick={() => ctrl.setSearch('')}
-                    class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <span class="i-mdi-close size-4" aria-hidden="true" />
-                  </ActionTipButton>
-                </Show>
-              </PaneHeader>
-              <div class="min-h-0 flex-1 overflow-y-auto p-2">
-                <Show
-                  when={!ctrl.loading()}
-                  fallback={<p class="px-1 py-4 text-center text-meta">Loading…</p>}
-                >
-                  <Show
-                    when={ctrl.filtered().length > 0}
-                    fallback={
-                      <p class="px-1 py-6 text-center text-meta">
-                        No suggestions — start a repository scan.
-                      </p>
-                    }
-                  >
-                    <ul class="flex flex-col gap-1.5">
-                      <For each={ctrl.filtered()}>
-                        {(item) => (
-                          <li>
-                            <RowButton
-                              onClick={() => ctrl.setSelectedId(item.id)}
-                              aria-pressed={ctrl.selected()?.id === item.id}
-                              aria-label={item.title}
-                              class={cn(
-                                'flex w-full cursor-pointer flex-col gap-1 rounded-card border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                                ctrl.selected()?.id === item.id
-                                  ? 'border-accent/50 bg-accent/10'
-                                  : 'border-card-line bg-card hover:border-accent/40',
-                              )}
-                            >
-                              <span class="flex items-center gap-1.5">
-                                <Badge variant="purple" class="shrink-0 capitalize">
-                                  {item.category}
-                                </Badge>
-                                <TruncateTooltip
-                                  title={item.title}
-                                  triggerClass="min-w-0 flex-1 truncate text-body-strong text-fg"
-                                >
-                                  {item.title}
-                                </TruncateTooltip>
-                              </span>
-                              <TruncateTooltip
-                                title={rangeLabel(item)}
-                                triggerClass="tnum truncate text-code text-muted"
-                              >
-                                {rangeLabel(item)}
-                              </TruncateTooltip>
-                            </RowButton>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </Show>
-                </Show>
               </div>
+              <div class="flex items-center gap-1.5 border-b border-line-subtle px-2.5 py-1.5">
+                <div class="relative flex min-w-0 flex-1 items-center">
+                  <span
+                    class="i-mdi-magnify pointer-events-none absolute left-2 size-3.5 text-muted"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    type="text"
+                    size="sm"
+                    value={ctrl.search()}
+                    onInput={(event) => ctrl.setSearch(event.currentTarget.value)}
+                    placeholder="Filter suggestions…"
+                    aria-label="Filter suggestions"
+                    class={cn('pl-7 text-body', ctrl.search().trim() !== '' && 'pr-7')}
+                  />
+                  <Show when={ctrl.search().trim() !== ''}>
+                    <IconButton
+                      icon="i-mdi-close"
+                      label="Clear suggestion filter"
+                      size="sm"
+                      onClick={() => ctrl.setSearch('')}
+                      class="absolute right-0.5 size-6"
+                    />
+                  </Show>
+                </div>
+                <SelectField
+                  size="sm"
+                  aria-label="Filter by category"
+                  title="Category filter"
+                  options={categoryOptions()}
+                  value={ctrl.filter()}
+                  onChange={(next) => {
+                    if (isImproveFilter(next)) ctrl.setFilter(next);
+                  }}
+                  class="w-36 shrink-0"
+                />
+                <SelectField
+                  size="sm"
+                  aria-label="Sort suggestions"
+                  title="Sort order"
+                  options={IMPROVE_SORT_OPTIONS}
+                  value={ctrl.sortBy()}
+                  onChange={(next) => {
+                    if (isImproveSort(next)) ctrl.setSortBy(next);
+                  }}
+                  class="w-24 shrink-0"
+                />
+              </div>
+
+              <ImproveList
+                items={ctrl.filtered()}
+                totalCount={ctrl.items().length}
+                selectedId={ctrl.selected()?.id ?? null}
+                statusFilter={ctrl.statusFilter()}
+                loading={ctrl.loading()}
+                hasActiveFilters={ctrl.hasActiveFilters()}
+                onSelect={(id) => ctrl.setSelectedId(id)}
+                onMoveSelection={ctrl.moveSelection}
+                onResetFilters={ctrl.resetFilters}
+              />
             </section>
 
             <ImproveDetailPane
@@ -254,6 +240,8 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
               onDismiss={(item) => void ctrl.handleDismiss(item)}
               onDelete={ctrl.handleDelete}
               onUndoDismiss={(item) => void ctrl.handleUndoDismiss(item)}
+              onOpenInGraph={ctrl.handleOpenInGraph}
+              onOpenWorkbenchFiles={ctrl.handleOpenWorkbenchFiles}
             />
           </ResizableSplitPane>
         </div>

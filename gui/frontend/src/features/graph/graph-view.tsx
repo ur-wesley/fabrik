@@ -124,6 +124,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onDismissDone={(ids) => ctrl.buildArchive.dismissDone(ids)}
               onSelectSingle={ctrl.crud.selectSingle}
               onToggleSelect={ctrl.crud.toggleSelect}
+              onSelectSubtree={ctrl.crud.selectSubtree}
               onDeleteThought={ctrl.crud.deleteThoughtUndo}
               onOpenChat={ctrl.chatTabs.openChatForThoughts}
               onSpawnChild={ctrl.intake.spawnChild}

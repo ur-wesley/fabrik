@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { STORAGE_WORKSPACE_KEY } from '../core/constants';
 import { removeKey, writeString } from '../core/storage';
 import {
+  hasPersistedWorkspace,
   loadPersistedWorkspace,
   persistedWorkspaceDefaults,
+  resolveInitialSelectedRepo,
   savePersistedWorkspace,
 } from './workspace-persistence';
 
@@ -67,6 +69,30 @@ describe('workspace-persistence', () => {
       collapsedLanes: [],
       memFilterProject: true,
     });
+    expect(hasPersistedWorkspace()).toBe(true);
     removeKey(STORAGE_WORKSPACE_KEY);
+    expect(hasPersistedWorkspace()).toBe(false);
+  });
+
+  test('resolveInitialSelectedRepo matches Windows casing and keeps empty openTabs empty', () => {
+    expect(
+      resolveInitialSelectedRepo({
+        recents: ['C:\\Arbeit\\fabrik'],
+        openTabs: [],
+        selectedTab: 'C:\\Arbeit\\fabrik',
+        collapsedLanes: [],
+        memFilterProject: true,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveInitialSelectedRepo({
+        recents: ['C:\\Arbeit\\alpha', 'C:\\Arbeit\\beta'],
+        openTabs: ['C:\\Arbeit\\alpha', 'C:\\Arbeit\\beta'],
+        selectedTab: 'c:\\arbeit\\beta',
+        collapsedLanes: [],
+        memFilterProject: true,
+      }),
+    ).toBe('C:\\Arbeit\\beta');
   });
 });

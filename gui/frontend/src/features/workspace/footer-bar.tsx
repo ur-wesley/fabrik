@@ -90,7 +90,6 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
     }, 1000);
     onCleanup(() => clearInterval(timer));
   });
-  void ticked;
 
   const elapsedLabel = (): string | null => {
     if (local.activeJobElapsed !== undefined) {
@@ -368,9 +367,18 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
         </Button>
       </FastTip>
 
-      <span class="shrink-0 font-mono text-2xs leading-none text-muted/60 tabular-nums tnum">
-        v{cliStatusStore.appVersion()}
-      </span>
+      <FastTip label="About Fabrik — version & usages">
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="footer-about-button"
+          aria-label="About Fabrik"
+          onClick={() => actions.openSettings('about')}
+          class="h-5 shrink-0 px-1 py-0 font-mono text-2xs leading-none text-muted/70 tabular-nums tnum hover:text-fg"
+        >
+          v{cliStatusStore.appVersion()}
+        </Button>
+      </FastTip>
 
       <span class="sr-only" aria-live="polite">
         {loading() ? 'loading' : 'updated '.concat(updatedLabel())}

@@ -3,7 +3,8 @@ import { useSortable } from '@dnd-kit/solid/sortable';
 import { Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { ContextMenuRoot, ContextMenuTrigger } from '../ui/context-menu';
-import { DOC_TAB_CLASS, docTabClass } from '../ui/tabs/doc-tab-classes';
+import { DOC_TAB_CLASS } from '../ui/tabs/doc-tab-classes';
+import { DocTab } from '../ui/tabs';
 import { useLattice, useLatticeRuntime } from './lattice-context';
 import { LatticeTabContextMenuContent } from './lattice-tabs-menus';
 import type { LatticeTabSortableData, LatticeTabsNode } from './lattice-types';
@@ -60,26 +61,16 @@ export function SortableTabItem(props: SortableTabItemProps): JSX.Element {
   return (
     <ContextMenuRoot>
       <ContextMenuTrigger
-        as="div"
+        as={DocTab}
         ref={sortable.ref}
-        role="tab"
-        tabIndex={local.active ? 0 : -1}
-        aria-selected={local.active ? 'true' : 'false'}
+        active={local.active}
         data-lattice-tab={local.viewId}
         data-active={local.active ? 'true' : 'false'}
         onPointerDown={() => lattice.actions.activateTab(local.node.id, local.viewId)}
-        onKeyDown={(event: KeyboardEvent) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            lattice.actions.activateTab(local.node.id, local.viewId);
-          }
-        }}
-        class={docTabClass(
-          local.active,
-          cn(
-            'group/tab max-w-44 select-none active:scale-[0.98] motion-reduce:transition-none',
-            sortable.isDragging() ? 'scale-95 opacity-45' : undefined,
-          ),
+        onClick={() => lattice.actions.activateTab(local.node.id, local.viewId)}
+        class={cn(
+          'group/tab max-w-44 select-none active:scale-[0.98] motion-reduce:transition-none',
+          sortable.isDragging() ? 'scale-95 opacity-45' : undefined,
         )}
       >
         <span class={cn(icon(), 'size-3.5 shrink-0')} aria-hidden="true" />

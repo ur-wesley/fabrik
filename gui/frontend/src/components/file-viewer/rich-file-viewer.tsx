@@ -69,7 +69,7 @@ export function RichFileViewer(props: RichFileViewerProps): JSX.Element {
         <Show
           when={local.contents !== ''}
           fallback={
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+            <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
               <span class="i-mdi-file-outline size-7" aria-hidden="true" />
               <p>Empty file (0 B)</p>
             </div>
@@ -96,7 +96,11 @@ export function RichFileViewer(props: RichFileViewerProps): JSX.Element {
                     : 'min-h-0 flex-1 overflow-y-auto px-6 py-4 select-text'
                 }
               >
-                <RichMarkdown source={local.contents} repoPath={local.repoPath} />
+                <RichMarkdown
+                  source={local.contents}
+                  repoPath={local.repoPath}
+                  allowWidgetActions={false}
+                />
               </div>
             </Match>
 
@@ -190,7 +194,7 @@ export function RichFileViewer(props: RichFileViewerProps): JSX.Element {
       </Match>
 
       <Match when={local.binary === true}>
-        <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+        <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
           <span class="i-mdi-file-lock-outline size-7" aria-hidden="true" />
           <p>
             Binary file

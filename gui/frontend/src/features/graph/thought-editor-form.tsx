@@ -57,7 +57,7 @@ export function ThoughtEditorFormPanel(props: ThoughtEditorFormProps): JSX.Eleme
                   onInput={(event) => field().handleChange(event.currentTarget.value)}
                   onBlur={field().handleBlur}
                   aria-label="Node title"
-                  class="h-8 text-sm"
+                  class="h-8 text-body"
                 />
               )}
             </FormField>
@@ -82,14 +82,14 @@ export function ThoughtEditorFormPanel(props: ThoughtEditorFormProps): JSX.Eleme
                   onBlur={field().handleBlur}
                   aria-label="Node body"
                   rows={4}
-                  class="text-sm"
+                  class="text-body"
                 />
               )}
             </FormField>
           )}
         </form.Field>
         <form.Field name="kind">
-          {(field) => <input type="hidden" value={field().state.value} />}
+          {(field) => <Input type="hidden" value={field().state.value} />}
         </form.Field>
         <div class="mt-2 flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={() => props.onCancel()}>

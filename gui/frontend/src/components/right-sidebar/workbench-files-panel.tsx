@@ -16,12 +16,14 @@ import type { FileStat as GitDiffFileStat } from '../../../bindings/github.com/u
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset, createDebouncedSearchPreset } from '../../lib/decision-machine';
 import { isPreviewableBinaryKind, resolveFilePreviewKind } from '../../lib/file-preview-kind';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { buildPrefixOffsets, computeVirtualWindow } from '../../lib/virtual-list';
 import { diffStatusTone, toneTintClass } from '../../lib/status-tone';
 import type { DiffFileStatus } from '../diff-inspector/diff-model';
 import { ResizableSplitPane } from '../layout/resizable-split-pane';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { Input } from '../ui/input';
 import { WorkbenchFilePreviewPane, type LoadedPreviewState } from './workbench-file-preview-pane';
 import { Spinner } from '../ui/spinner';
@@ -313,9 +315,9 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
             aria-label="Filter workspace files"
             class="h-7 flex-1 text-body"
           />
-          <ActionTipButton
+          <IconButton
             label="Refresh files"
-            ariaLabel="Refresh files"
+            aria-label="Refresh files"
             onClick={() => refreshFiles()}
             class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
           >
@@ -325,7 +327,7 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
             >
               <Spinner size="sm" />
             </Show>
-          </ActionTipButton>
+          </IconButton>
         </div>
 
         <div class="flex items-center gap-1 text-meta">
@@ -414,6 +416,7 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
                   const isSelected = (): boolean => selectedPath() === entry.path;
                   return (
                     <RowButton
+                      {...repoFileDragAttrs(repo(), entry.path, false)}
                       onClick={() => loadFileContents(entry.path)}
                       style={{ height: `${ROW_HEIGHT_PX}px` }}
                       class={cn(
@@ -456,6 +459,7 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
           </div>
 
           <WorkbenchFilePreviewPane
+            repoPath={local.repoPath}
             selectedPath={selectedPath()}
             preview={preview()}
             loadingFile={loadingFile()}

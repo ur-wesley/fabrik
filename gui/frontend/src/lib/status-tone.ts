@@ -87,6 +87,29 @@ export function kindTone(kind: string): Tone {
   return KIND_TONES.get(kind) ?? 'accent';
 }
 
+const IMPROVE_CATEGORY_TONES = new Map<string, Tone>([
+  ['security', 'danger'],
+  ['performance', 'warning'],
+  ['tests', 'info'],
+  ['tech-debt', 'purple'],
+]);
+
+/** Async improve suggestion category tone. */
+export function improveCategoryTone(category: string): Tone {
+  return IMPROVE_CATEGORY_TONES.get(category.toLowerCase()) ?? 'neutral';
+}
+
+const IMPROVE_STATUS_TONES = new Map<string, Tone>([
+  ['open', 'accent'],
+  ['imported', 'success'],
+  ['dismissed', 'neutral'],
+]);
+
+/** Async improve suggestion lifecycle status tone. */
+export function improveStatusTone(status: string): Tone {
+  return IMPROVE_STATUS_TONES.get(status.toLowerCase()) ?? 'neutral';
+}
+
 /** Diff file status letter: A added, ? untracked, D deleted, M / R modified or renamed, B and others neutral. */
 export function diffStatusTone(status: string): Tone {
   switch (status) {

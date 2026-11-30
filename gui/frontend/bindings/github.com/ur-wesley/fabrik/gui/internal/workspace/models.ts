@@ -16,22 +16,22 @@ export interface DirectoryEntry {
  * DirectorySuggestions holds normalized path metadata and matching subdirectories.
  */
 export interface DirectorySuggestions {
+    "exact_entry"?: DirectoryEntry | null;
     "normalized_input": string;
     "base_dir": string;
-    "exact_exists": boolean;
-    "exact_entry"?: DirectoryEntry | null;
     "entries": DirectoryEntry[] | null;
+    "exact_exists": boolean;
 }
 
 /**
  * LiveStatus reports backend liveness for the footer status line.
  */
 export interface LiveStatus {
-    "live": boolean;
     "last_ok": string;
     "error"?: string;
     "repo": string;
     "watch_file"?: string;
+    "live": boolean;
 }
 
 /**
@@ -41,8 +41,8 @@ export interface ProjectArtifactItem {
     "name": string;
     "path": string;
     "kind": string;
-    "size_bytes": number;
     "modified_at": string;
+    "size_bytes": number;
 }
 
 /**
@@ -83,25 +83,25 @@ export interface ProjectFileItem {
     "path": string;
     "name": string;
     "dir": string;
-    "size_bytes": number;
     "modified_at": string;
     "language": string;
+    "size_bytes": number;
 }
 
 /**
  * ProjectGitInfo captures git branch, working tree dirtiness, remote, and recent commits.
  */
 export interface ProjectGitInfo {
-    "is_git": boolean;
     "branch": string;
     "head_sha": string;
     "head_subject": string;
     "head_author": string;
     "head_at": string;
     "remote_url": string;
+    "recent_commits": ProjectCommitInfo[] | null;
     "dirty_files": number;
     "untracked_files": number;
-    "recent_commits": ProjectCommitInfo[] | null;
+    "is_git": boolean;
 }
 
 /**
@@ -144,44 +144,44 @@ export interface ProjectLocSummary {
  * ProjectOverview aggregates filesystem, git, Fabrik artifact, and workspace counts for a project landing page.
  */
 export interface ProjectOverview {
-    "repo_path": string;
+    "readme_path": string;
     "name": string;
     "parent": string;
-    "exists": boolean;
-    "is_fabrik": boolean;
-    "is_git": boolean;
-    "has_issues_db": boolean;
-    "has_graph_db": boolean;
-    "file_count": number;
-    "dir_count": number;
-    "total_bytes": number;
-    "walk_truncated": boolean;
+    "generated_at": string;
+    "repo_path": string;
+    "readme_excerpt": string;
+    "readme_title": string;
+    "top_dirs": ProjectDirStat[] | null;
+    "docs": ProjectArtifactItem[] | null;
+    "tasks": RepoTaskItem[] | null;
+    "sibling_repos": SiblingProjectEntry[] | null;
+    "key_files": ProjectArtifactItem[] | null;
     "languages": ProjectLanguageStat[] | null;
     "all_languages": ProjectLanguageStat[] | null;
-    "language_total_bytes": number;
-    "loc_languages": ProjectLocStat[] | null;
-    "loc_total": ProjectLocSummary;
-    "loc_truncated": boolean;
-    "top_dirs": ProjectDirStat[] | null;
-    "recent_files": ProjectFileItem[] | null;
-    "readme_path": string;
-    "readme_title": string;
-    "readme_excerpt": string;
-    "specs": ProjectArtifactItem[] | null;
-    "spec_count": number;
-    "docs": ProjectArtifactItem[] | null;
-    "doc_count": number;
     "flows": ProjectArtifactItem[] | null;
-    "flow_count": number;
-    "key_files": ProjectArtifactItem[] | null;
-    "tasks": RepoTaskItem[] | null;
+    "loc_languages": ProjectLocStat[] | null;
+    "specs": ProjectArtifactItem[] | null;
+    "recent_files": ProjectFileItem[] | null;
     "config": ProjectConfigSummary;
     "git": ProjectGitInfo;
-    "sibling_repos": SiblingProjectEntry[] | null;
+    "loc_total": ProjectLocSummary;
     "sibling_project_count": number;
-    "canvas_project_count": number;
+    "flow_count": number;
     "canvas_board_count": number;
-    "generated_at": string;
+    "spec_count": number;
+    "language_total_bytes": number;
+    "doc_count": number;
+    "canvas_project_count": number;
+    "file_count": number;
+    "total_bytes": number;
+    "dir_count": number;
+    "walk_truncated": boolean;
+    "is_fabrik": boolean;
+    "has_issues_db": boolean;
+    "has_graph_db": boolean;
+    "is_git": boolean;
+    "loc_truncated": boolean;
+    "exists": boolean;
 }
 
 /**
@@ -199,10 +199,10 @@ export interface RecentRepo {
 export interface RepoDirEntry {
     "name": string;
     "path": string;
-    "is_dir": boolean;
-    "size_bytes": number;
     "modified_at": string;
     "language": string;
+    "size_bytes": number;
+    "is_dir": boolean;
 }
 
 /**
@@ -219,28 +219,28 @@ export interface RepoDirListing {
  */
 export interface RepoTaskDiscovery {
     "repo_path": string;
+    "generated_at": string;
     "tasks": RepoTaskItem[] | null;
     "runners": string[] | null;
-    "generated_at": string;
 }
 
 /**
  * RepoTaskItem describes one auto-discovered runnable command or script in a repository.
  */
 export interface RepoTaskItem {
-    "id": string;
+    "raw_command": string;
     "name": string;
     "runner": string;
     "runner_bin": string;
-    "runner_available": boolean;
     "command": string;
-    "raw_command": string;
+    "id": string;
     "description": string;
     "source_file": string;
     "working_dir": string;
     "category": string;
     "alias"?: string;
     "depends"?: string[] | null;
+    "runner_available": boolean;
 }
 
 /**

@@ -1,12 +1,13 @@
-import { Popover } from '@kobalte/core/popover';
+import { PopoverContent, PopoverRoot, PopoverTrigger } from '../ui/popover';
+import { Button } from '../ui/button';
 import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../ui/action-tooltip';
-import { PopoverContent } from '../ui/popover';
 import { useAppContext } from '../../context/app-context';
 import { loadEntityPreview } from '../../lib/entity-cache';
 import type { EntityPreview } from '../../lib/entity-cache';
 import type { AppEntityRef } from '../../lib/entity-links';
 import { entityKindLabel } from '../../lib/entity-links';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { EntityPreviewBody } from './entity-preview-body';
 
@@ -76,12 +77,21 @@ export function EntityChip(props: EntityChipProps): JSX.Element {
   };
 
   return (
-    <Popover open={open()} onOpenChange={setOpen} gutter={6} placement="top">
-      <Popover.Trigger
-        as="button"
-        type="button"
+    <PopoverRoot open={open()} onOpenChange={setOpen} gutter={6} placement="top">
+      <PopoverTrigger
+        as={Button}
+        variant="ghost"
+        size="sm"
+        aria-label={displayLabel()}
+        {...(props.entity.kind === 'file'
+          ? repoFileDragAttrs(
+              state.currentRepo,
+              props.entity.id,
+              props.entity.id.trim().endsWith('/'),
+            )
+          : {})}
         class={cn(
-          'inline-flex max-w-56 cursor-pointer items-center gap-1 rounded-pill border border-card-line bg-card px-2 py-0.5 text-left text-body text-fg transition-colors hover:border-accent/50 hover:bg-accent/5',
+          'inline-flex max-w-56 cursor-pointer select-none items-center gap-1 rounded-pill border border-card-line bg-card px-2 py-0.5 text-left text-body text-fg transition-colors hover:border-accent/50 hover:bg-accent/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
           props.class,
         )}
         onMouseEnter={() => {
@@ -99,6 +109,12 @@ export function EntityChip(props: EntityChipProps): JSX.Element {
           event.preventDefault();
           void actions.openEntity(props.entity);
         }}
+        onKeyDown={(event: KeyboardEvent) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            void actions.openEntity(props.entity);
+          }
+        }}
       >
         <span class="shrink-0 text-muted capitalize">{entityKindLabel(props.entity.kind)}</span>
         <TruncateTooltip
@@ -107,7 +123,7 @@ export function EntityChip(props: EntityChipProps): JSX.Element {
         >
           {displayLabel()}
         </TruncateTooltip>
-      </Popover.Trigger>
+      </PopoverTrigger>
       <PopoverContent
         class="w-auto max-w-[min(20rem,92vw)] p-2"
         onMouseEnter={() => {
@@ -143,6 +159,6 @@ export function EntityChip(props: EntityChipProps): JSX.Element {
           />
         </Show>
       </PopoverContent>
-    </Popover>
+    </PopoverRoot>
   );
 }

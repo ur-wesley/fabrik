@@ -8,6 +8,13 @@ import {
 } from '@tanstack/solid-router';
 import { AppScreenOutlet } from './app-screen-outlet';
 import { OutletErrorScreen, RouterErrorScreen } from './components/router-error-screen';
+import {
+  DEFAULT_SCREEN,
+  STORAGE_ACTIVE_SCREEN_KEY,
+  STORAGE_OVERVIEW_SUBROUTE_KEY,
+  STORAGE_SETTINGS_SECTION_KEY,
+} from './core/constants';
+import { readString } from './core/storage';
 import { normalizeSettingsSection } from './features/settings/settings-ui';
 import { parseRootSearch, parseScreenSearch } from './lib/canvas-route-search';
 import { isScreen, normalizeOverviewSubroute } from './types/workspace';
@@ -21,9 +28,35 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   beforeLoad: () => {
+    const rawScreen = readString(STORAGE_ACTIVE_SCREEN_KEY, DEFAULT_SCREEN) ?? DEFAULT_SCREEN;
+    const targetScreen = isScreen(rawScreen) ? rawScreen : DEFAULT_SCREEN;
+    if (targetScreen === 'settings') {
+      const section = normalizeSettingsSection(
+        readString(STORAGE_SETTINGS_SECTION_KEY, 'workspace') ?? 'workspace',
+        'workspace',
+      );
+      throw redirect({
+        to: '/settings/$section',
+        params: { section },
+        replace: true,
+      });
+    }
+    if (targetScreen === 'overview') {
+      const subroute = normalizeOverviewSubroute(
+        readString(STORAGE_OVERVIEW_SUBROUTE_KEY, 'code') ?? 'code',
+        'code',
+      );
+      if (subroute === 'wiki') {
+        throw redirect({ to: '/overview/wiki', replace: true });
+      }
+      if (subroute === 'git') {
+        throw redirect({ to: '/overview/git', replace: true });
+      }
+      throw redirect({ to: '/overview', replace: true });
+    }
     throw redirect({
       to: '/$screen',
-      params: { screen: 'overview' },
+      params: { screen: targetScreen },
       replace: true,
     });
   },

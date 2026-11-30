@@ -6,7 +6,6 @@
  */
 export interface Check {
     "id": string;
-    "ok": boolean;
 
     /**
      * "block" | "warn"
@@ -18,6 +17,7 @@ export interface Check {
      * build-flow action name or ""
      */
     "fix_action": string;
+    "ok": boolean;
 }
 
 /**
@@ -25,7 +25,6 @@ export interface Check {
  */
 export interface Verdict {
     "gate": string;
-    "checks": Check[] | null;
 
     /**
      * "auto" | "ask" | "block"
@@ -36,7 +35,8 @@ export interface Verdict {
      * "type1" | "type2" | ""
      */
     "reversibility": string;
-    "confidence": number;
-    "reasons": string[] | null;
     "model": string;
+    "checks": Check[] | null;
+    "reasons": string[] | null;
+    "confidence": number;
 }

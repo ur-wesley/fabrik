@@ -1,13 +1,15 @@
-import { Popover } from '@kobalte/core/popover';
 import { type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
-import { GlassSheetField } from '../../components/ui/glass-sheet';
+import { FormField } from '../../components/ui/form-field';
+import { IconButton } from '../../components/ui/icon-button';
 import {
   PopoverBody,
   PopoverContent,
   PopoverFooter,
   PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
 } from '../../components/ui/popover';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
@@ -52,16 +54,13 @@ export interface LookupOpsPopoversProps {
 export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
   return (
     <>
-      <Popover>
-        <FastTip label="impact of selected node" disabled={props.anchorOff} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="impact of selected node"
-            disabled={props.anchorOff}
-          >
-            <span class="i-mdi-family-tree size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-family-tree"
+          label="impact of selected node"
+          disabled={props.anchorOff}
+        />
         <PopoverContent>
           <PopoverHeader
             title="Impact"
@@ -69,7 +68,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
           />
           <PopoverBody>
             <p class="m-0 text-code text-muted">{'graph impact <anchor> --depth'}</p>
-            <GlassSheetField label="Depth">
+            <FormField label="Depth">
               <div class="flex items-center gap-1">
                 <FastTip label="Decrease impact depth" disabled={props.anchorOff}>
                   <Button
@@ -83,7 +82,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                     <span aria-hidden="true">-</span>
                   </Button>
                 </FastTip>
-                <span class="flex-1 text-center text-sm tabular-nums text-fg">{props.depth}</span>
+                <span class="flex-1 text-center text-body tabular-nums text-fg">{props.depth}</span>
                 <FastTip label="Increase impact depth" disabled={props.anchorOff}>
                   <Button
                     size="icon"
@@ -97,7 +96,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                   </Button>
                 </FastTip>
               </div>
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -112,18 +111,15 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="trace path to target" disabled={props.anchorOff} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="trace path to target"
-            disabled={props.anchorOff}
-          >
-            <span class="i-mdi-routes size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-routes"
+          label="trace path to target"
+          disabled={props.anchorOff}
+        />
         <PopoverContent>
           <PopoverHeader
             title="Trace"
@@ -131,7 +127,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
           />
           <PopoverBody>
             <p class="m-0 text-code text-muted">{'graph trace <anchor> <target> [--via]'}</p>
-            <GlassSheetField label="Target symbol">
+            <FormField label="Target symbol">
               <Input
                 class="h-8 w-full text-body"
                 placeholder="package.Symbol"
@@ -139,8 +135,8 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.traceTo}
                 onInput={(e) => props.onTraceTo(e.currentTarget.value)}
               />
-            </GlassSheetField>
-            <GlassSheetField label="Via (optional)">
+            </FormField>
+            <FormField label="Via (optional)">
               <Input
                 class="h-8 w-full text-body"
                 placeholder="Restrict through symbol"
@@ -148,7 +144,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.traceVia}
                 onInput={(e) => props.onTraceVia(e.currentTarget.value)}
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -163,23 +159,20 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="detect changes" disabled={props.busy} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="detect changes"
-            disabled={props.busy}
-          >
-            <span class="i-mdi-source-branch size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-source-branch"
+          label="detect changes"
+          disabled={props.busy}
+        />
         <PopoverContent>
           <PopoverHeader title="Detect changes" description="Symbols touched since a git ref." />
           <PopoverBody>
             <p class="m-0 text-code text-muted">graph detect-changes [--ref]</p>
-            <GlassSheetField label="Base ref (default HEAD)">
+            <FormField label="Base ref (default HEAD)">
               <Input
                 class="h-8 w-full text-body"
                 placeholder="HEAD"
@@ -187,7 +180,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.detectRef}
                 onInput={(e) => props.onDetectRef(e.currentTarget.value)}
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -202,23 +195,20 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="list god nodes" disabled={props.busy} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="list god nodes"
-            disabled={props.busy}
-          >
-            <span class="i-mdi-crown size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-crown"
+          label="list god nodes"
+          disabled={props.busy}
+        />
         <PopoverContent>
           <PopoverHeader title="God nodes" description="Highest-traffic symbols in the index." />
           <PopoverBody>
             <p class="m-0 text-code text-muted">graph god-nodes --top</p>
-            <GlassSheetField label="Top N (1–200)">
+            <FormField label="Top N (1–200)">
               <Input
                 class="h-8 w-full text-body"
                 type="number"
@@ -228,7 +218,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.godsTop}
                 onInput={(e) => props.onGodsTop(Number(e.currentTarget.value) || 20)}
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -243,23 +233,20 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="show route map" disabled={props.busy} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="show route map"
-            disabled={props.busy}
-          >
-            <span class="i-mdi-map size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-map"
+          label="show route map"
+          disabled={props.busy}
+        />
         <PopoverContent>
           <PopoverHeader title="Route map" description="HTTP routes found in the repo." />
           <PopoverBody>
             <p class="m-0 text-code text-muted">graph route-map [--framework]</p>
-            <GlassSheetField label="Framework filter (empty = all)">
+            <FormField label="Framework filter (empty = all)">
               <Input
                 class="h-8 w-full text-body"
                 placeholder="chi, gin, echo…"
@@ -267,7 +254,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.routeFramework}
                 onInput={(e) => props.onRouteFramework(e.currentTarget.value)}
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -282,18 +269,15 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="rename dry-run" disabled={props.anchorOff} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="rename dry-run"
-            disabled={props.anchorOff}
-          >
-            <span class="i-mdi-rename-box size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-rename-box"
+          label="rename dry-run"
+          disabled={props.anchorOff}
+        />
         <PopoverContent>
           <PopoverHeader
             title="Rename dry-run"
@@ -301,16 +285,16 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
           />
           <PopoverBody>
             <p class="m-0 text-code text-muted">{'graph rename <anchor> (dry-run)'}</p>
-            <GlassSheetField label="Options">
+            <FormField label="Options">
               <Checkbox
                 checked={props.renameIncludeGods}
                 disabled={props.busy || !props.hasAnchor}
                 onChange={(next) => props.onRenameIncludeGods(next)}
                 aria-label="Include god nodes in rename"
-                class="text-sm text-fg"
+                class="text-body text-fg"
                 label="Include god nodes"
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -325,18 +309,15 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
 
-      <Popover>
-        <FastTip label="run cypher query" disabled={props.busy} triggerClass="shrink-0">
-          <Popover.Trigger
-            class={LOOKUP_GHOST_ICON_CLASS}
-            aria-label="run cypher query"
-            disabled={props.busy}
-          >
-            <span class="i-mdi-database-search size-4" aria-hidden="true" />
-          </Popover.Trigger>
-        </FastTip>
+      <PopoverRoot>
+        <PopoverTrigger
+          as={IconButton}
+          icon="i-mdi-database-search"
+          label="run cypher query"
+          disabled={props.busy}
+        />
         <PopoverContent>
           <PopoverHeader
             title="Cypher-lite"
@@ -344,7 +325,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
           />
           <PopoverBody>
             <p class="m-0 text-code text-muted">{'graph cypher <query> --limit'}</p>
-            <GlassSheetField label="Query">
+            <FormField label="Query">
               <Input
                 class="h-8 w-full text-body"
                 placeholder="MATCH (n) RETURN n LIMIT …"
@@ -352,8 +333,8 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.cypherQuery}
                 onInput={(e) => props.onCypherQuery(e.currentTarget.value)}
               />
-            </GlassSheetField>
-            <GlassSheetField label="Limit (1–200)">
+            </FormField>
+            <FormField label="Limit (1–200)">
               <Input
                 class="h-8 w-full text-body"
                 type="number"
@@ -363,7 +344,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
                 value={props.cypherLimit}
                 onInput={(e) => props.onCypherLimit(Number(e.currentTarget.value) || 50)}
               />
-            </GlassSheetField>
+            </FormField>
           </PopoverBody>
           <PopoverFooter class="flex-col items-stretch">
             <Button
@@ -378,7 +359,7 @@ export function LookupOpsPopovers(props: LookupOpsPopoversProps): JSX.Element {
             </Button>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
     </>
   );
 }

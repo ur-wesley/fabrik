@@ -76,7 +76,7 @@ export function PickerRow(props: PickerRowProps): JSX.Element {
         <div class="flex min-w-0 flex-col">
           <TruncateTooltip
             title={formatCurrentDisplayPath(props.path)}
-            triggerClass="block truncate text-sm font-medium"
+            triggerClass="block truncate text-body font-medium"
           >
             <span>{displayTitle()}</span>
           </TruncateTooltip>

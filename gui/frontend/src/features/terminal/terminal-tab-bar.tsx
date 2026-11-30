@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { ActionTipButton, FastTip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -11,9 +12,9 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
 import { Input } from '../../components/ui/input';
-import { IconButton } from '../../components/ui/icon-button';
 import { StatusDot } from '../../components/ui/status-dot';
-import { DOC_TAB_CLASS, docTabClass } from '../../components/ui/tabs/doc-tab-classes';
+import { DOC_TAB_CLASS } from '../../components/ui/tabs/doc-tab-classes';
+import { DocTab, DocTabList } from '../../components/ui/tabs';
 import { cn } from '../../lib/utils';
 import { formatTaskElapsed } from '../../stores/terminal-prefs';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
@@ -108,7 +109,7 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
 
   return (
     <div class="flex h-8 shrink-0 items-center gap-1.5 border-b border-line bg-panel/60 px-2">
-      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
+      <DocTabList class="flex-1">
         <For each={local.tabs}>
           {(tab) => {
             const isSelected = (): boolean => tab.id === local.activeTabId;
@@ -125,9 +126,8 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                 label={shellLabel() !== '' ? `${tab.title} (${shellLabel()})` : tab.title}
                 triggerClass="inline-flex max-w-60 shrink-0"
               >
-                <div
-                  role="tab"
-                  aria-selected={isSelected()}
+                <DocTab
+                  active={isSelected()}
                   onClick={() => local.onSelectTab(tab.id)}
                   onDblClick={() => {
                     setEditingTabId(tab.id);
@@ -139,7 +139,7 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                       local.onCloseTab(tab.id);
                     }
                   }}
-                  class={docTabClass(isSelected(), 'group max-w-60')}
+                  class="group max-w-60"
                 >
                   <Show
                     when={running()}
@@ -251,32 +251,32 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                       data-selected={isSelected() ? '' : undefined}
                     />
                   </FastTip>
-                </div>
+                </DocTab>
               </FastTip>
             );
           }}
         </For>
 
         <TerminalShellMenu onNewTab={local.onNewTab} />
-      </div>
+      </DocTabList>
 
       <div class="flex shrink-0 items-center gap-0.5">
         <Show when={focusedSession()?.running_task === true}>
-          <ActionTipButton
+          <IconButton
             label="Interrupt running task"
             // guard-allow no-raw-kbd: literal Ctrl+C interrupt key, not a shortcut label
-            kbd="Ctrl+C"
-            ariaLabel="Interrupt running task"
+            shortcut="Ctrl+C"
+            aria-label="Interrupt running task"
             onClick={local.onSendInterrupt}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-warning transition-colors hover:bg-panel hover:text-danger"
           >
             <span class="i-mdi-stop-circle-outline size-3.5" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         </Show>
 
-        <ActionTipButton
+        <IconButton
           label="Split right"
-          ariaLabel="Split terminal right"
+          aria-label="Split terminal right"
           disabled={
             activeTab() === null || (activeTab()?.panes.length ?? 0) >= 2 || local.repoPath === ''
           }
@@ -284,11 +284,11 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span class="i-mdi-view-split-vertical size-3.5" aria-hidden="true" />
-        </ActionTipButton>
+        </IconButton>
 
-        <ActionTipButton
+        <IconButton
           label="Split down"
-          ariaLabel="Split terminal down"
+          aria-label="Split terminal down"
           disabled={
             activeTab() === null || (activeTab()?.panes.length ?? 0) >= 2 || local.repoPath === ''
           }
@@ -296,17 +296,17 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span class="i-mdi-view-split-horizontal size-3.5" aria-hidden="true" />
-        </ActionTipButton>
+        </IconButton>
 
-        <ActionTipButton
+        <IconButton
           label="Restart active shell"
-          ariaLabel="Restart active shell"
+          aria-label="Restart active shell"
           disabled={activeTab() === null}
           onClick={local.onRestartFocused}
           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-        </ActionTipButton>
+        </IconButton>
 
         <DropdownMenuRoot placement="top-end">
           <FastTip label="Terminal settings" triggerClass="inline-flex shrink-0">
@@ -321,25 +321,25 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
             <div class="flex items-center justify-between px-2 py-1">
               <span class="text-muted">Font size</span>
               <div class="flex items-center gap-1">
-                <ActionTipButton
+                <IconButton
                   label="Decrease font size"
-                  ariaLabel="Decrease font size"
+                  aria-label="Decrease font size"
                   onClick={() => store.zoomFont(-1)}
                   class="flex size-5 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                 >
                   <span class="i-mdi-minus size-3" aria-hidden="true" />
-                </ActionTipButton>
+                </IconButton>
                 <span class="w-8 text-center font-mono tabular-nums tnum">
                   {store.prefs().fontSize}
                 </span>
-                <ActionTipButton
+                <IconButton
                   label="Increase font size"
-                  ariaLabel="Increase font size"
+                  aria-label="Increase font size"
                   onClick={() => store.zoomFont(1)}
                   class="flex size-5 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                 >
                   <span class="i-mdi-plus size-3" aria-hidden="true" />
-                </ActionTipButton>
+                </IconButton>
               </div>
             </div>
             <DropdownMenuSeparator />
@@ -406,13 +406,13 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
         </DropdownMenuRoot>
 
         <Show when={local.onTogglePlacement !== undefined}>
-          <ActionTipButton
+          <IconButton
             label={
               (local.placement ?? 'bottom') === 'right'
                 ? 'Dock Terminal to Bottom'
                 : 'Dock Terminal to Right Sidebar'
             }
-            ariaLabel={
+            aria-label={
               (local.placement ?? 'bottom') === 'right'
                 ? 'Dock Terminal to Bottom'
                 : 'Dock Terminal to Right Sidebar'
@@ -429,13 +429,13 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
               )}
               aria-hidden="true"
             />
-          </ActionTipButton>
+          </IconButton>
         </Show>
 
         <Show when={local.compact !== true}>
-          <ActionTipButton
+          <IconButton
             label={store.dock().maximized ? 'Restore terminal height' : 'Maximize terminal height'}
-            ariaLabel={
+            aria-label={
               store.dock().maximized ? 'Restore terminal height' : 'Maximize terminal height'
             }
             onClick={() => store.toggleMaximize()}
@@ -450,20 +450,20 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
               )}
               aria-hidden="true"
             />
-          </ActionTipButton>
+          </IconButton>
 
-          <ActionTipButton
+          <IconButton
             label="Hide terminal"
-            kbd={
+            shortcut={
               useHotkeyPrefs().format('workspace.toggleTerminal', { emptyAsBlank: true }) ||
               undefined
             }
-            ariaLabel="Hide terminal"
+            aria-label="Hide terminal"
             onClick={() => store.closeDock()}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
           >
             <span class="i-mdi-chevron-down size-4" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         </Show>
       </div>
     </div>

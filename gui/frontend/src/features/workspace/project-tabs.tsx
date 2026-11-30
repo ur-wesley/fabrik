@@ -16,7 +16,7 @@ import { useAppContext } from '../../context/app-context';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
-import { DOC_TAB_CLASS, docTabClass } from '../../components/ui/tabs/doc-tab-classes';
+import { DocTab, DocTabList } from '../../components/ui/tabs';
 import { toneTintClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import { type PathDisplayStyle, tabLabel } from '../../lib/repo';
@@ -105,26 +105,19 @@ function SortableProjectTab(props: SortableProjectTabProps): JSX.Element {
 
   const isGhost = (): boolean => sortable.isDragging() || sortable.isDropping();
 
-  const tabSurfaceClass = (): string => {
-    if (isGhost()) {
-      return cn(
-        DOC_TAB_CLASS.root,
-        'border border-dashed border-accent/60 bg-accent/10 text-muted/60 opacity-50',
-      );
-    }
-    return docTabClass(local.active, 'group');
-  };
+  const ghostClass = (): string | undefined =>
+    isGhost()
+      ? 'border border-dashed border-accent/60 bg-accent/10 text-muted/60 opacity-50'
+      : undefined;
 
   return (
-    <div
+    <DocTab
       ref={sortable.ref}
-      role="tab"
-      tabIndex={0}
-      aria-selected={local.active}
+      active={local.active}
       data-project-tab={local.tab}
       data-dragging={sortable.isDragging() ? 'true' : undefined}
       data-ghost={isGhost() ? 'true' : undefined}
-      class={cn(tabSurfaceClass(), 'max-w-60 select-none')}
+      class={cn(ghostClass(), 'group max-w-60 select-none')}
       onClick={() => local.onSelect(local.tab)}
     >
       <span class="i-mdi-source-branch size-3.5 shrink-0" aria-hidden="true" />
@@ -192,7 +185,7 @@ function SortableProjectTab(props: SortableProjectTabProps): JSX.Element {
             : 'opacity-35 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
         )}
       />
-    </div>
+    </DocTab>
   );
 }
 
@@ -372,12 +365,11 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
           }, 0);
         }}
       >
-        <div
+        <DocTabList
           ref={setTablistEl}
-          role="tablist"
           aria-label="Open projects"
           onWheel={handleTablistWheel}
-          class="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overflow-y-hidden"
+          class="h-full flex-1 gap-0.5 overflow-y-hidden"
         >
           <For each={state.openTabs}>
             {(tab, index) => (
@@ -394,7 +386,7 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
               />
             )}
           </For>
-        </div>
+        </DocTabList>
         <DragOverlay dropAnimation={{ duration: 150, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }}>
           {(source) => {
             const tab = String(source.id);

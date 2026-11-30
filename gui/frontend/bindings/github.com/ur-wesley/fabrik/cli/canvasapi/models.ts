@@ -33,7 +33,13 @@ import * as connectors$0 from "../internal/connectors/models.js";
 import * as flowcatalog$0 from "../internal/flowcatalog/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as rtk$0 from "../internal/rtk/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scheduler$0 from "../internal/scheduler/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as trimproxy$0 from "../internal/trimproxy/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as wiki$0 from "../internal/wiki/models.js";
@@ -44,22 +50,22 @@ import * as wiki$0 from "../internal/wiki/models.js";
  * static fallback list — never an error.
  */
 export interface ACPDiscovery {
-    "provider": string;
-    "binary": string;
-    "configured_binary"?: string;
-    "enabled": boolean;
-    "is_default": boolean;
-    "default_model"?: string;
-    "thinking_enabled": boolean;
-    "thinking_level": string;
-    "model_access": string;
-    "total_models_count": number;
-    "available_models": ModelInfo[] | null;
-    "installed": boolean;
     "version"?: string;
-    "models_count": number;
-    "fallback": boolean;
+    "thinking_level": string;
+    "configured_binary"?: string;
     "error"?: string;
+    "provider": string;
+    "default_model"?: string;
+    "binary": string;
+    "model_access": string;
+    "available_models": ModelInfo[] | null;
+    "total_models_count": number;
+    "models_count": number;
+    "thinking_enabled": boolean;
+    "installed": boolean;
+    "is_default": boolean;
+    "fallback": boolean;
+    "enabled": boolean;
 }
 
 /**
@@ -73,11 +79,11 @@ export type ACPSession = canvasstore$0.ACPSession;
  */
 export interface ArchiveThoughtInput {
     "thought_id": string;
+    "issue_reason"?: string;
     "include_subtree": boolean;
     "archived": boolean;
     "close_issues": boolean;
     "archive_chats": boolean;
-    "issue_reason"?: string;
 }
 
 /**
@@ -135,6 +141,20 @@ export type CanvasWorkflowRun = canvasstore$0.WorkflowRun;
 export type CanvasWorkflowStepRun = canvasstore$0.WorkflowStepRun;
 
 /**
+ * ChatMCPStatus describes one discovered MCP server and its effective session state.
+ */
+export interface ChatMCPStatus {
+    "name": string;
+    "transport": string;
+    "source": string;
+    "error"?: string;
+    "available": boolean;
+    "default_enabled": boolean;
+    "enabled": boolean;
+    "overridden": boolean;
+}
+
+/**
  * Public type aliases: identical JSON shapes to the store structs, usable in
  * Wails bindings without importing internal packages.
  */
@@ -145,10 +165,39 @@ export type ChatMessage = canvasstore$0.ChatMessage;
  * streamed events and the reply texts.
  */
 export interface ChatSendOut {
-    "session": ACPSession;
     "events": PatchEvent[] | null;
     "replies": string[] | null;
+    "session": ACPSession;
 }
+
+/**
+ * ChatSessionToolsState is the resolved skill & MCP state for an active or draft chat session.
+ */
+export interface ChatSessionToolsState {
+    "session_id"?: string;
+    "skills": ChatSkillStatus[] | null;
+    "mcp": ChatMCPStatus[] | null;
+    "has_overrides": boolean;
+}
+
+/**
+ * ChatSkillStatus describes one discovered skill and its effective session state.
+ */
+export interface ChatSkillStatus {
+    "id": string;
+    "title": string;
+    "description": string;
+    "source": string;
+    "scope": string;
+    "default_enabled": boolean;
+    "enabled": boolean;
+    "overridden": boolean;
+}
+
+/**
+ * CompressionStatus re-exports live compression proxy status for Wails/CLI.
+ */
+export type CompressionStatus = trimproxy$0.Status;
 
 /**
  * DecideClassification is the D01 verdict (exported for Wails bindings).
@@ -159,8 +208,8 @@ export type DecideClassification = canvasdecide$0.Classification;
  * DecideClassifyOut is the decision gate classify payload for Wails/CLI.
  */
 export interface DecideClassifyOut {
-    "classification": DecideClassification;
     "decision"?: DecisionRecord | null;
+    "classification": DecideClassification;
     "is_virtual": boolean;
 }
 
@@ -245,8 +294,8 @@ export interface FlowStartInput {
 }
 
 export interface FlowStartResult {
-    "run": CanvasWorkflowRun;
     "workflow": CanvasWorkflow;
+    "run": CanvasWorkflowRun;
 }
 
 export type FlowValidationReport = flowcatalog$0.ValidationReport;
@@ -354,12 +403,12 @@ export interface ProviderActionResult {
      * "install" | "update"
      */
     "action": string;
-    "success": boolean;
     "previous_version"?: string;
     "current_version"?: string;
     "output"?: string;
     "error"?: string;
     "status": ProviderVersionInfo;
+    "success": boolean;
 }
 
 /**
@@ -370,42 +419,30 @@ export interface ProviderUsage {
     /**
      * Identity & auth state
      */
+    "error"?: string;
+    "plan_display_message"?: string;
+    "billing_cycle_end"?: string;
     "provider": string;
-    "enabled": boolean;
-    "is_default": boolean;
-    "installed": boolean;
-    "authenticated": boolean;
     "account_label"?: string;
     "plan_tier"?: string;
     "active_model"?: string;
+    "top_models"?: ModelUsageStat[] | null;
     "auth_providers"?: string[] | null;
-
-    /**
-     * CLI token/cost stats
-     */
-    "today_tokens_in": number;
-    "today_tokens_out": number;
+    "fabrik_chat_sessions": number;
+    "fabrik_queue_tokens_in": number;
     "today_cost_usd": number;
     "week_tokens_in": number;
     "week_tokens_out": number;
     "week_cost_usd": number;
     "sessions_today": number;
     "sessions_week": number;
-    "top_models"?: ModelUsageStat[] | null;
-
-    /**
-     * Fabrik local token totals
-     */
-    "fabrik_chat_sessions": number;
+    "today_tokens_in": number;
+    "on_demand_remaining_cents"?: number;
     "fabrik_chat_tokens_in": number;
     "fabrik_chat_tokens_out": number;
     "fabrik_queue_jobs": number;
-    "fabrik_queue_tokens_in": number;
+    "today_tokens_out": number;
     "fabrik_queue_tokens_out": number;
-
-    /**
-     * Cursor plan quota
-     */
     "plan_included_limit_cents"?: number;
     "plan_included_used_cents"?: number;
     "plan_included_remaining_cents"?: number;
@@ -414,19 +451,19 @@ export interface ProviderUsage {
     "plan_api_percent_used"?: number;
     "on_demand_limit_cents"?: number;
     "on_demand_used_cents"?: number;
-    "on_demand_remaining_cents"?: number;
-    "billing_cycle_end"?: string;
-    "plan_display_message"?: string;
-    "error"?: string;
+    "authenticated": boolean;
+    "installed": boolean;
+    "is_default": boolean;
+    "enabled": boolean;
 }
 
 /**
  * ProviderUsageReport aggregates usage across all configured ACP providers.
  */
 export interface ProviderUsageReport {
+    "checked_at": string;
     "providers": ProviderUsage[] | null;
     "quota_providers"?: QuotaProvider[] | null;
-    "checked_at": string;
 }
 
 /**
@@ -434,26 +471,25 @@ export interface ProviderUsageReport {
  * for one configured ACP provider.
  */
 export interface ProviderVersionInfo {
-    "provider": string;
-    "binary": string;
-    "resolved_path"?: string;
-    "installed": boolean;
-    "installed_version"?: string;
-    "installed_raw"?: string;
-    "latest_version"?: string;
-    "update_available": boolean;
-
     /**
      * "up_to_date" | "update_available" | "not_installed" | "unknown"
      */
     "status": string;
     "install_source"?: string;
+    "resolved_path"?: string;
+    "checked_at": string;
+    "installed_version"?: string;
+    "installed_raw"?: string;
+    "binary": string;
+    "latest_version"?: string;
+    "provider": string;
+    "error"?: string;
     "install_method"?: string;
     "manual_command"?: string;
     "can_install": boolean;
     "can_update": boolean;
-    "error"?: string;
-    "checked_at": string;
+    "update_available": boolean;
+    "installed": boolean;
 }
 
 /**
@@ -475,31 +511,31 @@ export type QueueJobInput = canvasstore$0.QueueJobInput;
  * QueueJobPreview carries the pre-execution preview of a queued job.
  */
 export interface QueueJobPreview {
-    "job_id": string;
-    "kind": string;
-    "lane": string;
+    "subagent_models"?: { [_ in string]?: string } | null;
+    "run_id"?: string;
+    "prompt_markdown": string;
     "status": string;
     "provider": string;
     "model": string;
     "agent"?: string;
-    "allowed_subagents"?: string[] | null;
-    "subagent_models"?: { [_ in string]?: string } | null;
+    "job_id": string;
+    "kind": string;
     "fast_subagent_model"?: string;
-    "max_retries"?: number;
+    "issue_title"?: string;
+    "lane": string;
     "repo_path": string;
-    "run_id"?: string;
-    "wave": number;
-    "isolation"?: string;
-    "depends_on_job_ids"?: string[] | null;
-    "blocked_by_job_id"?: string;
     "thought_id"?: string;
+    "isolation"?: string;
+    "issue_acceptance"?: string;
+    "blocked_by_job_id"?: string;
+    "issue_status"?: string;
     "thought_title"?: string;
     "thought_kind"?: string;
     "issue_id"?: string;
-    "issue_title"?: string;
-    "issue_status"?: string;
-    "issue_acceptance"?: string;
-    "prompt_markdown": string;
+    "allowed_subagents"?: string[] | null;
+    "depends_on_job_ids"?: string[] | null;
+    "wave": number;
+    "max_retries"?: number;
 }
 
 /**
@@ -513,9 +549,9 @@ export type QueueJobUpdate = canvasstore$0.QueueJobUpdate;
 export interface QuotaProvider {
     "id": string;
     "name": string;
-    "supported": boolean;
-    "windows": QuotaWindow[] | null;
     "note"?: string;
+    "windows": QuotaWindow[] | null;
+    "supported": boolean;
 }
 
 /**
@@ -523,10 +559,20 @@ export interface QuotaProvider {
  */
 export interface QuotaWindow {
     "label": string;
-    "percent_left": number;
     "resets_at"?: string;
     "value_label"?: string;
+    "percent_left": number;
 }
+
+/**
+ * RTKGainSummary re-exports `rtk gain --format json` statistics for Wails/CLI.
+ */
+export type RTKGainSummary = rtk$0.GainSummary;
+
+/**
+ * RTKStatus re-exports rtk binary health and configuration state for Wails/CLI.
+ */
+export type RTKStatus = rtk$0.Status;
 
 export type SandboxExecResult = scheduler$0.SandboxExecResult;
 
@@ -534,9 +580,9 @@ export type SandboxExecResult = scheduler$0.SandboxExecResult;
  * SaveCanvasConfigRequest is the write payload from the GUI (secrets optional).
  */
 export interface SaveCanvasConfigRequest {
-    "config": canvasstore$0.CanvasConfig;
     "api_key_updates"?: { [_ in string]?: string } | null;
     "clear_api_keys"?: { [_ in string]?: boolean } | null;
+    "config": canvasstore$0.CanvasConfig;
 }
 
 /**

@@ -30,6 +30,9 @@ import * as launcher$0 from "./internal/launcher/models.js";
 import * as memory$0 from "./internal/memory/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as settingsfile$0 from "./internal/settingsfile/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as terminal$0 from "./internal/terminal/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -104,6 +107,11 @@ export type CanvasChatMessage = canvasapi$0.ChatMessage;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type CanvasChatSend = canvasapi$0.ChatSendOut;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type CanvasCompressionStatus = canvasapi$0.CompressionStatus;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -346,6 +354,17 @@ export type GodsResult = codegraph$0.GodsResult;
 export type GraphStatus = codegraph$0.GraphStatus;
 
 /**
+ * GuiBootstrapPayload hydrates user preferences (settings.toml) and SQLite gui_state at startup.
+ */
+export interface GuiBootstrapPayload {
+    "state_entries": { [_ in string]?: string } | null;
+    "settings_path": string;
+    "data_dir": string;
+    "settings": settingsfile$0.UserSettings;
+    "initialized": boolean;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type ImpactResult = codegraph$0.ImpactResult;
@@ -364,6 +383,14 @@ export type IssueDetail = issues$0.IssueDetail;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type LauncherRunningProcess = launcher$0.RunningProcess;
+
+/**
+ * LegacyImportPayload carries one-time migrated localStorage state from older builds.
+ */
+export interface LegacyImportPayload {
+    "settings"?: settingsfile$0.UserSettings | null;
+    "state_entries": { [_ in string]?: string } | null;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -420,9 +447,19 @@ export interface QuickReachBootstrap {
     "actions": QuickReachStackAction[] | null;
     "variables": QuickReachVariable[] | null;
     "tools": QuickReachTool[] | null;
-    "prefs": QuickReachPrefs;
     "runs": QuickReachRun[] | null;
     "running": LauncherRunningProcess[] | null;
+    "prefs": QuickReachPrefs;
+}
+
+/**
+ * QuickReachCopyToDirInput configures copying one or more paths into a Quick Reach directory shortcut.
+ */
+export interface QuickReachCopyToDirInput {
+    "item_id": string;
+    "repo_path": string;
+    "conflict": string;
+    "sources": string[] | null;
 }
 
 /**
@@ -488,6 +525,16 @@ export type QuickReachTool = quickreach$0.Tool;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type QuickReachVariable = quickreach$0.Variable;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type RTKGainSummary = canvasapi$0.RTKGainSummary;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type RTKStatus = canvasapi$0.RTKStatus;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.

@@ -23,6 +23,7 @@ import {
   filterPaletteFiles,
   filterPaletteIssues,
   filterPaletteNodes,
+  filterPaletteProjects,
   filterPaletteProviders,
   filterPaletteScreens,
   filterPaletteShells,
@@ -57,6 +58,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'activeScreen',
     'boardId',
     'repoPath',
+    'projects',
     'nodes',
     'issues',
     'threads',
@@ -76,6 +78,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'onSelectNode',
     'onSelectIssue',
     'onSelectThread',
+    'onSelectProject',
+    'onOpenProjectPicker',
     'onSelectFile',
     'onRevealFileInExplorer',
     'onOpenFileInEditor',
@@ -112,6 +116,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'rightWorkbenchTabs',
     'shells',
     'onOpenShell',
+    'onOpenAbout',
     'onReload',
   ]);
 
@@ -244,6 +249,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       onToggleRightSidebar: local.onToggleRightSidebar,
       onOpenRightTab: local.onOpenRightTab,
       onOpenOverviewSubroute: local.onOpenOverviewSubroute,
+      onOpenProjectPicker: local.onOpenProjectPicker,
       onRevealRepoInExplorer:
         (local.repoPath ?? '').trim() !== '' && local.onRevealFileInExplorer !== undefined
           ? () => local.onRevealFileInExplorer?.('.')
@@ -252,6 +258,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         (local.repoPath ?? '').trim() !== '' && local.onOpenFileInEditor !== undefined
           ? () => local.onOpenFileInEditor?.('.')
           : undefined,
+      onOpenAbout: local.onOpenAbout,
       onReload: local.onReload,
       quickReachItems: filterByScope(
         quickReach.state.items(),
@@ -295,6 +302,9 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   );
   const filteredScreens = createMemo(() =>
     filterPaletteScreens(capture(), mode(), search(), recents()),
+  );
+  const filteredProjects = createMemo(() =>
+    filterPaletteProjects(local.projects ?? [], local.repoPath, filterOpts()),
   );
   const filteredThreads = createMemo(() => filterPaletteThreads(local.threads ?? [], filterOpts()));
   const filteredNodes = createMemo(() => filterPaletteNodes(local.nodes ?? [], filterOpts()));
@@ -341,7 +351,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           placeholder={
             subPageLabel() !== null
               ? `${subPageLabel()}…`
-              : 'Search or filter with > actions, @ chats, # issues, / files, ? memory…'
+              : 'Search or filter with > actions, ~ projects, @ chats, # issues, / files, ? memory…'
           }
           aria-label="Command palette search"
         />
@@ -426,6 +436,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
               contextActions={contextActions()}
               generalActions={generalActions()}
               threads={filteredThreads()}
+              projects={filteredProjects()}
+              activeRepo={local.repoPath}
               files={filteredFiles()}
               memory={filteredMemory()}
               nodes={filteredNodes()}
@@ -437,6 +449,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
               hasOpenShell={local.onOpenShell !== undefined}
               onQuickCapture={local.onQuickCapture}
               onSelectThread={local.onSelectThread}
+              onSelectProject={local.onSelectProject}
               onSelectFile={local.onSelectFile}
               onRevealFileInExplorer={local.onRevealFileInExplorer}
               onOpenFileInEditor={local.onOpenFileInEditor}
@@ -454,7 +467,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
 
         <div class="flex items-center justify-between gap-2 border-t border-pop-line bg-panel/40 px-3 py-1.5 text-meta">
           <span>↑↓ navigate · ↵ select · Backspace back</span>
-          <span class="hidden font-mono sm:inline">&gt; @ # / ? modes</span>
+          <span class="hidden font-mono sm:inline">&gt; ~ @ # / ? modes</span>
         </div>
       </div>
     </CommandDialog>

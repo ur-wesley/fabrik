@@ -1,4 +1,5 @@
 import { NAV_ACTION_FOR_SCREEN } from '../../lib/hotkey-format';
+import { repoPathKey } from '../../lib/repo';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import type { CanvasProjectFile } from '../../types/canvas';
 import type { TerminalShellProfile } from '../../types/terminal';
@@ -8,6 +9,7 @@ import { rankPaletteItems } from './palette-ranking';
 import type {
   CommandPaletteIssue,
   CommandPaletteNode,
+  CommandPaletteProject,
   CommandPaletteThread,
   PaletteMode,
   PaletteSubPage,
@@ -83,6 +85,50 @@ export function filterPaletteScreens(
     getId: (s) => `screen:${s.screen}`,
     recents,
     limit: 10,
+  });
+}
+
+export function paletteProjectRecentKey(path: string): string {
+  return `project:${repoPathKey(path)}`;
+}
+
+/**
+ * Projects for quick switching. Open tabs sort before recents; the active
+ * project is hidden in the mixed "all" view (picking it is a no-op) but stays
+ * listed in the dedicated `~` mode so the list reads as complete.
+ */
+export function filterPaletteProjects(
+  projects: readonly CommandPaletteProject[],
+  activeRepo: string | null | undefined,
+  opts: {
+    readonly capture: string | null;
+    readonly mode: PaletteMode;
+    readonly search: string;
+    readonly recents: readonly string[];
+  },
+): readonly CommandPaletteProject[] {
+  if (opts.capture !== null || (opts.mode !== 'all' && opts.mode !== 'projects')) {
+    return [];
+  }
+  const activeKey = repoPathKey(activeRepo ?? '');
+  const seen = new Set<string>();
+  const pool: CommandPaletteProject[] = [];
+  for (const project of [...projects].toSorted((a, b) => Number(b.open) - Number(a.open))) {
+    const key = repoPathKey(project.path);
+    if (key === '' || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    if (opts.mode === 'all' && key === activeKey) {
+      continue;
+    }
+    pool.push(project);
+  }
+  return rankPaletteItems(pool, opts.search, {
+    getText: (p) => `${p.name} ${p.parent} ${p.path}`,
+    getId: (p) => paletteProjectRecentKey(p.path),
+    recents: opts.recents,
+    limit: opts.mode === 'projects' ? 30 : 5,
   });
 }
 

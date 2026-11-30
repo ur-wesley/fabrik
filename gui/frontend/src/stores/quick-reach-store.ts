@@ -2,10 +2,9 @@ import { Events } from '@wailsio/runtime';
 import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api, isWailsRuntime } from '../lib/api';
+import { parseWailsFilesDroppedEvent, WAILS_FILES_DROPPED_EVENT } from '../lib/launcher';
 import {
   DEFAULT_QUICK_REACH_PREFS,
-  toQuickReachKind,
-  type LauncherProbeResult,
   type LauncherRunningProcess,
   type QuickReachGroup,
   type QuickReachGroupMode,
@@ -22,6 +21,7 @@ import {
   type QuickReachTool,
   type QuickReachVariable,
 } from '../types/quick-reach';
+import { createQuickReachCopyActions, type PendingCopyConflict } from './quick-reach-copy-actions';
 import {
   FABRIK_FOCUS_QUICK_REACH,
   filterByScope,
@@ -41,6 +41,7 @@ export {
   normalizeProjectKey,
   sortQuickReachItems,
   type LiveLauncherLogLine,
+  type PendingCopyConflict,
 };
 
 function createQuickReachStoreInner() {
@@ -61,6 +62,7 @@ function createQuickReachStoreInner() {
   let splitSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let prefsSeq = 0;
   let eventsBound = false;
+  let activeRepoPath = '';
 
   const refreshRunning = async (): Promise<void> => {
     const res = await api.qrListRunning();
@@ -101,6 +103,13 @@ function createQuickReachStoreInner() {
     });
     Events.On(HOME_EVENT_CHANGED, () => {
       void refresh();
+    });
+    Events.On(WAILS_FILES_DROPPED_EVENT, (ev) => {
+      const raw: unknown = Array.isArray(ev.data) ? ev.data[0] : ev.data;
+      const payload = parseWailsFilesDroppedEvent(raw);
+      if (payload !== null && payload.zone === 'quick-reach-dir' && payload.item_id !== '') {
+        void copyActions.copyToDirItem(payload.item_id, payload.files, activeRepoPath);
+      }
     });
   };
 
@@ -339,77 +348,12 @@ function createQuickReachStoreInner() {
     }
   };
 
-  const addPaths = async (
-    rawPaths: readonly string[],
-    opts: {
-      readonly groupId?: string;
-      readonly projectKey?: string;
-      readonly pinnedToRail?: boolean;
-    } = {},
-  ): Promise<number> => {
-    let added = 0;
-    for (const raw of rawPaths) {
-      const trimmed = raw.trim();
-      if (trimmed === '') {
-        continue;
-      }
-      if (/^https?:\/\//iu.test(trimmed) || /^mailto:/iu.test(trimmed)) {
-        let label = trimmed;
-        try {
-          label = new URL(trimmed).hostname || trimmed;
-        } catch {
-          // keep trimmed
-        }
-        const saved = await upsertItem({
-          label,
-          kind: 'url',
-          target: trimmed,
-          group_id: opts.groupId ?? '',
-          project_key: opts.projectKey ?? '',
-          pinned_to_rail: opts.pinnedToRail === true,
-        });
-        if (saved !== null) {
-          added += 1;
-        }
-        continue;
-      }
-
-      const probeRes = await api.qrProbePath(trimmed);
-      const probe: LauncherProbeResult | null = probeRes.isOk() ? probeRes.value : null;
-      const kind = toQuickReachKind(probe?.kind ?? 'file');
-      const name =
-        probe?.name && probe.name !== ''
-          ? probe.name
-          : (trimmed.replaceAll('\\', '/').split('/').at(-1) ?? trimmed);
-      const saved = await upsertItem({
-        label: name,
-        kind,
-        target: probe?.abs_path && probe.abs_path !== '' ? probe.abs_path : trimmed,
-        group_id: opts.groupId ?? '',
-        project_key: opts.projectKey ?? '',
-        pinned_to_rail: opts.pinnedToRail === true,
-      });
-      if (saved !== null) {
-        added += 1;
-      }
-    }
-    return added;
-  };
-
-  const pickAndAddPaths = async (
-    pickerKind: 'file' | 'dir',
-    opts: { readonly groupId?: string; readonly projectKey?: string; readonly initialDir?: string },
-  ): Promise<number> => {
-    const res = await api.qrPickPaths(pickerKind, opts.initialDir ?? '');
-    if (res.isErr()) {
-      toast.error(res.error.message);
-      return 0;
-    }
-    if (res.value.length === 0) {
-      return 0;
-    }
-    return addPaths(res.value, opts);
-  };
+  const copyActions = createQuickReachCopyActions({
+    items,
+    setItems,
+    getActiveRepoPath: () => activeRepoPath,
+    upsertItem,
+  });
 
   const stackActions = createQuickReachStackActions({
     stacks,
@@ -445,6 +389,7 @@ function createQuickReachStoreInner() {
       liveLogs,
       prefs,
       iconDataUrls: iconCache.iconDataUrls,
+      pendingCopyConflict: copyActions.pendingCopyConflict,
     },
     actions: {
       refresh,
@@ -452,6 +397,11 @@ function createQuickReachStoreInner() {
       refreshRunning,
       refreshRuns,
       requestIconResolution: iconCache.requestIconResolution,
+      setActiveRepoPath: (repoPath: string | null) => {
+        activeRepoPath = (repoPath ?? '').trim();
+      },
+      copyToDirItem: copyActions.copyToDirItem,
+      resolvePendingCopyConflict: copyActions.resolvePendingCopyConflict,
       setSortMode: (sort_mode: QuickReachSortMode) =>
         void commitPrefs((prev) => ({ ...prev, sort_mode })),
       setGroupMode: (group_mode: QuickReachGroupMode) =>
@@ -487,8 +437,8 @@ function createQuickReachStoreInner() {
           ),
         );
       },
-      addPaths,
-      pickAndAddPaths,
+      addPaths: copyActions.addPaths,
+      pickAndAddPaths: copyActions.pickAndAddPaths,
       ...stackActions,
     },
   };

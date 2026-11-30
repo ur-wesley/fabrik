@@ -8,6 +8,7 @@ import {
   filterChatOutline,
 } from '../../../components/agent-stream/chat-outline';
 import { Input } from '../../../components/ui/input';
+import { FormField } from '../../../components/ui/form-field';
 import { SectionLabel } from '../../../components/ui/section-label';
 import { cn } from '../../../lib/utils';
 import { TruncateTip } from '../../../components/ui/action-tooltip';
@@ -136,18 +137,22 @@ export function ChatContextOutline(props: ChatContextOutlineProps): JSX.Element 
             class="i-mdi-magnify pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted"
             aria-hidden="true"
           />
-          <label class="sr-only" for="chat-outline-filter">
-            Filter outline
-          </label>
-          <Input
-            id="chat-outline-filter"
-            type="search"
-            value={query()}
-            aria-label="Filter outline"
-            placeholder="Filter outline…"
-            onInput={(event) => setQuery(event.currentTarget.value)}
-            class="h-7 pl-7 pr-7 text-meta"
-          />
+          <FormField
+            label="Filter outline"
+            for="chat-outline-filter"
+            labelClass="sr-only"
+            class="contents"
+          >
+            <Input
+              id="chat-outline-filter"
+              type="search"
+              value={query()}
+              aria-label="Filter outline"
+              placeholder="Filter outline…"
+              onInput={(event) => setQuery(event.currentTarget.value)}
+              class="h-7 pl-7 pr-7 text-meta"
+            />
+          </FormField>
           <Show when={query() !== ''}>
             <IconButton
               label="Clear outline filter"

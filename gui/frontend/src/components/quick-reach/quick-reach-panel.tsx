@@ -1,3 +1,4 @@
+import { DragDropProvider } from '@dnd-kit/solid';
 import {
   createEffect,
   createMemo,
@@ -9,7 +10,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { launchQuickReachTarget } from '../../lib/launcher';
+import { createPointerDropBinder, launchQuickReachTarget } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import {
   FABRIK_FOCUS_QUICK_REACH,
@@ -26,19 +27,25 @@ import type {
 } from '../../types/quick-reach';
 import { WorkspaceLauncherDialog } from '../workspace-launcher/workspace-launcher-dialog';
 import { QuickReachControls } from './quick-reach-controls';
+import { QuickReachCopyConflictDialog } from './quick-reach-copy-conflict-dialog';
 import {
   QuickReachCustomizeDialog,
   type CustomizeDialogTarget,
 } from './quick-reach-customize-dialog';
+import { QuickReachDragOverlay } from './quick-reach-drag-overlay';
 import { QuickReachGroupList, type QuickReachSection } from './quick-reach-group-list';
+import { buildQuickReachSections } from './quick-reach-dnd';
 import { QuickReachMinimizedBar } from './quick-reach-minimized-bar';
 import { QuickReachStacksTab } from './quick-reach-stacks-tab';
+import { isCopyableQuickReachKind } from './use-quick-reach-dir-drop';
+import { createQuickReachDnd } from './use-quick-reach-dnd';
 import { createExternalDropZone } from './use-quick-reach-drop-zone';
 
 export interface QuickReachPanelProps {
   readonly repoPath?: string | null;
   readonly activeProjectLabel?: string | null;
   readonly collapsed?: boolean;
+  readonly showConflictDialog?: boolean;
   readonly onToggleCollapse?: () => void;
   readonly onOpenInTerminal?: (opts: {
     readonly title: string;
@@ -48,25 +55,12 @@ export interface QuickReachPanelProps {
   readonly onOpenInViewer?: (fileRef: string) => void;
 }
 
-const KIND_BUCKETS: readonly {
-  readonly kind: string;
-  readonly label: string;
-  readonly icon: string;
-}[] = [
-  { kind: 'stack', label: 'Stacks', icon: 'i-mdi-layers-outline' },
-  { kind: 'binary', label: 'Binaries & Apps', icon: 'i-mdi-rocket-launch-outline' },
-  { kind: 'command', label: 'Commands', icon: 'i-mdi-console' },
-  { kind: 'dir', label: 'Folders', icon: 'i-mdi-folder-outline' },
-  { kind: 'file', label: 'Files & Docs', icon: 'i-mdi-file-document-outline' },
-  { kind: 'image', label: 'Images', icon: 'i-mdi-image-outline' },
-  { kind: 'url', label: 'Links', icon: 'i-mdi-web' },
-];
-
 export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   const [local] = splitProps(props, [
     'repoPath',
     'activeProjectLabel',
     'collapsed',
+    'showConflictDialog',
     'onToggleCollapse',
     'onOpenInTerminal',
     'onOpenInViewer',
@@ -79,6 +73,14 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   const [launcherStackId, setLauncherStackId] = createSignal('');
   const [launcherTab, setLauncherTab] = createSignal<'stacks' | 'logs'>('stacks');
   const [launcherActionId, setLauncherActionId] = createSignal('');
+  const [scrollContainerEl, setScrollContainerEl] = createSignal<HTMLDivElement | undefined>(
+    undefined,
+  );
+  const dnd = createQuickReachDnd({
+    store,
+    scrollContainerEl,
+    repoPath: () => local.repoPath ?? null,
+  });
   let searchInputRef: HTMLInputElement | undefined;
   const focusSearchInput = (): void => {
     searchInputRef?.focus();
@@ -91,7 +93,7 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   });
 
   createEffect(() => {
-    void local.repoPath;
+    store.actions.setActiveRepoPath(local.repoPath ?? null);
     setQuery('');
   });
 
@@ -99,8 +101,12 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   const projectLabel = (): string => local.activeProjectLabel ?? 'Project';
   const prefs = () => store.state.prefs();
 
+  const activeItems = (): readonly QuickReachItem[] => dnd.previewItems() ?? store.state.items();
+  const activeGroups = (): readonly QuickReachGroup[] =>
+    dnd.previewGroups() ?? store.state.groups();
+
   const scopedUnfilteredItems = createMemo(() => {
-    const filtered = filterByScope(store.state.items(), activeRepoKey(), prefs().scope_filter);
+    const filtered = filterByScope(activeItems(), activeRepoKey(), prefs().scope_filter);
     return sortQuickReachItems(filtered, prefs().sort_mode);
   });
 
@@ -119,7 +125,7 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   });
 
   const scopedGroups = createMemo(() =>
-    filterByScope(store.state.groups(), activeRepoKey(), prefs().scope_filter).toSorted(
+    filterByScope(activeGroups(), activeRepoKey(), prefs().scope_filter).toSorted(
       (a, b) => a.sort_order - b.sort_order,
     ),
   );
@@ -145,58 +151,22 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
     () => new Set(store.state.running().map((proc) => proc.stack_id)),
   );
 
-  const groupedSections = createMemo((): readonly QuickReachSection[] => {
-    const mode = prefs().group_mode;
-    const allItems = scopedItems();
-    if (mode === 'flat') {
-      return [
-        {
-          id: '__flat__',
-          name: '',
-          icon: '',
-          color: 'default',
-          collapsed: false,
-          items: allItems,
-          customGroup: null,
-        },
-      ];
-    }
-    if (mode === 'kind') {
-      return KIND_BUCKETS.map((b) => ({
-        id: `kind:${b.kind}`,
-        name: b.label,
-        icon: b.icon,
-        color: 'default',
-        collapsed: false,
-        items: allItems.filter((it) => it.kind === b.kind),
-        customGroup: null,
-      })).filter((s) => s.items.length > 0);
-    }
+  const groupedSections = createMemo((): readonly QuickReachSection[] =>
+    buildQuickReachSections({
+      groupMode: prefs().group_mode,
+      items: scopedItems(),
+      groups: scopedGroups(),
+    }),
+  );
 
-    const groups = scopedGroups();
-    const knownIds = new Set(groups.map((g) => g.id));
-    const sections: QuickReachSection[] = groups.map((g) => ({
-      id: g.id,
-      name: g.name,
-      icon: g.icon,
-      color: g.color,
-      collapsed: g.collapsed,
-      items: allItems.filter((it) => it.group_id === g.id),
-      customGroup: g,
-    }));
-    const ungrouped = allItems.filter((it) => it.group_id === '' || !knownIds.has(it.group_id));
-    if (ungrouped.length > 0 || sections.length === 0) {
-      sections.push({
-        id: '',
-        name: sections.length > 0 ? 'Ungrouped' : '',
-        icon: 'i-mdi-tray',
-        color: 'default',
-        collapsed: false,
-        items: ungrouped,
-        customGroup: null,
-      });
+  const itemCountsByGroup = createMemo((): ReadonlyMap<string, number> => {
+    const map = new Map<string, number>();
+    for (const sec of groupedSections()) {
+      if (sec.customGroup !== null) {
+        map.set(sec.id, sec.items.length);
+      }
     }
-    return sections;
+    return map;
   });
 
   const handleLaunchItem = (
@@ -249,34 +219,27 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
     dropZone.handleDrop(event, targetGroupId, false);
   };
 
-  const handleDropItemOnRow = (draggedId: string, targetItem: QuickReachItem): void => {
-    const list = [...store.state.items()].toSorted((a, b) => a.sort_order - b.sort_order);
-    const fromIdx = list.findIndex((it) => it.id === draggedId);
-    const toIdx = list.findIndex((it) => it.id === targetItem.id);
-    if (fromIdx < 0 || toIdx < 0) {
-      return;
-    }
-    const [moved] = list.splice(fromIdx, 1);
-    if (moved === undefined) {
-      return;
-    }
-    list.splice(toIdx, 0, { ...moved, group_id: targetItem.group_id });
-    void store.actions.reorderItems(
-      list.map((it, idx) => ({ id: it.id, group_id: it.group_id, sort_order: idx })),
-    );
+  const bindPanelPointerDrop = createPointerDropBinder((detail) => {
+    dropZone.clearDragActive();
+    ingestDroppedPaths(detail.sources, { groupId: '', pinToRail: false });
+  });
+
+  const canCopyQuickReachItem = (draggedId: string): boolean => {
+    const it = store.state.items().find((entry) => entry.id === draggedId);
+    return it !== undefined && isCopyableQuickReachKind(it.kind);
   };
 
-  const handleDropItemOnGroup = (draggedId: string, targetGroupId: string): void => {
-    const list = [...store.state.items()].toSorted((a, b) => a.sort_order - b.sort_order);
-    const idx = list.findIndex((it) => it.id === draggedId);
-    const target = idx >= 0 ? list[idx] : undefined;
-    if (target === undefined) {
-      return;
+  const handleDropFilesToDir = (dirItem: QuickReachItem, sources: readonly string[]): void => {
+    dropZone.clearDragActive();
+    void store.actions.copyToDirItem(dirItem.id, sources, local.repoPath ?? null);
+  };
+
+  const handleDropItemToDir = (draggedId: string, dirItem: QuickReachItem): void => {
+    dropZone.clearDragActive();
+    const src = store.state.items().find((entry) => entry.id === draggedId);
+    if (src !== undefined && src.target.trim() !== '') {
+      void store.actions.copyToDirItem(dirItem.id, [src.target], local.repoPath ?? null);
     }
-    list[idx] = { ...target, group_id: targetGroupId };
-    void store.actions.reorderItems(
-      list.map((it, i) => ({ id: it.id, group_id: it.group_id, sort_order: i })),
-    );
   };
 
   const handleMoveItemStep = (item: QuickReachItem, delta: -1 | 1): void => {
@@ -295,20 +258,6 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
     void store.actions.reorderItems(
       copy.map((it, i) => ({ id: it.id, group_id: it.group_id, sort_order: i })),
     );
-  };
-
-  const handleDropGroupOnGroup = (dragGroupId: string, targetGroupId: string): void => {
-    const list = [...store.state.groups()].toSorted((a, b) => a.sort_order - b.sort_order);
-    const fromIdx = list.findIndex((g) => g.id === dragGroupId);
-    const toIdx = list.findIndex((g) => g.id === targetGroupId);
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) {
-      return;
-    }
-    const [moved] = list.splice(fromIdx, 1);
-    if (moved !== undefined) {
-      list.splice(toIdx, 0, moved);
-      void store.actions.reorderGroups(list.map((g) => g.id));
-    }
   };
 
   const openStackManager = (
@@ -335,6 +284,7 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
 
   return (
     <section
+      ref={bindPanelPointerDrop}
       aria-label="Quick Reach"
       data-file-drop-target="true"
       data-drop-zone="quick-reach"
@@ -391,15 +341,18 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
             runningStackIds={runningStackIds()}
             actionsForStack={actionsForStack}
             runningCountForStack={(stackId) => runningForStack(stackId).length}
+            canCopyQuickReachItem={canCopyQuickReachItem}
             onLaunchItem={(it) => handleLaunchItem(it)}
+            onDropFilesToDir={handleDropFilesToDir}
+            onDropItemToDir={handleDropItemToDir}
             onLaunchStack={(s) => void store.actions.launchStack(s.id, local.repoPath ?? null)}
             onStopStack={(s) => void store.actions.stopStack(s.id)}
           />
         }
       >
-        <div class="relative min-h-0 flex-1 overflow-y-auto p-2">
+        <div ref={setScrollContainerEl} class="relative min-h-0 flex-1 overflow-y-auto p-2">
           <Show when={dropZone.dragActive()}>
-            <div class="pointer-events-none mb-2 flex items-center justify-center gap-1.5 rounded-card border border-dashed border-accent bg-accent-bg/30 px-2.5 py-2 text-body font-medium text-accent-text">
+            <div class="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-center gap-1.5 rounded-card border border-dashed border-accent bg-base/95 px-2.5 py-1.5 text-body font-medium text-accent-text shadow-sm">
               <span class="i-mdi-tray-arrow-down size-4 shrink-0" aria-hidden="true" />
               <span>Drop files, .exe apps, folders, or URLs to add</span>
             </div>
@@ -449,41 +402,67 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
                 </div>
               }
             >
-              <QuickReachGroupList
-                sections={groupedSections()}
-                groups={scopedGroups()}
-                repoPath={local.repoPath ?? null}
-                activeProjectKey={activeRepoKey()}
-                activeProjectLabel={projectLabel()}
-                manualSortable={prefs().sort_mode === 'manual'}
-                runningStackIds={runningStackIds()}
-                onToggleGroupCollapsed={(gId) => store.actions.toggleGroupCollapsed(gId)}
-                onAddItemToGroup={(gId) =>
-                  setCustomizeTarget({ mode: 'item', defaultGroupId: gId })
-                }
-                onCustomizeGroup={(grp: QuickReachGroup) =>
-                  setCustomizeTarget({ mode: 'group', group: grp })
-                }
-                onDeleteGroup={(gId) => void store.actions.deleteGroup(gId)}
-                onLaunchItem={handleLaunchItem}
-                onCustomizeItem={(it) => setCustomizeTarget({ mode: 'item', item: it })}
-                onTogglePinRail={(it) =>
-                  void store.actions.upsertItem({ ...it, pinned_to_rail: !it.pinned_to_rail })
-                }
-                onToggleScope={(it) =>
-                  void store.actions.upsertItem({
-                    ...it,
-                    project_key: it.project_key.trim() === '' ? activeRepoKey() : '',
-                  })
-                }
-                onMoveToGroup={(it, gId) => void store.actions.upsertItem({ ...it, group_id: gId })}
-                onMoveItemStep={handleMoveItemStep}
-                onDeleteItem={(it) => void store.actions.deleteItem(it.id)}
-                onDropItemOnRow={handleDropItemOnRow}
-                onDropItemOnGroup={handleDropItemOnGroup}
-                onDropGroupOnGroup={handleDropGroupOnGroup}
-                onOSDrop={handleOSDrop}
-              />
+              <DragDropProvider
+                sensors={dnd.sensors}
+                modifiers={dnd.modifiers}
+                plugins={dnd.plugins}
+                onDragStart={dnd.onDragStart}
+                onDragMove={dnd.onDragMove}
+                onDragOver={dnd.onDragOver}
+                onDragEnd={dnd.onDragEnd}
+              >
+                <QuickReachGroupList
+                  sections={groupedSections()}
+                  groups={scopedGroups()}
+                  groupMode={prefs().group_mode}
+                  repoPath={local.repoPath ?? null}
+                  activeProjectKey={activeRepoKey()}
+                  activeProjectLabel={projectLabel()}
+                  manualSortable={prefs().sort_mode === 'manual'}
+                  pendingDropGroupId={dnd.pendingCollapsedGroupId()}
+                  pendingCopyDirItemId={dnd.pendingCopyDirItemId()}
+                  isClickSuppressed={dnd.isClickSuppressed}
+                  runningStackIds={runningStackIds()}
+                  canCopyQuickReachItem={canCopyQuickReachItem}
+                  onToggleGroupCollapsed={(gId) => store.actions.toggleGroupCollapsed(gId)}
+                  onAddItemToGroup={(gId) =>
+                    setCustomizeTarget({ mode: 'item', defaultGroupId: gId })
+                  }
+                  onCustomizeGroup={(grp: QuickReachGroup) =>
+                    setCustomizeTarget({ mode: 'group', group: grp })
+                  }
+                  onDeleteGroup={(gId) => void store.actions.deleteGroup(gId)}
+                  onLaunchItem={handleLaunchItem}
+                  onCustomizeItem={(it) => setCustomizeTarget({ mode: 'item', item: it })}
+                  onTogglePinRail={(it) =>
+                    void store.actions.upsertItem({ ...it, pinned_to_rail: !it.pinned_to_rail })
+                  }
+                  onToggleScope={(it) =>
+                    void store.actions.upsertItem({
+                      ...it,
+                      project_key: it.project_key.trim() === '' ? activeRepoKey() : '',
+                    })
+                  }
+                  onMoveToGroup={(it, gId) =>
+                    void store.actions.upsertItem({ ...it, group_id: gId })
+                  }
+                  onMoveItemStep={handleMoveItemStep}
+                  onDeleteItem={(it) => void store.actions.deleteItem(it.id)}
+                  onDropFilesToDir={handleDropFilesToDir}
+                  onDropItemToDir={handleDropItemToDir}
+                  onPointerDrop={(sources, gId) =>
+                    ingestDroppedPaths(sources, { groupId: gId, pinToRail: false })
+                  }
+                  onOSDrop={handleOSDrop}
+                />
+                <QuickReachDragOverlay
+                  items={scopedItems()}
+                  groups={scopedGroups()}
+                  itemCountsByGroup={itemCountsByGroup()}
+                  repoPath={local.repoPath ?? null}
+                  activeProjectLabel={projectLabel()}
+                />
+              </DragDropProvider>
             </Show>
           </Show>
         </div>
@@ -506,6 +485,13 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
         repoPath={local.repoPath ?? null}
         onClose={() => setLauncherOpen(false)}
       />
+
+      <Show when={local.showConflictDialog !== false}>
+        <QuickReachCopyConflictDialog
+          conflict={store.state.pendingCopyConflict()}
+          onResolve={(decision) => void store.actions.resolvePendingCopyConflict(decision)}
+        />
+      </Show>
     </section>
   );
 }

@@ -2,7 +2,8 @@ import type { Virtualizer } from '@pierre/diffs';
 import { For, onCleanup, Show, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
 import type { DiffLayoutMode, DiffLineGranularity, DiffScope } from '../../stores/diff-prefs';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { diffStatusTone, toneTintClass } from '../../lib/status-tone';
 import type { DiffDocumentFile } from './diff-model';
 import { PierreFileDiff, type LoadedFilePair } from './pierre-file-diff';
@@ -72,9 +73,10 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                 class="border-b border-line"
               >
                 <header class="sticky top-0 z-[1] flex items-center gap-1.5 border-b border-line bg-card px-2.5 py-1.5">
-                  <ActionTipButton
+                  <IconButton
+                    size="sm"
                     label={collapsed() ? `Expand ${doc.path}` : `Collapse ${doc.path}`}
-                    ariaLabel={collapsed() ? `Expand ${doc.path}` : `Collapse ${doc.path}`}
+                    aria-label={collapsed() ? `Expand ${doc.path}` : `Collapse ${doc.path}`}
                     onClick={() => props.onToggleCollapse(doc.path)}
                     class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
                   >
@@ -85,7 +87,7 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                       )}
                       aria-hidden="true"
                     />
-                  </ActionTipButton>
+                  </IconButton>
 
                   <span
                     class={cn(
@@ -139,63 +141,69 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                     </FastTip>
                   </Show>
 
-                  <ActionTipButton
+                  <IconButton
+                    size="sm"
                     label="Copy file path"
-                    ariaLabel="Copy file path"
+                    aria-label="Copy file path"
                     onClick={() => void copyClipboard(doc.path, 'Path')}
                     class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                   >
                     <span class="i-mdi-link-variant size-3.5" aria-hidden="true" />
-                  </ActionTipButton>
+                  </IconButton>
 
-                  <ActionTipButton
+                  <IconButton
+                    size="sm"
                     label="Copy file patch"
-                    ariaLabel="Copy file patch"
+                    aria-label="Copy file patch"
                     onClick={() => void copyClipboard(doc.rawPatch, 'File patch')}
                     class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                   >
                     <span class="i-mdi-content-copy size-3.5" aria-hidden="true" />
-                  </ActionTipButton>
+                  </IconButton>
 
                   <Show when={props.onOpenAtLine !== undefined}>
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label="Open read-only view"
-                      ariaLabel={`View ${doc.name}`}
+                      aria-label={`View ${doc.name}`}
                       onClick={() => props.onOpenAtLine?.(doc.path)}
                       class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                     >
                       <span class="i-mdi-file-eye-outline size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    </IconButton>
                   </Show>
 
                   <Show when={props.hasRepo && props.onRevealInExplorer !== undefined}>
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label="Reveal in Explorer"
-                      ariaLabel={`Reveal ${doc.name} in Explorer`}
+                      aria-label={`Reveal ${doc.name} in Explorer`}
                       onClick={() => props.onRevealInExplorer?.(doc.path)}
                       class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                     >
                       <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    </IconButton>
                   </Show>
 
                   <Show when={props.hasRepo && props.onOpenInEditor !== undefined}>
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label="Open in Code Editor"
-                      ariaLabel={`Open ${doc.name} in Code Editor`}
+                      aria-label={`Open ${doc.name} in Code Editor`}
                       onClick={() => props.onOpenInEditor?.(doc.path)}
                       class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                     >
                       <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    </IconButton>
                   </Show>
 
                   <Show
                     when={props.hasRepo && (props.scope === 'working' || props.scope === 'staged')}
                   >
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label={props.scope === 'staged' || doc.staged ? 'Unstage file' : 'Stage file'}
-                      ariaLabel={
+                      aria-label={
                         props.scope === 'staged' || doc.staged
                           ? `Unstage ${doc.name}`
                           : `Stage ${doc.name}`
@@ -210,17 +218,18 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                         )}
                         aria-hidden="true"
                       />
-                    </ActionTipButton>
+                    </IconButton>
                   </Show>
 
                   <Show when={props.hasRepo && props.scope === 'working' && doc.status !== 'D'}>
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
                       label={
                         props.isDiscardArmed(doc.path)
                           ? 'Click again to confirm discard'
                           : 'Discard working changes'
                       }
-                      ariaLabel={`Discard ${doc.name}`}
+                      aria-label={`Discard ${doc.name}`}
                       onBlur={() => {
                         if (props.isDiscardArmed(doc.path)) {
                           props.onDisarmDiscard();
@@ -238,7 +247,7 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                       <Show when={props.isDiscardArmed(doc.path)}>
                         <span>Discard?</span>
                       </Show>
-                    </ActionTipButton>
+                    </IconButton>
                   </Show>
                 </header>
 

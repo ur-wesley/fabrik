@@ -195,6 +195,7 @@ export function DiffInspector(props: DiffInspectorProps): JSX.Element {
               <DiffFileTree
                 files={vm.treeDocs()}
                 totalCount={vm.allDocs().length}
+                repoPath={local.repoPath}
                 filter={vm.fileFilter()}
                 onFilterChange={vm.setFileFilter}
                 activePath={vm.activePath()}

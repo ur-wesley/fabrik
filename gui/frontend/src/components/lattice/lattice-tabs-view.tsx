@@ -13,7 +13,8 @@ import {
   type JSX,
 } from 'solid-js';
 import { cn } from '../../lib/utils';
-import { ActionTipButton, FastTip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
+import { DocTabList } from '../ui/tabs';
 import { useLattice, useLatticeRuntime } from './lattice-context';
 import { SortableTabItem } from './lattice-tab-item';
 import { LatticePanelOverflowButton } from './lattice-tabs-menus';
@@ -262,10 +263,7 @@ export function LatticeTabsView(props: LatticeTabsViewProps): JSX.Element {
               </FastTip>
             </Show>
 
-            <div
-              role="tablist"
-              class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
-            >
+            <DocTabList class="flex-1 no-scrollbar">
               <For each={local.node.tabs}>
                 {(viewId, index) => (
                   <SortableTabItem
@@ -278,17 +276,18 @@ export function LatticeTabsView(props: LatticeTabsViewProps): JSX.Element {
                   />
                 )}
               </For>
-            </div>
+            </DocTabList>
 
             <div
               class="flex shrink-0 items-center gap-0.5"
               onPointerDown={(e) => e.stopPropagation()}
             >
               <Show when={local.floatId === null}>
-                <ActionTipButton
+                <IconButton
+                  size="sm"
                   label={isZoomed() ? 'Exit panel zoom' : 'Zoom panel (double-click header)'}
-                  kbd={isZoomed() ? 'Esc' : undefined}
-                  ariaLabel={isZoomed() ? 'Exit panel zoom' : 'Zoom panel'}
+                  shortcut={isZoomed() ? 'Esc' : undefined}
+                  aria-label={isZoomed() ? 'Exit panel zoom' : 'Zoom panel'}
                   onClick={() =>
                     isZoomed() ? lattice.actions.zoomOut() : lattice.actions.zoomInto(local.node.id)
                   }
@@ -306,7 +305,7 @@ export function LatticeTabsView(props: LatticeTabsViewProps): JSX.Element {
                     )}
                     aria-hidden="true"
                   />
-                </ActionTipButton>
+                </IconButton>
               </Show>
               <LatticePanelOverflowButton
                 node={local.node}

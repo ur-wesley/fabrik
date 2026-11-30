@@ -1,6 +1,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_HOTKEY_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import { removeKey } from '../core/storage';
 import {
   loadZodPersistedOrLegacy,
@@ -177,6 +178,9 @@ function createHotkeyPrefsStoreInner(): {
   readonly resetForTest: () => void;
 } {
   const [prefs, setPrefs] = createSignal<HotkeyPrefs>(loadHotkeyPrefs());
+  onExternalSettingsReload(() => {
+    setPrefs(loadHotkeyPrefs());
+  });
 
   const commit = (updater: (prev: HotkeyPrefs) => HotkeyPrefs): void => {
     setPrefs((prev) => {

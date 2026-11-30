@@ -7,6 +7,7 @@ import { RowButton } from '../../components/ui/row-button';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import { Spinner } from '../../components/ui/spinner';
 import { resolveFileIconClass } from '../../lib/file-icons';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { OverviewFileContextTarget } from './overview-file-context-target';
 import type { OverviewController } from './use-overview-controller';
@@ -88,12 +89,17 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
                 ctrl={props.ctrl}
                 class="min-w-0"
               >
-                <TruncateTooltip
-                  title={activePath()}
-                  triggerClass="truncate text-code font-semibold text-fg"
+                <span
+                  {...repoFileDragAttrs(props.ctrl.repo(), activePath(), false)}
+                  class="inline-flex min-w-0 max-w-full cursor-grab active:cursor-grabbing"
                 >
-                  {activePath()}
-                </TruncateTooltip>
+                  <TruncateTooltip
+                    title={activePath()}
+                    triggerClass="truncate text-code font-semibold text-fg"
+                  >
+                    {activePath()}
+                  </TruncateTooltip>
+                </span>
               </OverviewFileContextTarget>
             }
           >
@@ -110,6 +116,7 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
                       class="inline-flex shrink-0"
                     >
                       <RowButton
+                        {...repoFileDragAttrs(props.ctrl.repo(), item.path, false)}
                         onClick={() => props.ctrl.selectMarkdownFile(item.path)}
                         class={cn(
                           'inline-flex w-auto shrink-0 cursor-pointer gap-1.5 rounded-none border-b-2 px-2 py-1 text-code transition-colors hover:bg-transparent',
@@ -179,7 +186,11 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
             }
           >
             <div class="px-6 py-5">
-              <RichMarkdown source={doc()?.content ?? ''} repoPath={props.ctrl.repo()} />
+              <RichMarkdown
+                source={doc()?.content ?? ''}
+                repoPath={props.ctrl.repo()}
+                allowWidgetActions={false}
+              />
             </div>
           </Show>
         </Show>

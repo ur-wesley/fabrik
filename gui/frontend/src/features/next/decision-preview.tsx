@@ -39,7 +39,7 @@ export function DecisionPreview(props: {
         <SectionLabel class="flex-1">Open Decision · {thought().id}</SectionLabel>
         <Badge variant={rev() === 'type1' ? 'warning' : 'info'}>{rev()}</Badge>
       </div>
-      <h4 class="m-0 text-sm font-semibold leading-snug text-fg">{thought().title}</h4>
+      <h4 class="m-0 text-body font-semibold leading-snug text-fg">{thought().title}</h4>
       <Show when={thought().body.trim() !== ''}>
         <p class="whitespace-pre-wrap text-meta leading-relaxed">{thought().body.slice(0, 1200)}</p>
       </Show>

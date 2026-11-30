@@ -32,7 +32,7 @@ export function AppErrorScreen(props: AppErrorScreenProps): JSX.Element {
               aria-hidden="true"
             />
             <div>
-              <h1 class="text-base font-semibold text-fg">Fabrik failed to render</h1>
+              <h1 class="text-title text-fg">Fabrik failed to render</h1>
               <p class="text-meta">
                 Press <Kbd combo="Mod+R" variant="inline" /> or <Kbd combo="F5" variant="inline" />{' '}
                 to reload the application.

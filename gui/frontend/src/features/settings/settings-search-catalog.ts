@@ -19,11 +19,13 @@ import {
   type CanvasConfigPublic,
 } from '../../types/canvas';
 import type { CLIStatus, RecentRepo } from '../../types/workspace';
+import { buildAboutSearchEntries } from './about-credits';
 import {
   DECISION_MODEL_OPTIONS,
   HOSTED_MODELS,
   type HostedDecisionModelKey,
 } from './decision-models-meta';
+import { buildCliSearchRows, type SettingsEntryRow } from './settings-search-cli';
 import type { SectionId } from './settings-ui';
 
 export interface SettingsSearchEntry {
@@ -47,13 +49,7 @@ export interface BuildSettingsCatalogInput {
   readonly hotkeyFormat?: (id: (typeof HOTKEY_DEFINITIONS)[number]['id']) => string;
 }
 
-type EntryRow = readonly [
-  id: string,
-  group: string,
-  label: string,
-  hint?: string,
-  keywords?: readonly string[],
-];
+type EntryRow = SettingsEntryRow;
 
 function mapRows(
   section: SectionId,
@@ -113,84 +109,7 @@ function buildWorkspaceEntries(input: BuildSettingsCatalogInput): SettingsSearch
 }
 
 function buildCliEntries(cliStatus: CLIStatus | null): SettingsSearchEntry[] {
-  const rows: EntryRow[] = [
-    [
-      'cli:status',
-      'Status',
-      'CLI status',
-      cliStatus?.error || 'Probed against GUI version',
-      ['re-check', 'install', 'update'],
-    ],
-    [
-      'cli:gui-version',
-      'Status',
-      'GUI version',
-      'Embedded desktop release version',
-      [cliStatus?.gui_version ?? ''],
-    ],
-    [
-      'cli:cli-version',
-      'Status',
-      'CLI version',
-      'Output from `fabrik version`',
-      [cliStatus?.cli_version ?? ''],
-    ],
-    ['cli:mcp', 'Status', 'MCP server (`fabrik mcp`)', 'Stdio MCP router for coding agents'],
-    ['cli:snapshot', 'Status', 'Code graph snapshot', 'Required for GUI graph exploration'],
-    [
-      'cli:resolved-binary',
-      'Binary Resolution',
-      'Resolved binary',
-      cliStatus?.resolved_path || 'not found',
-      ['path', cliStatus?.source ?? ''],
-    ],
-    [
-      'cli:managed-target',
-      'Binary Resolution',
-      'Managed install target',
-      'Used by one-click GUI installer/updater',
-      [cliStatus?.managed_install_path ?? '~/.fabrik/bin/fabrik'],
-    ],
-    [
-      'cli:custom-override',
-      'Binary Resolution',
-      'Custom binary override',
-      'Persisted in ~/.fabrik/gui-cli.json',
-      ['locate binary', cliStatus?.custom_path ?? ''],
-    ],
-    [
-      'cli:install-npm',
-      'Standalone CLI + MCP Install',
-      'npm (CLI + MCP)',
-      'Global prebuilt binary via npm',
-      ['npm i -g @ur-wesley/fabrik'],
-    ],
-    [
-      'cli:install-bun',
-      'Standalone CLI + MCP Install',
-      'Bun (CLI + MCP)',
-      'Global prebuilt binary via bun',
-      ['bun add -g @ur-wesley/fabrik'],
-    ],
-    [
-      'cli:install-go',
-      'Standalone CLI + MCP Install',
-      'Go install',
-      'Compile pure-Go CLI from source',
-      ['go install github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest'],
-    ],
-    [
-      'cli:install-mcp-config',
-      'Standalone CLI + MCP Install',
-      'MCP stdio config',
-      'For Cursor / Claude / Antigravity / OpenCode',
-      ['mcpServers', 'fabrik'],
-    ],
-  ];
-  for (const candidate of cliStatus?.attempted_paths ?? []) {
-    rows.push([`cli:probe:${candidate}`, 'Attempted Probe Paths', candidate]);
-  }
-  return mapRows('cli', rows);
+  return mapRows('cli', buildCliSearchRows(cliStatus));
 }
 
 function buildProviderEntries(
@@ -494,5 +413,6 @@ export function buildSettingsSearchCatalog(
     ...buildProviderEntries(input.config, input.discovery),
     ...buildOrchestrationAndDecisionEntries(),
     ...buildNotificationAndShortcutEntries(input.hotkeyFormat),
+    ...buildAboutSearchEntries(input.cliStatus),
   ];
 }

@@ -66,6 +66,7 @@ function entityLinkElement(ref: AppEntityRef, label: string, originCode = false)
       className: ['fabrik-entity-link'],
       dataEntityKind: ref.kind,
       dataEntityId: ref.id,
+      ...(ref.kind === 'file' ? { draggable: 'true' } : {}),
       ...(originCode ? { dataOriginCode: 'true' } : {}),
     },
     children: [{ type: 'text', value: label }],
@@ -118,6 +119,7 @@ function ensureFabrikEntityAttrs(node: Element): void {
     className: classes,
     dataEntityKind: ref.kind,
     dataEntityId: ref.id,
+    ...(ref.kind === 'file' ? { draggable: 'true' } : {}),
   };
 }
 

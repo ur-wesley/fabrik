@@ -13,7 +13,9 @@ import {
 import { getDocumentProxy, registerImageDecoders } from 'unpdf';
 import { decodeBase64ToBytes } from '../../lib/file-preview-kind';
 import { cn } from '../../lib/utils';
-import { ActionTipButton, FastTip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
+import { Input } from '../ui/input';
 import { Spinner } from '../ui/spinner';
 
 type PdfDoc = Awaited<ReturnType<typeof getDocumentProxy>>;
@@ -349,15 +351,16 @@ export function PdfPreview(props: PdfPreviewProps): JSX.Element {
     >
       <div class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel/40 px-2.5 text-meta">
         <div class="flex items-center gap-1">
-          <ActionTipButton
+          <IconButton
+            size="sm"
             label="Previous page"
-            ariaLabel="Previous PDF page"
+            aria-label="Previous PDF page"
             disabled={currentPage() <= 1 || numPages() === 0}
             onClick={() => jumpToPage(currentPage() - 1)}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
           >
             <span class="i-mdi-chevron-up size-4" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
 
           <form
             onSubmit={(ev) => {
@@ -369,7 +372,8 @@ export function PdfPreview(props: PdfPreviewProps): JSX.Element {
             }}
             class="inline-flex items-center gap-1 text-code"
           >
-            <input
+            <Input
+              size="sm"
               type="text"
               inputmode="numeric"
               aria-label="PDF page number"
@@ -388,15 +392,16 @@ export function PdfPreview(props: PdfPreviewProps): JSX.Element {
             <span class="tnum text-muted">/ {numPages() || '—'}</span>
           </form>
 
-          <ActionTipButton
+          <IconButton
+            size="sm"
             label="Next page"
-            ariaLabel="Next PDF page"
+            aria-label="Next PDF page"
             disabled={currentPage() >= numPages() || numPages() === 0}
             onClick={() => jumpToPage(currentPage() + 1)}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
           >
             <span class="i-mdi-chevron-down size-4" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         </div>
 
         <div class="flex items-center gap-1.5">
@@ -410,14 +415,15 @@ export function PdfPreview(props: PdfPreviewProps): JSX.Element {
             aria-label="PDF zoom"
             class="inline-flex items-center divide-x divide-line overflow-hidden rounded-control border border-line bg-base"
           >
-            <ActionTipButton
+            <IconButton
+              size="sm"
               label="Zoom out"
-              ariaLabel="Zoom out PDF"
+              aria-label="Zoom out PDF"
               onClick={() => stepZoom(-1)}
               class="flex size-6 cursor-pointer items-center justify-center text-muted hover:bg-panel hover:text-fg"
             >
               <span class="i-mdi-minus size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
             <FastTip label="Fit page width" triggerClass="inline-flex">
               <Button
                 variant="ghost"
@@ -432,14 +438,15 @@ export function PdfPreview(props: PdfPreviewProps): JSX.Element {
                 {zoomMode() === 'fit' ? 'Fit' : `${Math.round(effectiveScale() * 100)}%`}
               </Button>
             </FastTip>
-            <ActionTipButton
+            <IconButton
+              size="sm"
               label="Zoom in"
-              ariaLabel="Zoom in PDF"
+              aria-label="Zoom in PDF"
               onClick={() => stepZoom(1)}
               class="flex size-6 cursor-pointer items-center justify-center text-muted hover:bg-panel hover:text-fg"
             >
               <span class="i-mdi-plus size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </div>
         </div>
       </div>

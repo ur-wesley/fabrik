@@ -5,6 +5,7 @@ import { RowButton } from '../../components/ui/row-button';
 import { Spinner } from '../../components/ui/spinner';
 import type { WikiBuildStage } from '../../lib/api/workspace';
 import type { WikiPageStatus } from '../../lib/api/wiki';
+import { Progress } from '../../components/ui/progress';
 import { cn } from '../../lib/utils';
 import type { WikiBuildCounts, WikiBuildState } from './wiki-build-store';
 import { buildPageTree } from './wiki-tree';
@@ -145,22 +146,25 @@ export function WikiBuildPanel(props: WikiBuildPanelProps): JSX.Element {
   const isDone = (index: number): boolean => local.state.stage === 'done' || index < stepIndex();
   const isCurrent = (index: number): boolean => active() && index === stepIndex();
 
-  // The fill of one bar segment: complete segments are full, the current one fills with the page
-  // count when it has pages, and otherwise pulses. Future segments stay empty on the track.
-  const segmentFill = (index: number): JSX.Element => {
+  const stepValue = (index: number): number => {
     if (isDone(index)) {
-      return <div class="h-full w-full bg-accent" />;
+      return 100;
     }
-    if (!isCurrent(index)) {
-      return null;
+    if (isCurrent(index)) {
+      return percent();
+    }
+    return 0;
+  };
+  const stepIndeterminate = (index: number): boolean => {
+    if (!isCurrent(index) || isDone(index)) {
+      return false;
     }
     const writesPages = BUILD_STEPS[index]?.stages.includes('writing') ?? false;
     if (writesPages && local.state.totalPages > 0) {
-      return <div class="h-full bg-accent transition-[width]" style={{ width: `${percent()}%` }} />;
+      return false;
     }
-    return <div class="h-full w-full animate-pulse bg-accent/50 motion-reduce:animate-none" />;
+    return true;
   };
-
   const summary = (): JSX.Element => {
     if (local.state.stage === 'error') {
       return (
@@ -240,9 +244,17 @@ export function WikiBuildPanel(props: WikiBuildPanelProps): JSX.Element {
               class="flex min-w-0 flex-1 flex-col gap-1"
               aria-current={isCurrent(index()) ? 'step' : undefined}
             >
-              <div class="h-1 w-full overflow-hidden rounded-pill bg-panel">
-                {segmentFill(index())}
-              </div>
+              <Show
+                when={isDone(index()) || isCurrent(index())}
+                fallback={<div class="h-1 w-full overflow-hidden rounded-pill bg-panel" />}
+              >
+                <Progress
+                  value={stepValue(index())}
+                  indeterminate={stepIndeterminate(index())}
+                  size="xs"
+                  aria-label={step.label}
+                />
+              </Show>
               <span
                 class={cn('truncate text-dense', isCurrent(index()) ? 'text-fg' : 'text-muted')}
               >

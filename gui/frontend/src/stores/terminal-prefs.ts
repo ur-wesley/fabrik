@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { STORAGE_TERMINAL_DOCK_KEY, STORAGE_TERMINAL_PREFS_KEY } from '../core/constants';
+import {
+  STORAGE_TERMINAL_DOCK_KEY,
+  STORAGE_TERMINAL_PREFS_KEY,
+  STORAGE_TERMINAL_TABS_KEY,
+} from '../core/constants';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -193,6 +197,119 @@ export function loadTerminalPrefs(): TerminalPrefs {
 
 export function saveTerminalPrefs(prefs: TerminalPrefs): void {
   saveZodPersisted(TERMINAL_PREFS_CONFIG, normalizeTerminalPrefs(prefs));
+}
+
+export interface PersistedTerminalTab {
+  readonly id: string;
+  readonly repoPath: string;
+  readonly title: string;
+  readonly customTitle: boolean;
+  readonly shellId: string;
+  readonly panes: readonly string[];
+  readonly splitDirection: 'horizontal' | 'vertical';
+  readonly focusedSessionId: string;
+}
+
+export interface PersistedTerminalTabsState {
+  readonly tabsByRepo: Readonly<Record<string, readonly PersistedTerminalTab[]>>;
+  readonly activeTabIdByRepo: Readonly<Record<string, string>>;
+}
+
+const PersistedTerminalTabSchema = z.object({
+  id: z.string().min(1),
+  repoPath: z.string(),
+  title: z.string(),
+  customTitle: z.boolean(),
+  shellId: z.string().default(''),
+  panes: z.array(z.string().min(1)).min(1),
+  splitDirection: z.enum(['horizontal', 'vertical']),
+  focusedSessionId: z.string(),
+});
+
+const PersistedTerminalTabsStateSchema = z.object({
+  tabsByRepo: z.record(z.string(), z.array(PersistedTerminalTabSchema)),
+  activeTabIdByRepo: z.record(z.string(), z.string()),
+});
+
+const TERMINAL_TABS_CONFIG: PersistenceConfig<'ready', PersistedTerminalTabsState> = {
+  storageKey: STORAGE_TERMINAL_TABS_KEY,
+  version: 1,
+  statusSchema: z.literal('ready'),
+  contextSchema: PersistedTerminalTabsStateSchema,
+};
+
+function defaultTerminalTabsState(): PersistedTerminalTabsState {
+  return { tabsByRepo: {}, activeTabIdByRepo: {} };
+}
+
+export function loadTerminalTabsState(): PersistedTerminalTabsState {
+  const loaded = loadZodPersistedOrLegacy<PersistedTerminalTabsState>({
+    config: TERMINAL_TABS_CONFIG,
+    fallback: defaultTerminalTabsState,
+    parseLegacy: () => null,
+  });
+  const cleanByRepo: Record<string, readonly PersistedTerminalTab[]> = {};
+  for (const [rawKey, tabs] of Object.entries(loaded.tabsByRepo)) {
+    const key = normalizeTerminalRepoKey(rawKey);
+    if (key === '' || tabs.length === 0) {
+      continue;
+    }
+    cleanByRepo[key] = tabs.map((tab) => ({
+      ...tab,
+      repoPath: key,
+      focusedSessionId: tab.panes.includes(tab.focusedSessionId)
+        ? tab.focusedSessionId
+        : (tab.panes[0] ?? ''),
+    }));
+  }
+  const cleanActive: Record<string, string> = {};
+  for (const [rawKey, activeId] of Object.entries(loaded.activeTabIdByRepo)) {
+    const key = normalizeTerminalRepoKey(rawKey);
+    const list = cleanByRepo[key];
+    if (key === '' || list === undefined) {
+      continue;
+    }
+    if (list.some((t) => t.id === activeId)) {
+      cleanActive[key] = activeId;
+    }
+  }
+  return { tabsByRepo: cleanByRepo, activeTabIdByRepo: cleanActive };
+}
+
+export function saveTerminalTabsState(
+  tabsByRepo: Readonly<Record<string, readonly TerminalTab[]>>,
+  activeTabIdByRepo: Readonly<Record<string, string>>,
+): void {
+  const cleanByRepo: Record<string, readonly PersistedTerminalTab[]> = {};
+  for (const [rawKey, tabs] of Object.entries(tabsByRepo)) {
+    const key = normalizeTerminalRepoKey(rawKey);
+    if (key === '' || tabs.length === 0) {
+      continue;
+    }
+    cleanByRepo[key] = tabs
+      .filter((t) => t.panes.length > 0)
+      .map((t) => ({
+        id: t.id,
+        repoPath: key,
+        title: t.title,
+        customTitle: t.customTitle,
+        shellId: t.shellId ?? '',
+        panes: [...t.panes],
+        splitDirection: t.splitDirection,
+        focusedSessionId: t.focusedSessionId,
+      }));
+  }
+  const cleanActive: Record<string, string> = {};
+  for (const [rawKey, activeId] of Object.entries(activeTabIdByRepo)) {
+    const key = normalizeTerminalRepoKey(rawKey);
+    if (key !== '' && activeId !== '' && cleanByRepo[key]?.some((t) => t.id === activeId)) {
+      cleanActive[key] = activeId;
+    }
+  }
+  saveZodPersisted(TERMINAL_TABS_CONFIG, {
+    tabsByRepo: cleanByRepo,
+    activeTabIdByRepo: cleanActive,
+  });
 }
 
 export function resolveTabAutoTitle(tab: TerminalTab, session: TerminalSessionInfo): string | null {

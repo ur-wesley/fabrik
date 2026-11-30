@@ -1,6 +1,7 @@
 import { splitProps, type JSX } from 'solid-js';
 import { Input } from '../ui/input';
 import { SelectField } from '../ui/select';
+import { FormField } from '../ui/form-field';
 
 export interface QuickReachGroupFieldsProps {
   readonly name: string;
@@ -23,19 +24,15 @@ export function QuickReachGroupFields(props: QuickReachGroupFieldsProps): JSX.El
 
   return (
     <div class="grid grid-cols-2 gap-2.5">
-      <div class="flex flex-col gap-1">
-        <label class="text-meta" for="qr-group-name">
-          Group Name
-        </label>
+      <FormField label="Group Name" for="qr-group-name" class="flex flex-col gap-1">
         <Input
           id="qr-group-name"
           value={local.name}
           onInput={(e) => local.onChangeName(e.currentTarget.value)}
           placeholder="e.g. Binaries, Docs, Links"
         />
-      </div>
-      <div class="flex flex-col gap-1">
-        <label class="text-meta">Scope</label>
+      </FormField>
+      <FormField label="Scope" class="flex flex-col gap-1">
         <SelectField
           value={local.projectKey}
           onChange={local.onChangeProjectKey}
@@ -52,7 +49,7 @@ export function QuickReachGroupFields(props: QuickReachGroupFieldsProps): JSX.El
               : []),
           ]}
         />
-      </div>
+      </FormField>
     </div>
   );
 }

@@ -12,7 +12,18 @@ import { useAppContext } from '../../context/app-context';
 import { loadEntityPreview, type EntityPreview } from '../../lib/entity-cache';
 import type { AppEntityRef } from '../../lib/entity-links';
 import { parseEntityId, parseFabrikUri, parseFileRef } from '../../lib/entity-links';
+import { startRepoFileDrag } from '../../lib/launcher';
 import { EntityPreviewBody } from './entity-preview-body';
+
+function resolveEventElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) {
+    return target;
+  }
+  if (target instanceof Node) {
+    return target.parentElement;
+  }
+  return null;
+}
 
 function normalizeEntityKind(raw: string): AppEntityRef['kind'] {
   if (raw === 'session' || raw === 'chat') {
@@ -227,14 +238,37 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
     }
   };
 
+  const onDragStart = (event: DragEvent): void => {
+    if (!inScope(event.target)) {
+      return;
+    }
+    const element = resolveEventElement(event.target);
+    if (element === null) {
+      return;
+    }
+    const link = element.closest<HTMLElement>('a[data-entity-id], a.fabrik-entity-link');
+    if (link === null) {
+      return;
+    }
+    const parsed = refFromAnchor(link);
+    if (parsed !== null && parsed.kind === 'file') {
+      clearTimers();
+      setAnchor(null);
+      setRef(null);
+      startRepoFileDrag(event, state.currentRepo, parsed.id, parsed.id.trim().endsWith('/'));
+    }
+  };
+
   onMount(() => {
     document.addEventListener('mouseover', onOver);
     document.addEventListener('mouseout', onOut);
     document.addEventListener('click', onClick, true);
+    document.addEventListener('dragstart', onDragStart);
     onCleanup(() => {
       document.removeEventListener('mouseover', onOver);
       document.removeEventListener('mouseout', onOut);
       document.removeEventListener('click', onClick, true);
+      document.removeEventListener('dragstart', onDragStart);
     });
   });
 

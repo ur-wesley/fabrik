@@ -1,12 +1,17 @@
-import { Popover } from '@kobalte/core/popover';
 import { type JSX, Show } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
-import { GlassSheetField } from '../../components/ui/glass-sheet';
+import { FormField } from '../../components/ui/form-field';
 import { IconButton } from '../../components/ui/icon-button';
-import { PopoverBody, PopoverContent, PopoverHeader } from '../../components/ui/popover';
+import {
+  PopoverBody,
+  PopoverContent,
+  PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
 import type { GraphStatus } from '../../types/graph';
@@ -138,15 +143,18 @@ export function LookupStatusBar(props: {
             {stale()} stale
           </Badge>
         </Show>
-        <Popover>
+        <PopoverRoot>
           <FastTip label="Graph budget and node limit" triggerClass="shrink-0">
-            <Popover.Trigger
-              class="inline-flex h-7 w-auto shrink-0 cursor-pointer items-center justify-center gap-1 rounded-control bg-transparent px-2 text-muted hover:bg-panel hover:text-accent-fg outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+            <PopoverTrigger
+              as={Button}
+              variant="ghost"
+              size="sm"
               aria-label="Graph budget and node limit"
+              class="h-7 w-auto shrink-0 gap-1 px-2"
             >
               <span class="i-mdi-tune size-4" aria-hidden="true" />
               <span class="text-code leading-none tabular-nums">{budgetLabel()}</span>
-            </Popover.Trigger>
+            </PopoverTrigger>
           </FastTip>
           <PopoverContent>
             <PopoverHeader
@@ -155,7 +163,7 @@ export function LookupStatusBar(props: {
             />
             <PopoverBody>
               <p class="m-0 text-code text-muted">{'smart lookup --budget <n> --nodes <n>'}</p>
-              <GlassSheetField label="Token budget (1–16000)" for="lookup-budget">
+              <FormField label="Token budget (1–16000)" for="lookup-budget">
                 <Input
                   id="lookup-budget"
                   type="number"
@@ -166,8 +174,8 @@ export function LookupStatusBar(props: {
                   disabled={props.busy}
                   onInput={handleBudget}
                 />
-              </GlassSheetField>
-              <GlassSheetField label="Node rows (1–200)" for="lookup-nodes">
+              </FormField>
+              <FormField label="Node rows (1–200)" for="lookup-nodes">
                 <Input
                   id="lookup-nodes"
                   type="number"
@@ -178,20 +186,20 @@ export function LookupStatusBar(props: {
                   disabled={props.busy}
                   onInput={handleNodes}
                 />
-              </GlassSheetField>
-              <GlassSheetField label="Output">
+              </FormField>
+              <FormField label="Output">
                 <Checkbox
                   checked={props.snip}
                   disabled={props.busy}
                   onChange={(next) => props.onSnip(next)}
                   aria-label="Snip signatures in results"
-                  class="text-sm text-fg"
+                  class="text-body text-fg"
                   label="Snip signatures in results"
                 />
-              </GlassSheetField>
+              </FormField>
             </PopoverBody>
           </PopoverContent>
-        </Popover>
+        </PopoverRoot>
         <IconButton
           icon="i-mdi-hammer"
           label="Build graph"

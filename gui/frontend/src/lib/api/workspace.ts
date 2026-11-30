@@ -23,6 +23,8 @@ import type {
   DirectorySuggestions,
   LiveStatus,
   ProjectOverview,
+  RTKGainSummary,
+  RTKStatus,
   RecentRepo,
   RepoDirListing,
   RepoTaskDiscovery,
@@ -302,6 +304,30 @@ export const workspaceApi = {
       },
       'ClearCustomCLIPath',
       WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  checkRTK(): ResultAsync<RTKStatus, Error> {
+    return callResult<RTKStatus>(
+      async () => WorkspaceService.CheckRTK(),
+      'CheckRTK',
+      WORKSPACE_MOCK_HANDLERS.CheckRTK,
+    );
+  },
+
+  installOrUpdateRTK(): ResultAsync<RTKStatus, Error> {
+    return callResult<RTKStatus>(
+      async () => WorkspaceService.InstallOrUpdateRTK(),
+      'InstallOrUpdateRTK',
+      WORKSPACE_MOCK_HANDLERS.CheckRTK,
+    );
+  },
+
+  getRTKGain(repoPath: string): ResultAsync<RTKGainSummary, Error> {
+    return callResult<RTKGainSummary>(
+      async () => WorkspaceService.GetRTKGain(repoPath),
+      'GetRTKGain',
+      () => WORKSPACE_MOCK_HANDLERS.GetRTKGain([repoPath]),
     );
   },
 

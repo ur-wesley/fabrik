@@ -5,6 +5,8 @@ import {
   type LauncherProbeResult,
   type LauncherRunningProcess,
   type QuickReachBootstrap,
+  type QuickReachCopyConflict,
+  type QuickReachCopyResult,
   type QuickReachGroup,
   type QuickReachIconLookup,
   type QuickReachItem,
@@ -21,10 +23,27 @@ import { createInitialMockDB, type MockQuickReachDB, nowISO } from './mock-quick
 
 let db: MockQuickReachDB = createInitialMockDB();
 let mockResolvedIcons: Record<string, string> = {};
+let mockCopyCalls: {
+  readonly itemId: string;
+  readonly sources: readonly string[];
+  readonly repoPath: string;
+  readonly conflict: QuickReachCopyConflict;
+}[] = [];
+let mockConflictNames: readonly string[] = [];
 
 export function resetMockQuickReachDB(): void {
   db = createInitialMockDB();
   mockResolvedIcons = {};
+  mockCopyCalls = [];
+  mockConflictNames = [];
+}
+
+export function setMockCopyConflictsForTest(conflicts: readonly string[]): void {
+  mockConflictNames = [...conflicts];
+}
+
+export function getMockCopyCallsForTest() {
+  return [...mockCopyCalls];
 }
 
 export function setMockResolvedIconsForTest(icons: Readonly<Record<string, string>>): void {
@@ -182,6 +201,81 @@ export const QUICK_REACH_MOCK_HANDLERS = {
       last_used_at: nowISO(),
     };
     return { success: true, message: `Mock launched ${existing.label}` };
+  },
+
+  CopyToItemDir: (input: {
+    readonly itemId: string;
+    readonly sources: readonly string[];
+    readonly repoPath: string;
+    readonly conflict: QuickReachCopyConflict;
+  }): QuickReachCopyResult => {
+    const item = db.items.find((it) => it.id === input.itemId);
+    if (item === undefined) {
+      throw new Error(`Quick Reach item ${input.itemId} not found`);
+    }
+    if (item.kind !== 'dir') {
+      throw new Error(`Quick Reach item ${item.label} is not a directory`);
+    }
+    mockCopyCalls.push({
+      itemId: input.itemId,
+      sources: [...input.sources],
+      repoPath: input.repoPath,
+      conflict: input.conflict,
+    });
+    if (input.conflict === 'ask' && mockConflictNames.length > 0) {
+      return {
+        target_dir: item.target,
+        copied: 0,
+        skipped: 0,
+        failed: 0,
+        conflicts: [...mockConflictNames],
+        entries: mockConflictNames.map((name) => ({
+          source: name,
+          destination: `${item.target}/${name}`,
+          status: 'conflict',
+        })),
+      };
+    }
+    if (input.conflict === 'skip') {
+      return {
+        target_dir: item.target,
+        copied: 0,
+        skipped: input.sources.length,
+        failed: 0,
+        conflicts: [],
+        entries: input.sources.map((src) => ({
+          source: src,
+          destination: item.target,
+          status: 'skipped',
+        })),
+      };
+    }
+    const idx = db.items.findIndex((it) => it.id === input.itemId);
+    if (idx >= 0) {
+      const existing = db.items[idx];
+      if (existing !== undefined) {
+        db.items[idx] = {
+          ...existing,
+          use_count: existing.use_count + 1,
+          last_used_at: nowISO(),
+        };
+      }
+    }
+    return {
+      target_dir: item.target,
+      copied: input.sources.length,
+      skipped: 0,
+      failed: 0,
+      conflicts: [],
+      entries: input.sources.map((src) => {
+        const name = src.replaceAll('\\', '/').split('/').at(-1) ?? src;
+        return {
+          source: src,
+          destination: `${item.target}/${name}`,
+          status: 'copied',
+        };
+      }),
+    };
   },
 
   UpsertStack: (stack: QuickReachStack): QuickReachStack => {

@@ -73,7 +73,7 @@ export function Switch(props: SwitchProps): JSX.Element {
         />
         <SwitchPrimitive.Thumb
           class={cn(
-            'absolute top-0.5 left-0.5 rounded-pill bg-white shadow-sm transition-fast motion-reduce:transition-none',
+            'absolute top-0.5 left-0.5 rounded-pill bg-pop shadow-sm transition-fast motion-reduce:transition-none',
             THUMB_SIZE[size()],
             local.checked === true && THUMB_ON[size()],
           )}

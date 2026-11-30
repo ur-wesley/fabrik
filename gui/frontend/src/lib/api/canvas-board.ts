@@ -267,6 +267,17 @@ export const canvasBoardApi = {
     );
   },
 
+  canvasMoveThoughtsToBoard(
+    ids: readonly string[],
+    destBoardID: string,
+  ): ResultAsync<readonly CanvasThought[], Error> {
+    return callResult<readonly CanvasThought[]>(
+      async () => (await CanvasService.MoveThoughtsToBoard([...ids], destBoardID)) ?? [],
+      'CanvasMoveThoughtsToBoard',
+      () => CANVAS_CORE_MOCK_HANDLERS.CanvasMoveThoughtsToBoard([[...ids], destBoardID]),
+    );
+  },
+
   canvasDeleteEdge(id: string): ResultAsync<void, Error> {
     return callResult<void>(() => CanvasService.DeleteEdge(id), 'CanvasDeleteEdge', voidMock);
   },

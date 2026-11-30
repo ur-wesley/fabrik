@@ -59,9 +59,12 @@ const FILE_PATH_SEGMENT = '(?:\\.[\\w-]+|[\\w@$][\\w.-]*)';
 const FILE_PATH_WITH_DIRS = `(?:${FILE_PATH_SEGMENT}/)+${FILE_PATH_SEGMENT}`;
 const FILE_WITH_EXTENSION = `${FILE_PATH_SEGMENT}\\.(?:${FILE_EXT_ALTERNATION})`;
 const FILE_PATH_BODY = `(?:${FILE_PATH_WITH_DIRS}\\.(?:${FILE_EXT_ALTERNATION})|${FILE_WITH_EXTENSION})`;
+const FILE_DIR_TRAILING = `(?:${FILE_PATH_SEGMENT}/){2,}`;
+const FILE_DIR_MULTI_SEG = `(?:${FILE_PATH_SEGMENT}/){2,}${FILE_PATH_SEGMENT}`;
+const WINDOWS_ABS_PATH = '[A-Za-z]:[\\\\/](?:[\\w.@$-]+[\\\\/])*[\\w.@$-]+[\\\\/]?';
 
 export const FILE_REF_IN_TEXT = new RegExp(
-  `(?:^|[^\\w/@$])((?:@|\\./)?(?:${FILE_PATH_BODY}|(?:${FILE_PATH_SEGMENT}/)?(?:README|CLAUDE|AGENTS|DESIGN)\\.md|(?:${FILE_PATH_SEGMENT}/)?(?:Dockerfile(?:\\.\\w+)?|Makefile)|Taskfile\\.(?:yml|yaml)|package\\.json|go\\.mod|Cargo\\.toml))(?::(\\d+)(?::(\\d+))?)?(?![\\w/(]|\\.\\w)`,
+  `(?:^|[^\\w/@$])((?:${WINDOWS_ABS_PATH})|(?:@|\\./)?(?:${FILE_PATH_BODY}|(?:${FILE_PATH_SEGMENT}/)?(?:README|CLAUDE|AGENTS|DESIGN)\\.md|(?:${FILE_PATH_SEGMENT}/)?(?:Dockerfile(?:\\.\\w+)?|Makefile)|Taskfile\\.(?:yml|yaml)|package\\.json|go\\.mod|Cargo\\.toml|${FILE_DIR_TRAILING}|${FILE_DIR_MULTI_SEG}))(?::(\\d+)(?::(\\d+))?)?(?![\\w(]|\\.\\w)`,
   'giu',
 );
 
@@ -136,8 +139,18 @@ function pathLooksLikeFile(pathOnly: string): boolean {
   if (/\/\//u.test(normalized) || /^v\d+\.\d+/iu.test(normalized)) {
     return false;
   }
+  if (/^[A-Za-z]:\/.+/u.test(normalized)) {
+    return true;
+  }
+  const slashCount = normalized.match(/\//gu)?.length ?? 0;
+  if (normalized.endsWith('/') && slashCount >= 2) {
+    return true;
+  }
   if (/^[a-z]+\/[a-z0-9.*+-]+$/iu.test(normalized) && !normalized.includes('.')) {
     return false;
+  }
+  if (slashCount >= 2 && !/\s/u.test(normalized)) {
+    return true;
   }
   const base = normalized.split('/').pop() ?? normalized;
   if (KNOWN_ROOT_FILES.test(normalized) || KNOWN_ROOT_FILES.test(base)) {

@@ -3,10 +3,10 @@ import { cn } from '../../lib/utils';
 import { GallerySection, GalleryCell, GalleryRow } from './gallery-shared';
 
 const TEXT_SAMPLES: readonly { readonly cls: string; readonly note: string }[] = [
-  { cls: 'text-2xs', note: '9px, tiny badges only' },
-  { cls: 'text-xs', note: '12px, chrome and meta' },
-  { cls: 'text-sm', note: '13px, default content size' },
-  { cls: 'text-base', note: '14px' },
+  { cls: 'text-2xs', note: '9px, tiny badges only' }, // guard-allow no-raw-text-size: specimen intentionally contrasts legacy raw sizes with semantic utilities
+  { cls: 'text-xs', note: '12px, chrome and meta' }, // guard-allow no-raw-text-size: specimen intentionally contrasts legacy raw sizes with semantic utilities
+  { cls: 'text-sm', note: '13px, default content size' }, // guard-allow no-raw-text-size: specimen intentionally contrasts legacy raw sizes with semantic utilities
+  { cls: 'text-base', note: '14px' }, // guard-allow no-raw-text-size: specimen intentionally contrasts legacy raw sizes with semantic utilities
   { cls: 'text-body', note: '13px, default body' },
   { cls: 'text-body-strong', note: '13px, weight 500' },
   { cls: 'text-meta', note: '12px, muted secondary' },

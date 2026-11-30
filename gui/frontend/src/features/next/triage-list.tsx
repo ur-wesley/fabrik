@@ -5,7 +5,8 @@
 
 import { Button } from '../../components/ui/button';
 import { For, Show, createMemo, createSignal, onMount, onCleanup, type JSX } from 'solid-js';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { cn } from '../../lib/utils';
 import { isEditable } from '../../lib/shortcuts';
 import { Input } from '../../components/ui/input';
@@ -183,14 +184,14 @@ export function TriageList(props: TriageListProps): JSX.Element {
             class="h-6 w-36 pr-7 pl-7 text-body"
           />
           <Show when={query() !== ''}>
-            <ActionTipButton
+            <IconButton
               label="Clear filter"
-              ariaLabel="Clear filter"
+              aria-label="Clear filter"
               onClick={clearFilter}
               class="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-control text-muted hover:text-fg"
             >
               <span class="i-mdi-close size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </Show>
         </div>
         <Show when={props.dismissedCount > 0}>

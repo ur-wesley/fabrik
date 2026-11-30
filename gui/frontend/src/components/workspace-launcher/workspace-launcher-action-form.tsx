@@ -12,6 +12,7 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import { SelectField } from '../ui/select';
+import { FormField } from '../ui/form-field';
 
 export interface WorkspaceLauncherActionFormProps {
   readonly stackId: string;
@@ -252,10 +253,7 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
       </div>
 
       <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <div class="flex flex-col gap-1">
-          <label class="text-meta" for="wl-step-name">
-            Step Name
-          </label>
+        <FormField label="Step Name" for="wl-step-name" class="flex flex-col gap-1">
           <Input
             id="wl-step-name"
             value={actName()}
@@ -263,37 +261,32 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
             placeholder="e.g. Logger Dev Server"
             aria-label="Action step name"
           />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-meta">Step Type</label>
+        </FormField>
+        <FormField label="Step Type" class="flex flex-col gap-1">
           <SelectField
             value={actType()}
             onChange={(v) => applyDefaultsForType(toStackActionType(v))}
             aria-label="Action step type"
             options={ACTION_TYPE_OPTIONS}
           />
-        </div>
+        </FormField>
       </div>
 
       <Show when={actType() === 'tool'}>
-        <div class="flex flex-col gap-1">
-          <label class="text-meta">Saved Tool Preset</label>
+        <FormField label="Saved Tool Preset" class="flex flex-col gap-1">
           <SelectField
             value={actToolId()}
             onChange={setActToolId}
             aria-label="Tool preset"
             options={store.state.tools().map((t) => ({ value: t.id, label: t.name }))}
           />
-        </div>
+        </FormField>
       </Show>
 
       <Show
         when={actType() !== 'delay'}
         fallback={
-          <div class="flex flex-col gap-1">
-            <label class="text-meta" for="wl-step-delay">
-              Delay (ms)
-            </label>
+          <FormField label="Delay (ms)" for="wl-step-delay" class="flex flex-col gap-1">
             <Input
               id="wl-step-delay"
               type="number"
@@ -302,13 +295,14 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
               placeholder="e.g. 1000"
               aria-label="Delay duration in milliseconds"
             />
-          </div>
+          </FormField>
         }
       >
-        <div class="flex flex-col gap-1">
-          <label class="text-meta" for="wl-step-target">
-            {actType() === 'tool' ? 'Target Path / Argument' : 'Command or Executable'}
-          </label>
+        <FormField
+          label={actType() === 'tool' ? 'Target Path / Argument' : 'Command or Executable'}
+          for="wl-step-target"
+          class="flex flex-col gap-1"
+        >
           <div class="flex items-center gap-2">
             <Input
               id="wl-step-target"
@@ -339,15 +333,12 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
           <Show when={discoverMsg() !== ''}>
             <p class={discoverStatusClass(discoverFound())}>{discoverMsg()}</p>
           </Show>
-        </div>
+        </FormField>
       </Show>
 
       <Show when={actType() === 'binary' || actType() === 'cli' || actType() === 'tool'}>
         <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div class="flex flex-col gap-1">
-            <label class="text-meta" for="wl-step-args">
-              Arguments (optional)
-            </label>
+          <FormField label="Arguments (optional)" for="wl-step-args" class="flex flex-col gap-1">
             <Input
               id="wl-step-args"
               value={actArgs()}
@@ -356,11 +347,12 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
               aria-label="Action arguments"
               class="text-code"
             />
-          </div>
-          <div class="flex flex-col gap-1">
-            <label class="text-meta" for="wl-step-cwd">
-              Working Directory (optional)
-            </label>
+          </FormField>
+          <FormField
+            label="Working Directory (optional)"
+            for="wl-step-cwd"
+            class="flex flex-col gap-1"
+          >
             <div class="flex items-center gap-2">
               <Input
                 id="wl-step-cwd"
@@ -380,7 +372,7 @@ export function WorkspaceLauncherActionForm(props: WorkspaceLauncherActionFormPr
                 <span class="i-mdi-folder-open-outline size-4" aria-hidden="true" />
               </Button>
             </div>
-          </div>
+          </FormField>
         </div>
         <div class="flex flex-wrap items-center gap-4 pt-0.5 text-body text-fg">
           <Checkbox

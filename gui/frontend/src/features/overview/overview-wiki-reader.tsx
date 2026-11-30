@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   splitProps,
@@ -14,6 +15,7 @@ import { RichMarkdown } from '../../components/markdown/rich-markdown';
 import { Spinner } from '../../components/ui/spinner';
 import { api } from '../../lib/api';
 import { type WikiPageContent } from '../../lib/api/workspace';
+import { Progress } from '../../components/ui/progress';
 import { cn } from '../../lib/utils';
 import type { ACPModelSelection } from '../../lib/use-acp-model-selection';
 import { WikiAskPanel } from './overview-wiki-ask';
@@ -194,13 +196,15 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     }
   };
 
-  createEffect(() => {
-    void local.repo;
-    untrack(() => {
-      resetForRepo();
-      void loadWiki('index');
-    });
-  });
+  createEffect(
+    on(
+      () => local.repo,
+      () => {
+        resetForRepo();
+        void loadWiki('index');
+      },
+    ),
+  );
 
   // Publishes the breadcrumb data; the parent comes from the manifest record of this page.
   createEffect(() => {
@@ -448,10 +452,11 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
             )}
           >
             <Show when={barVisible()}>
-              <div
-                role="progressbar"
+              <Progress
+                indeterminate
+                size="xs"
                 aria-label="Loading wiki page"
-                class="sticky inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-accent"
+                class="sticky inset-x-0 top-0 z-10"
               />
             </Show>
             <div class="mx-auto w-full max-w-4xl">
@@ -466,6 +471,7 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
               >
                 <WikiSourceFiles
                   files={page()?.source_files ?? []}
+                  repo={local.repo}
                   open={sourcesOpen()}
                   onToggle={() => setSourcesOpen(!sourcesOpen())}
                   onOpenFile={local.onOpenFile}

@@ -22,6 +22,20 @@ import {
 
 export { PROVIDERS, createDefaultCanvasConfig, discoveryFor };
 
+export interface CompressionSavePatch {
+  readonly in_enabled: boolean;
+  readonly in_mode: string;
+  readonly out_enabled: boolean;
+  readonly out_mode: string;
+}
+
+export interface RtkSavePatch {
+  readonly enabled: boolean;
+  readonly auto_rewrite_workflows: boolean;
+  readonly ultra_compact: boolean;
+  readonly binary_path: string;
+}
+
 export interface SettingsConfigStore {
   readonly config: () => CanvasConfigPublic;
   readonly discovery: () => readonly CanvasACPDiscovery[] | null;
@@ -38,6 +52,8 @@ export interface SettingsConfigStore {
   ) => Promise<void>;
   readonly persistBuild: (patch: BuildOrchestrationSavePatch) => Promise<void>;
   readonly persistDecision: (patch: DecisionModelSavePatch) => Promise<void>;
+  readonly persistCompression: (patch: CompressionSavePatch) => Promise<void>;
+  readonly persistRtk: (patch: RtkSavePatch) => Promise<void>;
   readonly resetDefaults: () => Promise<void>;
 }
 
@@ -223,6 +239,53 @@ function createSettingsConfigStore(): SettingsConfigStore {
       dispatchCanvasACPConfigChanged();
     });
 
+  const persistCompression: SettingsConfigStore['persistCompression'] = (patch) =>
+    saveMachine.enqueue(async () => {
+      const base = toSaveRequest(latestConfig);
+      const req = {
+        config: {
+          ...base.config,
+          compression: {
+            in_enabled: patch.in_enabled,
+            in_mode: patch.in_mode,
+            out_enabled: patch.out_enabled,
+            out_mode: patch.out_mode,
+          },
+        },
+        api_key_updates: {},
+        clear_api_keys: {},
+      };
+      const res = await api.canvasSaveConfig(req);
+      if (res.isErr()) {
+        throw new Error(res.error.message);
+      }
+      setConfig(res.value);
+    });
+
+  const persistRtk: SettingsConfigStore['persistRtk'] = (patch) =>
+    saveMachine.enqueue(async () => {
+      const base = toSaveRequest(latestConfig);
+      const req = {
+        config: {
+          ...base.config,
+          rtk: {
+            enabled: patch.enabled,
+            auto_rewrite_workflows: patch.auto_rewrite_workflows,
+            ultra_compact: patch.ultra_compact,
+            binary_path: patch.binary_path,
+          },
+        },
+        api_key_updates: {},
+        clear_api_keys: {},
+      };
+      const res = await api.canvasSaveConfig(req);
+      if (res.isErr()) {
+        throw new Error(res.error.message);
+      }
+      setConfig(res.value);
+      dispatchCanvasACPConfigChanged();
+    });
+
   const resetDefaults = (): Promise<void> =>
     saveMachine.enqueue(async () => {
       const res = await api.canvasResetConfig();
@@ -265,6 +328,8 @@ function createSettingsConfigStore(): SettingsConfigStore {
     persistAcp,
     persistBuild,
     persistDecision,
+    persistCompression,
+    persistRtk,
     resetDefaults,
   };
 }

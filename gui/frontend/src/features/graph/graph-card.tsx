@@ -10,7 +10,7 @@ import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { writeClipboardText } from '../../lib/clipboard';
 import { cn } from '../../lib/utils';
-import type { CanvasThought } from '../../types/canvas';
+import type { CanvasEdge, CanvasThought } from '../../types/canvas';
 import { normalizeCardType } from '../../types/canvas';
 import { toast } from 'solid-sonner';
 import { parseFileRefs } from '../chats/chats-types';
@@ -20,10 +20,11 @@ import { GraphCardActions } from './graph-card-actions';
 import { GraphCardStatus, SubtreeProgressPill } from './graph-card-status';
 import { GraphNodeContextMenu } from './graph-node-context-menu';
 import { hasIssue, kindIcon, providerOf, thoughtTitle } from './graph-card-meta';
-import { recommendedPostBuildState } from './graph-tree-ops';
+import { collectSubtreeIds, recommendedPostBuildState } from './graph-tree-ops';
 
 export interface GraphCardProps {
   readonly thought: CanvasThought;
+  readonly edges?: readonly CanvasEdge[];
   readonly selected?: boolean;
   readonly multiSelected?: boolean;
   readonly connectArmed?: boolean;
@@ -45,7 +46,6 @@ export interface GraphCardProps {
   readonly onDiscuss?: (id: string) => void;
   readonly onMakeFeature?: (id: string) => void;
   readonly onSplit?: (id: string) => void;
-  readonly onTask?: (id: string) => void;
   readonly onRollup?: (id: string) => void;
   readonly onMaterialize?: (id: string) => void;
   readonly onBuild?: (id: string) => void;
@@ -69,8 +69,9 @@ export interface GraphCardProps {
  * pointerdown feedback and commit on `click` — never double-click.
  */
 export function GraphCard(props: GraphCardProps): JSX.Element {
-  const [local, others] = splitProps(props, [
+  const [local] = splitProps(props, [
     'thought',
+    'edges',
     'selected',
     'multiSelected',
     'connectArmed',
@@ -92,7 +93,6 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'onDiscuss',
     'onMakeFeature',
     'onSplit',
-    'onTask',
     'onRollup',
     'onMaterialize',
     'onBuild',
@@ -109,10 +109,12 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'onSelectSubtree',
     'copyFeedback',
   ]);
-  const kind = (): string => normalizeCardType(local.thought.kind);
+  const kindValue = (): string => normalizeCardType(local.thought.kind);
+  const title = (): string => thoughtTitle(local.thought);
   const provider = (): string | null => providerOf(local.thought);
   const multiActive = (): boolean => local.multiSelected === true;
-  const latestJob = () => local.buildSummary?.latestJob ?? null;
+  const highlighted = (): boolean => local.selected === true || multiActive();
+  const latestJob = (): CanvasQueueJob | null => local.buildSummary?.latestJob ?? null;
   const issueStatus = (): string => local.buildSummary?.issueStatus ?? '';
   const postBuild = () => recommendedPostBuildState(local.buildSummary?.jobs ?? []);
   const isFolded = (): boolean => (local.foldedCount ?? 0) > 0;
@@ -143,26 +145,14 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
       .catch(() => toast.error('Copy failed'));
   };
 
-  const handleCopyTitle = (): void => {
-    handleCopyText(thoughtTitle(local.thought), 'Title copied');
-  };
-
-  const handleCopyId = (): void => {
-    handleCopyText(local.thought.id, 'Node ID copied');
-  };
-
-  const handleCopyFileRefs = (): void => {
-    handleCopyText(parseFileRefs(local.thought.file_refs_json).join('\n'), 'File refs copied');
-  };
-
   return (
     <ContextMenuRoot>
       <ContextMenuTrigger
         as="article"
         data-thought-id={local.thought.id}
-        data-kind={kind()}
+        data-kind={kindValue()}
         data-dragging={local.dragging === true ? 'true' : 'false'}
-        aria-label={thoughtTitle(local.thought)}
+        aria-label={title()}
         aria-selected={local.selected === true}
         tabIndex={0}
         class={cn(
@@ -174,41 +164,28 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           local.dragging === true
             ? 'cursor-grabbing border-accent ring-2 ring-accent/40 shadow-lg'
             : 'cursor-grab',
-          local.selected === true && local.dragging !== true && 'border-accent ring-1 ring-accent',
-          multiActive() && local.dragging !== true && 'border-accent ring-1 ring-accent',
+          highlighted() && local.dragging !== true && 'border-accent ring-1 ring-accent',
           local.running === true &&
             local.dragging !== true &&
-            local.selected !== true &&
-            !multiActive() &&
+            !highlighted() &&
             'border-success/70 ring-1 ring-success/30',
           local.connectArmed === true && 'border-dashed border-accent',
           local.class,
         )}
-        // Right-click must not change selection: menu actions act on this
-        // card's id. Kobalte opens from the native `contextmenu` event (after
-        // this ignored handler); the global bubble-phase suppressor in
-        // `lib/native-context-menu.ts` stays the only native-menu
-        // suppression — no local listener here.
-        onContextMenu={() => undefined}
-        // Let the native `contextmenu` event fire on ContextMenu key /
-        // Shift+F10 so Kobalte opens the menu; do not synthesize or
-        // preventDefault it here.
-        onKeyDown={() => undefined}
-        {...others}
       >
         <div class="flex items-start gap-1.5">
-          <StatusDot tone={kindTone(kind())} class="mt-1" />
+          <StatusDot tone={kindTone(kindValue())} class="mt-1" />
           <span
-            class={cn('mt-0.5 size-4 shrink-0 text-muted', kindIcon(kind()))}
+            class={cn('mt-0.5 size-4 shrink-0 text-muted', kindIcon(kindValue()))}
             aria-hidden="true"
           />
           <RowButton
             onClick={handleSelect}
-            aria-label={`Select ${thoughtTitle(local.thought)}`}
+            aria-label={`Select ${title()}`}
             class="min-w-0 flex-1 text-body-strong leading-snug hover:bg-transparent hover:text-accent-text active:text-accent-text"
           >
-            <TruncateTooltip title={thoughtTitle(local.thought)} triggerClass="block truncate">
-              {thoughtTitle(local.thought)}
+            <TruncateTooltip title={title()} triggerClass="block truncate">
+              {title()}
             </TruncateTooltip>
           </RowButton>
           <Show when={local.running === true}>
@@ -250,8 +227,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           </Show>
         </div>
         <div class="flex flex-wrap items-center gap-1">
-          <Badge variant={toneBadgeVariant(kindTone(kind()))} class="shrink-0 capitalize">
-            {kind()}
+          <Badge variant={toneBadgeVariant(kindTone(kindValue()))} class="shrink-0 capitalize">
+            {kindValue()}
           </Badge>
           <Show when={provider() !== null}>
             <span class="inline-flex shrink-0 items-center gap-1 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
@@ -338,7 +315,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
         />
         <GraphCardActions
           thought={local.thought}
-          kind={kind()}
+          kind={kindValue()}
           postBuild={postBuild()}
           latestJob={latestJob()}
           hasDoneCandidate={local.doneCandidate !== undefined}
@@ -360,7 +337,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
         />
       </ContextMenuTrigger>
       <GraphNodeContextMenu
-        kind={kind()}
+        kind={kindValue()}
         callbacks={{
           onOpenChat:
             local.onOpenChat === undefined ? undefined : () => local.onOpenChat?.(local.thought.id),
@@ -374,8 +351,57 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
             local.onSplit === undefined ? undefined : () => local.onSplit?.(local.thought.id),
           onRollup:
             local.onRollup === undefined ? undefined : () => local.onRollup?.(local.thought.id),
+          onMaterialize:
+            local.onMaterialize === undefined
+              ? undefined
+              : () => local.onMaterialize?.(local.thought.id),
+          onBuild:
+            local.onBuild === undefined ? undefined : () => local.onBuild?.(local.thought.id),
+          onVerify:
+            local.onVerify === undefined ? undefined : () => local.onVerify?.(local.thought.id),
+          onDebugFailed:
+            local.onDebugFailed === undefined
+              ? undefined
+              : () => local.onDebugFailed?.(local.thought.id),
+          onOpenGantt:
+            local.onOpenGantt === undefined
+              ? undefined
+              : () => local.onOpenGantt?.(local.thought.id),
+          onSelectSubtree:
+            local.onSelectSubtree === undefined
+              ? undefined
+              : () =>
+                  local.onSelectSubtree?.(collectSubtreeIds(local.edges ?? [], local.thought.id)),
+          onToggleFold:
+            local.onToggleFold === undefined
+              ? undefined
+              : () => local.onToggleFold?.(local.thought.id),
+          onCopyTitle:
+            local.thought.title.trim() === ''
+              ? undefined
+              : () => handleCopyText(title(), 'Title copied'),
+          onCopyId: () => handleCopyText(local.thought.id, 'Node ID copied'),
+          onCopyFileRefs: () =>
+            handleCopyText(
+              parseFileRefs(local.thought.file_refs_json).join('\n'),
+              'File refs copied',
+            ),
+          onShipArchive:
+            local.onShipArchive === undefined
+              ? undefined
+              : () => local.onShipArchive?.(local.thought.id),
+          onArchiveTree:
+            local.onArchiveTree === undefined
+              ? undefined
+              : () => local.onArchiveTree?.(local.thought.id),
           onDelete:
             local.onDelete === undefined ? undefined : () => local.onDelete?.(local.thought.id),
+        }}
+        context={{
+          hasIssue: hasIssue(local.thought),
+          hasChildren: local.hasChildren,
+          totalJobs: local.buildSummary?.totalJobs ?? 0,
+          folded: isFolded(),
         }}
       />
     </ContextMenuRoot>

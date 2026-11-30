@@ -13,6 +13,8 @@ export interface BuildCheckResult {
  * BuildResult is the `fabrik graph build --json` result (v3).
  */
 export interface BuildResult {
+    "langs"?: { [_ in string]?: LangStats | null } | null;
+    "warns"?: string[] | null;
     "files": number;
     "parsed": number;
     "skipped": number;
@@ -20,35 +22,33 @@ export interface BuildResult {
     "edges": number;
     "unresolved_calls": number;
     "ambiguous_edges": number;
-    "langs"?: { [_ in string]?: LangStats | null } | null;
-    "warns"?: string[] | null;
+    "jobs"?: number;
     "fresh"?: boolean;
     "full"?: boolean;
-    "jobs"?: number;
 }
 
 /**
  * C360Community carries the context360 symbol's community top members.
  */
 export interface C360Community {
-    "id": number;
     "label": string;
-    "size": number;
     "members": CompactNode[] | null;
+    "id": number;
+    "size": number;
 }
 
 /**
  * C360Extra is the symbol bundle of `graph context360`.
  */
 export interface C360Extra {
+    "community"?: C360Community | null;
+    "snippets"?: { [_ in string]?: string } | null;
     "file": CompactNode[] | null;
     "callers": CompactNode[] | null;
     "callees": CompactNode[] | null;
     "imports": string[] | null;
-    "community"?: C360Community | null;
     "processes": C360Process[] | null;
     "routes": C360Route[] | null;
-    "snippets"?: { [_ in string]?: string } | null;
     "stale_warn"?: boolean;
 }
 
@@ -65,10 +65,10 @@ export interface C360Process {
  * C360Result is the `fabrik graph context360 --json` result.
  */
 export interface C360Result {
-    "symbol": GraphFullNode;
+    "extra": C360Extra;
     "nodes": CompactNode[] | null;
     "edges": EdgeTuple[] | null;
-    "extra": C360Extra;
+    "symbol": GraphFullNode;
     "budget": TrimBudget;
 }
 
@@ -88,8 +88,8 @@ export interface CompactNode {
     "id": string;
     "kind": string;
     "path": string;
-    "line": number;
     "sig"?: string;
+    "line": number;
 }
 
 /**
@@ -127,8 +127,8 @@ export interface DetectChangesResult {
  * DetectCommunity is one community touched by `graph detect-changes`.
  */
 export interface DetectCommunity {
-    "id": number;
     "label": string;
+    "id": number;
 }
 
 /**
@@ -161,11 +161,11 @@ export type EdgeTuple = string[];
  */
 export interface GodEntry {
     "id": string;
+    "reason": string;
     "pr": number;
     "in": number;
     "out": number;
     "community"?: number;
-    "reason": string;
 }
 
 /**
@@ -196,9 +196,9 @@ export interface GraphFullNode {
     "path": string;
     "signature"?: string;
     "lang": string;
+    "doc"?: string;
     "line": number;
     "endline"?: number;
-    "doc"?: string;
     "community"?: number;
     "pagerank"?: number;
     "godnode"?: number;
@@ -208,27 +208,27 @@ export interface GraphFullNode {
  * GraphStatus is the `fabrik graph status --json` result (v3).
  */
 export interface GraphStatus {
-    "indexed": boolean;
+    "last_build"?: string;
     "schema_version"?: number;
-    "needs_fresh"?: boolean;
     "files"?: number;
     "symbols"?: number;
     "edges"?: number;
-    "fts_ok"?: boolean;
     "stale_files"?: number;
-    "stale"?: boolean;
-    "last_build"?: string;
     "communities"?: number;
     "processes"?: number;
+    "indexed": boolean;
+    "needs_fresh"?: boolean;
+    "fts_ok"?: boolean;
+    "stale"?: boolean;
 }
 
 /**
  * ImpactDepth is one depth bucket of `graph impact`.
  */
 export interface ImpactDepth {
+    "nodes": ImpactNode[] | null;
     "depth": number;
     "count": number;
-    "nodes": ImpactNode[] | null;
 }
 
 /**
@@ -247,8 +247,8 @@ export interface ImpactNode {
     "id": string;
     "kind": string;
     "path": string;
-    "line": number;
     "sig"?: string;
+    "line": number;
     "amb"?: number;
     "pr"?: number;
 }
@@ -258,11 +258,11 @@ export interface ImpactNode {
  */
 export interface ImpactResult {
     "symbol": string;
-    "total": number;
     "nodes": CompactNode[] | null;
     "edges": EdgeTuple[] | null;
     "extra": ImpactExtra;
     "budget": TrimBudget;
+    "total": number;
 }
 
 /**
@@ -281,10 +281,10 @@ export interface LangStats {
  */
 export interface RenameExtra {
     "symbol": string;
-    "files_touched": number;
-    "occurrences": RenameOccurrence[] | null;
     "refused"?: string;
+    "occurrences": RenameOccurrence[] | null;
     "callers"?: CompactNode[] | null;
+    "files_touched": number;
     "stale_warn"?: boolean;
 }
 
@@ -293,8 +293,8 @@ export interface RenameExtra {
  */
 export interface RenameOccurrence {
     "path": string;
-    "line": number;
     "conf": string;
+    "line": number;
     "amb"?: number;
 }
 
@@ -322,8 +322,8 @@ export interface RepairResult {
  * RouteExtra carries the route rows of `graph route-map`.
  */
 export interface RouteExtra {
-    "routes": RouteRow[] | null;
     "hint"?: string;
+    "routes": RouteRow[] | null;
     "stale_warn"?: boolean;
 }
 
@@ -352,16 +352,16 @@ export interface RouteRow {
  * SmartCommunity is the community block inside a smart answer group.
  */
 export interface SmartCommunity {
-    "id": number;
     "label": string;
+    "id": number;
 }
 
 /**
  * SmartExtra carries the grouped answer of `graph smart`.
  */
 export interface SmartExtra {
-    "groups": SmartGroup[] | null;
     "snippets"?: { [_ in string]?: string } | null;
+    "groups": SmartGroup[] | null;
     "stale_warn"?: boolean;
 }
 
@@ -381,9 +381,9 @@ export interface SmartNode {
     "id": string;
     "kind": string;
     "path": string;
-    "line": number;
     "sig"?: string;
     "why": string;
+    "line": number;
     "pr": number;
     "community"?: number;
 }
@@ -412,8 +412,8 @@ export interface SmartResult {
  * SnapshotCommunity is a community cluster in the whole-repo snapshot.
  */
 export interface SnapshotCommunity {
-    "id": number;
     "label": string;
+    "id": number;
     "size": number;
     "x": number;
     "y": number;
@@ -437,8 +437,8 @@ export interface SnapshotNode {
     "name"?: string;
     "kind": string;
     "path"?: string;
-    "line"?: number;
     "lang"?: string;
+    "line"?: number;
     "comm"?: number;
     "pr"?: number;
     "god"?: number;
@@ -483,10 +483,10 @@ export interface SnapshotStats {
  * TraceExtra carries the path chains of `graph trace`.
  */
 export interface TraceExtra {
-    "found": boolean;
+    "nearest"?: TraceNearest | null;
     "chain"?: TraceStep[] | null;
     "alt"?: TraceStep[] | null;
-    "nearest"?: TraceNearest | null;
+    "found": boolean;
     "stale_warn"?: boolean;
 }
 
@@ -520,8 +520,8 @@ export interface TraceResult {
  * TraceStep is one node step of a `graph trace` chain.
  */
 export interface TraceStep {
-    "node": CompactNode;
     "via"?: TraceHop | null;
+    "node": CompactNode;
 }
 
 /**

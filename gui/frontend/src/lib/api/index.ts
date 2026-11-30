@@ -2,6 +2,7 @@ import { canvasBoardApi } from './canvas-board';
 import { canvasChatApi } from './canvas-chat';
 import { canvasThinkDecideApi } from './canvas-think-decide';
 import { graphApi } from './graph';
+import { guiStateApi } from './gui-state';
 import { homeApi } from './home';
 import { issuesMemoryApi } from './issues-memory';
 import { notificationsApi } from './notifications';
@@ -29,6 +30,13 @@ export type {
   CanvasNotificationInput,
   CanvasNotificationScope,
 } from './notifications';
+export {
+  GUI_EVENT_SETTINGS_CHANGED,
+  createDefaultUserSettings,
+  type GuiBootstrapPayload,
+  type LegacyImportPayload,
+  type UserSettings,
+} from './gui-state';
 
 export const api = {
   ...workspaceApi,
@@ -42,4 +50,5 @@ export const api = {
   ...quickReachApi,
   ...homeApi,
   ...notificationsApi,
+  ...guiStateApi,
 };

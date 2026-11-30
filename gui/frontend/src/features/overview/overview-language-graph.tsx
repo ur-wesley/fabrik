@@ -4,6 +4,15 @@ import { RowButton } from '../../components/ui/row-button';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import { Tooltip } from '../../components/ui/tooltip';
 import { SectionLabel } from '../../components/ui/section-label';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table';
 import { cn } from '../../lib/utils';
 import type {
   ProjectLanguageStat,
@@ -31,7 +40,6 @@ interface BarSegment {
 
 const MAX_LOC_BAR_SEGMENTS = 7;
 const MIN_LOC_BAR_PERCENT = 0.5;
-const OTHER_BAR_COLOR = '#8B949E';
 
 function formatLangTooltip(lang: ProjectLanguageStat): string {
   const fileWord = lang.files === 1 ? 'file' : 'files';
@@ -41,6 +49,16 @@ function formatLangTooltip(lang: ProjectLanguageStat): string {
 function formatLocTooltip(stat: ProjectLocStat): string {
   const fileWord = stat.files === 1 ? 'file' : 'files';
   return `${stat.language}: ${stat.percent.toFixed(1)}% · ${stat.code.toLocaleString()} code · ${stat.comments.toLocaleString()} cmts · ${stat.blanks.toLocaleString()} blanks (${stat.files.toLocaleString()} ${fileWord})`;
+}
+
+/**
+ * The aggregated "Other" slice has no backend color, so it renders with the
+ * semantic `bg-muted/50` class instead of a hardcoded hex. Backend-provided
+ * language colors stay as inline styles (data, not theme); an empty string
+ * there also falls back to the same semantic class.
+ */
+function isFallbackSegmentColor(color: string): boolean {
+  return color === '';
 }
 
 function buildLocBarSegments(items: readonly ProjectLocStat[]): readonly BarSegment[] {
@@ -75,7 +93,7 @@ function buildLocBarSegments(items: readonly ProjectLocStat[]): readonly BarSegm
     const fileWord = otherFiles === 1 ? 'file' : 'files';
     primary.push({
       language: 'Other',
-      color: OTHER_BAR_COLOR,
+      color: '',
       percent: otherPercent,
       tooltip: `Other: ${otherPercent.toFixed(1)}% · ${otherCode.toLocaleString()} code · ${otherComments.toLocaleString()} cmts · ${otherBlanks.toLocaleString()} blanks (${otherFiles.toLocaleString()} ${fileWord})`,
     });
@@ -235,8 +253,13 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
                 content={
                   <span class="inline-flex items-center gap-1.5">
                     <span
-                      class="size-2 shrink-0 rounded-pill"
-                      style={{ 'background-color': seg.color }}
+                      class={cn(
+                        'size-2 shrink-0 rounded-pill',
+                        isFallbackSegmentColor(seg.color) && 'bg-muted/50',
+                      )}
+                      style={
+                        isFallbackSegmentColor(seg.color) ? {} : { 'background-color': seg.color }
+                      }
                       aria-hidden="true"
                     />
                     <span>{seg.tooltip}</span>
@@ -246,6 +269,7 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
                 triggerClass={cn(
                   'h-full min-w-1 cursor-pointer transition-opacity focus:outline-none',
                   segmentDimClass(hoveredLang(), seg.language),
+                  isFallbackSegmentColor(seg.color) && 'bg-muted/50',
                 )}
                 triggerProps={{
                   type: 'button',
@@ -258,7 +282,7 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
                   style: {
                     width: `${seg.percent}%`,
                     'flex-grow': String(Math.max(seg.percent, 0.5)),
-                    'background-color': seg.color,
+                    ...(isFallbackSegmentColor(seg.color) ? {} : { 'background-color': seg.color }),
                   },
                 }}
               >
@@ -288,8 +312,15 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
                     >
                       <span class="flex min-w-0 items-center gap-1.5">
                         <span
-                          class="size-2 shrink-0 rounded-pill"
-                          style={{ 'background-color': lang.color }}
+                          class={cn(
+                            'size-2 shrink-0 rounded-pill',
+                            isFallbackSegmentColor(lang.color) && 'bg-muted/50',
+                          )}
+                          style={
+                            isFallbackSegmentColor(lang.color)
+                              ? {}
+                              : { 'background-color': lang.color }
+                          }
                           aria-hidden="true"
                         />
                         <span class="truncate text-body-strong text-fg">{lang.language}</span>
@@ -305,36 +336,21 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
           }
         >
           <div class="w-full overflow-x-auto">
-            <table
-              aria-label="Tokei lines of code breakdown"
-              class="w-full border-collapse text-dense"
-            >
-              <thead>
-                <tr class="border-b border-line text-left text-muted">
-                  <th scope="col" class="py-1 pr-2 font-medium">
-                    Language
-                  </th>
-                  <th scope="col" class="px-1.5 py-1 text-right font-medium">
-                    Files
-                  </th>
-                  <th scope="col" class="px-1.5 py-1 text-right font-medium">
-                    Lines
-                  </th>
-                  <th scope="col" class="px-1.5 py-1 text-right font-medium text-fg">
-                    Code
-                  </th>
-                  <th scope="col" class="px-1.5 py-1 text-right font-medium">
-                    Cmts
-                  </th>
-                  <th scope="col" class="py-1 pl-1.5 text-right font-medium">
-                    Blanks
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line/60">
+            <Table aria-label="Tokei lines of code breakdown" class="text-dense">
+              <TableHeader>
+                <TableRow>
+                  <TableHead class="py-1 pr-2 font-medium">Language</TableHead>
+                  <TableHead class="px-1.5 py-1 text-right font-medium">Files</TableHead>
+                  <TableHead class="px-1.5 py-1 text-right font-medium">Lines</TableHead>
+                  <TableHead class="px-1.5 py-1 text-right font-medium text-fg">Code</TableHead>
+                  <TableHead class="px-1.5 py-1 text-right font-medium">Cmts</TableHead>
+                  <TableHead class="py-1 pl-1.5 text-right font-medium">Blanks</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 <For each={locLanguages()}>
                   {(stat) => (
-                    <tr
+                    <TableRow
                       data-loc-row={stat.language}
                       onMouseEnter={() => setHoveredLang(stat.language)}
                       onMouseLeave={() => setHoveredLang(null)}
@@ -343,58 +359,65 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
                         segmentDimClass(hoveredLang(), stat.language),
                       )}
                     >
-                      <td class="max-w-28 py-1 pr-2">
+                      <TableCell class="max-w-28 py-1 pr-2">
                         <FastTip label={formatLocTooltip(stat)} triggerClass="w-full">
                           <span class="flex min-w-0 items-center gap-1.5">
                             <span
-                              class="size-2 shrink-0 rounded-pill"
-                              style={{ 'background-color': stat.color }}
+                              class={cn(
+                                'size-2 shrink-0 rounded-pill',
+                                isFallbackSegmentColor(stat.color) && 'bg-muted/50',
+                              )}
+                              style={
+                                isFallbackSegmentColor(stat.color)
+                                  ? {}
+                                  : { 'background-color': stat.color }
+                              }
                               aria-hidden="true"
                             />
                             <span class="truncate font-medium text-fg">{stat.language}</span>
                           </span>
                         </FastTip>
-                      </td>
-                      <td class="tnum px-1.5 py-1 text-right font-mono text-muted">
+                      </TableCell>
+                      <TableCell class="tnum px-1.5 py-1 text-right font-mono text-muted">
                         {stat.files.toLocaleString()}
-                      </td>
-                      <td class="tnum px-1.5 py-1 text-right font-mono text-muted">
+                      </TableCell>
+                      <TableCell class="tnum px-1.5 py-1 text-right font-mono text-muted">
                         {stat.lines.toLocaleString()}
-                      </td>
-                      <td class="tnum px-1.5 py-1 text-right font-mono font-medium text-fg">
+                      </TableCell>
+                      <TableCell class="tnum px-1.5 py-1 text-right font-mono font-medium text-fg">
                         {stat.code.toLocaleString()}
-                      </td>
-                      <td class="tnum px-1.5 py-1 text-right font-mono text-muted">
+                      </TableCell>
+                      <TableCell class="tnum px-1.5 py-1 text-right font-mono text-muted">
                         {stat.comments.toLocaleString()}
-                      </td>
-                      <td class="tnum py-1 pl-1.5 text-right font-mono text-muted">
+                      </TableCell>
+                      <TableCell class="tnum py-1 pl-1.5 text-right font-mono text-muted">
                         {stat.blanks.toLocaleString()}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )}
                 </For>
-              </tbody>
-              <tfoot>
-                <tr class="border-t border-line font-semibold text-fg">
-                  <td class="py-1.5 pr-2">Total</td>
-                  <td class="tnum px-1.5 py-1.5 text-right font-mono">
+              </TableBody>
+              <TableFooter>
+                <TableRow class="border-t border-line font-semibold text-fg">
+                  <TableCell class="py-1.5 pr-2">Total</TableCell>
+                  <TableCell class="tnum px-1.5 py-1.5 text-right font-mono">
                     {locTotal().files.toLocaleString()}
-                  </td>
-                  <td class="tnum px-1.5 py-1.5 text-right font-mono">
+                  </TableCell>
+                  <TableCell class="tnum px-1.5 py-1.5 text-right font-mono">
                     {locTotal().lines.toLocaleString()}
-                  </td>
-                  <td class="tnum px-1.5 py-1.5 text-right font-mono">
+                  </TableCell>
+                  <TableCell class="tnum px-1.5 py-1.5 text-right font-mono">
                     {locTotal().code.toLocaleString()}
-                  </td>
-                  <td class="tnum px-1.5 py-1.5 text-right font-mono text-muted">
+                  </TableCell>
+                  <TableCell class="tnum px-1.5 py-1.5 text-right font-mono text-muted">
                     {locTotal().comments.toLocaleString()}
-                  </td>
-                  <td class="tnum py-1.5 pl-1.5 text-right font-mono text-muted">
+                  </TableCell>
+                  <TableCell class="tnum py-1.5 pl-1.5 text-right font-mono text-muted">
                     {locTotal().blanks.toLocaleString()}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+                  </TableCell>
+                </TableRow>
+              </TableFooter>
+            </Table>
           </div>
         </Show>
 

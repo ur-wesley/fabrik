@@ -4,7 +4,13 @@
  */
 
 import { StatusDot } from '../../components/ui/status-dot';
-import { issueStatusTone, priorityTone, toneTextClass } from '../../lib/status-tone';
+import {
+  issueStatusTone,
+  priorityTone,
+  runStatusTone,
+  toneTextClass,
+  toneTintClass,
+} from '../../lib/status-tone';
 import { For, Show, type JSX } from 'solid-js';
 import {
   columnVisibilityFeature,
@@ -18,6 +24,15 @@ import {
 import { cn } from '../../lib/utils';
 import { isEditable } from '../../lib/shortcuts';
 import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
@@ -52,16 +67,6 @@ const taskFeatures = tableFeatures({
 
 const columnHelper = createColumnHelper<typeof taskFeatures, Issue>();
 
-function tableJobPillClass(status: string): string {
-  if (status === 'running') {
-    return 'border-success/50 bg-success-bg text-success';
-  }
-  if (status === 'failed' || status === 'error') {
-    return 'border-danger/40 bg-danger-bg text-danger';
-  }
-  return 'border-line bg-panel text-muted hover:text-fg';
-}
-
 function ActionCell(props: {
   readonly issue: Issue;
   readonly hasBoard: boolean;
@@ -78,8 +83,9 @@ function ActionCell(props: {
       <Show when={props.latestJob}>
         {(job) => (
           <FastTip label={`Open ${job().kind} build (${job().status}) in Tracker`}>
-            {/* guard-allow raw-button: inline icon link in a draggable row; stopPropagation keeps the drag */}
-            <button
+            <Button
+              size="sm"
+              variant="secondary"
               type="button"
               aria-label="Open build in Tracker"
               onPointerDown={(event) => event.stopPropagation()}
@@ -88,13 +94,13 @@ function ActionCell(props: {
                 props.onOpenJob?.(job().id);
               }}
               class={cn(
-                'inline-flex h-5 cursor-pointer items-center gap-1 rounded-pill border px-1.5 text-dense capitalize transition-colors hover:border-accent',
-                tableJobPillClass(job().status),
+                'h-5 gap-1 border border-line px-1.5 text-dense capitalize',
+                toneTintClass(runStatusTone(job().status)),
               )}
             >
               <span class="i-mdi-pulse size-3" aria-hidden="true" />
               <span>{job().status}</span>
-            </button>
+            </Button>
           </FastTip>
         )}
       </Show>
@@ -264,23 +270,23 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
       onKeyDown={handleKeyDown}
       aria-label="Task table — J/K move highlight, Enter opens"
     >
-      <table class="w-full border-collapse text-left">
-        <thead class="sticky top-0 z-[1] bg-sunken">
+      <Table>
+        <TableHeader>
           <For each={table.getHeaderGroups()}>
             {(group) => (
-              <tr class="border-b border-line-subtle">
+              <TableRow>
                 <For each={group.headers}>
                   {(header) => (
-                    <th class="px-2 py-1.5 text-label">
+                    <TableHead>
                       {flexRender(header.column.columnDef.header, header.getContext())}
-                    </th>
+                    </TableHead>
                   )}
                 </For>
-              </tr>
+              </TableRow>
             )}
           </For>
-        </thead>
-        <tbody>
+        </TableHeader>
+        <TableBody>
           <For each={table.getRowModel().rows}>
             {(row) => {
               const issue = row.original;
@@ -304,9 +310,9 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
                   >
                     <For each={row.getVisibleCells()}>
                       {(cell) => (
-                        <td class="max-w-64 px-2 py-1.5">
+                        <TableCell class="max-w-64">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
+                        </TableCell>
                       )}
                     </For>
                   </ContextMenuTrigger>
@@ -324,8 +330,8 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
               );
             }}
           </For>
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {props.issues.length === 0 && (
         <p class="px-2 py-10 text-center text-dense text-muted">
           No issues — pick a repo or adjust filters.

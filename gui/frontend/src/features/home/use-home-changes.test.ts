@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { STORAGE_HOME_DISMISSED_CHANGESETS_KEY } from '../../core/constants';
+import { removeKey } from '../../core/storage';
 import type { HomeChangeSet } from '../../types/home';
-import { failedChangeLines, isRecentlyApplied, splitChangeSets } from './use-home-changes';
+import {
+  failedChangeLines,
+  isRecentlyApplied,
+  loadDismissedChangeSetIds,
+  saveDismissedChangeSetIds,
+  splitChangeSets,
+} from './use-home-changes';
 
 const NOW = Date.parse('2026-11-29T10:05:00Z');
 
@@ -134,5 +142,33 @@ describe('splitChangeSets', () => {
     const out = splitChangeSets([pending, recent, old, undone], NOW);
     expect(out.pending.map((c) => c.id)).toEqual(['cs_p']);
     expect(out.recent.map((c) => c.id)).toEqual(['cs_x']);
+  });
+
+  test('excludes dismissed ids from recent without affecting pending', () => {
+    const recent = set([
+      {
+        op: 'quickreach.add',
+        summary: 'Add Cursor',
+        risk: 'additive',
+        status: 'applied',
+        undo: { op: 'quickreach.remove' },
+      },
+    ]);
+    const other = { ...recent, id: 'cs_keep' };
+    const out = splitChangeSets([recent, other], NOW, new Set(['cs_x']));
+    expect(out.recent.map((c) => c.id)).toEqual(['cs_keep']);
+  });
+});
+
+describe('dismissed change sets storage', () => {
+  test('round-trips dismissed change set ids and clears storage when empty', () => {
+    removeKey(STORAGE_HOME_DISMISSED_CHANGESETS_KEY);
+    expect(loadDismissedChangeSetIds().size).toBe(0);
+
+    saveDismissedChangeSetIds(new Set(['cs_1', 'cs_2']));
+    expect(loadDismissedChangeSetIds()).toEqual(new Set(['cs_1', 'cs_2']));
+
+    saveDismissedChangeSetIds(new Set());
+    expect(loadDismissedChangeSetIds().size).toBe(0);
   });
 });

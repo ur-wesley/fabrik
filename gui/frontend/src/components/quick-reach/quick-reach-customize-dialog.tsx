@@ -23,6 +23,7 @@ import {
 } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { SelectField } from '../ui/select';
+import { FormField } from '../ui/form-field';
 import { QuickReachAppearanceFields } from './quick-reach-appearance-fields';
 import { QuickReachBundleBody } from './quick-reach-bundle-body';
 import { QuickReachGroupFields } from './quick-reach-group-fields';
@@ -273,7 +274,7 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
           <DialogTitle>{titleText()}</DialogTitle>
         </DialogHeader>
 
-        <DialogBody class="flex flex-col gap-3 p-4 text-sm">
+        <DialogBody class="flex flex-col gap-3 p-4 text-body">
           <Show when={local.target?.mode === 'bundle'}>
             <QuickReachBundleBody
               bundleJson={bundleJson()}
@@ -284,46 +285,42 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
 
           <Show when={local.target?.mode === 'item'}>
             <div class="grid grid-cols-2 gap-2.5">
-              <div class="flex flex-col gap-1">
-                <label class="text-meta" for="qr-item-label">
-                  Label
-                </label>
+              <FormField label="Label" for="qr-item-label" class="flex flex-col gap-1">
                 <Input
                   id="qr-item-label"
                   value={label()}
                   onInput={(e) => setLabel(e.currentTarget.value)}
                   placeholder="Display name"
                 />
-              </div>
-              <div class="flex flex-col gap-1">
-                <label class="text-meta">Kind</label>
+              </FormField>
+              <FormField label="Kind" class="flex flex-col gap-1">
                 <SelectField
                   value={kind()}
                   onChange={(v) => setKind(toQuickReachKind(v))}
                   aria-label="Shortcut kind"
                   options={KIND_OPTIONS}
                 />
-              </div>
+              </FormField>
             </div>
 
             <Show
               when={kind() !== 'stack'}
               fallback={
-                <div class="flex flex-col gap-1">
-                  <label class="text-meta">Workspace Stack</label>
+                <FormField label="Workspace Stack" class="flex flex-col gap-1">
                   <SelectField
                     value={stackId()}
                     onChange={setStackId}
                     aria-label="Target workspace stack"
                     options={store.state.stacks().map((s) => ({ value: s.id, label: s.name }))}
                   />
-                </div>
+                </FormField>
               }
             >
-              <div class="flex flex-col gap-1">
-                <label class="text-meta" for="qr-item-target">
-                  {targetFieldLabel(kind())}
-                </label>
+              <FormField
+                label={targetFieldLabel(kind())}
+                for="qr-item-target"
+                class="flex flex-col gap-1"
+              >
                 <div class="flex items-center gap-1.5">
                   <Input
                     id="qr-item-target"
@@ -350,15 +347,12 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
                 <Show when={discoverMsg() !== ''}>
                   <p class="text-meta">{discoverMsg()}</p>
                 </Show>
-              </div>
+              </FormField>
             </Show>
 
             <Show when={kind() === 'binary' || kind() === 'command'}>
               <div class="grid grid-cols-2 gap-2.5">
-                <div class="flex flex-col gap-1">
-                  <label class="text-meta" for="qr-item-args">
-                    Arguments
-                  </label>
+                <FormField label="Arguments" for="qr-item-args" class="flex flex-col gap-1">
                   <Input
                     id="qr-item-args"
                     value={args()}
@@ -366,11 +360,8 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
                     placeholder="Optional CLI flags / ${VAR}"
                     class="text-code"
                   />
-                </div>
-                <div class="flex flex-col gap-1">
-                  <label class="text-meta" for="qr-item-cwd">
-                    Working Directory
-                  </label>
+                </FormField>
+                <FormField label="Working Directory" for="qr-item-cwd" class="flex flex-col gap-1">
                   <Input
                     id="qr-item-cwd"
                     value={workingDir()}
@@ -378,13 +369,12 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
                     placeholder="Default: binary dir or repo"
                     class="text-code"
                   />
-                </div>
+                </FormField>
               </div>
             </Show>
 
             <div class="grid grid-cols-2 gap-2.5">
-              <div class="flex flex-col gap-1">
-                <label class="text-meta">Group</label>
+              <FormField label="Group" class="flex flex-col gap-1">
                 <SelectField
                   value={groupId()}
                   onChange={setGroupId}
@@ -394,9 +384,8 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
                     ...store.state.groups().map((g) => ({ value: g.id, label: g.name })),
                   ]}
                 />
-              </div>
-              <div class="flex flex-col gap-1">
-                <label class="text-meta">Scope</label>
+              </FormField>
+              <FormField label="Scope" class="flex flex-col gap-1">
                 <SelectField
                   value={projectKey()}
                   onChange={setProjectKey}
@@ -413,19 +402,18 @@ export function QuickReachCustomizeDialog(props: QuickReachCustomizeDialogProps)
                       : []),
                   ]}
                 />
-              </div>
+              </FormField>
             </div>
 
             <div class="grid grid-cols-2 gap-2.5">
-              <div class="flex flex-col gap-1">
-                <label class="text-meta">Click Action</label>
+              <FormField label="Click Action" class="flex flex-col gap-1">
                 <SelectField
                   value={openWith()}
                   onChange={(v) => setOpenWith(toQuickReachOpenWith(v))}
                   aria-label="Click open action"
                   options={OPEN_WITH_OPTIONS}
                 />
-              </div>
+              </FormField>
               <div class="flex items-end pb-1">
                 <Checkbox
                   size="sm"

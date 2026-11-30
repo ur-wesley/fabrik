@@ -866,7 +866,7 @@ describe('OverviewWikiReader reading surface', () => {
       await flushUi();
       expect(toggle?.getAttribute('aria-expanded')).toBe('true');
 
-      const chip = Array.from(host.querySelectorAll('button')).find(
+      const chip = Array.from(host.querySelectorAll<HTMLElement>('button, [role="button"]')).find(
         (b) => (b.textContent ?? '').trim() === 'cli/internal/wiki/types.go',
       );
       expect(chip).toBeDefined();

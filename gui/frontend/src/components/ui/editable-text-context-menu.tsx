@@ -1,6 +1,7 @@
 import { createMemo, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { readClipboardText, writeClipboardText } from '../../lib/clipboard';
+import { trackSignals } from '../../lib/utils';
 import {
   applyTextInsertion,
   editableActionState,
@@ -40,7 +41,7 @@ function describeFailure(action: 'cut' | 'copy' | 'paste', err: unknown): string
  */
 export function EditableTextMenuItems(props: EditableTextMenuItemsProps): JSX.Element {
   const state = createMemo((): EditableActionState => {
-    void props.rev;
+    trackSignals(props.rev);
     const target = props.target();
     if (target === null) {
       return NO_ACTIONS;

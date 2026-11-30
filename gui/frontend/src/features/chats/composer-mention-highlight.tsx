@@ -23,6 +23,7 @@ export function ComposerMentionHighlight(props: {
     <div
       aria-hidden="true"
       class={cn(
+        // guard-allow no-raw-text-size: mirror must match the bare Textarea's text-sm metrics glyph-for-glyph or highlights misalign
         'composer-highlight pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-sm text-field-fg',
         props.class,
       )}

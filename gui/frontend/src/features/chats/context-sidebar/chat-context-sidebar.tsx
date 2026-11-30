@@ -1,6 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { z } from 'zod';
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import {
   buildChatOutline,
@@ -9,7 +8,6 @@ import {
 import { Button } from '../../../components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '../../../components/ui/tabs';
 import { SectionLabel } from '../../../components/ui/section-label';
-import { STORAGE_CHAT_CONTEXT_TAB_KEY } from '../../../core/constants';
 import { useAppContext } from '../../../context/app-context';
 import { api } from '../../../lib/api';
 import {
@@ -18,14 +16,9 @@ import {
   slotToIndex,
   stepIndex,
 } from '../../../lib/tab-hotkeys';
-import {
-  createAsyncDecisionPreset,
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from '../../../lib/decision-machine';
+import { loadZodPersistedOrLegacy, saveZodPersisted } from '../../../lib/decision-machine';
 import { useHotkeyPrefs } from '../../../stores/hotkey-prefs';
-import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
+import type { CanvasACPSession } from '../../../types/canvas';
 import { IconButton } from '../../../components/ui/icon-button';
 import { ChatSidebar, ChatSidebarToggle } from '../chat-sidebar-shell';
 import { toStreamEvents } from '../canvas-chat-text';
@@ -40,25 +33,24 @@ import {
   estimateMessagesTokens,
   resolveBranchConstraints,
   resolveScopedThoughts,
+  type ChatLiveUsageSnapshot,
+  type ContextModelMeta,
 } from './chat-context-helpers';
 import { ChatContextLinks } from './chat-context-links';
 import { ChatContextOutline } from './chat-context-outline';
 import { ChatContextPlan } from './chat-context-plan';
 import { ChatContextScope } from './chat-context-scope';
+import {
+  CONTEXT_TABS,
+  CONTEXT_TAB_PERSISTENCE,
+  ContextTabSchema,
+  type ContextTab,
+} from './chat-context-tabs';
+import { ChatContextTools } from './chat-context-tools';
 import { ChatContextWindow } from './chat-context-window';
+import { useChatContextData } from './use-chat-context-data';
 import { Spinner } from '../../../components/ui/spinner';
 import { PaneHeader } from '../../../components/ui/pane-header';
-
-type ContextTab = 'context' | 'plan' | 'builds' | 'outline' | 'files' | 'diff';
-
-const ContextTabSchema = z.enum(['context', 'plan', 'builds', 'outline', 'files', 'diff']);
-
-const CONTEXT_TAB_PERSISTENCE: PersistenceConfig<'ready', ContextTab> = {
-  storageKey: STORAGE_CHAT_CONTEXT_TAB_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: ContextTabSchema,
-};
 
 export interface ChatContextSidebarProps {
   readonly boardId: string | null;
@@ -67,6 +59,10 @@ export interface ChatContextSidebarProps {
   readonly thread: ChatThreadItem | null;
   readonly events?: readonly AgentStreamEvent[];
   readonly streaming?: boolean;
+  readonly models?: readonly ContextModelMeta[];
+  readonly liveUsage?: ChatLiveUsageSnapshot | null;
+  readonly draftToolsConfigJSON?: string;
+  readonly onDraftToolsConfigChange?: (nextJSON: string) => void;
   readonly activeOutlineAnchorId?: string | null;
   readonly onJumpToOutline?: (anchorId: string) => void;
   readonly compact?: boolean;
@@ -74,15 +70,6 @@ export interface ChatContextSidebarProps {
   readonly onToggleCollapse?: () => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
 }
-
-const CONTEXT_TABS: readonly { readonly id: ContextTab; readonly label: string }[] = [
-  { id: 'context', label: 'Context' },
-  { id: 'plan', label: 'Plan' },
-  { id: 'builds', label: 'Builds' },
-  { id: 'outline', label: 'Outline' },
-  { id: 'files', label: 'Files' },
-  { id: 'diff', label: 'Diff' },
-] as const;
 
 export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -92,6 +79,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'thread',
     'events',
     'streaming',
+    'models',
+    'liveUsage',
+    'draftToolsConfigJSON',
+    'onDraftToolsConfigChange',
     'activeOutlineAnchorId',
     'onJumpToOutline',
     'compact',
@@ -100,6 +91,12 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'onSessionUpdated',
   ]);
   const [, actions] = useAppContext();
+  const [toolsRefreshNonce, setToolsRefreshNonce] = createSignal(0);
+  const [toolsSummary, setToolsSummary] = createSignal({
+    activeSkills: 0,
+    activeMCP: 0,
+    overrideCount: 0,
+  });
 
   const initialTab = loadZodPersistedOrLegacy<ContextTab>({
     config: CONTEXT_TAB_PERSISTENCE,
@@ -141,81 +138,13 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const collapsed = (): boolean => local.collapsed === true;
   const session = (): CanvasACPSession | null => local.thread?.session ?? null;
 
-  const boardDataMachine = createAsyncDecisionPreset<string, readonly CanvasThought[]>({
-    id: 'chat-context-sidebar:board-thoughts',
-    run: async (bid) => {
-      const res = await api.canvasListThoughts(bid);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
-  });
-
-  const messagesMachine = createAsyncDecisionPreset<
-    { readonly sid: string; readonly countKey: number },
-    readonly CanvasChatMessage[]
-  >({
-    id: 'chat-context-sidebar:chat-messages',
-    run: async ({ sid }) => {
-      const res = await api.canvasChatHistory(sid, -1);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
-  });
-
-  const thoughts = (): readonly CanvasThought[] => boardDataMachine.context().data ?? [];
-  const messages = (): readonly CanvasChatMessage[] => messagesMachine.context().data ?? [];
-  const loading = (): boolean =>
-    boardDataMachine.status() === 'loading' || boardDataMachine.status() === 'revalidating';
-  const loadError = (): string | null => boardDataMachine.context().error;
-
-  const fetchBoardData = (id: string, force = false): void => {
-    const cur = boardDataMachine.context().input;
-    const active =
-      boardDataMachine.status() === 'loading' ||
-      boardDataMachine.status() === 'revalidating' ||
-      boardDataMachine.status() === 'ready';
-    if (!force && cur === id && active) {
-      return;
-    }
-    boardDataMachine.send({ type: 'LOAD', input: id, force });
-  };
-
-  const fetchMessages = (sid: string, countKey: number, force = false): void => {
-    const cur = messagesMachine.context().input;
-    const active =
-      messagesMachine.status() === 'loading' ||
-      messagesMachine.status() === 'revalidating' ||
-      messagesMachine.status() === 'ready';
-    if (!force && cur !== null && cur.sid === sid && cur.countKey === countKey && active) {
-      return;
-    }
-    messagesMachine.send({ type: 'LOAD', input: { sid, countKey }, force });
-  };
-
-  createEffect(() => {
-    if (collapsed()) {
-      boardDataMachine.send({ type: 'CANCEL' });
-      messagesMachine.send({ type: 'CANCEL' });
-      return;
-    }
-    const bid = boardId();
-    if (bid === null || bid === '') {
-      boardDataMachine.send({ type: 'RESET' });
-    } else {
-      fetchBoardData(bid);
-    }
-    const sid = sessionId();
-    const msgCount = session()?.message_count ?? 0;
-    if (sid === null || sid === '') {
-      messagesMachine.send({ type: 'RESET' });
-    } else {
-      fetchMessages(sid, msgCount);
-    }
-  });
+  const { thoughts, messages, loading, loadError, fetchBoardData, fetchMessages } =
+    useChatContextData({
+      boardId,
+      sessionId,
+      session,
+      collapsed,
+    });
 
   const buildFlow = useThreadBuildFlow({
     boardId: () => local.boardId,
@@ -255,6 +184,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     const headings = countOutlineHeadings(outlineTurns());
     return headings > 0 ? headings : outlineTurns().length;
   });
+
+  const toolEventsCount = createMemo(
+    () => outlineEvents().filter((ev) => ev.kind === 'tool_start' || ev.kind === 'tool_end').length,
+  );
 
   const seedQuery = createMemo(() => {
     const first = scopedThoughts()[0];
@@ -383,6 +316,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             if (sid !== null && sid !== '') {
               fetchMessages(sid, session()?.message_count ?? 0, true);
             }
+            setToolsRefreshNonce((n) => n + 1);
           }}
           class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
         >
@@ -465,8 +399,30 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
           <div class="flex flex-col gap-3">
             <ChatContextWindow
               session={session()}
+              messages={messages()}
+              scopedThoughts={scopedThoughts()}
+              constraints={constraints()}
+              models={local.models}
+              liveUsage={local.liveUsage}
+              filesCount={unifiedFiles().length}
+              toolEventsCount={toolEventsCount()}
+              activeSkillsCount={toolsSummary().activeSkills}
+              activeMCPCount={toolsSummary().activeMCP}
               estimatedPromptTokens={estimatedPromptTokens()}
               messageCount={messages().length || session()?.message_count || 0}
+            />
+            <ChatContextTools
+              sessionId={sessionId()}
+              repoPath={local.repoPath ?? null}
+              toolsConfigJSON={
+                sessionId() !== null && sessionId() !== ''
+                  ? (session()?.tools_config_json ?? '{}')
+                  : (local.draftToolsConfigJSON ?? '{}')
+              }
+              refreshNonce={toolsRefreshNonce()}
+              onDraftToolsConfigChange={local.onDraftToolsConfigChange}
+              onSessionUpdated={local.onSessionUpdated}
+              onSummaryChange={setToolsSummary}
             />
             <ChatContextScope
               scopedThoughts={scopedThoughts()}

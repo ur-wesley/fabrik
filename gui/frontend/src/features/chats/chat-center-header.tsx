@@ -14,6 +14,7 @@ import { RowButton } from '../../components/ui/row-button';
 import { Button } from '../../components/ui/button';
 import { formatTokens, type ScopedThoughtSummary } from './chat-center-helpers';
 import { PaneHeader } from '../../components/ui/pane-header';
+import { FlowSuggestChip } from './build-flow/flow-suggest-chip';
 
 export interface ChatCenterHeaderProps {
   readonly compact?: boolean;
@@ -41,6 +42,13 @@ export interface ChatCenterHeaderProps {
   readonly onCopyTranscript: () => void;
   readonly onRegenerateTitle: () => void;
   readonly onOpenThought?: (thoughtId: string) => void;
+  /** Shows the "Start build flow" chip (thread looks like build work but has no flow yet). */
+  readonly flowSuggest?: boolean;
+  /** Whether the build flow bar is showing; drives the Show/Hide menu item. */
+  readonly flowBarShown?: boolean;
+  readonly onStartFlow?: () => void;
+  readonly onDismissFlowSuggest?: () => void;
+  readonly onToggleFlowBar?: () => void;
 }
 
 /**
@@ -154,6 +162,12 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                 <Show when={props.archived === true}>
                   <Badge variant="neutral">Archived</Badge>
                 </Show>
+                <Show when={props.flowSuggest === true && props.onStartFlow !== undefined}>
+                  <FlowSuggestChip
+                    onStart={() => props.onStartFlow?.()}
+                    onDismiss={() => props.onDismissFlowSuggest?.()}
+                  />
+                </Show>
                 <Show when={props.confirmDelete}>
                   <FastTip label="Confirm delete thread" triggerClass="inline-flex shrink-0">
                     <Button
@@ -214,6 +228,16 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                     >
                       Regenerate title
                     </DropdownMenuItem>
+                    <Show when={props.onToggleFlowBar !== undefined}>
+                      <DropdownMenuItem
+                        iconClass={
+                          props.flowBarShown === true ? 'i-mdi-eye-off-outline' : 'i-mdi-sitemap'
+                        }
+                        onSelect={() => props.onToggleFlowBar?.()}
+                      >
+                        {props.flowBarShown === true ? 'Hide build flow' : 'Show build flow'}
+                      </DropdownMenuItem>
+                    </Show>
                     <DropdownMenuItem
                       iconClass={
                         props.archived === true

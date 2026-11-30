@@ -110,7 +110,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
               <Show
                 when={local.transcript.length > 0}
                 fallback={
-                  <li class="rounded-card border border-card-line bg-card px-2.5 py-2 text-sm text-muted">
+                  <li class="rounded-card border border-card-line bg-card px-2.5 py-2 text-body text-muted">
                     Keine Nachrichten.
                   </li>
                 }
@@ -119,7 +119,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
                   {(entry) => (
                     <li class="rounded-card border border-card-line bg-card px-2.5 py-2 text-card-fg">
                       <p class="mb-0.5 text-code text-muted">{entry.role}</p>
-                      <p class="whitespace-pre-wrap break-words text-sm">{entry.body}</p>
+                      <p class="whitespace-pre-wrap break-words text-body">{entry.body}</p>
                     </li>
                   )}
                 </For>
@@ -171,9 +171,9 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
                     local.onSaveToMemoryChange(next);
                   }}
                   aria-label="Also save decision to memory"
-                  class="mt-2 text-sm text-fg"
+                  class="mt-2 text-body text-fg"
                   label={
-                    <span class="flex items-center gap-1.5 text-sm text-fg">
+                    <span class="flex items-center gap-1.5 text-body text-fg">
                       <span
                         class="i-mdi-database-outline size-4 shrink-0 text-muted"
                         aria-hidden="true"

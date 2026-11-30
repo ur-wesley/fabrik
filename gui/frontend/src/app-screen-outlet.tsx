@@ -105,9 +105,7 @@ function ScreenPane(props: ScreenPaneProps): JSX.Element {
       >
         <Suspense
           fallback={
-            <div class="flex flex-1 items-center justify-center text-xs text-muted">
-              Loading view…
-            </div>
+            <div class="flex flex-1 items-center justify-center text-meta">Loading view…</div>
           }
         >
           {props.children}

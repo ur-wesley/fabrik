@@ -3,6 +3,7 @@ import {
   createMemo,
   createSignal,
   Index,
+  on,
   onCleanup,
   Show,
   splitProps,
@@ -26,6 +27,7 @@ export interface RichMarkdownProps {
   readonly outlineScopeId?: string;
   readonly repoPath?: string | null;
   readonly actionsDisabled?: boolean;
+  readonly allowWidgetActions?: boolean;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
@@ -210,6 +212,7 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
     'outlineScopeId',
     'repoPath',
     'actionsDisabled',
+    'allowWidgetActions',
     'onWidgetChatAction',
   ]);
   const [highlighted, setHighlighted] = createSignal<readonly RenderedSegment[] | null>(null);
@@ -297,11 +300,11 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
     void drainQueue();
   });
 
-  createEffect(() => {
-    void local.outlineScopeId;
-    void displaySegments();
-    stampHeadings();
-  });
+  createEffect(
+    on([() => local.outlineScopeId, displaySegments], () => {
+      stampHeadings();
+    }),
+  );
 
   return (
     <div
@@ -341,7 +344,11 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
                       })()}
                       streaming={local.streaming}
                       repoPath={local.repoPath ?? state.currentRepo}
-                      actionsDisabled={local.actionsDisabled}
+                      actionsDisabled={
+                        local.actionsDisabled === true ||
+                        (local.allowWidgetActions !== true &&
+                          local.onWidgetChatAction === undefined)
+                      }
                       onChatAction={local.onWidgetChatAction}
                     />
                   </ScopedErrorBoundary>

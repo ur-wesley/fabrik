@@ -9,6 +9,7 @@ import {
   tableFeatures,
 } from '@tanstack/solid-table';
 import { Badge } from '../../components/ui/badge';
+import { Table, TableBody, TableCell, TableRow } from '../../components/ui/table';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { cn } from '../../lib/utils';
 import type { SmartNode } from '../../types/graph';
@@ -138,13 +139,13 @@ export function SmartSymbolTable(props: SmartSymbolTableProps): JSX.Element {
 
   return (
     <div class="outline-none" tabIndex={0} onKeyDown={handleKeyDown} aria-label="Symbol matches">
-      <table class="w-full border-collapse text-left">
-        <tbody>
+      <Table>
+        <TableBody>
           <For each={table.getRowModel().rows}>
             {(row) => {
               const n = row.original;
               return (
-                <tr
+                <TableRow
                   id={'lookup-row-'.concat(n.id)}
                   onClick={() => props.onSelect(n.id)}
                   class={cn(
@@ -154,17 +155,17 @@ export function SmartSymbolTable(props: SmartSymbolTableProps): JSX.Element {
                 >
                   <For each={row.getVisibleCells()}>
                     {(cell) => (
-                      <td class="px-2 py-0 align-middle">
+                      <TableCell class="px-2 py-0">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
+                      </TableCell>
                     )}
                   </For>
-                </tr>
+                </TableRow>
               );
             }}
           </For>
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

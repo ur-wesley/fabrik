@@ -1,11 +1,12 @@
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
+import { appliedPatchesKey } from '../../../core/constants';
+import { readString, writeString } from '../../../core/storage';
 
 export interface PendingPatch {
   readonly eventId: string;
   readonly rawPatchJSON: string;
 }
 
-const APPLIED_KEY_PREFIX = 'fabrik.chat.appliedPatches.';
 const CREATED_ROOT_PREFIX = 'ct-';
 const CONTENT_KEY_PREFIX = 'pc:';
 
@@ -126,14 +127,10 @@ export function collectLatestPendingPatches(
   return collectPendingPatches(events.slice(start, end), applied);
 }
 
-function appliedKey(sessionId: string): string {
-  return `${APPLIED_KEY_PREFIX}${sessionId}`;
-}
-
 /** Reads the applied patch event ids remembered for a thread. Any failure yields an empty set. */
 export function loadAppliedPatchIds(sessionId: string): ReadonlySet<string> {
   try {
-    const raw = globalThis.localStorage.getItem(appliedKey(sessionId));
+    const raw = readString(appliedPatchesKey(sessionId), null);
     if (raw === null) {
       return new Set<string>();
     }
@@ -150,7 +147,7 @@ export function loadAppliedPatchIds(sessionId: string): ReadonlySet<string> {
 /** Persists the applied patch event ids for a thread. Storage errors are ignored. */
 export function saveAppliedPatchIds(sessionId: string, ids: ReadonlySet<string>): void {
   try {
-    globalThis.localStorage.setItem(appliedKey(sessionId), JSON.stringify([...ids]));
+    writeString(appliedPatchesKey(sessionId), JSON.stringify([...ids]));
   } catch {
     /* storage unavailable or full */
   }

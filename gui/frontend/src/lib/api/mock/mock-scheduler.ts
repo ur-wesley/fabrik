@@ -91,6 +91,7 @@ export const SCHEDULER_MOCK_HANDLERS = {
   CanvasReorderQueueJobs: () => [],
   CanvasSchedulerTriage: () => [],
   CanvasSchedulerScanImprove: () => [],
+  CanvasSchedulerDeepScanImprove: () => [],
   CanvasSchedulerApplyTriage: () => undefined,
   CanvasSchedulerProcessBoard: () => undefined,
   CanvasSchedulerStartBoard: () => undefined,

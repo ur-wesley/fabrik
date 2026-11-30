@@ -16,6 +16,7 @@ import { ProjectSetupBanner } from '../features/workspace/project-setup-banner';
 import { ProjectTabs } from '../features/workspace/project-tabs';
 import { isWailsRuntime } from '../lib/api';
 import { repoDisplayName } from '../lib/canvas-project';
+import { PointerFileDragOverlay } from '../lib/launcher';
 import { cn } from '../lib/utils';
 import { useCliStatusStore } from '../stores/cli-status-store';
 import { createDropStore } from '../stores/drop-store';
@@ -323,6 +324,7 @@ export function FabrikShell(): JSX.Element {
           onToggleQueue={shellActions.handleToggleQueue}
           onSwitchProvider={shellActions.handleSwitchProvider}
         />
+        <PointerFileDragOverlay getRepoPath={() => state.currentRepo} />
       </div>
     </MainLayoutPropsProvider>
   );

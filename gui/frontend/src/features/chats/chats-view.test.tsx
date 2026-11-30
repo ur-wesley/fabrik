@@ -47,6 +47,17 @@ describe('ChatsView route load regression', () => {
       message_count: 2,
       tokens_in: 0,
       tokens_out: 0,
+      reasoning_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd: 0,
+      last_context_tokens: 0,
+      last_input_tokens: 0,
+      last_output_tokens: 0,
+      last_reasoning_tokens: 0,
+      last_cache_read_tokens: 0,
+      last_cache_write_tokens: 0,
+      tools_config_json: '{}',
       archived_at: '',
       created_at: '2026-11-24T18:30:00Z',
       last_message_at: '2026-11-24T19:00:00Z',
@@ -98,6 +109,28 @@ describe('ChatsView route load regression', () => {
       bump('canvasGetACPSession');
       return fromPromise(Promise.resolve(session), (e) => e as Error);
     });
+    const s7 = spyOn(api, 'homeListChangeSets').mockImplementation(() => {
+      bump('homeListChangeSets');
+      return fromPromise(
+        Promise.resolve([
+          {
+            id: 'cs_home_only',
+            created_at: new Date().toISOString(),
+            status: 'applied',
+            changes: [
+              {
+                op: 'quickreach.add',
+                summary: 'Quick Reach › add "Cursor"',
+                risk: 'additive',
+                status: 'applied',
+                undo: { op: 'quickreach.remove' },
+              },
+            ],
+          },
+        ]),
+        (e) => e as Error,
+      );
+    });
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -124,6 +157,8 @@ describe('ChatsView route load regression', () => {
       expect(calls['canvasListProjects']).toBe(1);
       expect(calls['canvasListBoards']).toBe(1);
       expect(calls['canvasListACPSessions']).toBe(1);
+      expect(calls['homeListChangeSets']).toBeUndefined();
+      expect(host.querySelector('[data-testid="change-set-card"]')).toBeNull();
       expect(host.textContent).toContain('Architecture Review');
       expect(host.textContent).toContain('Everything loaded cleanly.');
     } finally {
@@ -135,6 +170,7 @@ describe('ChatsView route load regression', () => {
       s4.mockRestore();
       s5.mockRestore();
       s6.mockRestore();
+      s7.mockRestore();
     }
   });
 });

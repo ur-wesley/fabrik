@@ -56,13 +56,13 @@ const COMMUNITY_PALETTE = [
   '#3b82f6',
   '#10b981',
   '#8b5cf6',
-  '#f97316',
+  '#d97706',
   '#eab308',
   '#06b6d4',
   '#ec4899',
   '#84cc16',
   '#6366f1',
-  '#64748b',
+  '#71717a',
 ] as const;
 
 export function kindColor(kind: string): string {
@@ -74,7 +74,7 @@ export function kindColor(kind: string): string {
     return '#8b5cf6';
   }
   if (k.includes('trait') || k.includes('interface')) {
-    return '#f97316';
+    return '#d97706';
   }
   if (k.includes('enum')) {
     return '#eab308';
@@ -94,15 +94,15 @@ export function kindColor(kind: string): string {
     return '#a855f7';
   }
   if (k.startsWith('g:')) {
-    return '#64748b';
+    return '#71717a';
   }
-  return '#64748b';
+  return '#71717a';
 }
 
 export function communityColor(community: number): string {
   const idx =
     ((community % COMMUNITY_PALETTE.length) + COMMUNITY_PALETTE.length) % COMMUNITY_PALETTE.length;
-  return COMMUNITY_PALETTE[idx] ?? '#64748b';
+  return COMMUNITY_PALETTE[idx] ?? '#71717a';
 }
 
 export function shortSymbolLabel(id: string, name?: string): string {

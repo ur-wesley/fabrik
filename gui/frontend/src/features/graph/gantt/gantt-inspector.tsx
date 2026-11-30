@@ -111,7 +111,7 @@ export function GanttInspector(props: GanttInspectorProps): JSX.Element {
               return (
                 <div class="flex flex-col gap-3">
                   <div>
-                    <p class="text-sm font-semibold leading-snug text-fg">{bar().title}</p>
+                    <p class="text-body-strong leading-snug text-fg">{bar().title}</p>
                     <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge
                         variant={toneBadgeVariant(runStatusTone(bar().status))}
@@ -311,7 +311,7 @@ export function GanttInspector(props: GanttInspectorProps): JSX.Element {
               return (
                 <div class="flex flex-col gap-3">
                   <div>
-                    <p class="text-sm font-semibold leading-snug text-fg">{milestone().title}</p>
+                    <p class="text-body-strong leading-snug text-fg">{milestone().title}</p>
                     <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge variant="purple" class="capitalize">
                         {milestone().kind.replace('_', ' ')}

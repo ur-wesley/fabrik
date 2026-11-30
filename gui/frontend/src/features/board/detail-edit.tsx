@@ -1,5 +1,6 @@
 import { For, type JSX, Show } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import type { DepNode } from '../../types/issue';
@@ -20,32 +21,23 @@ export interface DetailEditFormProps {
 export function DetailEditForm(props: DetailEditFormProps): JSX.Element {
   return (
     <div class="space-y-3">
-      <div>
-        <label for="detail-edit-body" class="mb-1 block text-label">
-          Description (Markdown)
-        </label>
+      <FormField label="Description (Markdown)" for="detail-edit-body">
         <Textarea
           id="detail-edit-body"
           rows={6}
           value={props.body}
           onInput={(e) => props.onBodyChange(e.currentTarget.value)}
         />
-      </div>
-      <div>
-        <label for="detail-edit-acceptance" class="mb-1 block text-label">
-          Acceptance Criteria
-        </label>
+      </FormField>
+      <FormField label="Acceptance Criteria" for="detail-edit-acceptance">
         <Textarea
           id="detail-edit-acceptance"
           rows={3}
           value={props.acceptance}
           onInput={(e) => props.onAcceptanceChange(e.currentTarget.value)}
         />
-      </div>
-      <div>
-        <label for="detail-edit-parent" class="mb-1 block text-label">
-          Parent Ticket ID (leave blank to clear)
-        </label>
+      </FormField>
+      <FormField label="Parent Ticket ID (leave blank to clear)" for="detail-edit-parent">
         <Input
           id="detail-edit-parent"
           placeholder="f-xxxxxxxx"
@@ -53,7 +45,7 @@ export function DetailEditForm(props: DetailEditFormProps): JSX.Element {
           onInput={(e) => props.onParentChange(e.currentTarget.value)}
           class="text-code"
         />
-      </div>
+      </FormField>
       <div class="flex justify-end gap-2">
         <Button
           type="button"

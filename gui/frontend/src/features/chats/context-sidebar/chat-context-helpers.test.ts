@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
 import {
+  applyToolsConfigOverride,
   collectUnifiedContextFiles,
+  computeSessionUsageSummary,
   estimateMessagesTokens,
+  formatUsdCost,
   resolveBranchConstraints,
+  resolveModelContextLimit,
   resolveScopedThoughts,
 } from './chat-context-helpers';
 
@@ -72,5 +76,106 @@ describe('chat-context-helpers', () => {
     ]);
 
     expect(estimateMessagesTokens(messages)).toBe(Math.ceil((messages[0]?.body ?? '').length / 4));
+  });
+
+  test('resolves model context limits from metadata and model families', () => {
+    expect(
+      resolveModelContextLimit('custom/foo', 'opencode', [
+        { id: 'custom/foo', contextWindow: 512_000, maxOutput: 32_000 },
+      ]),
+    ).toEqual({ contextWindow: 512_000, maxOutput: 32_000 });
+    expect(resolveModelContextLimit('anthropic/claude-sonnet-4#high', 'opencode')).toEqual({
+      contextWindow: 200_000,
+      maxOutput: 64_000,
+    });
+    expect(resolveModelContextLimit('gemini-4-hydrogen-high', 'antigravity')).toEqual({
+      contextWindow: 1_000_000,
+      maxOutput: 65_536,
+    });
+  });
+
+  test('computes last-turn context fill separately from cumulative session totals', () => {
+    const sess = {
+      id: 'cas-1',
+      board_id: 'b1',
+      provider: 'opencode',
+      model: 'anthropic/claude-sonnet-4',
+      scope_json: '[]',
+      provider_session_id: 'oc-1',
+      tokens_in: 120_000,
+      tokens_out: 4_500,
+      reasoning_tokens: 900,
+      cache_read_tokens: 60_000,
+      cache_write_tokens: 5_000,
+      cost_usd: 0.145,
+      last_context_tokens: 40_000,
+      last_input_tokens: 10_000,
+      last_output_tokens: 800,
+      last_reasoning_tokens: 200,
+      last_cache_read_tokens: 28_000,
+      last_cache_write_tokens: 2_000,
+      tools_config_json: '{}',
+      created_at: '',
+      last_message_at: '',
+      message_count: 4,
+    } as CanvasACPSession;
+
+    const summary = computeSessionUsageSummary({
+      session: sess,
+      messages: [
+        { id: 'm1', session_id: 'cas-1', role: 'user', body: 'hi', created_at: '' },
+        { id: 'm2', session_id: 'cas-1', role: 'assistant', body: 'hello', created_at: '' },
+      ] as CanvasChatMessage[],
+      scopedThoughts: [],
+      constraints: [],
+      contextLimit: 200_000,
+      maxOutput: 64_000,
+      toolEventsCount: 3,
+    });
+
+    expect(summary.contextUsed).toBe(40_000);
+    expect(summary.fillPct).toBe(20);
+    expect(summary.isEstimated).toBe(false);
+    expect(summary.totalIn).toBe(120_000);
+    expect(summary.totalOut).toBe(4_500);
+    expect(summary.totalReasoning).toBe(900);
+    expect(summary.cacheHitPct).toBe(50);
+    expect(formatUsdCost(summary.costUSD)).toBe('$0.14');
+    expect(summary.userMessages).toBe(1);
+    expect(summary.assistantMessages).toBe(1);
+    expect(summary.toolEventsCount).toBe(3);
+  });
+
+  test('applies and clears minimal tools_config_json overrides', () => {
+    const step1 = applyToolsConfigOverride({
+      raw: '{}',
+      kind: 'skills',
+      key: 'tdd',
+      nextEnabled: true,
+      defaultEnabled: false,
+    });
+    expect(step1).toBe('{"skills":{"tdd":true}}');
+    const step2 = applyToolsConfigOverride({
+      raw: step1,
+      kind: 'mcp',
+      key: 'fabrik',
+      nextEnabled: false,
+      defaultEnabled: true,
+    });
+    expect(step2).toBe('{"skills":{"tdd":true},"mcp":{"fabrik":false}}');
+    const cleared = applyToolsConfigOverride({
+      raw: applyToolsConfigOverride({
+        raw: step2,
+        kind: 'skills',
+        key: 'tdd',
+        nextEnabled: false,
+        defaultEnabled: false,
+      }),
+      kind: 'mcp',
+      key: 'fabrik',
+      nextEnabled: true,
+      defaultEnabled: true,
+    });
+    expect(cleared).toBe('{}');
   });
 });

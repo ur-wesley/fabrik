@@ -173,14 +173,18 @@ function ensureSubscribed(): void {
   if (runtime.unsubscribe !== null) {
     return;
   }
-  runtime.unsubscribe = Events.On(
-    WIKI_EVENT_BUILD_PROGRESS,
-    (payload: { readonly data?: unknown }) => {
-      if (isWikiBuildProgressEvent(payload?.data)) {
-        handleProgress(payload.data);
-      }
-    },
-  );
+  try {
+    runtime.unsubscribe = Events.On(
+      WIKI_EVENT_BUILD_PROGRESS,
+      (payload: { readonly data?: unknown }) => {
+        if (isWikiBuildProgressEvent(payload?.data)) {
+          handleProgress(payload.data);
+        }
+      },
+    );
+  } catch {
+    /* vite dev / test: no Wails event bus */
+  }
 }
 
 function nonEmpty(value: string | undefined): value is string {

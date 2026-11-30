@@ -150,8 +150,15 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
     if (sid === null) {
       return;
     }
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+    });
     void (async () => {
       const res = await api.canvasChatHistory(sid, 100);
+      if (cancelled || opts.rollupId() !== id) {
+        return;
+      }
       if (res.isOk()) {
         opts.setRollupTranscript(
           res.value.map((message, index) => ({

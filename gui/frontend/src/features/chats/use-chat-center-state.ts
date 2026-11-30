@@ -29,9 +29,10 @@ import { loadAppliedPatchIds, saveAppliedPatchIds } from './build-flow/pending-p
 import type { ChatAttachment } from './chat-attachments';
 import { providerLabel } from './chat-center-helpers';
 import { createAutoTitleMachine, createPromptReplyMachine } from './chat-prompt-machines';
+import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
 import type { ModelPickerOption } from './model-picker-data';
 
-/** A model from the backend with its reasoning metadata, in camelCase. */
+/** A model from the backend with its reasoning and context-limit metadata, in camelCase. */
 export interface ChatCenterModel {
   readonly id: string;
   readonly label: string;
@@ -40,6 +41,8 @@ export interface ChatCenterModel {
   readonly family?: string;
   readonly familyLabel?: string;
   readonly reasoning?: string;
+  readonly contextWindow?: number;
+  readonly maxOutput?: number;
 }
 
 export interface ChatPaneMutableFlags {
@@ -89,6 +92,7 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   >({});
   const [questionRecLoading, setQuestionRecLoading] = createSignal<Record<string, boolean>>({});
   const [appliedPatchIds, setAppliedPatchIds] = createSignal<ReadonlySet<string>>(new Set());
+  const [liveUsage, setLiveUsage] = createSignal<ChatLiveUsageSnapshot | null>(null);
 
   // Applied patch ids are per thread. The seed effect replaces the set and records which session
   // it belongs to in the same run; the save effect only writes the set to that owning session.
@@ -315,6 +319,8 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     setQuestionRecLoading,
     appliedPatchIds,
     setAppliedPatchIds,
+    liveUsage,
+    setLiveUsage,
     flags,
     sending,
     setSendingForSession,

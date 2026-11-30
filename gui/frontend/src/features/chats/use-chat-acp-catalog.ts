@@ -92,6 +92,8 @@ export function createChatAcpCatalog(
         family: entry.family,
         familyLabel: entry.family_label,
         reasoning: entry.reasoning,
+        contextWindow: entry.context_window,
+        maxOutput: entry.max_output,
       })),
     );
     const current = state.model();

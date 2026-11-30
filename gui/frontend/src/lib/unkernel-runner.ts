@@ -70,18 +70,22 @@ export function installUnkernelSandboxListener(): void {
   if (listenerInstalled) {
     return;
   }
-  listenerInstalled = true;
-  void Events.On(FLOW_EVENT_SANDBOX_EXEC, (event) => {
-    const raw: unknown = event.data;
-    if (!isSandboxExecPayload(raw)) {
-      return;
-    }
-    void (async () => {
-      const result = await runUnkernelStep(raw);
-      const res = await api.canvasCompleteSandboxStep(result);
-      if (res.isErr()) {
-        // backend may be unavailable in dev without Wails
+  try {
+    void Events.On(FLOW_EVENT_SANDBOX_EXEC, (event) => {
+      const raw: unknown = event.data;
+      if (!isSandboxExecPayload(raw)) {
+        return;
       }
-    })();
-  });
+      void (async () => {
+        const result = await runUnkernelStep(raw);
+        const res = await api.canvasCompleteSandboxStep(result);
+        if (res.isErr()) {
+          // backend may be unavailable in dev without Wails
+        }
+      })();
+    });
+    listenerInstalled = true;
+  } catch {
+    /* vite dev / test: no Wails event bus */
+  }
 }

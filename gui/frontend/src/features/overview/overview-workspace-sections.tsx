@@ -6,6 +6,8 @@ import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
 import { SectionLabel } from '../../components/ui/section-label';
 import { resolveFileIconClass } from '../../lib/file-icons';
+import { repoFileDragAttrs } from '../../lib/launcher';
+import { Progress } from '../../components/ui/progress';
 import { cn } from '../../lib/utils';
 import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
 import { priorityLabel } from '../tasks/task-model';
@@ -147,9 +149,12 @@ export function OverviewIssuesSection(props: OverviewSectionProps): JSX.Element 
           </p>
         }
       >
-        <div class="flex h-1.5 w-full overflow-hidden rounded-pill bg-panel">
-          <div class="bg-success" style={{ width: `${issues().completionPct}%` }} />
-        </div>
+        <Progress
+          value={issues().completionPct}
+          tone="success"
+          size="sm"
+          aria-label="Issues completion"
+        />
         <div class="tnum flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
           <span>
             <strong class="font-medium text-fg">{issues().ready}</strong> ready
@@ -287,6 +292,7 @@ export function OverviewProjectsSection(props: OverviewSectionProps): JSX.Elemen
             {(proj) => (
               <li>
                 <RowButton
+                  {...repoFileDragAttrs(proj.path, '.', true)}
                   onClick={() => props.ctrl.handleSwitchProject(proj.path)}
                   class="cursor-pointer justify-between gap-2 rounded-none py-1.5 text-body transition-colors hover:bg-transparent hover:text-accent-text"
                 >
@@ -368,6 +374,7 @@ export function OverviewActivitySection(props: OverviewActivitySectionProps): JS
                   ctrl={props.ctrl}
                 >
                   <RowButton
+                    {...repoFileDragAttrs(props.ctrl.repo(), file.path, false)}
                     onClick={() => props.ctrl.handleOpenFile(file.path)}
                     class="cursor-pointer justify-between gap-2 rounded-none py-1.5 text-body transition-colors hover:bg-transparent hover:text-accent-text"
                   >

@@ -22,7 +22,7 @@ export interface ActionBarButtonProps {
   readonly collapseLabel?: ActionBarCollapseLabel;
   readonly size?: ActionBarDensity;
   readonly class?: string;
-  readonly onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
+  readonly onClick?: JSX.EventHandlerUnion<HTMLElement, MouseEvent>;
   readonly 'aria-label'?: string;
   readonly 'aria-controls'?: string;
   readonly 'aria-expanded'?: boolean;
@@ -42,14 +42,17 @@ function iconSizeClass(density: ActionBarDensity): string {
   return density === 'sm' ? 'size-3.5 shrink-0' : 'size-4 shrink-0';
 }
 
-function activeClassFor(variant: ButtonVariant, active: boolean | undefined): string {
-  if (active !== true || variant === 'primary' || variant === 'danger') {
-    return '';
+function stateClassFor(
+  variant: ButtonVariant,
+  active: boolean | undefined,
+  attached: boolean,
+): string {
+  if (!attached) {
+    if (active !== true || variant === 'primary' || variant === 'danger') {
+      return '';
+    }
+    return 'border-accent/40 bg-accent/14 text-accent-text hover:bg-accent/20 hover:border-accent/55';
   }
-  return 'border-accent/40 bg-accent/14 text-accent-text hover:bg-accent/20 hover:border-accent/55';
-}
-
-function attachedClassFor(variant: ButtonVariant, active: boolean | undefined): string {
   const base = 'rounded-none border-0 shadow-none focus-visible:ring-inset';
   if (variant === 'primary') {
     return cn(base, 'bg-btn-primary text-btn-primary-fg hover:bg-btn-primary-hover');
@@ -94,14 +97,13 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
 
   const variant = (): ButtonVariant => local.variant ?? 'outline';
   const density = (): ActionBarDensity => local.size ?? ctx.density();
+  const attached = (): boolean => ctx.inAttachedGroup();
+  const isActive = (): boolean | undefined =>
+    local.active === undefined ? undefined : local.active;
   const hasVisualIcon = (): boolean => local.icon !== undefined || local.loading === true;
 
-  const collapseMode = (): ActionBarCollapseLabel => {
-    if (local.collapseLabel !== undefined) {
-      return local.collapseLabel;
-    }
-    return hasVisualIcon() && variant() !== 'primary' ? 'auto' : 'never';
-  };
+  const collapseMode = (): ActionBarCollapseLabel =>
+    local.collapseLabel ?? (hasVisualIcon() && variant() !== 'primary' ? 'auto' : 'never');
 
   const labelCollapsed = (): boolean => {
     if (!hasVisualIcon()) {
@@ -113,30 +115,20 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
 
   const iconOnlyBox = (): boolean => labelCollapsed() && local.badge === undefined;
 
-  const tipText = (): string => {
-    if (local.tooltip !== undefined) {
-      return local.tooltip;
-    }
-    return labelCollapsed() ? local.label : '';
-  };
+  const tipText = (): string => local.tooltip ?? (labelCollapsed() ? local.label : '');
 
-  const triggerLayoutClass = (): string => splitLayoutClasses(local.class).layout;
+  const ariaLabel = (): string | undefined =>
+    local['aria-label'] ?? (labelCollapsed() ? local.label : undefined);
 
-  const ariaLabel = (): string | undefined => {
-    if (local['aria-label'] !== undefined) {
-      return local['aria-label'];
-    }
-    return labelCollapsed() ? local.label : undefined;
-  };
+  const layoutSplit = (): { layout: string; rest: string } => splitLayoutClasses(local.class);
 
   const buttonElement = (): JSX.Element => (
     <Button
       type="button"
       variant={variant()}
-      size="sm"
       disabled={local.disabled}
       aria-label={ariaLabel()}
-      aria-pressed={local.active}
+      aria-pressed={isActive()}
       aria-controls={local['aria-controls']}
       aria-expanded={local['aria-expanded']}
       data-testid={local['data-testid']}
@@ -144,9 +136,8 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
       class={cn(
         'shrink-0 whitespace-nowrap',
         sizeClassFor(density(), iconOnlyBox()),
-        activeClassFor(variant(), local.active),
-        ctx.inAttachedGroup() && attachedClassFor(variant(), local.active),
-        local.class,
+        stateClassFor(variant(), local.active, attached()),
+        layoutSplit().rest,
       )}
     >
       <Show
@@ -168,16 +159,20 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
   );
 
   return (
-    <Show when={tipText() !== ''} fallback={buttonElement()}>
-      <Tooltip
-        content={tipText()}
-        shortcut={local.shortcut}
-        hotkey={local.hotkey}
-        triggerAs="span"
-        triggerClass={cn('inline-flex shrink-0', triggerLayoutClass())}
-      >
-        {buttonElement()}
-      </Tooltip>
-    </Show>
+    <>
+      {tipText() !== '' ? (
+        <Tooltip
+          content={tipText()}
+          shortcut={local.shortcut}
+          hotkey={local.hotkey}
+          triggerAs="span"
+          triggerClass={cn('inline-flex shrink-0', layoutSplit().layout)}
+        >
+          {buttonElement()}
+        </Tooltip>
+      ) : (
+        buttonElement()
+      )}
+    </>
   );
 }

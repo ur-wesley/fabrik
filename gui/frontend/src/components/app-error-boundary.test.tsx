@@ -13,7 +13,9 @@ describe('AppErrorScreen via ErrorBoundary', () => {
     document.body.appendChild(host);
     const dispose = render(
       () => (
-        <ErrorBoundary fallback={(err, reset) => <AppErrorScreen err={err} reset={reset} />}>
+        <ErrorBoundary
+          fallback={(err: unknown, reset) => <AppErrorScreen err={err} reset={reset} />}
+        >
           <ThrowOnRender />
         </ErrorBoundary>
       ),

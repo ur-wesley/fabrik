@@ -287,7 +287,7 @@ export function EntityPreviewBody(props: EntityPreviewBodyProps): JSX.Element {
         <Badge variant="neutral" class="shrink-0 capitalize">
           {entityKindLabel(props.entity.kind)}
         </Badge>
-        <p class="min-w-0 flex-1 font-medium text-sm text-fg break-all">{title()}</p>
+        <p class="min-w-0 flex-1 font-medium text-body text-fg break-all">{title()}</p>
       </div>
       <Show when={showMentionedRef()}>
         <p class="text-code text-muted break-all">{props.entity.id}</p>

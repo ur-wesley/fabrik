@@ -13,10 +13,11 @@ export interface CLIStatus {
     "cli_version": string;
     "resolved_path": string;
     "source": string;
-    "supports_mcp": boolean;
-    "supports_snapshot": boolean;
     "managed_install_path": string;
     "custom_path": string;
-    "attempted_paths": string[] | null;
+    "warning"?: string;
     "error"?: string;
+    "attempted_paths": string[] | null;
+    "supports_mcp": boolean;
+    "supports_snapshot": boolean;
 }

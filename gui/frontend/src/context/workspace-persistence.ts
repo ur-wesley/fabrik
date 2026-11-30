@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { STORAGE_WORKSPACE_KEY } from '../core/constants';
+import { readString } from '../core/storage';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -104,6 +105,25 @@ export function loadPersistedWorkspace(now = Date.now()): PersistedWorkspace {
       },
     }),
   );
+}
+
+export function hasPersistedWorkspace(): boolean {
+  const raw = readString(STORAGE_WORKSPACE_KEY, null);
+  return raw !== null && raw.trim() !== '';
+}
+
+export function resolveInitialSelectedRepo(initial: PersistedWorkspace): string | null {
+  if (initial.openTabs.length === 0) {
+    return null;
+  }
+  if (initial.selectedTab !== null) {
+    const selectedKey = repoPathKey(initial.selectedTab);
+    const matched = initial.openTabs.find((tab) => repoPathKey(tab) === selectedKey);
+    if (matched !== undefined) {
+      return matched;
+    }
+  }
+  return initial.openTabs[0] ?? null;
 }
 
 export function savePersistedWorkspace(snapshot: PersistedWorkspace, now = Date.now()): void {

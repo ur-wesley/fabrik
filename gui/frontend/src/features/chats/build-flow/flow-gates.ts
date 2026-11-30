@@ -75,6 +75,9 @@ export const MODE_POLICIES: Readonly<Record<FlowMode, Readonly<Record<GateId, Ga
 
 export type GateMark = 'done' | 'skipped';
 
+/** Per-thread bar visibility override. 'auto' = derive from the thread. */
+export type FlowBarMode = 'auto' | 'shown' | 'hidden';
+
 export interface GateNote {
   readonly at: string;
   readonly gate: GateId;
@@ -88,6 +91,7 @@ export interface ThreadFlowPrefs {
   readonly marks: Partial<Record<GateId, GateMark>>;
   readonly pin: GateId | null; // "jump back here"
   readonly notes: readonly GateNote[]; // newest last, max 20
+  readonly bar: FlowBarMode; // per-thread bar visibility override, 'auto' = derive from the thread
 }
 
 const MAX_NOTES = 20;
@@ -98,12 +102,14 @@ export const EMPTY_THREAD_FLOW: ThreadFlowPrefs = {
   marks: {},
   pin: null,
   notes: [],
+  bar: 'auto',
 };
 
 const GateIdSchema = z.enum(['shape', 'plan', 'approve', 'build', 'verify', 'ship']);
 const FlowModeSchema = z.enum(['manual', 'guided', 'autopilot']);
 const GatePolicySchema = z.enum(['auto', 'ask', 'skip']);
 const GateMarkSchema = z.enum(['done', 'skipped']);
+const FlowBarModeSchema = z.enum(['auto', 'shown', 'hidden']);
 const GateNoteSchema = z.object({
   at: z.string(),
   gate: GateIdSchema,
@@ -161,12 +167,14 @@ export function parseThreadFlow(raw: string | null | undefined): ThreadFlowPrefs
   }
   const mode = FlowModeSchema.safeParse(json['mode']);
   const pin = GateIdSchema.safeParse(json['pin']);
+  const bar = FlowBarModeSchema.safeParse(json['bar']);
   return {
     mode: mode.success ? mode.data : null,
     policies: parseGateRecord(json['policies'], GatePolicySchema),
     marks: parseGateRecord(json['marks'], GateMarkSchema),
     pin: pin.success ? pin.data : null,
     notes: parseNotes(json['notes']),
+    bar: bar.success ? bar.data : 'auto',
   };
 }
 
@@ -177,6 +185,7 @@ export function serializeThreadFlow(p: ThreadFlowPrefs): string {
     marks: p.marks,
     pin: p.pin,
     notes: p.notes,
+    bar: p.bar,
   });
 }
 
@@ -451,6 +460,11 @@ export function setGatePolicy(
 
 export function setMode(p: ThreadFlowPrefs, mode: FlowMode | null): ThreadFlowPrefs {
   return { ...p, mode };
+}
+
+/** Sets the per-thread bar visibility override. */
+export function setBarMode(p: ThreadFlowPrefs, bar: FlowBarMode): ThreadFlowPrefs {
+  return { ...p, bar };
 }
 
 export function clearPin(p: ThreadFlowPrefs): ThreadFlowPrefs {

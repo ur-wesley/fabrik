@@ -3,6 +3,7 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
+  on,
   onCleanup,
   Show,
   splitProps,
@@ -295,8 +296,6 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   createEffect(() => {
     turns();
     displayItems();
-    const root = scrollRef;
-    void root;
     setupTurnObserver();
     setupOutlineObserver();
     scheduleViewportIndicatorSync();
@@ -350,37 +349,36 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     });
   });
 
-  createEffect(() => {
-    const list = displayItems();
-    const streaming = local.streaming;
-    const rawCount = local.events.length;
-    const scrollKey = local.scrollKey;
-    void streaming;
-    void rawCount;
+  createEffect(
+    on(
+      [displayItems, () => local.streaming, () => local.events.length, () => local.scrollKey],
+      ([list, _streaming, _rawCount, scrollKey]) => {
+        const first = list.length > 0 ? (list[0]?.id ?? null) : null;
+        const keyChanged = scrollKey !== undefined && scrollKey !== prevScrollKey;
+        const firstChanged = first !== prevFirstId;
+        prevScrollKey = scrollKey;
+        prevFirstId = first;
 
-    const first = list.length > 0 ? (list[0]?.id ?? null) : null;
-    const keyChanged = scrollKey !== undefined && scrollKey !== prevScrollKey;
-    const firstChanged = first !== prevFirstId;
-    prevScrollKey = scrollKey;
-    prevFirstId = first;
-
-    if (list.length === 0) {
-      if (keyChanged || firstChanged) {
-        scrollController.markPinned();
-      }
-      setActiveTurn(1);
-      setVisibleIndices(new Set<number>());
-      emitActiveOutline(null);
-      return;
-    }
-    if (keyChanged || firstChanged) {
-      scrollController.snapToBottom();
-    } else {
-      scrollController.smoothFollowToBottom();
-    }
-    syncViewportIndicators();
-    scheduleViewportIndicatorSync();
-  });
+        if (list.length === 0) {
+          if (keyChanged || firstChanged) {
+            scrollController.markPinned();
+          }
+          setActiveTurn(1);
+          setVisibleIndices(new Set<number>());
+          emitActiveOutline(null);
+          return;
+        }
+        if (keyChanged || firstChanged) {
+          scrollController.snapToBottom();
+        } else {
+          scrollController.smoothFollowToBottom();
+        }
+        syncViewportIndicators();
+        scheduleViewportIndicatorSync();
+      },
+      { defer: false },
+    ),
+  );
 
   const listClass = (): string => {
     if (centered()) {

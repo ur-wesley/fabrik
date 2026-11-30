@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { STORAGE_WORKFLOW_PREFS_KEY } from '../core/constants';
 import { DEFAULT_WORKFLOW_PREFS, normalizeWorkflowPrefs, useWorkflowPrefs } from './workflow-prefs';
 
 describe('workflow-prefs clamp', () => {
@@ -26,6 +27,15 @@ describe('workflow-prefs clamp', () => {
     expect(normalizeWorkflowPrefs({ countdownSec: 12 }).countdownSec).toBe(12);
   });
 
+  test('flowBar defaults to auto, keeps valid values, and rejects invalid ones', () => {
+    expect(DEFAULT_WORKFLOW_PREFS.flowBar).toBe('auto');
+    expect(normalizeWorkflowPrefs({}).flowBar).toBe('auto');
+    expect(normalizeWorkflowPrefs({ flowBar: 'sometimes' }).flowBar).toBe('auto');
+    expect(normalizeWorkflowPrefs({ flowBar: 42 }).flowBar).toBe('auto');
+    expect(normalizeWorkflowPrefs({ flowBar: 'always' }).flowBar).toBe('always');
+    expect(normalizeWorkflowPrefs({ flowBar: 'never' }).flowBar).toBe('never');
+  });
+
   test('non-numeric numbers fall back to defaults and valid modes are kept', () => {
     const out = normalizeWorkflowPrefs({
       type2Threshold: 'high',
@@ -48,5 +58,16 @@ describe('useWorkflowPrefs store', () => {
     expect(store.prefs().defaultMode).toBe('manual');
     store.reset();
     expect(store.prefs()).toEqual(DEFAULT_WORKFLOW_PREFS);
+  });
+
+  test('update persists flowBar to localStorage', () => {
+    const store = useWorkflowPrefs();
+    store.update({ flowBar: 'never' });
+    expect(store.prefs().flowBar).toBe('never');
+    const raw = localStorage.getItem(STORAGE_WORKFLOW_PREFS_KEY);
+    expect(raw).not.toBeNull();
+    expect(raw).toContain('"flowBar":"never"');
+    store.reset();
+    expect(store.prefs().flowBar).toBe('auto');
   });
 });

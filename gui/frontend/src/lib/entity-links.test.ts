@@ -186,6 +186,17 @@ describe('matchEntityIdsInPlainText files', () => {
     const matches = matchEntityIdsInPlainText(text).filter((m) => m.ref.kind === 'file');
     expect(matches).toEqual([]);
   });
+
+  it('matches directory paths and Windows paths without breaking two-word prose guards', () => {
+    const text =
+      'Check cli/internal/, gui/frontend/src/components/quick-reach, and C:\\Arbeit\\fabrik\\cli instead of visual/LLM.';
+    const matches = matchEntityIdsInPlainText(text).filter((m) => m.ref.kind === 'file');
+    expect(matches.map((m) => m.ref.id)).toEqual([
+      'cli/internal/',
+      'gui/frontend/src/components/quick-reach',
+      'C:/Arbeit/fabrik/cli',
+    ]);
+  });
 });
 
 describe('extractCreatedEntities', () => {

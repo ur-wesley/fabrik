@@ -1,8 +1,12 @@
-import { Popover } from '@kobalte/core/popover';
 import type { JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
-import { PopoverBody, PopoverContent } from '../../components/ui/popover';
+import {
+  PopoverBody,
+  PopoverContent,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { cn } from '../../lib/utils';
 import type {
   GraphBackgroundPattern,
@@ -46,11 +50,11 @@ export function CanvasOptionsPopover(props: CanvasOptionsPopoverProps): JSX.Elem
 
   return (
     <FastTip label="Canvas options">
-      <Popover>
-        <Popover.Trigger class={props.triggerClass} aria-label="Canvas options">
+      <PopoverRoot>
+        <PopoverTrigger class={props.triggerClass} aria-label="Canvas options">
           <span class="i-mdi-grid size-4" aria-hidden="true" />
           Canvas
-        </Popover.Trigger>
+        </PopoverTrigger>
         <PopoverContent class={props.popoverClass}>
           <PopoverBody>
             <p class="m-0 text-body-strong text-fg">Background</p>
@@ -275,7 +279,7 @@ export function CanvasOptionsPopover(props: CanvasOptionsPopoverProps): JSX.Elem
             </div>
           </PopoverBody>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
     </FastTip>
   );
 }

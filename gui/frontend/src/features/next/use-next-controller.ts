@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { trackSignals } from '../../lib/utils';
 import { FABRIK_ISSUES_CHANGED } from '../../lib/issue-events';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
 import { FABRIK_DROP_CHANGED, sharedTriageSuggestionsForBoard } from '../../stores/drop-store';
@@ -170,7 +171,7 @@ export function useNextController() {
     issueDetailMachine.send({ type: 'RESET' });
     setDismissedIds(new Set<string>());
     void fetchAll();
-    void current;
+    trackSignals(current);
   });
 
   createEffect(() => {

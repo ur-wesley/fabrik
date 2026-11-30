@@ -6,6 +6,7 @@ import type * as PeleLazyModule from 'pele/lazy';
 import { createEffect, createSignal, onCleanup, Show, splitProps } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { isDarkTheme } from '../../lib/theme';
 import { FastTip } from '../ui/action-tooltip';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { cn } from '../../lib/utils';
@@ -58,6 +59,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
   const [showSource, setShowSource] = createSignal(false);
   const [copied, setCopied] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
+  const dark = isDarkTheme;
 
   let hostEl: HTMLDivElement | undefined;
   let mounted: Mounted | undefined;
@@ -79,6 +81,8 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
   createEffect(() => {
     const code = local.code;
     const showDiagram = !showSource();
+    // Subscribe to the theme so System/Light/Dark flips re-mount with fresh tokens.
+    void dark();
     const trimmed = code.trim();
     let cancelled = false;
     onCleanup(() => {
@@ -121,6 +125,8 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
   });
 
   createEffect(() => {
+    // Refresh on theme flips; pele inherits light/dark via CSS vars in index.css.
+    void dark();
     if (!showSource() && rendered()) {
       mounted?.refresh();
     }

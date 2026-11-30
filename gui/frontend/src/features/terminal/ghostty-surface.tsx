@@ -14,7 +14,7 @@ import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { api } from '../../lib/api';
 import { isDarkTheme } from '../../lib/theme';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { useTerminalStore } from '../../stores/terminal-store';
 import { TERMINAL_FONT_FAMILY, ensureGhosttyReady, resolveGhosttyTheme } from './ghostty-loader';
 import { handleTerminalClipboardKey, installTerminalLinkProviders } from './terminal-keybindings';
@@ -292,16 +292,30 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
     }
   });
 
+  let focusRafId = 0;
+  onCleanup(() => {
+    if (focusRafId !== 0 && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(focusRafId);
+      focusRafId = 0;
+    }
+  });
+
   createEffect(() => {
     const active = local.active;
     const focused = local.focused;
     const sig = store.focusSignal();
     const term = termInstance();
-    void sig;
+    trackSignals(sig);
     if (active && term !== undefined) {
       scheduleFit();
-      if (focused) {
-        window.requestAnimationFrame(() => term.focus());
+      if (focused && typeof window !== 'undefined') {
+        if (focusRafId !== 0) {
+          window.cancelAnimationFrame(focusRafId);
+        }
+        focusRafId = window.requestAnimationFrame(() => {
+          focusRafId = 0;
+          term.focus();
+        });
       }
     }
   });

@@ -7,6 +7,7 @@ import type {
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { resolveFileIconClass } from '../../lib/file-icons';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import {
   defaultViewModeForRef,
   hasRichTextPreviewMode,
@@ -18,7 +19,8 @@ import {
 import { cn } from '../../lib/utils';
 import { editorDisplayLabel, getEditorPrefsStore } from '../../stores/editor-prefs';
 import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { SegmentedControl } from '../ui/segmented-control';
@@ -216,7 +218,10 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
       data-testid="file-viewer-panel"
     >
       <DockedPanelHeader onClose={local.onClose} closeLabel="Close file viewer" class="px-3 py-2">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <div
+          {...repoFileDragAttrs(repo(), displayPath(), file()?.is_dir === true)}
+          class="flex min-w-0 flex-wrap items-center gap-2"
+        >
           <span
             class={cn(
               resolveFileIconClass(displayPath(), { isDir: file()?.is_dir === true }),
@@ -224,7 +229,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
             )}
             aria-hidden="true"
           />
-          <DockedPanelTitle class="min-w-0 flex-1 truncate font-mono text-sm">
+          <DockedPanelTitle class="min-w-0 flex-1 truncate font-mono">
             <TruncateTooltip title={displayPath() || 'File Viewer'} triggerClass="truncate">
               {displayPath() || 'File Viewer'}
             </TruncateTooltip>
@@ -282,9 +287,9 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
             data-testid="file-viewer-action-group"
             class="surface-toolbar inline-flex shrink-0 items-center divide-x divide-line overflow-hidden rounded-control border border-line"
           >
-            <ActionTipButton
+            <IconButton
               label={copied() ? 'Copied' : 'Copy path'}
-              ariaLabel="Copy file path"
+              aria-label="Copy file path"
               onClick={handleCopyPath}
               class="flex h-7 cursor-pointer items-center gap-1 px-2.5 text-body font-medium text-fg transition-colors hover:bg-panel"
             >
@@ -293,7 +298,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                 aria-hidden="true"
               />
               <span class="hidden sm:inline">{copied() ? 'Copied' : 'Copy'}</span>
-            </ActionTipButton>
+            </IconButton>
 
             <FastTip label="Reveal in OS Explorer" triggerClass="inline-flex shrink-0">
               <Button
@@ -328,14 +333,14 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-base">
         <Show when={repo() === ''}>
-          <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+          <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
             <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
             <p>Open a repository to preview files.</p>
           </div>
         </Show>
 
         <Show when={repo() !== '' && loading()}>
-          <div class="flex flex-1 items-center justify-center gap-2 p-6 text-sm text-muted">
+          <div class="flex flex-1 items-center justify-center gap-2 p-6 text-body text-muted">
             <Spinner size="md" />
             <span>Loading file…</span>
           </div>
@@ -344,7 +349,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
         <Show when={repo() !== '' && !loading() && loadError() !== null}>
           <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
             <span class="i-mdi-alert-circle-outline size-6 text-danger" aria-hidden="true" />
-            <p class="text-sm text-danger">{loadError()}</p>
+            <p class="text-body text-danger">{loadError()}</p>
           </div>
         </Show>
 
@@ -364,7 +369,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
               <Show
                 when={f().exists}
                 fallback={
-                  <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
+                  <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
                     <span class="i-mdi-file-remove-outline size-7" aria-hidden="true" />
                     <p>File not found on disk: {f().path}</p>
                   </div>
@@ -373,7 +378,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                 <Show
                   when={!f().is_dir}
                   fallback={
-                    <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted">
+                    <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-body text-muted">
                       <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
                       <p>Directory: {f().path}</p>
                       <Button

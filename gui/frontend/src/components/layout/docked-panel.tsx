@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onCleanup, Show, splitProps, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { cn } from '../../lib/utils';
-import { ActionTipButton } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { PaneHeader } from '../ui/pane-header';
 import { createSidebarPresence, registerEscapeHandler, Sidebar } from './sidebar';
 
@@ -78,7 +78,7 @@ export function DockedPanel(props: DockedPanelProps): JSX.Element {
               local.onClose();
             }
           }}
-          ariaLabel={local.ariaLabel}
+          aria-label={local.ariaLabel}
           defaultSize={local.defaultSize}
           minSize={min()}
           maxSize={max()}
@@ -149,15 +149,16 @@ export function DockedPanelHeader(props: DockedPanelHeaderProps): JSX.Element {
       <div class="min-w-0 flex-1">{local.children}</div>
       <Show when={local.onClose}>
         {(close) => (
-          <ActionTipButton
+          <IconButton
+            size="sm"
             label={label()}
-            kbd="Esc"
-            ariaLabel={label()}
+            shortcut="Esc"
+            aria-label={label()}
             onClick={() => close()()}
             class="mt-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/70 hover:text-fg"
           >
             <span class="i-mdi-close size-4" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         )}
       </Show>
     </PaneHeader>

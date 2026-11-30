@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { installNativeContextMenuSuppression } from '../../lib/native-context-menu';
-import type { CanvasThought } from '../../types/canvas';
+import type { CanvasEdge, CanvasThought } from '../../types/canvas';
 import { GraphCard } from './graph-card';
 import { getGraphNodeMenuItems } from './graph-node-context-menu';
+import { collectSubtreeIds } from './graph-tree-ops';
 
 function makeThought(kind: string): CanvasThought {
   return {
@@ -49,6 +50,50 @@ function menuLabels(): readonly string[] {
   return Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(
     (item) => item.textContent ?? '',
   );
+}
+
+function menuItemByLabel(label: string): Element {
+  const item = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((candidate) =>
+    (candidate.textContent ?? '').includes(label),
+  );
+  if (item === undefined) {
+    throw new Error(`Menu item not found: ${label}`);
+  }
+  return item;
+}
+
+/**
+ * Kobalte commits a menu item on `pointerup` (button 0) or Enter/Space keydown,
+ * not on `click`, so dispatch the real commit event the menu listens for.
+ */
+function activateMenuItem(item: Element): void {
+  item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+}
+
+function makeEdge(from: string, to: string, kind: string): CanvasEdge {
+  return {
+    id: `edge-${from}-${to}-${kind}`,
+    board_id: 'b-1',
+    from_id: from,
+    to_id: to,
+    kind,
+    created_at: '',
+    confidence: 1,
+    auto_linked: false,
+  };
+}
+
+async function waitForText(items: readonly string[], timeoutMs = 3000): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    if (items.length > 0) {
+      return;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('Timed out waiting for the copied clipboard text');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 function cleanup(host: HTMLElement, dispose: () => void, uninstall: () => void): void {
@@ -155,6 +200,110 @@ describe('GraphCard node context menu', () => {
       expect(menuLabels().some((label) => label.includes('Roll up'))).toBe(true);
     } finally {
       cleanup(host, dispose, uninstallSuppression);
+    }
+  });
+
+  test('clicking a menu item runs its bound callback with the thought id', async () => {
+    const splitIds: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <GraphCard thought={makeThought('feature')} onSplit={(id) => splitIds.push(id)} />,
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      fireContextMenu(host.querySelector('[data-thought-id="th-feature"]') as Element);
+      await waitForMenuItem();
+      activateMenuItem(menuItemByLabel('Split into Tasks'));
+      expect(splitIds).toEqual(['th-feature']);
+    } finally {
+      cleanup(host, dispose, uninstallSuppression);
+    }
+  });
+
+  test('Select Subtree sends collectSubtreeIds output, skipping rollup and context edges', async () => {
+    const subtrees: Array<readonly string[]> = [];
+    const thought = makeThought('feature');
+    const edges: readonly CanvasEdge[] = [
+      makeEdge(thought.id, 'th-child', 'leads_to'),
+      makeEdge(thought.id, 'th-rolled', 'rollup'),
+      makeEdge(thought.id, 'th-context', 'context'),
+    ];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <GraphCard thought={thought} edges={edges} onSelectSubtree={(ids) => subtrees.push(ids)} />
+      ),
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      fireContextMenu(host.querySelector(`[data-thought-id="${thought.id}"]`) as Element);
+      await waitForMenuItem();
+      activateMenuItem(menuItemByLabel('Select Subtree'));
+      const expected = collectSubtreeIds(edges, thought.id);
+      expect(expected).toEqual([thought.id, 'th-child']);
+      expect(subtrees).toEqual([expected]);
+    } finally {
+      cleanup(host, dispose, uninstallSuppression);
+    }
+  });
+
+  test('Copy Node ID writes the thought id through the clipboard', async () => {
+    const copied: string[] = [];
+    const ownClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          copied.push(text);
+        },
+      },
+    });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <GraphCard thought={makeThought('feature')} copyFeedback={() => {}} onSplit={() => {}} />
+      ),
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      fireContextMenu(host.querySelector('[data-thought-id="th-feature"]') as Element);
+      await waitForMenuItem();
+      activateMenuItem(menuItemByLabel('Copy Node ID'));
+      await waitForText(copied);
+      expect(copied).toEqual(['th-feature']);
+    } finally {
+      cleanup(host, dispose, uninstallSuppression);
+      if (ownClipboard !== undefined) {
+        Object.defineProperty(navigator, 'clipboard', ownClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
+  test('quick-handle Open Chat on the card still forwards the thought id', () => {
+    const chatIds: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <GraphCard thought={makeThought('feature')} onOpenChat={(id) => chatIds.push(id)} />,
+      host,
+    );
+    try {
+      const card = host.querySelector('[data-thought-id="th-feature"]') as HTMLElement;
+      const quickHandle = card.querySelector('[aria-label="Open Chat"]');
+      expect(quickHandle).not.toBeNull();
+      (quickHandle as Element).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(chatIds).toEqual(['th-feature']);
+    } finally {
+      dispose();
+      host.remove();
     }
   });
 });

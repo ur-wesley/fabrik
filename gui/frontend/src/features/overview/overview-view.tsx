@@ -56,8 +56,8 @@ export function OverviewView(): JSX.Element {
             <div class="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-10">
               <div class="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-6">
                 <div>
-                  <h1 class="m-0 text-xl font-semibold text-fg">Welcome to Fabrik</h1>
-                  <p class="mt-1 text-sm text-muted">
+                  <h1 class="m-0 text-heading text-fg">Welcome to Fabrik</h1>
+                  <p class="mt-1 text-body text-muted">
                     Open a repository to browse files, read rendered Markdown docs, inspect git
                     history, and track issues, graph symbols, and canvas boards.
                   </p>
@@ -140,7 +140,7 @@ export function OverviewView(): JSX.Element {
                 when={mainSections().length > 0 || sideSections().length > 0}
                 fallback={
                   <div class="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 px-6 py-12 text-center">
-                    <p class="m-0 text-sm text-muted">
+                    <p class="m-0 text-body text-muted">
                       All overview sections are currently hidden.
                     </p>
                     <Button variant="secondary" size="sm" onClick={() => layout.resetConfig()}>

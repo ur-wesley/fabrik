@@ -337,6 +337,27 @@ export const CANVAS_CORE_MOCK_HANDLERS = {
       archived_chats: 0,
     };
   },
+  CanvasMoveThoughtsToBoard: (args: readonly unknown[]) => {
+    const raw = args[0];
+    const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+    const destBoardID = strArg(args, 1, 'cb-mock');
+    const now = new Date().toISOString();
+    return ids.map((id) => ({
+      id,
+      board_id: destBoardID,
+      branch_id: null,
+      kind: 'task',
+      title: `Mock moved thought ${id}`,
+      body: '',
+      issue_id: null,
+      issue_repo: null,
+      file_refs_json: '[]',
+      meta_json: '{}',
+      archived_at: '',
+      created_at: now,
+      updated_at: now,
+    }));
+  },
   CanvasDeleteThought: () => undefined,
   CanvasDeleteEdge: () => undefined,
 };

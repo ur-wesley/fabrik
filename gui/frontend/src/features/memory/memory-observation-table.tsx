@@ -10,6 +10,7 @@ import {
 } from '@tanstack/solid-table';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
+import { Table, TableBody, TableCell, TableRow } from '../../components/ui/table';
 import { cn } from '../../lib/utils';
 import type { Observation } from '../../types/memory';
 import { kindBadge, shortProject } from './memory-helpers';
@@ -132,36 +133,30 @@ export function MemoryObservationTable(props: MemoryObservationTableProps): JSX.
 
   return (
     <div class="divide-y divide-card-line outline-none">
-      <table
-        class="w-full border-collapse text-left outline-none"
-        aria-label="Observations"
-        tabIndex={0}
-        onKeyDown={handleKeyDown}
-      >
-        <tbody>
+      <Table class="outline-none" aria-label="Observations" tabIndex={0} onKeyDown={handleKeyDown}>
+        <TableBody>
           <For each={table.getRowModel().rows}>
             {(row) => (
-              <tr
+              <TableRow
                 id={'mem-row-'.concat(row.original.id)}
+                selected={props.selectedId === row.original.id}
+                interactive
                 onClick={() => props.onSelect(row.original)}
                 aria-current={props.selectedId === row.original.id ? 'true' : undefined}
-                class={cn(
-                  'h-9 cursor-pointer',
-                  props.selectedId === row.original.id ? 'bg-accent/10' : 'hover:bg-panel',
-                )}
+                class="h-9"
               >
                 <For each={row.getVisibleCells()}>
                   {(cell) => (
-                    <td class="px-2 py-0 align-middle">
+                    <TableCell class="px-2 py-0">
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
+                    </TableCell>
                   )}
                 </For>
-              </tr>
+              </TableRow>
             )}
           </For>
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <Show when={props.observations.length === 0}>
         <EmptyState variant="compact" title="No rows" />
       </Show>

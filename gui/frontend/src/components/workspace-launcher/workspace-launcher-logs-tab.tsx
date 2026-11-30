@@ -6,7 +6,7 @@ import {
   parseAnsiSpans,
   stripAnsiAndControl,
 } from '../../lib/launcher';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { useQuickReachStore } from '../../stores/quick-reach-store';
 import type {
   LauncherRunningProcess,
@@ -70,7 +70,7 @@ export function WorkspaceLauncherLogsTab(props: WorkspaceLauncherLogsTabProps): 
   });
 
   createEffect(() => {
-    void local.selectedStackId;
+    trackSignals(local.selectedStackId);
     void store.actions.refreshRunning();
     void store.actions.refreshRuns(local.selectedStackId);
     void loadPersistedLogs();

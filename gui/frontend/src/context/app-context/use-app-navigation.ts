@@ -4,10 +4,15 @@ import {
   DEFAULT_SCREEN,
   STORAGE_ACTIVE_SCREEN_KEY,
   STORAGE_DROP_OPEN_KEY,
+  STORAGE_OVERVIEW_SUBROUTE_KEY,
+  STORAGE_SETTINGS_SECTION_KEY,
 } from '../../core/constants';
 import { readBoolean, readString, writeBoolean, writeString } from '../../core/storage';
 import { requestNavigate } from '../../features/overview/wiki-ui-store';
-import type { SectionId as SettingsSectionId } from '../../features/settings/settings-ui';
+import {
+  normalizeSettingsSection,
+  type SectionId as SettingsSectionId,
+} from '../../features/settings/settings-ui';
 import {
   buildRouterSearch,
   overviewSubrouteFromPath,
@@ -38,7 +43,12 @@ import { planEntityNavigation, resolveThoughtBoard } from '../../lib/open-entity
 import { withRouterSyncMuted } from '../../lib/router-sync-mute';
 import { fabrikRouter } from '../../router';
 import { emptyCanvasLink, type CanvasDeepLink, type CanvasNavPatch } from '../../types/canvas';
-import { isScreen, type OverviewSubroute, type Screen } from '../../types/workspace';
+import {
+  isScreen,
+  normalizeOverviewSubroute,
+  type OverviewSubroute,
+  type Screen,
+} from '../../types/workspace';
 import { useAppFileOps } from './use-app-file-ops';
 import { createAppRouteNavigator } from './use-app-route-nav';
 
@@ -62,12 +72,15 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
   const initialOverviewSubroute = overviewSubrouteFromPath(
     fabrikRouter.state.location.pathname,
     undefined,
-    'code',
+    normalizeOverviewSubroute(readString(STORAGE_OVERVIEW_SUBROUTE_KEY, 'code') ?? 'code', 'code'),
   );
   const initialSettingsSection = settingsSectionFromPath(
     fabrikRouter.state.location.pathname,
     undefined,
-    'workspace',
+    normalizeSettingsSection(
+      readString(STORAGE_SETTINGS_SECTION_KEY, 'workspace') ?? 'workspace',
+      'workspace',
+    ),
   );
 
   const [screen, setScreenSignal] = createSignal<Screen>(initialScreen);
@@ -453,9 +466,15 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     fileOps.setFileViewerRefSignal(null);
   };
 
-  // Persist active screen & Drop drawer open state separately for FOUC-free boot.
+  // Persist active screen, subroutes & Drop drawer open state to SQLite gui_state.
   createEffect(() => {
     writeString(STORAGE_ACTIVE_SCREEN_KEY, screen());
+  });
+  createEffect(() => {
+    writeString(STORAGE_OVERVIEW_SUBROUTE_KEY, overviewSubroute());
+  });
+  createEffect(() => {
+    writeString(STORAGE_SETTINGS_SECTION_KEY, settingsSection());
   });
   createEffect(() => {
     writeBoolean(STORAGE_DROP_OPEN_KEY, dropDrawerOpen());

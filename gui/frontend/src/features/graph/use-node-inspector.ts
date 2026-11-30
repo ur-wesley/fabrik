@@ -3,6 +3,7 @@ import { toast } from 'solid-sonner';
 import type { CanvasOutcome } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import { api } from '../../lib/api';
+import { trackSignals } from '../../lib/utils';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import type {
   CanvasACPSession,
@@ -135,7 +136,7 @@ export function useNodeInspector(opts: UseNodeInspectorOptions) {
   const decisionMachine = createInspectorDecisionMachine();
 
   createEffect(() => {
-    void opts.thought().id;
+    trackSignals(opts.thought().id);
     setEditing(false);
     deleteGate.disarm();
     setOutcome('');
@@ -179,7 +180,7 @@ export function useNodeInspector(opts: UseNodeInspectorOptions) {
   });
 
   createEffect(() => {
-    void opts.thought().id;
+    trackSignals(opts.thought().id);
     const boardId = opts.boardId();
     if (boardId === '') {
       outcomesMachine.send({ type: 'RESET' });

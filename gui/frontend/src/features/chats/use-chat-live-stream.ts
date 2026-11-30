@@ -122,6 +122,24 @@ export function createLiveStreamIngestor(
   };
 
   const ingestPatch = (event: CanvasPatchEvent): void => {
+    const tokIn = event.tokens_in ?? 0;
+    const tokOut = event.tokens_out ?? 0;
+    const ctxTok = event.context_tokens ?? tokIn;
+    const reasonTok = event.reasoning_tokens ?? 0;
+    const crTok = event.cache_read_tokens ?? 0;
+    const cwTok = event.cache_write_tokens ?? 0;
+    const cost = event.cost_usd ?? 0;
+    if (tokIn > 0 || tokOut > 0 || ctxTok > 0 || cost > 0) {
+      state.setLiveUsage((prev) => ({
+        contextTokens: ctxTok > 0 ? ctxTok : (prev?.contextTokens ?? 0),
+        inputTokens: (prev?.inputTokens ?? 0) + tokIn,
+        outputTokens: (prev?.outputTokens ?? 0) + tokOut,
+        reasoningTokens: (prev?.reasoningTokens ?? 0) + reasonTok,
+        cacheReadTokens: (prev?.cacheReadTokens ?? 0) + crTok,
+        cacheWriteTokens: (prev?.cacheWriteTokens ?? 0) + cwTok,
+        costUSD: (prev?.costUSD ?? 0) + cost,
+      }));
+    }
     if (event.kind === 'question') {
       const qid = event.task_id ?? event.question?.id ?? '';
       if (event.status === 'pending' && event.question !== undefined && event.question !== null) {

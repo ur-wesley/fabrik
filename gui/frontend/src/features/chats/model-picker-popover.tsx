@@ -364,6 +364,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
         <FastTip
           label={triggerTitle()}
           disabled={triggerDisabled()}
+          suppress={open()}
           placement="left"
           triggerClass={
             props.fullWidth === true || attached()

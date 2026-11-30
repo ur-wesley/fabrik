@@ -24,6 +24,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { id: 'skip', hint: '/skip [stage]', desc: 'Skip the current (or named) stage' },
   { id: 'mode', hint: '/mode manual|guided|autopilot', desc: 'Set this thread’s workflow mode' },
   { id: 'why', hint: '/why', desc: 'Why is the flow waiting?' },
+  { id: 'flow', hint: '/flow on|off|auto', desc: 'Show or hide this thread’s build flow bar' },
   { id: 'spec', hint: '/spec [topic]', desc: 'Same as /plan' },
   { id: 'tangent', hint: '/tangent <topic>', desc: 'Spin off a Discuss tangent thread' },
   { id: 'rename', hint: '/rename <title>', desc: 'Rename this thread' },
@@ -170,14 +171,20 @@ export function slashSubmitDecision(draft: string): SlashSubmitDecision {
 export type FlowSlashCommand =
   | { readonly kind: 'skip'; readonly gate: GateId | null; readonly invalid: string | null }
   | { readonly kind: 'mode'; readonly mode: FlowMode | null; readonly invalid: string | null }
-  | { readonly kind: 'why' };
+  | { readonly kind: 'why' }
+  | {
+      readonly kind: 'flow';
+      readonly bar: 'auto' | 'shown' | 'hidden' | null;
+      readonly invalid: string | null;
+    };
 
 const FLOW_MODES: readonly FlowMode[] = ['manual', 'guided', 'autopilot'];
 
 /**
- * Parses `/skip [stage]`, `/mode <name>` and `/why`. Returns null for any other draft.
- * An unknown stage or mode name yields `gate: null` / `mode: null` with the name in `invalid`;
- * a bare `/skip` or `/mode` yields `invalid: null`.
+ * Parses `/skip [stage]`, `/mode <name>`, `/why` and `/flow [on|off|auto]`. Returns null for any
+ * other draft. An unknown stage or mode name yields `gate: null` / `mode: null` with the name in
+ * `invalid`; a bare `/skip` or `/mode` yields `invalid: null`. A bare `/flow` yields `bar: null`
+ * (toggle the thread's bar); an unknown `/flow` argument yields `bar: null` with it in `invalid`.
  */
 export function flowSlashCommand(draft: string): FlowSlashCommand | null {
   const trimmed = draft.trim();
@@ -196,6 +203,21 @@ export function flowSlashCommand(draft: string): FlowSlashCommand | null {
   }
   if (id === 'why') {
     return { kind: 'why' };
+  }
+  if (id === 'flow') {
+    if (arg === '') {
+      return { kind: 'flow', bar: null, invalid: null };
+    }
+    if (arg === 'on' || arg === 'show') {
+      return { kind: 'flow', bar: 'shown', invalid: null };
+    }
+    if (arg === 'off' || arg === 'hide') {
+      return { kind: 'flow', bar: 'hidden', invalid: null };
+    }
+    if (arg === 'auto') {
+      return { kind: 'flow', bar: 'auto', invalid: null };
+    }
+    return { kind: 'flow', bar: null, invalid: arg };
   }
   return null;
 }

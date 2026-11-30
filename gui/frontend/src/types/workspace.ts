@@ -295,3 +295,28 @@ export interface CLIStatus {
   readonly attempted_paths: readonly string[];
   readonly error?: string;
 }
+
+export interface RTKStatus {
+  readonly installed: boolean;
+  readonly version: string;
+  readonly resolved_path: string;
+  readonly source: string;
+  readonly managed_install_path: string;
+  readonly enabled: boolean;
+  readonly auto_rewrite_workflows: boolean;
+  readonly ultra_compact: boolean;
+  readonly error?: string;
+}
+
+export interface RTKGainSummary {
+  readonly available: boolean;
+  readonly total_commands: number;
+  readonly total_input: number;
+  readonly total_output: number;
+  readonly total_saved: number;
+  readonly avg_savings_pct: number;
+  readonly total_time_ms: number;
+  readonly avg_time_ms: number;
+  readonly project_only: boolean;
+  readonly error?: string;
+}

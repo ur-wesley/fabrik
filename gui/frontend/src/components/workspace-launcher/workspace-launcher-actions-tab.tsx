@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Show, splitProps, type JSX } from 'solid-js';
 import { extractActionTarget } from '../../lib/launcher';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { useQuickReachStore } from '../../stores/quick-reach-store';
 import type { QuickReachStack, QuickReachStackAction } from '../../types/quick-reach';
 import { QuickReachIcon } from '../quick-reach/quick-reach-icon';
@@ -68,7 +68,7 @@ export function WorkspaceLauncherActionsTab(props: WorkspaceLauncherActionsTabPr
     store.state.running().filter((r) => r.stack_id === local.selectedStackId).length;
 
   createEffect(() => {
-    void local.selectedStackId;
+    trackSignals(local.selectedStackId);
     setEditingAction(null);
   });
 
@@ -205,7 +205,7 @@ export function WorkspaceLauncherActionsTab(props: WorkspaceLauncherActionsTabPr
       <Show
         when={selectedStack()}
         fallback={
-          <div class="flex items-center justify-center p-8 text-sm text-muted">
+          <div class="flex items-center justify-center p-8 text-body text-muted">
             Select or create a Workspace Stack to configure steps.
           </div>
         }
@@ -222,7 +222,7 @@ export function WorkspaceLauncherActionsTab(props: WorkspaceLauncherActionsTabPr
                   size="lg"
                 />
                 <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-fg">{stk().name}</h3>
+                  <h3 class="text-title text-fg">{stk().name}</h3>
                   <p class="text-meta">
                     Use <code class="font-mono">{'${VAR_NAME}'}</code> in paths, args, or working
                     dirs.

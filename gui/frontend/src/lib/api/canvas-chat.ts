@@ -5,6 +5,7 @@ import type {
   CanvasACPSession,
   CanvasChatMessage,
   CanvasChatSend,
+  CanvasChatSessionToolsState,
   CanvasModel,
   CanvasProviderActionResult,
   CanvasProviderUsageReport,
@@ -24,6 +25,7 @@ export interface StartChatWithOptionsInput {
   readonly agent: string;
   readonly thinkingLevel: string;
   readonly accessMode: string;
+  readonly toolsConfigJSON?: string;
 }
 
 /** Snake_case input for the build-flow gate evaluator (mirrors Go canvasapi.FlowGateInput). */
@@ -183,18 +185,30 @@ export const canvasChatApi = {
   canvasChatStartWithOptions(
     input: StartChatWithOptionsInput,
   ): ResultAsync<CanvasACPSession, Error> {
+    const toolsConfigJSON = input.toolsConfigJSON ?? '{}';
     return callResult<CanvasACPSession>(
       async () =>
         requireNonNull(
-          await ChatService.StartWithOptions(
-            input.boardID,
-            input.provider,
-            input.model,
-            input.scopeJSON,
-            input.agent,
-            input.thinkingLevel,
-            input.accessMode,
-          ),
+          await (toolsConfigJSON !== '{}'
+            ? ChatService.StartWithToolsOptions(
+                input.boardID,
+                input.provider,
+                input.model,
+                input.scopeJSON,
+                input.agent,
+                input.thinkingLevel,
+                input.accessMode,
+                toolsConfigJSON,
+              )
+            : ChatService.StartWithOptions(
+                input.boardID,
+                input.provider,
+                input.model,
+                input.scopeJSON,
+                input.agent,
+                input.thinkingLevel,
+                input.accessMode,
+              )),
           'CanvasChatStartWithOptions',
         ),
       'CanvasChatStartWithOptions',
@@ -207,6 +221,7 @@ export const canvasChatApi = {
           input.agent,
           input.thinkingLevel,
           input.accessMode,
+          toolsConfigJSON,
         ]),
     );
   },
@@ -395,6 +410,38 @@ export const canvasChatApi = {
     return callResult<CanvasACPSession>(
       async () => requireNonNull(await ChatService.GetSession(id), 'CanvasGetACPSession'),
       'CanvasGetACPSession',
+    );
+  },
+
+  canvasChatGetSessionTools(
+    sessionID: string,
+    repoPath: string,
+  ): ResultAsync<CanvasChatSessionToolsState, Error> {
+    return callResult<CanvasChatSessionToolsState>(
+      async () =>
+        requireNonNull(
+          await ChatService.GetSessionTools(sessionID, repoPath),
+          'CanvasChatGetSessionTools',
+        ),
+      'CanvasChatGetSessionTools',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatGetSessionTools([sessionID, repoPath]),
+    );
+  },
+
+  canvasChatSetSessionTools(
+    sessionID: string,
+    repoPath: string,
+    toolsConfigJSON: string,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.SetSessionTools(sessionID, repoPath, toolsConfigJSON),
+          'CanvasChatSetSessionTools',
+        ),
+      'CanvasChatSetSessionTools',
+      () =>
+        CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetSessionTools([sessionID, repoPath, toolsConfigJSON]),
     );
   },
 };

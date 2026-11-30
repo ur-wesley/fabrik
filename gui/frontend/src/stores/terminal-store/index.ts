@@ -1,4 +1,5 @@
-import { createRoot, createSignal } from 'solid-js';
+import { createEffect, createRoot, createSignal } from 'solid-js';
+import { onExternalSettingsReload } from '../../core/gui-persistence';
 import {
   clampTerminalFontSize,
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -19,10 +20,12 @@ import {
   clampDockHeight,
   loadTerminalDockLayout,
   loadTerminalPrefs,
+  loadTerminalTabsState,
   normalizeTerminalRepoKey,
   resolveTabAutoTitle,
   saveTerminalDockLayout,
   saveTerminalPrefs,
+  saveTerminalTabsState,
 } from '../terminal-prefs';
 import {
   createTerminalSessionActions,
@@ -30,7 +33,6 @@ import {
   type ClosedTerminalTabEntry,
 } from './actions';
 import {
-  groupRehydratedSessions,
   hasTabExitedError,
   isTabRunning,
   pickDefaultShell,
@@ -39,28 +41,51 @@ import {
   runningTasksFor,
   totalRunningTasksCount,
 } from './queries';
+import {
+  rehydrateTerminalSessions,
+  wakeDormantTerminalTab,
+  type DormantTabSpec,
+} from './rehydrate';
 import type { CreateTerminalTabOptions, TerminalOutputListener, TerminalStore } from './types';
 
 export { clampDockHeight, normalizeTerminalRepoKey };
 export type { CreateTerminalTabOptions, TerminalOutputListener, TerminalStore };
 
 function createTerminalStoreInner(): TerminalStore {
+  const initialTabsState = loadTerminalTabsState();
+  const initialTabsRecord: Record<string, readonly TerminalTab[]> = {};
+  for (const [k, list] of Object.entries(initialTabsState.tabsByRepo)) {
+    initialTabsRecord[k] = list.map((t) => ({
+      ...t,
+      unread: false,
+    }));
+  }
+
   const [dock, setDockSignal] = createSignal<TerminalDockLayout>(loadTerminalDockLayout());
   const [prefs, setPrefsSignal] = createSignal<TerminalPrefs>(loadTerminalPrefs());
   const [shells, setShells] = createSignal<readonly TerminalShellProfile[]>([]);
-  const [tabsByRepo, setTabsByRepo] = createSignal<
-    Readonly<Record<string, readonly TerminalTab[]>>
-  >({});
-  const [activeTabIdByRepo, setActiveTabIdByRepo] = createSignal<Readonly<Record<string, string>>>(
-    {},
-  );
+  const [tabsByRepo, setTabsByRepo] =
+    createSignal<Readonly<Record<string, readonly TerminalTab[]>>>(initialTabsRecord);
+  const [activeTabIdByRepo, setActiveTabIdByRepo] = createSignal<Readonly<Record<string, string>>>({
+    ...initialTabsState.activeTabIdByRepo,
+  });
   const [sessionsById, setSessionsById] = createSignal<
     Readonly<Record<string, TerminalSessionInfo>>
   >({});
   const [focusSignal, setFocusSignal] = createSignal(0);
 
+  onExternalSettingsReload(() => {
+    setPrefsSignal(loadTerminalPrefs());
+  });
+
+  createEffect(() => {
+    saveTerminalTabsState(tabsByRepo(), activeTabIdByRepo());
+  });
+
   const outputListeners = new Map<string, Set<TerminalOutputListener>>();
   const closedTabsByRepo = new Map<string, ClosedTerminalTabEntry[]>();
+  const dormantTabSpecs = new Map<string, DormantTabSpec>();
+  const wakingTabs = new Map<string, Promise<void>>();
   let initialized = false;
   let initPromise: Promise<void> | null = null;
   let tabSeq = 0;
@@ -131,33 +156,27 @@ function createTerminalStoreInner(): TerminalStore {
     });
   };
 
-  const rehydrateSessions = async (): Promise<void> => {
-    const res = await api.terminalList('');
-    if (!res.isOk() || res.value.length === 0) {
-      return;
-    }
-    const { nextSessions, grouped } = groupRehydratedSessions(res.value, tabsByRepo(), nextTabId);
-    setSessionsById((prev) => ({ ...prev, ...nextSessions }));
-    if (Object.keys(grouped).length === 0) {
-      return;
-    }
-    setTabsByRepo((prev) => {
-      const next = { ...prev };
-      for (const [k, tabs] of Object.entries(grouped)) {
-        next[k] = [...(next[k] ?? []), ...tabs];
-      }
-      return next;
+  const rehydrateSessions = (): Promise<void> =>
+    rehydrateTerminalSessions({
+      nextTabId,
+      dormantTabSpecs,
+      tabsByRepo,
+      setTabsByRepo,
+      setActiveTabIdByRepo,
+      setSessionsById,
     });
-    setActiveTabIdByRepo((prev) => {
-      const next = { ...prev };
-      for (const [k, tabs] of Object.entries(grouped)) {
-        if ((next[k] ?? '') === '' && tabs[0] !== undefined) {
-          next[k] = tabs[0].id;
-        }
-      }
-      return next;
+
+  const wakeTabIfDormant = (repoPath: string, tabId: string): Promise<void> =>
+    wakeDormantTerminalTab({
+      repoPath,
+      tabId,
+      dormantTabSpecs,
+      wakingTabs,
+      prefs,
+      tabsByRepo,
+      setTabsByRepo,
+      upsertSession,
     });
-  };
 
   const ensureInitialized = async (): Promise<void> => {
     if (initialized) {
@@ -241,6 +260,7 @@ function createTerminalStoreInner(): TerminalStore {
           [key]: (prev[key] ?? []).map((t) => (t.id === tabId ? { ...t, unread: false } : t)),
         }));
       }
+      void wakeTabIfDormant(repoPath, tabId);
     }
     setFocusSignal((n) => n + 1);
   };
@@ -404,6 +424,7 @@ function createTerminalStoreInner(): TerminalStore {
     tabHasExitedError: (tab) => hasTabExitedError(tab, sessionsById()),
     focusSignal,
     ensureInitialized,
+    wakeTabIfDormant,
     toggleDock,
     openDock,
     closeDock: () => commitDock((prev) => ({ ...prev, open: false })),

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -219,33 +220,29 @@ export function OverviewTasksCard(props: OverviewTasksCardProps): JSX.Element {
                       </RowButton>
                     </FastTip>
 
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
+                      icon="i-mdi-pin-outline"
                       label={`Pin ${task.name} to Quick Reach`}
-                      ariaLabel={`Pin ${task.name} to Quick Reach`}
                       onClick={() => props.ctrl.handlePinTask(task)}
-                      class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-                    >
-                      <span class="i-mdi-pin-outline size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    />
 
-                    <ActionTipButton
+                    <IconButton
+                      size="sm"
+                      icon="i-mdi-content-copy"
                       label={`Copy: ${buildTaskShellCommand(task)}`}
-                      ariaLabel={`Copy command for ${task.name}`}
                       onClick={() => props.ctrl.handleCopyTaskCommand(task)}
-                      class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-                    >
-                      <span class="i-mdi-content-copy size-3.5" aria-hidden="true" />
-                    </ActionTipButton>
+                    />
 
-                    <ActionTipButton
-                      label={`Run in terminal: ${task.command}`}
-                      ariaLabel={`Run ${task.name}`}
+                    <IconButton
+                      size="sm"
+                      icon="i-mdi-play"
+                      label={`Run ${task.name}`}
                       onClick={() => props.ctrl.handleRunTask(task)}
-                      class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-control bg-accent/15 px-2 font-medium text-accent-text transition-colors hover:bg-accent/25"
+                      class="h-6 w-auto gap-1 bg-accent/15 px-2 text-accent-text hover:bg-accent/25 hover:text-accent-text"
                     >
-                      <span class="i-mdi-play size-3.5" aria-hidden="true" />
                       <span>Run</span>
-                    </ActionTipButton>
+                    </IconButton>
                   </div>
                 </li>
               );

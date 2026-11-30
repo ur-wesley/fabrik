@@ -189,61 +189,59 @@ export function CreateIssuePanel(props: CreateIssueModalProps): JSX.Element {
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <form.Field name="parent_id">
               {(field) => (
-                <div>
-                  <div class="mb-1 flex items-center justify-between">
-                    <label for="create-issue-parent" class="text-label text-fg">
-                      Parent Ticket
-                    </label>
-                    <Show when={field().state.value !== ''}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        type="button"
-                        onClick={() => field().handleChange('')}
-                        class="h-auto px-1 py-0 text-meta text-muted hover:text-fg"
-                      >
-                        Clear
-                      </Button>
-                    </Show>
-                  </div>
-                  <Show
-                    when={ctrl.parentOptions().length > 0}
-                    fallback={
-                      <Input
-                        id="create-issue-parent"
-                        placeholder="Optional (e.g. f-1a2b3c4d)"
-                        value={field().state.value}
-                        onInput={(e) => field().handleChange(e.currentTarget.value)}
-                        onBlur={field().handleBlur}
-                        class="text-code"
-                      />
-                    }
-                  >
-                    <ComboboxField
-                      id="create-issue-parent"
-                      title="Parent ticket"
-                      placeholder="Optional — search by ID or title…"
-                      value={field().state.value}
-                      onChange={(v) => field().handleChange(v)}
-                      options={ctrl.parentOptions()}
-                      class="text-body"
-                    />
-                  </Show>
-                </div>
+                <FormField label="Parent Ticket" for="create-issue-parent" labelClass="text-fg">
+                  {(f) => (
+                    <div class="flex items-center gap-1.5">
+                      <div class="min-w-0 flex-1">
+                        <Show
+                          when={ctrl.parentOptions().length > 0}
+                          fallback={
+                            <Input
+                              id={f.id}
+                              placeholder="Optional (e.g. f-1a2b3c4d)"
+                              value={field().state.value}
+                              onInput={(e) => field().handleChange(e.currentTarget.value)}
+                              onBlur={field().handleBlur}
+                              class="text-code"
+                            />
+                          }
+                        >
+                          <ComboboxField
+                            id={f.id}
+                            title="Parent ticket"
+                            placeholder="Optional — search by ID or title…"
+                            value={field().state.value}
+                            onChange={(v) => field().handleChange(v)}
+                            options={ctrl.parentOptions()}
+                            class="text-body"
+                          />
+                        </Show>
+                      </div>
+                      <Show when={field().state.value !== ''}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          type="button"
+                          onClick={() => field().handleChange('')}
+                          class="h-auto shrink-0 px-1 py-0 text-meta text-muted hover:text-fg"
+                        >
+                          Clear
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </FormField>
               )}
             </form.Field>
 
-            <div>
-              <label for="create-issue-labels" class="mb-1 block text-label text-fg">
-                Labels
-              </label>
+            <FormField label="Labels" for="create-issue-labels" labelClass="text-fg">
               <TicketLabelsInput
                 id="create-issue-labels"
                 labels={ctrl.labels()}
                 suggestions={ctrl.labelSuggestions()}
                 onChange={ctrl.setLabels}
               />
-            </div>
+            </FormField>
           </div>
 
           <TicketEditorTabs

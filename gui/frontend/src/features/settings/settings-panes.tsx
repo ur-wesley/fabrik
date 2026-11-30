@@ -6,6 +6,7 @@ import { Input } from '../../components/ui/input';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import { SelectField } from '../../components/ui/select';
 import { useAppContext } from '../../context/app-context';
+import { getGuiPathsInfo } from '../../core/gui-persistence';
 import { api } from '../../lib/api';
 import { tabLabel } from '../../lib/repo';
 import { isThemePref, setThemePref, themePref, type ThemePref } from '../../lib/theme';
@@ -83,6 +84,11 @@ export function WorkspacePane(): JSX.Element {
   const clearRecents = (): void => {
     actions.clearRecentRepos();
   };
+
+  const guiPaths = getGuiPathsInfo();
+  const settingsFilePath =
+    guiPaths.settingsPath !== '' ? guiPaths.settingsPath : 'AppData/io.w4y.fabrik/settings.toml';
+  const dataDirPath = guiPaths.dataDir !== '' ? guiPaths.dataDir : 'AppData/io.w4y.fabrik';
 
   return (
     <section data-testid="settings-workspace">
@@ -176,6 +182,50 @@ export function WorkspacePane(): JSX.Element {
                 { value: 'native', label: pathDisplayStyleLabel('native') },
               ]}
             />
+          </SettingRow>
+        </SettingCard>
+      </div>
+
+      <div class="mt-6">
+        <GroupLabel>Preferences &amp; data location</GroupLabel>
+        <SettingCard>
+          <SettingRow
+            label="User preferences file"
+            hint={pathStore.formatPath(settingsFilePath)}
+            searchKeywords="settings.toml toml config appdata io.w4y.fabrik preferences"
+          >
+            <div class="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void api.guiOpenSettingsFile();
+                }}
+              >
+                Open settings.toml
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  void api.guiRevealDataDir();
+                }}
+              >
+                Reveal folder
+              </Button>
+            </div>
+          </SettingRow>
+          <SettingRow
+            label="Global data folder"
+            hint="Stores settings.toml, canvas.db, memory.db, quick-reach.db, and open tabs"
+            searchKeywords={`appdata io.w4y.fabrik ${dataDirPath}`}
+          >
+            <TruncateTooltip
+              title={pathStore.formatPath(dataDirPath)}
+              triggerClass="block max-w-xs truncate text-code text-muted"
+            >
+              <span>{pathStore.formatPath(dataDirPath)}</span>
+            </TruncateTooltip>
           </SettingRow>
         </SettingCard>
       </div>

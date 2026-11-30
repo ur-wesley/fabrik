@@ -1,8 +1,13 @@
-import { Popover } from '@kobalte/core/popover';
 import { For, Index, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
-import { PopoverBody, PopoverContent, PopoverHeader } from '../../components/ui/popover';
+import {
+  PopoverBody,
+  PopoverContent,
+  PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { RowButton } from '../../components/ui/row-button';
 import { cn } from '../../lib/utils';
 import {
@@ -46,8 +51,8 @@ export function OverviewConfigPopover(): JSX.Element {
   };
 
   return (
-    <Popover placement="bottom-end" gutter={6} flip fitViewport overflowPadding={8}>
-      <Popover.Trigger
+    <PopoverRoot placement="bottom-end" gutter={6} flip fitViewport overflowPadding={8}>
+      <PopoverTrigger
         as={IconButton}
         icon="i-mdi-view-dashboard-edit-outline"
         label="Customize overview layout"
@@ -202,6 +207,6 @@ export function OverviewConfigPopover(): JSX.Element {
           </div>
         </PopoverBody>
       </PopoverContent>
-    </Popover>
+    </PopoverRoot>
   );
 }

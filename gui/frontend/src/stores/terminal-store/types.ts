@@ -39,6 +39,7 @@ export interface TerminalStore {
   readonly tabHasExitedError: (tab: TerminalTab) => boolean;
   readonly focusSignal: () => number;
   readonly ensureInitialized: () => Promise<void>;
+  readonly wakeTabIfDormant: (repoPath: string, tabId: string) => Promise<void>;
   readonly toggleDock: (repoPath?: string | null) => Promise<void>;
   readonly openDock: (repoPath?: string | null) => Promise<void>;
   readonly closeDock: () => void;

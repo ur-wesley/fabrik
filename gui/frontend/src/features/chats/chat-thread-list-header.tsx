@@ -1,5 +1,6 @@
 import { Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { IconButton } from '../../components/ui/icon-button';
 import { PaneHeader } from '../../components/ui/pane-header';
@@ -88,20 +89,24 @@ export function ChatThreadListHeader(props: ChatThreadListHeaderProps): JSX.Elem
             class="i-mdi-magnify pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted"
             aria-hidden="true"
           />
-          <label class="sr-only" for="chat-thread-filter">
-            Filter threads
-          </label>
-          <Input
-            id="chat-thread-filter"
-            data-search-input
-            type="search"
-            value={props.searchQuery}
-            aria-label="Filter threads"
-            placeholder="Filter threads…"
-            onInput={(event) => props.onSearchChange(event.currentTarget.value)}
-            onKeyDown={(event) => props.onFilterKeyDown(event)}
-            class="h-7 border-line-subtle bg-base/70 pl-7 pr-7 text-body"
-          />
+          <FormField
+            label="Filter threads"
+            for="chat-thread-filter"
+            labelClass="sr-only"
+            class="contents"
+          >
+            <Input
+              id="chat-thread-filter"
+              data-search-input
+              type="search"
+              value={props.searchQuery}
+              aria-label="Filter threads"
+              placeholder="Filter threads…"
+              onInput={(event) => props.onSearchChange(event.currentTarget.value)}
+              onKeyDown={(event) => props.onFilterKeyDown(event)}
+              class="h-7 border-line-subtle bg-base/70 pl-7 pr-7 text-body"
+            />
+          </FormField>
           <Show when={props.searchQuery !== ''}>
             <IconButton
               size="sm"

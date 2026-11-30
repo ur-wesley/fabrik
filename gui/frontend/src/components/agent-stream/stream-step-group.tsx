@@ -1,8 +1,8 @@
-import { Collapsible } from '@kobalte/core/collapsible';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { For, Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js';
 import { CreatedEntitiesStrip } from '../entity-links';
 import { extractCreatedEntitiesFromText } from '../../lib/entity-links';
-import { cn } from '../../lib/utils';
+import { cn, trackSignals } from '../../lib/utils';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { RichMarkdown } from '../markdown';
 import { createSmoothScrollController } from './smooth-auto-scroll';
@@ -237,8 +237,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
   });
 
   createEffect(() => {
-    void props.group.steps;
-    void props.group.activePreview;
+    trackSignals(props.group.steps, props.group.activePreview);
     if (
       props.containInParentScroll !== true &&
       props.group.running &&
@@ -295,14 +294,14 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
           </div>
         }
       >
-        <Collapsible
+        <CollapsibleRoot
           open={isOpen()}
           onOpenChange={(next: boolean) => {
             setManual(next);
           }}
         >
           <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-            <Collapsible.Trigger
+            <CollapsibleTrigger
               class={cn(
                 'group flex w-full cursor-pointer flex-wrap items-center gap-1.5 text-left text-meta outline-none focus-visible:ring-2 focus-visible:ring-accent',
                 triggerGroupHeaderClass(isInline(), props.group.running),
@@ -378,9 +377,9 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                 )}
                 aria-hidden="true"
               />
-            </Collapsible.Trigger>
+            </CollapsibleTrigger>
           </FastTip>
-          <Collapsible.Content class="stream-collapsible-content">
+          <CollapsibleContent class="stream-collapsible-content">
             <div
               ref={(el) => {
                 innerScrollRef = el;
@@ -460,8 +459,8 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                 </Show>
               </div>
             </div>
-          </Collapsible.Content>
-        </Collapsible>
+          </CollapsibleContent>
+        </CollapsibleRoot>
       </Show>
     </div>
   );

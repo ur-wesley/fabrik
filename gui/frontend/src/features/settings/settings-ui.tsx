@@ -12,7 +12,8 @@ export type SectionId =
   | 'orchestration'
   | 'decision'
   | 'notifications'
-  | 'shortcuts';
+  | 'shortcuts'
+  | 'about';
 
 export interface SectionMeta {
   readonly id: SectionId;
@@ -38,7 +39,8 @@ export const SECTIONS: readonly SectionMeta[] = [
     label: 'CLI & MCP',
     icon: 'i-mdi-console-line',
     title: 'CLI & MCP Runtime',
-    blurb: 'Fabrik CLI binary resolution, version parity, MCP readiness, and managed installation.',
+    blurb:
+      'Fabrik CLI & RTK binary resolution, version parity, MCP readiness, and managed installation.',
   },
   {
     id: 'provider',
@@ -75,6 +77,13 @@ export const SECTIONS: readonly SectionMeta[] = [
     title: 'Shortcuts',
     blurb: 'Customize keyboard shortcuts and view built-in chords across the workbench.',
   },
+  {
+    id: 'about',
+    label: 'About',
+    icon: 'i-mdi-information-outline',
+    title: 'About Fabrik',
+    blurb: 'Version details, open-source usages, and embedded engines.',
+  },
 ];
 
 export function isSettingsSection(value: string): value is SectionId {
@@ -85,7 +94,8 @@ export function isSettingsSection(value: string): value is SectionId {
     value === 'orchestration' ||
     value === 'decision' ||
     value === 'notifications' ||
-    value === 'shortcuts'
+    value === 'shortcuts' ||
+    value === 'about'
   );
 }
 

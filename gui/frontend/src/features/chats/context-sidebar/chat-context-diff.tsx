@@ -6,6 +6,7 @@ import { SectionLabel } from '../../../components/ui/section-label';
 import { useAppContext } from '../../../context/app-context';
 import { api } from '../../../lib/api';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
+import { repoFileDragAttrs } from '../../../lib/launcher';
 import { TruncateTooltip } from '../../../components/ui/action-tooltip';
 import { IconButton } from '../../../components/ui/icon-button';
 import { RowButton } from '../../../components/ui/row-button';
@@ -45,7 +46,6 @@ export function ChatContextDiff(props: ChatContextDiffProps): JSX.Element {
   };
 
   createEffect(() => {
-    void local.repoPath;
     refreshDiff();
   });
 
@@ -121,6 +121,7 @@ export function ChatContextDiff(props: ChatContextDiffProps): JSX.Element {
                   >
                     <RowButton
                       type="button"
+                      {...repoFileDragAttrs(local.repoPath, file.path, false)}
                       onClick={() => void actions.openEntity({ kind: 'file', id: file.path })}
                       class="min-w-0 flex-1 cursor-pointer truncate text-left text-code text-fg hover:text-accent-fg hover:underline"
                     >

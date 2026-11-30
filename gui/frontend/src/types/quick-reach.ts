@@ -329,6 +329,24 @@ export interface QuickReachIconLookup {
   readonly working_dir?: string;
 }
 
+export type QuickReachCopyConflict = 'ask' | 'rename' | 'skip' | 'overwrite';
+
+export interface QuickReachCopyEntry {
+  readonly source: string;
+  readonly destination: string;
+  readonly status: string;
+  readonly error?: string;
+}
+
+export interface QuickReachCopyResult {
+  readonly target_dir: string;
+  readonly copied: number;
+  readonly skipped: number;
+  readonly failed: number;
+  readonly conflicts: readonly string[];
+  readonly entries: readonly QuickReachCopyEntry[];
+}
+
 export const QuickReachExportBundleSchema = z.object({
   version: z.number(),
   groups: z.array(QuickReachGroupSchema).optional().default([]),

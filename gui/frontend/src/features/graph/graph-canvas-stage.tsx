@@ -79,6 +79,7 @@ export interface GraphCanvasStageProps {
   readonly onDismissDone: (ids: readonly string[]) => void;
   readonly onSelectSingle: (id: string | null) => void;
   readonly onToggleSelect: (id: string) => void;
+  readonly onSelectSubtree: (ids: readonly string[]) => void;
   readonly onDeleteThought: (id: string) => void;
   readonly onOpenChat: (
     thoughtIds: readonly string[],
@@ -198,6 +199,7 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                   >
                     <GraphCard
                       thought={thought}
+                      edges={props.edges}
                       selected={props.selectedId === thought.id}
                       multiSelected={props.selectedIds.has(thought.id)}
                       connectArmed={props.connectFromId === thought.id}
@@ -214,12 +216,12 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       onDismissDone={(id) => props.onDismissDone([id])}
                       onSelect={props.onSelectSingle}
                       onToggleSelect={props.onToggleSelect}
+                      onSelectSubtree={props.onSelectSubtree}
                       onDelete={props.onDeleteThought}
                       onOpenChat={(id) => props.onOpenChat([id])}
                       onDiscuss={(id) => props.onSpawnChild(id, 'discuss')}
                       onMakeFeature={(id) => void props.onConvertKind(id, 'feature')}
                       onSplit={props.onSplit}
-                      onTask={(id) => props.onSpawnChild(id, 'task')}
                       onRollup={props.onRollup}
                       onMaterialize={props.onMaterialize}
                       onBuild={props.onBuild}

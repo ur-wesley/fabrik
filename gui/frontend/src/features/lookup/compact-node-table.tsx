@@ -9,7 +9,10 @@ import {
   tableFeatures,
 } from '@tanstack/solid-table';
 import { Badge } from '../../components/ui/badge';
+import { Table, TableBody, TableCell, TableRow } from '../../components/ui/table';
 import { FastTip } from '../../components/ui/action-tooltip';
+import { useAppContext } from '../../context/app-context';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import type { CompactNode } from '../../types/graph';
 import { compactTitle } from './lookup-columns';
@@ -29,6 +32,7 @@ export interface CompactNodeTableProps {
 }
 
 export function CompactNodeTable(props: CompactNodeTableProps): JSX.Element {
+  const [state] = useAppContext();
   const columns = columnHelper.columns([
     columnHelper.accessor('id', {
       header: 'id',
@@ -107,30 +111,34 @@ export function CompactNodeTable(props: CompactNodeTableProps): JSX.Element {
       onKeyDown={handleKeyDown}
       aria-label="Symbol list — J/K move highlight"
     >
-      <table class="w-full border-collapse text-left">
-        <tbody>
+      <Table>
+        <TableBody>
           <For each={table.getRowModel().rows}>
             {(row) => (
-              <tr
+              <TableRow
                 id={'compact-node-'.concat(row.original.id)}
+                {...repoFileDragAttrs(state.currentRepo, row.original.path, false)}
                 onClick={() => props.onSelect(row.original.id)}
                 class={cn(
                   'h-row cursor-pointer border-b border-line',
+                  row.original.path !== '' &&
+                    (state.currentRepo ?? '').trim() !== '' &&
+                    'select-none',
                   props.selectedId === row.original.id ? 'bg-accent/10' : 'hover:bg-panel',
                 )}
               >
                 <For each={row.getVisibleCells()}>
                   {(cell) => (
-                    <td class="px-2 py-0 align-middle">
+                    <TableCell class="px-2 py-0">
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
+                    </TableCell>
                   )}
                 </For>
-              </tr>
+              </TableRow>
             )}
           </For>
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

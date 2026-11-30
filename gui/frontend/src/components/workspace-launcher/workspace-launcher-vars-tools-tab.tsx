@@ -7,6 +7,7 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import { SelectField } from '../ui/select';
+import { FormField } from '../ui/form-field';
 
 export interface WorkspaceLauncherVarsTabProps {
   readonly stacks: readonly QuickReachStack[];
@@ -172,21 +173,24 @@ export function WorkspaceLauncherToolsTab(): JSX.Element {
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1">
       <div class="flex flex-col gap-1.5 rounded-card border border-line bg-panel/40 p-3">
-        <label class="text-body font-medium text-fg" for="wl-extra-paths">
-          Extra Executable Search Directories (semicolon-separated)
-        </label>
-        <div class="flex items-center gap-2">
-          <Input
-            id="wl-extra-paths"
-            value={extraDirs()}
-            onInput={(e) => setExtraDirs(e.currentTarget.value)}
-            placeholder="C:\Tools; C:\Users\me\.local\bin"
-            class="flex-1 text-code"
-          />
-          <Button variant="secondary" size="sm" onClick={handleSaveExtraDirs}>
-            Save Paths
-          </Button>
-        </div>
+        <FormField
+          label="Extra Executable Search Directories (semicolon-separated)"
+          for="wl-extra-paths"
+          labelClass="text-body font-medium text-fg"
+        >
+          <div class="flex items-center gap-2">
+            <Input
+              id="wl-extra-paths"
+              value={extraDirs()}
+              onInput={(e) => setExtraDirs(e.currentTarget.value)}
+              placeholder="C:\Tools; C:\Users\me\.local\bin"
+              class="flex-1 text-code"
+            />
+            <Button variant="secondary" size="sm" onClick={handleSaveExtraDirs}>
+              Save Paths
+            </Button>
+          </div>
+        </FormField>
       </div>
 
       <div class="grid grid-cols-1 gap-2.5 rounded-card border border-line bg-panel/40 p-3 sm:grid-cols-[1fr_8rem_1fr_auto_auto]">

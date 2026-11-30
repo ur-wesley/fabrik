@@ -4,8 +4,10 @@ import type { TerminalSessionInfo, TerminalTab } from '../types/terminal';
 import {
   clampDockHeight,
   formatTaskElapsed,
+  loadTerminalTabsState,
   normalizeTerminalRepoKey,
   resolveTabAutoTitle,
+  saveTerminalTabsState,
 } from './terminal-prefs';
 import { useTerminalStore } from './terminal-store';
 
@@ -210,5 +212,34 @@ describe('terminal-store', () => {
     }
 
     await store.closeRepoSessions(repo);
+  });
+
+  test('persists terminal tabs and active tab selection per repo', () => {
+    saveTerminalTabsState(
+      {
+        'C:\\Arbeit\\proj-a': [
+          {
+            id: 'ttab-1',
+            repoPath: 'C:\\Arbeit\\proj-a',
+            title: 'Build Shell',
+            customTitle: true,
+            shellId: 'pwsh',
+            panes: ['term-1', 'term-2'],
+            splitDirection: 'vertical',
+            focusedSessionId: 'term-2',
+            unread: false,
+          },
+        ],
+      },
+      { 'C:\\Arbeit\\proj-a': 'ttab-1' },
+    );
+
+    const restored = loadTerminalTabsState();
+    const key = normalizeTerminalRepoKey('C:\\Arbeit\\proj-a');
+    expect(restored.tabsByRepo[key]?.length).toBe(1);
+    expect(restored.tabsByRepo[key]?.[0]?.title).toBe('Build Shell');
+    expect(restored.tabsByRepo[key]?.[0]?.shellId).toBe('pwsh');
+    expect(restored.tabsByRepo[key]?.[0]?.panes).toEqual(['term-1', 'term-2']);
+    expect(restored.activeTabIdByRepo[key]).toBe('ttab-1');
   });
 });

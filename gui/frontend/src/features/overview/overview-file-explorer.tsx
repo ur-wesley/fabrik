@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
 import { repoDisplayName } from '../../lib/canvas-project';
 import { resolveFileIconClass, ROOT_FOLDER_OPEN_ICON } from '../../lib/file-icons';
-import { buildRepoFileRefPayload, FABRIK_FILE_REF_MIME } from '../../lib/launcher';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import type { RepoDirEntry } from '../../types/workspace';
@@ -122,6 +122,7 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
             class="inline-flex shrink-0"
           >
             <RowButton
+              {...repoFileDragAttrs(props.ctrl.repo(), '.', true)}
               onClick={() => props.ctrl.openDir('')}
               class="inline-flex w-auto cursor-pointer gap-1.5 font-mono font-semibold text-accent-text hover:underline"
             >
@@ -144,7 +145,10 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
                       ctrl={props.ctrl}
                       class="inline-flex shrink-0"
                     >
-                      <span class="inline-flex items-center gap-1 font-mono font-medium text-fg">
+                      <span
+                        {...repoFileDragAttrs(props.ctrl.repo(), crumb.path, true)}
+                        class="inline-flex cursor-grab items-center gap-1 font-mono font-medium text-fg active:cursor-grabbing"
+                      >
                         <span
                           class={cn(
                             resolveFileIconClass(crumb.name, { isDir: true, isOpen: true }),
@@ -164,6 +168,7 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
                     class="inline-flex shrink-0"
                   >
                     <RowButton
+                      {...repoFileDragAttrs(props.ctrl.repo(), crumb.path, true)}
                       onClick={() => props.ctrl.openDir(crumb.path)}
                       class="inline-flex w-auto cursor-pointer font-mono text-accent-text hover:underline"
                     >
@@ -222,20 +227,7 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
                       ctrl={props.ctrl}
                     >
                       <RowButton
-                        draggable={props.ctrl.repo().trim() !== ''}
-                        onDragStart={(e: DragEvent) => {
-                          const repo = props.ctrl.repo().trim();
-                          if (repo === '' || e.dataTransfer === null) {
-                            return;
-                          }
-                          const payload = buildRepoFileRefPayload(repo, entry.path, entry.is_dir);
-                          e.dataTransfer.setData(FABRIK_FILE_REF_MIME, payload);
-                          const sep = repo.includes('\\') ? '\\' : '/';
-                          const cleanRepo = repo.replace(/[\\/]+$/u, '');
-                          const rel = sep === '\\' ? entry.path.replaceAll('/', '\\') : entry.path;
-                          e.dataTransfer.setData('text/plain', `${cleanRepo}${sep}${rel}`);
-                          e.dataTransfer.effectAllowed = 'copy';
-                        }}
+                        {...repoFileDragAttrs(props.ctrl.repo(), entry.path, entry.is_dir)}
                         onClick={() => handleEntryClick(entry)}
                         class={cn(
                           'cursor-pointer gap-2 rounded-none border-l-2 px-3.5 py-1.5 text-body transition-colors hover:bg-panel/60',

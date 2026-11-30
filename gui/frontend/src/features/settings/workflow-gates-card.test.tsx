@@ -16,6 +16,37 @@ describe('WorkflowGatesCard', () => {
     useWorkflowPrefs().reset();
   });
 
+  test('build flow bar control defaults to Auto and writes flowBar to the store', async () => {
+    const store = useWorkflowPrefs();
+    store.reset();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <WorkflowGatesCard />, host);
+
+    try {
+      expect(DEFAULT_WORKFLOW_PREFS.flowBar).toBe('auto');
+      const trigger = host.querySelector<HTMLButtonElement>('[data-testid="workflow-flow-bar"]');
+      expect(trigger).not.toBeNull();
+      expect(trigger?.textContent).toContain('Auto');
+      expect(host.textContent).toContain(
+        'Auto shows the stage bar only once a chat has a plan, pending changes or runs.',
+      );
+
+      trigger?.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      trigger?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (el) => el.textContent?.includes('Never'),
+      );
+      expect(option).toBeDefined();
+      option?.click();
+      expect(store.prefs().flowBar).toBe('never');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('renders current prefs, explainer, and writes edits back to the store', () => {
     const store = useWorkflowPrefs();
     store.reset();

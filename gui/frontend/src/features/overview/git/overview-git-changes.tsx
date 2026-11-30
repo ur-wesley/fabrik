@@ -11,6 +11,8 @@ import {
   createACPModelSelection,
   type ACPModelSelection,
 } from '../../../lib/use-acp-model-selection';
+import { repoFileDragAttrs } from '../../../lib/launcher';
+import { diffStatusTone, toneTextClass } from '../../../lib/status-tone';
 import { cn } from '../../../lib/utils';
 import { ModelPickerPopover } from '../../chats/model-picker-popover';
 import { buildChangeEntries, overallSelection, type GitChangeEntry } from './git-change-entries';
@@ -28,19 +30,7 @@ export interface OverviewGitChangesProps {
 }
 
 function statusTone(letter: string): string {
-  switch (letter) {
-    case 'A':
-    case 'U':
-      return 'text-success';
-    case 'D':
-    case '!':
-      return 'text-danger';
-    case 'R':
-    case 'C':
-      return 'text-accent-text';
-    default:
-      return 'text-warning';
-  }
+  return toneTextClass(diffStatusTone(letter));
 }
 
 const STATUS_TITLE: Record<string, string> = {
@@ -159,6 +149,7 @@ function ChangeRow(props: ChangeRowProps): JSX.Element {
         />
         <RowButton
           class="min-w-0 flex-1 gap-2 px-1.5 py-1 hover:bg-transparent"
+          {...repoFileDragAttrs(props.wb.repo(), props.entry.path, false)}
           aria-expanded={open()}
           title={
             props.entry.origPath === ''

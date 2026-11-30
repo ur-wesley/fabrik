@@ -3,46 +3,48 @@ import { render } from 'solid-js/web';
 import { RowButton } from './row-button';
 
 describe('RowButton', () => {
-  test('renders a full-width type=button row with the row hover and caller classes', () => {
+  test('renders native button when draggable is omitted or false', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const dispose = render(
-      () => (
-        <RowButton class="px-2 py-1 text-fg" data-testid="row">
-          Row
-        </RowButton>
-      ),
-      host,
-    );
+    const dispose = render(() => <RowButton>Plain Row</RowButton>, host);
     try {
       const btn = host.querySelector('button');
+      expect(btn).not.toBeNull();
       expect(btn?.getAttribute('type')).toBe('button');
-      expect(btn?.getAttribute('data-testid')).toBe('row');
-      for (const token of [
-        'w-full',
-        'flex',
-        'items-center',
-        'rounded-control',
-        'hover:bg-fg/6',
-        'px-2',
-      ]) {
-        expect(btn?.classList.contains(token)).toBe(true);
-      }
-      expect(btn?.textContent).toBe('Row');
+      expect(host.querySelector('[role="button"]')).toBeNull();
     } finally {
       dispose();
       host.remove();
     }
   });
 
-  test('caller class overrides the default radius', () => {
+  test('renders accessible div[role="button"] when draggable is true and supports keyboard activation', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const dispose = render(() => <RowButton class="rounded-card">Card</RowButton>, host);
+    let clicks = 0;
+    const dispose = render(
+      () => (
+        <RowButton
+          draggable={true}
+          onClick={() => {
+            clicks += 1;
+          }}
+        >
+          Draggable Row
+        </RowButton>
+      ),
+      host,
+    );
     try {
-      const btn = host.querySelector('button');
-      expect(btn?.classList.contains('rounded-card')).toBe(true);
-      expect(btn?.classList.contains('rounded-control')).toBe(false);
+      expect(host.querySelector('button')).toBeNull();
+      const row = host.querySelector<HTMLElement>('[role="button"]');
+      expect(row).not.toBeNull();
+      expect(row?.getAttribute('draggable')).toBe('true');
+      expect(row?.getAttribute('tabindex')).toBe('0');
+
+      row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      row?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      expect(clicks).toBe(2);
     } finally {
       dispose();
       host.remove();

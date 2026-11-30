@@ -1,14 +1,16 @@
-import { Popover } from '@kobalte/core/popover';
+import {
+  PopoverBody,
+  PopoverCloseButton,
+  PopoverContent,
+  PopoverFooter,
+  PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { For, Show, createMemo, onMount, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import {
-  PopoverBody,
-  PopoverContent,
-  PopoverFooter,
-  PopoverHeader,
-} from '../../components/ui/popover';
 import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import {
@@ -153,9 +155,9 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
   });
 
   return (
-    <Popover placement="top-start" gutter={6} flip fitViewport overflowPadding={8}>
+    <PopoverRoot placement="top-start" gutter={6} flip fitViewport overflowPadding={8}>
       <FastTip label="Live quota per provider" triggerClass="min-w-0 shrink">
-        <Popover.Trigger
+        <PopoverTrigger
           as={Button}
           variant="ghost"
           size="sm"
@@ -172,7 +174,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
           >
             {triggerText()}
           </span>
-        </Popover.Trigger>
+        </PopoverTrigger>
       </FastTip>
 
       <PopoverContent size="lg">
@@ -242,7 +244,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
           </Show>
         </PopoverBody>
         <PopoverFooter>
-          <Popover.CloseButton
+          <PopoverCloseButton
             as={Button}
             type="button"
             variant="ghost"
@@ -252,9 +254,9 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
             class="h-6 px-2 text-body"
           >
             Settings
-          </Popover.CloseButton>
+          </PopoverCloseButton>
         </PopoverFooter>
       </PopoverContent>
-    </Popover>
+    </PopoverRoot>
   );
 }

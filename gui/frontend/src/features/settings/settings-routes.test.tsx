@@ -169,6 +169,10 @@ describe('Settings subroutes and UX cleanup', () => {
       findNav('Shortcuts')?.click();
       expect(await waitForSelector(host, '[data-testid="settings-shortcuts"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/shortcuts');
+
+      findNav('About')?.click();
+      expect(await waitForSelector(host, '[data-testid="settings-about"]')).not.toBeNull();
+      expect(fabrikRouter.state.location.pathname).toBe('/settings/about');
     } finally {
       dispose();
       host.remove();

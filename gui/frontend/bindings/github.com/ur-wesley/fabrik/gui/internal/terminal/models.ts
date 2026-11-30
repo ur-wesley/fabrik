@@ -18,20 +18,20 @@ export interface CreateRequest {
  * SessionInfo is the serializable snapshot of one terminal PTY session.
  */
 export interface SessionInfo {
-    "id": string;
+    "exit_code"?: number | null;
+    "active_command"?: string;
     "repo_path": string;
     "shell_id": string;
     "shell_label": string;
     "title": string;
-    "pid": number;
+    "created_at": string;
+    "id": string;
+    "status": string;
+    "task_started_at"?: string;
     "cols": number;
     "rows": number;
-    "status": string;
+    "pid": number;
     "running_task": boolean;
-    "active_command"?: string;
-    "task_started_at"?: string;
-    "exit_code"?: number | null;
-    "created_at": string;
 }
 
 /**
@@ -41,8 +41,8 @@ export interface ShellProfile {
     "id": string;
     "label": string;
     "command": string;
-    "args": string[] | null;
     "icon": string;
+    "args": string[] | null;
     "available": boolean;
     "default": boolean;
 }

@@ -42,7 +42,7 @@ export function DiffReviewPanel(props: DiffReviewPanelProps): JSX.Element {
         closeLabel="Close diff review"
         class="px-3 py-2"
       >
-        <DockedPanelTitle class="flex items-center gap-2 text-sm">
+        <DockedPanelTitle class="flex items-center gap-2">
           <span class="i-mdi-file-compare size-4 text-accent-text" aria-hidden="true" />
           <span class="truncate">{props.title ?? 'Diff Review'}</span>
         </DockedPanelTitle>

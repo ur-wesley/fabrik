@@ -4,7 +4,7 @@ import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
 import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { ActionBar, ActionBarButton, ActionBarGroup } from '../../components/ui/action-bar';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { IconButton } from '../../components/ui/icon-button';
 import { SectionLabel } from '../../components/ui/section-label';
@@ -196,17 +196,15 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
                       </FastTip>
                     </RowButton>
                     <Show when={job.status === 'running' || job.status === 'queued'}>
-                      <ActionTipButton
+                      <IconButton
+                        icon="i-mdi-close"
                         label="Cancel job"
-                        ariaLabel={`Cancel ${job.id}`}
+                        variant="danger"
                         onClick={(event) => {
                           event.stopPropagation();
                           local.onCancel(job.id);
                         }}
-                        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger-bg hover:text-danger"
-                      >
-                        <span class="i-mdi-close size-4" aria-hidden="true" />
-                      </ActionTipButton>
+                      />
                     </Show>
                     <Show
                       when={
@@ -215,30 +213,25 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
                         job.status === 'done'
                       }
                     >
-                      <ActionTipButton
+                      <IconButton
+                        icon="i-mdi-refresh"
                         label="Retry job"
-                        ariaLabel={`Retry ${job.id}`}
                         onClick={(event) => {
                           event.stopPropagation();
                           local.onRetry(job);
                         }}
-                        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-                      >
-                        <span class="i-mdi-refresh size-4" aria-hidden="true" />
-                      </ActionTipButton>
+                      />
                     </Show>
                     <Show when={job.status !== 'running' && job.status !== 'queued'}>
-                      <ActionTipButton
+                      <IconButton
+                        icon="i-mdi-trash-can-outline"
                         label="Remove job"
-                        ariaLabel={`Remove ${job.id}`}
+                        variant="danger"
                         onClick={(event) => {
                           event.stopPropagation();
                           local.onDelete(job.id);
                         }}
-                        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger-bg hover:text-danger"
-                      >
-                        <span class="i-mdi-trash-can-outline size-4" aria-hidden="true" />
-                      </ActionTipButton>
+                      />
                     </Show>
                   </li>
                 );

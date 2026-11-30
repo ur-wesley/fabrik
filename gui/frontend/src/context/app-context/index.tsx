@@ -1,6 +1,6 @@
 import { createSignal, useContext, type JSX, type ParentProps } from 'solid-js';
 import type { LaneKey } from '../../types/issue';
-import { loadPersistedWorkspace } from '../workspace-persistence';
+import { loadPersistedWorkspace, resolveInitialSelectedRepo } from '../workspace-persistence';
 import { AppContext, type AppActions, type AppContextValue, type AppState } from './types';
 import { useAppNavigation } from './use-app-navigation';
 import { useAppShortcuts } from './use-app-shortcuts';
@@ -19,10 +19,7 @@ const noopRepo = (_repo: string): void => undefined;
 
 export function AppProvider(props: ParentProps): JSX.Element {
   const initial = loadPersistedWorkspace();
-  const initialRepo =
-    initial.selectedTab !== null && initial.openTabs.includes(initial.selectedTab)
-      ? initial.selectedTab
-      : (initial.openTabs[0] ?? initial.recents[0] ?? null);
+  const initialRepo = resolveInitialSelectedRepo(initial);
 
   const [searchQuery, setSearchQuery] = createSignal<string>('');
   const [activeLaneFilter, setActiveLaneFilter] = createSignal<LaneKey | 'all'>('all');

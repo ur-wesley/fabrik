@@ -19,6 +19,10 @@ export interface QuickReachDropZoneOptions {
   ) => void;
 }
 
+function isInsideDirDropTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-drop-zone="quick-reach-dir"]') !== null;
+}
+
 export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
   const [dragActive, setDragActive] = createSignal(false);
   let dragDepth = 0;
@@ -49,9 +53,18 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
     onCleanup(() => unsub());
   });
 
+  const clearDragActive = (): void => {
+    dragDepth = 0;
+    setDragActive(false);
+  };
+
   const handleDragEnter = (event: DragEvent): void => {
     const dt = event.dataTransfer;
     if (!isExternalIntakeDrag(dt)) {
+      return;
+    }
+    if (isInsideDirDropTarget(event.target)) {
+      clearDragActive();
       return;
     }
     event.preventDefault();
@@ -62,6 +75,12 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
   const handleDragOver = (event: DragEvent): void => {
     const dt = event.dataTransfer;
     if (!isExternalIntakeDrag(dt)) {
+      return;
+    }
+    if (isInsideDirDropTarget(event.target)) {
+      if (dragActive()) {
+        clearDragActive();
+      }
       return;
     }
     event.preventDefault();
@@ -87,8 +106,7 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
   };
 
   const handleDrop = (event: DragEvent, targetGroupId = '', pinToRail = false): void => {
-    dragDepth = 0;
-    setDragActive(false);
+    clearDragActive();
     const dt = event.dataTransfer;
     if (!isExternalIntakeDrag(dt)) {
       return;
@@ -114,6 +132,7 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
 
   return {
     dragActive,
+    clearDragActive,
     handleDragEnter,
     handleDragOver,
     handleDragLeave,

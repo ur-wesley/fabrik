@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
-import { ActionTipButton, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { TruncateTooltip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -118,14 +119,14 @@ export function ProviderModelsCard(props: {
             class="h-8 w-56 pr-7 text-body"
           />
           <Show when={filter() !== ''}>
-            <ActionTipButton
+            <IconButton
               label="Clear model filter"
-              ariaLabel="Clear model filter"
+              aria-label="Clear model filter"
               onClick={() => setFilter('')}
               class="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-control text-muted hover:text-fg"
             >
               <span class="i-mdi-close size-3.5" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </Show>
         </div>
         <span class="text-meta tabular-nums text-muted">

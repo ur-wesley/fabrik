@@ -6,6 +6,7 @@ import * as ChatService from "./chatservice.js";
 import * as DesktopService from "./desktopservice.js";
 import * as GitService from "./gitservice.js";
 import * as GraphService from "./graphservice.js";
+import * as GuiStateService from "./guistateservice.js";
 import * as HomeService from "./homeservice.js";
 import * as IssueService from "./issueservice.js";
 import * as MemoryService from "./memoryservice.js";
@@ -20,6 +21,7 @@ export {
     DesktopService,
     GitService,
     GraphService,
+    GuiStateService,
     HomeService,
     IssueService,
     MemoryService,
@@ -45,6 +47,7 @@ export type {
     CanvasBranch,
     CanvasChatMessage,
     CanvasChatSend,
+    CanvasCompressionStatus,
     CanvasConfigPublic,
     CanvasDecideClassifyOut,
     CanvasDecideCommitOut,
@@ -93,10 +96,12 @@ export type {
     GitFilePair,
     GodsResult,
     GraphStatus,
+    GuiBootstrapPayload,
     ImpactResult,
     Issue,
     IssueDetail,
     LauncherRunningProcess,
+    LegacyImportPayload,
     LiveStatus,
     MemCheck,
     MemContext,
@@ -107,6 +112,7 @@ export type {
     Observation,
     ProjectOverview,
     QuickReachBootstrap,
+    QuickReachCopyToDirInput,
     QuickReachGroup,
     QuickReachItem,
     QuickReachLaunchItemInput,
@@ -118,6 +124,8 @@ export type {
     QuickReachStackAction,
     QuickReachTool,
     QuickReachVariable,
+    RTKGainSummary,
+    RTKStatus,
     RecentRepo,
     RenameResult,
     RepairResult,

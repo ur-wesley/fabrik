@@ -1,11 +1,14 @@
-import { Collapsible } from '@kobalte/core/collapsible';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { For, Show, type JSX } from 'solid-js';
+import { useAppContext } from '../../context/app-context';
 import { CreatedEntitiesStrip } from '../entity-links';
 import { extractCreatedEntitiesFromText } from '../../lib/entity-links';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { FastTip, TruncateTip, TruncateTooltip } from '../ui/action-tooltip';
 import { RichMarkdown } from '../markdown';
 import { isRunningStatus, type StreamWorkStep } from './stream-coalescer';
+import { extractToolStepPath } from './stream-step-path';
 import { workStepDisplayLabel, workStepIconClass } from './work-summary';
 
 export interface StepViewProps {
@@ -111,21 +114,30 @@ export function stepHasExpandableBody(step: StreamWorkStep): boolean {
 }
 
 function UniformWorkStepView(props: StepViewProps): JSX.Element {
+  const [state] = useAppContext();
   const status = (): string => stepStatusText(props.step.status, props.step.stepKind);
   const hasBody = (): boolean => stepHasExpandableBody(props.step);
   const displayLabel = (): string => workStepDisplayLabel(props.step);
+  const stepPath = () => extractToolStepPath(props.step);
+  const canDragStep = (): boolean => stepPath() !== null && (state.currentRepo ?? '').trim() !== '';
+  const stepDragAttrs = () => {
+    const ref = stepPath();
+    return ref === null ? {} : repoFileDragAttrs(state.currentRepo, ref.path, ref.isDir);
+  };
   const defaultOpen = (): boolean =>
     props.step.stepKind === 'thinking' &&
     props.streaming === true &&
     isRunningStatus(props.step.status);
   return (
     <div class={cn('py-0.5')}>
-      <Collapsible defaultOpen={defaultOpen()}>
+      <CollapsibleRoot defaultOpen={defaultOpen()}>
         <FastTip label={hasBody() ? 'Expand details' : ''} triggerClass="block w-full min-w-0">
-          <Collapsible.Trigger
+          <CollapsibleTrigger
             class={cn(
               'group flex w-full items-center gap-1.5 rounded-control px-1 py-0.5 text-left text-meta outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent',
-              hasBody() ? 'cursor-pointer hover:bg-panel/60' : 'cursor-default',
+              canDragStep() && 'select-none cursor-grab active:cursor-grabbing',
+              !canDragStep() && (hasBody() ? 'cursor-pointer hover:bg-panel/60' : 'cursor-default'),
+              canDragStep() && hasBody() && 'hover:bg-panel/60',
             )}
           >
             <Show
@@ -139,7 +151,7 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
             >
               <LivePulseDot tone={props.step.stepKind === 'thinking' ? 'purple' : 'accent'} />
             </Show>
-            <span class={cn('min-w-0 flex-1 truncate')}>
+            <span {...stepDragAttrs()} class={cn('min-w-0 flex-1 truncate')}>
               <TruncateTip title={displayLabel()} triggerClass="block truncate">
                 <SplitStepLabel
                   text={displayLabel()}
@@ -161,10 +173,10 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                 aria-hidden="true"
               />
             </Show>
-          </Collapsible.Trigger>
+          </CollapsibleTrigger>
         </FastTip>
         <Show when={hasBody()}>
-          <Collapsible.Content class={cn('stream-collapsible-content pl-5 pt-1')}>
+          <CollapsibleContent class={cn('stream-collapsible-content pl-5 pt-1')}>
             <Show
               when={props.step.stepKind === 'thinking'}
               fallback={
@@ -194,9 +206,9 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                 )}
               />
             </Show>
-          </Collapsible.Content>
+          </CollapsibleContent>
         </Show>
-      </Collapsible>
+      </CollapsibleRoot>
     </div>
   );
 }
@@ -293,9 +305,9 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
     <>
       <SubagentChildren step={props.step} streaming={props.streaming} />
       <Show when={hasOutput()}>
-        <Collapsible defaultOpen={status() === 'running'}>
+        <CollapsibleRoot defaultOpen={status() === 'running'}>
           <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-            <Collapsible.Trigger
+            <CollapsibleTrigger
               class={cn(
                 'group mt-1.5 flex w-full cursor-pointer items-center gap-1.5 rounded-control text-left text-code text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent',
               )}
@@ -317,9 +329,9 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
                 )}
                 aria-hidden="true"
               />
-            </Collapsible.Trigger>
+            </CollapsibleTrigger>
           </FastTip>
-          <Collapsible.Content class={cn('stream-collapsible-content pt-1.5')}>
+          <CollapsibleContent class={cn('stream-collapsible-content pt-1.5')}>
             <div class={cn('rounded-control border border-line bg-card/80 px-2.5 py-2')}>
               <RichMarkdown
                 source={outputText()}
@@ -328,8 +340,8 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
                 onWidgetChatAction={props.onWidgetChatAction}
               />
             </div>
-          </Collapsible.Content>
-        </Collapsible>
+          </CollapsibleContent>
+        </CollapsibleRoot>
       </Show>
     </>
   );
@@ -340,9 +352,9 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
   const agentName = (): string => (props.step.agent ?? '').trim();
   return (
     <div class={cn('rounded-card border border-danger/30 bg-danger-bg/40 px-2.5 py-1.5')}>
-      <Collapsible defaultOpen={true}>
+      <CollapsibleRoot defaultOpen={true}>
         <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-          <Collapsible.Trigger
+          <CollapsibleTrigger
             class={cn('group flex w-full cursor-pointer items-center gap-2 text-left outline-none')}
           >
             <span
@@ -384,10 +396,10 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
                 aria-hidden="true"
               />
             </Show>
-          </Collapsible.Trigger>
+          </CollapsibleTrigger>
         </FastTip>
         <Show when={hasBody()}>
-          <Collapsible.Content class={cn('stream-collapsible-content pt-1.5')}>
+          <CollapsibleContent class={cn('stream-collapsible-content pt-1.5')}>
             <pre
               class={cn(
                 'max-h-48 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
@@ -395,9 +407,9 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
             >
               {props.step.body}
             </pre>
-          </Collapsible.Content>
+          </CollapsibleContent>
         </Show>
-      </Collapsible>
+      </CollapsibleRoot>
     </div>
   );
 }

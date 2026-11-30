@@ -9,8 +9,8 @@ export interface MaterializeResult {
     "parent_issue_id": string;
     "parent_kind": string;
     "parent_title": string;
-    "parent_reused": boolean;
     "tasks": PromotedTask[] | null;
+    "parent_reused": boolean;
 }
 
 /**
@@ -19,10 +19,10 @@ export interface MaterializeResult {
 export interface PromoteResult {
     "epic_issue_id": string;
     "epic_title": string;
-    "epic_reused": boolean;
     "features": PromotedFeature[] | null;
-    "dry_run": boolean;
     "planned_blocks": number;
+    "epic_reused": boolean;
+    "dry_run": boolean;
 }
 
 /**
@@ -31,8 +31,8 @@ export interface PromoteResult {
 export interface PromotedFeature {
     "title": string;
     "issue_id": string;
-    "reused": boolean;
     "tasks": PromotedTask[] | null;
+    "reused": boolean;
 }
 
 /**

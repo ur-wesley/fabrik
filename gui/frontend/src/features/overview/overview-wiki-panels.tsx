@@ -11,6 +11,7 @@ import { PaneHeader } from '../../components/ui/pane-header';
 import { RowButton } from '../../components/ui/row-button';
 import { SectionLabel } from '../../components/ui/section-label';
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { wikiTreeAncestorSlugs, type WikiTreeNode } from './wiki-tree';
 
@@ -456,13 +457,14 @@ export function WikiRightSidebar(props: WikiRightSidebarProps): JSX.Element {
 
 export interface WikiSourceFilesProps {
   readonly files: readonly string[];
+  readonly repo?: string;
   readonly open: boolean;
   readonly onToggle: () => void;
   readonly onOpenFile?: (path: string) => void;
 }
 
 export function WikiSourceFiles(props: WikiSourceFilesProps): JSX.Element {
-  const [local] = splitProps(props, ['files', 'open', 'onToggle', 'onOpenFile']);
+  const [local] = splitProps(props, ['files', 'repo', 'open', 'onToggle', 'onOpenFile']);
 
   return (
     <Show when={local.files.length > 0}>
@@ -487,6 +489,7 @@ export function WikiSourceFiles(props: WikiSourceFilesProps): JSX.Element {
               {(path) => (
                 <li>
                   <RowButton
+                    {...repoFileDragAttrs(local.repo, path, false)}
                     onClick={() => local.onOpenFile?.(path)}
                     class="w-auto cursor-pointer rounded-none border border-line px-2 py-0.5 font-mono text-meta text-accent-text hover:border-accent hover:bg-transparent"
                   >

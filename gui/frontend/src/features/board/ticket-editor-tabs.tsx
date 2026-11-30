@@ -1,5 +1,6 @@
 import { type JSX, Show, splitProps } from 'solid-js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { FormField } from '../../components/ui/form-field';
 import { Textarea } from '../../components/ui/textarea';
 import { createTabHotkeys, isDeepestTabScope, slotToIndex, stepIndex } from '../../lib/tab-hotkeys';
 import { cn } from '../../lib/utils';
@@ -115,10 +116,11 @@ export function TicketEditorTabs(props: TicketEditorTabsProps): JSX.Element {
         </TabsContent>
 
         <TabsContent value="markdown" class="mt-3 space-y-3">
-          <div>
-            <label for="create-issue-desc" class="mb-1 block text-label text-pop-fg">
-              Description (Markdown)
-            </label>
+          <FormField
+            label="Description (Markdown)"
+            for="create-issue-desc"
+            labelClass="text-pop-fg"
+          >
             <Textarea
               id="create-issue-desc"
               rows={7}
@@ -127,11 +129,12 @@ export function TicketEditorTabs(props: TicketEditorTabsProps): JSX.Element {
               onInput={(e) => local.onRawBodyChange(e.currentTarget.value)}
               class="text-code"
             />
-          </div>
-          <div>
-            <label for="create-issue-acceptance-raw" class="mb-1 block text-label text-pop-fg">
-              Acceptance Criteria (Markdown)
-            </label>
+          </FormField>
+          <FormField
+            label="Acceptance Criteria (Markdown)"
+            for="create-issue-acceptance-raw"
+            labelClass="text-pop-fg"
+          >
             <Textarea
               id="create-issue-acceptance-raw"
               rows={3}
@@ -140,7 +143,7 @@ export function TicketEditorTabs(props: TicketEditorTabsProps): JSX.Element {
               onInput={(e) => local.onRawAcceptanceChange(e.currentTarget.value)}
               class="min-h-0 text-code"
             />
-          </div>
+          </FormField>
         </TabsContent>
 
         <TabsContent value="preview" class="mt-3">

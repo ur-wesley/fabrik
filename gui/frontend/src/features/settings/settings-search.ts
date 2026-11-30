@@ -23,6 +23,7 @@ const SECTION_IDS: readonly SectionId[] = [
   'decision',
   'notifications',
   'shortcuts',
+  'about',
 ];
 
 export function matchesSearchQuery(
@@ -59,6 +60,7 @@ export function countMatchesBySection(
     decision: 0,
     notifications: 0,
     shortcuts: 0,
+    about: 0,
   };
   if (query.trim() === '') {
     return counts;

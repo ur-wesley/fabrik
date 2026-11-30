@@ -3,7 +3,8 @@ import {
   AgentStreamConsole,
   type AgentStreamEvent,
 } from '../../components/agent-stream/agent-stream-console';
-import { ActionTipButton, FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Button } from '../../components/ui/button';
 import { SectionLabel } from '../../components/ui/section-label';
 import type { SelectFieldOption } from '../../components/ui/select';
@@ -166,26 +167,21 @@ export function TrackerStreamPane(props: TrackerStreamPaneProps): JSX.Element {
                 </span>
               </Show>
               <Show when={job().status === 'running'}>
-                <ActionTipButton
+                <IconButton
+                  icon="i-mdi-stop-circle-outline"
                   label="Cancel active job"
-                  ariaLabel="Cancel active job"
+                  variant="danger"
                   onClick={() => local.onCancelJob(job().id)}
-                  class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger-bg hover:text-danger"
-                >
-                  <span class="i-mdi-stop-circle-outline size-4" aria-hidden="true" />
-                </ActionTipButton>
+                />
               </Show>
             </>
           )}
         </Show>
-        <ActionTipButton
+        <IconButton
+          icon="i-mdi-content-copy"
           label="Copy logs"
-          ariaLabel="Copy job logs"
           onClick={() => local.onCopyLogs()}
-          class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-        >
-          <span class="i-mdi-content-copy size-4" aria-hidden="true" />
-        </ActionTipButton>
+        />
       </PaneHeader>
 
       <Show when={local.selectedJob}>

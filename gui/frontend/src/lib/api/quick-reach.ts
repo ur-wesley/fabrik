@@ -17,6 +17,8 @@ import {
   type LauncherProbeResult,
   type LauncherRunningProcess,
   type QuickReachBootstrap,
+  type QuickReachCopyConflict,
+  type QuickReachCopyResult,
   type QuickReachGroup,
   type QuickReachIconLookup,
   type QuickReachItem,
@@ -246,6 +248,45 @@ export const quickReachApi = {
         }),
       'QuickReach.LaunchItem',
       () => QUICK_REACH_MOCK_HANDLERS.LaunchItem(input.itemId),
+    );
+  },
+
+  qrCopyToItemDir(input: {
+    readonly itemId: string;
+    readonly sources: readonly string[];
+    readonly repoPath?: string;
+    readonly conflict?: QuickReachCopyConflict;
+  }): ResultAsync<QuickReachCopyResult, Error> {
+    return callResult<QuickReachCopyResult>(
+      async () => {
+        const res = await QuickReachService.CopyToItemDir({
+          item_id: input.itemId,
+          sources: [...input.sources],
+          repo_path: input.repoPath ?? '',
+          conflict: input.conflict ?? 'ask',
+        });
+        return {
+          target_dir: res.target_dir,
+          copied: res.copied,
+          skipped: res.skipped,
+          failed: res.failed,
+          conflicts: res.conflicts ?? [],
+          entries: (res.entries ?? []).map((e) => ({
+            source: e.source,
+            destination: e.destination,
+            status: e.status,
+            error: e.error ?? undefined,
+          })),
+        };
+      },
+      'QuickReach.CopyToItemDir',
+      () =>
+        QUICK_REACH_MOCK_HANDLERS.CopyToItemDir({
+          itemId: input.itemId,
+          sources: input.sources,
+          repoPath: input.repoPath ?? '',
+          conflict: input.conflict ?? 'ask',
+        }),
     );
   },
 

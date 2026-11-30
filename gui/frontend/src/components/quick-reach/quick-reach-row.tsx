@@ -1,3 +1,6 @@
+import { SortableKeyboardPlugin } from '@dnd-kit/dom/sortable';
+import { useDragOperation } from '@dnd-kit/solid';
+import { useSortable } from '@dnd-kit/solid/sortable';
 import { For, Show, splitProps, type JSX } from 'solid-js';
 import {
   canPreviewInRepoViewer,
@@ -6,11 +9,8 @@ import {
   resolveAccentClasses,
 } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
-import type { QuickReachGroup, QuickReachItem } from '../../types/quick-reach';
+import type { QuickReachGroup, QuickReachGroupMode, QuickReachItem } from '../../types/quick-reach';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
-import { RowButton } from '../ui/row-button';
-import { QuickReachIcon } from './quick-reach-icon';
-import { QuickReachStackIcon } from './quick-reach-stack-icon';
 import { Button } from '../ui/button';
 import {
   ContextMenuContent,
@@ -32,16 +32,35 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-
-export const QUICK_REACH_DRAG_MIME = 'application/x-fabrik-quickreach-item';
+import { RowButton } from '../ui/row-button';
+import {
+  QUICK_REACH_ITEM_COLLISION_PRIORITY,
+  QUICK_REACH_SORT_TRANSITION,
+  itemDndType,
+  toItemDndId,
+} from './quick-reach-dnd';
+import { QuickReachIcon } from './quick-reach-icon';
+import { QuickReachStackIcon } from './quick-reach-stack-icon';
+import {
+  createQuickReachDirDropTarget,
+  isCopyableQuickReachKind,
+  setActiveDraggedQuickReachItem,
+  startQuickReachItemDrag,
+} from './use-quick-reach-dir-drop';
 
 export interface QuickReachRowProps {
   readonly item: QuickReachItem;
+  readonly index: number;
+  readonly sectionId: string;
+  readonly groupMode: QuickReachGroupMode;
   readonly groups: readonly QuickReachGroup[];
   readonly repoPath: string | null;
   readonly activeProjectKey: string;
   readonly activeProjectLabel: string;
   readonly manualSortable: boolean;
+  readonly pendingCopyTarget?: boolean;
+  readonly isClickSuppressed?: () => boolean;
+  readonly canCopyQuickReachItem?: (draggedId: string) => boolean;
   readonly onLaunch: (
     item: QuickReachItem,
     actionOverride?: 'default' | 'open' | 'editor' | 'reveal' | 'terminal' | 'viewer',
@@ -52,17 +71,24 @@ export interface QuickReachRowProps {
   readonly onMoveToGroup: (item: QuickReachItem, groupId: string) => void;
   readonly onMoveStep: (item: QuickReachItem, delta: -1 | 1) => void;
   readonly onDelete: (item: QuickReachItem) => void;
-  readonly onDropOnRow: (draggedId: string, targetItem: QuickReachItem) => void;
+  readonly onDropFilesToDir?: (targetDirItem: QuickReachItem, sources: readonly string[]) => void;
+  readonly onDropItemToDir?: (draggedId: string, targetDirItem: QuickReachItem) => void;
 }
 
 export function QuickReachRow(props: QuickReachRowProps): JSX.Element {
   const [local] = splitProps(props, [
     'item',
+    'index',
+    'sectionId',
+    'groupMode',
     'groups',
     'repoPath',
     'activeProjectKey',
     'activeProjectLabel',
     'manualSortable',
+    'pendingCopyTarget',
+    'isClickSuppressed',
+    'canCopyQuickReachItem',
     'onLaunch',
     'onCustomize',
     'onTogglePinRail',
@@ -70,8 +96,58 @@ export function QuickReachRow(props: QuickReachRowProps): JSX.Element {
     'onMoveToGroup',
     'onMoveStep',
     'onDelete',
-    'onDropOnRow',
+    'onDropFilesToDir',
+    'onDropItemToDir',
   ]);
+
+  const dirDrop = createQuickReachDirDropTarget({
+    item: () => local.item,
+    canCopyQuickReachItem: (id) => local.canCopyQuickReachItem?.(id) ?? false,
+    onDropFilesToDir: (dirItem, sources) => local.onDropFilesToDir?.(dirItem, sources),
+    onDropQuickReachItemToDir: (draggedId, dirItem) => local.onDropItemToDir?.(draggedId, dirItem),
+  });
+
+  const sortable = useSortable({
+    get id() {
+      return toItemDndId(local.item.id);
+    },
+    get index() {
+      return local.index;
+    },
+    get group() {
+      return local.sectionId;
+    },
+    get type() {
+      return itemDndType(local.groupMode, local.item.kind);
+    },
+    get accept() {
+      if (local.item.kind === 'dir' && local.groupMode === 'kind') {
+        return ['item:dir', 'item:file', 'item:image', 'item:binary'];
+      }
+      return itemDndType(local.groupMode, local.item.kind);
+    },
+    collisionPriority: QUICK_REACH_ITEM_COLLISION_PRIORITY,
+    get disabled() {
+      return !local.manualSortable;
+    },
+    plugins: [SortableKeyboardPlugin],
+    transition: QUICK_REACH_SORT_TRANSITION,
+    get data() {
+      return {
+        kind: 'item',
+        itemId: local.item.id,
+        groupId: local.item.group_id,
+        index: local.index,
+      };
+    },
+  });
+
+  const dragOperation = useDragOperation();
+
+  const isGhost = (): boolean =>
+    sortable.isDragging() ||
+    sortable.isDropping() ||
+    dragOperation.source()?.id === toItemDndId(local.item.id);
 
   const accent = (): ReturnType<typeof resolveAccentClasses> =>
     resolveAccentClasses(local.item.color);
@@ -179,40 +255,77 @@ export function QuickReachRow(props: QuickReachRowProps): JSX.Element {
     );
   };
 
+  const isCopyHighlighted = (): boolean =>
+    dirDrop.dirDragActive() || local.pendingCopyTarget === true;
+  const rowSurfaceClass = (): string => {
+    if (isGhost()) {
+      return 'border-dashed border-accent/60 bg-accent/10 text-muted/60 opacity-50';
+    }
+    if (isCopyHighlighted()) {
+      return 'border-accent bg-accent-bg/25 text-card-fg ring-1 ring-accent';
+    }
+    return 'border-card-line bg-card text-card-fg hover:border-accent/40';
+  };
+  const isDirDropTarget = (): boolean =>
+    local.item.kind === 'dir' && local.onDropFilesToDir !== undefined;
+  const allowHtml5Drag = (): boolean =>
+    !local.manualSortable && isCopyableQuickReachKind(local.item.kind);
+
   return (
     <ContextMenuRoot>
       <ContextMenuTrigger
         as="li"
-        draggable={local.manualSortable}
+        ref={(el: HTMLElement) => {
+          sortable.ref(el);
+          dirDrop.bindPointerElement(el);
+        }}
+        tabIndex={local.manualSortable ? 0 : undefined}
+        data-quick-reach-row={local.item.id}
+        data-dnd-sortable={local.manualSortable ? 'true' : undefined}
+        data-dragging={sortable.isDragging() ? 'true' : undefined}
+        data-ghost={isGhost() ? 'true' : undefined}
+        data-file-drop-target={isDirDropTarget() ? 'true' : undefined}
+        data-drop-zone={isDirDropTarget() ? 'quick-reach-dir' : undefined}
+        data-item-id={isDirDropTarget() ? local.item.id : undefined}
+        data-drop-label={isDirDropTarget() ? local.item.label : undefined}
+        data-quick-reach-copy-id={allowHtml5Drag() ? local.item.id : undefined}
+        data-quick-reach-copy-target={allowHtml5Drag() ? local.item.target : undefined}
+        data-quick-reach-copy-dir={
+          allowHtml5Drag() && local.item.kind === 'dir' ? 'true' : undefined
+        }
+        draggable={allowHtml5Drag()}
         onDragStart={(event: DragEvent) => {
-          if (!local.manualSortable) {
-            return;
-          }
-          event.dataTransfer?.setData(QUICK_REACH_DRAG_MIME, local.item.id);
-          if (event.dataTransfer !== null) {
-            event.dataTransfer.effectAllowed = 'move';
+          if (allowHtml5Drag()) {
+            startQuickReachItemDrag(event, local.item, false);
           }
         }}
-        onDragOver={(event: DragEvent) => {
-          if (
-            local.manualSortable &&
-            event.dataTransfer?.types.includes(QUICK_REACH_DRAG_MIME) === true
-          ) {
-            event.preventDefault();
-          }
-        }}
+        onDragEnd={() => setActiveDraggedQuickReachItem(null)}
+        onDragEnter={(event: DragEvent) => dirDrop.handleDragEnter(event)}
+        onDragOver={(event: DragEvent) => dirDrop.handleDragOver(event)}
+        onDragLeave={() => dirDrop.handleDragLeave()}
         onDrop={(event: DragEvent) => {
-          const draggedId = event.dataTransfer?.getData(QUICK_REACH_DRAG_MIME) ?? '';
-          if (draggedId !== '' && draggedId !== local.item.id) {
-            event.preventDefault();
-            event.stopPropagation();
-            local.onDropOnRow(draggedId, local.item);
-          }
+          dirDrop.handleDrop(event);
         }}
-        class="group flex items-center gap-1 rounded-card border border-card-line bg-card px-1.5 py-1 text-card-fg transition-colors hover:border-accent/40"
+        class={cn(
+          'group flex items-center gap-1 rounded-card border px-1.5 py-1 transition-colors select-none',
+          rowSurfaceClass(),
+          local.manualSortable && !isGhost() ? 'cursor-grab active:cursor-grabbing' : '',
+        )}
       >
+        <Show when={local.manualSortable}>
+          <span
+            class="i-mdi-drag-vertical size-3.5 shrink-0 text-muted/40 transition-colors group-hover:text-muted"
+            aria-hidden="true"
+          />
+        </Show>
         <RowButton
-          onClick={() => local.onLaunch(local.item)}
+          data-dnd-allow-drag={local.manualSortable ? 'true' : undefined}
+          onClick={() => {
+            if (local.isClickSuppressed?.() === true) {
+              return;
+            }
+            local.onLaunch(local.item);
+          }}
           aria-label={`Launch ${local.item.label}`}
           class="min-w-0 flex-1 gap-2.5 px-1 py-0.5 outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
         >
@@ -257,7 +370,16 @@ export function QuickReachRow(props: QuickReachRowProps): JSX.Element {
           </div>
         </RowButton>
 
-        <div class="flex shrink-0 items-center opacity-70 transition-opacity group-hover:opacity-100">
+        <div
+          data-dnd-ignore="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          class="flex shrink-0 items-center opacity-70 transition-opacity group-hover:opacity-100"
+        >
+          <Show when={isCopyHighlighted()}>
+            <span class="mr-1 rounded-control bg-accent-bg px-1.5 py-0.5 text-meta font-medium text-accent-text">
+              Copy
+            </span>
+          </Show>
           <Show when={local.item.pinned_to_rail}>
             <FastTip label="Pinned to collapsed rail">
               <Button

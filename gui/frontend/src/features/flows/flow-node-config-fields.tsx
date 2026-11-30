@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, splitProps, type JSX } from 'solid-js';
 import { Checkbox } from '../../components/ui/checkbox';
+import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Textarea } from '../../components/ui/textarea';
@@ -68,8 +69,7 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
           onChange={(checked) => updateKey('auto_detect', checked)}
           label="Auto-detect repo stack commands (Go, Bun, Rust, Python)"
         />
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Gate Mode / Profile</span>
+        <FormField label="Gate Mode / Profile" class="flex flex-col gap-1">
           <SelectField
             aria-label="Gate mode or profile"
             value={
@@ -95,9 +95,8 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               }
             }}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Custom Commands Override (one per line)</span>
+        </FormField>
+        <FormField label="Custom Commands Override (one per line)" class="flex flex-col gap-1">
           <Textarea
             rows={3}
             class="text-code"
@@ -113,9 +112,8 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               )
             }
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Max Retries</span>
+        </FormField>
+        <FormField label="Max Retries" class="flex flex-col gap-1">
           <Input
             type="number"
             min="0"
@@ -123,12 +121,11 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             value={configTextValue(local.node.config, 'max_retries', '3')}
             onInput={(e) => updateKey('max_retries', Number(e.currentTarget.value) || 0)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'fabrik.git_worktree'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Worktree Operation</span>
+        <FormField label="Worktree Operation" class="flex flex-col gap-1">
           <SelectField
             aria-label="Worktree operation"
             value={configTextValue(local.node.config, 'op', 'create')}
@@ -138,20 +135,18 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('op', v)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'control.condition'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Variable / Step Field</span>
+        <FormField label="Variable / Step Field" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'field', 'steps.n_gate.exit_code')}
             placeholder="steps.<node_id>.stdout"
             onInput={(e) => updateKey('field', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Operator</span>
+        </FormField>
+        <FormField label="Operator" class="flex flex-col gap-1">
           <SelectField
             aria-label="Condition operator"
             value={configTextValue(local.node.config, 'op', 'nonempty')}
@@ -163,35 +158,31 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('op', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Expected Value</span>
+        </FormField>
+        <FormField label="Expected Value" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'value', '')}
             onInput={(e) => updateKey('value', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'connector.mcp_tool'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">MCP Server Name</span>
+        <FormField label="MCP Server Name" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'server', '')}
             placeholder="fabrik"
             onInput={(e) => updateKey('server', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Tool Name</span>
+        </FormField>
+        <FormField label="Tool Name" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'tool', '')}
             placeholder="issue_ready"
             onInput={(e) => updateKey('tool', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Arguments (JSON)</span>
+        </FormField>
+        <FormField label="Arguments (JSON)" class="flex flex-col gap-1" error={mcpArgsError()}>
           <Textarea
             rows={3}
             class="text-code"
@@ -212,31 +203,25 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               }
             }}
           />
-          <Show when={mcpArgsError()}>
-            <span class="text-body text-danger">{mcpArgsError()}</span>
-          </Show>
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'connector.notify'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Notification Title</span>
+        <FormField label="Notification Title" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'title', '')}
             placeholder="Local Machine CI"
             onInput={(e) => updateKey('title', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Message</span>
+        </FormField>
+        <FormField label="Message" class="flex flex-col gap-1">
           <Textarea
             rows={2}
             value={configTextValue(local.node.config, 'message', '')}
             onInput={(e) => updateKey('message', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Level</span>
+        </FormField>
+        <FormField label="Level" class="flex flex-col gap-1">
           <SelectField
             aria-label="Notification level"
             value={configTextValue(local.node.config, 'level', 'info')}
@@ -246,24 +231,22 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('level', v)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'connector.app_cli'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Command</span>
+        <FormField label="Command" class="flex flex-col gap-1">
           <Input
             class="text-code"
             value={configTextValue(local.node.config, 'command', '')}
             placeholder="git status --short"
             onInput={(e) => updateKey('command', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'fabrik.issue_ops'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Operation</span>
+        <FormField label="Operation" class="flex flex-col gap-1">
           <SelectField
             aria-label="Issue operation"
             value={configTextValue(local.node.config, 'op', 'claim')}
@@ -274,20 +257,18 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('op', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Reason / Note</span>
+        </FormField>
+        <FormField label="Reason / Note" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'reason', '')}
             placeholder="Verified by Flow"
             onInput={(e) => updateKey('reason', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'fabrik.graph_explore'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Mode</span>
+        <FormField label="Mode" class="flex flex-col gap-1">
           <SelectField
             aria-label="Graph explore mode"
             value={configTextValue(local.node.config, 'mode', 'smart')}
@@ -297,20 +278,18 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('mode', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Token Budget</span>
+        </FormField>
+        <FormField label="Token Budget" class="flex flex-col gap-1">
           <Input
             type="number"
             value={configTextValue(local.node.config, 'budget', '4000')}
             onInput={(e) => updateKey('budget', Number(e.currentTarget.value) || 4000)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'connector.http_request'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Method</span>
+        <FormField label="Method" class="flex flex-col gap-1">
           <SelectField
             aria-label="HTTP method"
             value={configTextValue(local.node.config, 'method', 'GET')}
@@ -322,20 +301,18 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('method', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">URL</span>
+        </FormField>
+        <FormField label="URL" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'url', '')}
             placeholder="https://…"
             onInput={(e) => updateKey('url', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'fabrik.memory_ops'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Memory Operation</span>
+        <FormField label="Memory Operation" class="flex flex-col gap-1">
           <SelectField
             aria-label="Memory operation"
             value={configTextValue(local.node.config, 'op', 'context')}
@@ -346,28 +323,25 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('op', v)}
           />
-        </label>
+        </FormField>
         <Show when={configTextValue(local.node.config, 'op', 'context') === 'search'}>
-          <label class="flex flex-col gap-1">
-            <span class="text-meta font-medium">Search Query</span>
+          <FormField label="Search Query" class="flex flex-col gap-1">
             <Input
               value={configTextValue(local.node.config, 'query', '')}
               placeholder="architecture or feature keyword…"
               onInput={(e) => updateKey('query', e.currentTarget.value)}
             />
-          </label>
+          </FormField>
         </Show>
         <Show when={configTextValue(local.node.config, 'op', 'context') === 'save'}>
-          <label class="flex flex-col gap-1">
-            <span class="text-meta font-medium">Observation Title</span>
+          <FormField label="Observation Title" class="flex flex-col gap-1">
             <Input
               value={configTextValue(local.node.config, 'title', '')}
               placeholder="Decision or run summary…"
               onInput={(e) => updateKey('title', e.currentTarget.value)}
             />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-meta font-medium">Observation Kind</span>
+          </FormField>
+          <FormField label="Observation Kind" class="flex flex-col gap-1">
             <SelectField
               aria-label="Observation kind"
               value={configTextValue(local.node.config, 'kind', 'decision')}
@@ -379,21 +353,19 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               ]}
               onChange={(v) => updateKey('kind', v)}
             />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-meta font-medium">Body</span>
+          </FormField>
+          <FormField label="Body" class="flex flex-col gap-1">
             <Textarea
               rows={2}
               value={configTextValue(local.node.config, 'body', '')}
               onInput={(e) => updateKey('body', e.currentTarget.value)}
             />
-          </label>
+          </FormField>
         </Show>
       </Show>
 
       <Show when={local.node.kind === 'control.foreach_issue'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Mode</span>
+        <FormField label="Mode" class="flex flex-col gap-1">
           <SelectField
             aria-label="ForEach issue mode"
             value={configTextValue(local.node.config, 'mode', 'collect')}
@@ -403,17 +375,15 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('mode', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Issue Kind Filter (optional)</span>
+        </FormField>
+        <FormField label="Issue Kind Filter (optional)" class="flex flex-col gap-1">
           <Input
             value={configTextValue(local.node.config, 'kind', '')}
             placeholder="task | bug | feature"
             onInput={(e) => updateKey('kind', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Max Items</span>
+        </FormField>
+        <FormField label="Max Items" class="flex flex-col gap-1">
           <Input
             type="number"
             min="1"
@@ -421,36 +391,33 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             value={configTextValue(local.node.config, 'max_items', '10')}
             onInput={(e) => updateKey('max_items', Number(e.currentTarget.value) || 10)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'control.human_cta'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Review Instructions</span>
+        <FormField label="Review Instructions" class="flex flex-col gap-1">
           <Textarea
             rows={2}
             value={configTextValue(local.node.config, 'prompt', '')}
             placeholder="What should the reviewer verify before approving?"
             onInput={(e) => updateKey('prompt', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'connector.cross_repo'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Target Repository Path</span>
+        <FormField label="Target Repository Path" class="flex flex-col gap-1">
           <Input
             class="text-code"
             value={configTextValue(local.node.config, 'repo_path', '')}
             placeholder="../other-repo or C:\\path\\to\\repo"
             onInput={(e) => updateKey('repo_path', e.currentTarget.value)}
           />
-        </label>
+        </FormField>
       </Show>
 
       <Show when={local.node.kind === 'sandbox.unkernel'}>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Sandbox Command</span>
+        <FormField label="Sandbox Command" class="flex flex-col gap-1">
           <Textarea
             rows={2}
             class="text-code"
@@ -458,9 +425,8 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             placeholder="sh -c 'ls -la'"
             onInput={(e) => updateKey('command', e.currentTarget.value)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Distro</span>
+        </FormField>
+        <FormField label="Distro" class="flex flex-col gap-1">
           <SelectField
             aria-label="Sandbox distro"
             value={configTextValue(local.node.config, 'distro', 'alpine')}
@@ -470,9 +436,8 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             ]}
             onChange={(v) => updateKey('distro', v)}
           />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-meta font-medium">Memory (MiB)</span>
+        </FormField>
+        <FormField label="Memory (MiB)" class="flex flex-col gap-1">
           <Input
             type="number"
             min="128"
@@ -480,7 +445,7 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             value={configTextValue(local.node.config, 'memory_mib', '512')}
             onInput={(e) => updateKey('memory_mib', Number(e.currentTarget.value) || 512)}
           />
-        </label>
+        </FormField>
         <Checkbox
           size="sm"
           checked={configBoolValue(local.node.config, 'net', false)}

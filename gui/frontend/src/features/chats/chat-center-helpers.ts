@@ -1,4 +1,6 @@
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
+import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
+import type { ChatCenterModel } from './use-chat-center-state';
 import {
   ACP_THINKING_OPTIONS,
   acpProviderLabel,
@@ -34,13 +36,21 @@ export interface ChatCenterPaneProps {
   readonly onAutoTitle?: (sessionId: string, title: string) => void;
   readonly onBoardMutated?: () => void;
   readonly onOpenThought?: (thoughtId: string) => void;
+  readonly draftToolsConfigJSON?: string;
+  readonly onClearDraftTools?: () => void;
   readonly onSessionCreated: (boardId: string, session: CanvasACPSession) => void;
+  readonly onSessionUpdated?: (session: CanvasACPSession) => void;
   readonly onStreamingChange?: (sessionId: string, active: boolean) => void;
   readonly onEventsSnapshot?: (
     sessionId: string | null,
     events: readonly AgentStreamEvent[],
     streaming: boolean,
   ) => void;
+  readonly onLiveUsageSnapshot?: (
+    sessionId: string | null,
+    usage: ChatLiveUsageSnapshot | null,
+  ) => void;
+  readonly onModelsSnapshot?: (models: readonly ChatCenterModel[]) => void;
   readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
   readonly onActiveOutlineChange?: (anchorId: string | null) => void;
 }

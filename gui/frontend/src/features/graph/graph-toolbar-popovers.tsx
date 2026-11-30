@@ -1,4 +1,3 @@
-import { Popover } from '@kobalte/core/popover';
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
@@ -8,6 +7,8 @@ import {
   PopoverContent,
   PopoverFooter,
   PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
 } from '../../components/ui/popover';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { cn } from '../../lib/utils';
@@ -36,8 +37,8 @@ export function NodeTypesPopover(props: NodeTypesPopoverProps): JSX.Element {
 
   return (
     <FastTip label="Filter node types">
-      <Popover>
-        <Popover.Trigger
+      <PopoverRoot>
+        <PopoverTrigger
           class={cn(props.triggerClass, hiddenCount() > 0 ? 'text-accent-text' : undefined)}
           aria-label="Filter node types"
         >
@@ -53,7 +54,7 @@ export function NodeTypesPopover(props: NodeTypesPopoverProps): JSX.Element {
               {visibleCount()}/{totalCount}
             </span>
           </Show>
-        </Popover.Trigger>
+        </PopoverTrigger>
         <PopoverContent class={props.popoverClass}>
           <PopoverHeader
             title="Node types"
@@ -89,7 +90,7 @@ export function NodeTypesPopover(props: NodeTypesPopoverProps): JSX.Element {
             </FastTip>
           </PopoverFooter>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
     </FastTip>
   );
 }
@@ -137,8 +138,8 @@ export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
 
   return (
     <FastTip label="Filter by branch">
-      <Popover>
-        <Popover.Trigger class={props.triggerClass} aria-label="Branch filter">
+      <PopoverRoot>
+        <PopoverTrigger class={props.triggerClass} aria-label="Branch filter">
           <span class="i-mdi-source-branch size-4" aria-hidden="true" />
           {activeLabel()}
           <Show when={branchCount() > 0}>
@@ -146,7 +147,7 @@ export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
               {branchCount()}
             </span>
           </Show>
-        </Popover.Trigger>
+        </PopoverTrigger>
         <PopoverContent class={props.popoverClass}>
           <PopoverHeader title="Branches" description="Filter canvas by solution branch." />
           <div class="mt-3 flex flex-col gap-1.5">
@@ -243,7 +244,7 @@ export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
             </FastTip>
           </form>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
     </FastTip>
   );
 }
@@ -269,14 +270,14 @@ export function ArchivedNodesPopover(props: ArchivedNodesPopoverProps): JSX.Elem
 
   return (
     <FastTip label="Archived nodes">
-      <Popover>
-        <Popover.Trigger class={props.triggerClass} aria-label="Archived nodes">
+      <PopoverRoot>
+        <PopoverTrigger class={props.triggerClass} aria-label="Archived nodes">
           <span class="i-mdi-archive-outline size-4" aria-hidden="true" />
           Archived
           <span class="tnum rounded-pill bg-panel px-1.5 py-0.5 text-dense text-muted">
             {archivedCount()}
           </span>
-        </Popover.Trigger>
+        </PopoverTrigger>
         <PopoverContent size="lg" class={cn(props.popoverClass, 'w-96 max-w-[min(24rem,92vw)]')}>
           <PopoverHeader
             title={`Archived Nodes (${archivedCount()})`}
@@ -361,7 +362,7 @@ export function ArchivedNodesPopover(props: ArchivedNodesPopoverProps): JSX.Elem
             </For>
           </PopoverBody>
         </PopoverContent>
-      </Popover>
+      </PopoverRoot>
     </FastTip>
   );
 }

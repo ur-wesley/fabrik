@@ -1,4 +1,4 @@
-import type { Accessor, JSX } from 'solid-js';
+import { createMemo, type Accessor, type JSX } from 'solid-js';
 import { toast, Toaster } from 'solid-sonner';
 import type { AppActions, AppState } from '../context/app-context';
 import { dispatchPaletteCommand } from '../lib/palette-events';
@@ -11,6 +11,7 @@ import type { Screen } from '../types/workspace';
 import type { useShellPaletteData } from '../app/use-shell-palette-data';
 import { CommandPalette } from './command-palette/command-palette';
 import { requestNewHomeChat } from '../features/chats/home-chat-intent';
+import { repoPathKey, toRecentRepo } from '../lib/repo';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
 
 export interface FabrikShellOverlaysProps {
@@ -50,6 +51,15 @@ export interface FabrikShellOverlaysProps {
 
 export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
   const workbenchStore = useWorkbenchStore();
+  const paletteProjects = createMemo(() => {
+    const openKeys = new Set(props.state.openTabs.map(repoPathKey));
+    return [
+      ...props.state.openTabs.map((path) => ({ ...toRecentRepo(path), open: true })),
+      ...props.state.recentRepos
+        .filter((repo) => !openKeys.has(repoPathKey(repo.path)))
+        .map((repo) => ({ ...repo, open: false })),
+    ];
+  });
 
   return (
     <>
@@ -65,6 +75,15 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           activeScreen={props.state.screen}
           boardId={props.activeBoardId()}
           repoPath={props.state.currentRepo}
+          projects={paletteProjects()}
+          onSelectProject={(path) => {
+            props.actions.setCurrentRepo(path);
+          }}
+          onOpenProjectPicker={() => {
+            // Let the palette dialog finish closing (and restore focus) before
+            // the picker dialog grabs focus.
+            setTimeout(() => props.actions.setPicker(true), 0);
+          }}
           nodes={props.nodes}
           issues={props.issues}
           threads={props.threads}
@@ -231,6 +250,9 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
             } else {
               void props.terminalStore.openDock(null);
             }
+          }}
+          onOpenAbout={() => {
+            props.actions.openSettings('about');
           }}
           onReload={() => {
             globalThis.location.reload();

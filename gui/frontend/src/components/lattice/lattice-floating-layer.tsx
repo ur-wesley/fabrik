@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
-import { ActionTipButton } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { useLattice, useLatticeRuntime } from './lattice-context';
 import { LatticeNodeView } from './lattice-node-view';
 import { attachWindowPointerSession, stringArraysEqual } from './lattice-pointer';
@@ -183,11 +183,12 @@ function FloatingWindowCard(props: { readonly win: LatticeFloatingWindow }): JSX
           class="flex shrink-0 items-center gap-0.5"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <ActionTipButton
+          <IconButton
+            size="sm"
             label={
               local.win.minimized === true ? 'Restore floating window' : 'Minimize floating window'
             }
-            ariaLabel={local.win.minimized === true ? 'Restore floating window' : 'Minimize'}
+            aria-label={local.win.minimized === true ? 'Restore floating window' : 'Minimize'}
             onClick={() => lattice.actions.toggleMinimizeFloat(local.win.id)}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
           >
@@ -198,15 +199,16 @@ function FloatingWindowCard(props: { readonly win: LatticeFloatingWindow }): JSX
               )}
               aria-hidden="true"
             />
-          </ActionTipButton>
-          <ActionTipButton
+          </IconButton>
+          <IconButton
+            size="sm"
             label="Dock back into workspace"
-            ariaLabel="Dock back into workspace"
+            aria-label="Dock back into workspace"
             onClick={dockBack}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
           >
             <span class="i-mdi-dock-right size-3.5" aria-hidden="true" />
-          </ActionTipButton>
+          </IconButton>
         </div>
       </header>
 

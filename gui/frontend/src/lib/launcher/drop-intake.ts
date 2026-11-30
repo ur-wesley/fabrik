@@ -4,7 +4,26 @@ import { isWailsRuntime } from '../api';
 
 export const FABRIK_DROP_MIME = 'application/x-fabrik-drop' as const;
 export const FABRIK_FILE_REF_MIME = 'application/x-fabrik-file-ref' as const;
+export const FABRIK_POINTER_DROP_EVENT = 'fabrik:pointer-file-drop' as const;
 export const WAILS_FILES_DROPPED_EVENT = 'desktop:files-dropped' as const;
+
+export interface PointerFileDropDetail {
+  readonly sources: readonly string[];
+  readonly isDir: boolean;
+  readonly draggedQuickReachId: string;
+}
+
+export interface ResolvedRepoFileDragPath {
+  readonly absPath: string;
+  readonly relPath: string;
+  readonly isDir: boolean;
+}
+
+export interface RepoFileDragAttrs {
+  readonly 'data-fabrik-drag-abs'?: string;
+  readonly 'data-fabrik-drag-dir'?: 'true';
+  readonly draggable?: false;
+}
 
 const INTERNAL_QUICK_REACH_MIMES: readonly string[] = [
   'application/x-fabrik-quickreach-item',
@@ -14,6 +33,7 @@ const INTERNAL_QUICK_REACH_MIMES: readonly string[] = [
 const WailsFilesDroppedSchema = z.object({
   zone: z.string().optional().default(''),
   group_id: z.string().optional().default(''),
+  item_id: z.string().optional().default(''),
   pin_to_rail: z.boolean().optional().default(false),
   files: z.array(z.string()).optional().default([]),
 });
@@ -21,6 +41,7 @@ const WailsFilesDroppedSchema = z.object({
 export interface WailsFilesDroppedPayload {
   readonly zone: string;
   readonly group_id: string;
+  readonly item_id: string;
   readonly pin_to_rail: boolean;
   readonly files: readonly string[];
 }
@@ -49,6 +70,7 @@ export function parseWailsFilesDroppedEvent(raw: unknown): WailsFilesDroppedPayl
   return {
     zone: parsed.data.zone.trim(),
     group_id: parsed.data.group_id.trim(),
+    item_id: parsed.data.item_id.trim(),
     pin_to_rail: parsed.data.pin_to_rail,
     files,
   };
@@ -79,6 +101,87 @@ export function buildRepoFileRefPayload(repoPath: string, relPath: string, isDir
       ? cleanRepo
       : `${cleanRepo}${sep}${sep === '\\' ? cleanRel.replaceAll('/', '\\') : cleanRel}`;
   return JSON.stringify({ absPath, relPath: cleanRel, isDir });
+}
+
+function isAbsoluteFilePath(raw: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/u.test(raw);
+}
+
+function stripLineSuffix(raw: string): string {
+  return raw.trim().replace(/:\d+(?::\d+)?$/u, '');
+}
+
+/**
+ * Resolves a repo-relative or absolute file/folder reference into normalized absolute and
+ * relative paths suitable for both HTML5 and pointer-driven drag operations.
+ */
+export function resolveRepoFileDragPath(
+  repoPath: string | null | undefined,
+  filePath: string,
+  isDir = false,
+): ResolvedRepoFileDragPath | null {
+  const cleanFile = stripLineSuffix(filePath.replace(/^@+/u, ''));
+  if (cleanFile === '' && !isDir) {
+    return null;
+  }
+  const cleanRepo = (repoPath ?? '').trim().replace(/[\\/]+$/u, '');
+  if (isAbsoluteFilePath(cleanFile)) {
+    return { absPath: cleanFile, relPath: cleanFile, isDir };
+  }
+  if (cleanRepo === '') {
+    return null;
+  }
+  const sep = cleanRepo.includes('\\') ? '\\' : '/';
+  const trimmedRel = cleanFile.replace(/^[\\/]+/u, '');
+  const strippedRel = trimmedRel === '.' ? '' : trimmedRel;
+  const absPath =
+    strippedRel === ''
+      ? cleanRepo
+      : `${cleanRepo}${sep}${sep === '\\' ? strippedRel.replaceAll('/', '\\') : strippedRel}`;
+  return { absPath, relPath: strippedRel, isDir };
+}
+
+/**
+ * Declarative attributes attached to any draggable in-app file or folder element.
+ * Pointer dragging reads these on pointerdown so drags work inside WebView2 composition hosting.
+ */
+export function repoFileDragAttrs(
+  repoPath: string | null | undefined,
+  filePath: string,
+  isDir = false,
+): RepoFileDragAttrs {
+  const resolved = resolveRepoFileDragPath(repoPath, filePath, isDir);
+  if (resolved === null) {
+    return {};
+  }
+  return {
+    'data-fabrik-drag-abs': resolved.absPath,
+    'data-fabrik-drag-dir': isDir ? 'true' : undefined,
+    draggable: false,
+  };
+}
+
+/**
+ * Populates HTML5 drag DataTransfer for any repo-relative or absolute file/folder reference
+ * so it can be dragged into Quick Reach shortcuts, Quick Reach directories, or Drop.
+ */
+export function startRepoFileDrag(
+  event: DragEvent,
+  repoPath: string | null | undefined,
+  filePath: string,
+  isDir = false,
+): void {
+  const dt = event.dataTransfer;
+  const resolved = resolveRepoFileDragPath(repoPath, filePath, isDir);
+  if (dt === null || resolved === null) {
+    return;
+  }
+  dt.setData(
+    FABRIK_FILE_REF_MIME,
+    JSON.stringify({ absPath: resolved.absPath, relPath: resolved.relPath, isDir }),
+  );
+  dt.setData('text/plain', resolved.absPath);
+  dt.effectAllowed = 'copy';
 }
 
 function fileUriToPath(uri: string): string {
@@ -195,4 +298,19 @@ export function extractDroppedEntriesFromDataTransfer(dt: DataTransfer | null): 
   }
 
   return out;
+}
+
+function isWebOrMailUri(raw: string): boolean {
+  return /^(?:https?|mailto):/iu.test(raw.trim());
+}
+
+/**
+ * Extracts filesystem paths suitable for copying into a Quick Reach directory.
+ * Filters out web/mailto URLs and multiline plain-text prose.
+ */
+export function extractCopyableSourcesFromDataTransfer(dt: DataTransfer | null): readonly string[] {
+  const raw = extractDroppedEntriesFromDataTransfer(dt);
+  return raw
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '' && !entry.includes('\n') && !isWebOrMailUri(entry));
 }

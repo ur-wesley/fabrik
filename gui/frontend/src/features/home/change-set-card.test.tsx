@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
+import { STORAGE_HOME_DISMISSED_CHANGESETS_KEY } from '../../core/constants';
+import { removeKey } from '../../core/storage';
+import { api } from '../../lib/api';
 import type { HomeChangeSet } from '../../types/home';
-import { ChangeSetCardView } from './change-set-card';
+import { ChangeSetCard, ChangeSetCardView } from './change-set-card';
 
 function pendingSet(): HomeChangeSet {
   return {
@@ -38,6 +42,7 @@ describe('ChangeSetCardView', () => {
           onApply={(id) => applied.push(id)}
           onDiscard={() => {}}
           onUndo={() => {}}
+          onDismiss={() => {}}
         />
       ),
       host,
@@ -83,6 +88,7 @@ describe('ChangeSetCardView', () => {
           onApply={() => {}}
           onDiscard={() => {}}
           onUndo={() => {}}
+          onDismiss={() => {}}
         />
       ),
       host,
@@ -99,10 +105,11 @@ describe('ChangeSetCardView', () => {
     }
   });
 
-  test('renders recent applied sets with Undo and calls onUndo with the id', () => {
+  test('renders recent applied sets with Undo and Dismiss and calls callbacks with the id', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const undone: string[] = [];
+    const dismissed: string[] = [];
     const recent: HomeChangeSet = {
       id: 'cs_2',
       created_at: '2026-11-29T10:00:00Z',
@@ -126,6 +133,7 @@ describe('ChangeSetCardView', () => {
           onApply={() => {}}
           onDiscard={() => {}}
           onUndo={(id) => undone.push(id)}
+          onDismiss={(id) => dismissed.push(id)}
         />
       ),
       host,
@@ -135,6 +143,11 @@ describe('ChangeSetCardView', () => {
       expect(host.textContent).toContain('Add project demo');
       buttonByText(host, 'Undo')?.click();
       expect(undone).toEqual(['cs_2']);
+
+      const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+      expect(dismissBtn).not.toBeNull();
+      dismissBtn?.click();
+      expect(dismissed).toEqual(['cs_2']);
     } finally {
       dispose();
       host.remove();
@@ -153,6 +166,7 @@ describe('ChangeSetCardView', () => {
           onApply={() => {}}
           onDiscard={() => {}}
           onUndo={() => {}}
+          onDismiss={() => {}}
         />
       ),
       host,
@@ -162,6 +176,57 @@ describe('ChangeSetCardView', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  test('dismissing a recent Applied card hides it immediately and across remounts', async () => {
+    removeKey(STORAGE_HOME_DISMISSED_CHANGESETS_KEY);
+    const recent: HomeChangeSet = {
+      id: 'cs_quickreach_1',
+      created_at: new Date().toISOString(),
+      status: 'applied',
+      changes: [
+        {
+          op: 'quickreach.add',
+          summary: 'Quick Reach › add "Cursor"',
+          risk: 'additive',
+          status: 'applied',
+          undo: { op: 'quickreach.remove', args: { id: 'qr-1' } },
+        },
+      ],
+    };
+    const spy = spyOn(api, 'homeListChangeSets').mockImplementation(() =>
+      fromPromise(Promise.resolve([recent]), (e) => e as Error),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose1 = render(() => <ChangeSetCard />, host);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(host.querySelector('[data-testid="change-set-card"]')).not.toBeNull();
+
+      const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+      expect(dismissBtn).not.toBeNull();
+      dismissBtn?.click();
+
+      expect(host.querySelector('[data-testid="change-set-card"]')).toBeNull();
+    } finally {
+      dispose1();
+      host.remove();
+    }
+
+    const host2 = document.createElement('div');
+    document.body.appendChild(host2);
+    const dispose2 = render(() => <ChangeSetCard />, host2);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(host2.querySelector('[data-testid="change-set-card"]')).toBeNull();
+    } finally {
+      dispose2();
+      host2.remove();
+      spy.mockRestore();
+      removeKey(STORAGE_HOME_DISMISSED_CHANGESETS_KEY);
     }
   });
 });

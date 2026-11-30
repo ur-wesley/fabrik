@@ -9,11 +9,11 @@ export interface Group {
     "name": string;
     "icon": string;
     "color": string;
-    "collapsed": boolean;
-    "sort_order": number;
     "project_key": string;
     "created_at": string;
     "updated_at": string;
+    "sort_order": number;
+    "collapsed": boolean;
 }
 
 /**
@@ -32,25 +32,25 @@ export interface Item {
     "project_key": string;
     "icon": string;
     "color": string;
-    "pinned_to_rail": boolean;
-    "sort_order": number;
-    "use_count": number;
     "last_used_at": string;
     "created_at": string;
     "updated_at": string;
+    "sort_order": number;
+    "use_count": number;
+    "pinned_to_rail": boolean;
 }
 
 /**
  * LogRecord persists one stdout/stderr/info line for a Stack run.
  */
 export interface LogRecord {
-    "id": number;
     "run_id": string;
     "stack_id": string;
     "action_id": string;
     "level": string;
     "message": string;
     "timestamp": string;
+    "id": number;
 }
 
 /**
@@ -61,11 +61,11 @@ export interface Prefs {
     "group_mode": string;
     "scope_filter": string;
     "panel_tab": string;
-    "drop_collapsed": boolean;
-    "quick_reach_collapsed": boolean;
     "sidebar_split_ratio": number[] | null;
     "extra_path_dirs": string[] | null;
     "log_retention_days": number;
+    "drop_collapsed": boolean;
+    "quick_reach_collapsed": boolean;
 }
 
 /**
@@ -81,16 +81,16 @@ export interface ReorderItemMove {
  * RunRecord persists one action execution inside a Stack run.
  */
 export interface RunRecord {
+    "exit_code"?: number | null;
     "id": string;
     "stack_id": string;
     "action_id": string;
     "status": string;
-    "pid": number;
     "started_at": string;
     "completed_at": string;
-    "exit_code"?: number | null;
     "error_message": string;
     "created_at": string;
+    "pid": number;
 }
 
 /**
@@ -103,9 +103,9 @@ export interface Stack {
     "icon": string;
     "color": string;
     "project_key": string;
-    "sort_order": number;
     "created_at": string;
     "updated_at": string;
+    "sort_order": number;
 }
 
 /**
@@ -118,14 +118,14 @@ export interface StackAction {
     "action_type": string;
     "config_json": string;
     "dependencies_json": string;
+    "os_overrides_json": string;
+    "created_at": string;
+    "updated_at": string;
     "timeout_seconds": number;
+    "sort_order": number;
     "detached": boolean;
     "track_process": boolean;
     "auto_launch": boolean;
-    "os_overrides_json": string;
-    "sort_order": number;
-    "created_at": string;
-    "updated_at": string;
 }
 
 /**
@@ -136,13 +136,13 @@ export interface Tool {
     "name": string;
     "description": string;
     "icon": string;
-    "enabled": boolean;
     "tool_type": string;
     "template": string;
     "placeholders_json": string;
     "category": string;
     "created_at": string;
     "updated_at": string;
+    "enabled": boolean;
 }
 
 /**
@@ -153,8 +153,8 @@ export interface Variable {
     "stack_id": string;
     "key": string;
     "value": string;
-    "is_secret": boolean;
-    "enabled": boolean;
     "created_at": string;
     "updated_at": string;
+    "is_secret": boolean;
+    "enabled": boolean;
 }

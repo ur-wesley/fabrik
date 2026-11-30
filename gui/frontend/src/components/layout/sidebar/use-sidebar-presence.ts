@@ -134,7 +134,7 @@ export function createSidebarPresence(options: SidebarPresenceOptions): SidebarP
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         // Force a style flush so the browser commits the `entering` frame before transitioning to `open`.
-        void options.element()?.offsetWidth;
+        options.element()?.getBoundingClientRect();
         setPhase('open');
       });
       return;

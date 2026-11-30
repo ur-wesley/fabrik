@@ -398,9 +398,9 @@ describe('Flow Studio description & Machine CI components', () => {
       ),
       container,
     );
-    const btn = container.querySelector('button[aria-label="Builder"]');
+    const btn = container.querySelector('[role="button"][aria-label="Builder"]');
     expect(btn).not.toBeNull();
-    (btn as HTMLButtonElement).click();
+    (btn as HTMLElement).click();
     expect(added).toEqual(['subagent.builder']);
     dispose();
   });

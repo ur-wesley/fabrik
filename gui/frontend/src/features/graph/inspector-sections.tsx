@@ -67,7 +67,7 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
             </Show>
           </div>
           <Show when={props.issueTitle !== ''}>
-            <p class="text-sm font-medium">{props.issueTitle}</p>
+            <p class="text-body-strong">{props.issueTitle}</p>
           </Show>
           <Show when={props.issueAcceptance.trim() !== ''}>
             <div class="inspector-issue-prose mt-1">

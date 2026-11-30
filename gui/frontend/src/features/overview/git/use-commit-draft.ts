@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { STORAGE_GIT_AUTO_COMMIT_KEY } from '../../../core/constants';
+import { readString, writeString } from '../../../core/storage';
 import { api } from '../../../lib/api';
 import { stagedSignature } from './git-change-entries';
 import type { GitWorkbench } from './use-git-workbench';
@@ -39,22 +41,12 @@ export interface CommitDraftOptions {
   readonly model?: Accessor<CommitModelChoice>;
 }
 
-const AUTO_KEY = 'fabrik.git.autoCommitMessage';
-
 function readAutoPref(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(AUTO_KEY) !== 'false';
-  } catch {
-    return true;
-  }
+  return readString(STORAGE_GIT_AUTO_COMMIT_KEY, 'true') !== 'false';
 }
 
 function writeAutoPref(value: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(AUTO_KEY, value ? 'true' : 'false');
-  } catch {
-    // Storage unavailable (private mode, tests): the toggle still works for this session.
-  }
+  writeString(STORAGE_GIT_AUTO_COMMIT_KEY, value ? 'true' : 'false');
 }
 
 /**

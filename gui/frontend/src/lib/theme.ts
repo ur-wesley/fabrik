@@ -9,6 +9,7 @@
 
 import { createSignal } from 'solid-js';
 import { STORAGE_THEME_PREF_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import { readString, writeString } from '../core/storage';
 
 export type ThemePref = 'system' | 'light' | 'dark';
@@ -107,8 +108,20 @@ export function startSystemThemeSync(): void {
   refreshSystemTheme();
 }
 
+let reloadListenerAttached = false;
+
+function handleExternalThemeReload(): void {
+  setThemePrefSignal(readStoredThemePref());
+  applyTheme();
+}
+
 /** Boot hook: call before the first render so the first paint already uses the saved theme. */
 export function initTheme(): void {
+  setThemePrefSignal(readStoredThemePref());
   applyTheme();
   startSystemThemeSync();
+  if (!reloadListenerAttached) {
+    reloadListenerAttached = true;
+    onExternalSettingsReload(handleExternalThemeReload);
+  }
 }

@@ -10,6 +10,7 @@ import { SectionLabel } from '../../../components/ui/section-label';
 import { Spinner } from '../../../components/ui/spinner';
 import { api } from '../../../lib/api';
 import type { GitCommitInfo } from '../../../lib/api/git';
+import { repoFileDragAttrs } from '../../../lib/launcher';
 import { GitHunkView } from './git-hunk-view';
 import { parseUnifiedDiff } from './git-hunks';
 import type { GitWorkbench } from './use-git-workbench';
@@ -118,6 +119,7 @@ function CommitDetailView(props: {
                       <RowButton
                         class="gap-2 px-2 py-1"
                         title="Open file"
+                        {...repoFileDragAttrs(props.wb.repo(), f.path, false)}
                         onClick={() => props.onOpenFile(f.path)}
                       >
                         <code class="w-4 text-code text-muted">{f.status}</code>

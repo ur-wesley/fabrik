@@ -16,6 +16,20 @@ function hotkeyKbd(id: HotkeyActionId): string | undefined {
 }
 
 export function appendWorkspaceActions(out: ActionEntry[], input: BuildPaletteActionsInput): void {
+  if (input.onOpenProjectPicker !== undefined) {
+    out.push({
+      id: 'open-project-picker',
+      label: 'Project: Open Folder…',
+      keywords: ['project', 'open', 'folder', 'switch', 'repo', 'workspace', 'browse', 'directory'],
+      icon: 'i-mdi-folder-open-outline',
+      shortcut: hotkeyKbd('workspace.projectPicker'),
+      group: 'action',
+      run: () => {
+        input.commitPick('action:open-project-picker');
+        input.onOpenProjectPicker?.();
+      },
+    });
+  }
   if (input.onReviewDiff !== undefined) {
     out.push({
       id: 'review-working-tree-diff',

@@ -1,5 +1,7 @@
 import { For, Show, splitProps, type JSX } from 'solid-js';
+import { repoPathKey } from '../../lib/repo';
 import { cn } from '../../lib/utils';
+import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
 import type { CanvasProjectFile } from '../../types/canvas';
@@ -12,11 +14,13 @@ import type { ActionEntry } from './palette-actions';
 import type {
   CommandPaletteIssue,
   CommandPaletteNode,
+  CommandPaletteProject,
   CommandPaletteThread,
   PaletteMode,
 } from './palette-types';
 import { Kbd } from '../ui/kbd';
 import { Spinner } from '../ui/spinner';
+import { paletteProjectRecentKey } from './palette-filters';
 
 export interface PaletteScreenEntry {
   readonly screen: Screen;
@@ -33,6 +37,8 @@ export interface PaletteRootGroupsProps {
   readonly contextActions: readonly ActionEntry[];
   readonly generalActions: readonly ActionEntry[];
   readonly threads: readonly CommandPaletteThread[];
+  readonly projects?: readonly CommandPaletteProject[];
+  readonly activeRepo?: string | null;
   readonly files: readonly CanvasProjectFile[];
   readonly memory: readonly Observation[];
   readonly nodes: readonly CommandPaletteNode[];
@@ -44,6 +50,7 @@ export interface PaletteRootGroupsProps {
   readonly hasOpenShell: boolean;
   readonly onQuickCapture?: (body: string) => void;
   readonly onSelectThread?: (boardId: string, sessionId: string) => void;
+  readonly onSelectProject?: (path: string) => void;
   readonly onSelectFile?: (filePath: string) => void;
   readonly onRevealFileInExplorer?: (filePath: string) => void;
   readonly onOpenFileInEditor?: (filePath: string) => void;
@@ -76,6 +83,8 @@ export function PaletteRootGroups(props: PaletteRootGroupsProps): JSX.Element {
     'contextActions',
     'generalActions',
     'threads',
+    'projects',
+    'activeRepo',
     'files',
     'memory',
     'nodes',
@@ -87,6 +96,7 @@ export function PaletteRootGroups(props: PaletteRootGroupsProps): JSX.Element {
     'hasOpenShell',
     'onQuickCapture',
     'onSelectThread',
+    'onSelectProject',
     'onSelectFile',
     'onRevealFileInExplorer',
     'onOpenFileInEditor',
@@ -133,6 +143,54 @@ export function PaletteRootGroups(props: PaletteRootGroupsProps): JSX.Element {
                 </Show>
               </CommandItem>
             )}
+          </For>
+        </CommandGroup>
+      </Show>
+
+      <Show when={(local.projects ?? []).length > 0}>
+        <CommandGroup heading="Projects">
+          <For each={local.projects ?? []}>
+            {(project) => {
+              const isActive = (): boolean =>
+                repoPathKey(project.path) === repoPathKey(local.activeRepo ?? '');
+              return (
+                <CommandItem
+                  value={`project-${project.path}`}
+                  onSelect={() => {
+                    if (!isActive()) {
+                      local.onSelectProject?.(project.path);
+                    }
+                    local.onCommitPick(paletteProjectRecentKey(project.path));
+                  }}
+                >
+                  <span
+                    class={cn(
+                      'size-4 shrink-0',
+                      project.open ? 'i-mdi-folder text-accent' : 'i-mdi-folder-outline text-muted',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <TruncateTooltip title={project.path} triggerClass="min-w-0 flex-none truncate">
+                    {project.name}
+                  </TruncateTooltip>
+                  <span class="min-w-0 flex-1 truncate text-code text-muted">
+                    {formatCurrentDisplayPath(
+                      project.parent !== '' ? project.parent : project.path,
+                    )}
+                  </span>
+                  <Show
+                    when={isActive()}
+                    fallback={
+                      <Show when={project.open}>
+                        <span class="flex-none text-meta">open</span>
+                      </Show>
+                    }
+                  >
+                    <span class="i-mdi-check size-4 flex-none text-success" aria-hidden="true" />
+                  </Show>
+                </CommandItem>
+              );
+            }}
           </For>
         </CommandGroup>
       </Show>

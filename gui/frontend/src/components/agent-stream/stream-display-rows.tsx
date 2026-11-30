@@ -1,5 +1,7 @@
-import { Collapsible } from '@kobalte/core/collapsible';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { For, Show, type JSX } from 'solid-js';
+import { useAppContext } from '../../context/app-context';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
 import { cn } from '../../lib/utils';
@@ -79,9 +81,9 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
             <CopyMessageButton body={props.item.kind === 'step_group' ? '' : props.item.body} />
           </Show>
           <Show when={props.item.kind !== 'step_group' && props.item.kind === 'thinking'}>
-            <Collapsible defaultOpen={false}>
+            <CollapsibleRoot defaultOpen={false}>
               <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-                <Collapsible.Trigger class="group flex w-full cursor-pointer items-center gap-1.5 rounded-control py-0.5 text-left text-meta outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">
+                <CollapsibleTrigger class="group flex w-full cursor-pointer items-center gap-1.5 rounded-control py-0.5 text-left text-meta outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">
                   <span class="i-mdi-brain size-3.5 shrink-0 text-purple" aria-hidden="true" />
                   <TruncateTooltip
                     title={
@@ -109,9 +111,9 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
                     class="i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180"
                     aria-hidden="true"
                   />
-                </Collapsible.Trigger>
+                </CollapsibleTrigger>
               </FastTip>
-              <Collapsible.Content
+              <CollapsibleContent
                 class={cn(
                   'stream-collapsible-content pt-1',
                   props.terminalMode && 'ml-1.5 border-l-2 border-purple/30 pl-2.5 text-meta',
@@ -121,8 +123,8 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
                   source={props.item.kind === 'step_group' ? '' : props.item.body}
                   streaming={props.streaming}
                 />
-              </Collapsible.Content>
-            </Collapsible>
+              </CollapsibleContent>
+            </CollapsibleRoot>
           </Show>
           <Show
             when={
@@ -223,6 +225,7 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
 }
 
 export function CenteredUserTurnBubble(props: { readonly event: AgentStreamEvent }): JSX.Element {
+  const [state] = useAppContext();
   return (
     <div class="group relative ml-auto max-w-[85%] rounded-dialog border border-accent/25 bg-accent/10 px-3.5 py-2.5 text-fg">
       <Show when={(props.event.attachments?.length ?? 0) > 0}>
@@ -230,11 +233,19 @@ export function CenteredUserTurnBubble(props: { readonly event: AgentStreamEvent
           <For each={props.event.attachments ?? []}>
             {(att) => {
               const preview = (): string | null => attachmentPreviewUrl(att);
+              const attPath = (): string => (att.path ?? '').trim();
+              const canDrag = (): boolean => attPath() !== '';
               return (
                 <Show
                   when={preview() !== null}
                   fallback={
-                    <span class="inline-flex items-center gap-1.5 rounded-card border border-line bg-panel/80 px-2 py-1 text-body text-fg">
+                    <span
+                      {...repoFileDragAttrs(state.currentRepo, attPath(), false)}
+                      class={cn(
+                        'inline-flex items-center gap-1.5 rounded-card border border-line bg-panel/80 px-2 py-1 text-body text-fg',
+                        canDrag() && 'cursor-grab active:cursor-grabbing',
+                      )}
+                    >
                       <span
                         class={cn(
                           att.kind === 'pasted'
@@ -255,7 +266,11 @@ export function CenteredUserTurnBubble(props: { readonly event: AgentStreamEvent
                     <img
                       src={preview() ?? ''}
                       alt={att.name}
-                      class="size-16 rounded-card border border-line object-cover"
+                      {...repoFileDragAttrs(state.currentRepo, attPath(), false)}
+                      class={cn(
+                        'size-16 rounded-card border border-line object-cover',
+                        canDrag() && 'cursor-grab active:cursor-grabbing',
+                      )}
                     />
                   </FastTip>
                 </Show>

@@ -104,7 +104,7 @@ export function ScopedErrorBoundary(props: ScopedErrorBoundaryProps): JSX.Elemen
 
   return (
     <ErrorBoundary
-      fallback={(err, reset) => (
+      fallback={(err: unknown, reset) => (
         <ScopedFallbackView
           err={err}
           scope={local.scope}

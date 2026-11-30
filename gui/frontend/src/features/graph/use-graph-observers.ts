@@ -14,9 +14,8 @@ export interface GraphViewportObservers {
 export function createGraphObservers(
   nodeGeo: ReturnType<typeof createNodeGeometryStore>,
   setViewportPixels: Setter<{ readonly w: number; readonly h: number }>,
-  setViewportEl?: Accessor<HTMLDivElement | undefined>,
+  _setViewportEl?: Accessor<HTMLDivElement | undefined>,
 ): GraphViewportObservers {
-  void setViewportEl;
   const cardResizeTargets = new WeakMap<Element, string>();
   const cardElementById = new Map<string, HTMLDivElement>();
   let sharedResizeObserver: ResizeObserver | null = null;

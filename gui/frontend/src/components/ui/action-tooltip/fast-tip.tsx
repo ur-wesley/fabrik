@@ -11,7 +11,9 @@ export function FastTip(props: {
   readonly label: string;
   readonly kbd?: string;
   readonly disabled?: boolean;
+  readonly suppress?: boolean;
   readonly placement?: TooltipPlacement;
+  readonly flip?: boolean | string;
   readonly triggerClass?: string;
   readonly children: JSX.Element;
 }): JSX.Element {
@@ -21,6 +23,8 @@ export function FastTip(props: {
         content={props.label}
         shortcut={props.kbd}
         placement={props.placement}
+        flip={props.flip}
+        disabled={props.suppress}
         triggerClass={cn('inline-flex shrink-0', props.triggerClass)}
       >
         {props.children}

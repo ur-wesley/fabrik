@@ -5,6 +5,8 @@
  */
 
 import { createSignal, For, Show, type JSX } from 'solid-js';
+import { Button } from '../../components/ui/button';
+import { runStatusTone, toneBadgeVariant, toneTintClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
@@ -33,16 +35,6 @@ export interface TaskBoardProps {
   readonly actions: TaskTableActions;
 }
 
-function jobPillClass(status: string): string {
-  if (status === 'running') {
-    return 'border-success/50 bg-success-bg text-success';
-  }
-  if (status === 'failed' || status === 'error') {
-    return 'border-danger/40 bg-danger-bg text-danger';
-  }
-  return 'border-line bg-panel text-muted hover:text-fg';
-}
-
 function JobPill(props: {
   readonly latestJob?: CanvasQueueJob;
   readonly onOpenJob?: (jobId: string) => void;
@@ -57,23 +49,26 @@ function JobPill(props: {
             label={`Open ${job().kind} build (${job().status}) in Tracker`}
             triggerClass="shrink-0"
           >
-            {/* guard-allow raw-button: inline icon link in a draggable card; stopPropagation keeps the drag */}
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="secondary"
               aria-label={`Open ${job().kind} build (${job().status}) in Tracker`}
+              title={`Open ${job().kind} build (${job().status}) in Tracker`}
+              draggable
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 props.onOpenJob?.(job().id);
               }}
               class={cn(
-                'flex h-5 cursor-pointer items-center gap-1 rounded-control border px-1.5 text-body capitalize transition-colors hover:border-accent',
-                jobPillClass(job().status),
+                'h-5 shrink-0 gap-1 border border-line px-1.5 text-dense capitalize',
+                toneTintClass(runStatusTone(job().status)),
               )}
+              data-toned={toneBadgeVariant(runStatusTone(job().status))}
             >
               <span class="i-mdi-pulse size-3" aria-hidden="true" />
               <span>{job().status}</span>
-            </button>
+            </Button>
           </FastTip>
         </Show>
       )}

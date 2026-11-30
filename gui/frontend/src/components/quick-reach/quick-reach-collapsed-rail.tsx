@@ -1,6 +1,6 @@
-import { For, splitProps, type JSX } from 'solid-js';
+import { createEffect, For, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { launchQuickReachTarget } from '../../lib/launcher';
+import { createPointerDropBinder, launchQuickReachTarget } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { normalizeProjectKey, useQuickReachStore } from '../../stores/quick-reach-store';
 import type {
@@ -11,6 +11,7 @@ import type {
 import { FastTip } from '../ui/action-tooltip';
 import { Button } from '../ui/button';
 import { QuickReachMiniItemButton, QuickReachMiniStackButton } from './quick-reach-mini-button';
+import { isCopyableQuickReachKind } from './use-quick-reach-dir-drop';
 import { createExternalDropZone } from './use-quick-reach-drop-zone';
 
 export interface QuickReachCollapsedRailProps {
@@ -37,6 +38,26 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
   ]);
   const quickReach = useQuickReachStore();
 
+  createEffect(() => {
+    quickReach.actions.setActiveRepoPath(local.repoPath);
+  });
+
+  const canCopyQuickReachItem = (draggedId: string): boolean => {
+    const it = quickReach.state.items().find((entry) => entry.id === draggedId);
+    return it !== undefined && isCopyableQuickReachKind(it.kind);
+  };
+
+  const handleDropFilesToDir = (dirItem: QuickReachItem, sources: readonly string[]): void => {
+    void quickReach.actions.copyToDirItem(dirItem.id, sources, local.repoPath);
+  };
+
+  const handleDropItemToDir = (draggedId: string, dirItem: QuickReachItem): void => {
+    const src = quickReach.state.items().find((entry) => entry.id === draggedId);
+    if (src !== undefined && src.target.trim() !== '') {
+      void quickReach.actions.copyToDirItem(dirItem.id, [src.target], local.repoPath);
+    }
+  };
+
   const isStackRunning = (item: QuickReachItem): boolean =>
     item.stack_id !== '' &&
     quickReach.state.running().some((proc) => proc.stack_id === item.stack_id);
@@ -59,20 +80,29 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
     });
   };
 
+  const pinPathsToRail = (paths: readonly string[], groupId: string): void => {
+    const scope = quickReach.state.prefs().scope_filter;
+    const projectKey = scope === 'project' ? normalizeProjectKey(local.repoPath) : '';
+    void quickReach.actions
+      .addPaths(paths, { groupId, projectKey, pinnedToRail: true })
+      .then((n) => {
+        if (n > 0) {
+          toast.success(`Pinned ${n} shortcut${n === 1 ? '' : 's'} to rail`);
+        }
+      });
+  };
+
   const dropZone = createExternalDropZone({
     zone: 'quick-reach',
     matchPayload: (p) => p.pin_to_rail,
     onIngestPaths: (paths, opts) => {
-      const scope = quickReach.state.prefs().scope_filter;
-      const projectKey = scope === 'project' ? normalizeProjectKey(local.repoPath) : '';
-      void quickReach.actions
-        .addPaths(paths, { groupId: opts.groupId, projectKey, pinnedToRail: true })
-        .then((n) => {
-          if (n > 0) {
-            toast.success(`Pinned ${n} shortcut${n === 1 ? '' : 's'} to rail`);
-          }
-        });
+      pinPathsToRail(paths, opts.groupId);
     },
+  });
+
+  const bindRailPointerDrop = createPointerDropBinder((detail) => {
+    dropZone.clearDragActive();
+    pinPathsToRail(detail.sources, '');
   });
 
   return (
@@ -92,6 +122,7 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
       </FastTip>
 
       <div
+        ref={bindRailPointerDrop}
         data-testid="quick-reach-collapsed-rail"
         data-file-drop-target="true"
         data-drop-zone="quick-reach"
@@ -115,7 +146,10 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
               running={isStackRunning(item)}
               class="size-8"
               dotClass="right-1 top-1"
+              canCopyQuickReachItem={canCopyQuickReachItem}
               onLaunch={launchFromRail}
+              onDropFilesToDir={handleDropFilesToDir}
+              onDropItemToDir={handleDropItemToDir}
             />
           )}
         </For>

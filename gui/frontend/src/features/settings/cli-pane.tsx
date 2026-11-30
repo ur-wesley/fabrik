@@ -5,6 +5,7 @@ import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
+import { RtkSettingsCard } from './rtk-settings-card';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
@@ -186,18 +187,20 @@ export function CliPane(): JSX.Element {
           <SettingRow
             label="Managed install target"
             hint="Used by one-click GUI installer/updater"
-            searchKeywords={st()?.managed_install_path || '~/.fabrik/bin/fabrik'}
+            searchKeywords={st()?.managed_install_path || 'io.w4y.fabrik/bin/fabrik'}
           >
             <TruncateTooltip
-              title={st()?.managed_install_path || '~/.fabrik/bin/fabrik'}
+              title={st()?.managed_install_path || 'AppData/io.w4y.fabrik/bin/fabrik'}
               triggerClass="block max-w-xs truncate text-code text-muted"
             >
-              <HighlightText text={st()?.managed_install_path || '~/.fabrik/bin/fabrik'} />
+              <HighlightText
+                text={st()?.managed_install_path || 'AppData/io.w4y.fabrik/bin/fabrik'}
+              />
             </TruncateTooltip>
           </SettingRow>
           <SettingRow
             label="Custom binary override"
-            hint="Persisted in ~/.fabrik/gui-cli.json"
+            hint="Persisted in AppData/io.w4y.fabrik/gui-cli.json"
             searchKeywords={`locate binary ${st()?.custom_path ?? ''}`}
           >
             <div class="flex items-center gap-2">
@@ -213,6 +216,8 @@ export function CliPane(): JSX.Element {
           </SettingRow>
         </SettingCard>
       </div>
+
+      <RtkSettingsCard />
 
       <div class="mt-6">
         <GroupLabel>Standalone CLI + MCP Install</GroupLabel>

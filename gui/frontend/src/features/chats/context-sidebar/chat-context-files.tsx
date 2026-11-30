@@ -6,6 +6,7 @@ import { Input } from '../../../components/ui/input';
 import { SectionLabel } from '../../../components/ui/section-label';
 import { api } from '../../../lib/api';
 import { createDebouncedSearchPreset } from '../../../lib/decision-machine';
+import { repoFileDragAttrs } from '../../../lib/launcher';
 import { cn } from '../../../lib/utils';
 import type { CanvasProjectFile } from '../../../types/canvas';
 import { IconButton } from '../../../components/ui/icon-button';
@@ -112,6 +113,7 @@ export function ChatContextFiles(props: ChatContextFilesProps): JSX.Element {
                   <li>
                     <RowButton
                       type="button"
+                      {...repoFileDragAttrs(local.repoPath, item.path, false)}
                       onClick={() => {
                         handleCopyMention(item.path);
                         setAdding(false);

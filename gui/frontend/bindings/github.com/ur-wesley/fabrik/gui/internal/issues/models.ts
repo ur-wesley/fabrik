@@ -18,11 +18,11 @@ export interface CreateInput {
     "body": string;
     "acceptance": string;
     "kind": string;
-    "priority": number;
     "status"?: string;
     "parent_id"?: string;
-    "labels"?: string[] | null;
     "reporter"?: string;
+    "labels"?: string[] | null;
+    "priority": number;
 }
 
 /**
@@ -41,57 +41,57 @@ export interface DepNode {
  * Issue represents a Fabrik issue item.
  */
 export interface Issue {
-    "id": string;
-    "title": string;
+    "reporter"?: string;
+    "updated_at"?: string;
     "status": string;
-    "priority": number;
+    "closed_at"?: string;
     "kind": string;
     "assignee"?: string;
     "parent_id"?: string;
-    "labels"?: string[] | null;
-    "reporter"?: string;
-    "updated_at"?: string;
+    "started_at"?: string;
+    "title": string;
     "body"?: string;
+    "id": string;
     "description"?: string;
     "acceptance"?: string;
     "acceptance_criteria"?: string;
+    "labels"?: string[] | null;
+    "priority": number;
     "ready"?: boolean;
-    "started_at"?: string;
-    "closed_at"?: string;
 }
 
 /**
  * IssueDetail represents the full details of an issue.
  */
 export interface IssueDetail {
-    "id": string;
-    "title": string;
+    "closed_at"?: string;
+    "assignee"?: string;
     "body"?: string;
     "description"?: string;
-    "acceptance"?: string;
+    "reporter"?: string;
     "acceptance_criteria"?: string;
     "status": string;
-    "priority": number;
+    "id": string;
     "kind": string;
-    "assignee"?: string;
+    "created_at"?: string;
     "owner"?: string;
     "parent"?: string;
+    "title": string;
     "parent_id"?: string;
-    "labels"?: string[] | null;
-    "reporter"?: string;
-    "children": DepNode[] | null;
-    "blocking": DepNode[] | null;
-    "ready"?: boolean;
-    "created_at"?: string;
-    "updated_at"?: string;
+    "acceptance"?: string;
     "started_at"?: string;
-    "closed_at"?: string;
-    "dependencies": DepNode[] | null;
+    "updated_at"?: string;
     "dependents": DepNode[] | null;
+    "blocking": DepNode[] | null;
+    "children": DepNode[] | null;
+    "dependencies": DepNode[] | null;
+    "labels"?: string[] | null;
+    "comments": Comment[] | null;
+    "priority": number;
     "dependency_count": number;
     "dependent_count": number;
     "comment_count": number;
-    "comments": Comment[] | null;
+    "ready"?: boolean;
 }
 
 /**
@@ -105,9 +105,9 @@ export interface UpdateInput {
     "kind"?: string | null;
     "status"?: string | null;
     "parent_id"?: string | null;
-    "clear_parent"?: boolean;
     "labels"?: string[] | null;
     "assignee"?: string | null;
-    "clear_assignee"?: boolean;
     "reporter"?: string | null;
+    "clear_parent"?: boolean;
+    "clear_assignee"?: boolean;
 }

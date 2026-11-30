@@ -1,6 +1,6 @@
 import { splitProps, type JSX } from 'solid-js';
 import { cn } from '../../../lib/utils';
-import { ActionTipButton } from '../../ui/action-tooltip';
+import { IconButton } from '../../ui/icon-button';
 
 export type SidebarSide = 'left' | 'right';
 
@@ -43,16 +43,17 @@ export function SidebarToggle(props: SidebarToggleProps): JSX.Element {
     return local.collapsed ? 'i-mdi-chevron-left size-4' : 'i-mdi-chevron-right size-4';
   };
   return (
-    <ActionTipButton
+    <IconButton
+      size="sm"
       label={label()}
-      kbd={local.shortcut}
-      ariaLabel={label()}
-      ariaExpanded={expanded()}
-      ariaControls={local.paneId}
+      shortcut={local.shortcut}
+      aria-label={label()}
+      aria-expanded={expanded()}
+      aria-controls={local.paneId}
       onClick={() => local.onToggle?.()}
       class={cn(local.variant === 'rail' ? RAIL_TOGGLE_CLASS : HEADER_TOGGLE_CLASS, local.class)}
     >
       <span class={icon()} aria-hidden="true" />
-    </ActionTipButton>
+    </IconButton>
   );
 }

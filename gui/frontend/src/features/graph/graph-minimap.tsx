@@ -12,6 +12,7 @@ import {
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
+import { kindTone, type Tone } from '../../lib/status-tone';
 import {
   MINIMAP_BOX_H,
   MINIMAP_BOX_W,
@@ -60,21 +61,18 @@ export interface GraphMinimapProps {
   readonly onCenterFit?: () => void;
 }
 
+const FILL_CLASS_FOR_TONE: Record<Tone, string> = {
+  success: 'fill-success',
+  warning: 'fill-warning',
+  danger: 'fill-danger',
+  info: 'fill-accent',
+  neutral: 'fill-muted',
+  purple: 'fill-purple',
+  accent: 'fill-accent',
+};
+
 function fillForKind(kind: string): string {
-  const lower = kind.toLowerCase();
-  if (lower === 'discuss' || lower === 'decision') {
-    return 'fill-purple';
-  }
-  if (lower === 'task' || lower === 'build' || lower === 'todo-draft') {
-    return 'fill-warning';
-  }
-  if (lower === 'spec' || lower === 'verify' || lower === 'feature') {
-    return 'fill-success';
-  }
-  if (lower === 'context' || lower === 'constraint' || lower === 'note') {
-    return 'fill-muted';
-  }
-  return 'fill-accent';
+  return FILL_CLASS_FOR_TONE[kindTone(kind.trim().toLowerCase())];
 }
 
 interface MinimapEdgeLineProps {
@@ -91,11 +89,13 @@ function MinimapEdgeLine(props: MinimapEdgeLineProps): JSX.Element {
       return null;
     }
     const t = props.transform();
+    const fromCenter = nodeCenterInMinimap(from, t);
+    const toCenter = nodeCenterInMinimap(to, t);
     return {
-      x1: nodeCenterInMinimap(from, t).cx,
-      y1: nodeCenterInMinimap(from, t).cy,
-      x2: nodeCenterInMinimap(to, t).cx,
-      y2: nodeCenterInMinimap(to, t).cy,
+      x1: fromCenter.cx,
+      y1: fromCenter.cy,
+      x2: toCenter.cx,
+      y2: toCenter.cy,
     };
   };
 
@@ -120,16 +120,17 @@ interface MinimapNodeRectProps {
   readonly transform: Accessor<MinimapTransform>;
 }
 
-function stopNavigate(event: MouseEvent | PointerEvent | KeyboardEvent): void {
+function stopNavigate(event: Event): void {
   event.stopPropagation();
 }
 
 function MinimapNodeRect(props: MinimapNodeRectProps): JSX.Element {
-  const box = () =>
+  const box = createMemo(() =>
     nodeRectInMinimap(
       { x: props.node().x, y: props.node().y, w: props.node().w, h: props.node().h },
       props.transform(),
-    );
+    ),
+  );
   const selected = () => props.node().selected === true;
 
   return (
@@ -150,7 +151,7 @@ function MinimapNodeRect(props: MinimapNodeRectProps): JSX.Element {
  * viewport as an accent box. Click recenters the main viewport.
  */
 export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
-  const [local, others] = splitProps(props, [
+  const [local] = splitProps(props, [
     'nodes',
     'edges',
     'viewport',
@@ -174,8 +175,8 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
     local.onMinimizedChange?.(next);
   };
   const bodyId = `minimap-body-${createUniqueId()}`;
-  let expandRef: HTMLButtonElement | undefined;
-  let minimizeRef: HTMLButtonElement | undefined;
+  let expandRef: HTMLElement | undefined;
+  let minimizeRef: HTMLElement | undefined;
 
   const nodeById = createMemo((): ReadonlyMap<string, MinimapNode> => {
     const map = new Map<string, MinimapNode>();
@@ -203,7 +204,7 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
     );
   });
 
-  const viewFrame = () => {
+  const viewFrame = createMemo(() => {
     const t = transform();
     const top = worldToMinimap(local.viewport.x, local.viewport.y, t);
     return {
@@ -212,7 +213,7 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
       w: local.viewport.width * t.scale,
       h: local.viewport.height * t.scale,
     };
-  };
+  });
 
   const handleClick = (event: MouseEvent): void => {
     const target = event.currentTarget;
@@ -230,17 +231,13 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
   const showActions = (): boolean =>
     local.onAutoLayout !== undefined || local.onCenterFit !== undefined;
 
-  const handleMinimize = (event: MouseEvent): void => {
-    event.stopPropagation();
-    setCollapsed(true);
-    requestAnimationFrame(() => expandRef?.focus());
-  };
-
-  const handleExpand = (event: MouseEvent): void => {
-    event.stopPropagation();
-    setCollapsed(false);
-    requestAnimationFrame(() => minimizeRef?.focus());
-  };
+  const handleCollapsedChange =
+    (next: boolean) =>
+    (event: MouseEvent): void => {
+      event.stopPropagation();
+      setCollapsed(next);
+      requestAnimationFrame(() => (next ? expandRef : minimizeRef)?.focus());
+    };
 
   return (
     <div
@@ -249,7 +246,6 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
         'pointer-events-auto relative rounded-card border border-card-line bg-card p-1.5 text-card-fg',
         local.class,
       )}
-      {...others}
     >
       <Show
         when={!collapsed()}
@@ -261,7 +257,7 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
               ref={(el) => {
                 expandRef = el;
               }}
-              onClick={handleExpand}
+              onClick={handleCollapsedChange(false)}
               onPointerDown={stopNavigate}
               onMouseDown={stopNavigate}
               aria-label="Expand minimap"
@@ -288,7 +284,7 @@ export function GraphMinimap(props: GraphMinimapProps): JSX.Element {
               ref={(el) => {
                 minimizeRef = el;
               }}
-              onClick={handleMinimize}
+              onClick={handleCollapsedChange(true)}
               onPointerDown={stopNavigate}
               onMouseDown={stopNavigate}
               aria-label="Minimize minimap"

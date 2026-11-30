@@ -9,3 +9,5 @@ export { TabsTrigger } from './tabs-trigger';
 export type { TabsContentProps } from './tabs-content';
 export { TabsContent } from './tabs-content';
 export { DOC_TAB_CLASS, docTabClass } from './doc-tab-classes';
+export type { DocTabListProps, DocTabProps, DocTabTriggerProps } from './doc-tabs';
+export { DocTab, DocTabList, DocTabTrigger } from './doc-tabs';

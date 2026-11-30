@@ -2,6 +2,8 @@ import { For, Show, type JSX } from 'solid-js';
 import { IconButton } from '../../components/ui/icon-button';
 import { RowButton } from '../../components/ui/row-button';
 import { TruncateTip } from '../../components/ui/action-tooltip';
+import { useAppContext } from '../../context/app-context';
+import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import {
   attachmentPreviewUrl,
@@ -41,11 +43,13 @@ export function composerOptionId(listboxId: string, index: number): string {
  * Only one list is mounted at a time, so both share `listboxId`.
  */
 export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element {
+  const [state] = useAppContext();
   return (
     <>
       <Show when={props.filteredSlash.length > 0}>
         <div
           id={props.listboxId}
+          // guard-allow no-role-widgets: textarea-driven combobox popup; arrow/Enter handled in use-composer-controller via aria-activedescendant, Kobalte Listbox focus management would steal it
           role="listbox"
           aria-label="Slash commands"
           class="surface-floating absolute bottom-full left-0 right-0 z-30 mb-1.5 overflow-hidden rounded-floating p-1 text-fg"
@@ -78,6 +82,7 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
       <Show when={props.filteredMentions.length > 0}>
         <div
           id={props.listboxId}
+          // guard-allow no-role-widgets: textarea-driven combobox popup; arrow/Enter handled in use-composer-controller via aria-activedescendant, Kobalte Listbox focus management would steal it
           role="listbox"
           aria-label="Subagent and project file mentions"
           class="surface-floating absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-64 overflow-y-auto rounded-floating p-1 text-fg"
@@ -88,6 +93,9 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
                 id={composerOptionId(props.listboxId, position())}
                 role="option"
                 aria-selected={props.menuIndex % props.filteredMentions.length === position()}
+                {...(item.kind === 'file'
+                  ? repoFileDragAttrs(state.currentRepo, item.file.path, false)
+                  : {})}
                 onClick={() => props.onInsertMention(item)}
                 onMouseEnter={() => props.onHoverIndex(position())}
                 class={cn(
@@ -192,7 +200,10 @@ interface ContextChipProps {
 }
 
 function ContextChip(props: ContextChipProps): JSX.Element {
+  const [state] = useAppContext();
   const preview = (): string | null => attachmentPreviewUrl(props.attachment);
+  const attPath = (): string => (props.attachment.path ?? '').trim();
+  const canDrag = (): boolean => attPath() !== '';
   const tooltip = (): string =>
     `${props.attachment.name} · ${formatAttachmentBytes(props.attachment.size)}`;
 
@@ -207,8 +218,12 @@ function ContextChip(props: ContextChipProps): JSX.Element {
     <div
       role="listitem"
       tabIndex={0}
+      {...repoFileDragAttrs(state.currentRepo, attPath(), false)}
       onKeyDown={handleKeyDown}
-      class="group/chip relative inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-control border border-line bg-panel/60 pl-1 pr-1.5 text-meta text-fg transition-colors hover:bg-panel"
+      class={cn(
+        'group/chip relative inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-control border border-line bg-panel/60 pl-1 pr-1.5 text-meta text-fg transition-colors hover:bg-panel',
+        canDrag() && 'cursor-grab active:cursor-grabbing',
+      )}
     >
       <span class="flex size-5 shrink-0 items-center justify-center">
         <Show

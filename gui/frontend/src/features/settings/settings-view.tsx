@@ -7,6 +7,7 @@ import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
+import { AboutPane } from './about-pane';
 import { CliPane } from './cli-pane';
 import { DecisionPane } from './decision-pane';
 import { NotificationsPane } from './notifications-pane';
@@ -255,6 +256,9 @@ function SettingsShell(): JSX.Element {
           </Show>
           <Show when={section() === 'shortcuts'}>
             <ShortcutsPane />
+          </Show>
+          <Show when={section() === 'about'}>
+            <AboutPane />
           </Show>
         </div>
       </div>

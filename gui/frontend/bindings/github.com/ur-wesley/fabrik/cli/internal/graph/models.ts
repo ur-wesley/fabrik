@@ -6,21 +6,21 @@
  * pagerank.
  */
 export interface C360Community {
-    "id": number;
     "label": string;
-    "size": number;
     "members": CompactNode[] | null;
+    "id": number;
+    "size": number;
 }
 
 export interface C360Extra {
+    "community"?: C360Community | null;
+    "snippets"?: { [_ in string]?: string } | null;
     "file": CompactNode[] | null;
     "callers": CompactNode[] | null;
     "callees": CompactNode[] | null;
     "imports": string[] | null;
-    "community"?: C360Community | null;
     "processes": C360Process[] | null;
     "routes": C360Route[] | null;
-    "snippets"?: { [_ in string]?: string } | null;
     "stale_warn"?: boolean;
 }
 
@@ -31,10 +31,10 @@ export interface C360Process {
 }
 
 export interface C360Result {
-    "symbol": Node;
+    "extra": C360Extra;
     "nodes": CompactNode[] | null;
     "edges": EdgeTuple[] | null;
-    "extra": C360Extra;
+    "symbol": Node;
     "budget": TrimBudget;
 }
 
@@ -52,8 +52,8 @@ export interface CompactNode {
     "id": string;
     "kind": string;
     "path": string;
-    "line": number;
     "sig"?: string;
+    "line": number;
 }
 
 /**
@@ -72,22 +72,22 @@ export interface Node {
     "path": string;
     "signature"?: string;
     "lang": string;
+    "doc"?: string;
     "line": number;
     "endline"?: number;
-    "doc"?: string;
     "community"?: number;
     "pagerank"?: number;
     "godnode"?: number;
 }
 
 export interface SmartCommunity {
-    "id": number;
     "label": string;
+    "id": number;
 }
 
 export interface SmartExtra {
-    "groups": SmartGroup[] | null;
     "snippets"?: { [_ in string]?: string } | null;
+    "groups": SmartGroup[] | null;
     "stale_warn"?: boolean;
 }
 
@@ -106,9 +106,9 @@ export interface SmartNode {
     "id": string;
     "kind": string;
     "path": string;
-    "line": number;
     "sig"?: string;
     "why": string;
+    "line": number;
     "pr": number;
     "community"?: number;
 }

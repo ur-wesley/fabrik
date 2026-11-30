@@ -56,6 +56,18 @@ function makeConfig(): CanvasConfigPublic {
       score_scale_max: 5,
       auto_score_options_with_model: true,
     },
+    compression: {
+      in_enabled: false,
+      in_mode: 'smart_max',
+      out_enabled: false,
+      out_mode: 'full',
+    },
+    rtk: {
+      enabled: true,
+      auto_rewrite_workflows: true,
+      ultra_compact: false,
+      binary_path: '',
+    },
   };
 }
 

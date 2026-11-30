@@ -1,6 +1,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_PATH_DISPLAY_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -64,8 +65,8 @@ export interface PathDisplayPrefsStore {
   readonly formatPath: (raw: string) => string;
 }
 
-export function usePathDisplayPrefs(): PathDisplayPrefsStore {
-  const loaded = loadZodPersistedOrLegacy({
+function loadInitialPathDisplayPrefs(): PathDisplayPrefs {
+  return loadZodPersistedOrLegacy({
     config: PATH_DISPLAY_PREFS_CONFIG,
     fallback: defaultPathDisplayPrefs,
     parseLegacy: (rawJson) => {
@@ -73,7 +74,13 @@ export function usePathDisplayPrefs(): PathDisplayPrefsStore {
       return parsed.success ? normalizePathDisplayPrefs(parsed.data) : null;
     },
   });
-  const [prefs, setPrefs] = createSignal<PathDisplayPrefs>(loaded);
+}
+
+export function usePathDisplayPrefs(): PathDisplayPrefsStore {
+  const [prefs, setPrefs] = createSignal<PathDisplayPrefs>(loadInitialPathDisplayPrefs());
+  onExternalSettingsReload(() => {
+    setPrefs(loadInitialPathDisplayPrefs());
+  });
   const persist = (next: PathDisplayPrefs): void => {
     setPrefs(next);
     saveZodPersisted(PATH_DISPLAY_PREFS_CONFIG, next);

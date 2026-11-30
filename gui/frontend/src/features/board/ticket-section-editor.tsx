@@ -2,6 +2,7 @@ import { For, type JSX, Show, createMemo, onCleanup, splitProps } from 'solid-js
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
+import { FormField } from '../../components/ui/form-field';
 import { Textarea } from '../../components/ui/textarea';
 import { cn } from '../../lib/utils';
 import {
@@ -66,19 +67,23 @@ export function TicketSectionEditor(props: TicketSectionEditorProps): JSX.Elemen
           return (
             <div class="space-y-1.5 border-b border-line/60 pb-3 last:border-b-0 last:pb-0">
               <div class="flex items-center justify-between gap-2">
-                <label
-                  for={`ticket-sec-${sectionKey}`}
-                  class="flex items-center gap-1.5 text-body-strong text-pop-fg"
-                >
+                <span class="flex min-w-0 items-center gap-1.5">
                   <span
                     class={cn(
                       section()?.spec.icon ?? 'i-mdi-text-box-outline',
-                      'size-3.5 text-muted',
+                      'size-3.5 shrink-0 text-muted',
                     )}
                     aria-hidden="true"
                   />
-                  <span>{section()?.spec.label ?? sectionKey}</span>
-                </label>
+                  <FormField
+                    label={section()?.spec.label ?? sectionKey}
+                    for={`ticket-sec-${sectionKey}`}
+                    labelClass="mb-0 text-pop-fg"
+                    class="min-w-0 contents"
+                  >
+                    {null}
+                  </FormField>
+                </span>
                 <Show when={section()?.spec.removable === true}>
                   <IconButton
                     icon="i-mdi-close"

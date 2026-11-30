@@ -9,14 +9,14 @@ import * as json$0 from "../../../../../encoding/json/models.js";
  * Change is one recorded operation call inside a change set.
  */
 export interface Change {
+    "result"?: any;
+    "undo"?: OpCall | null;
     "op": string;
-    "args"?: json$0.RawMessage;
     "summary": string;
     "risk": Risk;
     "status": ChangeStatus;
-    "result"?: any;
     "error"?: string;
-    "undo"?: OpCall | null;
+    "args"?: json$0.RawMessage;
 }
 
 /**

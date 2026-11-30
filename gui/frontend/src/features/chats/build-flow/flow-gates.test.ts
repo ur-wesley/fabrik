@@ -15,6 +15,7 @@ import {
   parseThreadFlow,
   reopenGate,
   serializeThreadFlow,
+  setBarMode,
   setGatePolicy,
   setMode,
   type FlowFacts,
@@ -492,6 +493,30 @@ describe('thread flow prefs', () => {
     prefs = setGatePolicy(prefs, 'build', 'ask');
     prefs = markGate(prefs, 'shape', 'done', 'drafted', 't1');
     expect(parseThreadFlow(serializeThreadFlow(prefs))).toEqual(prefs);
+  });
+
+  it('bar defaults to auto and round-trips through serialize and parse', () => {
+    expect(EMPTY_THREAD_FLOW.bar).toBe('auto');
+    expect(parseThreadFlow(null).bar).toBe('auto');
+    for (const bar of ['auto', 'shown', 'hidden'] as const) {
+      const prefs = setBarMode(noPrefs(), bar);
+      expect(parseThreadFlow(serializeThreadFlow(prefs)).bar).toBe(bar);
+    }
+  });
+
+  it('an invalid or missing bar parses to auto', () => {
+    expect(parseThreadFlow(JSON.stringify({ bar: 'always' })).bar).toBe('auto');
+    expect(parseThreadFlow(JSON.stringify({ bar: 1 })).bar).toBe('auto');
+    expect(parseThreadFlow(JSON.stringify({ mode: 'guided' })).bar).toBe('auto');
+  });
+
+  it('setBarMode replaces only the bar', () => {
+    const base = setMode(noPrefs(), 'guided');
+    const shown = setBarMode(base, 'shown');
+    expect(shown.bar).toBe('shown');
+    expect(shown.mode).toBe('guided');
+    expect(base.bar).toBe('auto');
+    expect(setBarMode(shown, 'auto').bar).toBe('auto');
   });
 
   it('notes are capped at 20, newest last', () => {

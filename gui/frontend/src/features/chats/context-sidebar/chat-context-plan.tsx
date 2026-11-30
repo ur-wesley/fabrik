@@ -1,7 +1,9 @@
 import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { runStatusTone, type Tone } from '../../../lib/status-tone';
 import { Button } from '../../../components/ui/button';
 import { RowButton } from '../../../components/ui/row-button';
+import { StatusDot } from '../../../components/ui/status-dot';
 import { cn } from '../../../lib/utils';
 import type { CanvasThought } from '../../../types/canvas';
 import type { ThreadBuildState } from '../build-flow/build-flow-model';
@@ -32,15 +34,9 @@ function latestStatusByThought(jobs: readonly CanvasQueueJob[]): Map<string, str
   return statuses;
 }
 
-function statusDotClass(status: string | undefined): string | null {
-  if (status === 'running') {
-    return 'bg-accent animate-pulse';
-  }
-  if (status === 'failed') {
-    return 'bg-danger';
-  }
-  if (status === 'done') {
-    return 'bg-success';
+function planDotTone(status: string | undefined): Tone | null {
+  if (status === 'running' || status === 'failed' || status === 'done') {
+    return runStatusTone(status);
   }
   return null;
 }
@@ -96,7 +92,8 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
         <ul aria-label="Plan nodes" class="flex flex-col gap-0.5">
           <For each={local.state.subtree}>
             {(node: CanvasThought) => {
-              const dot = (): string | null => statusDotClass(statuses().get(node.id));
+              const status = (): string | undefined => statuses().get(node.id);
+              const dot = (): Tone | null => planDotTone(status());
               return (
                 <li>
                   <RowButton
@@ -112,10 +109,7 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
                       {(issueId) => <span class="shrink-0 text-code text-muted">{issueId()}</span>}
                     </Show>
                     <Show when={dot() !== null}>
-                      <span
-                        class={cn('size-2 shrink-0 rounded-pill', dot() ?? '')}
-                        aria-hidden="true"
-                      />
+                      <StatusDot tone={dot() ?? 'neutral'} pulse={status() === 'running'} />
                     </Show>
                   </RowButton>
                 </li>

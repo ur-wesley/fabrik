@@ -1,5 +1,7 @@
 import { Show, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
+import { Progress } from '../../components/ui/progress';
+import { runStatusTone, toneDotClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import { formatTokenCount, type QueueProgressSummary } from './queue-progress';
 
@@ -42,21 +44,27 @@ export function QueueProgressHeader(props: QueueProgressHeaderProps): JSX.Elemen
     return `${s.done}/${s.total} completed`;
   };
 
-  const headerDotClass = (): string => {
+  const headerStatus = (): string => {
     if (props.paused === true) {
-      return 'bg-warning';
+      return 'queued';
     }
     if (props.summary.running > 0 || (props.runningParallel ?? 0) > 0) {
-      return 'animate-pulse bg-success';
+      return 'running';
     }
     if (props.summary.failed > 0) {
-      return 'bg-danger';
+      return 'failed';
     }
     if (props.summary.queued > 0) {
-      return 'bg-warning';
+      return 'queued';
     }
-    return 'bg-success';
+    return 'done';
   };
+
+  const headerDotClass = (): string =>
+    cn(
+      toneDotClass(runStatusTone(headerStatus())),
+      (props.summary.running > 0 || (props.runningParallel ?? 0) > 0) && 'animate-pulse',
+    );
 
   return (
     <Show when={props.summary.total > 0 || (props.runningParallel ?? 0) > 0}>
@@ -89,24 +97,12 @@ export function QueueProgressHeader(props: QueueProgressHeaderProps): JSX.Elemen
             </span>
           </Show>
         </div>
-        <div
-          class="h-1 w-full overflow-hidden rounded-pill bg-panel"
+        <Progress
+          value={props.summary.running > 0 ? Math.max(8, props.summary.pct) : props.summary.pct}
+          tone={props.summary.failed > 0 ? 'warning' : 'accent'}
+          size="xs"
           aria-label="Queue progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={props.summary.pct}
-          role="progressbar"
-        >
-          <div
-            class={cn(
-              'h-full rounded-pill transition-[width] duration-300',
-              props.summary.failed > 0 ? 'bg-warning' : 'bg-accent',
-            )}
-            style={{
-              width: `${props.summary.running > 0 ? Math.max(8, props.summary.pct) : props.summary.pct}%`,
-            }}
-          />
-        </div>
+        />
       </div>
     </Show>
   );

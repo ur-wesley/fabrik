@@ -1,11 +1,17 @@
-import { Popover } from '@kobalte/core/popover';
+import {
+  PopoverBody,
+  PopoverContent,
+  PopoverHeader,
+  PopoverRoot,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { For, Show, type JSX } from 'solid-js';
 import { findFirstTabsNode } from '../../components/lattice';
-import { ActionTipButton, FastTip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
-import { PopoverBody, PopoverContent, PopoverHeader } from '../../components/ui/popover';
 import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import { useRouteLatticeStore } from '../../stores/route-lattice-store';
@@ -115,15 +121,15 @@ export function FooterLatticeControls(): JSX.Element {
                 </>
               )}
             </For>
-            <ActionTipButton
+            <IconButton
               label="Reset workspace zoom"
-              kbd="Esc"
-              ariaLabel="Reset zoom"
+              aria-label="Reset zoom"
+              shortcut="Esc"
               onClick={() => routeLattice.resetZoom()}
               class="ml-0.5 flex size-4 cursor-pointer items-center justify-center rounded-control text-accent-text hover:bg-accent/20"
             >
               <span class="i-mdi-arrow-collapse size-3" aria-hidden="true" />
-            </ActionTipButton>
+            </IconButton>
           </div>
         </Show>
 
@@ -153,9 +159,9 @@ export function FooterLatticeControls(): JSX.Element {
           </Button>
         </FastTip>
 
-        <Popover placement="top-end" gutter={6} flip fitViewport overflowPadding={8}>
+        <PopoverRoot placement="top-end" gutter={6} flip fitViewport overflowPadding={8}>
           <FastTip label="Open or split another route pane" triggerClass="shrink-0">
-            <Popover.Trigger
+            <PopoverTrigger
               as={Button}
               variant="ghost"
               size="sm"
@@ -170,7 +176,7 @@ export function FooterLatticeControls(): JSX.Element {
                   {hiddenScreens().length}
                 </span>
               </Show>
-            </Popover.Trigger>
+            </PopoverTrigger>
           </FastTip>
 
           <PopoverContent>
@@ -210,25 +216,25 @@ export function FooterLatticeControls(): JSX.Element {
                         <span class="truncate">{item.label}</span>
                       </RowButton>
                       <div class="flex shrink-0 items-center gap-0.5">
-                        <ActionTipButton
+                        <IconButton
                           label={`Split ${item.label} right`}
-                          ariaLabel={`Split ${item.label} right`}
+                          aria-label={`Split ${item.label} right`}
                           onClick={() => routeLattice.splitScreen(item.id, 'right')}
                           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-card hover:text-fg"
                         >
                           <span class="i-mdi-dock-right size-3.5" aria-hidden="true" />
-                        </ActionTipButton>
-                        <ActionTipButton
+                        </IconButton>
+                        <IconButton
                           label={`Split ${item.label} down`}
-                          ariaLabel={`Split ${item.label} down`}
+                          aria-label={`Split ${item.label} down`}
                           onClick={() => routeLattice.splitScreen(item.id, 'bottom')}
                           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-card hover:text-fg"
                         >
                           <span class="i-mdi-dock-bottom size-3.5" aria-hidden="true" />
-                        </ActionTipButton>
-                        <ActionTipButton
+                        </IconButton>
+                        <IconButton
                           label={`Float ${item.label}`}
-                          ariaLabel={`Float ${item.label}`}
+                          aria-label={`Float ${item.label}`}
                           onClick={() => routeLattice.floatScreen(item.id)}
                           class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-card hover:text-fg"
                         >
@@ -236,7 +242,7 @@ export function FooterLatticeControls(): JSX.Element {
                             class="i-mdi-picture-in-picture-top-right size-3.5"
                             aria-hidden="true"
                           />
-                        </ActionTipButton>
+                        </IconButton>
                       </div>
                     </div>
                   )}
@@ -244,11 +250,11 @@ export function FooterLatticeControls(): JSX.Element {
               </div>
             </PopoverBody>
           </PopoverContent>
-        </Popover>
+        </PopoverRoot>
 
-        <Popover placement="top-end" gutter={6} flip fitViewport overflowPadding={8}>
+        <PopoverRoot placement="top-end" gutter={6} flip fitViewport overflowPadding={8}>
           <FastTip label="Workspace layout presets & reset" triggerClass="shrink-0">
-            <Popover.Trigger
+            <PopoverTrigger
               as={Button}
               variant={routeLattice.panelCount() > 1 ? 'secondary' : 'ghost'}
               size="sm"
@@ -258,7 +264,7 @@ export function FooterLatticeControls(): JSX.Element {
             >
               <span class="i-mdi-view-grid-outline size-3.5 text-muted" aria-hidden="true" />
               <span>{activePresetLabel()}</span>
-            </Popover.Trigger>
+            </PopoverTrigger>
           </FastTip>
 
           <PopoverContent size="sm">
@@ -326,7 +332,7 @@ export function FooterLatticeControls(): JSX.Element {
               </div>
             </PopoverBody>
           </PopoverContent>
-        </Popover>
+        </PopoverRoot>
       </Show>
     </div>
   );

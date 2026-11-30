@@ -15,7 +15,10 @@ export interface QuickReachMinimizedBarProps {
   readonly runningStackIds: ReadonlySet<string>;
   readonly actionsForStack: (stackId: string) => readonly QuickReachStackAction[];
   readonly runningCountForStack: (stackId: string) => number;
+  readonly canCopyQuickReachItem?: (draggedId: string) => boolean;
   readonly onLaunchItem: (item: QuickReachItem) => void;
+  readonly onDropFilesToDir?: (targetDirItem: QuickReachItem, sources: readonly string[]) => void;
+  readonly onDropItemToDir?: (draggedId: string, targetDirItem: QuickReachItem) => void;
   readonly onLaunchStack: (stack: QuickReachStack) => void;
   readonly onStopStack: (stack: QuickReachStack) => void;
 }
@@ -29,7 +32,10 @@ export function QuickReachMinimizedBar(props: QuickReachMinimizedBarProps): JSX.
     'runningStackIds',
     'actionsForStack',
     'runningCountForStack',
+    'canCopyQuickReachItem',
     'onLaunchItem',
+    'onDropFilesToDir',
+    'onDropItemToDir',
     'onLaunchStack',
     'onStopStack',
   ]);
@@ -48,7 +54,10 @@ export function QuickReachMinimizedBar(props: QuickReachMinimizedBarProps): JSX.
           item={item}
           repoPath={local.repoPath}
           running={item.stack_id !== '' && local.runningStackIds.has(item.stack_id)}
+          canCopyQuickReachItem={local.canCopyQuickReachItem}
           onLaunch={local.onLaunchItem}
+          onDropFilesToDir={local.onDropFilesToDir}
+          onDropItemToDir={local.onDropItemToDir}
         />
       )}
     </For>

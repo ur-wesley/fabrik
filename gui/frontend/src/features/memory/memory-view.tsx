@@ -2,7 +2,8 @@ import { type JSX, For, Show } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
-import { ActionTipButton, FastTip } from '../../components/ui/action-tooltip';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { MemoryEditorPanel } from './create-memory-modal';
 import { MemoryDetail } from './memory-detail';
@@ -64,14 +65,14 @@ export function MemoryView(props: MemoryViewProps): JSX.Element {
               class="h-6 w-44 pr-7 pl-7 text-body"
             />
             <Show when={ctrl.searchQuery() !== ''}>
-              <ActionTipButton
+              <IconButton
                 label="Clear search"
-                ariaLabel="Clear search"
+                aria-label="Clear search"
                 onClick={ctrl.clearSearch}
                 class="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-control text-muted hover:text-fg"
               >
                 <span class="i-mdi-close size-3.5" aria-hidden="true" />
-              </ActionTipButton>
+              </IconButton>
             </Show>
           </div>
           <div class="flex items-center gap-1.5 text-meta select-none">

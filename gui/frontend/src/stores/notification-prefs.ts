@@ -7,6 +7,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { z } from 'zod';
 import { STORAGE_NOTIFICATION_PREFS_KEY } from '../core/constants';
+import { onExternalSettingsReload } from '../core/gui-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -177,13 +178,19 @@ const NOTIFICATION_PREFS_CONFIG: PersistenceConfig<'ready', NotificationPrefs> =
   contextSchema: NotificationPrefsSchema,
 };
 
-function createPrefsStoreInner(): NotificationPrefsStore {
-  const initial = loadZodPersistedOrLegacy({
+function loadInitialNotificationPrefs(): NotificationPrefs {
+  return loadZodPersistedOrLegacy({
     config: NOTIFICATION_PREFS_CONFIG,
     fallback: defaultNotificationPrefs,
     parseLegacy: (raw) => normalizeNotificationPrefs(raw),
   });
-  const [prefs, setPrefsSignal] = createSignal<NotificationPrefs>(initial);
+}
+
+function createPrefsStoreInner(): NotificationPrefsStore {
+  const [prefs, setPrefsSignal] = createSignal<NotificationPrefs>(loadInitialNotificationPrefs());
+  onExternalSettingsReload(() => {
+    setPrefsSignal(loadInitialNotificationPrefs());
+  });
 
   const commit = (updater: (prev: NotificationPrefs) => NotificationPrefs): void => {
     setPrefsSignal((prev) => {

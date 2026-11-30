@@ -7,10 +7,10 @@
 export interface MemCheck {
     "memory": string;
     "memory_path": string;
+    "projects": string[] | null;
     "schema_memory": number;
     "observations": number;
     "sessions": number;
-    "projects": string[] | null;
 }
 
 /**
@@ -31,9 +31,9 @@ export interface MemContext {
  * MemContextStats carries totals inside `fabrik mem context --json`.
  */
 export interface MemContextStats {
+    "projects": string[] | null;
     "observation_count": number;
     "session_count": number;
-    "projects": string[] | null;
 }
 
 /**
@@ -57,9 +57,9 @@ export interface MemKindCount {
  */
 export interface MemListPage {
     "observations": Observation[] | null;
+    "kinds": MemKindCount[] | null;
     "total": number;
     "session_count": number;
-    "kinds": MemKindCount[] | null;
 }
 
 /**
@@ -81,19 +81,19 @@ export interface MemSession {
  * MemStats is the `fabrik mem stats --json` result.
  */
 export interface MemStats {
+    "projects": string[] | null;
     "observation_count": number;
     "session_count": number;
-    "projects": string[] | null;
 }
 
 /**
  * MemTimeline is the `fabrik mem timeline --json` result.
  */
 export interface MemTimeline {
+    "observation"?: Observation | null;
     "id": string;
     "before": Observation[] | null;
     "after": Observation[] | null;
-    "observation"?: Observation | null;
 }
 
 /**

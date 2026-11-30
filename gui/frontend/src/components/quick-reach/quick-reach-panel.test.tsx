@@ -1,15 +1,21 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import {
+  getMockCopyCallsForTest,
   resetMockQuickReachDB,
+  setMockCopyConflictsForTest,
   setMockResolvedIconsForTest,
   setMockRunningForTest,
 } from '../../lib/api/mock/mock-quick-reach';
 import {
   buildIconLookupKey,
   buildRepoFileRefPayload,
+  FABRIK_DROP_MIME,
   FABRIK_FILE_REF_MIME,
+  PointerFileDragOverlay,
+  repoFileDragAttrs,
 } from '../../lib/launcher';
+import { QUICK_REACH_DRAG_MIME } from './use-quick-reach-dir-drop';
 import {
   normalizeProjectKey,
   resetQuickReachStoreForTest,
@@ -71,8 +77,8 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
       const rail = host.querySelector('[data-testid="quick-reach-collapsed-rail"]');
       expect(rail).not.toBeNull();
 
-      const launchBtn = rail?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch Fabrik Workspace"]',
+      const launchBtn = rail?.querySelector<HTMLElement>(
+        '[aria-label="Quick launch Fabrik Workspace"]',
       );
       expect(launchBtn).not.toBeNull();
 
@@ -329,11 +335,11 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
       const splitPane1 = host.querySelector<HTMLElement>('[data-testid="split-pane-1"]');
       expect(splitPane1?.style.minHeight).toBe('5rem');
 
-      const repoBtn = minimizedBar?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch Fabrik Workspace"]',
+      const repoBtn = minimizedBar?.querySelector<HTMLElement>(
+        '[aria-label="Quick launch Fabrik Workspace"]',
       );
-      const designBtn = minimizedBar?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch DESIGN.md"]',
+      const designBtn = minimizedBar?.querySelector<HTMLElement>(
+        '[aria-label="Quick launch DESIGN.md"]',
       );
       expect(repoBtn).not.toBeNull();
       expect(designBtn).not.toBeNull();
@@ -375,8 +381,8 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
         '[data-testid="quick-reach-group-minimized-qrg-folders"]',
       );
       expect(groupMiniBar).not.toBeNull();
-      const designBtn = groupMiniBar?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch DESIGN.md"]',
+      const designBtn = groupMiniBar?.querySelector<HTMLElement>(
+        '[aria-label="Quick launch DESIGN.md"]',
       );
       expect(designBtn).not.toBeNull();
 
@@ -428,19 +434,15 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
     try {
       await flushMicrotasks();
       const rail = railHost.querySelector('[data-testid="quick-reach-collapsed-rail"]');
-      expect(
-        rail?.querySelector('button[aria-label="Quick launch Fabrik Workspace"]'),
-      ).not.toBeNull();
-      expect(rail?.querySelector('button[aria-label="Quick launch DESIGN.md"]')).not.toBeNull();
+      expect(rail?.querySelector('[aria-label="Quick launch Fabrik Workspace"]')).not.toBeNull();
+      expect(rail?.querySelector('[aria-label="Quick launch DESIGN.md"]')).not.toBeNull();
       expect(rail?.querySelector('button[aria-label="Quick launch Docs Site"]')).not.toBeNull();
       expect(rail?.querySelector('button[aria-label="Quick launch Git Status"]')).not.toBeNull();
       expect(
         rail?.querySelector('button[aria-label="Quick launch stack Dev Environment"]'),
       ).not.toBeNull();
 
-      const binBtn = rail?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch Runner"]',
-      );
+      const binBtn = rail?.querySelector<HTMLElement>('[aria-label="Quick launch Runner"]');
       expect(binBtn).not.toBeNull();
       const binImg = binBtn?.querySelector<HTMLImageElement>('img');
       expect(binImg?.getAttribute('src')).toBe(fakePngDataUrl);
@@ -468,24 +470,248 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
     try {
       await flushMicrotasks();
       const minBar = panelHost.querySelector('[data-testid="quick-reach-minimized-bar"]');
-      expect(
-        minBar?.querySelector('button[aria-label="Quick launch Fabrik Workspace"]'),
-      ).not.toBeNull();
-      expect(minBar?.querySelector('button[aria-label="Quick launch DESIGN.md"]')).not.toBeNull();
+      expect(minBar?.querySelector('[aria-label="Quick launch Fabrik Workspace"]')).not.toBeNull();
+      expect(minBar?.querySelector('[aria-label="Quick launch DESIGN.md"]')).not.toBeNull();
       expect(minBar?.querySelector('button[aria-label="Quick launch Docs Site"]')).not.toBeNull();
       expect(minBar?.querySelector('button[aria-label="Quick launch Git Status"]')).not.toBeNull();
       expect(
         minBar?.querySelector('button[aria-label="Quick launch stack Dev Environment"]'),
       ).not.toBeNull();
 
-      const minBinBtn = minBar?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quick launch Runner"]',
-      );
+      const minBinBtn = minBar?.querySelector<HTMLElement>('[aria-label="Quick launch Runner"]');
       expect(minBinBtn).not.toBeNull();
       expect(minBinBtn?.querySelector('img')?.getAttribute('src')).toBe(fakePngDataUrl);
     } finally {
       disposePanel();
       panelHost.remove();
+    }
+  });
+
+  test('dropping files onto a Quick Reach directory row or mini icon copies instead of adding a shortcut', async () => {
+    const store = useQuickReachStore();
+    await store.actions.ensureLoaded();
+    const initialCount = store.state.items().length;
+
+    const droppedToDrop: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <DropScratchpadDrawer
+          items={[]}
+          open={true}
+          repoPath="C:\\Arbeit\\fabrik"
+          onDropItems={(bodies) => droppedToDrop.push(...bodies)}
+        />
+      ),
+      host,
+    );
+    try {
+      await flushMicrotasks();
+
+      const dirRow = host.querySelector<HTMLElement>(
+        '[data-quick-reach-row="qri-repo"][data-drop-zone="quick-reach-dir"][data-item-id="qri-repo"]',
+      );
+      expect(dirRow).not.toBeNull();
+
+      const payload = buildRepoFileRefPayload('C:\\OtherRepo', 'notes/todo.md', false);
+      const dropEv = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEv, 'dataTransfer', {
+        value: {
+          types: [FABRIK_FILE_REF_MIME],
+          files: [],
+          getData: (mime: string) => (mime === FABRIK_FILE_REF_MIME ? payload : ''),
+        },
+      });
+      dirRow?.dispatchEvent(dropEv);
+      await flushMicrotasks();
+
+      expect(getMockCopyCallsForTest()).toEqual([
+        {
+          itemId: 'qri-repo',
+          sources: ['C:\\OtherRepo\\notes\\todo.md'],
+          repoPath: 'C:\\\\Arbeit\\\\fabrik',
+          conflict: 'ask',
+        },
+      ]);
+      expect(store.state.items().length).toBe(initialCount);
+      expect(droppedToDrop).toEqual([]);
+
+      // Drop a DropCard file reference onto collapsed group dir mini-button
+      store.actions.toggleGroupCollapsed('qrg-folders');
+      await flushMicrotasks();
+      const miniDirBtn = host.querySelector<HTMLElement>(
+        '[data-testid="quick-reach-group-minimized-qrg-folders"] [data-drop-zone="quick-reach-dir"][data-item-id="qri-repo"]',
+      );
+      expect(miniDirBtn).not.toBeNull();
+      const dropCardPayload = JSON.stringify({
+        id: 'd-99',
+        body: '@C:\\Temp\\export.csv',
+        kind: 'file',
+      });
+      const miniDropEv = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(miniDropEv, 'dataTransfer', {
+        value: {
+          types: [FABRIK_DROP_MIME],
+          files: [],
+          getData: (mime: string) => (mime === FABRIK_DROP_MIME ? dropCardPayload : ''),
+        },
+      });
+      miniDirBtn?.dispatchEvent(miniDropEv);
+      await flushMicrotasks();
+
+      expect(getMockCopyCallsForTest().at(-1)).toEqual({
+        itemId: 'qri-repo',
+        sources: ['C:\\Temp\\export.csv'],
+        repoPath: 'C:\\\\Arbeit\\\\fabrik',
+        conflict: 'ask',
+      });
+
+      // Dragging a Quick Reach file item onto the Quick Reach dir mini-button copies it
+      const qrDropEv = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(qrDropEv, 'dataTransfer', {
+        value: {
+          types: [QUICK_REACH_DRAG_MIME],
+          files: [],
+          getData: (mime: string) => (mime === QUICK_REACH_DRAG_MIME ? 'qri-design' : ''),
+        },
+      });
+      miniDirBtn?.dispatchEvent(qrDropEv);
+      await flushMicrotasks();
+
+      expect(getMockCopyCallsForTest().at(-1)).toEqual({
+        itemId: 'qri-repo',
+        sources: ['C:\\Arbeit\\fabrik\\DESIGN.md'],
+        repoPath: 'C:\\\\Arbeit\\\\fabrik',
+        conflict: 'ask',
+      });
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('opens conflict resolution dialog on collision and applies chosen policy', async () => {
+    setMockCopyConflictsForTest(['DESIGN.md']);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <QuickReachPanel repoPath="C:\\Arbeit\\fabrik" activeProjectLabel="fabrik" />,
+      host,
+    );
+    try {
+      await flushMicrotasks();
+      const dirRow = host.querySelector<HTMLElement>('[data-quick-reach-row="qri-repo"]');
+      expect(dirRow).not.toBeNull();
+
+      const payload = buildRepoFileRefPayload('C:\\Other', 'DESIGN.md', false);
+      const dropEv = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEv, 'dataTransfer', {
+        value: {
+          types: [FABRIK_FILE_REF_MIME],
+          files: [],
+          getData: (mime: string) => (mime === FABRIK_FILE_REF_MIME ? payload : ''),
+        },
+      });
+      dirRow?.dispatchEvent(dropEv);
+      await flushMicrotasks();
+
+      expect(document.body.textContent).toContain('File already exists in Fabrik Workspace');
+      expect(document.body.textContent).toContain('DESIGN.md');
+
+      const keepBothBtn = Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Keep Both',
+      );
+      expect(keepBothBtn).toBeDefined();
+      setMockCopyConflictsForTest([]);
+      keepBothBtn?.click();
+      await flushMicrotasks();
+
+      expect(getMockCopyCallsForTest()).toEqual([
+        {
+          itemId: 'qri-repo',
+          sources: ['C:\\Other\\DESIGN.md'],
+          repoPath: 'C:\\\\Arbeit\\\\fabrik',
+          conflict: 'ask',
+        },
+        {
+          itemId: 'qri-repo',
+          sources: ['C:\\Other\\DESIGN.md'],
+          repoPath: 'C:\\\\Arbeit\\\\fabrik',
+          conflict: 'rename',
+        },
+      ]);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('pointer-dragging a declarative Overview file source onto a Quick Reach directory copies it on disk', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let activeDirRow: HTMLElement | null = null;
+
+    const dispose = render(
+      () => (
+        <>
+          <button
+            type="button"
+            data-testid="overview-file-row"
+            {...repoFileDragAttrs('C:\\Other', 'src/hello.ts', false)}
+          >
+            hello.ts
+          </button>
+          <QuickReachPanel repoPath="C:\\Arbeit\\fabrik" activeProjectLabel="fabrik" />
+          <PointerFileDragOverlay
+            getRepoPath={() => 'C:\\Arbeit\\fabrik'}
+            getElementsAtPoint={() => (activeDirRow !== null ? [activeDirRow] : [])}
+          />
+        </>
+      ),
+      host,
+    );
+    try {
+      await flushMicrotasks();
+      const srcBtn = host.querySelector<HTMLElement>('[data-testid="overview-file-row"]');
+      const dirRow = host.querySelector<HTMLElement>('[data-quick-reach-row="qri-repo"]');
+      expect(srcBtn).not.toBeNull();
+      expect(dirRow).not.toBeNull();
+      activeDirRow = dirRow;
+
+      const downEv = new window.Event('pointerdown', { bubbles: true, cancelable: true });
+      Object.defineProperty(downEv, 'clientX', { value: 10 });
+      Object.defineProperty(downEv, 'clientY', { value: 10 });
+      Object.defineProperty(downEv, 'button', { value: 0 });
+      Object.defineProperty(downEv, 'buttons', { value: 1 });
+      srcBtn?.dispatchEvent(downEv);
+
+      const moveEv = new window.Event('pointermove', { bubbles: true, cancelable: true });
+      Object.defineProperty(moveEv, 'clientX', { value: 60 });
+      Object.defineProperty(moveEv, 'clientY', { value: 60 });
+      Object.defineProperty(moveEv, 'buttons', { value: 1 });
+      window.dispatchEvent(moveEv);
+
+      expect(dirRow?.getAttribute('data-pointer-drop-target')).toBe('true');
+
+      const upEv = new window.Event('pointerup', { bubbles: true, cancelable: true });
+      Object.defineProperty(upEv, 'clientX', { value: 60 });
+      Object.defineProperty(upEv, 'clientY', { value: 60 });
+      Object.defineProperty(upEv, 'buttons', { value: 0 });
+      window.dispatchEvent(upEv);
+      await flushMicrotasks();
+
+      expect(getMockCopyCallsForTest()).toEqual([
+        {
+          itemId: 'qri-repo',
+          sources: ['C:\\Other\\src\\hello.ts'],
+          repoPath: 'C:\\\\Arbeit\\\\fabrik',
+          conflict: 'ask',
+        },
+      ]);
+    } finally {
+      dispose();
+      host.remove();
     }
   });
 });

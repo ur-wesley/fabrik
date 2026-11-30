@@ -66,7 +66,7 @@ export function OutcomePreview(props: {
         <SectionLabel class="flex-1">Outcome · ready for roll-up</SectionLabel>
         <Badge variant="info">{outcome().status}</Badge>
       </div>
-      <p class="whitespace-pre-wrap text-sm leading-relaxed text-fg">{outcome().summary}</p>
+      <p class="whitespace-pre-wrap text-body leading-relaxed text-fg">{outcome().summary}</p>
       <Show when={(outcome().target_thought_id ?? '') !== ''}>
         <p class="text-code text-muted">Target: {outcome().target_thought_id ?? ''}</p>
       </Show>
