@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
 	github.com/google/uuid v1.6.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/odvcencio/gotreesitter v0.58.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
