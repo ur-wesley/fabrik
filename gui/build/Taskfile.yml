@@ -307,7 +307,7 @@ tasks:
         --build-arg GO_IMAGE={{.GO_IMAGE | default "golang:alpine"}}
         --build-arg RUNTIME_IMAGE={{.RUNTIME_IMAGE | default "gcr.io/distroless/static-debian12"}}
         -t {{.TAG | default (printf "%s:latest" .APP_NAME)}}
-        -f build/docker/Dockerfile.server .
+        -f build/docker/Dockerfile.server ..
     vars:
       TAG: "{{.TAG}}"
     preconditions:

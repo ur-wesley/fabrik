@@ -1,0 +1,87 @@
+# CI for the Fabrik Wails v3 + SolidJS desktop GUI.
+#
+# Verifies the frontend (guard, lint/format, typecheck, unit tests) and the Go
+# backend (vet, test). The GUI imports the CLI module via a local replace, so
+# changes under cli/ also trigger this workflow.
+# Packaging lives in release.yml; this workflow only verifies.
+name: gui
+
+on:
+  push:
+    paths:
+      - "gui/**"
+      - "cli/**"
+      - ".github/workflows/gui.yml"
+  pull_request:
+    paths:
+      - "gui/**"
+      - "cli/**"
+      - ".github/workflows/gui.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            gui/go.sum
+            cli/go.sum
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"  # keep in sync with gui/frontend/package.json packageManager
+
+      - name: cache bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('gui/frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: install frontend dependencies
+        working-directory: gui/frontend
+        run: bun install --frozen-lockfile
+
+      - name: frontend guard
+        working-directory: gui/frontend
+        run: bun run guard
+
+      - name: frontend check (oxlint, oxfmt, class guard)
+        working-directory: gui/frontend
+        run: bun run check
+
+      - name: frontend typecheck
+        working-directory: gui/frontend
+        run: bun run typecheck
+
+      - name: frontend tests
+        working-directory: gui/frontend
+        run: bun test
+
+      # gui/main.go embeds frontend/dist, so the bundle must exist before Go builds.
+      - name: build frontend bundle
+        working-directory: gui/frontend
+        run: bun run build
+
+      - name: verify Go backend (vet, test)
+        working-directory: gui
+        run: |
+          go vet ./...
+          go test ./...

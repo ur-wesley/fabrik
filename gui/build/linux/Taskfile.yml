@@ -153,17 +153,45 @@ tasks:
   generate:deb:
     summary: Creates a deb package
     cmds:
-      - wails3 tool package -name "{{.APP_NAME}}" -format deb -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+      - task: generate:nfpm
+        vars:
+          NFPM_FORMAT: deb
 
   generate:rpm:
     summary: Creates a rpm package
     cmds:
-      - wails3 tool package -name "{{.APP_NAME}}" -format rpm -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+      - task: generate:nfpm
+        vars:
+          NFPM_FORMAT: rpm
 
   generate:aur:
     summary: Creates a arch linux packager package
     cmds:
-      - wails3 tool package -name "{{.APP_NAME}}" -format archlinux -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+      - task: generate:nfpm
+        vars:
+          NFPM_FORMAT: archlinux
+
+  generate:nfpm:
+    internal: true
+    cmds:
+      - |
+        NFPM_CFG="./build/linux/nfpm/nfpm.yaml"
+        if [ -f "./bin/rtk" ]; then
+          NFPM_CFG="./build/linux/nfpm/nfpm.rtk.yaml"
+          awk '
+            /dst: "\/usr\/local\/bin\/fabrik-gui"/ {
+              print
+              print "  - src: \"./bin/rtk\""
+              print "    dst: \"/usr/local/lib/fabrik-gui/rtk\""
+              print "    file_info:"
+              print "      mode: 0755"
+              next
+            }
+            { print }
+          ' ./build/linux/nfpm/nfpm.yaml > "$NFPM_CFG"
+          trap 'rm -f "$NFPM_CFG"' EXIT
+        fi
+        wails3 tool package -name "{{.APP_NAME}}" -format "{{.NFPM_FORMAT}}" -config "$NFPM_CFG" -out {{.ROOT_DIR}}/bin
 
   generate:dotdesktop:
     summary: Generates a `.desktop` file

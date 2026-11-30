@@ -11,6 +11,11 @@ APP_DIR="${APP_NAME}.AppDir"
 # Create AppDir structure
 mkdir -p "${APP_DIR}/usr/bin"
 cp -r "${APP_BINARY}" "${APP_DIR}/usr/bin/"
+RTK_SIDECAR="$(dirname "${APP_BINARY}")/rtk"
+if [ -f "${RTK_SIDECAR}" ]; then
+    cp "${RTK_SIDECAR}" "${APP_DIR}/usr/bin/rtk"
+    chmod +x "${APP_DIR}/usr/bin/rtk"
+fi
 cp "${ICON_PATH}" "${APP_DIR}/"
 cp "${DESKTOP_FILE}" "${APP_DIR}/"
 
@@ -31,5 +36,11 @@ else
 fi
 
 # Rename the generated AppImage
-mv "${APP_NAME}*.AppImage" "${APP_NAME}.AppImage"
+shopt -s nullglob
+appimages=( "${APP_NAME}"*.AppImage )
+if [ "${#appimages[@]}" -eq 0 ]; then
+    echo "error: no AppImage produced matching ${APP_NAME}*.AppImage" >&2
+    exit 1
+fi
+mv -f "${appimages[0]}" "${APP_NAME}.AppImage"
 

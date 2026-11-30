@@ -53,6 +53,11 @@ description = "Run frontend class/token guard"
 dir = "gui/frontend"
 run = "bun run guard"
 
+[tasks."gui:typecheck"]
+description = "Run TypeScript typecheck (tsc --noEmit) on the SolidJS frontend"
+dir = "gui/frontend"
+run = "bun run typecheck"
+
 [tasks."gui:lint"]
 description = "Run frontend typecheck, lint (oxlint), and format check (oxfmt)"
 dir = "gui/frontend"
@@ -79,7 +84,7 @@ depends = ["gui:test:frontend", "gui:test:backend"]
 
 [tasks."gui:check"]
 description = "Run full GUI gate (guard, lint, vet, tests)"
-depends = ["gui:guard", "gui:lint", "gui:vet", "gui:test"]
+depends = ["gui:guard", "gui:typecheck", "gui:lint", "gui:vet", "gui:test"]
 
 [tasks."gui:build"]
 description = "Build the Wails v3 SolidJS GUI binary"

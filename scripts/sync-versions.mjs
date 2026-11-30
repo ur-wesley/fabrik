@@ -32,6 +32,16 @@ function readJson(p) {
   return JSON.parse(fs.readFileSync(p, "utf8"));
 }
 
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
 function writeJson(p, obj) {
   fs.writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
 }
@@ -197,6 +207,18 @@ function main() {
   }
   ensureRepo("root package.json", rootPkg);
   for (const { label, pkg } of platPkgs) ensureRepo(label, pkg);
+
+  // Drift guard: cli/internal/deps/deps.json (embedded, ships) is the source of truth.
+  // A legacy install/deps.json copy, if present, must be deep-equal to it.
+  const embeddedDepsPath = path.join(ROOT, "cli", "internal", "deps", "deps.json");
+  const legacyDepsPath = path.join(ROOT, "install", "deps.json");
+  if (fs.existsSync(legacyDepsPath)) {
+    const embeddedDeps = readJson(embeddedDepsPath);
+    const legacyDeps = readJson(legacyDepsPath);
+    if (!deepEqual(legacyDeps, embeddedDeps)) {
+      problems.push("install/deps.json drifted from cli/internal/deps/deps.json");
+    }
+  }
 
   if (check) {
     if (problems.length) {

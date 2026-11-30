@@ -94,6 +94,9 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+    !ifdef ARG_RTK_BINARY
+        File "/oname=rtk.exe" "${ARG_RTK_BINARY}"
+    !endif
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -107,7 +110,7 @@ SectionEnd
 Section "uninstall" 
     !insertmacro wails.setShellContext
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
+    RMDir /r "$LOCALAPPDATA\io.w4y.fabrik\webview2" # Remove the WebView2 DataPath
 
     RMDir /r $INSTDIR
 

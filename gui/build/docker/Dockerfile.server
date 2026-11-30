@@ -31,14 +31,14 @@ RUN if command -v apk >/dev/null 2>&1; then \
         apt-get update && apt-get install -y --no-install-recommends git $([ "$CGO_ENABLED" = "1" ] && echo gcc libc6-dev) && rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Copy source code
-COPY . .
+# Copy both local monorepo modules so the ../cli replace in gui/go.mod resolves.
+COPY cli ./cli
+COPY gui ./gui
 
-# Remove local replace directive if present (for production builds)
-RUN sed -i '/^replace/d' go.mod || true
+WORKDIR /app/gui
 
 # Download dependencies
-RUN go mod tidy
+RUN go mod download
 
 # Build the production server binary.
 # - server,production tags: HTTP server mode with production code paths (no dev
@@ -51,10 +51,10 @@ RUN CGO_ENABLED=${CGO_ENABLED} go build -tags server,production -trimpath -build
 FROM ${RUNTIME_IMAGE}
 
 # Copy the binary
-COPY --from=builder /app/server /server
+COPY --from=builder /app/gui/server /server
 
 # Copy frontend assets
-COPY --from=builder /app/frontend/dist /frontend/dist
+COPY --from=builder /app/gui/frontend/dist /frontend/dist
 
 # Expose the default port
 EXPOSE 8080

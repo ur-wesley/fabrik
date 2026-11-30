@@ -170,6 +170,11 @@ tasks:
           cp build/darwin/Assets.car "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
         fi
       - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
+      - |
+        if [ -f "{{.BIN_DIR}}/rtk" ]; then
+          cp "{{.BIN_DIR}}/rtk" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS/rtk"
+          chmod +x "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS/rtk"
+        fi
       - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
       - task: '{{if eq OS "darwin"}}codesign:adhoc{{else}}codesign:skip{{end}}'
 
