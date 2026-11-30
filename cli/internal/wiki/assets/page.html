@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{.PageTitle}} — {{.RepoName}} Wiki</title>
+  <link rel="stylesheet" href="{{.RelRoot}}app.css" />
+</head>
+<body data-rel-root="{{.RelRoot}}">
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" id="menu-toggle" class="icon-btn menu-btn">Menu</button>
+      <a href="{{.RelRoot}}index.html" style="color:var(--fg)">{{.RepoName}} Wiki</a>
+      <span class="pill">{{.Version}}</span>
+      {{if .GitBadge}}<span class="pill">{{.GitBadge}}</span>{{end}}
+    </div>
+    <div class="top-actions">
+      <button type="button" id="search-trigger" class="search-trigger">
+        <span>Search wiki (fuzzy)...</span>
+        <span class="kbd">Ctrl+K</span>
+      </button>
+      <button type="button" id="ask-trigger" class="icon-btn">Ask</button>
+      <button type="button" id="theme-toggle" class="icon-btn">Theme</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside id="sidebar" class="sidebar">
+      {{define "navtree"}}
+      <ul class="nav-tree">
+        {{range .}}
+        <li class="nav-node{{if .Children}} has-children{{end}}">
+          <a class="nav-item{{if .Active}} active{{end}}" href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}><span class="nav-num">{{.Number}}</span>{{.Title}}</a>
+          {{if .Children}}
+          <details{{if .Open}} open{{end}}>
+            <summary class="nav-toggle"><span class="sr-only">Toggle subpages of {{.Title}}</span></summary>
+            {{template "navtree" .Children}}
+          </details>
+          {{end}}
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+      <div class="nav-group">
+        <div class="nav-label">Documentation</div>
+        {{template "navtree" .Nav}}
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Machine Context</div>
+        <a class="nav-item" href="{{.RelRoot}}llms.txt">llms.txt</a>
+        <a class="nav-item" href="{{.RelRoot}}llms-full.txt">llms-full.txt</a>
+        <a class="nav-item" href="{{.RelRoot}}manifest.json">manifest.json</a>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="provenance-bar">
+        <span class="pill ok">Generated {{.GeneratedAt}}</span>
+        <span>Generator: <code>{{.Generator}}</code></span>
+        <span>Fabrik: <code>{{.FabrikVersion}}</code></span>
+      </div>
+      <article class="article">
+        {{.BodyHTML}}
+      </article>
+      <nav class="pager" aria-label="Page navigation">
+        <div>
+          {{if .Prev}}
+          <a class="pager-card" href="{{.Prev.Href}}">
+            <span class="pager-dir">Previous</span>
+            <span class="pager-title">{{.Prev.Title}}</span>
+          </a>
+          {{end}}
+        </div>
+        <div>
+          {{if .Next}}
+          <a class="pager-card next" href="{{.Next.Href}}">
+            <span class="pager-dir">Next</span>
+            <span class="pager-title">{{.Next.Title}}</span>
+          </a>
+          {{end}}
+        </div>
+      </nav>
+    </main>
+
+    <aside class="toc">
+      <div class="toc-title">On This Page</div>
+      {{range .TOC}}
+        <a class="lvl-{{.Level}}" href="#{{.Anchor}}">{{.Title}}</a>
+      {{end}}
+    </aside>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Search wiki">
+    <div class="modal">
+      <div class="modal-head">
+        <input id="search-input" class="modal-input" type="search" placeholder="Fuzzy search pages, symbols, commands, flows..." autocomplete="off" />
+      </div>
+      <div id="search-results" class="modal-results"></div>
+    </div>
+  </div>
+
+  <div id="ask-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Ask Wiki">
+    <div class="modal">
+      <div class="modal-head">
+        <input id="ask-input" class="modal-input" type="text" placeholder="Ask a question about this codebase..." />
+        <button type="button" id="ask-submit" class="icon-btn">Ask</button>
+      </div>
+      <div id="ask-output" class="ask-box">Ask any question when running via <code>fabrik wiki serve</code>.</div>
+    </div>
+  </div>
+
+  <script>window.__WIKI_SEARCH_INDEX__ = {{.SearchIndexJSON}};</script>
+  <script src="{{.RelRoot}}app.js"></script>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    mermaid.initialize({ startOnLoad: true, theme: isLight ? 'default' : 'dark' });
+  </script>
+</body>
+</html>
