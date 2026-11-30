@@ -77,7 +77,7 @@
     "babel-preset-solid": "^1.9.19",
     "eslint-plugin-solid": "^0.20.1",
     "happy-dom": "^21.0.4",
-    "oxfmt": "^0.75.0",
+    "oxfmt": "^0.80.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.3.5",
