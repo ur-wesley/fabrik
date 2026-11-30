@@ -1,0 +1,166 @@
+import { describe, expect, test } from 'bun:test';
+import { render } from 'solid-js/web';
+import type { CanvasACPSession } from '../../types/canvas';
+import { ChatThreadList, type ChatThreadListProps } from './chat-thread-list';
+import type { ChatThreadItem } from './chats-types';
+
+function session(id: string, title: string, boardId: string): CanvasACPSession {
+  return {
+    id,
+    board_id: boardId,
+    provider: 'opencode',
+    model: 'mock-default',
+    provider_session_id: '',
+    scope_json: '[]',
+    agent: 'canvas',
+    access_mode: 'full',
+    title,
+    message_count: 0,
+    tokens_in: 0,
+    tokens_out: 0,
+    archived_at: '',
+    created_at: '2026-11-29T10:00:00Z',
+    last_message_at: '2026-11-29T10:00:00Z',
+  };
+}
+
+const homeThread: ChatThreadItem = {
+  session: session('s-home', 'Home Thread Alpha', 'b-scratch'),
+  boardId: 'b-scratch',
+  boardTitle: 'Scratch',
+  projectId: 'p-scratch',
+  projectTitle: 'Scratch',
+  thoughtId: null,
+  thoughtTitle: '',
+  thoughtKind: 'thread',
+  isHome: true,
+};
+
+const projectThread: ChatThreadItem = {
+  session: session('s-project', 'Project Thread Beta', 'b-main'),
+  boardId: 'b-main',
+  boardTitle: 'Main',
+  projectId: 'p-fabrik',
+  projectTitle: 'Fabrik',
+  thoughtId: null,
+  thoughtTitle: '',
+  thoughtKind: 'thread',
+  isHome: false,
+};
+
+function listProps(
+  overrides: Partial<ChatThreadListProps> & Pick<ChatThreadListProps, 'threads'>,
+): ChatThreadListProps {
+  return {
+    pinnedIds: [],
+    onTogglePin: () => {},
+    nowMs: Date.parse('2026-11-29T12:00:00Z'),
+    selectedSessionId: null,
+    loading: false,
+    archivedCount: 0,
+    activeCount: overrides.threads.length,
+    viewFilter: 'active',
+    onViewFilterChange: () => {},
+    searchQuery: '',
+    onSearchChange: () => {},
+    onArchive: () => {},
+    onDelete: () => {},
+    onRename: () => {},
+    onClearArchived: () => {},
+    onSelect: () => {},
+    onNewThread: () => {},
+    onNewHomeThread: () => {},
+    onRefresh: () => {},
+    ...overrides,
+  };
+}
+
+function mount(props: ChatThreadListProps): { host: HTMLElement; dispose: () => void } {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const dispose = render(() => <ChatThreadList {...props} />, host);
+  return {
+    host,
+    dispose: () => {
+      dispose();
+      host.remove();
+    },
+  };
+}
+
+function homeSection(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>('section[aria-label="Home"]');
+}
+
+describe('ChatThreadList Home section', () => {
+  test('renders the Home section after the project threads and lists the Home thread', () => {
+    const { host, dispose } = mount(listProps({ threads: [homeThread, projectThread] }));
+    try {
+      const home = homeSection(host);
+      const project = host.querySelector<HTMLElement>('section[aria-label="Main"]');
+      expect(home).not.toBeNull();
+      expect(project).not.toBeNull();
+      expect(home?.textContent).toContain('Home');
+      expect(home?.textContent).toContain('Home Thread Alpha');
+      expect(home?.textContent).not.toContain('Project Thread Beta');
+      expect(project?.textContent).toContain('Project Thread Beta');
+      expect(project?.textContent).not.toContain('Home Thread Alpha');
+      // Home (no-project) threads sit below the project threads, after a divider.
+      const order = project?.compareDocumentPosition(home as Node);
+      expect((order ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      dispose();
+    }
+  });
+
+  test('the + button calls onNewHomeThread', () => {
+    let calls = 0;
+    const { host, dispose } = mount(
+      listProps({
+        threads: [homeThread, projectThread],
+        onNewHomeThread: () => {
+          calls += 1;
+        },
+      }),
+    );
+    try {
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="New Home chat"]');
+      expect(button).not.toBeNull();
+      button?.click();
+      expect(calls).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows the matching-empty Home text when the search hides every Home thread', () => {
+    const { host, dispose } = mount(listProps({ threads: [projectThread], searchQuery: 'Beta' }));
+    try {
+      expect(homeSection(host)?.textContent).toContain('No matching Home chats');
+      expect(homeSection(host)?.textContent).not.toContain('No Home chats yet');
+      expect(homeSection(host)?.textContent).not.toContain('Home Thread Alpha');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows the regular empty state when Home chats exist but no project threads do', () => {
+    const { host, dispose } = mount(listProps({ threads: [homeThread] }));
+    try {
+      expect(homeSection(host)?.textContent).toContain('Home Thread Alpha');
+      expect(host.textContent).toContain('No active threads');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows the empty Home text and the + button when there are no Home threads', () => {
+    const { host, dispose } = mount(listProps({ threads: [projectThread] }));
+    try {
+      expect(homeSection(host)?.textContent).toContain('No Home chats yet');
+      expect(host.querySelector('button[aria-label="New Home chat"]')).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+});

@@ -1,0 +1,239 @@
+import { describe, expect, test } from 'bun:test';
+import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { Issue } from '../../types/issue';
+import {
+  buildEdgeActivityMap,
+  buildNodeActivityMap,
+  buildSubtreeProgressMap,
+  buildThoughtSummaries,
+  classifyEdgeActivity,
+} from './graph-build-links';
+
+function makeThought(overrides: Partial<CanvasThought> & { readonly id: string }): CanvasThought {
+  return {
+    board_id: 'b-1',
+    branch_id: null,
+    kind: 'task',
+    title: 'Node',
+    body: '',
+    issue_id: null,
+    issue_repo: null,
+    file_refs_json: '[]',
+    meta_json: '{}',
+    created_at: '2026-11-22T20:00:00Z',
+    updated_at: '2026-11-22T20:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<CanvasQueueJob> & { readonly id: string }): CanvasQueueJob {
+  return {
+    board_id: 'b-1',
+    repo_path: '/repo',
+    thought_id: '',
+    issue_id: '',
+    title: 'Build job',
+    kind: 'build',
+    lane: 'sequential',
+    provider: 'opencode',
+    model: 'anthropic/claude-sonnet-4-5',
+    status: 'done',
+    position: 0,
+    log_text: '',
+    diff_text: '',
+    tokens_in: 120,
+    tokens_out: 80,
+    error_text: '',
+    started_at: '',
+    finished_at: '',
+    created_at: '2026-11-22T20:00:00Z',
+    updated_at: '2026-11-22T20:05:00Z',
+    step_index: 0,
+    wave: 0,
+    ...overrides,
+  };
+}
+
+function makeEdge(
+  id: string,
+  from_id: string,
+  to_id: string,
+  opts?: { readonly kind?: CanvasEdge['kind']; readonly auto_linked?: boolean },
+): CanvasEdge {
+  return {
+    id,
+    board_id: 'b-1',
+    from_id,
+    to_id,
+    kind: opts?.kind ?? 'leads_to',
+    auto_linked: opts?.auto_linked ?? false,
+    confidence: 1,
+    created_at: '2026-11-22T20:00:00Z',
+  };
+}
+
+describe('graph-build-links', () => {
+  test('aggregates direct build jobs, child build edges, live tokens, and issue statuses', () => {
+    const parent = makeThought({
+      id: 'th-spec',
+      kind: 'spec',
+      title: 'Auth Spec',
+      issue_id: 'f-1',
+    });
+    const buildNode = makeThought({
+      id: 'th-build',
+      kind: 'build',
+      title: 'Build: Auth Spec',
+      issue_id: 'f-1',
+    });
+    const edges: readonly CanvasEdge[] = [
+      {
+        id: 'e-1',
+        board_id: 'b-1',
+        from_id: 'th-spec',
+        to_id: 'th-build',
+        kind: 'leads_to',
+        auto_linked: false,
+        confidence: 1,
+        created_at: '2026-11-22T20:00:00Z',
+      },
+    ];
+    const jobs: readonly CanvasQueueJob[] = [
+      makeJob({ id: 'j-done', thought_id: 'th-build', issue_id: 'f-1', status: 'done' }),
+      makeJob({
+        id: 'j-run',
+        thought_id: 'th-build',
+        issue_id: 'f-1',
+        kind: 'verify',
+        status: 'running',
+        tokens_in: 50,
+        tokens_out: 10,
+      }),
+    ];
+    const issues = new Map<string, Issue>([
+      [
+        'f-1',
+        {
+          id: 'f-1',
+          title: 'Auth issue',
+          body: '',
+          acceptance: '',
+          status: 'active',
+          priority: 1,
+          kind: 'task',
+          assignee: 'fabrik',
+          updated_at: '2026-11-22T20:00:00Z',
+        },
+      ],
+    ]);
+
+    const summaries = buildThoughtSummaries([parent, buildNode], edges, jobs, {
+      issuesById: issues,
+      liveTokens: { 'j-run': { in: 400, out: 150 } },
+    });
+
+    const buildSum = summaries.get('th-build');
+    expect(buildSum?.latestJob?.id).toBe('j-run');
+    expect(buildSum?.totalJobs).toBe(2);
+    expect(buildSum?.runningCount).toBe(1);
+    expect(buildSum?.doneCount).toBe(1);
+    expect(buildSum?.totalTokens).toBe(200 + 550);
+    expect(buildSum?.issueStatus).toBe('active');
+
+    const parentSum = summaries.get('th-spec');
+    expect(parentSum?.latestJob?.id).toBe('j-run');
+    expect(parentSum?.totalJobs).toBe(2);
+
+    const parentJobOnly = makeJob({
+      id: 'j-parent',
+      thought_id: 'th-spec',
+      issue_id: '',
+      status: 'queued',
+    });
+    const twoWay = buildThoughtSummaries([parent, buildNode], edges, [parentJobOnly], {
+      issuesById: issues,
+    });
+    expect(twoWay.get('th-build')?.latestJob?.id).toBe('j-parent');
+  });
+
+  test('classifies direct node activity and directional edge states without lighting idle siblings', () => {
+    const feat = makeThought({ id: 'th-feat', kind: 'feature', title: 'Checkout' });
+    const t1 = makeThought({ id: 'th-t1', kind: 'task', title: 'API' });
+    const t2 = makeThought({ id: 'th-t2', kind: 'task', title: 'UI' });
+    const t3 = makeThought({ id: 'th-t3', kind: 'task', title: 'Idle Docs' });
+    const disc = makeThought({ id: 'th-disc', kind: 'discuss', title: 'Design' });
+
+    const featToT1 = makeEdge('e-f-t1', 'th-feat', 'th-t1', { kind: 'implements' });
+    const t1BlocksT2 = makeEdge('e-t1-t2', 'th-t1', 'th-t2', { kind: 'blocks' });
+    const edges: readonly CanvasEdge[] = [
+      featToT1,
+      makeEdge('e-f-t2', 'th-feat', 'th-t2', { kind: 'implements' }),
+      makeEdge('e-f-t3', 'th-feat', 'th-t3', { kind: 'implements' }),
+      t1BlocksT2,
+      makeEdge('e-disc-feat', 'th-disc', 'th-feat', { kind: 'rollup' }),
+      makeEdge('e-soft', 'th-feat', 'th-t1', { kind: 'relates' }),
+      makeEdge('e-auto', 'th-feat', 'th-t1', { kind: 'leads_to', auto_linked: true }),
+    ];
+
+    const jobs: readonly CanvasQueueJob[] = [
+      makeJob({ id: 'j-1', thought_id: 'th-t1', status: 'running' }),
+      makeJob({ id: 'j-2', thought_id: 'th-t2', status: 'queued' }),
+    ];
+
+    const thoughts = [feat, t1, t2, t3, disc];
+    const nodeActivity = buildNodeActivityMap(thoughts, edges, jobs, {
+      chatStreamingIds: new Set(['th-disc']),
+      livePhases: { 'j-1': 'tool' },
+    });
+
+    expect(nodeActivity.get('th-t1')).toEqual({
+      running: true,
+      queued: false,
+      failed: false,
+      chatStreaming: false,
+      livePhase: 'tool',
+    });
+    expect(nodeActivity.get('th-t2')?.queued).toBe(true);
+    expect(nodeActivity.get('th-feat')?.running).toBe(false);
+    expect(nodeActivity.get('th-disc')?.chatStreaming).toBe(true);
+
+    const byId = new Map(thoughts.map((t) => [t.id, t] as const));
+    const edgeStates = buildEdgeActivityMap(edges, nodeActivity, byId);
+    expect(edgeStates.get('e-f-t1')).toBe('running');
+    expect(edgeStates.get('e-t1-t2')).toBe('running');
+    expect(edgeStates.get('e-f-t2')).toBe('queued');
+    expect(edgeStates.get('e-disc-feat')).toBe('chat');
+    expect(edgeStates.has('e-f-t3')).toBe(false);
+    expect(edgeStates.has('e-soft')).toBe(false);
+    expect(edgeStates.has('e-auto')).toBe(false);
+
+    // When t1 fails, blocks edge and parent->t1 transition to failed.
+    const failedNodeMap = buildNodeActivityMap(thoughts, edges, [
+      makeJob({ id: 'j-1', thought_id: 'th-t1', status: 'failed' }),
+    ]);
+    expect(classifyEdgeActivity(featToT1, failedNodeMap, byId)).toBe('failed');
+    expect(classifyEdgeActivity(t1BlocksT2, failedNodeMap, byId)).toBe('failed');
+
+    const progressMap = buildSubtreeProgressMap(
+      thoughts,
+      edges,
+      buildThoughtSummaries(
+        thoughts,
+        edges,
+        [
+          makeJob({ id: 'j-1', thought_id: 'th-t1', status: 'done' }),
+          makeJob({ id: 'j-2', thought_id: 'th-t2', status: 'running' }),
+        ],
+        { issuesById: new Map() },
+      ),
+    );
+    expect(progressMap.get('th-feat')).toEqual({
+      total: 3,
+      done: 1,
+      running: 1,
+      queued: 0,
+      failed: 0,
+    });
+  });
+});

@@ -1,0 +1,201 @@
+import { For, Show, type JSX } from 'solid-js';
+import { CommandGroup, CommandItem, CommandList } from '../../components/ui/command';
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu';
+import { Kbd } from '../../components/ui/kbd';
+import { EmptyState } from '../../components/ui/empty-state';
+import { cn } from '../../lib/utils';
+import { TruncateTip } from '../../components/ui/action-tooltip';
+import { IconButton } from '../../components/ui/icon-button';
+import { RowButton } from '../../components/ui/row-button';
+import {
+  pickerShortcutBinding,
+  reasoningLevelLabel,
+  type ParsedModelEntry,
+} from './model-picker-data';
+
+export interface ModelPickerListProps {
+  readonly query: string;
+  /** Row key of the row holding the current model (drawn as selected). */
+  readonly currentKey: string;
+  /** Row key cmdk currently highlights; arrow keys step this row's level. */
+  readonly highlightedKey: string;
+  readonly providerIconClass: string;
+  readonly visibleItems: readonly ParsedModelEntry[];
+  readonly showExpandToggle: boolean;
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
+  readonly isFavorite: (rowKey: string) => boolean;
+  readonly onSelectRow: (row: ParsedModelEntry) => void;
+  readonly onToggleFavorite: (rowKey: string, event: MouseEvent) => void;
+  readonly showReasoning: boolean;
+  /** The row's current level (already resolved and clamped). */
+  readonly levelFor: (row: ParsedModelEntry) => string;
+  readonly onLevelChange: (row: ParsedModelEntry, level: string) => void;
+  /** delta is -1 (previous level) or +1 (next level). */
+  readonly onStepLevel: (row: ParsedModelEntry, delta: number) => void;
+}
+
+const REASONING_COLUMN_CLASS = 'grid-cols-[auto_minmax(0,1fr)_auto_6.75rem_auto]';
+const PLAIN_COLUMN_CLASS = 'grid-cols-[auto_minmax(0,1fr)_auto_auto]';
+
+export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
+  return (
+    <>
+      <CommandList class="max-h-72 min-h-0 p-1">
+        <Show
+          when={props.visibleItems.length > 0}
+          fallback={
+            <EmptyState variant="compact" title={<>No models matching "{props.query}"</>} />
+          }
+        >
+          <CommandGroup>
+            <For each={props.visibleItems}>
+              {(item, index) => {
+                const selected = (): boolean => item.value === props.currentKey;
+                const highlighted = (): boolean => item.value === props.highlightedKey;
+                const fav = (): boolean => props.isFavorite(item.value);
+                const shortcut = (): string | null => pickerShortcutBinding(index());
+                const hasLevels = (): boolean => item.levels.length > 0;
+                const levelText = (): string => reasoningLevelLabel(props.levelFor(item));
+                const chevronClass = (): string =>
+                  cn('size-3', selected() || highlighted() ? 'text-fg' : 'text-muted/40');
+                return (
+                  <CommandItem
+                    value={item.value}
+                    onSelect={() => props.onSelectRow(item)}
+                    class={cn(
+                      'grid w-full cursor-pointer items-center gap-2 rounded-card px-2 py-1.5 text-left text-meta',
+                      props.showReasoning ? REASONING_COLUMN_CLASS : PLAIN_COLUMN_CLASS,
+                      selected() && 'bg-panel/80 text-fg',
+                    )}
+                  >
+                    <span
+                      class={cn(props.providerIconClass, 'size-3.5 shrink-0 text-muted')}
+                      aria-hidden="true"
+                    />
+                    <span class="min-w-0 truncate text-code text-fg">
+                      <TruncateTip
+                        title={item.label}
+                        placement="right"
+                        triggerClass="block truncate"
+                      >
+                        {item.shortName}
+                      </TruncateTip>
+                    </span>
+                    <Show when={shortcut() !== null} fallback={<span aria-hidden="true" />}>
+                      <Kbd
+                        variant="inline"
+                        combo={shortcut() ?? ''}
+                        class="justify-self-end text-muted/80"
+                      />
+                    </Show>
+                    <Show when={props.showReasoning}>
+                      <Show when={hasLevels()} fallback={<span aria-hidden="true" />}>
+                        <div class="flex min-w-0 items-center justify-center gap-0.5">
+                          <IconButton
+                            label={`Lower reasoning for ${item.shortName}`}
+                            placement="top"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              event.preventDefault();
+                              props.onStepLevel(item, -1);
+                            }}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors hover:bg-panel"
+                          >
+                            <span
+                              class={cn('i-mdi-chevron-left', chevronClass())}
+                              aria-hidden="true"
+                            />
+                          </IconButton>
+                          <DropdownMenuRoot>
+                            <DropdownMenuTrigger
+                              as="button"
+                              type="button"
+                              aria-label={`Reasoning for ${item.shortName}`}
+                              onClick={(event) => event.stopPropagation()}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => event.stopPropagation()}
+                              class={cn(
+                                'inline-flex h-6 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-control px-1 text-code text-muted transition-colors hover:bg-panel hover:text-fg',
+                                selected() && 'text-fg',
+                              )}
+                            >
+                              <span class="truncate">{levelText()}</span>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent class="min-w-36">
+                              <For each={item.levels}>
+                                {(level) => (
+                                  <DropdownMenuItem
+                                    onSelect={() => props.onLevelChange(item, level)}
+                                  >
+                                    {reasoningLevelLabel(level)}
+                                  </DropdownMenuItem>
+                                )}
+                              </For>
+                            </DropdownMenuContent>
+                          </DropdownMenuRoot>
+                          <IconButton
+                            label={`Higher reasoning for ${item.shortName}`}
+                            placement="top"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              event.preventDefault();
+                              props.onStepLevel(item, 1);
+                            }}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            class="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors hover:bg-panel"
+                          >
+                            <span
+                              class={cn('i-mdi-chevron-right', chevronClass())}
+                              aria-hidden="true"
+                            />
+                          </IconButton>
+                        </div>
+                      </Show>
+                    </Show>
+                    <IconButton
+                      label={fav() ? 'Remove from favorites' : 'Pin to favorites'}
+                      aria-label={fav() ? 'Unpin model' : 'Pin model'}
+                      placement="left"
+                      onClick={(event) => props.onToggleFavorite(item.value, event)}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      class={cn(
+                        'flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors hover:bg-panel',
+                        fav() ? 'text-warning' : 'text-muted/50 hover:text-fg',
+                      )}
+                    >
+                      <span
+                        class={cn(fav() ? 'i-mdi-star' : 'i-mdi-star-outline', 'size-3.5')}
+                        aria-hidden="true"
+                      />
+                    </IconButton>
+                  </CommandItem>
+                );
+              }}
+            </For>
+          </CommandGroup>
+        </Show>
+      </CommandList>
+      <Show when={props.showExpandToggle}>
+        <RowButton
+          type="button"
+          class="cursor-pointer border-t border-line px-3 py-2 text-left text-code text-muted transition-colors hover:text-fg"
+          onClick={() => props.onToggleExpanded()}
+        >
+          {props.expanded ? 'Show less' : 'Show more'}
+        </RowButton>
+      </Show>
+      <p class="border-t border-line px-3 py-1.5 text-code text-muted">
+        {props.showReasoning ? '↑↓ model · ←→ reasoning · ↵ select' : '↑↓ model · ↵ select'}
+      </p>
+    </>
+  );
+}

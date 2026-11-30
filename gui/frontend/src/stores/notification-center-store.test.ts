@@ -1,0 +1,153 @@
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { resetMockNotifications } from '../lib/api/mock/mock-notifications';
+import {
+  selectHighestUnreadSeverity,
+  selectScreenAttentionForRepo,
+  selectSessionAttention,
+  selectTabAttentionForRepo,
+  selectTerminalTabAttention,
+  useNotificationCenter,
+} from './notification-center-store';
+
+const flushAsync = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
+  beforeEach(() => {
+    resetMockNotifications();
+    useNotificationCenter().resetForTests();
+    localStorage.clear();
+  });
+
+  test('hydrates from SQLite/mock API and never writes to localStorage', async () => {
+    const store = useNotificationCenter();
+    const keysBefore = new Set(Object.keys(localStorage));
+    store.record({
+      kind: 'taskDone',
+      source: 'queue',
+      title: 'Build finished',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'tracker',
+      jobId: 'j-1',
+    });
+    await flushAsync();
+
+    const addedKeys = Object.keys(localStorage).filter((k) => !keysBefore.has(k));
+    expect(addedKeys.filter((k) => k.includes('notif'))).toEqual([]);
+
+    // Simulate reload: reset in-memory signals only and hydrate from backend store.
+    store.resetForTests();
+    expect(store.items().length).toBe(0);
+    await store.hydrate();
+    expect(store.items().length).toBe(1);
+    expect(store.items()[0]?.title).toBe('Build finished');
+    expect(Object.keys(localStorage).filter((k) => k.includes('notif'))).toEqual([]);
+  });
+
+  test('deduplicates active inputRequired items and enforces severity precedence', () => {
+    const store = useNotificationCenter();
+    const first = store.record({
+      dedupeKey: 'question:q-1',
+      kind: 'inputRequired',
+      source: 'chat',
+      title: 'Question 1',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      sessionId: 'sess-1',
+    });
+    const dup = store.record({
+      dedupeKey: 'question:q-1',
+      kind: 'inputRequired',
+      source: 'chat',
+      title: 'Question 1 duplicate',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      sessionId: 'sess-1',
+    });
+    expect(first).not.toBeNull();
+    expect(dup).toBeNull();
+
+    store.record({
+      kind: 'taskDone',
+      source: 'queue',
+      title: 'Job done',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'tracker',
+      jobId: 'j-2',
+    });
+    store.record({
+      kind: 'error',
+      source: 'terminal',
+      title: 'bun test',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'tasks',
+      terminalSessionId: 'term-1',
+    });
+
+    expect(store.unreadCount()).toBe(3);
+    expect(selectHighestUnreadSeverity(store.items())).toBe('inputRequired');
+
+    // Resolving question lowers highest unread severity to error, then clearing error leaves taskDone.
+    store.resolveByDedupeKey('question:q-1');
+    expect(store.unreadCount()).toBe(2);
+    expect(selectHighestUnreadSeverity(store.items())).toBe('error');
+
+    store.markTerminalSessionRead('term-1');
+    expect(store.unreadCount()).toBe(1);
+    expect(selectHighestUnreadSeverity(store.items())).toBe('taskDone');
+  });
+
+  test('computes per-repo, per-screen, per-session, and per-terminal-tab attention selectors', () => {
+    const store = useNotificationCenter();
+    store.record({
+      dedupeKey: 'question:q-9',
+      kind: 'inputRequired',
+      source: 'chat',
+      title: 'Need approval',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      sessionId: 'sess-a',
+    });
+    store.record({
+      kind: 'taskDone',
+      source: 'chat',
+      title: 'Reply ready',
+      repoPath: 'c:/Arbeit/beta/',
+      screen: 'chats',
+      sessionId: 'sess-b',
+    });
+    store.record({
+      kind: 'taskDone',
+      source: 'terminal',
+      title: 'go test',
+      repoPath: 'C:\\Arbeit\\beta',
+      screen: 'tasks',
+      terminalSessionId: 'term-9',
+    });
+
+    const alphaTab = selectTabAttentionForRepo(store.items(), 'c:/Arbeit/alpha');
+    expect(alphaTab.kind).toBe('inputRequired');
+    expect(alphaTab.count).toBe(1);
+
+    const betaTab = selectTabAttentionForRepo(store.items(), 'C:\\Arbeit\\beta');
+    expect(betaTab.kind).toBe('taskDone');
+    expect(betaTab.count).toBe(2);
+
+    expect(selectScreenAttentionForRepo(store.items(), 'chats', 'C:\\Arbeit\\alpha').kind).toBe(
+      'inputRequired',
+    );
+    expect(
+      selectScreenAttentionForRepo(store.items(), 'tracker', 'C:\\Arbeit\\alpha').kind,
+    ).toBeNull();
+    expect(selectSessionAttention(store.items(), 'sess-b')).toBe('taskDone');
+    expect(selectTerminalTabAttention(store.items(), ['term-1', 'term-9'])).toBe('taskDone');
+
+    store.markSessionRead('sess-b');
+    expect(selectSessionAttention(store.items(), 'sess-b')).toBeNull();
+
+    store.markSourceRead('terminal', 'C:\\Arbeit\\beta');
+    expect(selectTerminalTabAttention(store.items(), ['term-9'])).toBeNull();
+  });
+});

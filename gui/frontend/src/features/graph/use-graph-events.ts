@@ -1,0 +1,382 @@
+import { createEffect, onCleanup, onMount, untrack, type Accessor, type Setter } from 'solid-js';
+import { Events } from '@wailsio/runtime';
+import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
+import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
+import type { AppState } from '../../context/app-context';
+import { api } from '../../lib/api';
+import { onPaletteCommand } from '../../lib/palette-events';
+import {
+  CANVAS_EVENT_QUEUE_STREAM,
+  CANVAS_EVENT_QUEUE_UPDATED,
+  type CanvasACPSession,
+  type CanvasThought,
+} from '../../types/canvas';
+import type { NewRootForm } from '../../schemas/forms';
+import { saveGraphPrefs, type GraphPrefs } from './graph-background';
+import type { LivePhaseMap, LiveTokenMap } from './graph-build-links';
+import { findSessionFor, type PlacedNode } from './graph-view-helpers';
+import type { createNodeGeometryStore, WorldPos } from './node-geometry-store';
+
+interface ParsedQueueEventData {
+  readonly boardId: string;
+  readonly jobId: string;
+  readonly status: string;
+  readonly phase: string;
+  readonly tokensIn: number;
+  readonly tokensOut: number;
+}
+
+function readQueueEventData(raw: unknown): ParsedQueueEventData {
+  if (typeof raw !== 'object' || raw === null) {
+    return { boardId: '', jobId: '', status: '', phase: '', tokensIn: 0, tokensOut: 0 };
+  }
+  const fields = new Map<string, unknown>(Object.entries(raw));
+  const boardId = fields.get('board_id');
+  const jobId = fields.get('job_id');
+  const status = fields.get('status');
+  const phase = fields.get('phase');
+  const tokensIn = fields.get('tokens_in');
+  const tokensOut = fields.get('tokens_out');
+  return {
+    boardId: typeof boardId === 'string' ? boardId : '',
+    jobId: typeof jobId === 'string' ? jobId : '',
+    status: typeof status === 'string' ? status : '',
+    phase: typeof phase === 'string' ? phase : '',
+    tokensIn: typeof tokensIn === 'number' && Number.isFinite(tokensIn) ? tokensIn : 0,
+    tokensOut: typeof tokensOut === 'number' && Number.isFinite(tokensOut) ? tokensOut : 0,
+  };
+}
+
+export interface UseGraphEventsOptions {
+  readonly appState: AppState;
+  readonly consumeNewRoot: () => void;
+  readonly boardIdProp: () => string | undefined;
+  readonly repoPathProp: () => string | undefined;
+  readonly initialNodeIdProp: () => string | null | undefined;
+  readonly activeBoard: () => string;
+  readonly boardId: Accessor<string>;
+  readonly setBoardId: Setter<string>;
+  readonly thoughts: Accessor<readonly CanvasThought[]>;
+  readonly visibleThoughts: Accessor<readonly CanvasThought[]>;
+  readonly sessions: Accessor<readonly CanvasACPSession[]>;
+  readonly queueJobs: Accessor<readonly CanvasQueueJob[]>;
+  readonly setQueueJobs: Setter<readonly CanvasQueueJob[]>;
+  readonly setLiveTokens: Setter<LiveTokenMap>;
+  readonly setLivePhases: Setter<LivePhaseMap>;
+  readonly prefs: Accessor<GraphPrefs>;
+  readonly setPrefs: Setter<GraphPrefs>;
+  readonly pan: Accessor<WorldPos>;
+  readonly zoom: Accessor<number>;
+  readonly nodeGeo: ReturnType<typeof createNodeGeometryStore>;
+  readonly fallbackPos: (id: string) => WorldPos | undefined;
+  readonly centerOnThought: (pos: WorldPos) => void;
+  readonly fitToContent: (nodes: readonly PlacedNode[]) => void;
+  readonly placedSnapshot: () => readonly PlacedNode[];
+  readonly selectedId: Accessor<string | null>;
+  readonly setSelectedId: Setter<string | null>;
+  readonly selectedIds: Accessor<ReadonlySet<string>>;
+  readonly setSelectedIds: Setter<ReadonlySet<string>>;
+  readonly selectedEdgeId: Accessor<string | null>;
+  readonly setSelectedEdgeId: Setter<string | null>;
+  readonly connectMode: Accessor<boolean>;
+  readonly setConnectMode: Setter<boolean>;
+  readonly setConnectFromId: Setter<string | null>;
+  readonly rootOpen: Accessor<boolean>;
+  readonly setRootOpen: Setter<boolean>;
+  readonly setNewRootPos: Setter<WorldPos | null>;
+  readonly setNewRootKind: Setter<NewRootForm['kind']>;
+  readonly setActivePanelTab: (tab: 'node') => void;
+  readonly setActiveBranchId: Setter<string | null>;
+  readonly rollupId: Accessor<string | null>;
+  readonly setRollupTranscript: Setter<readonly RollupTranscriptEntry[]>;
+  readonly resolveBoard: () => Promise<void>;
+  readonly refreshBoard: (board: string, silent?: boolean) => Promise<void>;
+  readonly resetBoardTransientState: (opts?: { readonly keepSelection?: string | null }) => void;
+  readonly cancelBoardMachine: () => void;
+  readonly restoreTabsForBoard: (board: string) => void;
+  readonly clearSelection: () => void;
+  readonly deleteEdgeUndo: (edgeId: string) => void;
+  readonly deleteSelectedNodes: () => void;
+  readonly deleteThoughtUndo: (thoughtId: string) => void;
+  readonly openBoardChat: () => void;
+  readonly handleSelectBranch: (id: string | null) => void;
+  readonly createThoughtAt: (
+    kind: string,
+    title: string,
+    body: string,
+    at: WorldPos,
+  ) => Promise<boolean>;
+  readonly cleanupViewport: () => void;
+}
+
+/**
+ * Side-effects, Wails queue subscriptions, palette commands, and keyboard shortcuts for GraphView.
+ */
+export function useGraphEvents(opts: UseGraphEventsOptions): void {
+  createEffect(() => {
+    const branchId = opts.appState.canvas.branchId;
+    if (branchId !== null && branchId !== '') {
+      opts.setActiveBranchId(branchId);
+    }
+  });
+
+  createEffect(() => {
+    const thoughtId = opts.appState.canvas.thoughtId;
+    if (thoughtId === null || thoughtId === '') {
+      return;
+    }
+    if (!opts.thoughts().some((thought) => thought.id === thoughtId)) {
+      return;
+    }
+    opts.setSelectedId(thoughtId);
+    opts.setSelectedIds(new Set([thoughtId]));
+    opts.setActivePanelTab('node');
+    const pos = opts.nodeGeo.getPos(thoughtId) ?? opts.fallbackPos(thoughtId) ?? null;
+    if (pos !== null) {
+      opts.centerOnThought(pos);
+    }
+  });
+
+  createEffect(() => {
+    saveGraphPrefs(opts.prefs());
+  });
+
+  createEffect(() => {
+    const id = opts.rollupId();
+    if (id === null) {
+      return;
+    }
+    const sid = findSessionFor(opts.sessions(), id);
+    if (sid === null) {
+      return;
+    }
+    void (async () => {
+      const res = await api.canvasChatHistory(sid, 100);
+      if (res.isOk()) {
+        opts.setRollupTranscript(
+          res.value.map((message, index) => ({
+            role: `${message.role}-${String(index)}`,
+            body: message.body,
+          })),
+        );
+      }
+    })();
+  });
+
+  createEffect(() => {
+    if (opts.appState.newRootTrigger > 0) {
+      opts.consumeNewRoot();
+      opts.setNewRootKind('idea');
+      opts.setNewRootPos(null);
+      opts.setRootOpen(true);
+    }
+  });
+
+  createEffect(() => {
+    const override = opts.boardIdProp();
+    void opts.repoPathProp();
+    const targetBoard = (override ?? '').trim();
+    if (targetBoard === '') {
+      if (opts.boardId() !== '' || opts.thoughts().length > 0) {
+        opts.cancelBoardMachine();
+        opts.resetBoardTransientState();
+        opts.setBoardId('');
+        opts.restoreTabsForBoard('');
+      }
+      return;
+    }
+    if (targetBoard !== opts.boardId()) {
+      const initial = opts.initialNodeIdProp() ?? null;
+      opts.resetBoardTransientState({ keepSelection: initial });
+      opts.setBoardId(targetBoard);
+      opts.restoreTabsForBoard(targetBoard);
+      void opts.refreshBoard(targetBoard);
+    }
+  });
+
+  onMount(() => {
+    void opts.resolveBoard();
+    const onGraphChanged = (): void => {
+      const board = opts.activeBoard();
+      if (board !== '') {
+        void opts.refreshBoard(board, true);
+      }
+    };
+    let offQueueUpdated: (() => void) | undefined;
+    let offQueueStream: (() => void) | undefined;
+    try {
+      offQueueUpdated = Events.On(CANVAS_EVENT_QUEUE_UPDATED, (payload) => {
+        untrack(() => {
+          const data = readQueueEventData(payload.data);
+          const board = opts.activeBoard();
+          if (board === '' || (data.boardId !== '' && data.boardId !== board)) {
+            return;
+          }
+          if (data.jobId !== '') {
+            const jid = data.jobId;
+            if (data.tokensIn > 0 || data.tokensOut > 0) {
+              opts.setLiveTokens((prev) => ({
+                ...prev,
+                [jid]: {
+                  in: Math.max(prev[jid]?.in ?? 0, data.tokensIn),
+                  out: Math.max(prev[jid]?.out ?? 0, data.tokensOut),
+                },
+              }));
+            }
+            if (data.status !== '') {
+              const nextStatus = data.status;
+              opts.setQueueJobs((prev) =>
+                prev.map((job) => (job.id === jid ? { ...job, status: nextStatus } : job)),
+              );
+              if (nextStatus !== 'running') {
+                opts.setLivePhases((prev) => {
+                  if (prev[jid] === undefined) {
+                    return prev;
+                  }
+                  const next = { ...prev };
+                  delete next[jid];
+                  return next;
+                });
+              }
+            }
+          }
+          void opts.refreshBoard(board, true);
+        });
+      });
+      offQueueStream = Events.On(CANVAS_EVENT_QUEUE_STREAM, (payload) => {
+        untrack(() => {
+          const data = readQueueEventData(payload.data);
+          if (data.jobId === '') {
+            return;
+          }
+          const jobIds = new Set(opts.queueJobs().map((job) => job.id));
+          if (jobIds.size > 0 && !jobIds.has(data.jobId)) {
+            return;
+          }
+          const jid = data.jobId;
+          if (data.tokensIn > 0 || data.tokensOut > 0) {
+            opts.setLiveTokens((prev) => ({
+              ...prev,
+              [jid]: {
+                in: Math.max(prev[jid]?.in ?? 0, data.tokensIn),
+                out: Math.max(prev[jid]?.out ?? 0, data.tokensOut),
+              },
+            }));
+          }
+          const nextPhase = data.phase.trim();
+          if (nextPhase !== '') {
+            opts.setLivePhases((prev) =>
+              prev[jid] === nextPhase ? prev : { ...prev, [jid]: nextPhase },
+            );
+          }
+        });
+      });
+    } catch {
+      /* vite dev: no Wails event bus */
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (opts.appState.screen !== 'graph') {
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const tag = target?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const inDialog = document.querySelector('[role="dialog"]') !== null;
+      if ((event.ctrlKey || event.metaKey) && (event.key === 'a' || event.key === 'A')) {
+        if (inDialog) {
+          return;
+        }
+        event.preventDefault();
+        const all = opts.visibleThoughts().map((thought) => thought.id);
+        opts.setSelectedIds(new Set(all));
+        const first = all[0];
+        if (first !== undefined) {
+          opts.setSelectedId(first);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (opts.connectMode()) {
+          opts.setConnectMode(false);
+          opts.setConnectFromId(null);
+          return;
+        }
+        if (opts.selectedEdgeId() !== null) {
+          opts.setSelectedEdgeId(null);
+          return;
+        }
+        if (opts.rootOpen()) {
+          opts.setRootOpen(false);
+          opts.setNewRootPos(null);
+          return;
+        }
+        if (inDialog) {
+          return;
+        }
+        if (opts.selectedIds().size > 0 || opts.selectedId() !== null) {
+          opts.clearSelection();
+        }
+        return;
+      }
+      if (inDialog) {
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        const edgeId = opts.selectedEdgeId();
+        if (edgeId !== null) {
+          event.preventDefault();
+          opts.deleteEdgeUndo(edgeId);
+          return;
+        }
+        if (opts.selectedIds().size > 1) {
+          event.preventDefault();
+          opts.deleteSelectedNodes();
+          return;
+        }
+        const current = opts.selectedId();
+        if (current !== null) {
+          event.preventDefault();
+          opts.deleteThoughtUndo(current);
+        }
+      }
+    };
+    const offPalette = onPaletteCommand((cmd) => {
+      if (cmd.type === 'graph-fit') {
+        opts.fitToContent(opts.placedSnapshot());
+      } else if (cmd.type === 'graph-toggle-minimap') {
+        opts.setPrefs((prev) =>
+          prev.showMinimap
+            ? { ...prev, showMinimap: false }
+            : { ...prev, showMinimap: true, minimapMinimized: false },
+        );
+      } else if (cmd.type === 'graph-open-board-chat') {
+        opts.openBoardChat();
+      } else if (cmd.type === 'graph-select-branch') {
+        opts.handleSelectBranch(cmd.branchId);
+      } else if (cmd.type === 'graph-new-node') {
+        if (cmd.kind === 'root' || cmd.kind === 'idea') {
+          opts.setNewRootKind(cmd.kind);
+          opts.setNewRootPos(null);
+          opts.setRootOpen(true);
+        } else {
+          void opts.createThoughtAt(cmd.kind, `New ${cmd.kind}`, '', {
+            x: -opts.pan().x / opts.zoom() + 140,
+            y: -opts.pan().y / opts.zoom() + 140,
+          });
+        }
+      }
+    });
+    window.addEventListener('fabrik:graph-changed', onGraphChanged);
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => {
+      offPalette();
+      offQueueUpdated?.();
+      offQueueStream?.();
+      window.removeEventListener('fabrik:graph-changed', onGraphChanged);
+      window.removeEventListener('keydown', onKeyDown);
+      opts.cleanupViewport();
+    });
+  });
+}

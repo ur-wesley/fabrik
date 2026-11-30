@@ -1,0 +1,227 @@
+import { createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { z } from 'zod';
+import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
+import { ResizableSplitPane } from '../../components/layout';
+import { useAppContext } from '../../context/app-context';
+import {
+  CHAT_SIDEBARS_NARROW_QUERY,
+  STORAGE_CHAT_SIDEBARS_KEY,
+  splitPaneKey,
+} from '../../core/constants';
+import {
+  loadZodPersistedOrLegacy,
+  saveZodPersisted,
+  type PersistenceConfig,
+} from '../../lib/decision-machine';
+import { createAppHotkey } from '../../lib/hotkeys';
+import { cn } from '../../lib/utils';
+import { ChatCenterPane } from './chat-center-pane';
+import { ChatMiniContext } from './chat-mini-context';
+import {
+  CHAT_CONTEXT_PANE_ID,
+  CHAT_THREAD_LIST_PANE_ID,
+  normalizeChatSidebars,
+  resolveInitialChatSidebars,
+  type ChatSidebarsState,
+} from './chat-sidebars';
+import { ChatThreadList } from './chat-thread-list';
+import { useChatsThreads } from './use-chats-threads';
+
+export interface ChatsViewProps {
+  readonly projectId?: string;
+  readonly boardId?: string;
+  readonly repoPath?: string;
+  readonly initialSessionId?: string | null;
+  readonly class?: string;
+}
+
+const CHAT_SIDEBARS_CONFIG: PersistenceConfig<'ready', ChatSidebarsState> = {
+  storageKey: STORAGE_CHAT_SIDEBARS_KEY,
+  version: 1,
+  statusSchema: z.literal('ready'),
+  contextSchema: z.object({
+    leftCollapsed: z.boolean(),
+    rightCollapsed: z.boolean(),
+  }),
+};
+
+/**
+ * Full-screen Chats workbench: thread list, ACP chat center pane, and mini-context sidebar.
+ */
+export function ChatsView(props: ChatsViewProps): JSX.Element {
+  const [state] = useAppContext();
+  const [local] = splitProps(props, [
+    'projectId',
+    'boardId',
+    'repoPath',
+    'initialSessionId',
+    'class',
+  ]);
+
+  const storedSidebars = loadZodPersistedOrLegacy<ChatSidebarsState | null>({
+    config: CHAT_SIDEBARS_CONFIG,
+    fallback: () => null,
+    parseLegacy: (raw) => normalizeChatSidebars(raw),
+  });
+  const initialSidebars = resolveInitialChatSidebars(
+    storedSidebars,
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(CHAT_SIDEBARS_NARROW_QUERY).matches
+      : false,
+  );
+  const [leftCollapsed, setLeftCollapsed] = createSignal(initialSidebars.leftCollapsed);
+  const [rightCollapsed, setRightCollapsed] = createSignal(initialSidebars.rightCollapsed);
+  const [activeEvents, setActiveEvents] = createSignal<readonly AgentStreamEvent[]>([]);
+  const [activeEventsSessionId, setActiveEventsSessionId] = createSignal<string | null>(null);
+  const [activeStreaming, setActiveStreaming] = createSignal(false);
+  const [activeOutlineAnchorId, setActiveOutlineAnchorId] = createSignal<string | null>(null);
+  let jumpToChatAnchor: ((anchorId: string) => void) | null = null;
+
+  createEffect(() => {
+    saveZodPersisted(CHAT_SIDEBARS_CONFIG, {
+      leftCollapsed: leftCollapsed(),
+      rightCollapsed: rightCollapsed(),
+    });
+  });
+
+  const handleToggleLeftCollapsed = (): void => {
+    setLeftCollapsed((prev) => !prev);
+  };
+  const handleToggleRightCollapsed = (): void => {
+    setRightCollapsed((prev) => !prev);
+  };
+
+  const vm = useChatsThreads({
+    projectId: () => local.projectId,
+    boardId: () => local.boardId,
+    repoPath: () => local.repoPath,
+    initialSessionId: () => local.initialSessionId,
+    screen: () => state.screen,
+    canvasSessionId: () => state.canvas.sessionId,
+    onToggleLeftCollapsed: handleToggleLeftCollapsed,
+    onToggleRightCollapsed: handleToggleRightCollapsed,
+  });
+
+  const isChatSidebarShortcutEnabled = (event: KeyboardEvent | null): boolean => {
+    if (state.screen !== 'chats' || document.querySelector('[role="dialog"]') !== null) {
+      return false;
+    }
+    const target = event?.target;
+    if (target instanceof HTMLElement && target.closest('[data-testid="terminal-dock"]') !== null) {
+      return false;
+    }
+    return true;
+  };
+
+  createAppHotkey('workspace.toggleChatThreads', handleToggleLeftCollapsed, {
+    isEnabled: isChatSidebarShortcutEnabled,
+  });
+
+  createAppHotkey('workspace.toggleChatContext', handleToggleRightCollapsed, {
+    isEnabled: isChatSidebarShortcutEnabled,
+  });
+
+  const collapsedIndices = createMemo<readonly number[]>(() => {
+    const indices: number[] = [];
+    if (leftCollapsed()) {
+      indices.push(0);
+    }
+    if (rightCollapsed()) {
+      indices.push(2);
+    }
+    return indices;
+  });
+
+  return (
+    <div class={cn('flex h-full min-h-0 w-full flex-col overflow-hidden bg-base', local.class)}>
+      <ResizableSplitPane
+        storageKey={splitPaneKey('chats')}
+        defaultSizes={[20, 56, 24]}
+        minSize={220}
+        minSizes={[200, 320, 220]}
+        collapsedIndices={collapsedIndices()}
+        class="min-h-0 flex-1 px-1.5 pb-1.5 pt-1"
+      >
+        <div
+          class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card"
+          id={CHAT_THREAD_LIST_PANE_ID}
+        >
+          <ChatThreadList
+            threads={vm.visibleThreads()}
+            pinnedIds={vm.pinnedIds()}
+            onTogglePin={vm.handleTogglePin}
+            nowMs={vm.nowTick()}
+            selectedSessionId={vm.selectedSessionId()}
+            loading={vm.loading()}
+            loadError={vm.loadError()}
+            collapsed={leftCollapsed()}
+            onToggleCollapse={handleToggleLeftCollapsed}
+            archivedCount={vm.archivedCount()}
+            activeCount={vm.activeCount()}
+            viewFilter={vm.viewFilter()}
+            onViewFilterChange={vm.handleViewFilterChange}
+            searchQuery={vm.searchQuery()}
+            onSearchChange={vm.setSearchQuery}
+            onArchive={vm.handleArchive}
+            onDelete={vm.handleDelete}
+            onRename={vm.handleRename}
+            onStop={vm.handleStop}
+            onClearArchived={vm.handleClearArchived}
+            onSelect={vm.handleSelect}
+            onNewThread={vm.handleNewThread}
+            onNewHomeThread={() => void vm.handleNewHomeThread()}
+            onRefresh={() => void vm.fetchThreads()}
+          />
+        </div>
+        <div class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card border border-line-subtle surface-workspace">
+          <ChatCenterPane
+            homeMode={vm.isHomeSelected()}
+            boardId={vm.centerBoardId()}
+            repoPath={
+              vm.isHomeSelected() ? null : vm.resolvedRepoPath() || (local.repoPath ?? null)
+            }
+            thoughtId={vm.selectedThread()?.thoughtId ?? null}
+            sessionId={vm.selectedSessionId()}
+            sessionTitle={vm.selectedThread()?.session.title ?? null}
+            archived={vm.selectedArchived()}
+            onArchive={vm.handleArchive}
+            onDelete={vm.handleDelete}
+            onRename={vm.handleRename}
+            onAutoTitle={vm.handleAutoTitle}
+            onSessionCreated={vm.handleSessionCreated}
+            onStreamingChange={vm.markWorking}
+            onEventsSnapshot={(sid, evs, isStreaming) => {
+              setActiveEventsSessionId(sid);
+              setActiveEvents(evs);
+              setActiveStreaming(isStreaming);
+            }}
+            onJumpAnchorReady={(jump) => {
+              jumpToChatAnchor = jump;
+            }}
+            onActiveOutlineChange={(anchorId) => setActiveOutlineAnchorId(anchorId)}
+          />
+        </div>
+        <div
+          class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card"
+          id={CHAT_CONTEXT_PANE_ID}
+        >
+          <ChatMiniContext
+            boardId={vm.centerBoardId()}
+            repoPath={
+              vm.isHomeSelected() ? null : vm.resolvedRepoPath() || (local.repoPath ?? null)
+            }
+            sessionId={vm.selectedSessionId()}
+            thread={vm.selectedThread()}
+            events={activeEventsSessionId() === vm.selectedSessionId() ? activeEvents() : undefined}
+            streaming={activeEventsSessionId() === vm.selectedSessionId() && activeStreaming()}
+            activeOutlineAnchorId={activeOutlineAnchorId()}
+            onJumpToOutline={(anchorId) => jumpToChatAnchor?.(anchorId)}
+            collapsed={rightCollapsed()}
+            onToggleCollapse={handleToggleRightCollapsed}
+            onSessionUpdated={vm.handleSessionUpdated}
+          />
+        </div>
+      </ResizableSplitPane>
+    </div>
+  );
+}

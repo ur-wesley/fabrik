@@ -1,0 +1,459 @@
+import { For, Show, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { Button } from '../../components/ui/button';
+import { IconButton } from '../../components/ui/icon-button';
+import { TruncateTip } from '../../components/ui/action-tooltip';
+import { createConfirmGatePreset } from '../../lib/decision-machine';
+import { useChatActivityStore } from '../../stores/chat-activity-store';
+import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
+import { ChatSidebar } from './chat-sidebar-shell';
+import { CHAT_THREAD_LIST_PANE_ID } from './chat-sidebars';
+import { ChatThreadHoverCard } from './chat-thread-hover-card';
+import { ChatThreadListHeader } from './chat-thread-list-header';
+import { ChatThreadRow } from './chat-thread-row';
+import { chatSessionTitle, type ChatThreadItem } from './chats-types';
+import { useThreadHoverPreview } from './use-thread-hover-preview';
+import { EmptyState } from '../../components/ui/empty-state';
+import { SkeletonList } from '../../components/ui/skeleton';
+
+export type ChatViewFilter = 'active' | 'archived';
+
+export interface ChatThreadListProps {
+  readonly threads: readonly ChatThreadItem[];
+  readonly pinnedIds: readonly string[];
+  readonly onTogglePin: (sessionId: string) => void;
+  readonly nowMs: number;
+  readonly selectedSessionId: string | null;
+  readonly loading: boolean;
+  readonly loadError?: string | null;
+  readonly collapsed?: boolean;
+  readonly onToggleCollapse?: () => void;
+  readonly archivedCount: number;
+  readonly activeCount: number;
+  readonly viewFilter: ChatViewFilter;
+  readonly onViewFilterChange: (filter: ChatViewFilter) => void;
+  readonly searchQuery: string;
+  readonly onSearchChange: (query: string) => void;
+  readonly onArchive: (sessionId: string, archived: boolean) => void;
+  readonly onDelete: (sessionId: string) => void;
+  readonly onRename: (sessionId: string, title: string) => void | Promise<void>;
+  readonly onStop?: (sessionId: string) => void;
+  readonly onClearArchived: () => void;
+  readonly onSelect: (boardId: string, sessionId: string) => void;
+  readonly onNewThread: () => void;
+  readonly onNewHomeThread: () => void;
+  readonly onRefresh: () => void;
+}
+
+interface ThreadGroup {
+  readonly boardId: string;
+  readonly boardTitle: string;
+  readonly projectTitle: string;
+  readonly items: readonly ChatThreadItem[];
+}
+
+function groupThreads(threads: readonly ChatThreadItem[]): readonly ThreadGroup[] {
+  const byBoard = new Map<string, ThreadGroup>();
+  for (const item of threads) {
+    const existing = byBoard.get(item.boardId);
+    if (existing === undefined) {
+      byBoard.set(item.boardId, {
+        boardId: item.boardId,
+        boardTitle: item.boardTitle,
+        projectTitle: item.projectTitle,
+        items: [item],
+      });
+    } else {
+      byBoard.set(item.boardId, {
+        boardId: existing.boardId,
+        boardTitle: existing.boardTitle,
+        projectTitle: existing.projectTitle,
+        items: [...existing.items, item],
+      });
+    }
+  }
+  return [...byBoard.values()];
+}
+
+function indexOfSelected(threads: readonly ChatThreadItem[], selectedId: string | null): number {
+  if (selectedId === null) {
+    return -1;
+  }
+  for (let i = 0; i < threads.length; i += 1) {
+    if (threads[i]?.session.id === selectedId) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function stepThread(
+  threads: readonly ChatThreadItem[],
+  selectedId: string | null,
+  delta: number,
+): ChatThreadItem | null {
+  if (threads.length === 0) {
+    return null;
+  }
+  const current = indexOfSelected(threads, selectedId);
+  if (current === -1) {
+    return threads[delta > 0 ? 0 : threads.length - 1] ?? null;
+  }
+  return threads[(current + delta + threads.length) % threads.length] ?? null;
+}
+
+const HOME_PREVIEW_COUNT = 3;
+
+/**
+ * Home (no-project) threads shown under the project threads: a short preview by default,
+ * everything while searching or expanded. The selected thread always stays visible.
+ */
+export function visibleHomeThreads(
+  items: readonly ChatThreadItem[],
+  opts: {
+    readonly expanded: boolean;
+    readonly searching: boolean;
+    readonly selectedSessionId: string | null;
+  },
+): readonly ChatThreadItem[] {
+  if (opts.expanded || opts.searching || items.length <= HOME_PREVIEW_COUNT) {
+    return items;
+  }
+  const preview = items.slice(0, HOME_PREVIEW_COUNT);
+  const selected = items.find((item) => item.session.id === opts.selectedSessionId);
+  if (selected !== undefined && !preview.includes(selected)) {
+    return [...preview, selected];
+  }
+  return preview;
+}
+
+function emptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string {
+  if (searchQuery !== '') {
+    return 'No threads matching filter';
+  }
+  if (viewFilter === 'archived') {
+    return 'No archived threads';
+  }
+  return 'No active threads — start a new thread above';
+}
+
+function homeEmptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string {
+  return searchQuery !== '' || viewFilter === 'archived'
+    ? 'No matching Home chats'
+    : 'No Home chats yet';
+}
+
+export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
+  const [local] = splitProps(props, [
+    'threads',
+    'pinnedIds',
+    'onTogglePin',
+    'nowMs',
+    'selectedSessionId',
+    'loading',
+    'loadError',
+    'collapsed',
+    'onToggleCollapse',
+    'archivedCount',
+    'activeCount',
+    'viewFilter',
+    'onViewFilterChange',
+    'searchQuery',
+    'onSearchChange',
+    'onArchive',
+    'onDelete',
+    'onRename',
+    'onStop',
+    'onClearArchived',
+    'onSelect',
+    'onNewThread',
+    'onNewHomeThread',
+    'onRefresh',
+  ]);
+
+  const deleteThreadGate = createConfirmGatePreset({
+    id: 'chat-thread-delete',
+    timeoutMs: 3000,
+    onConfirm: (sessionId: string) => local.onDelete(sessionId),
+  });
+  const clearArchivedGate = createConfirmGatePreset<'clear'>({
+    id: 'chat-thread-clear-archived',
+    timeoutMs: 3000,
+    onConfirm: () => local.onClearArchived(),
+  });
+  const pendingDeleteId = (): string | null => deleteThreadGate.armedKey();
+  const [renamingId, setRenamingId] = createSignal<string | null>(null);
+  const [renameDraft, setRenameDraft] = createSignal('');
+  const hover = useThreadHoverPreview(() => local.threads);
+  const { activity } = useChatActivityStore();
+
+  const pinnedSet = createMemo<ReadonlySet<string>>(() => new Set(local.pinnedIds));
+  const homeItems = createMemo<readonly ChatThreadItem[]>(() =>
+    local.threads.filter((item) => item.isHome),
+  );
+  const nonHomeItems = createMemo<readonly ChatThreadItem[]>(() =>
+    local.threads.filter((item) => !item.isHome),
+  );
+  const pinnedItems = createMemo<readonly ChatThreadItem[]>(() =>
+    nonHomeItems().filter((item) => pinnedSet().has(item.session.id)),
+  );
+  const unpinnedItems = createMemo<readonly ChatThreadItem[]>(() =>
+    nonHomeItems().filter((item) => !pinnedSet().has(item.session.id)),
+  );
+  const groups = createMemo<readonly ThreadGroup[]>(() => groupThreads(unpinnedItems()));
+  const [homeExpanded, setHomeExpanded] = createSignal(false);
+  const visibleHomeItems = createMemo<readonly ChatThreadItem[]>(() =>
+    visibleHomeThreads(homeItems(), {
+      expanded: homeExpanded(),
+      searching: local.searchQuery !== '',
+      selectedSessionId: local.selectedSessionId,
+    }),
+  );
+  const hiddenHomeCount = createMemo<number>(() => homeItems().length - visibleHomeItems().length);
+  const projectTitle = createMemo<string>(() => nonHomeItems()[0]?.projectTitle ?? 'Project');
+  // Keyboard order matches the rendered order: pinned, board groups, then Home at the bottom.
+  const displayOrder = createMemo<readonly ChatThreadItem[]>(() => [
+    ...pinnedItems(),
+    ...groups().flatMap((group) => group.items),
+    ...visibleHomeItems(),
+  ]);
+
+  const startRename = (item: ChatThreadItem): void => {
+    deleteThreadGate.disarm();
+    setRenamingId(item.session.id);
+    setRenameDraft(chatSessionTitle(item));
+  };
+
+  const cancelRename = (): void => {
+    setRenamingId(null);
+    setRenameDraft('');
+  };
+
+  const commitRename = (sessionId: string): void => {
+    const title = renameDraft().trim();
+    setRenamingId(null);
+    setRenameDraft('');
+    if (title !== '') {
+      void local.onRename(sessionId, title);
+    }
+  };
+
+  const renderThreadRow = (item: ChatThreadItem): JSX.Element => (
+    <ChatThreadRow
+      item={item}
+      activity={activity()}
+      active={local.selectedSessionId === item.session.id}
+      pinned={pinnedSet().has(item.session.id)}
+      confirmingDelete={pendingDeleteId() === item.session.id}
+      editing={renamingId() === item.session.id}
+      renameDraft={renameDraft()}
+      nowMs={local.nowMs}
+      canStop={local.onStop !== undefined}
+      onArmHover={hover.armHoverPreview}
+      onDismissHover={hover.dismissHoverPreview}
+      onSelect={local.onSelect}
+      onStop={local.onStop}
+      onTogglePin={local.onTogglePin}
+      onStartRename={startRename}
+      onRenameDraftChange={setRenameDraft}
+      onCommitRename={commitRename}
+      onCancelRename={cancelRename}
+      onArchive={local.onArchive}
+      onArmDelete={(id) => deleteThreadGate.arm(id)}
+      onClearDelete={() => deleteThreadGate.disarm()}
+      onConfirmDelete={local.onDelete}
+    />
+  );
+
+  const selectStep = (delta: number): void => {
+    const next = stepThread(displayOrder(), local.selectedSessionId, delta);
+    if (next !== null) {
+      deleteThreadGate.disarm();
+      local.onSelect(next.boardId, next.session.id);
+    }
+  };
+
+  const handleNavKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectStep(1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectStep(-1);
+    }
+  };
+
+  return (
+    <ChatSidebar
+      side="left"
+      collapsed={local.collapsed === true}
+      onToggle={local.onToggleCollapse}
+      paneId={CHAT_THREAD_LIST_PANE_ID}
+      expandLabel="Expand thread list"
+      collapseLabel="Collapse thread list"
+      shortcut={
+        useHotkeyPrefs().format('workspace.toggleChatThreads', { emptyAsBlank: true }) || undefined
+      }
+      railIcon="i-mdi-forum-outline"
+      railActions={
+        <IconButton
+          icon="i-mdi-plus"
+          label="Start new thread"
+          onClick={() => local.onNewThread()}
+          class="size-8"
+        />
+      }
+    >
+      <ChatThreadListHeader
+        threadCount={local.threads.length}
+        loading={local.loading}
+        loadError={local.loadError}
+        searchQuery={local.searchQuery}
+        viewFilter={local.viewFilter}
+        activeCount={local.activeCount}
+        archivedCount={local.archivedCount}
+        clearArchivedGate={clearArchivedGate}
+        hasCollapseToggle={local.onToggleCollapse !== undefined}
+        onToggleCollapse={local.onToggleCollapse}
+        onRefresh={local.onRefresh}
+        onNewThread={local.onNewThread}
+        onSearchChange={local.onSearchChange}
+        onViewFilterChange={local.onViewFilterChange}
+        onFilterKeyDown={handleNavKeyDown}
+      />
+      <div
+        class="min-h-0 flex-1 overflow-y-auto p-2"
+        onKeyDown={(event) => handleNavKeyDown(event)}
+      >
+        <Show
+          when={!local.loading}
+          fallback={<SkeletonList count={3} variant="row" label="Loading threads" />}
+        >
+          <div class="flex flex-col gap-3">
+            <Show
+              when={nonHomeItems().length > 0}
+              fallback={
+                <div class="rounded-card border border-card-line bg-card px-3 py-6 text-center">
+                  <EmptyState
+                    class="p-0"
+                    icon="i-mdi-forum-outline"
+                    title={emptyTitle(local.searchQuery, local.viewFilter)}
+                  />
+                  <Show when={local.searchQuery !== ''}>
+                    <p class="mt-1 min-w-0 truncate text-meta">
+                      <TruncateTip
+                        title={`No threads matching "${local.searchQuery}"`}
+                        triggerClass="block truncate"
+                      >
+                        {`No threads matching "${local.searchQuery}"`}
+                      </TruncateTip>
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="mt-2"
+                      onClick={() => local.onSearchChange('')}
+                    >
+                      Clear filter
+                    </Button>
+                  </Show>
+                </div>
+              }
+            >
+              <div class="flex min-w-0 items-center gap-1 pb-0.5 pl-2 pr-1 pt-1 text-meta">
+                <span class="i-mdi-folder-outline size-3 shrink-0" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate">{projectTitle()}</span>
+                <span class="font-mono tabular-nums">{nonHomeItems().length}</span>
+              </div>
+              <Show when={pinnedItems().length > 0}>
+                <section aria-label="Pinned threads" class="flex flex-col gap-0.5">
+                  <p class="flex items-center gap-1 truncate px-2 pb-0.5 pt-1 text-meta">
+                    <span class="i-mdi-pin size-3 shrink-0" aria-hidden="true" />
+                    <span>Pinned</span>
+                    <span class="font-mono tabular-nums">{pinnedItems().length}</span>
+                  </p>
+                  <ul aria-label="Pinned threads" class="flex flex-col gap-0.5">
+                    <For each={pinnedItems()}>{(item) => renderThreadRow(item)}</For>
+                  </ul>
+                </section>
+              </Show>
+              <For each={groups()}>
+                {(group) => (
+                  <section aria-label={group.boardTitle} class="flex flex-col gap-0.5">
+                    <Show when={groups().length > 1}>
+                      <p class="min-w-0 px-2 pb-0.5 pt-1 text-meta">
+                        <TruncateTip
+                          title={`${group.boardTitle} · ${group.projectTitle}`}
+                          triggerClass="block truncate"
+                        >
+                          <>
+                            <span>{group.boardTitle}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{group.projectTitle}</span>
+                          </>
+                        </TruncateTip>
+                      </p>
+                    </Show>
+                    <ul aria-label="Chat threads" class="flex flex-col gap-0.5">
+                      <For each={group.items}>{(item) => renderThreadRow(item)}</For>
+                    </ul>
+                  </section>
+                )}
+              </For>
+            </Show>
+            <section aria-label="Home" class="flex flex-col gap-0.5 border-t border-line pt-2">
+              <div class="flex min-w-0 items-center gap-1 pb-0.5 pl-2 pr-1 pt-1 text-meta">
+                <span class="i-mdi-home-outline size-3 shrink-0" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate">Home</span>
+                <span class="font-mono tabular-nums">{homeItems().length}</span>
+                <IconButton
+                  size="sm"
+                  icon="i-mdi-plus"
+                  label="New Home chat"
+                  onClick={() => local.onNewHomeThread()}
+                />
+              </div>
+              <Show
+                when={homeItems().length > 0}
+                fallback={
+                  <p class="px-2 py-1 text-meta text-muted">
+                    {homeEmptyTitle(local.searchQuery, local.viewFilter)}
+                  </p>
+                }
+              >
+                <ul aria-label="Home chats" class="flex flex-col gap-0.5">
+                  <For each={visibleHomeItems()}>{(item) => renderThreadRow(item)}</For>
+                </ul>
+                <Show when={homeItems().length > HOME_PREVIEW_COUNT && local.searchQuery === ''}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 justify-start px-2 text-meta text-muted"
+                    onClick={() => setHomeExpanded((prev) => !prev)}
+                  >
+                    {hiddenHomeCount() > 0 ? `Show ${hiddenHomeCount()} more` : 'Show less'}
+                  </Button>
+                </Show>
+              </Show>
+            </section>
+          </div>
+        </Show>
+      </div>
+      <Show when={hover.hoveredId() !== renamingId() ? hover.hoveredItem() : undefined}>
+        {(item) => (
+          <Portal>
+            <ChatThreadHoverCard
+              item={item()}
+              activity={activity()}
+              pinned={pinnedSet().has(item().session.id)}
+              nowMs={local.nowMs}
+              flipLeft={hover.hoverFlipLeft()}
+              raiseAbove={hover.hoverRaiseAbove()}
+              style={hover.hoverCardStyle()}
+            />
+          </Portal>
+        )}
+      </Show>
+    </ChatSidebar>
+  );
+}

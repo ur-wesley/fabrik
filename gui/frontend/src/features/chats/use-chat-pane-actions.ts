@@ -1,0 +1,368 @@
+import { createSignal } from 'solid-js';
+import { toast } from 'solid-sonner';
+import { useAppContext } from '../../context/app-context';
+import { api } from '../../lib/api';
+import { parseEntityId } from '../../lib/entity-links';
+import {
+  normalizeCanvasAccessMode,
+  type CanvasAccessMode,
+  type CanvasChatAgentId,
+  type CanvasSuggestedAction,
+} from '../../types/canvas';
+import { focusComposerInput, normalizeThinkingLevel } from './chat-center-helpers';
+import {
+  buildFlowActionFromSuggested,
+  type BuildFlowAction,
+} from './build-flow/build-flow-actions';
+import { sanitizeAutoTitle } from './chats-types';
+import { anchorThread } from './build-flow/anchor-thread';
+import {
+  addAppliedPatchId,
+  appliedKeysForPatch,
+  collectLatestPendingPatches,
+  pickPlanRoot,
+} from './build-flow/pending-patches';
+import type { ChatCenterStateStore } from './use-chat-center-state';
+
+type ApplyOutcome =
+  | { readonly ok: true; readonly createdId: string }
+  | { readonly ok: false; readonly error: string };
+
+export interface UseChatPaneActionsOptions {
+  readonly state: ChatCenterStateStore;
+  readonly boardId: () => string | null;
+  readonly sessionId: () => string | null;
+  readonly sessionTitle: () => string | null | undefined;
+  readonly onRename: () => ((sessionId: string, title: string) => void | Promise<void>) | undefined;
+  readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
+  readonly onBoardMutated: () => (() => void) | undefined;
+  readonly sendMessage: (overrideText?: string) => Promise<void>;
+  readonly handleSpinDiscuss: () => Promise<void>;
+  readonly runBuildFlow?: (action: BuildFlowAction) => void;
+  /** Routes a slash prompt (`/plan x`, `/discuss`) through the agent handoff; true when handled. */
+  readonly runSlashText?: (text: string) => boolean;
+}
+
+/**
+ * Thread rename, patch application, model/agent/thinking/access mutations, and prompt replies.
+ */
+export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
+  const { state } = opts;
+  const [, appActions] = useAppContext();
+
+  const startRename = (): void => {
+    if (opts.sessionId() === null) {
+      return;
+    }
+    state.setRenameDraft(state.headerTitle());
+    state.setRenaming(true);
+  };
+
+  const cancelRename = (): void => {
+    state.setRenaming(false);
+    state.setRenameDraft('');
+  };
+
+  const commitRename = (override?: string): void => {
+    const target = opts.sessionId();
+    const title = (override ?? state.renameDraft()).trim();
+    state.setRenaming(false);
+    state.setRenameDraft('');
+    if (target !== null && title !== '') {
+      void opts.onRename()?.(target, title);
+    }
+  };
+
+  const [acceptingPlan, setAcceptingPlan] = createSignal(false);
+  let acceptInFlight = false;
+
+  /**
+   * Applies one patch. `sid` is the session the patch belongs to: the applied id is recorded under
+   * it, and the live signal is touched only while that session is still the one on screen.
+   */
+  const applyOne = async (
+    boardId: string,
+    rawPatchJSON: string,
+    eventId: string,
+    { quiet, sid }: { readonly quiet: boolean; readonly sid: string | null },
+  ): Promise<ApplyOutcome> => {
+    const res = await api.canvasThinkApplyEvent(boardId, rawPatchJSON);
+    if (!res.isOk()) {
+      return { ok: false, error: res.error.message };
+    }
+    const createdId = res.value.trim();
+    if (sid !== null) {
+      addAppliedPatchId(sid, eventId, rawPatchJSON);
+    }
+    if (sid === null || opts.sessionId() === sid) {
+      const keys = appliedKeysForPatch(eventId, rawPatchJSON);
+      state.setAppliedPatchIds((prev) => {
+        const next = new Set(prev);
+        for (const key of keys) {
+          next.add(key);
+        }
+        return next;
+      });
+    }
+    // A quiet apply (plan accept) notifies once at the end of the accept instead of per patch.
+    if (!quiet) {
+      window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
+      opts.onBoardMutated()?.();
+      const jumpRef = createdId !== '' ? parseEntityId(createdId) : null;
+      toast.success('Applied to Canvas', {
+        action:
+          jumpRef !== null
+            ? { label: 'Jump', onClick: () => void appActions.openEntity(jumpRef) }
+            : undefined,
+      });
+    }
+    return { ok: true, createdId };
+  };
+
+  const handleApplyPatch = async (
+    rawPatchJSON: string,
+    eventId: string,
+  ): Promise<string | null> => {
+    const bid = opts.boardId();
+    if (bid === null || bid === '') {
+      toast.error('No board selected');
+      return null;
+    }
+    const outcome = await applyOne(bid, rawPatchJSON, eventId, {
+      quiet: false,
+      sid: opts.sessionId(),
+    });
+    if (!outcome.ok) {
+      toast.error(`Apply patch failed: ${outcome.error}`);
+      return null;
+    }
+    return outcome.createdId !== '' ? outcome.createdId : null;
+  };
+
+  /** Applies every pending canvas patch in this thread, in order, and stops at the first failure. */
+  const handleAcceptPlan = async (): Promise<void> => {
+    if (acceptInFlight) {
+      return;
+    }
+    const bid = opts.boardId();
+    if (bid === null || bid === '') {
+      toast.error('No board selected');
+      return;
+    }
+    const sid = opts.sessionId();
+    const pending = collectLatestPendingPatches(state.events(), state.appliedPatchIds());
+    if (pending.length === 0) {
+      toast.message('No pending changes to accept');
+      return;
+    }
+    // Once the user switches threads, stop quietly: the rest of the plan belongs to the old thread.
+    const isCurrent = (): boolean => opts.sessionId() === sid;
+    acceptInFlight = true;
+    setAcceptingPlan(true);
+    try {
+      const created: string[] = [];
+      for (const [index, patch] of pending.entries()) {
+        if (!isCurrent()) {
+          return;
+        }
+        const outcome = await applyOne(bid, patch.rawPatchJSON, patch.eventId, {
+          quiet: true,
+          sid,
+        });
+        if (!outcome.ok) {
+          if (isCurrent()) {
+            toast.error(`Accepted ${index} of ${pending.length} changes: ${outcome.error}`);
+          }
+          return;
+        }
+        if (outcome.createdId !== '') {
+          created.push(outcome.createdId);
+        }
+      }
+      if (!isCurrent()) {
+        return;
+      }
+      toast.success(`Plan accepted (${pending.length} changes)`);
+      const thoughts = await api.canvasListThoughts(bid);
+      if (!isCurrent()) {
+        return;
+      }
+      const rootId = pickPlanRoot(created, thoughts.isOk() ? thoughts.value : []);
+      if (sid !== null && rootId !== null) {
+        await anchorThread(sid, rootId, isCurrent);
+      }
+    } finally {
+      acceptInFlight = false;
+      setAcceptingPlan(false);
+      window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
+      opts.onBoardMutated()?.();
+    }
+  };
+
+  const handleRefinePatch = (prompt: string): void => {
+    state.setDraft(prompt);
+    focusComposerInput();
+  };
+
+  const handleThinkingChange = async (next: string): Promise<void> => {
+    const level = normalizeThinkingLevel(next);
+    state.setThinkingLevel(level);
+    const target = opts.sessionId();
+    if (target === null) {
+      return;
+    }
+    const res = await api.canvasChatSetThinking(target, level);
+    if (!res.isOk()) {
+      toast.error(`Thinking update failed: ${res.error.message}`);
+    }
+  };
+
+  const handleAgentChange = async (next: CanvasChatAgentId): Promise<void> => {
+    state.flags.userTouchedAgent = true;
+    state.setAgent(next);
+    const target = opts.sessionId();
+    if (target === null) {
+      return;
+    }
+    const res = await api.canvasChatSetAgent(target, next);
+    if (!res.isOk()) {
+      toast.error(`Agent update failed: ${res.error.message}`);
+    }
+  };
+
+  const handleAccessModeChange = async (next: CanvasAccessMode): Promise<void> => {
+    const normalized = normalizeCanvasAccessMode(next);
+    state.flags.userTouchedAccess = true;
+    state.setAccessMode(normalized);
+    const target = opts.sessionId();
+    if (target === null) {
+      return;
+    }
+    const res = await api.canvasChatSetAccessMode(target, normalized);
+    if (!res.isOk()) {
+      toast.error(`Access mode update failed: ${res.error.message}`);
+    }
+  };
+
+  const handleRegenerateTitle = async (): Promise<void> => {
+    const target = opts.sessionId();
+    if (target === null) {
+      toast.message('No thread selected');
+      return;
+    }
+    const current = (opts.sessionTitle() ?? '').trim();
+    const res = await api.canvasChatGenerateTitle(target, '', current);
+    if (!res.isOk()) {
+      toast.error(`Title refresh failed: ${res.error.message}`);
+      return;
+    }
+    const fresh = sanitizeAutoTitle(res.value ?? '');
+    if (fresh === '') {
+      state.autoTitleMachine.send({ type: 'START', sessionId: target, baseline: current });
+      toast.message('Refining title — check back in a few seconds');
+      return;
+    }
+    opts.onAutoTitle()?.(target, fresh);
+    toast.success('Title refined');
+  };
+
+  const handleSuggestedAction = (action: CanvasSuggestedAction, mode: 'send' | 'draft'): void => {
+    const flow = buildFlowActionFromSuggested(action);
+    if (flow !== null) {
+      opts.runBuildFlow?.(flow);
+      return;
+    }
+    const prompt = action.prompt.trim();
+    if (prompt === '') {
+      return;
+    }
+    if (mode === 'draft') {
+      state.setDraft(prompt);
+      focusComposerInput();
+      return;
+    }
+    if (prompt === '/tangent') {
+      void opts.handleSpinDiscuss();
+      return;
+    }
+    if (prompt.startsWith('/') && opts.runSlashText?.(prompt) === true) {
+      return;
+    }
+    void opts.sendMessage(prompt);
+  };
+
+  const handleReplyQuestion = (formID: string, answers: Record<string, unknown>): void => {
+    const id = opts.sessionId();
+    if (id !== null) {
+      state.promptReplyMachine.send({
+        type: 'SUBMIT',
+        action: { kind: 'question_reply', sessionId: id, promptId: formID, answers },
+      });
+    }
+  };
+
+  const handleRejectQuestion = (formID: string): void => {
+    const id = opts.sessionId();
+    if (id !== null) {
+      state.promptReplyMachine.send({
+        type: 'SUBMIT',
+        action: { kind: 'question_reject', sessionId: id, promptId: formID },
+      });
+    }
+  };
+
+  const handleReplyPermission = (
+    requestID: string,
+    decision: 'once' | 'always' | 'reject',
+  ): void => {
+    const id = opts.sessionId();
+    if (id !== null) {
+      state.promptReplyMachine.send({
+        type: 'SUBMIT',
+        action: { kind: 'permission_reply', sessionId: id, promptId: requestID, decision },
+      });
+    }
+  };
+
+  const handleCopyTranscript = async (): Promise<void> => {
+    const lines = state
+      .events()
+      .filter((entry) => entry.body.trim() !== '')
+      .map((entry) => `[${entry.label}]\n${entry.body}`);
+    if (lines.length === 0) {
+      toast.message('Nothing to copy yet');
+      return;
+    }
+    const text = lines.join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    toast.success('Transcript copied');
+  };
+
+  return {
+    startRename,
+    cancelRename,
+    commitRename,
+    handleApplyPatch,
+    handleAcceptPlan,
+    acceptingPlan,
+    handleRefinePatch,
+    handleThinkingChange,
+    handleAgentChange,
+    handleAccessModeChange,
+    handleRegenerateTitle,
+    handleSuggestedAction,
+    handleReplyQuestion,
+    handleRejectQuestion,
+    handleReplyPermission,
+    handleCopyTranscript,
+  };
+}

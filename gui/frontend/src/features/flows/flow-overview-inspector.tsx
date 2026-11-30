@@ -1,0 +1,240 @@
+import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
+import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import { RowButton } from '../../components/ui/row-button';
+import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
+import { cn } from '../../lib/utils';
+import type { FlowDefinition, FlowValidationReport, WorkflowRunRecord } from '../../types/flow';
+import { EmptyState } from '../../components/ui/empty-state';
+
+export interface FlowOverviewInspectorProps {
+  readonly definition: FlowDefinition;
+  readonly workflowScope?: string;
+  readonly validation?: FlowValidationReport;
+  readonly recentRuns?: readonly WorkflowRunRecord[];
+  readonly selectedRunId?: string | null;
+  readonly onUpdateWorkflowMeta?: (patch: {
+    readonly title?: string;
+    readonly description?: string;
+  }) => void;
+  readonly onSelectRun?: (run: WorkflowRunRecord) => void;
+  readonly onSelectNode?: (nodeId: string) => void;
+  readonly onCloneFlow?: () => void;
+  readonly onCopyJson?: () => void;
+  readonly onImportJson?: (rawJson: string) => string | null;
+}
+
+function formatRunTime(raw: string): string {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function validationBadgeVariant(rep: FlowValidationReport): 'danger' | 'warning' | 'success' {
+  if (rep.errors.length > 0) return 'danger';
+  if (rep.warnings.length > 0) return 'warning';
+  return 'success';
+}
+
+function validationBadgeLabel(rep: FlowValidationReport): string {
+  if (rep.errors.length > 0) return `${rep.errors.length} error(s)`;
+  if (rep.warnings.length > 0) return `${rep.warnings.length} warning(s)`;
+  return 'valid';
+}
+
+export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.Element {
+  const [local] = splitProps(props, [
+    'definition',
+    'workflowScope',
+    'validation',
+    'recentRuns',
+    'selectedRunId',
+    'onUpdateWorkflowMeta',
+    'onSelectRun',
+    'onSelectNode',
+    'onCloneFlow',
+    'onCopyJson',
+    'onImportJson',
+  ]);
+  const [sourceOpen, setSourceOpen] = createSignal(false);
+  const [importDraft, setImportDraft] = createSignal('');
+  const [importError, setImportError] = createSignal<string | null>(null);
+
+  const issueCount = () =>
+    (local.validation?.errors.length ?? 0) + (local.validation?.warnings.length ?? 0);
+
+  return (
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base text-fg">Workflow Overview</h2>
+        <div class="flex items-center gap-1.5">
+          <Show when={local.workflowScope}>
+            {(scope) => <Badge variant="neutral">{scope()}</Badge>}
+          </Show>
+          <Show when={local.onCloneFlow}>
+            <Button size="sm" variant="ghost" onClick={() => local.onCloneFlow?.()}>
+              Fork
+            </Button>
+          </Show>
+        </div>
+      </div>
+
+      <label class="flex flex-col gap-1">
+        <span class="text-meta font-medium">Title</span>
+        <Input
+          value={local.definition.title}
+          onInput={(e) => local.onUpdateWorkflowMeta?.({ title: e.currentTarget.value })}
+        />
+      </label>
+
+      <label class="flex flex-col gap-1">
+        <span class="text-meta font-medium">Description</span>
+        <Textarea
+          rows={3}
+          value={local.definition.description}
+          placeholder="Describe what this CI / automation flow does…"
+          onInput={(e) => local.onUpdateWorkflowMeta?.({ description: e.currentTarget.value })}
+        />
+      </label>
+
+      <div class="flex items-center gap-2 text-code text-muted">
+        <span>{local.definition.slug}</span>
+        <span>·</span>
+        <span>{local.definition.nodes.length} nodes</span>
+        <span>·</span>
+        <span>{local.definition.edges.length} edges</span>
+      </div>
+
+      <Show when={local.validation}>
+        {(rep) => (
+          <div class="flex flex-col gap-1.5 rounded-control border border-card-line bg-card p-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-body-strong text-fg">Blueprint Checks</span>
+              <Badge variant={validationBadgeVariant(rep())}>{validationBadgeLabel(rep())}</Badge>
+            </div>
+            <Show when={issueCount() > 0}>
+              <div class="flex flex-col gap-1">
+                <For each={[...rep().errors, ...rep().warnings]}>
+                  {(item) => (
+                    <RowButton
+                      disabled={!item.node_id}
+                      onClick={() => {
+                        if (item.node_id) local.onSelectNode?.(item.node_id);
+                      }}
+                      class={cn(
+                        'rounded-control px-1.5 py-1 text-left text-body transition-colors',
+                        item.severity === 'error'
+                          ? 'bg-danger-bg text-danger'
+                          : 'bg-panel text-warning',
+                        item.node_id ? 'cursor-pointer hover:underline' : 'cursor-default',
+                      )}
+                    >
+                      {item.message}
+                    </RowButton>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
+
+      <Show when={local.onCopyJson || local.onImportJson}>
+        <div class="flex flex-col gap-2 border-t border-line pt-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const next = !sourceOpen();
+                setSourceOpen(next);
+                if (next) {
+                  setImportDraft(JSON.stringify(local.definition, null, 2));
+                  setImportError(null);
+                }
+              }}
+              class="text-accent-text"
+            >
+              {sourceOpen() ? 'Hide Blueprint JSON' : 'Blueprint JSON / Import'}
+            </Button>
+            <Show when={local.onCopyJson}>
+              <Button size="sm" variant="ghost" onClick={() => local.onCopyJson?.()}>
+                Copy JSON
+              </Button>
+            </Show>
+          </div>
+          <Show when={sourceOpen()}>
+            <Textarea
+              rows={6}
+              class="text-code"
+              value={importDraft()}
+              onInput={(e) => setImportDraft(e.currentTarget.value)}
+            />
+            <Show when={importError()}>
+              {(err) => <span class="text-body text-danger">{err()}</span>}
+            </Show>
+            <Show when={local.onImportJson}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const err = local.onImportJson?.(importDraft()) ?? null;
+                  setImportError(err);
+                  if (!err) {
+                    setSourceOpen(false);
+                  }
+                }}
+              >
+                Apply Blueprint JSON
+              </Button>
+            </Show>
+          </Show>
+        </div>
+      </Show>
+
+      <div class="flex flex-col gap-1.5 border-t border-line pt-3">
+        <div class="flex items-center justify-between">
+          <span class="text-label">Recent Runs</span>
+          <span class="tnum text-meta">{local.recentRuns?.length ?? 0}</span>
+        </div>
+        <Show
+          when={(local.recentRuns?.length ?? 0) > 0}
+          fallback={
+            <EmptyState
+              variant="compact"
+              title="No recorded runs yet — click Run to execute locally"
+            />
+          }
+        >
+          <div class="flex flex-col gap-1.5">
+            <For each={local.recentRuns ?? []}>
+              {(run) => (
+                <RowButton
+                  onClick={() => local.onSelectRun?.(run)}
+                  class={cn(
+                    'flex w-full cursor-pointer items-center justify-between gap-2 rounded-control border px-2.5 py-1.5 text-left text-body transition-colors',
+                    local.selectedRunId === run.id
+                      ? 'border-accent bg-accent/12 text-fg'
+                      : 'border-card-line bg-card text-fg hover:border-accent/50',
+                  )}
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-code">{run.id}</div>
+                    <div class="truncate text-meta">
+                      {formatRunTime(run.created_at)}
+                      {run.trigger_ref ? ` · ${run.trigger_ref}` : ''}
+                    </div>
+                  </div>
+                  <Badge variant={toneBadgeVariant(runStatusTone(run.status))}>{run.status}</Badge>
+                </RowButton>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

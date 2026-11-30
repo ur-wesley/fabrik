@@ -1,0 +1,230 @@
+import { For, Show, createMemo, onMount, splitProps, type JSX } from 'solid-js';
+import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
+import { Button } from '../../components/ui/button';
+import { cn } from '../../lib/utils';
+import { createTabHotkeys, isDeepestTabScope } from '../../lib/tab-hotkeys';
+import { useTerminalStore } from '../../stores/terminal-store';
+import type { TerminalDockPlacement, TerminalTab } from '../../types/terminal';
+import { GhosttySurface } from './ghostty-surface';
+import { TerminalTabBar } from './terminal-tab-bar';
+import { EmptyState } from '../../components/ui/empty-state';
+
+export interface TerminalSurfaceAreaProps {
+  readonly repoPath: string | null;
+  readonly compact?: boolean;
+  readonly placement?: TerminalDockPlacement;
+  readonly onTogglePlacement?: () => void;
+  readonly onOpenFile?: (fileRef: string) => void;
+  readonly class?: string;
+}
+
+export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Element {
+  const [local] = splitProps(props, [
+    'repoPath',
+    'compact',
+    'placement',
+    'onTogglePlacement',
+    'onOpenFile',
+    'class',
+  ]);
+  const store = useTerminalStore();
+  let rootEl: HTMLDivElement | undefined;
+
+  const repo = (): string => local.repoPath ?? '';
+  const tabs = () => store.tabsForRepo(repo());
+  // Key <For> by primitive tab ID strings so metadata updates (title/unread/focus)
+  // never unmount and re-boot mounted Ghostty WASM instances.
+  const tabIds = createMemo<readonly string[]>(() => tabs().map((t) => t.id));
+  const activeTab = () => store.activeTabForRepo(repo());
+
+  const findTab = (tabId: string): TerminalTab | undefined => tabs().find((t) => t.id === tabId);
+
+  onMount(() => {
+    void store.ensureInitialized();
+  });
+
+  createTabHotkeys({
+    mode: 'terminal',
+    isEnabled: (e) => repo() !== '' && isDeepestTabScope('terminal', e?.target),
+    onNewTab: () => handleNewTab(),
+    onCloseTab: () => {
+      const active = activeTab();
+      const currentRepo = repo();
+      if (active === null || currentRepo === '') {
+        return;
+      }
+      const willEmpty = tabs().length <= 1 && active.panes.length <= 1;
+      void store.closePane(currentRepo, active.id, active.focusedSessionId).then(() => {
+        if (willEmpty) {
+          rootEl?.focus();
+        }
+      });
+    },
+    onReopenTab: () => {
+      const currentRepo = repo();
+      if (currentRepo !== '') {
+        void store.reopenTab(currentRepo);
+      }
+    },
+    onStepTab: (delta) => {
+      const currentRepo = repo();
+      if (currentRepo !== '') {
+        store.stepTab(currentRepo, delta);
+      }
+    },
+    onSelectSlot: (slot) => {
+      const currentRepo = repo();
+      if (currentRepo !== '') {
+        store.selectTabSlot(currentRepo, slot);
+      }
+    },
+  });
+
+  const handleNewTab = (opts?: { shellId?: string; command?: string; title?: string }): void => {
+    const currentRepo = repo();
+    if (currentRepo === '') {
+      return;
+    }
+    void store.createTab(currentRepo, opts);
+  };
+
+  const handleSplit = (direction: 'horizontal' | 'vertical'): void => {
+    const active = activeTab();
+    const currentRepo = repo();
+    if (active === null || currentRepo === '') {
+      return;
+    }
+    void store.splitTab(currentRepo, active.id, direction);
+  };
+
+  const handleSendInterrupt = (): void => {
+    const active = activeTab();
+    if (active === null) {
+      return;
+    }
+    void store.sendSignal(active.focusedSessionId, 'INT');
+  };
+
+  const handleRestartFocused = (): void => {
+    const active = activeTab();
+    const currentRepo = repo();
+    if (active === null || currentRepo === '') {
+      return;
+    }
+    void store.restartSession(currentRepo, active.id, active.focusedSessionId);
+  };
+
+  return (
+    <div
+      ref={(el) => {
+        rootEl = el;
+      }}
+      data-tab-scope="terminal"
+      tabIndex={-1}
+      class={cn('flex min-h-0 flex-1 flex-col overflow-hidden bg-base outline-none', local.class)}
+    >
+      <TerminalTabBar
+        repoPath={repo()}
+        tabs={tabs()}
+        activeTabId={activeTab()?.id ?? null}
+        onSelectTab={(tabId) => store.selectTab(repo(), tabId)}
+        onNewTab={handleNewTab}
+        onCloseTab={(tabId) => void store.closeTab(repo(), tabId)}
+        onRenameTab={(tabId, title) => store.renameTab(repo(), tabId, title)}
+        onSplitRight={() => handleSplit('horizontal')}
+        onSplitDown={() => handleSplit('vertical')}
+        onSendInterrupt={handleSendInterrupt}
+        onRestartFocused={handleRestartFocused}
+        compact={local.compact}
+        placement={local.placement}
+        onTogglePlacement={local.onTogglePlacement}
+      />
+
+      <Show
+        when={repo() !== ''}
+        fallback={
+          <EmptyState
+            class="flex-1"
+            icon="i-mdi-console"
+            title="Open a project tab to launch its terminal"
+          />
+        }
+      >
+        <Show
+          when={tabIds().length > 0}
+          fallback={
+            <EmptyState
+              class="flex-1"
+              icon="i-mdi-console"
+              title="No open terminal sessions for this project"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => handleNewTab()}>
+                  <span class="i-mdi-plus size-3.5" aria-hidden="true" />
+                  <span>Open Terminal</span>
+                </Button>
+              }
+            />
+          }
+        >
+          <div class="relative flex min-h-0 flex-1 overflow-hidden">
+            <For each={tabIds()}>
+              {(tabId) => {
+                const tab = () => findTab(tabId);
+                const isTabActive = (): boolean => tabId === activeTab()?.id;
+                const panes = () => tab()?.panes ?? [];
+                return (
+                  <div
+                    class={cn(
+                      'min-h-0 min-w-0 flex-1 overflow-hidden',
+                      isTabActive() ? 'flex' : 'hidden',
+                    )}
+                  >
+                    <Show
+                      when={panes().length > 1}
+                      fallback={
+                        <Show when={panes()[0]}>
+                          {(sid) => (
+                            <GhosttySurface
+                              sessionId={sid()}
+                              repoPath={repo()}
+                              active={isTabActive()}
+                              focused={isTabActive()}
+                              onFocusPane={() => store.focusPane(repo(), tabId, sid())}
+                              onRestart={() => void store.restartSession(repo(), tabId, sid())}
+                              onOpenFile={local.onOpenFile}
+                            />
+                          )}
+                        </Show>
+                      }
+                    >
+                      <ResizableSplitPane
+                        direction={tab()?.splitDirection ?? 'horizontal'}
+                        storageKey={`terminal-split-${tabId}`}
+                        defaultSizes={[50, 50]}
+                        minSize={120}
+                      >
+                        <For each={panes()}>
+                          {(sid) => (
+                            <GhosttySurface
+                              sessionId={sid}
+                              repoPath={repo()}
+                              active={isTabActive()}
+                              focused={isTabActive() && tab()?.focusedSessionId === sid}
+                              onFocusPane={() => store.focusPane(repo(), tabId, sid)}
+                              onRestart={() => void store.restartSession(repo(), tabId, sid)}
+                              onOpenFile={local.onOpenFile}
+                            />
+                          )}
+                        </For>
+                      </ResizableSplitPane>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  );
+}

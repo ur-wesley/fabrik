@@ -1,0 +1,383 @@
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import { IconButton } from '../../components/ui/icon-button';
+import { RowButton } from '../../components/ui/row-button';
+import { StatusDot } from '../../components/ui/status-dot';
+import { issueStatusTone, kindTone, toneBadgeVariant, toneTextClass } from '../../lib/status-tone';
+import { Show, splitProps, type JSX } from 'solid-js';
+import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
+import { writeClipboardText } from '../../lib/clipboard';
+import { cn } from '../../lib/utils';
+import type { CanvasThought } from '../../types/canvas';
+import { normalizeCardType } from '../../types/canvas';
+import { toast } from 'solid-sonner';
+import { parseFileRefs } from '../chats/chats-types';
+import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-links';
+import type { DoneCandidate } from './done-candidates';
+import { GraphCardActions } from './graph-card-actions';
+import { GraphCardStatus, SubtreeProgressPill } from './graph-card-status';
+import { GraphNodeContextMenu } from './graph-node-context-menu';
+import { hasIssue, kindIcon, providerOf, thoughtTitle } from './graph-card-meta';
+import { recommendedPostBuildState } from './graph-tree-ops';
+
+export interface GraphCardProps {
+  readonly thought: CanvasThought;
+  readonly selected?: boolean;
+  readonly multiSelected?: boolean;
+  readonly connectArmed?: boolean;
+  readonly dragging?: boolean;
+  readonly running?: boolean;
+  readonly livePhase?: string;
+  readonly hasChildren?: boolean;
+  readonly foldedCount?: number;
+  readonly chatCount?: number;
+  readonly chatStreaming?: boolean;
+  readonly buildSummary?: ThoughtBuildSummary;
+  readonly subtreeProgress?: SubtreeBuildProgress;
+  readonly doneCandidate?: DoneCandidate;
+  readonly onDismissDone?: (id: string) => void;
+  readonly class?: string;
+  readonly onSelect?: (id: string) => void;
+  readonly onToggleSelect?: (id: string) => void;
+  readonly onOpenChat?: (id: string) => void;
+  readonly onDiscuss?: (id: string) => void;
+  readonly onMakeFeature?: (id: string) => void;
+  readonly onSplit?: (id: string) => void;
+  readonly onTask?: (id: string) => void;
+  readonly onRollup?: (id: string) => void;
+  readonly onMaterialize?: (id: string) => void;
+  readonly onBuild?: (id: string) => void;
+  readonly onToggleFold?: (id: string) => void;
+  readonly onVerify?: (id: string) => void;
+  readonly onInspectDiff?: (job: CanvasQueueJob) => void;
+  readonly onShipArchive?: (id: string) => void;
+  readonly onArchiveTree?: (id: string) => void;
+  readonly onDebugFailed?: (id: string) => void;
+  readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenIssue?: (issueId: string) => void;
+  readonly onOpenGantt?: (id: string) => void;
+  readonly onDelete?: (id: string) => void;
+  readonly onSelectSubtree?: (ids: readonly string[]) => void;
+  readonly copyFeedback?: (message: string) => void;
+}
+
+/**
+ * Polymorphic Loop Factory canvas node. Flat `border-card-line bg-card`
+ * surface, zero `backdrop-filter`. Quick handles use `active:` 0ms
+ * pointerdown feedback and commit on `click` — never double-click.
+ */
+export function GraphCard(props: GraphCardProps): JSX.Element {
+  const [local, others] = splitProps(props, [
+    'thought',
+    'selected',
+    'multiSelected',
+    'connectArmed',
+    'dragging',
+    'running',
+    'livePhase',
+    'hasChildren',
+    'foldedCount',
+    'chatCount',
+    'chatStreaming',
+    'buildSummary',
+    'subtreeProgress',
+    'doneCandidate',
+    'onDismissDone',
+    'class',
+    'onSelect',
+    'onToggleSelect',
+    'onOpenChat',
+    'onDiscuss',
+    'onMakeFeature',
+    'onSplit',
+    'onTask',
+    'onRollup',
+    'onMaterialize',
+    'onBuild',
+    'onToggleFold',
+    'onVerify',
+    'onInspectDiff',
+    'onShipArchive',
+    'onArchiveTree',
+    'onDebugFailed',
+    'onOpenJob',
+    'onOpenIssue',
+    'onOpenGantt',
+    'onDelete',
+    'onSelectSubtree',
+    'copyFeedback',
+  ]);
+  const kind = (): string => normalizeCardType(local.thought.kind);
+  const provider = (): string | null => providerOf(local.thought);
+  const multiActive = (): boolean => local.multiSelected === true;
+  const latestJob = () => local.buildSummary?.latestJob ?? null;
+  const issueStatus = (): string => local.buildSummary?.issueStatus ?? '';
+  const postBuild = () => recommendedPostBuildState(local.buildSummary?.jobs ?? []);
+  const isFolded = (): boolean => (local.foldedCount ?? 0) > 0;
+
+  const handleSelect = (event: MouseEvent): void => {
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    if (additive) {
+      local.onToggleSelect?.(local.thought.id);
+      return;
+    }
+    local.onSelect?.(local.thought.id);
+  };
+
+  const notifyCopy = (message: string): void => {
+    if (local.copyFeedback !== undefined) {
+      local.copyFeedback(message);
+      return;
+    }
+    toast.success(message);
+  };
+
+  const handleCopyText = (text: string, successLabel: string): void => {
+    if (text.trim() === '') {
+      return;
+    }
+    void writeClipboardText(text)
+      .then(() => notifyCopy(successLabel))
+      .catch(() => toast.error('Copy failed'));
+  };
+
+  const handleCopyTitle = (): void => {
+    handleCopyText(thoughtTitle(local.thought), 'Title copied');
+  };
+
+  const handleCopyId = (): void => {
+    handleCopyText(local.thought.id, 'Node ID copied');
+  };
+
+  const handleCopyFileRefs = (): void => {
+    handleCopyText(parseFileRefs(local.thought.file_refs_json).join('\n'), 'File refs copied');
+  };
+
+  return (
+    <ContextMenuRoot>
+      <ContextMenuTrigger
+        as="article"
+        data-thought-id={local.thought.id}
+        data-kind={kind()}
+        data-dragging={local.dragging === true ? 'true' : 'false'}
+        aria-label={thoughtTitle(local.thought)}
+        aria-selected={local.selected === true}
+        tabIndex={0}
+        class={cn(
+          'flex w-60 select-none flex-col gap-1.5 rounded-card border border-card-line bg-card p-2.5 text-card-fg transition-fast',
+          local.doneCandidate !== undefined &&
+            local.selected !== true &&
+            local.dragging !== true &&
+            'opacity-60 hover:opacity-100 focus-within:opacity-100',
+          local.dragging === true
+            ? 'cursor-grabbing border-accent ring-2 ring-accent/40 shadow-lg'
+            : 'cursor-grab',
+          local.selected === true && local.dragging !== true && 'border-accent ring-1 ring-accent',
+          multiActive() && local.dragging !== true && 'border-accent ring-1 ring-accent',
+          local.running === true &&
+            local.dragging !== true &&
+            local.selected !== true &&
+            !multiActive() &&
+            'border-success/70 ring-1 ring-success/30',
+          local.connectArmed === true && 'border-dashed border-accent',
+          local.class,
+        )}
+        // Right-click must not change selection: menu actions act on this
+        // card's id. Kobalte opens from the native `contextmenu` event (after
+        // this ignored handler); the global bubble-phase suppressor in
+        // `lib/native-context-menu.ts` stays the only native-menu
+        // suppression — no local listener here.
+        onContextMenu={() => undefined}
+        // Let the native `contextmenu` event fire on ContextMenu key /
+        // Shift+F10 so Kobalte opens the menu; do not synthesize or
+        // preventDefault it here.
+        onKeyDown={() => undefined}
+        {...others}
+      >
+        <div class="flex items-start gap-1.5">
+          <StatusDot tone={kindTone(kind())} class="mt-1" />
+          <span
+            class={cn('mt-0.5 size-4 shrink-0 text-muted', kindIcon(kind()))}
+            aria-hidden="true"
+          />
+          <RowButton
+            onClick={handleSelect}
+            aria-label={`Select ${thoughtTitle(local.thought)}`}
+            class="min-w-0 flex-1 text-body-strong leading-snug hover:bg-transparent hover:text-accent-text active:text-accent-text"
+          >
+            <TruncateTooltip title={thoughtTitle(local.thought)} triggerClass="block truncate">
+              {thoughtTitle(local.thought)}
+            </TruncateTooltip>
+          </RowButton>
+          <Show when={local.running === true}>
+            <FastTip label="Running">
+              <span
+                class="mt-1 size-2 shrink-0 animate-pulse rounded-pill bg-success"
+                aria-label="Running"
+              />
+            </FastTip>
+          </Show>
+          <Show
+            when={local.onToggleFold !== undefined && (local.hasChildren === true || isFolded())}
+          >
+            <IconButton
+              size="sm"
+              data-no-drag="true"
+              label={isFolded() ? 'Expand subtree' : 'Fold subtree'}
+              icon={isFolded() ? 'i-mdi-chevron-down' : 'i-mdi-chevron-up'}
+              class={cn('shrink-0', isFolded() && 'bg-accent-bg text-accent-text hover:bg-panel')}
+              onClick={(event: MouseEvent) => {
+                event.stopPropagation();
+                local.onToggleFold?.(local.thought.id);
+              }}
+            />
+          </Show>
+          <Show when={local.onDelete !== undefined}>
+            <IconButton
+              size="sm"
+              variant="danger"
+              data-no-drag="true"
+              label="Remove node from canvas"
+              icon="i-mdi-close"
+              class="shrink-0 text-muted hover:bg-danger-bg hover:text-danger"
+              onClick={(event: MouseEvent) => {
+                event.stopPropagation();
+                local.onDelete?.(local.thought.id);
+              }}
+            />
+          </Show>
+        </div>
+        <div class="flex flex-wrap items-center gap-1">
+          <Badge variant={toneBadgeVariant(kindTone(kind()))} class="shrink-0 capitalize">
+            {kind()}
+          </Badge>
+          <Show when={provider() !== null}>
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
+              {provider()}
+            </span>
+          </Show>
+          <Show when={hasIssue(local.thought)}>
+            <FastTip
+              label={
+                (local.buildSummary?.issueTitle ?? '') !== ''
+                  ? `${local.thought.issue_id ?? ''}: ${local.buildSummary?.issueTitle ?? ''}`
+                  : `Open issue ${local.thought.issue_id ?? ''}`
+              }
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                data-no-drag="true"
+                onClick={(event: MouseEvent) => {
+                  event.stopPropagation();
+                  const iid = local.thought.issue_id ?? '';
+                  if (iid !== '') {
+                    local.onOpenIssue?.(iid);
+                  }
+                }}
+                class="h-5 shrink-0 gap-1 rounded-pill border-line bg-panel px-1.5 py-px text-code text-accent-text hover:border-accent"
+              >
+                <span class="i-mdi-link-variant size-3" aria-hidden="true" />
+                <span>{local.thought.issue_id ?? ''}</span>
+                <Show when={issueStatus() !== ''}>
+                  <span
+                    class={cn(
+                      'font-sans capitalize',
+                      toneTextClass(issueStatusTone(issueStatus())),
+                    )}
+                  >
+                    · {issueStatus()}
+                  </span>
+                </Show>
+              </Button>
+            </FastTip>
+          </Show>
+          <Show when={isFolded()}>
+            <FastTip label="Expand folded child nodes">
+              <Button
+                size="sm"
+                variant="outline"
+                data-no-drag="true"
+                aria-label="Expand folded child nodes"
+                onClick={(event: MouseEvent) => {
+                  event.stopPropagation();
+                  local.onToggleFold?.(local.thought.id);
+                }}
+                class="tnum h-5 shrink-0 gap-1 rounded-pill border-accent/40 bg-accent-bg px-1.5 py-px text-body text-accent-text hover:border-accent"
+              >
+                <span class="i-mdi-source-branch size-3" aria-hidden="true" />+{local.foldedCount}{' '}
+                folded
+              </Button>
+            </FastTip>
+          </Show>
+          <Show when={(local.chatCount ?? 0) > 0 || local.chatStreaming === true}>
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-pill border border-line bg-panel px-1.5 py-px text-dense text-muted">
+              <Show when={local.chatStreaming === true}>
+                <span class="size-1.5 animate-pulse rounded-pill bg-accent" aria-hidden="true" />
+              </Show>
+              <span class="i-mdi-forum-outline size-3" aria-hidden="true" />
+              <Show when={(local.chatCount ?? 0) > 0}>
+                <span class="tabular-nums">{local.chatCount}</span>
+              </Show>
+            </span>
+          </Show>
+          <SubtreeProgressPill progress={local.subtreeProgress} />
+        </div>
+        <GraphCardStatus
+          thought={local.thought}
+          latestJob={latestJob()}
+          buildSummary={local.buildSummary}
+          livePhase={local.livePhase}
+          doneCandidate={local.doneCandidate}
+          onOpenJob={local.onOpenJob}
+          onShipArchive={local.onShipArchive}
+          onArchiveTree={local.onArchiveTree}
+          onDismissDone={local.onDismissDone}
+        />
+        <GraphCardActions
+          thought={local.thought}
+          kind={kind()}
+          postBuild={postBuild()}
+          latestJob={latestJob()}
+          hasDoneCandidate={local.doneCandidate !== undefined}
+          hasChildren={local.hasChildren}
+          totalJobs={local.buildSummary?.totalJobs ?? 0}
+          onOpenChat={local.onOpenChat}
+          onDiscuss={local.onDiscuss}
+          onMakeFeature={local.onMakeFeature}
+          onSplit={local.onSplit}
+          onRollup={local.onRollup}
+          onMaterialize={local.onMaterialize}
+          onBuild={local.onBuild}
+          onVerify={local.onVerify}
+          onInspectDiff={local.onInspectDiff}
+          onShipArchive={local.onShipArchive}
+          onArchiveTree={local.onArchiveTree}
+          onDebugFailed={local.onDebugFailed}
+          onOpenGantt={local.onOpenGantt}
+        />
+      </ContextMenuTrigger>
+      <GraphNodeContextMenu
+        kind={kind()}
+        callbacks={{
+          onOpenChat:
+            local.onOpenChat === undefined ? undefined : () => local.onOpenChat?.(local.thought.id),
+          onDiscuss:
+            local.onDiscuss === undefined ? undefined : () => local.onDiscuss?.(local.thought.id),
+          onMakeFeature:
+            local.onMakeFeature === undefined
+              ? undefined
+              : () => local.onMakeFeature?.(local.thought.id),
+          onSplit:
+            local.onSplit === undefined ? undefined : () => local.onSplit?.(local.thought.id),
+          onRollup:
+            local.onRollup === undefined ? undefined : () => local.onRollup?.(local.thought.id),
+          onDelete:
+            local.onDelete === undefined ? undefined : () => local.onDelete?.(local.thought.id),
+        }}
+      />
+    </ContextMenuRoot>
+  );
+}

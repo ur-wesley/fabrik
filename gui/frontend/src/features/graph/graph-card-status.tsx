@@ -1,0 +1,211 @@
+import { Show, splitProps, type JSX } from 'solid-js';
+import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
+import { MarkdownPreview } from '../../components/markdown';
+import { Button } from '../../components/ui/button';
+import { FastTip } from '../../components/ui/action-tooltip';
+import { RowButton } from '../../components/ui/row-button';
+import { runStatusTone, toneDotClass, toneTintClass, type Tone } from '../../lib/status-tone';
+import { cn } from '../../lib/utils';
+import type { CanvasThought } from '../../types/canvas';
+import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
+import type { DoneCandidate } from './done-candidates';
+import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-links';
+
+/** Tinted chip for a status tone: the tint and text from status-tone, plus a tone-coloured border. */
+function toneChipClass(tone: Tone): string {
+  return tone === 'neutral'
+    ? 'border-line bg-panel text-muted'
+    : cn('border-current/40', toneTintClass(tone));
+}
+
+function subtreeTone(prog: SubtreeBuildProgress): Tone {
+  if (prog.running > 0) {
+    return 'success';
+  }
+  if (prog.failed > 0) {
+    return 'danger';
+  }
+  if (prog.queued > 0) {
+    return 'warning';
+  }
+  return 'neutral';
+}
+
+function jobCardClass(status: string): string {
+  const tone = runStatusTone(status);
+  return tone === 'neutral'
+    ? 'border-line bg-panel/70 text-muted hover:text-fg'
+    : cn('border-current/50', toneTintClass(tone));
+}
+
+function jobDotClass(status: string): string {
+  return toneDotClass(runStatusTone(status));
+}
+
+export interface GraphCardStatusProps {
+  readonly thought: CanvasThought;
+  readonly subtreeProgress?: SubtreeBuildProgress;
+  readonly latestJob: CanvasQueueJob | null;
+  readonly buildSummary?: ThoughtBuildSummary;
+  readonly livePhase?: string;
+  readonly doneCandidate?: DoneCandidate;
+  readonly onOpenJob?: (jobId: string) => void;
+  readonly onShipArchive?: (id: string) => void;
+  readonly onArchiveTree?: (id: string) => void;
+  readonly onDismissDone?: (id: string) => void;
+}
+
+export function SubtreeProgressPill(props: {
+  readonly progress?: SubtreeBuildProgress;
+}): JSX.Element {
+  return (
+    <Show when={props.progress}>
+      {(prog) => (
+        <span
+          class={cn(
+            'tnum inline-flex shrink-0 items-center gap-1 rounded-pill border px-1.5 py-px text-code',
+            toneChipClass(subtreeTone(prog())),
+          )}
+        >
+          <Show when={prog().running > 0}>
+            <span class="size-1.5 animate-pulse rounded-pill bg-success" aria-hidden="true" />
+          </Show>
+          <span>
+            {prog().done}/{prog().total} tasks
+          </span>
+          <Show when={prog().running > 0}>
+            <span>· {prog().running} run</span>
+          </Show>
+          <Show when={prog().running === 0 && prog().queued > 0}>
+            <span>· {prog().queued} queued</span>
+          </Show>
+        </span>
+      )}
+    </Show>
+  );
+}
+
+/**
+ * Latest build job card and "looks done" quick-archive callout for GraphCard.
+ */
+export function GraphCardStatus(props: GraphCardStatusProps): JSX.Element {
+  const [local] = splitProps(props, [
+    'thought',
+    'latestJob',
+    'buildSummary',
+    'livePhase',
+    'doneCandidate',
+    'onOpenJob',
+    'onShipArchive',
+    'onArchiveTree',
+    'onDismissDone',
+  ]);
+
+  return (
+    <>
+      <Show when={local.latestJob}>
+        {(job) => (
+          <FastTip label={`Open ${job().kind} job ${job().id} in Tracker`} triggerClass="w-full">
+            <RowButton
+              data-no-drag="true"
+              onClick={(event: MouseEvent) => {
+                event.stopPropagation();
+                local.onOpenJob?.(job().id);
+              }}
+              class={cn(
+                'tnum gap-1.5 border px-2 py-1 text-meta hover:border-accent',
+                jobCardClass(job().status),
+              )}
+            >
+              <span
+                class={cn(
+                  'size-2 shrink-0 rounded-pill',
+                  jobDotClass(job().status),
+                  job().status === 'running' && 'animate-pulse motion-reduce:animate-none',
+                )}
+                aria-hidden="true"
+              />
+              <span class="capitalize font-medium text-fg">{job().kind}</span>
+              <span class="capitalize">{job().status}</span>
+              <Show when={job().status === 'running' && (local.livePhase ?? '') !== ''}>
+                <span class="font-mono text-success">· {local.livePhase}</span>
+              </Show>
+              <Show when={job().model !== ''}>
+                <span class="min-w-0 flex-1 truncate font-mono opacity-80">
+                  · {shortModelLabel(job().model)}
+                </span>
+              </Show>
+              <Show when={(local.buildSummary?.totalTokens ?? 0) > 0}>
+                <span class="shrink-0 font-mono">
+                  {formatTokenCount(local.buildSummary?.totalTokens ?? 0)}t
+                </span>
+              </Show>
+              <Show when={(local.buildSummary?.totalJobs ?? 0) > 1}>
+                <span class="shrink-0 font-mono opacity-75">
+                  ×{local.buildSummary?.totalJobs ?? 0}
+                </span>
+              </Show>
+            </RowButton>
+          </FastTip>
+        )}
+      </Show>
+      <Show when={local.thought.body.trim() !== ''}>
+        <MarkdownPreview
+          source={local.thought.body}
+          class="graph-card-prose line-clamp-3 leading-relaxed"
+        />
+      </Show>
+      <Show when={local.doneCandidate}>
+        {(cand) => (
+          <div
+            class="flex flex-col gap-1 rounded-control border border-success/30 bg-success-bg/60 px-2 py-1.5"
+            aria-label="Looks done suggestion"
+          >
+            <div class="flex items-center gap-1 text-meta font-medium text-success">
+              <span class="i-mdi-check-decagram-outline size-3.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">Looks done · {cand().label}</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <Show when={local.onShipArchive !== undefined || local.onArchiveTree !== undefined}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-no-drag="true"
+                  class="h-6 flex-1 gap-1 border-success/40 px-1.5 text-meta font-medium text-fg hover:border-success"
+                  onClick={(event: MouseEvent) => {
+                    event.stopPropagation();
+                    if (local.onShipArchive !== undefined) {
+                      local.onShipArchive(local.thought.id);
+                    } else {
+                      local.onArchiveTree?.(local.thought.id);
+                    }
+                  }}
+                >
+                  <span
+                    class="i-mdi-archive-check-outline size-3.5 text-success"
+                    aria-hidden="true"
+                  />
+                  <span>Close &amp; Archive</span>
+                </Button>
+              </Show>
+              <Show when={local.onDismissDone !== undefined}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-no-drag="true"
+                  class="h-6 px-1.5 text-meta"
+                  onClick={(event: MouseEvent) => {
+                    event.stopPropagation();
+                    local.onDismissDone?.(local.thought.id);
+                  }}
+                >
+                  Not yet
+                </Button>
+              </Show>
+            </div>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}

@@ -1,0 +1,404 @@
+import { createEffect, createMemo, createSignal } from 'solid-js';
+import { toast } from 'solid-sonner';
+import { api } from '../../lib/api';
+import { createDebouncedSearchPreset } from '../../lib/decision-machine';
+import type { CanvasChatAgentId, CanvasProjectFile } from '../../types/canvas';
+import { cycleCanvasAgent } from './agent-picker-popover';
+import type { BuildFlowActionName } from './build-flow/build-flow-actions';
+import {
+  SLASH_COMMANDS,
+  buildFlowForSlashId,
+  completeSlashDraft,
+  flowSlashCommand,
+  type FlowSlashCommand,
+  slashMenuQuery,
+  slashSubmitDecision,
+  type SlashCommand,
+  type SlashSubmitDecision,
+} from './slash-commands';
+import {
+  buildPastedAttachment,
+  isLargePaste,
+  readFileAsAttachment,
+  type ChatAttachment,
+} from './chat-attachments';
+import {
+  activeMentionQuery,
+  extractMentionedAgents,
+  extractMentionedFiles,
+  extractMentionedMCPServers,
+  filterMentionOptions,
+  type AgentMentionOption,
+  type ComposerMentionOption,
+  type MCPServerMention,
+} from './chats-types';
+
+export {
+  SLASH_AGENT,
+  SLASH_BUILD_FLOW,
+  SLASH_COMMANDS,
+  buildFlowSlashIdFromDraft,
+  completeSlashDraft,
+  slashArgument,
+  slashMenuQuery,
+  slashSubmitDecision,
+  type SlashCommand,
+  type SlashSubmitDecision,
+} from './slash-commands';
+
+export interface UseComposerControllerOptions {
+  readonly boardId: () => string | null | undefined;
+  readonly repoPath: () => string | null | undefined;
+  readonly projectFiles: () => readonly CanvasProjectFile[] | undefined;
+  readonly draft: () => string;
+  readonly onDraftChange: (value: string) => void;
+  readonly agent: () => CanvasChatAgentId;
+  readonly onAgentChange: (value: CanvasChatAgentId) => void;
+  readonly sending: () => boolean;
+  readonly canSend: () => boolean;
+  readonly onSend: () => void;
+  readonly onCancel: () => void;
+  readonly onSpinDiscuss: () => void;
+  readonly onCopyTranscript: () => void;
+  readonly onCommitRename: (title: string) => void;
+  readonly onBuildFlow?: (name: BuildFlowActionName) => void;
+  /** Runs agent-switching slash commands (flow or agent kinds). Without it they fall back to flow/send. */
+  readonly onSlashSubmit?: (decision: SlashSubmitDecision, text: string) => void;
+  /** Runs `/skip`, `/mode` and `/why`. They are handled here even without it and never sent. */
+  readonly onFlowCommand?: (cmd: FlowSlashCommand) => void;
+  readonly onAddAttachments: (items: readonly ChatAttachment[]) => void;
+  readonly focusInput: () => void;
+}
+
+/**
+ * Slash/mention menus, file/MCP search, paste/drop attachments, and keyboard navigation for ChatComposer.
+ */
+export function useComposerController(opts: UseComposerControllerOptions) {
+  const [forceSlash, setForceSlash] = createSignal(false);
+  const [forceMention, setForceMention] = createSignal(false);
+  const [menuIndex, setMenuIndex] = createSignal(0);
+  const [pasteCounter, setPasteCounter] = createSignal(0);
+  const [pickedFilePaths, setPickedFilePaths] = createSignal<readonly string[]>([]);
+  const [mcpServers, setMcpServers] = createSignal<readonly MCPServerMention[]>([]);
+  let loadedMcpKey: string | null = null;
+
+  const fileSearch = createDebouncedSearchPreset<
+    { readonly boardId: string; readonly repoPath: string; readonly searchText: string },
+    readonly CanvasProjectFile[]
+  >({
+    id: 'composer-files',
+    debounceMs: 80,
+    initialData: [],
+    run: async ({ boardId, repoPath, searchText }) => {
+      const res = await api.canvasListProjectFiles(boardId, repoPath, searchText, 24);
+      if (!res.isOk()) {
+        throw res.error;
+      }
+      return res.value;
+    },
+  });
+
+  const attachFiles = async (files: FileList | readonly File[]): Promise<void> => {
+    const list = Array.from(files);
+    if (list.length === 0) {
+      return;
+    }
+    const added: ChatAttachment[] = [];
+    for (const file of list) {
+      try {
+        added.push(await readFileAsAttachment(file));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : `Failed to attach ${file.name}`);
+      }
+    }
+    if (added.length > 0) {
+      opts.onAddAttachments(added);
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent): void => {
+    const data = event.clipboardData;
+    if (data === null) {
+      return;
+    }
+    const files: File[] = [];
+    for (const item of Array.from(data.items)) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f !== null) {
+          files.push(f);
+        }
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      void attachFiles(files);
+      return;
+    }
+    const text = data.getData('text/plain');
+    if (text !== '' && isLargePaste(text)) {
+      event.preventDefault();
+      const nextIdx = pasteCounter() + 1;
+      setPasteCounter(nextIdx);
+      const att = buildPastedAttachment(text, nextIdx);
+      opts.onAddAttachments([att]);
+      toast.message(`Large paste attached as ${att.name}`);
+    }
+  };
+
+  const filteredSlash = createMemo((): readonly SlashCommand[] => {
+    const draft = opts.draft();
+    const head = slashMenuQuery(draft) ?? (forceSlash() && !draft.startsWith('/') ? '' : null);
+    if (head === null) {
+      return [];
+    }
+    return head === '' ? SLASH_COMMANDS : SLASH_COMMANDS.filter((cmd) => cmd.id.startsWith(head));
+  });
+
+  createEffect(() => {
+    const bid = (opts.boardId() ?? '').trim();
+    const repo = (opts.repoPath() ?? '').trim();
+    const query = activeMentionQuery(opts.draft());
+    const open = forceMention() || query !== null;
+    if (open && loadedMcpKey !== repo) {
+      loadedMcpKey = repo;
+      void api.canvasDiscoverMCPConnectors(repo).then((res) => {
+        if (res.isOk()) {
+          setMcpServers(res.value);
+        }
+      });
+    }
+    if (opts.projectFiles() !== undefined || !open || (bid === '' && repo === '')) {
+      return;
+    }
+    fileSearch.search({ boardId: bid, repoPath: repo, searchText: query ?? '' });
+  });
+
+  const availableFiles = createMemo<readonly CanvasProjectFile[]>(
+    () => opts.projectFiles() ?? fileSearch.data(),
+  );
+
+  const knownFilePathSet = createMemo<ReadonlySet<string>>(() => {
+    const set = new Set<string>(pickedFilePaths());
+    for (const file of availableFiles()) {
+      set.add(file.path);
+    }
+    return set;
+  });
+
+  const filteredMentions = createMemo((): readonly ComposerMentionOption[] => {
+    if (filteredSlash().length > 0) {
+      return [];
+    }
+    const query = activeMentionQuery(opts.draft());
+    if (!forceMention() && query === null) {
+      return [];
+    }
+    return filterMentionOptions(query ?? '', availableFiles(), mcpServers());
+  });
+
+  const mentionedAgents = createMemo(() => extractMentionedAgents(opts.draft()));
+  const mentionedMCPs = createMemo(() => extractMentionedMCPServers(opts.draft()));
+  const mentionedFiles = createMemo(() => extractMentionedFiles(opts.draft(), knownFilePathSet()));
+
+  const closeMenus = (): void => {
+    setForceSlash(false);
+    setForceMention(false);
+    setMenuIndex(0);
+  };
+
+  /** Accepts a slash menu item: completes the command in the draft, never runs or sends. */
+  const acceptSlash = (id: string): void => {
+    opts.onDraftChange(completeSlashDraft(id, opts.draft()));
+    closeMenus();
+    opts.focusInput();
+  };
+
+  const runSlash = (id: string): void => {
+    const draft = opts.draft();
+    const arg =
+      draft.startsWith('/') && draft.includes(' ')
+        ? draft.slice(draft.indexOf(' ') + 1).trim()
+        : '';
+    const flow = buildFlowForSlashId(id);
+    if (flow !== null) {
+      opts.onBuildFlow?.(flow);
+      opts.onDraftChange('');
+    } else if (id === 'tangent') {
+      opts.onSpinDiscuss();
+    } else if (id === 'rename' && arg !== '') {
+      opts.onCommitRename(arg);
+    } else if (id === 'copy') {
+      opts.onCopyTranscript();
+    } else if (id === 'clear') {
+      opts.onDraftChange('');
+    }
+    if (draft.startsWith('/')) {
+      opts.onDraftChange('');
+    }
+    closeMenus();
+    opts.focusInput();
+  };
+
+  /**
+   * Submits the draft. Build-flow slash commands run locally and never reach the agent.
+   */
+  const submitDraft = (): void => {
+    const draft = opts.draft();
+    const flowCmd = flowSlashCommand(draft);
+    if (flowCmd !== null) {
+      opts.onFlowCommand?.(flowCmd);
+      opts.onDraftChange('');
+      closeMenus();
+      opts.focusInput();
+      return;
+    }
+    const decision = slashSubmitDecision(draft);
+    if (decision.kind === 'local') {
+      runSlash(decision.id);
+      return;
+    }
+    if (
+      (decision.kind === 'flow' || decision.kind === 'agent') &&
+      opts.onSlashSubmit !== undefined
+    ) {
+      opts.onSlashSubmit(decision, draft.trim());
+      opts.onDraftChange('');
+      closeMenus();
+      opts.focusInput();
+      return;
+    }
+    if (decision.kind === 'flow') {
+      runSlash(decision.id);
+      return;
+    }
+    if (opts.canSend()) {
+      opts.onSend();
+    }
+  };
+
+  const insertMention = (option: ComposerMentionOption): void => {
+    const handle = option.kind === 'agent' ? option.agent.handle : option.handle;
+    if (option.kind === 'file') {
+      setPickedFilePaths((prev) =>
+        prev.includes(option.file.path) ? prev : [...prev, option.file.path],
+      );
+    }
+    const current = opts.draft();
+    const match = /(?:^|\s)@([a-z0-9_.:/\\-]*)$/iu.exec(current);
+    let next: string;
+    if (match !== null) {
+      const prefixLen = current.length - (match[1]?.length ?? 0) - 1;
+      next = `${current.slice(0, prefixLen)}${handle} `;
+    } else {
+      const sep = current === '' || /\s$/u.test(current) ? '' : ' ';
+      next = `${current}${sep}${handle} `;
+    }
+    opts.onDraftChange(next);
+    closeMenus();
+    opts.focusInput();
+  };
+
+  const removePattern = (pattern: RegExp): void => {
+    opts.onDraftChange(opts.draft().replace(pattern, '').replace(/^\s+/u, ''));
+    opts.focusInput();
+  };
+
+  const removeMention = (agent: AgentMentionOption): void =>
+    removePattern(new RegExp(`\\s*${agent.handle}\\b`, 'giu'));
+
+  const removeFileMention = (filePath: string): void => {
+    const escaped = filePath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    removePattern(new RegExp(`\\s*@${escaped}(?=\\s|$|[.,;:])`, 'giu'));
+  };
+
+  const removeMCPMention = (serverName: string): void => {
+    const escaped = serverName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    removePattern(new RegExp(`\\s*@mcp:${escaped}(?=\\s|$|[.,;:])`, 'giu'));
+  };
+
+  const handleComposerKeyDown = (event: KeyboardEvent): void => {
+    const slashList = filteredSlash();
+    if (slashList.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : slashList.length - 1;
+        setMenuIndex((prev) => (prev + delta) % slashList.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const picked = slashList[menuIndex() % slashList.length];
+        if (picked !== undefined) {
+          // Enter/Tab in the menu only completes the command; the next Enter submits it.
+          acceptSlash(picked.id);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenus();
+        return;
+      }
+    }
+    const mentionList = filteredMentions();
+    if (mentionList.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : mentionList.length - 1;
+        setMenuIndex((prev) => (prev + delta) % mentionList.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const picked = mentionList[menuIndex() % mentionList.length];
+        if (picked !== undefined) {
+          insertMention(picked);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenus();
+        return;
+      }
+    }
+    if (event.key === 'Tab' && event.shiftKey) {
+      event.preventDefault();
+      opts.onAgentChange(cycleCanvasAgent(opts.agent()));
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      submitDraft();
+    }
+    if (event.key === 'Escape' && opts.sending()) {
+      event.preventDefault();
+      opts.onCancel();
+    }
+  };
+
+  return {
+    forceSlash,
+    setForceSlash,
+    forceMention,
+    setForceMention,
+    menuIndex,
+    setMenuIndex,
+    attachFiles,
+    handlePaste,
+    filteredSlash,
+    filteredMentions,
+    mentionedAgents,
+    mentionedMCPs,
+    mentionedFiles,
+    runSlash,
+    acceptSlash,
+    submitDraft,
+    insertMention,
+    removeMention,
+    removeFileMention,
+    removeMCPMention,
+    handleComposerKeyDown,
+  };
+}

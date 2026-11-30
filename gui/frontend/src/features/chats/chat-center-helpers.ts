@@ -1,0 +1,115 @@
+import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
+import {
+  ACP_THINKING_OPTIONS,
+  acpProviderLabel,
+  type CanvasACPDiscovery,
+  type CanvasACPProvider,
+  type CanvasACPSession,
+  type CanvasChatAgentId,
+  type ThinkingLevel,
+} from '../../types/canvas';
+
+export interface ScopedThoughtSummary {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+}
+
+export interface ChatCenterPaneProps {
+  readonly boardId: string | null;
+  readonly repoPath?: string | null;
+  readonly thoughtId?: string | null;
+  readonly sessionId: string | null;
+  readonly sessionTitle?: string | null;
+  readonly archived?: boolean;
+  readonly compact?: boolean;
+  /** Home chat: the empty state shows the Home suggestion prompts instead of scope-based starters. */
+  readonly homeMode?: boolean;
+  readonly scopeThoughtIds?: readonly string[];
+  readonly scopedThoughtsSummary?: readonly ScopedThoughtSummary[];
+  readonly initialAgent?: CanvasChatAgentId;
+  readonly onArchive?: (sessionId: string, archived: boolean) => void;
+  readonly onDelete?: (sessionId: string) => void;
+  readonly onRename?: (sessionId: string, title: string) => void | Promise<void>;
+  readonly onAutoTitle?: (sessionId: string, title: string) => void;
+  readonly onBoardMutated?: () => void;
+  readonly onOpenThought?: (thoughtId: string) => void;
+  readonly onSessionCreated: (boardId: string, session: CanvasACPSession) => void;
+  readonly onStreamingChange?: (sessionId: string, active: boolean) => void;
+  readonly onEventsSnapshot?: (
+    sessionId: string | null,
+    events: readonly AgentStreamEvent[],
+    streaming: boolean,
+  ) => void;
+  readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
+  readonly onActiveOutlineChange?: (anchorId: string | null) => void;
+}
+
+const TOKEN_K = 1000;
+const TOKEN_K10 = 10000;
+
+export function formatTokens(count: number): string {
+  if (count < TOKEN_K) {
+    return `${count}`;
+  }
+  if (count < TOKEN_K10) {
+    return `${(count / TOKEN_K).toFixed(1)}k`;
+  }
+  return `${Math.round(count / TOKEN_K)}k`;
+}
+
+export function normalizeThinkingLevel(value: string | null | undefined): ThinkingLevel {
+  const found = ACP_THINKING_OPTIONS.find((entry) => entry.value === (value ?? ''));
+  return found !== undefined ? found.value : 'auto';
+}
+
+export function thinkingForCard(card: CanvasACPDiscovery | undefined): ThinkingLevel {
+  if (card === undefined) {
+    return 'auto';
+  }
+  if (!card.thinking_enabled) {
+    return 'off';
+  }
+  return normalizeThinkingLevel(card.thinking_level);
+}
+
+export function providerLabel(value: CanvasACPProvider): string {
+  return acpProviderLabel(value);
+}
+
+export function focusComposerInput(): void {
+  const element = document.getElementById('chats-composer-input');
+  if (element instanceof HTMLTextAreaElement) {
+    element.focus();
+  }
+}
+
+export function buildStarterPrompts(scoped: readonly ScopedThoughtSummary[]): readonly string[] {
+  if (scoped.length > 0) {
+    const kind = (scoped[0]?.kind ?? '').toLowerCase();
+    if (kind === 'feature' || kind === 'spec') {
+      return [
+        'Review this feature and challenge missing edge cases or acceptance criteria',
+        'Split this feature into buildable, ordered tasks',
+        'Identify files and risks in the codebase before we build',
+      ];
+    }
+    if (kind === 'task' || kind === 'todo-draft') {
+      return [
+        'Clarify exact implementation steps and test plan for this task',
+        'Is this task small enough or should we split it further?',
+        'Find related symbols and constraints before building',
+      ];
+    }
+    return [
+      'Challenge this idea and ask 3 clarifying questions',
+      'Shape this into a concrete Feature with acceptance criteria',
+      'Propose a split into buildable tasks',
+    ];
+  }
+  return [
+    'Explain the current board and suggest next steps',
+    'Draft a spec for the selected thread',
+    'Find risks before we build this',
+  ];
+}
