@@ -24,8 +24,8 @@ func newSetupCmd() *cobra.Command {
 				Out:  cmd.OutOrStdout(),
 				InitRepo: func(repo string, apps []string) error {
 					return initer.Init(cmd.Context(), initer.Config{
-				RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: apps,
-			}, initer.Deps{
+						RepoPath: repo, Yes: cfg.Yes, DryRun: cfg.DryRun, Apps: apps,
+					}, initer.Deps{
 						Exec:  exec.OSRunner{},
 						Out:   cmd.OutOrStdout(),
 						Check: func(ctx context.Context) error { return nil }, // already set up

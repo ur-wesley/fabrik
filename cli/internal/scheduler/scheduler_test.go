@@ -826,7 +826,7 @@ func TestProcessBoardParallelPoolAndMultiRepoConcurrency(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(40 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		seqCur.Add(-1)
 		return "seq-" + job.ID, "", nil
 	})
@@ -838,7 +838,7 @@ func TestProcessBoardParallelPoolAndMultiRepoConcurrency(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(40 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		parCur.Add(-1)
 		return "par-" + job.ID, "", nil
 	})

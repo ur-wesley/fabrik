@@ -190,7 +190,8 @@ func ImportImproveAsRoot(ctx context.Context, boardID, improveID string,
 
 	refs := "[]"
 	if fp := strings.TrimSpace(it.FilePath); fp != "" {
-		if encoded, mErr := json.Marshal([]string{filepath.ToSlash(fp)}); mErr == nil {
+		normalized := strings.ReplaceAll(filepath.ToSlash(fp), "\\", "/")
+		if encoded, mErr := json.Marshal([]string{normalized}); mErr == nil {
 			refs = string(encoded)
 		}
 	}

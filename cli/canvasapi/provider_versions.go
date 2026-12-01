@@ -265,7 +265,7 @@ func detectInstallOrigin(resolvedPath string, runner exec.Runner) installOrigin 
 			p = realPath
 		}
 	}
-	lower := strings.ToLower(filepath.ToSlash(p))
+	lower := strings.ReplaceAll(strings.ToLower(filepath.ToSlash(p)), "\\", "/")
 	switch {
 	case strings.Contains(lower, "/winget/"):
 		return originWinGet

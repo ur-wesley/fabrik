@@ -39,7 +39,11 @@ func TestDefaultGlobalDirMigratesLegacyHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultGlobalDir: %v", err)
 	}
-	want := filepath.Join(cfg, AppDirName)
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	want := filepath.Join(cfgDir, AppDirName)
 	if filepath.Clean(got) != filepath.Clean(want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}

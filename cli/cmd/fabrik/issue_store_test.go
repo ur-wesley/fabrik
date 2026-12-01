@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
@@ -13,6 +14,7 @@ import (
 // SQLite issue store.
 func initIssueStore(t *testing.T, dir string) {
 	t.Helper()
+	t.Cleanup(export.CancelPendingForTest)
 	st, err := issuestore.Open(context.Background(), dir)
 	require.NoError(t, err)
 	require.NoError(t, st.Close())

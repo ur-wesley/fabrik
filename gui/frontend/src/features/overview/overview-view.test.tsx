@@ -5,6 +5,7 @@ import { render } from 'solid-js/web';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { buildMockProjectOverview } from '../../lib/api/mock/mock-workspace-overview';
+import { isMacPlatform } from '../../lib/hotkey-format';
 import { installNativeContextMenuSuppression } from '../../lib/native-context-menu';
 import { emptyNavTarget } from '../../lib/nav-history';
 import { queryClient } from '../../lib/query-client';
@@ -319,7 +320,7 @@ describe('OverviewView', () => {
       await flushMicrotasks();
       const text = host.textContent ?? '';
       expect(text).toContain('Welcome to Fabrik');
-      expect(text).toContain('Open Project (Ctrl+P)');
+      expect(text).toContain(isMacPlatform() ? 'Open Project (Cmd+P)' : 'Open Project (Ctrl+P)');
       expect(text).toContain('calplan');
     } finally {
       dispose();

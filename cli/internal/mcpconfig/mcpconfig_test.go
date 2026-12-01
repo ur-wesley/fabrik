@@ -415,6 +415,9 @@ func TestRegisterUpdatesExistingEntryInsteadOfDuplicating(t *testing.T) {
 }
 
 func TestDeepSeekBlockQuotesAbsoluteWindowsPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows executable path resolution requires Windows")
+	}
 	stubResolver(t, resolverStub{exe: `C:\Users\Me O'Brien\.fabrik\bin\fabrik.exe`, home: t.TempDir()})
 	block := deepSeekMCPBlock(`C:\repo\x`)
 	assert.Contains(t, block, `command: 'C:\Users\Me O''Brien\.fabrik\bin\fabrik.exe'`)

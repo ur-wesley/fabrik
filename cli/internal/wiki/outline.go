@@ -334,7 +334,7 @@ func knownOutlineFiles(facts *RepoFacts) func(path string) bool {
 	}
 	root := facts.RepoRoot
 	return func(p string) bool {
-		p = filepath.ToSlash(strings.TrimSpace(p))
+		p = strings.ReplaceAll(filepath.ToSlash(strings.TrimSpace(p)), "\\", "/")
 		if p == "" {
 			return false
 		}

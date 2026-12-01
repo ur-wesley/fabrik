@@ -25,6 +25,16 @@ async function flushUi(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 25));
 }
 
+async function waitUntil(cond: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitUntil timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 describe('Overview configurable sections & layout modes', () => {
   beforeEach(() => {
     resetOverviewLayoutStoreForTest();
@@ -89,10 +99,14 @@ describe('Overview configurable sections & layout modes', () => {
     );
 
     try {
-      await flushUi();
+      await waitUntil(() => capturedCtx !== undefined);
       expect(capturedCtx).toBeDefined();
       capturedCtx?.[1].setCurrentRepo('/test/repo');
-      await flushUi();
+      await waitUntil(
+        () =>
+          host.querySelector('[aria-label="Repository files"]') !== null &&
+          host.querySelector('[aria-label="Markdown document reader"]') !== null,
+      );
 
       // Default Classic mode places Repository files before Markdown document reader alongside About rail
       const filesEl = host.querySelector('[aria-label="Repository files"]');

@@ -30,9 +30,14 @@ func swap(exe, bin string) (string, error) {
 		}
 		return "", fmt.Errorf("stage new binary: %w", err)
 	}
-	// stale rollback from a previous run
-	if rmErr := os.Remove(old); rmErr != nil && !os.IsNotExist(rmErr) {
-		return "", rmErr
+	// stale rollback from a previous run (skip directories so Rename fails cleanly)
+	if st, lerr := os.Lstat(old); lerr == nil && !st.IsDir() {
+		if rmErr := os.Remove(old); rmErr != nil && !os.IsNotExist(rmErr) {
+			if cleanErr := os.Remove(staged); cleanErr != nil && !os.IsNotExist(cleanErr) {
+				return "", cleanErr
+			}
+			return "", rmErr
+		}
 	}
 	if err := os.Rename(exe, old); err != nil {
 		if rmErr := os.Remove(staged); rmErr != nil && !os.IsNotExist(rmErr) {

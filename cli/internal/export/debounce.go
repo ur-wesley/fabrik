@@ -21,9 +21,24 @@ type pendingExport struct {
 //nolint:gochecknoglobals // debounce state shared across saves by design.
 var (
 	exportMu      sync.Mutex
+	exportRunMu   sync.Mutex
 	exportPending *pendingExport
 	exportTimer   *time.Timer
 )
+
+// CancelPendingForTest stops any queued debounce export and waits for any
+// in-flight background export to finish before test temp-dir cleanup runs.
+func CancelPendingForTest() {
+	exportMu.Lock()
+	exportPending = nil
+	if exportTimer != nil {
+		exportTimer.Stop()
+		exportTimer = nil
+	}
+	exportMu.Unlock()
+	exportRunMu.Lock()
+	exportRunMu.Unlock() //nolint:staticcheck // barrier: wait for in-flight timer callback to exit
+}
 
 func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string, op string) error {
 	exportMu.Lock()
@@ -33,6 +48,8 @@ func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string,
 		exportTimer.Stop()
 	}
 	exportTimer = time.AfterFunc(exportDebounce, func() {
+		exportRunMu.Lock()
+		defer exportRunMu.Unlock()
 		exportMu.Lock()
 		p := exportPending
 		exportPending = nil

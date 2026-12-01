@@ -67,7 +67,11 @@ func TestListenNoteHTTPNotifiesSSE(t *testing.T) {
 	srv, err := listen.NewServer("127.0.0.1:0", cfgPath, listenIssueAPI{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, srv.Close()) }()
-	go func() { if serveErr := srv.Serve(); serveErr != nil { t.Logf("listen serve ended: %v", serveErr) } }()
+	go func() {
+		if serveErr := srv.Serve(); serveErr != nil {
+			t.Logf("listen serve ended: %v", serveErr)
+		}
+	}()
 
 	cfg := srv.Config()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, cfg.URL, nil)

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
+import { isMacPlatform } from '../../lib/hotkey-format';
 import { isHotkeyRecording, setHotkeyRecording } from '../../lib/hotkeys';
 import { resetHotkeyPrefsStoreForTest, useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { ShortcutsPane } from './shortcuts-pane';
@@ -136,7 +137,12 @@ describe('ShortcutsPane interactive recorder', () => {
         '[data-testid="hotkey-record-workspace.dropDrawer"]',
       );
       dropBtn?.click();
-      dispatchKey({ key: 'p', code: 'KeyP', ctrlKey: true });
+      dispatchKey({
+        key: 'p',
+        code: 'KeyP',
+        metaKey: isMacPlatform(),
+        ctrlKey: !isMacPlatform(),
+      });
       await Promise.resolve();
 
       expect(store.bindingFor('workspace.dropDrawer')).toBe('Mod+P');

@@ -9,9 +9,14 @@ import {
   useNotificationCenter,
 } from './notification-center-store';
 
-const flushAsync = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
+const waitUntil = async (cond: () => boolean, timeoutMs = 2000): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitUntil timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 };
 
 describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
@@ -32,7 +37,10 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
       screen: 'tracker',
       jobId: 'j-1',
     });
-    await flushAsync();
+    await waitUntil(() => {
+      const first = store.items()[0];
+      return first !== undefined && !first.id.startsWith('tmp-cn-');
+    });
 
     const addedKeys = Object.keys(localStorage).filter((k) => !keysBefore.has(k));
     expect(addedKeys.filter((k) => k.includes('notif'))).toEqual([]);

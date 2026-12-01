@@ -6,6 +6,7 @@ import { getHotkeyPrefsStore, resetHotkeyPrefsStoreForTest } from '../../../stor
 import { Kbd } from './kbd';
 
 const mod = (): string => (isMacPlatform() ? '⌘' : 'Ctrl');
+const shift = (): string => (isMacPlatform() ? '⇧' : 'Shift');
 
 function mount(view: () => unknown): { host: HTMLElement; dispose: () => void } {
   const host = document.createElement('div');
@@ -49,7 +50,7 @@ describe('Kbd', () => {
   test('cap variant renders one kbd per key', () => {
     const { host, dispose } = mount(() => <Kbd combo="Mod+Shift+P" />);
     try {
-      expect(caps(host)).toEqual([mod(), 'Shift', 'P']);
+      expect(caps(host)).toEqual([mod(), shift(), 'P']);
       expect(host.querySelector('kbd')?.className).toContain('rounded-control');
     } finally {
       dispose();
@@ -92,7 +93,7 @@ describe('Kbd', () => {
     try {
       expect(caps(host)).toEqual([mod(), 'P']);
       store.setBinding('workspace.projectPicker', 'Mod+Shift+O');
-      expect(caps(host)).toEqual([mod(), 'Shift', 'O']);
+      expect(caps(host)).toEqual([mod(), shift(), 'O']);
     } finally {
       dispose();
     }
