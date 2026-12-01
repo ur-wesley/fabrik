@@ -30,12 +30,7 @@ func findExecutable(candidates ...string) (string, bool) {
 
 // DetectShells returns shell profiles available on the current OS.
 func DetectShells() []ShellProfile {
-	var profiles []ShellProfile
-	if runtime.GOOS == "windows" {
-		profiles = detectWindowsShells()
-	} else {
-		profiles = detectUnixShells()
-	}
+	profiles := detectPlatformShells()
 	hasDefault := false
 	for i := range profiles {
 		if profiles[i].Available && !hasDefault {

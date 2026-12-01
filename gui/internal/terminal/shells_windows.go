@@ -1,3 +1,5 @@
+//go:build windows
+
 package terminal
 
 import (
@@ -13,7 +15,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
-func detectWindowsShells() []ShellProfile {
+func detectPlatformShells() []ShellProfile {
 	var out []ShellProfile
 	if cmd, ok := findExecutable("pwsh.exe", "pwsh"); ok {
 		out = append(out, ShellProfile{

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package terminal
 
 import (
@@ -6,7 +8,7 @@ import (
 	"strings"
 )
 
-func detectUnixShells() []ShellProfile {
+func detectPlatformShells() []ShellProfile {
 	var out []ShellProfile
 	seenCmd := make(map[string]bool)
 	add := func(id, label, icon string, candidates ...string) {

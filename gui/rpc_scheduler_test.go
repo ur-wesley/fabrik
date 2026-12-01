@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
@@ -312,9 +313,17 @@ func TestSchedulerParallelEnqueueAndBoardPauseResumeRPC(t *testing.T) {
 	if err := app.Scheduler.ProcessBoard(b.ID); err != nil {
 		t.Fatalf("ProcessBoard: %v", err)
 	}
-	got, opErr := app.Scheduler.GetQueueJob(jPar.ID)
-	if opErr != nil || got.Status != "done" {
-		t.Fatalf("expected parallel improve job done, got %+v (%v)", got, opErr)
+	var got *CanvasQueueJob
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, opErr = app.Scheduler.GetQueueJob(jPar.ID)
+		if opErr == nil && got.Status == "done" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected parallel improve job done, got %+v (%v)", got, opErr)
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 	if eventCount(mu, counts, CanvasEventQueueUpdated) == 0 {
 		t.Errorf("expected queue updated events")

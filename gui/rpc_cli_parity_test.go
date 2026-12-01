@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -323,27 +325,40 @@ func TestParityMemoryEndpointsParseRealRepo(t *testing.T) {
 }
 
 func TestParityRepoDiscovery(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "fabrik")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755); err != nil {
+		t.Fatalf("mkdir .fabrik: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".fabrik", "issues.db"), []byte("stub"), 0o644); err != nil {
+		t.Fatalf("write issues.db: %v", err)
+	}
+	emptyDir := t.TempDir()
+
 	app := NewApp(nil)
-	if !app.Workspace.IsFabrikRepo(`C:\Arbeit\fabrik`) {
-		t.Error("expected C:\\Arbeit\\fabrik to be a fabrik repo")
+	if !app.Workspace.IsFabrikRepo(repo) {
+		t.Errorf("expected %s to be a fabrik repo", repo)
 	}
-	if !app.Workspace.IsGitRepo(`C:\Arbeit\fabrik`) {
-		t.Error("expected C:\\Arbeit\\fabrik to be a git repo")
+	if !app.Workspace.IsGitRepo(repo) {
+		t.Errorf("expected %s to be a git repo", repo)
 	}
-	if app.Workspace.IsFabrikRepo(`C:\Windows\Temp`) {
-		t.Error("did not expect temp dir to be a fabrik repo")
+	if app.Workspace.IsFabrikRepo(emptyDir) {
+		t.Error("did not expect empty temp dir to be a fabrik repo")
 	}
-	repos, err := app.Workspace.DiscoverRepos(`C:\Arbeit\fabrik`)
+	repos, err := app.Workspace.DiscoverRepos(repo)
 	if err != nil {
 		t.Fatalf("DiscoverRepos: %v", err)
 	}
 	if len(repos) == 0 {
 		t.Fatal("expected at least the root repo")
 	}
-	if repos[0].Path != `C:\Arbeit\fabrik` {
-		t.Errorf("expected root first, got %s", repos[0].Path)
+	if repos[0].Path != repo {
+		t.Errorf("expected root first (%s), got %s", repo, repos[0].Path)
 	}
-	st := app.Workspace.LiveStatus(`C:\Arbeit\fabrik`)
+	st := app.Workspace.LiveStatus(repo)
 	if st.LastOk == "" {
 		t.Errorf("expected last_ok from issues.db mtime: %+v", st)
 	}
