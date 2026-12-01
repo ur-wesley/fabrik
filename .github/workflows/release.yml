@@ -216,7 +216,7 @@ jobs:
           fi
           for dir in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
             if [ -x "$dir/makensis.exe" ]; then
-              echo "$dir" >> "$GITHUB_PATH"
+              cygpath -w "$dir" >> "$GITHUB_PATH"
               break
             fi
           done
@@ -268,11 +268,13 @@ jobs:
         if: matrix.os_key == 'linux'
         working-directory: gui
         env:
+          GOARCH: ${{ matrix.arch }}
           GIT_COMMITTER_NAME: Fabrik
           GIT_COMMITTER_EMAIL: noreply@github.com
         run: |
           mkdir -p ../dist
-          wails3 task linux:create:appimage linux:create:deb ARCH=amd64
+          wails3 task linux:create:appimage ARCH=${{ matrix.arch }}
+          wails3 task linux:create:deb ARCH=${{ matrix.arch }}
           cp bin/fabrik-gui ../dist/fabrik-gui-linux-amd64
           cp bin/fabrik-gui*.AppImage ../dist/fabrik-gui-linux-amd64.AppImage
           cp bin/fabrik-gui*.deb ../dist/fabrik-gui-linux-amd64.deb
