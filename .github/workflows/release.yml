@@ -214,6 +214,12 @@ jobs:
           if ! command -v makensis >/dev/null 2>&1; then
             choco install nsis -y
           fi
+          for dir in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+            if [ -x "$dir/makensis.exe" ]; then
+              echo "$dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
 
       - name: verify frontend (guard, typecheck, check, test, build)
         working-directory: gui/frontend

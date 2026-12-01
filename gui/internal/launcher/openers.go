@@ -128,27 +128,30 @@ func OpenSystemDefault(absPath string) error {
 	if strings.ContainsAny(trimmed, "\r\n\x00") {
 		return errors.New("invalid control characters in path")
 	}
-	switch runtime.GOOS {
-	case "windows":
-		if safeURL, urlErr := ValidateExternalURL(trimmed); urlErr == nil {
-			return openSystemDefaultWindows(safeURL)
-		}
+	target := ""
+	if safeURL, urlErr := ValidateExternalURL(trimmed); urlErr == nil {
+		target = safeURL
+	} else {
 		if _, statErr := os.Stat(trimmed); statErr != nil {
 			return statErr
 		}
-		return openSystemDefaultWindows(filepath.Clean(trimmed))
+		target = filepath.Clean(trimmed)
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return openSystemDefaultWindows(target)
 	case "darwin":
 		path, ok := LookupOnPath("open")
 		if !ok {
 			return errors.New("open not found")
 		}
-		return LaunchDetachedCommand(path, []string{trimmed})
+		return LaunchDetachedCommand(path, []string{target})
 	default:
 		path, ok := LookupOnPath("xdg-open")
 		if !ok {
 			return errors.New("xdg-open not found")
 		}
-		return LaunchDetachedCommand(path, []string{trimmed})
+		return LaunchDetachedCommand(path, []string{target})
 	}
 }
 

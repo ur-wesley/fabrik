@@ -278,13 +278,17 @@ func TestLaunchValidation(t *testing.T) {
 func TestLaunchDetachedTracked(t *testing.T) {
 	mgr, _ := newLaunchTestManager()
 	cmdTarget, cmdArgs := shellEchoTarget()
+	inlineTarget := cmdTarget + " /C echo token=secret123"
+	if runtime.GOOS != "windows" {
+		inlineTarget = cmdTarget + " -c '" + cmdArgs[1] + "'"
+	}
 
 	// Detached + TrackProcess still streams logs cleanly.
 	done2 := make(chan struct{})
 	logs2Count := 0
 	res2, err := mgr.LaunchSingle(context.Background(), LaunchRequest{
 		Kind:         KindCLI,
-		Target:       cmdTarget + " " + strings.Join(cmdArgs, " "),
+		Target:       inlineTarget,
 		Detached:     true,
 		TrackProcess: true,
 		Secrets:      []string{"secret123"},
@@ -347,6 +351,11 @@ func TestLogEncodingAndStripANSI(t *testing.T) {
 }
 
 func TestSnapshotListeningPortsByPIDTree(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		if _, err := os.Stat("/proc/net/tcp"); err != nil {
+			t.Skip("TCP listener port snapshot requires /proc/net/tcp on Unix")
+		}
+	}
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("net.Listen failed: %v", err)
