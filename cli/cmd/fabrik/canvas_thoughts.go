@@ -72,7 +72,7 @@ func newCanvasThoughtCreateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(title) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas thought create --board BID [--branch BR] " +
+					"fabrik: usage: fabrik canvas thought create --board BID [--branch BR] "+
 						"[--parent TID] [--x X --y Y] --kind K --title T [--body B]"))
 			}
 			t, err := canvasstore.CreateThought(cmd.Context(), board, canvasstore.ThoughtInput{
@@ -119,7 +119,7 @@ func newCanvasThoughtUpdateCmd() *cobra.Command {
 			id = strings.TrimSpace(id)
 			if id == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas thought update " +
+					"fabrik: usage: fabrik canvas thought update "+
 						"--id ID [--kind K] [--title T] [--body B]"))
 			}
 			cur, err := canvasstore.GetThought(cmd.Context(), id)
@@ -203,7 +203,7 @@ func newCanvasThoughtSplitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(partsJSON) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					`fabrik: usage: fabrik canvas thought split --thought TID ` +
+					`fabrik: usage: fabrik canvas thought split --thought TID `+
 						`--parts '[{"kind":"idea","title":"A"}]'`))
 			}
 			var parts []canvasthink.SplitPart

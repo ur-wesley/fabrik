@@ -308,7 +308,7 @@ func probeAntigravityUsage(ctx context.Context, runner exec.Runner, bin string, 
 	}
 	if u.Authenticated && os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE") == "" {
 		if _, isOS := runner.(exec.OSRunner); isOS {
-			if tok, expired := readAntigravityAccessToken(); tok == "" || expired {
+			if tok, expired := readAntigravityAccessToken(ctx); tok == "" || expired {
 				mc, mcancel := context.WithTimeout(ctx, usageProbeTimeout)
 				//nolint:errcheck,gosec // best-effort: refresh attempt; failure surfaces as missing quota below.
 				runner.Run(mc, bin, "models")

@@ -32,13 +32,34 @@ func setupBoard(t *testing.T) (context.Context, string, string) {
 	return ctx, b.ID, dir
 }
 
+// repoRootForTest returns store.RepoRoot(wd) when an issues.db exists, or walks
+// up to the repo checkout root (.git / .fabrik) so tests pass on clean CI clones.
+func repoRootForTest(wd string) (string, bool) {
+	if root, ok := store.RepoRoot(wd); ok {
+		return root, true
+	}
+	dir := filepath.Clean(wd)
+	for {
+		for _, marker := range []string{".git", ".fabrik"} {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				return dir, true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
 // issuesSnapshot records the repo issues.db state so tests can prove think
 // ops never touch tickets. Returns path + stat (nil stat when absent).
 func issuesSnapshot(t *testing.T) (string, os.FileInfo) {
 	t.Helper()
 	wd, err := os.Getwd()
 	require.NoError(t, err)
-	root, ok := store.RepoRoot(wd)
+	root, ok := repoRootForTest(wd)
 	require.True(t, ok, "test must run inside the fabrik repo")
 	path := store.IssuesDBPath(root)
 	fi, err := os.Stat(path)

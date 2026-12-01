@@ -9,10 +9,13 @@ import (
 	"time"
 )
 
-func readSystemAntigravityKeyring() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func readSystemAntigravityKeyring(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "security", "find-generic-password", "-s", "gemini:antigravity", "-a", "antigravity", "-w").Output()
+	cmd := exec.CommandContext(
+		ctx, "security", "find-generic-password", "-s", "gemini:antigravity", "-a", "antigravity", "-w",
+	)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

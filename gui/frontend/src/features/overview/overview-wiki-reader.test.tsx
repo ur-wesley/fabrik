@@ -231,7 +231,11 @@ describe('OverviewWikiReader', () => {
     );
 
     try {
-      await flushUi();
+      await waitUntil(() =>
+        Array.from(host.querySelectorAll('button')).some((b) =>
+          (b.textContent ?? '').includes('Outdated'),
+        ),
+      );
       const chip = Array.from(host.querySelectorAll('button')).find((b) =>
         (b.textContent ?? '').includes('Outdated'),
       );
@@ -263,7 +267,7 @@ describe('OverviewWikiReader', () => {
     );
 
     try {
-      await flushUi();
+      await waitUntil(() => buttonByText(host, 'Rebuild') !== undefined);
       expect(buttonByText(host, 'Rebuild')).toBeDefined();
       await startBuildViaPopover(host);
 
@@ -1082,6 +1086,10 @@ describe('OverviewWikiReader search keyboard', () => {
     );
 
     try {
+      await waitUntil(
+        () =>
+          activePage()?.slug === 'index' && readSpy.mock.calls.some((c) => c[1] === 'architecture'),
+      );
       await flushUi();
       const input = host.querySelector<HTMLInputElement>('[aria-label="Search wiki"]');
       if (input === null) {

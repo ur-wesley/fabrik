@@ -80,7 +80,7 @@ func newCanvasPromotePlanCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(winner) == "" || strings.TrimSpace(epic) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas promote plan " +
+					"fabrik: usage: fabrik canvas promote plan "+
 						"--board BID --winner BR --epic TITLE --features JSON"))
 			}
 			spec, err := parsePromoteSpec(epic, epicBody, epicThought, features, disagree, true)
@@ -118,7 +118,7 @@ func newCanvasPromoteRunCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(winner) == "" || strings.TrimSpace(epic) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas promote run --board BID --winner BR " +
+					"fabrik: usage: fabrik canvas promote run --board BID --winner BR "+
 						"--epic TITLE --features JSON [--dry-run]"))
 			}
 			spec, err := parsePromoteSpec(epic, epicBody, epicThought, features, disagree, dryRun)
@@ -174,7 +174,7 @@ func newCanvasChatSendCmd() *cobra.Command {
 			if strings.TrimSpace(board) == "" || strings.TrimSpace(provider) == "" ||
 				strings.TrimSpace(model) == "" || strings.TrimSpace(message) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas chat send " +
+					"fabrik: usage: fabrik canvas chat send "+
 						"--board BID --provider P --model M --message MSG"))
 			}
 			return runCanvasChatSend(cmd, board, provider, model, message, scope)
@@ -289,7 +289,7 @@ func newCanvasHandoffCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas handoff --thought TID " +
+					"fabrik: usage: fabrik canvas handoff --thought TID "+
 						"[--provider opencode|cursor|antigravity] [--model M] [--dry-run] [--execute]"))
 			}
 			if execute {

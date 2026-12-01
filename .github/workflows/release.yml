@@ -92,7 +92,7 @@ jobs:
           - { runner: windows-latest, goos: windows, goarch: amd64, ext: .exe, suffix: windows-amd64, npmDir: fabrik-win32-x64, npmBin: fabrik.exe }
           - { runner: ubuntu-latest, goos: linux, goarch: amd64, ext: "", suffix: linux-amd64, npmDir: fabrik-linux-x64, npmBin: fabrik }
           - { runner: ubuntu-24.04-arm, goos: linux, goarch: arm64, ext: "", suffix: linux-arm64, npmDir: fabrik-linux-arm64, npmBin: fabrik }
-          - { runner: macos-14, goos: darwin, goarch: arm64, ext: "", suffix: darwin-arm64, npmDir: fabrik-darwin-arm64, npmBin: fabrik }
+          - { runner: macos-15, goos: darwin, goarch: arm64, ext: "", suffix: darwin-arm64, npmDir: fabrik-darwin-arm64, npmBin: fabrik }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -164,7 +164,7 @@ jobs:
       matrix:
         include:
           - { runner: windows-latest, os_key: windows, arch: amd64 }
-          - { runner: macos-14, os_key: darwin, arch: arm64 }
+          - { runner: macos-15, os_key: darwin, arch: arm64 }
           - { runner: ubuntu-latest, os_key: linux, arch: amd64 }
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -187,7 +187,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           # Pinned to the version used locally; bump deliberately, not via "latest".
-          bun-version: "1.4.4"  # keep in sync with gui/frontend/package.json packageManager
+          bun-version: "1.4.5"  # keep in sync with gui/frontend/package.json packageManager
 
       - name: cache bun dependencies
         uses: actions/cache@v4

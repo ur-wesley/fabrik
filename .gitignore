@@ -5,6 +5,7 @@ node_modules/
 dist/
 bun.lock
 *.d.ts
+!gui/frontend/src/vite-env.d.ts
 .graphify/
 .graphify-out/
 /fabrik

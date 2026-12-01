@@ -174,7 +174,7 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas decide classify " +
+					"fabrik: usage: fabrik canvas decide classify "+
 						"--thought TID [--model local|jev|gemini-decision-1]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
@@ -217,7 +217,7 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas decide score " +
+					"fabrik: usage: fabrik canvas decide score "+
 						"--thought TID [--model jev|gemini-decision-1] [--options JSON]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
@@ -280,7 +280,7 @@ func newCanvasDecideUpsertCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(optionsJSON) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas decide upsert --thought TID --options JSON " +
+					"fabrik: usage: fabrik canvas decide upsert --thought TID --options JSON "+
 						"[--criteria JSON] [--reversibility R] [--confidence N] [--wb JSON]"))
 			}
 			var criteria []canvasdecide.Criterion
@@ -339,7 +339,7 @@ func newCanvasDecideCommitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(thought) == "" || strings.TrimSpace(branch) == "" {
 				return canvasErr(cmd, clierr.Usage(
-					"fabrik: usage: fabrik canvas decide commit " +
+					"fabrik: usage: fabrik canvas decide commit "+
 						"--thought TID --branch BR [--disagree T] [--by U]"))
 			}
 			res, err := canvasdecide.CommitDecision(cmd.Context(), canvasdecide.CommitInput{

@@ -115,9 +115,9 @@ function main() {
   const guiFrontendPkg = readJson(guiFrontendPkgPath);
   ensureVersion("gui/frontend/package.json", guiFrontendPkg);
 
-  const textWrites = [];
+  const textWrites = new Map();
   function syncRegex(label, filePath, re, buildLine) {
-    const raw = fs.readFileSync(filePath, "utf8");
+    const raw = textWrites.get(filePath) ?? fs.readFileSync(filePath, "utf8");
     const m = raw.match(re);
     if (!m) {
       problems.push(`${label}: expected version pattern not found`);
@@ -126,7 +126,7 @@ function main() {
     if (m[2] !== sourceVersion) {
       problems.push(`${label}: ${m[2]} != ${sourceVersion}`);
       const next = raw.replace(re, (_, prefix, _ver, suffix) => buildLine(prefix, sourceVersion, suffix));
-      textWrites.push({ path: filePath, content: next });
+      textWrites.set(filePath, next);
       updates.push(label);
     }
   }
@@ -237,7 +237,7 @@ function main() {
   if (guiWindowsInfoDirty) {
     fs.writeFileSync(guiWindowsInfoPath, JSON.stringify(guiWindowsInfo, null, "\t"));
   }
-  for (const { path: p, content } of textWrites) {
+  for (const [p, content] of textWrites) {
     fs.writeFileSync(p, content);
   }
   for (const { path: p, pkg } of platPkgs) writeJson(p, pkg);

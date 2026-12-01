@@ -3,6 +3,7 @@
 package canvasapi
 
 import (
+	"context"
 	"syscall"
 	"unsafe"
 
@@ -32,7 +33,7 @@ var (
 	procCredFree = advapi32DLL.NewProc("CredFree")
 )
 
-func readSystemAntigravityKeyring() string {
+func readSystemAntigravityKeyring(_ context.Context) string {
 	targetPtr, err := syscall.UTF16PtrFromString("gemini:antigravity")
 	if err != nil {
 		return ""

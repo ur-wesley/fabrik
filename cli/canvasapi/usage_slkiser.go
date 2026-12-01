@@ -1121,7 +1121,7 @@ func parseAntigravityTokenJSON(raw string) (accessToken string, expired bool) {
 	return tok, false
 }
 
-func readAntigravityAccessToken() (string, bool) {
+func readAntigravityAccessToken(ctx context.Context) (string, bool) {
 	if p := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")); p != "" {
 		//nolint:gosec // G304: path comes from explicit env config, not user input.
 		b, err := os.ReadFile(p)
@@ -1130,7 +1130,7 @@ func readAntigravityAccessToken() (string, bool) {
 		}
 		return parseAntigravityTokenJSON(string(b))
 	}
-	raw := readSystemAntigravityKeyring()
+	raw := readSystemAntigravityKeyring(ctx)
 	return parseAntigravityTokenJSON(raw)
 }
 
@@ -1220,7 +1220,7 @@ func probeAntigravityQuotaNative(ctx context.Context, acpProviders []ProviderUsa
 	if !ok || !ag.Enabled || !ag.Installed || !ag.Authenticated {
 		return QuotaProvider{}, false
 	}
-	tok, expired := readAntigravityAccessToken()
+	tok, expired := readAntigravityAccessToken(ctx)
 	if tok == "" || expired {
 		return QuotaProvider{}, false
 	}

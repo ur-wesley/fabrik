@@ -15,6 +15,16 @@ async function flushMicrotasks(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 15));
 }
 
+async function waitUntil(cond: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitUntil timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 describe('WorkspaceLauncherActionsTab stack editor', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -119,7 +129,11 @@ describe('WorkspaceLauncherActionsTab stack editor', () => {
       host,
     );
     try {
-      await flushMicrotasks();
+      await waitUntil(
+        () =>
+          (host.textContent ?? '').includes('Mock started HEDAS-API.exe') &&
+          (host.textContent ?? '').includes('Mock started logger'),
+      );
       expect(host.textContent).toContain('Mock started HEDAS-API.exe');
       expect(host.textContent).toContain('Mock started logger');
 
@@ -128,7 +142,7 @@ describe('WorkspaceLauncherActionsTab stack editor', () => {
       );
       expect(loggerPill).toBeDefined();
       loggerPill?.click();
-      await flushMicrotasks();
+      await waitUntil(() => !(host.textContent ?? '').includes('Mock started HEDAS-API.exe'));
 
       expect(host.textContent).toContain('Mock started logger');
       expect(host.textContent).not.toContain('Mock started HEDAS-API.exe');
@@ -207,7 +221,11 @@ describe('WorkspaceLauncherActionsTab stack editor', () => {
       host,
     );
     try {
-      await flushMicrotasks();
+      await waitUntil(
+        () =>
+          (host.textContent ?? '').includes('VITE v8.2.1') &&
+          (host.textContent ?? '').includes('PID 111328'),
+      );
       expect(host.textContent).toContain('VITE v8.2.1');
       expect(host.textContent).toContain('http://localhost:8888/');
       expect(host.textContent).not.toContain('\u001b');
