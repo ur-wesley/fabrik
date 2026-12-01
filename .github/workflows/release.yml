@@ -197,16 +197,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: install wails3 CLI
-        run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
       - name: install Linux build dependencies
         if: matrix.os_key == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev rpm desktop-file-utils libfuse2
+
+      - name: install wails3 CLI
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: install Windows NSIS
         if: matrix.os_key == 'windows'
@@ -215,7 +215,7 @@ jobs:
             choco install nsis -y
           fi
 
-      - name: verify frontend (guard, typecheck, check, test)
+      - name: verify frontend (guard, typecheck, check, test, build)
         working-directory: gui/frontend
         run: |
           bun install --frozen-lockfile
@@ -223,6 +223,7 @@ jobs:
           bun run typecheck
           bun run check
           bun test
+          bun run build
 
       - name: verify Go backend (vet, test)
         working-directory: gui

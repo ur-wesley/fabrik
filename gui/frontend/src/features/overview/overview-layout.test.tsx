@@ -37,10 +37,12 @@ async function waitUntil(cond: () => boolean, timeoutMs = 3000): Promise<void> {
 
 describe('Overview configurable sections & layout modes', () => {
   beforeEach(() => {
+    localStorage.clear();
     resetOverviewLayoutStoreForTest();
   });
 
   afterEach(() => {
+    localStorage.clear();
     resetOverviewLayoutStoreForTest();
   });
 
@@ -99,9 +101,10 @@ describe('Overview configurable sections & layout modes', () => {
     );
 
     try {
-      await waitUntil(() => capturedCtx !== undefined);
+      await flushUi();
       expect(capturedCtx).toBeDefined();
       capturedCtx?.[1].setCurrentRepo('/test/repo');
+      capturedCtx?.[1].openOverview?.('code');
       await waitUntil(
         () =>
           host.querySelector('[aria-label="Repository files"]') !== null &&
