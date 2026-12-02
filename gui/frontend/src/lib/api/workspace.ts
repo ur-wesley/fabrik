@@ -1,12 +1,7 @@
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { Browser } from '@wailsio/runtime';
-import {
-  DesktopService,
-  GitService,
-  WorkspaceService,
-} from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { DesktopService, FilesService, GitService, WorkspaceService } from './services.gen';
 import type {
-  DesktopNotificationRequest,
   EditorInfo,
   FilePreview,
   GitDiffSnapshot,
@@ -22,6 +17,7 @@ import type {
   CLIStatus,
   DirectorySuggestions,
   LiveStatus,
+  MCPHostRegistration,
   ProjectOverview,
   RTKGainSummary,
   RTKStatus,
@@ -54,8 +50,6 @@ import {
   type WikiStartBuildOptions,
   type WikiStatusResult,
 } from './wiki';
-
-export type DesktopNotificationPayload = DesktopNotificationRequest;
 
 export { WIKI_EVENT_BUILD_PROGRESS };
 export type {
@@ -376,7 +370,7 @@ export const workspaceApi = {
     return callResult<FilePreview>(
       async () =>
         requireNonNull(
-          await DesktopService.PreviewRepoFile(repoPath, fileRef, focusLine),
+          await FilesService.PreviewRepoFile(repoPath, fileRef, focusLine),
           'PreviewRepoFile',
         ),
       'PreviewRepoFile',
@@ -387,7 +381,7 @@ export const workspaceApi = {
   readRepoFile(repoPath: string, fileRef: string): ResultAsync<RepoFileContent, Error> {
     return callResult<RepoFileContent>(
       async () =>
-        requireNonNull(await DesktopService.ReadRepoFile(repoPath, fileRef), 'ReadRepoFile'),
+        requireNonNull(await FilesService.ReadRepoFile(repoPath, fileRef), 'ReadRepoFile'),
       'ReadRepoFile',
       () => WORKSPACE_MOCK_HANDLERS.ReadRepoFile([repoPath, fileRef]),
     );
@@ -397,7 +391,7 @@ export const workspaceApi = {
     return callResult<RepoBinaryContent>(
       async () =>
         requireNonNull(
-          await DesktopService.ReadRepoBinaryFile(repoPath, fileRef),
+          await FilesService.ReadRepoBinaryFile(repoPath, fileRef),
           'ReadRepoBinaryFile',
         ),
       'ReadRepoBinaryFile',
@@ -407,17 +401,10 @@ export const workspaceApi = {
 
   existingRepoFiles(repoPath: string, fileRefs: readonly string[]): ResultAsync<string[], Error> {
     return callResult<string[]>(
-      async () => (await DesktopService.ExistingRepoFiles(repoPath, [...fileRefs])) ?? [],
+      async () => (await FilesService.ExistingRepoFiles(repoPath, [...fileRefs])) ?? [],
       'ExistingRepoFiles',
       () => WORKSPACE_MOCK_HANDLERS.ExistingRepoFiles([repoPath, fileRefs]),
     );
-  },
-
-  notifyOS(req: DesktopNotificationPayload): ResultAsync<boolean, Error> {
-    if (!isWailsRuntime()) {
-      return fromPromise(Promise.resolve(false), toApiError);
-    }
-    return callResult<boolean>(() => DesktopService.NotifyOS(req), 'NotifyOS');
   },
 
   gitGetDiff(
@@ -506,6 +493,25 @@ export const workspaceApi = {
         return true;
       })(),
       toApiError,
+    );
+  },
+
+  getMCPHostStatus(repoPath: string): ResultAsync<readonly MCPHostRegistration[], Error> {
+    return callResult<readonly MCPHostRegistration[]>(
+      async () => (await WorkspaceService.GetMCPHostStatus(repoPath)) ?? [],
+      'GetMCPHostStatus',
+      () => WORKSPACE_MOCK_HANDLERS.GetMCPHostStatus([repoPath]),
+    );
+  },
+
+  registerFabrikMCP(
+    selectedApps: readonly string[],
+    repoPath: string,
+  ): ResultAsync<readonly MCPHostRegistration[], Error> {
+    return callResult<readonly MCPHostRegistration[]>(
+      async () => (await WorkspaceService.RegisterFabrikMCP([...selectedApps], repoPath)) ?? [],
+      'RegisterFabrikMCP',
+      () => WORKSPACE_MOCK_HANDLERS.RegisterFabrikMCP([selectedApps, repoPath]),
     );
   },
 

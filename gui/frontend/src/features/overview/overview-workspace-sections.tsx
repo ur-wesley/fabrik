@@ -1,7 +1,9 @@
 import { issueStatusTone, toneTextClass } from '../../lib/status-tone';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { For, Show, type JSX } from 'solid-js';
 import { RichMarkdown } from '../../components/markdown/rich-markdown';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
 import { SectionLabel } from '../../components/ui/section-label';
@@ -105,14 +107,10 @@ export function OverviewAboutSection(props: OverviewSectionProps): JSX.Element {
       <Show when={(ov()?.config.apps.length ?? 0) > 0 || (ov()?.config.agent ?? '') !== ''}>
         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
           <Show when={(ov()?.config.agent ?? '') !== ''}>
-            <span class="rounded-pill bg-accent/12 px-2 py-0.5 text-meta font-medium text-accent-text">
-              {ov()?.config.agent}
-            </span>
+            <Badge variant="info">{ov()?.config.agent}</Badge>
           </Show>
           <For each={ov()?.config.apps ?? []}>
-            {(app) => (
-              <span class="rounded-pill bg-panel px-2 py-0.5 text-meta text-muted">{app}</span>
-            )}
+            {(app) => <Badge variant="neutral">{app}</Badge>}
           </For>
         </div>
       </Show>
@@ -261,14 +259,16 @@ export function OverviewProjectsSection(props: OverviewSectionProps): JSX.Elemen
     <section class={cn('flex flex-col gap-2 py-4 first:pt-0', props.class)}>
       <div class="flex items-center justify-between gap-2">
         <SectionLabel as="h2">Projects ({projectCountTotal(props.ctrl)})</SectionLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => props.ctrl.handleBrowseFolder()}
-          class="text-accent-text hover:underline"
-        >
-          Browse…
-        </Button>
+        <Show when={isLocalEnv()}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => props.ctrl.handleBrowseFolder()}
+            class="text-accent-text hover:underline"
+          >
+            Browse…
+          </Button>
+        </Show>
       </div>
 
       <div class="tnum flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">

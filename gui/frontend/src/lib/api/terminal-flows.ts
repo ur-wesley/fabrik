@@ -1,9 +1,7 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import {
-  TerminalService,
-  WorkflowService,
-} from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { TerminalService, WorkflowService } from './services.gen';
 import type {
+  TerminalBufferSnapshot,
   TerminalCreateRequest,
   TerminalSessionInfo,
   TerminalShellProfile,
@@ -17,12 +15,16 @@ import type {
   FlowPresetDefinition,
   FlowStartInput,
   FlowStartResult,
+  FlowTriggerStatus,
   FlowValidationReport,
+  GitHooksStatus,
   MCPResourceContent,
   MCPToolCallResult,
   MCPToolInfo,
   SandboxExecResult,
+  WorkflowTriggerEventRecord,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
+import { mcpMockHandlers } from './mock/mock-canvas-chat-tools';
 import { terminalMockHandlers } from './mock/mock-terminal';
 import { callResult, requireNonNull } from './runtime';
 
@@ -78,6 +80,15 @@ export const terminalFlowsApi = {
       () => TerminalService.Buffer(sessionID),
       'TerminalBuffer',
       terminalMockHandlers.TerminalBuffer,
+    );
+  },
+
+  /** The replay buffer and the sequence number of its last chunk, for exact live-output dedupe. */
+  terminalBufferSnapshot(sessionID: string): ResultAsync<TerminalBufferSnapshot, Error> {
+    return callResult<TerminalBufferSnapshot>(
+      () => TerminalService.BufferSnapshot(sessionID),
+      'TerminalBufferSnapshot',
+      terminalMockHandlers.TerminalBufferSnapshot,
     );
   },
 
@@ -177,6 +188,7 @@ export const terminalFlowsApi = {
     return callResult<readonly DiscoveredMCPServer[]>(
       async () => (await WorkflowService.DiscoverMCPConnectors(repoPath)) ?? [],
       'CanvasDiscoverMCPConnectors',
+      () => mcpMockHandlers.CanvasDiscoverMCPConnectors(),
     );
   },
 
@@ -187,6 +199,7 @@ export const terminalFlowsApi = {
     return callResult<readonly MCPToolInfo[]>(
       async () => (await WorkflowService.ListMCPTools(repoPath, serverName)) ?? [],
       'CanvasListMCPTools',
+      () => mcpMockHandlers.CanvasListMCPTools(repoPath, serverName),
     );
   },
 
@@ -199,6 +212,7 @@ export const terminalFlowsApi = {
     return callResult<MCPToolCallResult>(
       () => WorkflowService.CallMCPTool(repoPath, serverName, toolName, JSON.stringify(args)),
       'CanvasCallMCPTool',
+      () => mcpMockHandlers.CanvasCallMCPTool(repoPath, serverName, toolName),
     );
   },
 
@@ -210,6 +224,7 @@ export const terminalFlowsApi = {
     return callResult<MCPResourceContent>(
       () => WorkflowService.ReadMCPResource(repoPath, serverName, uri),
       'CanvasReadMCPResource',
+      () => mcpMockHandlers.CanvasReadMCPResource(repoPath, serverName, uri),
     );
   },
 
@@ -265,10 +280,92 @@ export const terminalFlowsApi = {
     );
   },
 
+  canvasListActiveWorkflowRuns(): ResultAsync<readonly CanvasWorkflowRun[], Error> {
+    return callResult<readonly CanvasWorkflowRun[]>(
+      async () => (await WorkflowService.ListActiveRuns()) ?? [],
+      'CanvasListActiveWorkflowRuns',
+    );
+  },
+
   canvasListWorkflowStepRuns(runID: string): ResultAsync<readonly CanvasWorkflowStepRun[], Error> {
     return callResult<readonly CanvasWorkflowStepRun[]>(
       async () => (await WorkflowService.ListStepRuns(runID)) ?? [],
       'CanvasListWorkflowStepRuns',
+    );
+  },
+
+  canvasSetWorkflowEnabled(id: string, enabled: boolean): ResultAsync<CanvasWorkflow, Error> {
+    return callResult<CanvasWorkflow>(
+      () => WorkflowService.SetEnabled(id, enabled),
+      'CanvasSetWorkflowEnabled',
+    );
+  },
+
+  canvasWorkflowToYAML(def: FlowPresetDefinition): ResultAsync<string, Error> {
+    return callResult<string>(() => WorkflowService.ToYAML(def), 'CanvasWorkflowToYAML');
+  },
+
+  canvasParseWorkflowYAML(raw: string): ResultAsync<FlowPresetDefinition, Error> {
+    return callResult<FlowPresetDefinition>(
+      () => WorkflowService.ParseYAML(raw),
+      'CanvasParseWorkflowYAML',
+    );
+  },
+
+  canvasPreviewCron(expr: string, tz: string, count = 3): ResultAsync<readonly string[], Error> {
+    return callResult<readonly string[]>(
+      async () => (await WorkflowService.PreviewCron(expr, tz, count)) ?? [],
+      'CanvasPreviewCron',
+    );
+  },
+
+  canvasFlowTriggerStatus(repoPath: string): ResultAsync<FlowTriggerStatus, Error> {
+    return callResult<FlowTriggerStatus>(
+      () => WorkflowService.TriggerStatus(repoPath),
+      'CanvasFlowTriggerStatus',
+    );
+  },
+
+  canvasListTriggerEvents(
+    workflowID: string,
+    limit = 25,
+  ): ResultAsync<readonly WorkflowTriggerEventRecord[], Error> {
+    return callResult<readonly WorkflowTriggerEventRecord[]>(
+      async () => (await WorkflowService.ListTriggerEvents(workflowID, limit)) ?? [],
+      'CanvasListTriggerEvents',
+    );
+  },
+
+  canvasTestFireTrigger(
+    workflowID: string,
+    nodeID: string,
+    repoPath: string,
+    payloadJSON = '{}',
+  ): ResultAsync<FlowStartResult, Error> {
+    return callResult<FlowStartResult>(
+      () => WorkflowService.TestFireTrigger(workflowID, nodeID, repoPath, payloadJSON),
+      'CanvasTestFireTrigger',
+    );
+  },
+
+  canvasInstallGitHooks(repoPath: string): ResultAsync<GitHooksStatus, Error> {
+    return callResult<GitHooksStatus>(
+      () => WorkflowService.InstallGitHooks(repoPath),
+      'CanvasInstallGitHooks',
+    );
+  },
+
+  canvasUninstallGitHooks(repoPath: string): ResultAsync<GitHooksStatus, Error> {
+    return callResult<GitHooksStatus>(
+      () => WorkflowService.UninstallGitHooks(repoPath),
+      'CanvasUninstallGitHooks',
+    );
+  },
+
+  canvasGitHooksStatus(repoPath: string): ResultAsync<GitHooksStatus, Error> {
+    return callResult<GitHooksStatus>(
+      () => WorkflowService.GitHooksStatus(repoPath),
+      'CanvasGitHooksStatus',
     );
   },
 };

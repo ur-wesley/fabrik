@@ -15,6 +15,8 @@ import { runStatusTone } from '../../lib/status-tone';
 import type { CanvasACPSession, CanvasChatAgentId, CanvasEdge } from '../../types/canvas';
 import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
 import { EmptyState } from '../../components/ui/empty-state';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface InspectorRelatedSectionsProps {
   readonly thoughtId: string;
@@ -41,6 +43,7 @@ export interface InspectorRelatedSectionsProps {
 }
 
 export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): JSX.Element {
+  const perms = useRemotePermissions();
   return (
     <>
       <Show when={(props.issueId ?? '') !== ''}>
@@ -166,6 +169,8 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
                 </Badge>
                 <IconButton
                   label="Remove outcome"
+                  disabled={!perms.can(Capability.CapEdit)}
+                  title={perms.deniedTitle(Capability.CapEdit)}
                   icon="i-mdi-close"
                   class="shrink-0 hover:bg-danger-bg hover:text-danger"
                   onClick={() => props.onRemoveOutcome(item.id)}
@@ -200,6 +205,8 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
                 <IconButton
                   label="Remove link"
                   icon="i-mdi-link-off"
+                  disabled={!perms.can(Capability.CapEdit)}
+                  title={perms.deniedTitle(Capability.CapEdit)}
                   class="shrink-0 hover:bg-danger-bg hover:text-danger"
                   onClick={() => {
                     void props.onDeleteEdge?.(edge.id);
@@ -226,6 +233,8 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
                 <IconButton
                   label="Remove link"
                   icon="i-mdi-link-off"
+                  disabled={!perms.can(Capability.CapEdit)}
+                  title={perms.deniedTitle(Capability.CapEdit)}
                   class="shrink-0 hover:bg-danger-bg hover:text-danger"
                   onClick={() => {
                     void props.onDeleteEdge?.(edge.id);

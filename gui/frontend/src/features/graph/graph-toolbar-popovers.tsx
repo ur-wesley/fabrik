@@ -13,6 +13,8 @@ import {
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { cn } from '../../lib/utils';
 import { LOOP_CARD_TYPES, type CanvasBranch, type CanvasThought } from '../../types/canvas';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 function branchLabel(branch: CanvasBranch): string {
   return branch.name !== '' ? branch.name : branch.id;
@@ -107,6 +109,7 @@ export interface BranchesPopoverProps {
 }
 
 export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [branchName, setBranchName] = createSignal('');
   const deleteBranchGate = createConfirmGatePreset({
     id: 'graph-toolbar-delete-branch',
@@ -206,7 +209,8 @@ export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
                       variant={confirmDeleteId() === branch.id ? 'danger' : 'outline'}
                       size="sm"
                       onClick={() => deleteBranchGate.trigger(branch.id)}
-                      disabled={!canDeleteBranch(branch)}
+                      disabled={!canDeleteBranch(branch) || !perms.can(Capability.CapEdit)}
+                      title={perms.deniedTitle(Capability.CapEdit)}
                       aria-label={
                         confirmDeleteId() === branch.id
                           ? 'Confirm delete branch'
@@ -238,7 +242,14 @@ export function BranchesPopover(props: BranchesPopoverProps): JSX.Element {
               class="h-8 text-body"
             />
             <FastTip label="Add branch">
-              <Button variant="primary" size="sm" type="submit" class="h-8 shrink-0 px-2.5">
+              <Button
+                variant="primary"
+                size="sm"
+                type="submit"
+                disabled={!perms.can(Capability.CapEdit)}
+                title={perms.deniedTitle(Capability.CapEdit)}
+                class="h-8 shrink-0 px-2.5"
+              >
                 Add
               </Button>
             </FastTip>

@@ -42,8 +42,23 @@ export function GetFlowCatalog(repoPath: string): $CancellablePromise<canvasapi$
     return $Call.ByID(3647282355, repoPath);
 }
 
+export function GitHooksStatus(repoPath: string): $CancellablePromise<canvasapi$0.GitHooksStatus> {
+    return $Call.ByID(2727856886, repoPath);
+}
+
+export function InstallGitHooks(repoPath: string): $CancellablePromise<canvasapi$0.GitHooksStatus> {
+    return $Call.ByID(2863518967, repoPath);
+}
+
 export function List(projectID: string): $CancellablePromise<canvasapi$0.CanvasWorkflow[] | null> {
     return $Call.ByID(2458248112, projectID);
+}
+
+/**
+ * ListActiveRuns returns the flow runs, in every workflow, that are queued, running, or waiting for a human.
+ */
+export function ListActiveRuns(): $CancellablePromise<canvasapi$0.CanvasWorkflowRun[] | null> {
+    return $Call.ByID(2126484760);
 }
 
 export function ListMCPTools(repoPath: string, serverName: string): $CancellablePromise<canvasapi$0.MCPToolInfo[] | null> {
@@ -58,6 +73,18 @@ export function ListStepRuns(runID: string): $CancellablePromise<canvasapi$0.Can
     return $Call.ByID(2088109824, runID);
 }
 
+export function ListTriggerEvents(workflowID: string, limit: number): $CancellablePromise<canvasapi$0.WorkflowTriggerEventRecord[] | null> {
+    return $Call.ByID(1184978133, workflowID, limit);
+}
+
+export function ParseYAML(raw: string): $CancellablePromise<canvasapi$0.FlowPresetDefinition> {
+    return $Call.ByID(2444395288, raw);
+}
+
+export function PreviewCron(expr: string, tz: string, count: number): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3894593064, expr, tz, count);
+}
+
 export function ReadMCPResource(repoPath: string, serverName: string, uri: string): $CancellablePromise<canvasapi$0.MCPResourceContent> {
     return $Call.ByID(2370332260, repoPath, serverName, uri);
 }
@@ -70,12 +97,32 @@ export function Save(projectID: string, repoRoot: string, def: canvasapi$0.FlowP
     return $Call.ByID(1542747589, projectID, repoRoot, def, scope);
 }
 
+export function SetEnabled(id: string, enabled: boolean): $CancellablePromise<canvasapi$0.CanvasWorkflow> {
+    return $Call.ByID(1203237305, id, enabled);
+}
+
 export function StartRun($in: canvasapi$0.FlowStartInput): $CancellablePromise<canvasapi$0.FlowStartResult> {
     return $Call.ByID(1462651441, $in);
 }
 
 export function SyncRepoFlows(repoRoot: string, projectID: string): $CancellablePromise<canvasapi$0.CanvasWorkflow[] | null> {
     return $Call.ByID(904123708, repoRoot, projectID);
+}
+
+export function TestFireTrigger(workflowID: string, nodeID: string, repoPath: string, payloadJSON: string): $CancellablePromise<canvasapi$0.FlowStartResult> {
+    return $Call.ByID(2970501436, workflowID, nodeID, repoPath, payloadJSON);
+}
+
+export function ToYAML(def: canvasapi$0.FlowPresetDefinition): $CancellablePromise<string> {
+    return $Call.ByID(1455608602, def);
+}
+
+export function TriggerStatus(repoPath: string): $CancellablePromise<canvasapi$0.FlowTriggerStatus> {
+    return $Call.ByID(564577518, repoPath);
+}
+
+export function UninstallGitHooks(repoPath: string): $CancellablePromise<canvasapi$0.GitHooksStatus> {
+    return $Call.ByID(2852993858, repoPath);
 }
 
 export function UnkernelCacheDir(): $CancellablePromise<string> {

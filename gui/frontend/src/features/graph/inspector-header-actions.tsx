@@ -7,16 +7,23 @@ import { IconButton } from '../../components/ui/icon-button';
 import { SelectField } from '../../components/ui/select';
 import { cn } from '../../lib/utils';
 import type { CanvasChatAgentId, CanvasThought } from '../../types/canvas';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
-const STAGE_KINDS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'note', label: 'Note' },
+export const STAGE_KINDS: readonly { readonly value: string; readonly label: string }[] = [
+  { value: 'root', label: 'Root' },
   { value: 'idea', label: 'Idea' },
+  { value: 'note', label: 'Note' },
+  { value: 'discuss', label: 'Discuss' },
+  { value: 'decision', label: 'Decision' },
   { value: 'feature', label: 'Feature' },
   { value: 'spec', label: 'Spec' },
   { value: 'task', label: 'Task' },
-  { value: 'discuss', label: 'Discuss' },
-  { value: 'decision', label: 'Decision' },
-  { value: 'root', label: 'Root' },
+  { value: 'thread', label: 'Thread' },
+  { value: 'build', label: 'Build' },
+  { value: 'verify', label: 'Verify' },
+  { value: 'context', label: 'Context' },
+  { value: 'constraint', label: 'Constraint' },
 ];
 
 export function isSplittableKind(kind: string): boolean {
@@ -62,6 +69,7 @@ export interface InspectorHeaderActionsProps {
  * Header title/stage/edit/delete bar and contextual action strip for NodeInspectorBody.
  */
 export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'thought',
     'kind',
@@ -223,6 +231,8 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
             size="md"
             icon="i-mdi-pencil-outline"
             label="Edit node"
+            disabled={!perms.can(Capability.CapEdit)}
+            title={perms.deniedTitle(Capability.CapEdit)}
             class="shrink-0"
             onClick={() => local.onToggleEdit()}
           />
@@ -233,6 +243,8 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
               size="sm"
               variant="outline"
               aria-label={local.confirming ? 'Confirm delete node' : 'Delete node'}
+              disabled={!perms.can(Capability.CapEdit)}
+              title={perms.deniedTitle(Capability.CapEdit)}
               onClick={() => local.onRequestDelete()}
               class={cn(
                 'shrink-0 gap-1 text-body',

@@ -14,9 +14,12 @@ import { CanvasOptionsPopover } from './canvas-options-popover';
 import type { DoneCandidate } from './done-candidates';
 import { DoneCleanupPopover } from './done-cleanup-popover';
 import type { GraphPrefs } from './graph-background';
+import type { CanvasInteractionMode } from './graph-selection';
 import { ArchivedNodesPopover, BranchesPopover, NodeTypesPopover } from './graph-toolbar-popovers';
 import { Spinner } from '../../components/ui/spinner';
 import { RowButton } from '../../components/ui/row-button';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface GraphToolbarProps {
   readonly prefs: GraphPrefs;
@@ -29,6 +32,8 @@ export interface GraphToolbarProps {
   readonly onFit: () => void;
   readonly isolate: boolean;
   readonly onToggleIsolate: () => void;
+  readonly interactionMode?: CanvasInteractionMode;
+  readonly onInteractionModeChange?: (mode: CanvasInteractionMode) => void;
   readonly layouting: boolean;
   readonly onAutoLayout: () => void;
   readonly onNewRoot: () => void;
@@ -69,6 +74,7 @@ const graphPopoverClass = 'max-w-[min(20rem,92vw)]';
  * Four floating pills: Create & Arrange, Filter & Branch, Connect & Clear, View & Background.
  */
 export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'prefs',
     'onPrefsChange',
@@ -80,6 +86,8 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
     'onFit',
     'isolate',
     'onToggleIsolate',
+    'interactionMode',
+    'onInteractionModeChange',
     'layouting',
     'onAutoLayout',
     'onNewRoot',
@@ -138,6 +146,8 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
             size="sm"
             onClick={local.onNewRoot}
             aria-label="New idea or root node"
+            disabled={!perms.can(Capability.CapEdit)}
+            title={perms.deniedTitle(Capability.CapEdit)}
           >
             <span class="i-mdi-plus size-4" aria-hidden="true" />
             Idea
@@ -213,6 +223,33 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
               </PopoverRoot>
             </FastTip>
           </Show>
+        </Show>
+        <Show when={local.onInteractionModeChange !== undefined}>
+          <span class="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+          <FastTip label="Pan canvas (H)">
+            <Button
+              variant={(local.interactionMode ?? 'pan') === 'pan' ? 'secondary' : 'ghost'}
+              size="icon"
+              onClick={() => local.onInteractionModeChange?.('pan')}
+              aria-pressed={(local.interactionMode ?? 'pan') === 'pan'}
+              aria-label="Pan tool"
+              class="size-7"
+            >
+              <span class="i-mdi-hand-back-left-outline size-4" aria-hidden="true" />
+            </Button>
+          </FastTip>
+          <FastTip label="Box-select nodes (V · or Shift+Drag)">
+            <Button
+              variant={local.interactionMode === 'select' ? 'secondary' : 'ghost'}
+              size="icon"
+              onClick={() => local.onInteractionModeChange?.('select')}
+              aria-pressed={local.interactionMode === 'select'}
+              aria-label="Select tool"
+              class="size-7"
+            >
+              <span class="i-mdi-selection-drag size-4" aria-hidden="true" />
+            </Button>
+          </FastTip>
         </Show>
         <FastTip label="Auto layout" disabled={local.layouting}>
           <Button

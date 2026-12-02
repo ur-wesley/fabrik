@@ -1,8 +1,5 @@
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
-import {
-  IssueService,
-  MemoryService,
-} from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { IssueService, MemoryService } from './services.gen';
 import type { CreateIssueInput, Issue, IssueDetail, UpdateIssueInput } from '../../types/issue';
 import type {
   CreateMemoryInput,

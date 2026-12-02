@@ -79,6 +79,7 @@ export const terminalMockHandlers = {
   },
   TerminalList: () => [],
   TerminalBuffer: () => '\x1b[32mfabrik-mock-shell\x1b[0m > ',
+  TerminalBufferSnapshot: () => ({ data: '', seq: 0 }),
   TerminalActiveCounts: () => ({}),
   TerminalWrite: () => true,
   TerminalResize: () => true,

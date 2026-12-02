@@ -1,11 +1,39 @@
+//go:build !headless
+
 package main
 
-import "github.com/ur-wesley/fabrik/gui/internal/desktop"
+import (
+	"sync/atomic"
 
-// DesktopService exposes editor launching, file previews, explorer reveal, and OS notifications over Wails RPC.
+	"github.com/ur-wesley/fabrik/gui/internal/desktop"
+)
+
+// Type aliases keep generated gui/models.ts stable for frontend imports.
+type (
+	DesktopNotificationRequest    = desktop.NotificationRequest
+	DesktopNotificationClickEvent = desktop.NotificationClickEvent
+	DesktopOSNotificationStatus   = desktop.OSNotificationStatus
+)
+
+// DesktopService exposes editor launching, file previews, explorer reveal, focus state, and OS notifications over Wails RPC.
 type DesktopService struct {
-	notifier    *desktop.Notifier
-	browserOpen func(string) error
+	notifier      *desktop.Notifier
+	browserOpen   func(string) error
+	windowFocused atomic.Bool
+}
+
+func newDesktopService(notifier *desktop.Notifier) *DesktopService {
+	svc := &DesktopService{notifier: notifier}
+	svc.windowFocused.Store(true)
+	return svc
+}
+
+func (s *DesktopService) setWindowFocused(focused bool) bool {
+	return s.windowFocused.Swap(focused) != focused
+}
+
+func (s *DesktopService) IsWindowFocused() bool {
+	return s.windowFocused.Load()
 }
 
 func (s *DesktopService) DetectEditors() []EditorInfo {
@@ -46,4 +74,16 @@ func (s *DesktopService) RevealRepoFileInExplorer(repoPath, fileRef string) erro
 
 func (s *DesktopService) NotifyOS(req DesktopNotificationRequest) (bool, error) {
 	return s.notifier.NotifyOS(req)
+}
+
+func (s *DesktopService) GetOSNotificationStatus() DesktopOSNotificationStatus {
+	return s.notifier.Status()
+}
+
+func (s *DesktopService) RequestOSNotificationPermission() (DesktopOSNotificationStatus, error) {
+	return s.notifier.RequestPermission()
+}
+
+func (s *DesktopService) OpenOSNotificationSettings() error {
+	return s.notifier.OpenOSSettings()
 }

@@ -4,15 +4,14 @@ import {
   STORAGE_TERMINAL_PREFS_KEY,
   STORAGE_TERMINAL_TABS_KEY,
 } from '../core/constants';
+import { scopedStorageKey } from '../context/workspace-persistence';
+import { repoPathKey } from '../lib/repo';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
   type PersistenceConfig,
 } from '../lib/decision-machine';
-import {
-  clampTerminalFontSize,
-  DEFAULT_TERMINAL_FONT_SIZE,
-} from '../features/terminal/ghostty-loader';
+import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from '../lib/terminal-theme';
 import type {
   TerminalCursorStyle,
   TerminalDockLayout,
@@ -34,17 +33,7 @@ export function maxDockHeightPx(): number {
 }
 
 export function normalizeTerminalRepoKey(repoPath: string | null | undefined): string {
-  const raw = (repoPath ?? '').trim();
-  if (raw === '') {
-    return '';
-  }
-  const stripped = raw.replace(/[/\\]+$/u, '');
-  const base = stripped === '' ? raw : stripped;
-  // Normalize Windows drive letter casing (C:\foo and c:\foo refer to the same repo).
-  if (/^[A-Za-z]:/u.test(base)) {
-    return `${base.slice(0, 1).toLowerCase()}${base.slice(1).replace(/\//gu, '\\')}`;
-  }
-  return base;
+  return repoPathKey(repoPath ?? '');
 }
 
 export function clampDockHeight(heightPx: number): number {
@@ -208,11 +197,19 @@ export interface PersistedTerminalTab {
   readonly panes: readonly string[];
   readonly splitDirection: 'horizontal' | 'vertical';
   readonly focusedSessionId: string;
+  readonly adopted?: boolean;
+}
+
+/** Sessions this GUI created (owned) and sessions the user detached from (dismissed). */
+export interface TerminalSessionMarks {
+  readonly owned: readonly string[];
+  readonly dismissed: readonly string[];
 }
 
 export interface PersistedTerminalTabsState {
   readonly tabsByRepo: Readonly<Record<string, readonly PersistedTerminalTab[]>>;
   readonly activeTabIdByRepo: Readonly<Record<string, string>>;
+  readonly sessionMarks: TerminalSessionMarks;
 }
 
 const PersistedTerminalTabSchema = z.object({
@@ -224,27 +221,37 @@ const PersistedTerminalTabSchema = z.object({
   panes: z.array(z.string().min(1)).min(1),
   splitDirection: z.enum(['horizontal', 'vertical']),
   focusedSessionId: z.string(),
+  adopted: z.boolean().optional(),
 });
 
 const PersistedTerminalTabsStateSchema = z.object({
   tabsByRepo: z.record(z.string(), z.array(PersistedTerminalTabSchema)),
   activeTabIdByRepo: z.record(z.string(), z.string()),
+  sessionMarks: z
+    .object({
+      owned: z.array(z.string()).default([]),
+      dismissed: z.array(z.string()).default([]),
+    })
+    .default({ owned: [], dismissed: [] }),
 });
 
-const TERMINAL_TABS_CONFIG: PersistenceConfig<'ready', PersistedTerminalTabsState> = {
-  storageKey: STORAGE_TERMINAL_TABS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: PersistedTerminalTabsStateSchema,
-};
+// The tabs key is per environment: a remote's terminal tabs never mix with this machine's.
+function terminalTabsConfig(): PersistenceConfig<'ready', PersistedTerminalTabsState> {
+  return {
+    storageKey: scopedStorageKey(STORAGE_TERMINAL_TABS_KEY),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: PersistedTerminalTabsStateSchema,
+  };
+}
 
 function defaultTerminalTabsState(): PersistedTerminalTabsState {
-  return { tabsByRepo: {}, activeTabIdByRepo: {} };
+  return { tabsByRepo: {}, activeTabIdByRepo: {}, sessionMarks: { owned: [], dismissed: [] } };
 }
 
 export function loadTerminalTabsState(): PersistedTerminalTabsState {
   const loaded = loadZodPersistedOrLegacy<PersistedTerminalTabsState>({
-    config: TERMINAL_TABS_CONFIG,
+    config: terminalTabsConfig(),
     fallback: defaultTerminalTabsState,
     parseLegacy: () => null,
   });
@@ -254,13 +261,20 @@ export function loadTerminalTabsState(): PersistedTerminalTabsState {
     if (key === '' || tabs.length === 0) {
       continue;
     }
-    cleanByRepo[key] = tabs.map((tab) => ({
+    const normalizedTabs = tabs.map((tab) => ({
       ...tab,
       repoPath: key,
       focusedSessionId: tab.panes.includes(tab.focusedSessionId)
         ? tab.focusedSessionId
         : (tab.panes[0] ?? ''),
     }));
+    const existing = cleanByRepo[key];
+    if (existing === undefined) {
+      cleanByRepo[key] = normalizedTabs;
+    } else {
+      const seenIds = new Set(existing.map((t) => t.id));
+      cleanByRepo[key] = [...existing, ...normalizedTabs.filter((t) => !seenIds.has(t.id))];
+    }
   }
   const cleanActive: Record<string, string> = {};
   for (const [rawKey, activeId] of Object.entries(loaded.activeTabIdByRepo)) {
@@ -273,12 +287,20 @@ export function loadTerminalTabsState(): PersistedTerminalTabsState {
       cleanActive[key] = activeId;
     }
   }
-  return { tabsByRepo: cleanByRepo, activeTabIdByRepo: cleanActive };
+  return {
+    tabsByRepo: cleanByRepo,
+    activeTabIdByRepo: cleanActive,
+    sessionMarks: {
+      owned: [...new Set(loaded.sessionMarks.owned)],
+      dismissed: [...new Set(loaded.sessionMarks.dismissed)],
+    },
+  };
 }
 
 export function saveTerminalTabsState(
   tabsByRepo: Readonly<Record<string, readonly TerminalTab[]>>,
   activeTabIdByRepo: Readonly<Record<string, string>>,
+  sessionMarks: TerminalSessionMarks = { owned: [], dismissed: [] },
 ): void {
   const cleanByRepo: Record<string, readonly PersistedTerminalTab[]> = {};
   for (const [rawKey, tabs] of Object.entries(tabsByRepo)) {
@@ -297,6 +319,7 @@ export function saveTerminalTabsState(
         panes: [...t.panes],
         splitDirection: t.splitDirection,
         focusedSessionId: t.focusedSessionId,
+        adopted: t.adopted === true,
       }));
   }
   const cleanActive: Record<string, string> = {};
@@ -306,9 +329,10 @@ export function saveTerminalTabsState(
       cleanActive[key] = activeId;
     }
   }
-  saveZodPersisted(TERMINAL_TABS_CONFIG, {
+  saveZodPersisted(terminalTabsConfig(), {
     tabsByRepo: cleanByRepo,
     activeTabIdByRepo: cleanActive,
+    sessionMarks,
   });
 }
 

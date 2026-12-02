@@ -26,6 +26,10 @@ export function ACPUsage(force: boolean, includeQuota: boolean): $CancellablePro
     return $Call.ByID(1975879696, force, includeQuota);
 }
 
+export function ActiveTurn(sessionID: string): $CancellablePromise<canvasapi$0.ActiveChatTurn | null> {
+    return $Call.ByID(137619122, sessionID);
+}
+
 export function Archive(sessionID: string, archived: boolean): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(775687707, sessionID, archived);
 }
@@ -74,12 +78,27 @@ export function Interrupt(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(3675651454, sessionID);
 }
 
+/**
+ * ListActiveSessions returns the chats with an in-flight turn, oldest turn first. It lets a window adopt a chat
+ * that another window started and show its live activity.
+ */
+export function ListActiveSessions(): $CancellablePromise<$models.ActiveChatSession[] | null> {
+    return $Call.ByID(1453562476);
+}
+
 export function ListModels(provider: string): $CancellablePromise<$models.CanvasModel[] | null> {
     return $Call.ByID(1421602273, provider);
 }
 
 export function ListSessions(boardID: string): $CancellablePromise<$models.CanvasACPSession[] | null> {
     return $Call.ByID(2959228114, boardID);
+}
+
+/**
+ * RecheckSessionMCP evicts cached MCP probes for serverName (all when empty) and re-probes session tools.
+ */
+export function RecheckSessionMCP(sessionID: string, repoPath: string, serverName: string): $CancellablePromise<canvasapi$0.ChatSessionToolsState | null> {
+    return $Call.ByID(140787266, sessionID, repoPath, serverName);
 }
 
 export function RecommendQuestion(sessionID: string, questionJSON: string): $CancellablePromise<canvasapi$0.QuestionRecommendation | null> {

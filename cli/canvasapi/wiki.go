@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -46,6 +47,7 @@ func SetWikiProgressEmitter(emit func(event string, data any)) {
 }
 
 func emitWikiProgress(ev WikiBuildProgressEvent) {
+	recordWikiProgress(ev)
 	wikiProgressMu.RLock()
 	fn := wikiProgressEmitter
 	wikiProgressMu.RUnlock()
@@ -735,12 +737,77 @@ func WikiSearch(repoPath, outDir, query string, limit int) (WikiSearchResult, er
 	return wiki.Search(background(), repoPath, outDir, query, limit)
 }
 
-// WikiBuild builds or incrementally refreshes the repo wiki using deterministic or ACP AI synthesis.
+// WikiBuild builds or incrementally refreshes the repo wiki using deterministic or ACP AI synthesis. Every build is
+// a run: it gets a run id, is listed in the run registry while it works, and emits `wiki-build-progress` events
+// under that id, so other windows see it. The synchronous result is still returned.
 func WikiBuild(ctx context.Context, opts WikiBuildOpts) (WikiBuildResult, error) {
-	synth := newACPWikiSynthesizer(ctx, opts.Provider, opts.Model)
+	if opts.RunID == "" {
+		opts.RunID = newWikiRunID()
+	}
+	// A quick build is cancellable by its run id, like an async one: WikiCancelBuild finds this cancel func.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	activeWikiBuildsMu.Lock()
+	activeWikiBuilds[opts.RunID] = cancelRun
+	activeWikiBuildsMu.Unlock()
+	defer func() {
+		activeWikiBuildsMu.Lock()
+		delete(activeWikiBuilds, opts.RunID)
+		activeWikiBuildsMu.Unlock()
+	}()
+	synth := newACPWikiSynthesizer(runCtx, opts.Provider, opts.Model)
 	opts.Provider = synth.provider
 	opts.Model = synth.model
-	return wiki.Build(ctx, exec.OSRunner{}, opts, synth)
+	emit := opts.Progress
+	if emit == nil {
+		emit = emitWikiProgress
+	}
+	var terminal atomic.Bool
+	opts.Progress = func(ev WikiBuildProgressEvent) {
+		switch ev.Stage {
+		case "done", "error", "cancelled":
+			terminal.Store(true)
+		}
+		emit(ev)
+	}
+	repo := opts.RepoPath
+	if root, err := wiki.ResolveRepo(opts.RepoPath); err == nil {
+		repo = root
+	}
+	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if mode == "" {
+		mode = "auto"
+	}
+	registerWikiRun(WikiBuildSnapshot{
+		RepoPath:  repo,
+		RunID:     opts.RunID,
+		Mode:      mode,
+		Provider:  synth.provider,
+		Model:     synth.model,
+		Stage:     "graph",
+		StartedAt: time.Now(),
+	})
+	defer forgetWikiRun(opts.RunID)
+	opts.Progress(WikiBuildProgressEvent{
+		RunID:    opts.RunID,
+		RepoPath: repo,
+		Stage:    "graph",
+		Mode:     mode,
+		Provider: synth.provider,
+		Model:    synth.model,
+		Activity: "Starting wiki build…",
+	})
+	res, err := wiki.Build(runCtx, exec.OSRunner{}, opts, synth)
+	if err != nil && !terminal.Load() {
+		// The builder reports its own failures; this covers a failure before its first event.
+		ev := WikiBuildProgressEvent{RunID: opts.RunID, RepoPath: repo, Stage: "error", Mode: mode, Provider: synth.provider, Model: synth.model, Error: err.Error()}
+		if errors.Is(err, context.Canceled) {
+			ev.Stage = "cancelled"
+			ev.Error = ""
+		}
+		opts.Progress(ev)
+	}
+	return res, err
 }
 
 // WikiStartBuild validates options and launches an async wiki build emitting `wiki-build-progress` events.
@@ -778,6 +845,15 @@ func WikiStartBuild(opts WikiBuildOpts) (string, error) {
 	activeWikiBuildsMu.Lock()
 	activeWikiBuilds[runID] = cancel
 	activeWikiBuildsMu.Unlock()
+	registerWikiRun(WikiBuildSnapshot{
+		RepoPath:  root,
+		RunID:     runID,
+		Mode:      mode,
+		Provider:  opts.Provider,
+		Model:     opts.Model,
+		Stage:     "graph",
+		StartedAt: time.Now(),
+	})
 
 	go func() {
 		defer func() {
@@ -785,6 +861,7 @@ func WikiStartBuild(opts WikiBuildOpts) (string, error) {
 			activeWikiBuildsMu.Lock()
 			delete(activeWikiBuilds, runID)
 			activeWikiBuildsMu.Unlock()
+			forgetWikiRun(runID)
 		}()
 		_, berr := wiki.Build(runCtx, exec.OSRunner{}, opts, synth)
 		if berr != nil && !errors.Is(berr, context.Canceled) {

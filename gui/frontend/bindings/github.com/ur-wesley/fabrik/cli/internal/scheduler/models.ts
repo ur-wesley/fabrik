@@ -146,10 +146,12 @@ export interface FeatureRootOption {
 }
 
 /**
- * SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep.
+ * SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep. RunID and StepID together
+ * identify the waiting step, because step ids are only unique within one run.
  */
 export interface SandboxExecResult {
     "files"?: { [_ in string]?: string } | null;
+    "run_id": string;
     "step_id": string;
     "stdout": string;
     "stderr": string;

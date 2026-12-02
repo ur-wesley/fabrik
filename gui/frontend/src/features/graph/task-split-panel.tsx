@@ -9,6 +9,8 @@ import { api } from '../../lib/api';
 import { splitDraftSchema } from '../../schemas/forms';
 import type { CanvasThought } from '../../types/canvas';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface SplitDraftRow {
   readonly id: string;
@@ -38,6 +40,7 @@ function makeDraft(kind: 'task' | 'todo-draft', title: string, body: string): Sp
  * and committing child Task cards onto the Canvas (`CanvasThinkSplit`).
  */
 export function TaskSplitPanel(props: TaskSplitPanelProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'thought',
     'boardId',
@@ -268,7 +271,8 @@ export function TaskSplitPanel(props: TaskSplitPanelProps): JSX.Element {
           <Button
             size="sm"
             variant="primary"
-            disabled={committing() || validParts().length === 0}
+            disabled={committing() || validParts().length === 0 || !perms.can(Capability.CapEdit)}
+            title={perms.deniedTitle(Capability.CapEdit)}
             onClick={handleCommit}
             class="gap-1 text-body"
           >

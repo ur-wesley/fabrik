@@ -194,6 +194,9 @@ export function MoveThoughtToBranch(id: string, branchID: string): $CancellableP
     return $Call.ByID(2099135588, id, branchID);
 }
 
+/**
+ * MoveThoughtsToBoard moves a node/subtree cluster to another project's board.
+ */
 export function MoveThoughtsToBoard(ids: string[] | null, destBoardID: string): $CancellablePromise<$models.CanvasThought[] | null> {
     return $Call.ByID(242535517, ids, destBoardID);
 }

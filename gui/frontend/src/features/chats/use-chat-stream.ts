@@ -1,25 +1,33 @@
 import { createEffect, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { interruptCanvasChat, subscribeCanvasChatSession } from '../../ai/client';
+import { subscribeCanvasChatSession } from '../../ai/client';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { api } from '../../lib/api';
 import { onPaletteCommand } from '../../lib/palette-events';
 import {
   CANVAS_ACP_CONFIG_CHANGED_EVENT,
-  isCanvasACPProvider,
-  normalizeCanvasACPProvider,
-  normalizeCanvasAccessMode,
-  normalizeCanvasChatAgent,
   type CanvasACPDiscovery,
   type CanvasACPSession,
   type CanvasAccessMode,
   type CanvasChatAgentId,
 } from '../../types/canvas';
-import { toStreamEvents } from './canvas-chat-text';
-import { normalizeThinkingLevel, thinkingForCard } from './chat-center-helpers';
-import { extractMentionedFiles } from './chat-composer';
-import { deriveChatTitle, parseFileRefs } from './chats-types';
+import { subscribeEnvResync } from './chat-resync';
+import { thinkingForCard } from './chat-center-helpers';
+import {
+  acceptBufferedPatches,
+  applySessionMetadataToState,
+  hasErrorSinceLastUser,
+  historyStreamEvents,
+  interruptOrRecoverIdleSession,
+  linkMentionedFilesToThought,
+  makeInlineErrorEvent,
+  replayAndDrainActiveTurn,
+  showRejectedSend,
+  type BufferedLivePatch,
+} from './chat-stream-helpers';
+import { deriveChatTitle } from './chats-types';
 import { createChatAcpCatalog } from './use-chat-acp-catalog';
+import { createTurnGuard } from './chat-turn-guard';
 import type { ChatCenterModel, ChatCenterStateStore } from './use-chat-center-state';
 import { createLiveStreamIngestor } from './use-chat-live-stream';
 import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
@@ -51,42 +59,6 @@ export interface UseChatStreamOptions {
   readonly onAccessModeChange?: (next: CanvasAccessMode) => Promise<void>;
 }
 
-function linkMentionedFilesToThought(
-  linkedThoughtId: string,
-  text: string,
-  onBoardMutated: () => void,
-): void {
-  const mentionedFiles = extractMentionedFiles(text);
-  if (mentionedFiles.length === 0 || linkedThoughtId === '') {
-    return;
-  }
-  void api.canvasGetThought(linkedThoughtId).then((tRes) => {
-    if (!tRes.isOk()) {
-      return;
-    }
-    const thought = tRes.value;
-    const existing = parseFileRefs(thought.file_refs_json);
-    const merged = [...new Set([...existing, ...mentionedFiles])];
-    if (merged.length > existing.length) {
-      void api
-        .canvasUpdateThought(linkedThoughtId, {
-          BranchID: thought.branch_id ?? '',
-          Kind: thought.kind,
-          Title: thought.title,
-          Body: thought.body,
-          FileRefsJSON: JSON.stringify(merged),
-          MetaJSON: thought.meta_json,
-        })
-        .then((uRes) => {
-          if (uRes.isOk()) {
-            window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
-            onBoardMutated();
-          }
-        });
-    }
-  });
-}
-
 /**
  * Orchestrates ACP session startup, message streaming, history loading, and Wails subscriptions.
  */
@@ -94,25 +66,65 @@ export function useChatStream(opts: UseChatStreamOptions) {
   const { state } = opts;
   const live = createLiveStreamIngestor(state, opts.sessionId);
   const catalog = createChatAcpCatalog(state, opts.sessionId, opts.initialAgent);
+  // Which live patches are shown: one turn at a time, ordered by index, with done or error ending a turn by id.
+  const guard = createTurnGuard();
+  let loadingHistoryForSessionId: string | null = null;
+  let pendingLoadLiveBuffer: BufferedLivePatch[] = [];
 
   const loadHistory = async (id: string): Promise<void> => {
     state.setLoadError(null);
-    const res = await api.canvasChatHistory(id, -1);
-    if (opts.sessionId() !== id) {
-      return;
-    }
-    if (!res.isOk()) {
-      state.setLoadError(res.error.message);
-      state.setEvents([]);
-      return;
-    }
-    const out: AgentStreamEvent[] = [];
-    res.value.forEach((message, index) => {
-      for (const item of toStreamEvents(message, index)) {
-        out.push(item);
+    loadingHistoryForSessionId = id;
+    pendingLoadLiveBuffer = [];
+    try {
+      const [res, turnRes] = await Promise.all([
+        api.canvasChatHistory(id, -1),
+        api.canvasChatActiveTurn(id),
+      ]);
+      if (opts.sessionId() !== id) {
+        return;
       }
-    });
-    state.setEvents(out);
+      if (!res.isOk()) {
+        state.setLoadError(res.error.message);
+        state.setEvents([]);
+        return;
+      }
+      state.setEvents(historyStreamEvents(res.value));
+      if (!turnRes.isOk()) {
+        return;
+      }
+      const turn = turnRes.value;
+      guard.adoptSnapshot({
+        turnId: turn.turn_id ?? '',
+        active: turn.active,
+        lastIndex: turn.last_index,
+      });
+      state.setSendingForSession(id, turn.active);
+      if (turn.active) {
+        replayAndDrainActiveTurn({
+          sessionId: id,
+          turn,
+          buffered: [],
+          ingestPatch: (raw) => live.ingestPatch(raw),
+          flushPendingDeltas: () => live.flushPendingDeltas(),
+          onBoardMutated: () => opts.onBoardMutated()?.(),
+        });
+      }
+      // Patches that arrived while history loaded: those already in the snapshot are dropped by the guard.
+      const buffered = pendingLoadLiveBuffer;
+      pendingLoadLiveBuffer = [];
+      acceptBufferedPatches({
+        buffered,
+        accept: (turnId, index) => guard.accept(turnId, index),
+        ingestPatch: (ev) => live.ingestPatch(ev),
+        onBoardMutated: () => opts.onBoardMutated()?.(),
+      });
+      live.flushPendingDeltas();
+    } finally {
+      if (loadingHistoryForSessionId === id) {
+        loadingHistoryForSessionId = null;
+      }
+      pendingLoadLiveBuffer = [];
+    }
   };
 
   const ensureSession = async (): Promise<string | null> => {
@@ -185,6 +197,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
       opts.onBoardMutated()?.(),
     );
     state.setSendingForSession(target, true);
+    loadingHistoryForSessionId = null;
+    pendingLoadLiveBuffer = [];
     state.setEvents((prev) => [
       ...prev,
       {
@@ -198,9 +212,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
       },
     ]);
     state.flags.inFlightSendSessionId = target;
-    let res: Awaited<ReturnType<typeof api.canvasChatSendStream>>;
     try {
-      res =
+      const res =
         pendingAttachments.length > 0
           ? await api.canvasChatSendStreamWithAttachments(
               target,
@@ -208,25 +221,41 @@ export function useChatStream(opts: UseChatStreamOptions) {
               JSON.stringify(pendingAttachments),
             )
           : await api.canvasChatSendStream(target, text);
-    } finally {
       state.flags.inFlightSendSessionId = null;
-    }
-    if (!res.isOk()) {
-      toast.error(`Send failed: ${res.error.message}`);
-      state.setSendingForSession(target, false);
-      return;
-    }
-    const streamed = res.value.events ?? [];
-    if (streamed.length > 0 && !state.events().some((entry) => entry.id.startsWith('live-'))) {
-      for (const raw of streamed) {
-        live.ingestPatch(raw);
+      if (!res.isOk()) {
+        toast.error(`Send failed: ${res.error.message}`);
+        if (opts.sessionId() === target && !hasErrorSinceLastUser(state.events())) {
+          state.setEvents((prev) => [...prev, makeInlineErrorEvent(res.error.message)]);
+        }
+        return;
       }
+      const streamed = res.value.events ?? [];
+      if (opts.sessionId() === target) {
+        if (streamed.length > 0 && !state.events().some((entry) => entry.id.startsWith('live-'))) {
+          for (const raw of streamed) {
+            live.ingestPatch(raw);
+          }
+        }
+        live.flushPendingDeltas();
+        state.setLiveUsage(null);
+      }
+      opts.onSessionUpdated?.()?.(res.value.session);
+      state.setSendingForSession(target, false);
+      if (opts.sessionId() === target) {
+        await loadHistory(target);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error(`Send failed: ${msg}`);
+      if (opts.sessionId() === target && !hasErrorSinceLastUser(state.events())) {
+        state.setEvents((prev) => [...prev, makeInlineErrorEvent(msg)]);
+      }
+    } finally {
+      if (state.flags.inFlightSendSessionId === target) {
+        state.flags.inFlightSendSessionId = null;
+      }
+      state.setSendingForSession(target, false);
     }
-    live.flushPendingDeltas();
-    state.setLiveUsage(null);
-    opts.onSessionUpdated?.()?.(res.value.session);
-    state.setSendingForSession(target, false);
-    await loadHistory(target);
   };
 
   const handleCancel = async (): Promise<void> => {
@@ -234,17 +263,23 @@ export function useChatStream(opts: UseChatStreamOptions) {
     if (target === null) {
       return;
     }
-    if (!(await interruptCanvasChat(target))) {
-      toast.error('Stop failed');
+    const outcome = await interruptOrRecoverIdleSession(target);
+    if (outcome === 'failed') {
       return;
+    }
+    if (outcome === 'already_idle') {
+      live.flushPendingDeltas();
+      state.setLiveUsage(null);
     }
     state.setPendingQuestions([]);
     state.setPendingPermissions([]);
     state.setSendingForSession(target, false);
-    toast.message('Session stopped — partial output kept');
+    if (outcome === 'already_idle' && opts.sessionId() === target) {
+      await loadHistory(target);
+    }
   };
 
-  const handleSpinDiscuss = async (): Promise<void> => {
+  const handleSpinDiscuss = async (topic?: string): Promise<void> => {
     const targetBoard = opts.boardId();
     if (targetBoard === null) {
       toast.error('Pick a thread first');
@@ -260,7 +295,29 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     state.setStarting(true);
     try {
-      const scope = opts.scopeThoughtIds() ?? [];
+      const scope = [...(opts.scopeThoughtIds() ?? [])];
+      const cleanTopic = (topic ?? '').trim();
+      const parentThoughtId = (opts.thoughtId() ?? '').trim();
+      const thoughtRes = await api.canvasCreateThought(targetBoard, {
+        BranchID: '',
+        Kind: 'discuss',
+        Title: cleanTopic !== '' ? cleanTopic : 'Discuss tangent',
+        Body: '',
+        FileRefsJSON: '[]',
+        MetaJSON: '{}',
+      });
+      if (thoughtRes.isOk()) {
+        scope.unshift(thoughtRes.value.id);
+        if (parentThoughtId !== '') {
+          await api.canvasCreateEdge(targetBoard, parentThoughtId, thoughtRes.value.id, {
+            kind: 'relates',
+            autoLinked: false,
+            confidence: 1,
+          });
+        }
+        window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
+        opts.onBoardMutated()?.();
+      }
       const res = await api.canvasChatStartWithOptions({
         boardID: targetBoard,
         provider: state.provider(),
@@ -299,15 +356,32 @@ export function useChatStream(opts: UseChatStreamOptions) {
     void catalog.fetchDefaultsConfig();
     void catalog.fetchDiscovery().then(() => catalog.fetchModels(state.provider()));
     window.addEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, handleConfigChanged);
+    const offResync = subscribeEnvResync(() => {
+      const id = opts.sessionId();
+      if (id !== null) void loadHistory(id);
+    });
     const offChat = subscribeCanvasChatSession({
       sessionId: opts.sessionId,
-      onPatch: (event) => {
+      onPatch: (event, envelope) => {
+        if (loadingHistoryForSessionId === envelope.session_id) {
+          pendingLoadLiveBuffer.push({
+            turnId: envelope.turn_id ?? '',
+            sessionId: envelope.session_id,
+            event,
+            index: envelope.index,
+          });
+          return;
+        }
+        if (!guard.accept(envelope.turn_id ?? '', envelope.index)) {
+          return;
+        }
         live.ingestPatch(event);
         if (event.board_dirty === true || (event.op ?? '') !== '') {
           opts.onBoardMutated()?.();
         }
       },
       onDone: (data) => {
+        guard.end(data.turn_id ?? '');
         live.flushPendingDeltas();
         state.setLiveUsage(null);
         state.setPendingQuestions([]);
@@ -326,11 +400,23 @@ export function useChatStream(opts: UseChatStreamOptions) {
         }
       },
       onError: (data) => {
+        if (data.rejected === true) {
+          // A refused send never started a turn: show why, and leave the running turn and its sending state alone.
+          showRejectedSend(state, opts.sessionId(), data.session_id, data.error);
+          return;
+        }
+        guard.end(data.turn_id ?? '');
         live.flushPendingDeltas();
         state.setPendingQuestions([]);
         state.setPendingPermissions([]);
         state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: opts.sessionId() });
-        toast.error(`Stream failed: ${data.error}`);
+        const wasInFlightSend = state.flags.inFlightSendSessionId === data.session_id;
+        if (!wasInFlightSend) {
+          toast.error(`Stream failed: ${data.error}`);
+        }
+        if (opts.sessionId() === data.session_id && !hasErrorSinceLastUser(state.events())) {
+          state.setEvents((prev) => [...prev, makeInlineErrorEvent(data.error)]);
+        }
         state.setSendingForSession(data.session_id, false);
       },
     });
@@ -347,6 +433,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       live.discardPendingDeltas();
       offPalette();
       offChat();
+      offResync();
       window.removeEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, handleConfigChanged);
     });
   });
@@ -390,6 +477,9 @@ export function useChatStream(opts: UseChatStreamOptions) {
 
   createEffect(() => {
     const id = opts.sessionId();
+    guard.reset();
+    loadingHistoryForSessionId = null;
+    pendingLoadLiveBuffer = [];
     state.setLiveUsage(null);
     live.discardPendingDeltas();
     state.deleteChatGate.disarm();
@@ -417,30 +507,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     void loadHistory(id);
     void api.canvasGetACPSession(id).then((res) => {
-      if (!res.isOk() || res.value.id !== opts.sessionId()) {
-        return;
-      }
-      if (isCanvasACPProvider(res.value.provider)) {
-        state.setProvider(res.value.provider);
-      }
-      if (res.value.model.trim() !== '') {
-        state.setModel(res.value.model);
-      }
-      state.setAgent(normalizeCanvasChatAgent(res.value.agent));
-      const rawAccess = (res.value.access_mode ?? '').trim();
-      state.setAccessMode(
-        rawAccess !== '' ? normalizeCanvasAccessMode(rawAccess) : state.defaultAccessMode(),
-      );
-      const raw = res.value.thinking_level ?? '';
-      if (raw.trim() !== '') {
-        state.setThinkingLevel(normalizeThinkingLevel(raw));
-        return;
-      }
-      const card = state
-        .discovery()
-        .find((entry) => entry.provider === normalizeCanvasACPProvider(res.value.provider));
-      if (card !== undefined) {
-        state.setThinkingLevel(thinkingForCard(card));
+      if (res.isOk() && res.value.id === opts.sessionId()) {
+        applySessionMetadataToState(state, res.value);
       }
     });
   });

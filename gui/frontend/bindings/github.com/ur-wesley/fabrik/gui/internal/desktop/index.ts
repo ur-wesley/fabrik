@@ -5,6 +5,7 @@ export type {
     EditorInfo,
     FilePreview,
     NotificationRequest,
+    OSNotificationStatus,
     RepoBinaryContent,
     RepoFileContent
 } from "./models.js";

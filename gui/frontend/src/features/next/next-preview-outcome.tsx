@@ -2,7 +2,7 @@
  * Outcome preview panel and shared triage preview action primitives.
  */
 
-import { Show, type JSX } from 'solid-js';
+import { createSignal, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { CanvasOutcome } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import {
@@ -12,8 +12,12 @@ import {
   ActionBarSpacer,
 } from '../../components/ui/action-bar';
 import { Badge } from '../../components/ui/badge';
+import { Checkbox } from '../../components/ui/checkbox';
 import { SectionLabel } from '../../components/ui/section-label';
+import { writeClipboardText } from '../../lib/clipboard';
 import type { TriageSelection } from './triage-model';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export function ActionBar(props: { readonly children: JSX.Element }): JSX.Element {
   return (
@@ -42,8 +46,7 @@ export function DismissButton(props: {
 }
 
 export function copyText(text: string, label: string): void {
-  void navigator.clipboard
-    .writeText(text)
+  void writeClipboardText(text)
     .then(() => {
       toast.success(label.concat(' copied'));
     })
@@ -55,9 +58,11 @@ export function copyText(text: string, label: string): void {
 export function OutcomePreview(props: {
   readonly selection: Extract<TriageSelection, { kind: 'outcome' }>;
   readonly busy: boolean;
-  readonly onRollupOutcome: (outcome: CanvasOutcome) => void;
+  readonly onRollupOutcome: (outcome: CanvasOutcome, saveToMemory: boolean) => void;
   readonly onDismiss: (selection: TriageSelection) => void;
 }): JSX.Element {
+  const perms = useRemotePermissions();
+  const [saveToMemory, setSaveToMemory] = createSignal(true);
   const outcome = (): CanvasOutcome => props.selection.outcome;
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-2.5">
@@ -70,6 +75,13 @@ export function OutcomePreview(props: {
       <Show when={(outcome().target_thought_id ?? '') !== ''}>
         <p class="text-code text-muted">Target: {outcome().target_thought_id ?? ''}</p>
       </Show>
+      <Checkbox
+        size="sm"
+        checked={saveToMemory() && perms.can(Capability.CapEdit)}
+        disabled={!perms.can(Capability.CapEdit)}
+        onChange={setSaveToMemory}
+        label="Save decision to memory.db"
+      />
       <ActionBar>
         <ActionBarGroup variant="attached" label="Outcome actions">
           <ActionBarButton
@@ -79,7 +91,9 @@ export function OutcomePreview(props: {
             variant="primary"
             collapseLabel="never"
             disabled={props.busy}
-            onClick={() => props.onRollupOutcome(outcome())}
+            onClick={() =>
+              props.onRollupOutcome(outcome(), saveToMemory() && perms.can(Capability.CapEdit))
+            }
           />
         </ActionBarGroup>
         <ActionBarSpacer />

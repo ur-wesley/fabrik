@@ -77,3 +77,14 @@ jobs:
         run: |
           go vet ./...
           go test ./...
+
+      # Headless fabrik-server (no Wails/frontend bundle needed): must compile and pass its CLI tests.
+      - name: verify headless server (build, TestServerCLI)
+        working-directory: gui
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          go build -tags headless -o /dev/null .
+          go test -tags headless -run TestServerCLI .

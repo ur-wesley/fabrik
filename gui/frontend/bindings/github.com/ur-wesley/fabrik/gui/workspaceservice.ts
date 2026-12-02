@@ -49,6 +49,13 @@ export function GetAppVersion(): $CancellablePromise<string> {
 }
 
 /**
+ * GetMCPHostStatus returns registration status of `fabrik mcp` across supported IDEs & harnesses.
+ */
+export function GetMCPHostStatus(repoPath: string): $CancellablePromise<canvasapi$0.MCPHostRegistration[] | null> {
+    return $Call.ByID(285536804, repoPath);
+}
+
+/**
  * GetRTKGain returns `rtk gain --format json` token savings (global, or scoped to repoPath).
  */
 export function GetRTKGain(repoPath: string): $CancellablePromise<$models.RTKGainSummary> {
@@ -104,6 +111,13 @@ export function ProjectOverview(repo: string): $CancellablePromise<$models.Proje
     return $Call.ByID(3005163410, repo);
 }
 
+/**
+ * RegisterFabrikMCP registers `fabrik mcp` in the selected IDE & harness configurations.
+ */
+export function RegisterFabrikMCP(selectedApps: string[] | null, repoPath: string): $CancellablePromise<canvasapi$0.MCPHostRegistration[] | null> {
+    return $Call.ByID(2566644940, selectedApps, repoPath);
+}
+
 export function SelectCLIBinary(): $CancellablePromise<$models.CLIStatus> {
     return $Call.ByID(1118230307);
 }
@@ -114,6 +128,13 @@ export function SelectDirectory(initialDir: string): $CancellablePromise<string>
 
 export function SuggestDirectories(input: string, fallbackRoot: string, limit: number): $CancellablePromise<$models.DirectorySuggestions> {
     return $Call.ByID(2120559789, input, fallbackRoot, limit);
+}
+
+/**
+ * WikiActiveBuilds lists the async Auto-Wiki builds running in this engine, so a window can catch up mid-run.
+ */
+export function WikiActiveBuilds(): $CancellablePromise<canvasapi$0.WikiBuildSnapshot[] | null> {
+    return $Call.ByID(2455797975);
 }
 
 /**

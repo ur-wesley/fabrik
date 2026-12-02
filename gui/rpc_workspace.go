@@ -232,6 +232,11 @@ func (s *WorkspaceService) WikiCancelBuild(runID string) error {
 	return canvasapi.WikiCancelBuild(runID)
 }
 
+// WikiActiveBuilds lists the async Auto-Wiki builds running in this engine, so a window can catch up mid-run.
+func (s *WorkspaceService) WikiActiveBuilds() ([]canvasapi.WikiBuildSnapshot, error) {
+	return canvasapi.ActiveWikiBuilds(), nil
+}
+
 // WikiAsk answers a natural-language question grounded in the repository's wiki and code graph.
 func (s *WorkspaceService) WikiAsk(repo, question string) (canvasapi.WikiAskResult, error) {
 	return canvasapi.WikiAsk(context.Background(), repo, "", question, "", "")
@@ -240,4 +245,14 @@ func (s *WorkspaceService) WikiAsk(repo, question string) (canvasapi.WikiAskResu
 // WikiExportSite exports the standalone GitBook-style static HTML site and returns its path.
 func (s *WorkspaceService) WikiExportSite(repo string) (string, error) {
 	return canvasapi.WikiExportSite(repo, "", "")
+}
+
+// GetMCPHostStatus returns registration status of `fabrik mcp` across supported IDEs & harnesses.
+func (s *WorkspaceService) GetMCPHostStatus(repoPath string) ([]canvasapi.MCPHostRegistration, error) {
+	return canvasapi.CanvasGetMCPHostStatus(repoPath)
+}
+
+// RegisterFabrikMCP registers `fabrik mcp` in the selected IDE & harness configurations.
+func (s *WorkspaceService) RegisterFabrikMCP(selectedApps []string, repoPath string) ([]canvasapi.MCPHostRegistration, error) {
+	return canvasapi.CanvasRegisterFabrikMCP(selectedApps, repoPath)
 }

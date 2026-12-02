@@ -1,4 +1,5 @@
 import { Show, splitProps, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { toast } from 'solid-sonner';
 import {
   ContextMenuContent,
@@ -128,16 +129,17 @@ export function OverviewFileContextMenu(props: OverviewFileContextMenuProps): JS
         <ContextMenuSeparator />
       </Show>
 
-      <ContextMenuItem
-        iconClass="i-mdi-open-in-new"
-        onSelect={() => void local.ctrl.actions.openFileInExternalEditor(targetRef())}
-      >
-        {editorMenuLabel()}
-      </ContextMenuItem>
-
-      <ContextMenuItem iconClass="i-mdi-folder-open-outline" onSelect={handleRevealInExplorer}>
-        Reveal in Explorer
-      </ContextMenuItem>
+      <Show when={isLocalEnv()}>
+        <ContextMenuItem
+          iconClass="i-mdi-open-in-new"
+          onSelect={() => void local.ctrl.actions.openFileInExternalEditor(targetRef())}
+        >
+          {editorMenuLabel()}
+        </ContextMenuItem>
+        <ContextMenuItem iconClass="i-mdi-folder-open-outline" onSelect={handleRevealInExplorer}>
+          Reveal in Explorer
+        </ContextMenuItem>
+      </Show>
 
       <ContextMenuSeparator />
 

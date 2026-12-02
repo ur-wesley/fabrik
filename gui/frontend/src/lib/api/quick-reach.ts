@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { QuickReachService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { QuickReachService } from './services.gen';
 import type {
   QuickReachItem as RawItem,
   QuickReachPrefs as RawPrefs,

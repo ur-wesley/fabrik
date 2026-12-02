@@ -404,11 +404,83 @@ function buildNotificationAndShortcutEntries(
   return [...mapRows('notifications', notifRows), ...mapRows('shortcuts', shortcutRows)];
 }
 
+function buildEnvironmentAndMachineEntries(): SettingsSearchEntry[] {
+  const environmentRows: EntryRow[] = [
+    [
+      'environments:list',
+      'Environments',
+      'Paired environments',
+      'Remote Fabrik servers and this machine, with status and fingerprint',
+      ['remote', 'server', 'switch', 'active'],
+    ],
+    [
+      'environments:add',
+      'Environments',
+      'Add environment',
+      'Paste a pair link from fabrik-server pair',
+      ['pair', 'link', 'connect', 'name'],
+    ],
+    [
+      'environments:forget',
+      'Environments',
+      'Forget environment',
+      'Remove a stored server and revoke this device on it when reachable',
+      ['re-pair', 'revoke', 'remove'],
+    ],
+  ];
+  const machineRows: EntryRow[] = [
+    [
+      'this-machine:share',
+      'Sharing',
+      'Share this machine',
+      'Lets paired Fabrik clients connect to this engine',
+      ['serve', 'server', 'pair', 'enable'],
+    ],
+    [
+      'this-machine:address',
+      'Sharing',
+      'Share address',
+      'Address other devices connect to',
+      ['bind', 'ip', 'lan', 'interface', 'port'],
+    ],
+    [
+      'this-machine:folders',
+      'Shared folders',
+      'Shared folders',
+      'Folders paired devices can open',
+      ['roots', 'directory', 'path'],
+    ],
+    [
+      'this-machine:terminal',
+      'Sharing',
+      'Terminal access',
+      'Allow paired devices to open terminals on this machine',
+      ['shell', 'remote terminal'],
+    ],
+    [
+      'this-machine:pair',
+      'Paired devices',
+      'Pair a device',
+      'Create a single-use pair code, link and QR code',
+      ['qr', 'code', 'link', 'countdown'],
+    ],
+    [
+      'this-machine:devices',
+      'Paired devices',
+      'Paired devices',
+      'Devices that can connect to this machine, with last seen and revoke',
+      ['revoke', 'last seen', 'ip'],
+    ],
+  ];
+  return [...mapRows('environments', environmentRows), ...mapRows('this-machine', machineRows)];
+}
+
 export function buildSettingsSearchCatalog(
   input: BuildSettingsCatalogInput,
 ): readonly SettingsSearchEntry[] {
   return [
     ...buildWorkspaceEntries(input),
+    ...buildEnvironmentAndMachineEntries(),
     ...buildCliEntries(input.cliStatus),
     ...buildProviderEntries(input.config, input.discovery),
     ...buildOrchestrationAndDecisionEntries(),

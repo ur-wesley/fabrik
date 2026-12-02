@@ -56,6 +56,12 @@ type SessionInfo struct {
 	RunningTask   bool   `json:"running_task"`
 }
 
+// BufferSnapshot is the replay buffer together with the sequence number of its last chunk.
+type BufferSnapshot struct {
+	Data string `json:"data"`
+	Seq  int64  `json:"seq"`
+}
+
 // OutputEvent is emitted via Wails events for coalesced PTY output.
 type OutputEvent struct {
 	SessionID string `json:"session_id"`

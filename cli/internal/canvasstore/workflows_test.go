@@ -88,3 +88,45 @@ func TestSyncRepoWorkflowYAML(t *testing.T) {
 	require.Len(t, synced, 1)
 	require.Equal(t, "custom-sandbox", synced[0].Slug)
 }
+
+func TestListActiveWorkflowRuns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", dir)
+	ctx := context.Background()
+	require.NoError(t, SeedPresetWorkflows(ctx))
+	wfA, err := GetWorkflowBySlug(ctx, "", "local-ci-gate")
+	require.NoError(t, err)
+	wfB, err := GetWorkflowBySlug(ctx, "", "pre-push-hygiene")
+	require.NoError(t, err)
+	require.NotEqual(t, wfA.ID, wfB.ID)
+
+	queued, err := CreateWorkflowRun(ctx, wfA.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	running, err := CreateWorkflowRun(ctx, wfB.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	require.NoError(t, UpdateWorkflowRunStatus(ctx, running.ID, "running", "n_gate", false))
+	waiting, err := CreateWorkflowRun(ctx, wfA.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	require.NoError(t, UpdateWorkflowRunStatus(ctx, waiting.ID, "waiting_human", "n_cta", false))
+	passed, err := CreateWorkflowRun(ctx, wfA.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	require.NoError(t, UpdateWorkflowRunStatus(ctx, passed.ID, "passed", "", true))
+	failed, err := CreateWorkflowRun(ctx, wfB.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	require.NoError(t, UpdateWorkflowRunStatus(ctx, failed.ID, "failed", "", true))
+	cancelled, err := CreateWorkflowRun(ctx, wfB.ID, dir, "manual", "", "")
+	require.NoError(t, err)
+	require.NoError(t, UpdateWorkflowRunStatus(ctx, cancelled.ID, "cancelled", "", true))
+
+	got, err := ListActiveWorkflowRuns(ctx)
+	require.NoError(t, err)
+	ids := make(map[string]string, len(got))
+	for _, r := range got {
+		ids[r.ID] = r.Status
+	}
+	require.Equal(t, map[string]string{
+		queued.ID:  "queued",
+		running.ID: "running",
+		waiting.ID: "waiting_human",
+	}, ids)
+}

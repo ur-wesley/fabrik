@@ -41,7 +41,29 @@ export interface NotificationRequest {
     "body"?: string;
     "thread_id"?: string;
     "screen"?: string;
+    "source"?: string;
+    "repo_path"?: string;
+    "board_id"?: string;
+    "session_id"?: string;
+    "job_id"?: string;
+    "run_id"?: string;
+    "flow_slug"?: string;
+    "terminal_session_id"?: string;
+    "dedupe_key"?: string;
     "silent": boolean;
+}
+
+/**
+ * OSNotificationStatus reports native desktop notification readiness and permissions.
+ */
+export interface OSNotificationStatus {
+    "available": boolean;
+    "authorized": boolean;
+    "can_request_auth": boolean;
+    "muted_by_os": boolean;
+    "platform": string;
+    "backend": string;
+    "detail"?: string;
 }
 
 /**

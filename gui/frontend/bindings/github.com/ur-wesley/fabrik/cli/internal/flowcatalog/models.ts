@@ -46,6 +46,18 @@ export interface CatalogSkill {
 }
 
 /**
+ * FlowConcurrency configures concurrent execution behavior for a workflow.
+ */
+export interface FlowConcurrency {
+    "group": string;
+
+    /**
+     * "cancel" | "queue" | "skip"
+     */
+    "mode": string;
+}
+
+/**
  * PresetDefinition is a portable workflow blueprint (nodes + edges).
  */
 export interface PresetDefinition {
@@ -54,6 +66,10 @@ export interface PresetDefinition {
     "title": string;
     "description": string;
     "category"?: string;
+    "enabled"?: boolean;
+    "env"?: { [_ in string]?: string } | null;
+    "concurrency"?: FlowConcurrency | null;
+    "timeout_sec"?: number;
     "nodes": PresetNode[] | null;
     "edges": PresetEdge[] | null;
 }
@@ -75,6 +91,11 @@ export interface PresetNode {
     "config"?: { [_ in string]?: any } | null;
     "provider"?: string;
     "skills"?: string[] | null;
+    "if"?: string;
+    "env"?: { [_ in string]?: string } | null;
+    "working_directory"?: string;
+    "timeout_sec"?: number;
+    "continue_on_error"?: boolean;
 }
 
 /**

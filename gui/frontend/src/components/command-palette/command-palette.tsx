@@ -1,4 +1,5 @@
 import { EmptyState } from '../ui/empty-state';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { Button } from '../ui/button';
 import { createEffect, createMemo, createSignal, For, Show, splitProps, type JSX } from 'solid-js';
 import { api } from '../../lib/api';
@@ -110,6 +111,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'onToggleTerminal',
     'onNewTerminalTab',
     'onSplitTerminal',
+    'onSplitTerminalDown',
+    'onCloseTerminalPane',
     'onMaximizeTerminal',
     'onToggleRightSidebar',
     'onOpenRightTab',
@@ -245,6 +248,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       onToggleTerminal: local.onToggleTerminal,
       onNewTerminalTab: local.onNewTerminalTab,
       onSplitTerminal: local.onSplitTerminal,
+      onSplitTerminalDown: local.onSplitTerminalDown,
+      onCloseTerminalPane: local.onCloseTerminalPane,
       onMaximizeTerminal: local.onMaximizeTerminal,
       onToggleRightSidebar: local.onToggleRightSidebar,
       onOpenRightTab: local.onOpenRightTab,
@@ -260,16 +265,13 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           : undefined,
       onOpenAbout: local.onOpenAbout,
       onReload: local.onReload,
-      quickReachItems: filterByScope(
-        quickReach.state.items(),
-        normalizeProjectKey(local.repoPath),
-        'all',
-      ),
-      quickReachStacks: filterByScope(
-        quickReach.state.stacks(),
-        normalizeProjectKey(local.repoPath),
-        'all',
-      ),
+      // Quick Reach launches apps on this machine, so a remote environment lists none.
+      quickReachItems: isLocalEnv()
+        ? filterByScope(quickReach.state.items(), normalizeProjectKey(local.repoPath), 'all')
+        : [],
+      quickReachStacks: isLocalEnv()
+        ? filterByScope(quickReach.state.stacks(), normalizeProjectKey(local.repoPath), 'all')
+        : [],
       onFocusQuickReach: () => {
         window.dispatchEvent(new CustomEvent(FABRIK_FOCUS_QUICK_REACH));
       },

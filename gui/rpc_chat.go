@@ -3,16 +3,41 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
 
+// CanvasChatSessionCreatedEvent announces a new chat session, so every window's chat list can show it, including
+// windows that did not start it.
+type CanvasChatSessionCreatedEvent struct {
+	SessionID string `json:"session_id"`
+	BoardID   string `json:"board_id,omitempty"`
+	RepoPath  string `json:"repo_path,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Provider  string `json:"provider"`
+}
+
+// ActiveChatSession is a chat with an in-flight turn. A window adopts these to show live chats it did not start.
+type ActiveChatSession struct {
+	SessionID string    `json:"session_id"`
+	BoardID   string    `json:"board_id"`
+	RepoPath  string    `json:"repo_path"`
+	Title     string    `json:"title"`
+	Provider  string    `json:"provider"`
+	StartedAt time.Time `json:"started_at"`
+}
+
 // CanvasChatPatchEvent is one streamed step of an in-flight chat send.
 type CanvasChatPatchEvent struct {
 	SessionID string           `json:"session_id"`
+	TurnID    string           `json:"turn_id"`
 	BoardID   string           `json:"board_id,omitempty"`
 	RepoPath  string           `json:"repo_path,omitempty"`
 	Title     string           `json:"title,omitempty"`
@@ -23,6 +48,7 @@ type CanvasChatPatchEvent struct {
 // CanvasChatDoneEvent marks a completed streamed send.
 type CanvasChatDoneEvent struct {
 	SessionID string   `json:"session_id"`
+	TurnID    string   `json:"turn_id"`
 	BoardID   string   `json:"board_id,omitempty"`
 	RepoPath  string   `json:"repo_path,omitempty"`
 	Title     string   `json:"title,omitempty"`
@@ -32,10 +58,14 @@ type CanvasChatDoneEvent struct {
 // CanvasChatErrorEvent marks a failed streamed send.
 type CanvasChatErrorEvent struct {
 	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id"`
 	BoardID   string `json:"board_id,omitempty"`
 	RepoPath  string `json:"repo_path,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Error     string `json:"error"`
+	// Rejected is set for an error before any patch of the send: the send never started a turn that a window could be
+	// following. Such an error must not end the running turn in any window.
+	Rejected bool `json:"rejected"`
 }
 
 // CanvasChatBoardChangedEvent marks a board refresh hint during streamed chat.
@@ -89,32 +119,85 @@ func (s *ChatService) ListModels(provider string) ([]CanvasModel, error) {
 }
 
 func (s *ChatService) Start(boardID, provider, model, scopeJSON string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.StartChat(boardID, provider, model, scopeJSON))
+	return s.announceSession(derefResult(canvasapi.StartChat(boardID, provider, model, scopeJSON)))
 }
 
 func (s *ChatService) StartWithOptions(
 	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode string,
 ) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
+	return s.announceSession(derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
 		Agent:         agent,
 		ThinkingLevel: thinkingLevel,
 		AccessMode:    accessMode,
-	}))
+	})))
 }
 
 func (s *ChatService) StartWithToolsOptions(
 	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode, toolsConfigJSON string,
 ) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
+	return s.announceSession(derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
 		Agent:           agent,
 		ThinkingLevel:   thinkingLevel,
 		AccessMode:      accessMode,
 		ToolsConfigJSON: toolsConfigJSON,
-	}))
+	})))
+}
+
+// announceSession emits canvas-chat-session-created for a session a Start variant just created. A failed start
+// emits nothing.
+func (s *ChatService) announceSession(sess *CanvasACPSession, err error) (*CanvasACPSession, error) {
+	if err != nil || sess == nil || s.emit == nil {
+		return sess, err
+	}
+	boardID, repoPath, title := resolveChatSessionContext(sess.ID)
+	s.emit.Emit(CanvasEventChatSessionCreated, CanvasChatSessionCreatedEvent{
+		SessionID: sess.ID,
+		BoardID:   boardID,
+		RepoPath:  repoPath,
+		Title:     title,
+		Provider:  sess.Provider,
+	})
+	return sess, nil
+}
+
+// ListActiveSessions returns the chats with an in-flight turn, oldest turn first. It lets a window adopt a chat
+// that another window started and show its live activity.
+func (s *ChatService) ListActiveSessions() ([]ActiveChatSession, error) {
+	starts := canvasapi.ActiveChatTurnStarts()
+	out := make([]ActiveChatSession, 0, len(starts))
+	for sid, started := range starts {
+		sess, err := canvasapi.GetACPSession(sid)
+		if err != nil {
+			// Debug trace: the session may have been closed mid-turn. It is left out of the list.
+			log.Printf("debug: chat: active session %s dropped from ListActiveSessions: %v", sid, err)
+			continue
+		}
+		boardID, repoPath, title := resolveChatSessionContext(sid)
+		out = append(out, ActiveChatSession{
+			SessionID: sid,
+			BoardID:   boardID,
+			RepoPath:  repoPath,
+			Title:     title,
+			Provider:  sess.Provider,
+			StartedAt: started,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].StartedAt.Equal(out[j].StartedAt) {
+			return out[i].StartedAt.Before(out[j].StartedAt)
+		}
+		return out[i].SessionID < out[j].SessionID
+	})
+	return out, nil
 }
 
 func (s *ChatService) GetSessionTools(sessionID, repoPath string) (*canvasapi.ChatSessionToolsState, error) {
 	return derefResult(canvasapi.GetChatSessionTools(sessionID, repoPath))
+}
+
+// RecheckSessionMCP evicts cached MCP probes for serverName (all when empty) and re-probes session tools.
+func (s *ChatService) RecheckSessionMCP(sessionID, repoPath, serverName string) (*canvasapi.ChatSessionToolsState, error) {
+	return derefResult(canvasapi.RecheckChatSessionMCP(sessionID, repoPath, serverName))
 }
 
 func (s *ChatService) SetSessionTools(sessionID, repoPath, toolsConfigJSON string) (*CanvasACPSession, error) {
@@ -173,13 +256,17 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 	sid := strings.TrimSpace(sessionID)
 	boardID, repoPath, title := resolveChatSessionContext(sid)
 	var sawDelegation, sawBoardRefresh bool
-	out, err := canvasapi.StreamChatWithAttachments(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int) {
+	// turnID is the turn the stream belongs to. Every patch carries it, and done or error carry the last one seen.
+	var turnID string
+	out, err := canvasapi.StreamChatWithAttachments(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int, tid string) {
+		turnID = tid
 		s.emit.Emit(CanvasEventChatPatch, CanvasChatPatchEvent{
 			SessionID: sid,
 			BoardID:   boardID,
 			RepoPath:  repoPath,
 			Title:     title,
 			Index:     index,
+			TurnID:    turnID,
 			Event:     ev,
 		})
 		if isDelegationTool(ev.Tool) {
@@ -197,13 +284,7 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 		}
 	})
 	if err != nil {
-		s.emit.Emit(CanvasEventChatError, CanvasChatErrorEvent{
-			SessionID: sid,
-			BoardID:   boardID,
-			RepoPath:  repoPath,
-			Title:     title,
-			Error:     err.Error(),
-		})
+		s.emit.Emit(CanvasEventChatError, chatErrorPayload(sid, boardID, repoPath, title, sendErrorTurnID(err, turnID), err.Error()))
 		return nil, err
 	}
 	out.Events = nonNilSlice(out.Events)
@@ -219,6 +300,7 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 		BoardID:   boardID,
 		RepoPath:  repoPath,
 		Title:     title,
+		TurnID:    turnID,
 		Replies:   nonNilSlice(out.Replies),
 	})
 	return &out, nil
@@ -226,6 +308,11 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 
 func (s *ChatService) Interrupt(sessionID string) error {
 	return canvasapi.InterruptChat(sessionID)
+}
+
+func (s *ChatService) ActiveTurn(sessionID string) (*canvasapi.ActiveChatTurn, error) {
+	out := canvasapi.GetActiveChatTurn(sessionID)
+	return &out, nil
 }
 
 func (s *ChatService) Cancel(sessionID string) error {
@@ -336,4 +423,30 @@ func (s *ChatService) GenerateTitle(sessionID, userMessageOverride, heuristicTit
 		}
 	}
 	return canvasapi.GenerateTitle(s.bgCtx(), sid, prompt, heuristic)
+}
+
+// sendErrorTurnID is the turn a failed streamed send belongs to. An error after the send began its turn names that
+// turn, even when no patch was emitted. Otherwise it is streamedTurnID, the turn of the last patch, which is empty
+// when the send never began one (a send that finds the session busy, for example).
+func sendErrorTurnID(err error, streamedTurnID string) string {
+	var turnErr *canvasapi.TurnError
+	if errors.As(err, &turnErr) {
+		return turnErr.TurnID
+	}
+	return streamedTurnID
+}
+
+// chatErrorPayload builds canvas-chat-error. turnID names the turn an error happened in. With no turn id, the send
+// failed before its turn began (a send that begin() rejected, for example), so the error is marked rejected and
+// ends no running turn. An error with a turn id ends that turn in every window.
+func chatErrorPayload(sid, boardID, repoPath, title, turnID, msg string) CanvasChatErrorEvent {
+	return CanvasChatErrorEvent{
+		SessionID: sid,
+		TurnID:    turnID,
+		BoardID:   boardID,
+		RepoPath:  repoPath,
+		Title:     title,
+		Error:     msg,
+		Rejected:  turnID == "",
+	}
 }

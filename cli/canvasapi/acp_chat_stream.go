@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,14 +38,21 @@ func SendChat(sessionID, message string) (ChatSendOut, error) {
 // StreamChat appends the user message, drains provider events invoking emit
 // per event, persists the assistant message, and returns everything.
 func StreamChat(sessionID, message string, emit func(ev PatchEvent, index int)) (ChatSendOut, error) {
-	return StreamChatWithAttachments(sessionID, message, "", emit)
+	return StreamChatWithAttachments(sessionID, message, "", withoutTurnID(emit))
 }
 
-// StreamChatWithAttachments is like StreamChat but also handles JSON attachments.
+// appendUserMessage persists the user message that starts a turn. It is a variable so tests can make it fail.
+//
+//nolint:gochecknoglobals // test seam for the turn's first write.
+var appendUserMessage = canvasstore.AppendChatMessageWithAttachments
+
+// StreamChatWithAttachments is like StreamChat but also handles JSON attachments. Each patch carries the turn id.
+// Errors from before the turn began are returned as they are. Every error after that is a *TurnError that names
+// the turn, and a send that finds the session busy returns ErrTurnInFlight, which belongs to no turn.
 func StreamChatWithAttachments(
 	sessionID, message, attachmentsJSON string,
-	emit func(ev PatchEvent, index int),
-) (ChatSendOut, error) {
+	emit func(ev PatchEvent, index int, turnID string),
+) (out ChatSendOut, err error) {
 	ctx := background()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -61,12 +69,31 @@ func StreamChatWithAttachments(
 	if err != nil {
 		return ChatSendOut{}, err
 	}
-	entry, err := liveEntry(ctx, sess)
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	activeTurn, err := defaultActiveTurns.begin(sid, cancelTurn)
 	if err != nil {
+		cancelTurn()
 		return ChatSendOut{}, err
 	}
-	entry.handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
-	if _, aerr := canvasstore.AppendChatMessageWithAttachments(
+	defer func() {
+		defaultActiveTurns.end(sid, activeTurn)
+		cancelTurn()
+	}()
+	defer func() {
+		var turnErr *TurnError
+		if err != nil && !errors.As(err, &turnErr) {
+			err = &TurnError{TurnID: activeTurn.turnID, Err: err}
+		}
+	}()
+
+	recordAndEmit := func(ev PatchEvent, index int) {
+		defaultActiveTurns.appendEvent(sid, activeTurn, ev, index)
+		if emit != nil {
+			emit(ev, index, activeTurn.turnID)
+		}
+	}
+
+	if _, aerr := appendUserMessage(
 		ctx, sid, "user", message, "", "", persistedAttJSON,
 	); aerr != nil {
 		return ChatSendOut{}, aerr
@@ -74,17 +101,58 @@ func StreamChatWithAttachments(
 	sess = ensureSessionTitle(ctx, sess, message, attachments)
 
 	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running"}
-	if emit != nil {
-		emit(startEv, 0)
-	}
-	ch, err := sendChatToProvider(ctx, entry, message, attachments)
+	recordAndEmit(startEv, 0)
+
+	entry, err := liveEntry(turnCtx, sess)
 	if err != nil {
+		if turnCtx.Err() != nil {
+			cancelEv := PatchEvent{
+				Kind:   canvasacp.EventKindActivity,
+				Title:  "Cancelled",
+				Status: "cancelled",
+				Detail: "agent run cancelled",
+			}
+			recordAndEmit(cancelEv, 1)
+			return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, nil
+		}
 		return ChatSendOut{}, err
 	}
-	events, activity, streamErr := drainChatEvents(ctx, sid, ch, startEv, emit)
-	replies, body, patchJSON, activityJSON := collectRepliesAndPatches(events, activity)
-	if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); err != nil {
+	entry.handle.ScopeContext = buildScopedContext(turnCtx, sess.BoardID, scopeList(sess.ScopeJSON))
+	ch, err := sendChatToProvider(turnCtx, entry, message, attachments)
+	if err != nil {
+		if turnCtx.Err() != nil {
+			cancelEv := PatchEvent{
+				Kind:   canvasacp.EventKindActivity,
+				Title:  "Cancelled",
+				Status: "cancelled",
+				Detail: "agent run cancelled",
+			}
+			recordAndEmit(cancelEv, 1)
+			return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, nil
+		}
 		return ChatSendOut{}, err
+	}
+	events, activity, streamErr := drainChatEvents(turnCtx, sid, ch, startEv, recordAndEmit)
+	if streamErr == nil && turnCtx.Err() == nil && !hasSubstantiveTurnOutput(events) {
+		silentErrEv := PatchEvent{
+			Kind:   canvasacp.EventKindError,
+			Status: "error",
+			Title:  "Agent produced no output",
+			Detail: "Agent exited without producing a response. Check provider login, CLI configuration, or retry.",
+		}
+		recordAndEmit(silentErrEv, len(events))
+		events = append(events, silentErrEv)
+		activity = append(activity, silentErrEv)
+		streamErr = fmt.Errorf("%s", silentErrEv.Detail)
+	}
+	replies, body, patchJSON, activityJSON := collectRepliesAndPatches(events, activity)
+	hasPersistedContent := strings.TrimSpace(body) != "" ||
+		strings.TrimSpace(patchJSON) != "" ||
+		strings.TrimSpace(activityJSON) != ""
+	if streamErr == nil || hasPersistedContent {
+		if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); err != nil {
+			return ChatSendOut{}, err
+		}
 	}
 	turnUsage := computeChatTurnUsage(message, body, events)
 	if turnUsage.TokensIn > 0 || turnUsage.TokensOut > 0 || turnUsage.CostUSD > 0 {
@@ -92,11 +160,37 @@ func StreamChatWithAttachments(
 			sess = updatedSess
 		}
 	}
-	out := ChatSendOut{Session: sess, Events: events, Replies: replies}
+	res := ChatSendOut{Session: sess, Events: events, Replies: replies}
 	if streamErr != nil {
-		return out, streamErr
+		return res, streamErr
 	}
-	return out, nil
+	return res, nil
+}
+
+func hasSubstantiveTurnOutput(events []PatchEvent) bool {
+	for _, ev := range events {
+		if ev.Op != "" || ev.BoardDirty || len(ev.SuggestedActions) > 0 {
+			return true
+		}
+		if strings.TrimSpace(ev.Reply) != "" || (ev.Kind == canvasacp.EventKindText && ev.Reply != "") {
+			return true
+		}
+		switch ev.Kind {
+		case canvasacp.EventKindToolStart,
+			canvasacp.EventKindToolEnd,
+			canvasacp.EventKindQuestion,
+			canvasacp.EventKindPermission,
+			canvasacp.EventKindConfirm,
+			canvasacp.EventKindError,
+			canvasacp.EventKindThinking:
+			return true
+		case canvasacp.EventKindActivity:
+			if strings.EqualFold(strings.TrimSpace(ev.Status), "cancelled") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func parseAndCompactAttachments(attachmentsJSON string) ([]canvasacp.Attachment, string, error) {
@@ -181,7 +275,7 @@ func drainChatEvents(
 	for ev := range ch {
 		if psid := strings.TrimSpace(ev.ProviderSessionID); psid != "" {
 			//nolint:errcheck,gosec // best-effort: session-ID tracking; stream events carry the data regardless.
-			canvasstore.UpdateACPSessionProviderID(ctx, sid, psid)
+			canvasstore.UpdateACPSessionProviderID(context.WithoutCancel(ctx), sid, psid)
 			defaultChatStore.update(sid, func(h *SessionHandle) {
 				h.ProviderSessionID = psid
 			})
@@ -253,4 +347,12 @@ func collectRepliesAndPatches(events, activity []PatchEvent) (replies []string, 
 		replies = []string{}
 	}
 	return replies, bodyBuf.String(), patchJSON, activityJSON
+}
+
+// withoutTurnID adapts a per-patch callback that does not need the turn id.
+func withoutTurnID(emit func(ev PatchEvent, index int)) func(ev PatchEvent, index int, turnID string) {
+	if emit == nil {
+		return nil
+	}
+	return func(ev PatchEvent, index int, _ string) { emit(ev, index) }
 }

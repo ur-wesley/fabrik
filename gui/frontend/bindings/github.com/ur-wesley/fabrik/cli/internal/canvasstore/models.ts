@@ -605,6 +605,7 @@ export interface Workflow {
     "scope": string;
     "yaml_path": string;
     "definition_json": string;
+    "enabled": boolean;
     "created_at": string;
     "updated_at": string;
 }
@@ -621,6 +622,8 @@ export interface WorkflowRun {
     "id": string;
     "created_at": string;
     "context_json": string;
+    "inputs_json": string;
+    "trigger_payload_json": string;
     "started_at"?: string;
     "finished_at"?: string;
     "tokens_in": number;
@@ -647,4 +650,18 @@ export interface WorkflowStepRun {
     "tokens_out": number;
     "tokens_in": number;
     "attempt": number;
+}
+
+export interface WorkflowTriggerEvent {
+    "id": string;
+    "workflow_id": string;
+    "workflow_slug": string;
+    "repo_path": string;
+    "trigger_kind": string;
+    "event_name": string;
+    "outcome": string;
+    "reason": string;
+    "run_id": string;
+    "payload_json": string;
+    "created_at": string;
 }

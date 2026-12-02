@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !headless
 
 package main
 
@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/w32"
@@ -14,10 +15,10 @@ import (
 
 //nolint:gochecknoglobals // Windows lazy DLL handles are process-wide by design; loading once avoids handle leaks.
 var (
-	shell32                                    = syscall.NewLazyDLL("shell32.dll")
+	shell32                                     = syscall.NewLazyDLL("shell32.dll")
 	procSetCurrentProcessExplicitAppUserModelID = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
-	user32                                     = syscall.NewLazyDLL("user32.dll")
-	procSetClassLongPtrW                       = user32.NewProc("SetClassLongPtrW")
+	user32                                      = syscall.NewLazyDLL("user32.dll")
+	procSetClassLongPtrW                        = user32.NewProc("SetClassLongPtrW")
 )
 
 const (
@@ -26,7 +27,7 @@ const (
 )
 
 func initPlatformAppIcon() {
-	idPtr, err := syscall.UTF16PtrFromString("io.fabrik.gui.desktop")
+	idPtr, err := syscall.UTF16PtrFromString(desktop.DefaultAppName)
 	if err == nil {
 		//nolint:errcheck // best-effort: taskbar identity; failures keep the default icon behavior.
 		// Audited: UTF16PtrFromString keeps idPtr alive through the syscall; standard W32 string passing.

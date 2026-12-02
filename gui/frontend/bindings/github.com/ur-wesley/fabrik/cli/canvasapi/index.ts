@@ -4,6 +4,7 @@
 export type {
     ACPDiscovery,
     ACPSession,
+    ActiveChatTurn,
     ArchiveThoughtInput,
     ArchiveThoughtResult,
     AutoLinkResult,
@@ -40,13 +41,16 @@ export type {
     FlowPresetDefinition,
     FlowStartInput,
     FlowStartResult,
+    FlowTriggerStatus,
     FlowValidationReport,
     FlowVerdict,
+    GitHooksStatus,
     HandoffCompileOut,
     HandoffExecuteResult,
     HandoffSyncStatus,
     ImproveItem,
     ImproveItemInput,
+    MCPHostRegistration,
     MCPResourceContent,
     MCPToolCallResult,
     MCPToolInfo,
@@ -87,9 +91,12 @@ export type {
     Thought,
     ThoughtInput,
     WikiAskResult,
+    WikiBuildPageSnapshot,
     WikiBuildResult,
+    WikiBuildSnapshot,
     WikiManifest,
     WikiPageContent,
     WikiSearchResult,
-    WikiStatusResult
+    WikiStatusResult,
+    WorkflowTriggerEventRecord
 } from "./models.js";

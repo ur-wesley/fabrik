@@ -3,8 +3,31 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
 } from '../../components/ui/context-menu';
 import { isFormableToFeature, isSplittableKind, isTaskKind } from './inspector-header-actions';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+
+export interface GraphNodeMenuMoveProject {
+  readonly id: string;
+  readonly title: string;
+  readonly boards: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** Bound cross-project move submenus. Missing = omit both items. */
+export interface GraphNodeMenuMove {
+  readonly nodeLabel: string;
+  readonly subtreeLabel: string;
+  readonly disabledReasons: { readonly node: string | null; readonly subtree: string | null };
+  readonly loading: boolean;
+  readonly projects: readonly GraphNodeMenuMoveProject[];
+  readonly onOpen: () => void;
+  readonly onPick: (scope: 'node' | 'subtree', projectId: string, boardId: string | null) => void;
+  readonly createBoardTitle: string;
+}
 
 /** Bound (thought-id already applied) menu callbacks. Missing = omit the item. */
 export interface GraphNodeMenuCallbacks {
@@ -13,6 +36,7 @@ export interface GraphNodeMenuCallbacks {
   readonly onMakeFeature?: () => void;
   readonly onSplit?: () => void;
   readonly onRollup?: () => void;
+  readonly onOpenIssue?: () => void;
   readonly onMaterialize?: () => void;
   readonly onBuild?: () => void;
   readonly onVerify?: () => void;
@@ -35,6 +59,7 @@ export interface GraphNodeMenuItem {
     | 'feature'
     | 'split'
     | 'rollup'
+    | 'open-issue'
     | 'materialize'
     | 'build'
     | 'verify'
@@ -60,6 +85,13 @@ export interface GraphNodeMenuContext {
   readonly hasChildren?: boolean;
   readonly totalJobs?: number;
   readonly folded?: boolean;
+}
+
+// Node menu items that change the graph (ship, archive, delete). Other items stay available to view-only devices.
+const EDIT_NODE_ITEM_KEYS: ReadonlySet<string> = new Set(['ship', 'archive-tree', 'delete']);
+
+function isEditNodeItem(key: string): boolean {
+  return EDIT_NODE_ITEM_KEYS.has(key);
 }
 
 /**
@@ -119,6 +151,14 @@ export function getGraphNodeMenuItems(
       label: 'Roll up Outcome',
       iconClass: 'i-mdi-call-merge',
       run: callbacks.onRollup,
+    });
+  }
+  if (hasIssue && callbacks.onOpenIssue !== undefined) {
+    items.push({
+      key: 'open-issue',
+      label: 'Open Issue',
+      iconClass: 'i-mdi-checkbox-marked-outline',
+      run: callbacks.onOpenIssue,
     });
   }
   if (isTaskKind(normalized) && !hasIssue && callbacks.onMaterialize !== undefined) {
@@ -244,21 +284,123 @@ export interface GraphNodeContextMenuProps {
   readonly kind: string;
   readonly callbacks: GraphNodeMenuCallbacks;
   readonly context?: GraphNodeMenuContext;
+  readonly move?: GraphNodeMenuMove;
 }
 
 export function GraphNodeContextMenu(props: GraphNodeContextMenuProps): JSX.Element {
-  const [local] = splitProps(props, ['kind', 'callbacks', 'context']);
+  const perms = useRemotePermissions();
+  const [local] = splitProps(props, ['kind', 'callbacks', 'context', 'move']);
   const items = (): readonly GraphNodeMenuItem[] =>
     getGraphNodeMenuItems(local.kind, local.callbacks, local.context ?? {});
   const mainItems = (): readonly GraphNodeMenuItem[] =>
     items().filter((item) => item.key !== 'delete');
   const destructiveItems = (): readonly GraphNodeMenuItem[] =>
     items().filter((item) => item.key === 'delete');
+  const shipIndex = (): number => {
+    const index = mainItems().findIndex((item) => item.key === 'ship');
+    return index === -1 ? mainItems().length : index;
+  };
+  const beforeMoveItems = (): readonly GraphNodeMenuItem[] => mainItems().slice(0, shipIndex());
+  const afterMoveItems = (): readonly GraphNodeMenuItem[] => mainItems().slice(shipIndex());
+  const hasMove = (): boolean => local.move !== undefined;
+  const moveRefusal = (scope: 'node' | 'subtree'): string =>
+    local.move?.disabledReasons[scope] ?? '';
+  const moveLabel = (scope: 'node' | 'subtree'): string => {
+    if (scope === 'node') {
+      return local.move?.nodeLabel ?? 'Move node to project';
+    }
+    return local.move?.subtreeLabel ?? 'Move subtree to project';
+  };
+
+  const renderMoveItems = (scope: 'node' | 'subtree'): JSX.Element => (
+    <ContextMenuSubContent>
+      <Show when={moveRefusal(scope) !== ''}>
+        <ContextMenuItem disabled>{moveRefusal(scope)}</ContextMenuItem>
+      </Show>
+      <Show when={moveRefusal(scope) === ''}>
+        <Show when={local.move?.loading === true}>
+          <ContextMenuItem disabled>Loading projects…</ContextMenuItem>
+        </Show>
+        <Show when={local.move?.loading !== true}>
+          <For each={local.move?.projects ?? []}>
+            {(project) => (
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>{project.title}</ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  <Show
+                    when={project.boards.length > 0}
+                    fallback={
+                      <ContextMenuItem
+                        onSelect={() => local.move?.onPick(scope, project.id, null)}
+                        disabled={!perms.can(Capability.CapEdit)}
+                      >
+                        Create board “{local.move?.createBoardTitle ?? ''}”
+                      </ContextMenuItem>
+                    }
+                  >
+                    <For each={project.boards}>
+                      {(board) => (
+                        <ContextMenuItem
+                          onSelect={() => local.move?.onPick(scope, project.id, board.id)}
+                          disabled={!perms.can(Capability.CapEdit)}
+                        >
+                          {board.title}
+                        </ContextMenuItem>
+                      )}
+                    </For>
+                  </Show>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            )}
+          </For>
+        </Show>
+      </Show>
+    </ContextMenuSubContent>
+  );
+
+  const renderMoveSub = (scope: 'node' | 'subtree', iconClass: string): JSX.Element => (
+    <ContextMenuSub
+      onOpenChange={(open) => {
+        if (open) {
+          local.move?.onOpen();
+        }
+      }}
+    >
+      <ContextMenuSubTrigger iconClass={iconClass}>{moveLabel(scope)}</ContextMenuSubTrigger>
+      {renderMoveItems(scope)}
+    </ContextMenuSub>
+  );
+
   return (
     <ContextMenuContent class="min-w-52">
-      <For each={mainItems()}>
+      <For each={beforeMoveItems()}>
         {(item) => (
-          <ContextMenuItem iconClass={item.iconClass} onSelect={() => item.run()}>
+          <ContextMenuItem
+            iconClass={item.iconClass}
+            disabled={isEditNodeItem(item.key) && !perms.can(Capability.CapEdit)}
+            onSelect={() => item.run()}
+          >
+            {item.label}
+          </ContextMenuItem>
+        )}
+      </For>
+      <Show when={hasMove()}>
+        <Show when={beforeMoveItems().length > 0}>
+          <ContextMenuSeparator />
+        </Show>
+        {renderMoveSub('node', 'i-mdi-file-move-outline')}
+        {renderMoveSub('subtree', 'i-mdi-file-tree-outline')}
+        <Show when={afterMoveItems().length > 0}>
+          <ContextMenuSeparator />
+        </Show>
+      </Show>
+      <For each={afterMoveItems()}>
+        {(item) => (
+          <ContextMenuItem
+            iconClass={item.iconClass}
+            disabled={isEditNodeItem(item.key) && !perms.can(Capability.CapEdit)}
+            onSelect={() => item.run()}
+          >
             {item.label}
           </ContextMenuItem>
         )}
@@ -271,6 +413,7 @@ export function GraphNodeContextMenu(props: GraphNodeContextMenuProps): JSX.Elem
           <ContextMenuItem
             variant="destructive"
             iconClass={item.iconClass}
+            disabled={!perms.can(Capability.CapEdit)}
             onSelect={() => item.run()}
           >
             {item.label}

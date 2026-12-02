@@ -1,11 +1,14 @@
 import { For, Show, createMemo, splitProps, type Accessor, type JSX } from 'solid-js';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { cn } from '../../lib/utils';
 import type { CanvasEdge, CanvasThought } from '../../types/canvas';
 import { EDGE_BORDER_GAP, routeCanvasEdge, type CardRect, type EdgeRoute } from './edge-geometry';
 import type { EdgeActivityState } from './graph-build-links';
 import { createFacePortMemos, type NodeGeometryStore, type WorldPos } from './node-geometry-store';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface GraphEdgeLayerProps {
   readonly edges: readonly CanvasEdge[];
@@ -161,6 +164,7 @@ function GraphEdgeItem(props: GraphEdgeItemProps): JSX.Element {
  * so dragging a card updates only its incident connections.
  */
 export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'edges',
     'nodeGeo',
@@ -256,8 +260,8 @@ export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
           const current = edge();
           const midpoint = selectedRoute()?.midpoint ?? { x: 0, y: 0 };
           return (
-            <div
-              class="surface-toolbar absolute z-20 flex items-center gap-2 rounded-card border border-line px-2.5 py-1.5 text-body"
+            <GlassSurface
+              class="absolute z-20 flex items-center gap-2 px-2.5 py-1.5 text-body"
               style={{ left: `${String(midpoint.x - 90)}px`, top: `${String(midpoint.y - 20)}px` }}
               data-edge-pill="true"
             >
@@ -272,6 +276,8 @@ export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
                 <Button
                   variant="danger"
                   size="sm"
+                  disabled={!perms.can(Capability.CapEdit)}
+                  title={perms.deniedTitle(Capability.CapEdit)}
                   onClick={() => local.onDeleteEdge(current.id)}
                   aria-label="Remove edge"
                   class="h-7 gap-1 px-2"
@@ -291,7 +297,7 @@ export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
                   <span class="i-mdi-close size-3.5" aria-hidden="true" />
                 </Button>
               </FastTip>
-            </div>
+            </GlassSurface>
           );
         }}
       </Show>

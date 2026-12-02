@@ -23,7 +23,6 @@ function createMockAppState(overrides: Partial<AppState> = {}): AppState {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: true,
     screen: 'graph',
     settingsSection: 'workspace',
@@ -64,8 +63,6 @@ function createMockAppActions(overrides: Partial<AppActions> = {}): AppActions {
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,
@@ -124,6 +121,15 @@ describe('HeaderBar', () => {
     resetMockNotifications();
     useNotificationCenter().resetForTests();
     useNotificationPrefs().setSoundsEnabled(true);
+  });
+
+  test('no longer renders the environment switcher; it lives in the footer', () => {
+    const { host, unmount } = mountHeaderBar();
+    try {
+      expect(host.querySelector('[data-testid="env-switcher"]')).toBeNull();
+    } finally {
+      unmount();
+    }
   });
 
   test('uses non-magnifier compass icon for Lookup and omits removed clutter controls', () => {

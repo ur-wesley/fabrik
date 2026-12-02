@@ -13,6 +13,7 @@ import {
   buildMockRepoBinaryContent,
   buildMockRepoFileContent,
 } from './mock-workspace-files';
+import { buildMockMCPHostStatus, buildMockRegisterFabrikMCP } from './mock-workspace-mcp';
 import {
   buildMockProjectOverview,
   buildMockRepoDirListing,
@@ -474,6 +475,7 @@ export const WORKSPACE_MOCK_HANDLERS = {
     elapsed_ms: 120,
   }),
   WikiStartBuild: () => 'mock-wiki-run-1',
+  WikiActiveBuilds: () => [],
   WikiCancelBuild: () => undefined,
   WikiAsk: (args: readonly unknown[]) => ({
     question: strArg(args, 1, ''),
@@ -491,4 +493,6 @@ export const WORKSPACE_MOCK_HANDLERS = {
     },
   }),
   WikiExportSite: () => 'C:\\Arbeit\\fabrik\\.fabrik\\wiki\\site',
+  GetMCPHostStatus: buildMockMCPHostStatus,
+  RegisterFabrikMCP: buildMockRegisterFabrikMCP,
 };

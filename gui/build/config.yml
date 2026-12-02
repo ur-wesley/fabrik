@@ -113,6 +113,11 @@ fileAssociations:
 #    role: Editor
 #    mimeType: image/jpeg  # (optional)
 
+# Custom URL schemes. Windows (NSIS), macOS (Info.plist) and Linux (desktop file) register fabrik:// with the app.
+protocols:
+  - scheme: fabrik
+    description: "Fabrik link"
+
 # Other data
 other:
   - name: My Other Data

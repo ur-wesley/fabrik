@@ -16,8 +16,16 @@ import { api } from '../../lib/api';
 import { isDarkTheme } from '../../lib/theme';
 import { cn, trackSignals } from '../../lib/utils';
 import { useTerminalStore } from '../../stores/terminal-store';
+import { attachSessionOutput } from '../../stores/terminal-store/adoption';
 import { TERMINAL_FONT_FAMILY, ensureGhosttyReady, resolveGhosttyTheme } from './ghostty-loader';
-import { handleTerminalClipboardKey, installTerminalLinkProviders } from './terminal-keybindings';
+import {
+  copyTerminalSelection,
+  handleTerminalClipboardKey,
+  installTerminalLinkProviders,
+  pasteIntoTerminal,
+} from './terminal-keybindings';
+import { TerminalPaneContextMenu } from './terminal-pane-context-menu';
+import { TerminalPaneHeader } from './terminal-pane-header';
 import { TerminalSearchBar } from './terminal-search-bar';
 import { Spinner } from '../../components/ui/spinner';
 
@@ -26,8 +34,15 @@ export interface GhosttySurfaceProps {
   readonly repoPath: string;
   readonly active: boolean;
   readonly focused: boolean;
+  readonly isSplit?: boolean;
+  readonly canSplit?: boolean;
   readonly onFocusPane: () => void;
   readonly onRestart: () => void;
+  readonly onClosePane?: () => void;
+  readonly onSplitRight?: () => void;
+  readonly onSplitDown?: () => void;
+  readonly onToggleSplitDirection?: () => void;
+  readonly onSendInterrupt?: () => void;
   readonly onOpenFile?: (fileRef: string) => void;
   readonly class?: string;
 }
@@ -38,8 +53,15 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
     'repoPath',
     'active',
     'focused',
+    'isSplit',
+    'canSplit',
     'onFocusPane',
     'onRestart',
+    'onClosePane',
+    'onSplitRight',
+    'onSplitDown',
+    'onToggleSplitDirection',
+    'onSendInterrupt',
     'onOpenFile',
     'class',
   ]);
@@ -62,6 +84,30 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
   let sizeBadgeTimer = 0;
 
   const session = () => store.sessionById(local.sessionId);
+
+  const shellIcon = (): string => {
+    const sess = session();
+    if (sess === null) {
+      return 'i-mdi-console';
+    }
+    return store.shells().find((sh) => sh.id === sess.shell_id)?.icon ?? 'i-mdi-console';
+  };
+
+  const handleCopySelection = (): void => {
+    const term = termInstance();
+    if (term !== undefined) {
+      copyTerminalSelection(term);
+    }
+  };
+
+  const handlePasteClipboard = (): void => {
+    const term = termInstance();
+    if (term !== undefined) {
+      pasteIntoTerminal(term, (msg) => {
+        toast.error(msg);
+      });
+    }
+  };
 
   const showDimensions = (cols: number, rows: number): void => {
     setSizeBadge(`${cols} × ${rows}`);
@@ -187,22 +233,37 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
           }
         });
 
-        const bufRes = await api.terminalBuffer(local.sessionId);
-        if (!disposed && bufRes.isOk() && bufRes.value !== '') {
-          term.write(bufRes.value);
-          term.scrollToBottom();
-        }
-
-        unsubOutput = store.subscribeOutput(local.sessionId, (chunk) => {
-          if (term === undefined) {
-            return;
-          }
-          const wasAtBottom = term.getViewportY() === 0;
-          term.write(chunk);
-          if (wasAtBottom) {
-            term.scrollToBottom();
-          }
+        // Live output is subscribed before the buffer loads, so nothing is lost, and chunks the
+        // buffer already holds are not written twice.
+        const attached = await attachSessionOutput({
+          subscribe: (listener) => store.subscribeOutput(local.sessionId, listener),
+          fetchSnapshot: async () => {
+            const snapRes = await api.terminalBufferSnapshot(local.sessionId);
+            return snapRes.isOk() ? snapRes.value : { data: '', seq: 0 };
+          },
+          onReplay: (buffer) => {
+            if (term !== undefined) {
+              term.write(buffer);
+              term.scrollToBottom();
+            }
+          },
+          onLive: (chunk) => {
+            if (term === undefined) {
+              return;
+            }
+            const wasAtBottom = term.getViewportY() === 0;
+            term.write(chunk);
+            if (wasAtBottom) {
+              term.scrollToBottom();
+            }
+          },
+          isCancelled: () => disposed,
         });
+        if (disposed) {
+          attached();
+        } else {
+          unsubOutput = attached;
+        }
 
         resizeObserver = new ResizeObserver(() => {
           scheduleFit();
@@ -328,10 +389,6 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
         if (!local.focused) {
           local.onFocusPane();
         }
-        const activeEl = document.activeElement;
-        if (hostEl !== undefined && (activeEl === null || !hostEl.contains(activeEl))) {
-          termInstance()?.focus();
-        }
       }}
       class={cn(
         'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
@@ -339,68 +396,105 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
         local.class,
       )}
     >
-      <div
-        ref={(el) => {
-          hostEl = el;
-        }}
-        class="relative min-h-0 min-w-0 flex-1 overflow-hidden px-2 py-1.5 caret-transparent select-none outline-none focus:outline-none focus-visible:outline-none"
-        aria-label={`Terminal ${local.repoPath}`}
-      />
-
-      <Show when={!ready() && loadError() === null}>
-        <div class="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-meta">
-          <Spinner size="md" />
-          <span>Starting Ghostty WASM terminal…</span>
-        </div>
-      </Show>
-
-      <Show when={loadError() !== null}>
-        <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-base/90 p-4 text-center text-body text-danger">
-          <span class="i-mdi-alert-circle-outline size-5" aria-hidden="true" />
-          <span>Terminal failed to initialize: {loadError()}</span>
-          <FastTip label="Restart terminal session" triggerClass="inline-flex shrink-0">
-            <Button size="sm" variant="secondary" onClick={local.onRestart}>
-              Retry
-            </Button>
-          </FastTip>
-        </div>
-      </Show>
-
-      <Show when={searchOpen()}>
-        <TerminalSearchBar
-          terminal={termInstance()}
-          onClose={() => {
-            setSearchOpen(false);
-            termInstance()?.focus();
-          }}
+      <Show when={local.isSplit === true && local.onClosePane !== undefined}>
+        <TerminalPaneHeader
+          sessionId={local.sessionId}
+          session={session()}
+          shellIcon={shellIcon()}
+          focused={local.focused}
+          onFocusPane={local.onFocusPane}
+          onSendInterrupt={local.onSendInterrupt}
+          onRestart={local.onRestart}
+          onClosePane={() => local.onClosePane?.()}
         />
       </Show>
 
-      <Show when={sizeBadge() !== null}>
-        <div class="surface-toolbar pointer-events-none absolute bottom-2 left-3 z-10 rounded-control border border-line px-2 py-0.5 text-code tabular-nums tnum text-muted">
-          {sizeBadge()}
-        </div>
-      </Show>
+      <TerminalPaneContextMenu
+        isSplit={local.isSplit === true}
+        canSplit={local.canSplit !== false}
+        runningTask={session()?.running_task === true}
+        hasSelection={() => termInstance()?.hasSelection() === true}
+        onFocusPane={local.onFocusPane}
+        onCopy={handleCopySelection}
+        onPaste={handlePasteClipboard}
+        onFind={() => setSearchOpen(true)}
+        onClear={() => termInstance()?.clear()}
+        onSplitRight={local.onSplitRight}
+        onSplitDown={local.onSplitDown}
+        onToggleSplitDirection={local.onToggleSplitDirection}
+        onSendInterrupt={local.onSendInterrupt}
+        onRestart={local.onRestart}
+        onClosePane={local.onClosePane}
+      >
+        <div
+          ref={(el) => {
+            hostEl = el;
+          }}
+          onMouseDown={() => {
+            const activeEl = document.activeElement;
+            if (hostEl !== undefined && (activeEl === null || !hostEl.contains(activeEl))) {
+              termInstance()?.focus();
+            }
+          }}
+          class="relative min-h-0 min-w-0 flex-1 overflow-hidden px-2 py-1.5 caret-transparent select-none outline-none focus:outline-none focus-visible:outline-none"
+          aria-label={`Terminal ${local.repoPath}`}
+        />
 
-      <Show when={scrolledUp()}>
-        <FastTip
-          label="Scroll to bottom"
-          triggerClass="absolute bottom-3 right-3 z-10 inline-flex shrink-0"
-        >
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              termInstance()?.scrollToBottom();
-              setScrolledUp(false);
+        <Show when={!ready() && loadError() === null}>
+          <div class="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-meta">
+            <Spinner size="md" />
+            <span>Starting Ghostty WASM terminal…</span>
+          </div>
+        </Show>
+
+        <Show when={loadError() !== null}>
+          <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-base/90 p-4 text-center text-body text-danger">
+            <span class="i-mdi-alert-circle-outline size-5" aria-hidden="true" />
+            <span>Terminal failed to initialize: {loadError()}</span>
+            <FastTip label="Restart terminal session" triggerClass="inline-flex shrink-0">
+              <Button size="sm" variant="secondary" onClick={local.onRestart}>
+                Retry
+              </Button>
+            </FastTip>
+          </div>
+        </Show>
+
+        <Show when={searchOpen()}>
+          <TerminalSearchBar
+            terminal={termInstance()}
+            onClose={() => {
+              setSearchOpen(false);
+              termInstance()?.focus();
             }}
-            class="h-6 gap-1 rounded-pill px-2.5"
+          />
+        </Show>
+
+        <Show when={sizeBadge() !== null}>
+          <div class="surface-toolbar pointer-events-none absolute bottom-2 left-3 z-10 rounded-control border border-line px-2 py-0.5 text-code tabular-nums tnum text-muted">
+            {sizeBadge()}
+          </div>
+        </Show>
+
+        <Show when={scrolledUp()}>
+          <FastTip
+            label="Scroll to bottom"
+            triggerClass="absolute bottom-3 right-3 z-10 inline-flex shrink-0"
           >
-            <span class="i-mdi-arrow-down size-3.5" aria-hidden="true" />
-            <span>Bottom</span>
-          </Button>
-        </FastTip>
-      </Show>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                termInstance()?.scrollToBottom();
+                setScrolledUp(false);
+              }}
+              class="h-6 gap-1 rounded-pill px-2.5"
+            >
+              <span class="i-mdi-arrow-down size-3.5" aria-hidden="true" />
+              <span>Bottom</span>
+            </Button>
+          </FastTip>
+        </Show>
+      </TerminalPaneContextMenu>
 
       <Show when={session()?.status === 'exited'}>
         <div class="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-panel px-3 py-1 text-body">
@@ -410,17 +504,35 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
             </Badge>
             <span class="text-muted">Process exited</span>
           </div>
-          <FastTip label="Restart terminal session" triggerClass="inline-flex shrink-0">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={local.onRestart}
-              class="h-6 px-2 text-body"
-            >
-              <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-              <span>Restart</span>
-            </Button>
-          </FastTip>
+          <div class="flex items-center gap-1.5">
+            <FastTip label="Restart terminal session" triggerClass="inline-flex shrink-0">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={local.onRestart}
+                class="h-6 px-2 text-body"
+              >
+                <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
+                <span>Restart</span>
+              </Button>
+            </FastTip>
+            <Show when={local.onClosePane !== undefined}>
+              <FastTip
+                label={local.isSplit ? 'Close split pane' : 'Close terminal tab'}
+                triggerClass="inline-flex shrink-0"
+              >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => local.onClosePane?.()}
+                  class="h-6 px-2 text-body text-muted hover:text-danger"
+                >
+                  <span class="i-mdi-close size-3.5" aria-hidden="true" />
+                  <span>{local.isSplit ? 'Close pane' : 'Close'}</span>
+                </Button>
+              </FastTip>
+            </Show>
+          </div>
         </div>
       </Show>
     </div>

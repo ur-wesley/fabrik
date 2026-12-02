@@ -6,6 +6,7 @@ import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabr
 import { ActionBar, ActionBarButton, ActionBarGroup } from '../../components/ui/action-bar';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
+import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
 import { SectionLabel } from '../../components/ui/section-label';
 import { SelectField, type SelectFieldOption } from '../../components/ui/select';
@@ -16,6 +17,9 @@ import {
   resolveQueueJobTitle,
   shortModelLabel,
 } from './queue-progress';
+import { TrackerJobContextMenu } from './tracker-context-menu';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export type ParallelJobKind = 'discuss' | 'thread' | 'improve' | 'drop-triage';
 
@@ -42,6 +46,7 @@ export interface ParallelWorkersPaneProps {
 }
 
 export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'jobs',
     'selectedJobId',
@@ -114,11 +119,11 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
           <Show when={queuedCount() > 0}>
             <ActionBarButton
               label="Run"
-              tooltip="Start parallel workers"
+              tooltip={perms.deniedTitle(Capability.CapRun) ?? 'Start parallel workers'}
               icon="i-mdi-play"
               variant="secondary"
               collapseLabel="auto"
-              disabled={local.busy}
+              disabled={local.busy || !perms.can(Capability.CapRun)}
               onClick={() => local.onRunParallel()}
             />
           </Show>
@@ -144,96 +149,107 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
                     ? formatElapsedFromStart(job.started_at, local.nowMs)
                     : '';
                 return (
-                  <li
-                    class={cn(
-                      'flex items-center gap-2 border-l-2 px-2.5 py-1.5 transition-colors',
-                      job.id === local.selectedJobId
-                        ? 'border-l-accent bg-accent/10'
-                        : 'border-l-transparent hover:bg-panel/45',
-                    )}
-                  >
-                    <RowButton
-                      onClick={() => local.onSelect(job.id)}
-                      aria-label={title()}
-                      class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                  <ContextMenuRoot>
+                    <ContextMenuTrigger
+                      as="li"
+                      class={cn(
+                        'flex items-center gap-2 border-l-2 px-2.5 py-1.5 transition-colors',
+                        job.id === local.selectedJobId
+                          ? 'border-l-accent bg-accent/10'
+                          : 'border-l-transparent hover:bg-panel/45',
+                      )}
                     >
-                      <StatusDot
-                        tone={runStatusTone(job.status)}
-                        pulse={job.status === 'running'}
-                      />
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-center gap-1.5">
+                      <RowButton
+                        onClick={() => local.onSelect(job.id)}
+                        aria-label={title()}
+                        class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                      >
+                        <StatusDot
+                          tone={runStatusTone(job.status)}
+                          pulse={job.status === 'running'}
+                        />
+                        <span class="min-w-0 flex-1">
+                          <span class="flex items-center gap-1.5">
+                            <TruncateTooltip
+                              title={title()}
+                              triggerClass="min-w-0 flex-1 truncate text-body-strong text-fg"
+                            >
+                              {title()}
+                            </TruncateTooltip>
+                            <Show when={phase() !== ''}>
+                              <span class="shrink-0 rounded-pill border border-accent/30 bg-accent-bg px-1.5 py-px text-dense text-accent-text">
+                                {phase()}
+                              </span>
+                            </Show>
+                          </span>
                           <TruncateTooltip
-                            title={title()}
-                            triggerClass="min-w-0 flex-1 truncate text-body-strong text-fg"
+                            title={`${job.kind} · ${job.provider || 'opencode'} · ${shortModelLabel(job.model)} · ${formatTokenCount(liveTotalTokens(job))} tok${elapsed() !== '' ? ` · ${elapsed()}` : ''}`}
+                            triggerClass="tnum block truncate text-code text-muted"
                           >
-                            {title()}
+                            {job.kind} · {job.provider || 'opencode'} · {shortModelLabel(job.model)}{' '}
+                            · {formatTokenCount(liveTotalTokens(job))} tok
+                            <Show when={elapsed() !== ''}>
+                              <span> · {elapsed()}</span>
+                            </Show>
                           </TruncateTooltip>
-                          <Show when={phase() !== ''}>
-                            <span class="shrink-0 rounded-pill border border-accent/30 bg-accent-bg px-1.5 py-px text-dense text-accent-text">
-                              {phase()}
-                            </span>
-                          </Show>
                         </span>
-                        <TruncateTooltip
-                          title={`${job.kind} · ${job.provider || 'opencode'} · ${shortModelLabel(job.model)} · ${formatTokenCount(liveTotalTokens(job))} tok${elapsed() !== '' ? ` · ${elapsed()}` : ''}`}
-                          triggerClass="tnum block truncate text-code text-muted"
-                        >
-                          {job.kind} · {job.provider || 'opencode'} · {shortModelLabel(job.model)} ·{' '}
-                          {formatTokenCount(liveTotalTokens(job))} tok
-                          <Show when={elapsed() !== ''}>
-                            <span> · {elapsed()}</span>
-                          </Show>
-                        </TruncateTooltip>
-                      </span>
-                      <FastTip label={job.status}>
-                        <Badge
-                          variant={toneBadgeVariant(runStatusTone(job.status))}
-                          class="shrink-0"
-                        >
-                          {job.status}
-                        </Badge>
-                      </FastTip>
-                    </RowButton>
-                    <Show when={job.status === 'running' || job.status === 'queued'}>
-                      <IconButton
-                        icon="i-mdi-close"
-                        label="Cancel job"
-                        variant="danger"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          local.onCancel(job.id);
-                        }}
-                      />
-                    </Show>
-                    <Show
-                      when={
-                        job.status === 'failed' ||
-                        job.status === 'cancelled' ||
-                        job.status === 'done'
-                      }
-                    >
-                      <IconButton
-                        icon="i-mdi-refresh"
-                        label="Retry job"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          local.onRetry(job);
-                        }}
-                      />
-                    </Show>
-                    <Show when={job.status !== 'running' && job.status !== 'queued'}>
-                      <IconButton
-                        icon="i-mdi-trash-can-outline"
-                        label="Remove job"
-                        variant="danger"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          local.onDelete(job.id);
-                        }}
-                      />
-                    </Show>
-                  </li>
+                        <FastTip label={job.status}>
+                          <Badge
+                            variant={toneBadgeVariant(runStatusTone(job.status))}
+                            class="shrink-0"
+                          >
+                            {job.status}
+                          </Badge>
+                        </FastTip>
+                      </RowButton>
+                      <Show when={job.status === 'running' || job.status === 'queued'}>
+                        <IconButton
+                          icon="i-mdi-close"
+                          label="Cancel job"
+                          variant="danger"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            local.onCancel(job.id);
+                          }}
+                        />
+                      </Show>
+                      <Show
+                        when={
+                          job.status === 'failed' ||
+                          job.status === 'cancelled' ||
+                          job.status === 'done'
+                        }
+                      >
+                        <IconButton
+                          icon="i-mdi-refresh"
+                          label="Retry job"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            local.onRetry(job);
+                          }}
+                        />
+                      </Show>
+                      <Show when={job.status !== 'running' && job.status !== 'queued'}>
+                        <IconButton
+                          icon="i-mdi-trash-can-outline"
+                          label="Remove job"
+                          variant="danger"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            local.onDelete(job.id);
+                          }}
+                        />
+                      </Show>
+                    </ContextMenuTrigger>
+                    <TrackerJobContextMenu
+                      status={job.status}
+                      busy={local.busy}
+                      onOpen={() => local.onSelect(job.id)}
+                      onCancel={() => local.onCancel(job.id)}
+                      onRetry={() => local.onRetry(job)}
+                      onRemove={() => local.onDelete(job.id)}
+                    />
+                  </ContextMenuRoot>
                 );
               }}
             </For>

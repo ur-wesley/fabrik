@@ -47,6 +47,8 @@ export interface TerminalStore {
   readonly setDockHeight: (heightPx: number) => void;
   readonly setPlacement: (placement: TerminalDockPlacement) => void;
   readonly ensureRepoTab: (repoPath?: string | null) => Promise<void>;
+  /** Adds a tab for each running session of the repo that no tab shows yet (other GUIs' sessions). */
+  readonly adoptRepoSessions: (repoPath: string) => Promise<void>;
   readonly createTab: (
     repoPath: string,
     opts?: CreateTerminalTabOptions,
@@ -56,8 +58,14 @@ export interface TerminalStore {
     tabId: string,
     direction: TerminalSplitDirection,
   ) => Promise<TerminalSessionInfo | null>;
+  readonly toggleSplitDirection: (repoPath: string, tabId: string) => void;
   readonly closePane: (repoPath: string, tabId: string, sessionId: string) => Promise<void>;
-  readonly closeTab: (repoPath: string, tabId: string) => Promise<void>;
+  /** Closing an adopted tab detaches; killSessions closes its sessions too ("Close session"). */
+  readonly closeTab: (
+    repoPath: string,
+    tabId: string,
+    opts?: { readonly killSessions?: boolean },
+  ) => Promise<void>;
   readonly closeRepoSessions: (repoPath: string) => Promise<void>;
   readonly selectTab: (repoPath: string, tabId: string) => void;
   readonly selectTabBySession: (repoPath: string, sessionId: string) => boolean;
@@ -65,6 +73,7 @@ export interface TerminalStore {
   readonly selectTabSlot: (repoPath: string, slot: number) => void;
   readonly reopenTab: (repoPath: string) => Promise<TerminalTab | null>;
   readonly focusPane: (repoPath: string, tabId: string, sessionId: string) => void;
+  readonly focusAdjacentPane: (repoPath: string, tabId: string, delta: 1 | -1) => void;
   readonly renameTab: (repoPath: string, tabId: string, title: string) => void;
   readonly restartSession: (repoPath: string, tabId: string, oldSessionId: string) => Promise<void>;
   readonly sendSignal: (sessionId: string, signal: 'INT' | 'KILL') => Promise<void>;

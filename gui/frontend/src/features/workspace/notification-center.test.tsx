@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createStore } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
+import { setActiveEnvForTest } from '../../lib/api/env-runtime';
 import { resetMockNotifications } from '../../lib/api/mock/mock-notifications';
 import { emptyNavTarget } from '../../lib/nav-history';
 import { useNotificationCenter } from '../../stores/notification-center-store';
@@ -22,7 +23,6 @@ function createMockAppState(overrides: Partial<AppState> = {}): AppState {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: true,
     screen: 'overview',
     settingsSection: 'workspace',
@@ -63,8 +63,6 @@ function createMockAppActions(overrides: Partial<AppActions> = {}): AppActions {
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,
@@ -193,6 +191,47 @@ describe('NotificationCenter', () => {
       dispose();
       host.remove();
     }
+  });
+
+  describe('on a remote environment', () => {
+    afterEach(() => {
+      setActiveEnvForTest('local');
+    });
+
+    test('labels the inbox as This machine, because it lists only local notifications', async () => {
+      setActiveEnvForTest('remote-1');
+      useNotificationCenter().record({
+        kind: 'taskDone',
+        source: 'queue',
+        title: 'Local build finished',
+        body: 'Completed on this machine',
+        repoPath: 'C:\\Arbeit\\alpha',
+        screen: 'tracker',
+        jobId: 'job-local',
+      });
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const [state] = createStore<AppState>(createMockAppState());
+      const dispose = render(
+        () => (
+          <AppContext.Provider value={[state, createMockAppActions()]}>
+            <NotificationCenter />
+          </AppContext.Provider>
+        ),
+        host,
+      );
+      try {
+        host
+          .querySelector<HTMLButtonElement>('[data-testid="notification-center-trigger"]')
+          ?.click();
+        await flush();
+        const header = document.body.querySelector('[data-testid="notification-center-popover"]');
+        expect(header?.textContent).toContain('This machine');
+      } finally {
+        dispose();
+        host.remove();
+      }
+    });
   });
 
   test('supports mark all read and clear all actions', async () => {

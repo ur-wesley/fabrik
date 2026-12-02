@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { SchedulerService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { SchedulerService } from './services.gen';
 import type {
   CanvasDropItem,
   CanvasDropItemInput,

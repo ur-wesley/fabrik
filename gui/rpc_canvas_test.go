@@ -1,3 +1,5 @@
+//go:build !headless
+
 package main
 
 import (
@@ -6,16 +8,6 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 )
-
-func useTempCanvasDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("FABRIK_CANVAS_DIR", dir)
-	t.Setenv("FABRIK_CANVAS_FAKE", "1")
-	canvasapi.ResetForTest()
-	t.Cleanup(canvasapi.ResetForTest)
-	return dir
-}
 
 func TestCanvasChatSetThinkingAndSaveConfig(t *testing.T) {
 	useTempCanvasDir(t)
@@ -96,237 +88,237 @@ func TestCanvasChatSetThinkingAndSaveConfig(t *testing.T) {
 }
 
 func TestCanvasProjectLifecycle(t *testing.T) {
-		useTempCanvasDir(t)
-		app := NewApp(nil)
+	useTempCanvasDir(t)
+	app := NewApp(nil)
 
-		p, opErr := app.Canvas.CreateProject("W1 Service", "")
-		if opErr != nil {
-			t.Fatalf("CreateProject: %v", opErr)
-		}
-		if p.RepoPath != nil {
-			t.Fatalf("expected virtual project, got repo %v", *p.RepoPath)
-		}
-		if _, err := app.Canvas.CreateProject("  ", ""); err == nil {
-			t.Error("expected empty title to fail")
-		}
+	p, opErr := app.Canvas.CreateProject("W1 Service", "")
+	if opErr != nil {
+		t.Fatalf("CreateProject: %v", opErr)
+	}
+	if p.RepoPath != nil {
+		t.Fatalf("expected virtual project, got repo %v", *p.RepoPath)
+	}
+	if _, err := app.Canvas.CreateProject("  ", ""); err == nil {
+		t.Error("expected empty title to fail")
+	}
 
-		linked, opErr := app.Canvas.LinkRepo(p.ID, t.TempDir())
-		if opErr != nil {
-			t.Fatalf("LinkRepo: %v", opErr)
-		}
-		if linked.RepoPath == nil || *linked.RepoPath == "" {
-			t.Fatalf("expected linked repo path, got %+v", linked)
-		}
-		if _, err := app.Canvas.LinkRepo(p.ID, "/no/such/dir-xyz-123"); err == nil {
-			t.Error("expected bad repo link to fail")
-		}
+	linked, opErr := app.Canvas.LinkRepo(p.ID, t.TempDir())
+	if opErr != nil {
+		t.Fatalf("LinkRepo: %v", opErr)
+	}
+	if linked.RepoPath == nil || *linked.RepoPath == "" {
+		t.Fatalf("expected linked repo path, got %+v", linked)
+	}
+	if _, err := app.Canvas.LinkRepo(p.ID, "/no/such/dir-xyz-123"); err == nil {
+		t.Error("expected bad repo link to fail")
+	}
 
-		got, opErr := app.Canvas.GetProject(p.ID)
-		if opErr != nil || got.Title != "W1 Service" {
-			t.Fatalf("GetProject: %v, %+v", opErr, got)
-		}
-		list, opErr := app.Canvas.ListProjects()
-		if opErr != nil || len(list) != 1 {
-			t.Fatalf("ListProjects: %v, len=%d", opErr, len(list))
-		}
-		renamed, opErr := app.Canvas.RenameProject(p.ID, "W1 Renamed")
-		if opErr != nil || renamed.Title != "W1 Renamed" {
-			t.Fatalf("RenameProject: %v", opErr)
-		}
-		touched, opErr := app.Canvas.TouchProject(p.ID)
-		if opErr != nil || touched.ID != p.ID {
-			t.Fatalf("TouchProject: %v", opErr)
-		}
-		most, opErr := app.Canvas.MostRecentProject()
-		if opErr != nil || most == nil || most.ID != p.ID {
-			t.Fatalf("MostRecentProject: %v", opErr)
-		}
-		unlinked, opErr := app.Canvas.UnlinkRepo(p.ID)
-		if opErr != nil || unlinked.RepoPath != nil {
-			t.Fatalf("UnlinkRepo: %v", opErr)
-		}
+	got, opErr := app.Canvas.GetProject(p.ID)
+	if opErr != nil || got.Title != "W1 Service" {
+		t.Fatalf("GetProject: %v, %+v", opErr, got)
+	}
+	list, opErr := app.Canvas.ListProjects()
+	if opErr != nil || len(list) != 1 {
+		t.Fatalf("ListProjects: %v, len=%d", opErr, len(list))
+	}
+	renamed, opErr := app.Canvas.RenameProject(p.ID, "W1 Renamed")
+	if opErr != nil || renamed.Title != "W1 Renamed" {
+		t.Fatalf("RenameProject: %v", opErr)
+	}
+	touched, opErr := app.Canvas.TouchProject(p.ID)
+	if opErr != nil || touched.ID != p.ID {
+		t.Fatalf("TouchProject: %v", opErr)
+	}
+	most, opErr := app.Canvas.MostRecentProject()
+	if opErr != nil || most == nil || most.ID != p.ID {
+		t.Fatalf("MostRecentProject: %v", opErr)
+	}
+	unlinked, opErr := app.Canvas.UnlinkRepo(p.ID)
+	if opErr != nil || unlinked.RepoPath != nil {
+		t.Fatalf("UnlinkRepo: %v", opErr)
+	}
 }
 
 func TestCanvasBoardLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, p := fx.app, fx.p
+	fx := newCanvasW1Fixture(t)
+	app, p := fx.app, fx.p
 
-		b, opErr := app.Canvas.CreateBoard(p.ID, "Board A")
-		if opErr != nil {
-			t.Fatalf("CreateBoard: %v", opErr)
-		}
-		if _, err := app.Canvas.CreateBoard("missing", "X"); err == nil {
-			t.Error("expected board create on missing project to fail")
-		}
-		if boards, err := app.Canvas.ListBoards(p.ID); err != nil || len(boards) != 2 {
-			t.Fatalf("ListBoards: %v, len=%d", err, len(boards))
-		}
-		if _, err := app.Canvas.RenameBoard(b.ID, "Board B"); err != nil {
-			t.Fatalf("RenameBoard: %v", err)
-		}
-		if _, err := app.Canvas.TouchBoard(b.ID); err != nil {
-			t.Fatalf("TouchBoard: %v", err)
-		}
-		if _, err := app.Canvas.GetBoard(b.ID); err != nil {
-			t.Fatalf("GetBoard: %v", err)
-		}
+	b, opErr := app.Canvas.CreateBoard(p.ID, "Board A")
+	if opErr != nil {
+		t.Fatalf("CreateBoard: %v", opErr)
+	}
+	if _, err := app.Canvas.CreateBoard("missing", "X"); err == nil {
+		t.Error("expected board create on missing project to fail")
+	}
+	if boards, err := app.Canvas.ListBoards(p.ID); err != nil || len(boards) != 2 {
+		t.Fatalf("ListBoards: %v, len=%d", err, len(boards))
+	}
+	if _, err := app.Canvas.RenameBoard(b.ID, "Board B"); err != nil {
+		t.Fatalf("RenameBoard: %v", err)
+	}
+	if _, err := app.Canvas.TouchBoard(b.ID); err != nil {
+		t.Fatalf("TouchBoard: %v", err)
+	}
+	if _, err := app.Canvas.GetBoard(b.ID); err != nil {
+		t.Fatalf("GetBoard: %v", err)
+	}
 }
 
 func TestCanvasBranchLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, b := fx.app, fx.b
+	fx := newCanvasW1Fixture(t)
+	app, b := fx.app, fx.b
 
-		child, opErr := app.Canvas.CreateBranch(b.ID, "child2", fx.br.ID, "candidate")
-		if opErr != nil {
-			t.Fatalf("CreateBranch child2: %v", opErr)
-		}
-		if branches, err := app.Canvas.ListBranches(b.ID); err != nil || len(branches) != 3 {
-			t.Fatalf("ListBranches: %v", err)
-		}
-		if updated, err := app.Canvas.UpdateBranch(child.ID, "child2 v2", "promoted", "ok"); err != nil ||
-			updated.Status != "promoted" {
-			t.Fatalf("UpdateBranch: %v", err)
-		}
-		if _, err := app.Canvas.GetBranch(fx.br.ID); err != nil {
-			t.Fatalf("GetBranch: %v", err)
-		}
-		if _, err := app.Canvas.SetBranchStatus(fx.br.ID, "archived"); err != nil {
-			t.Fatalf("SetBranchStatus: %v", err)
-		}
+	child, opErr := app.Canvas.CreateBranch(b.ID, "child2", fx.br.ID, "candidate")
+	if opErr != nil {
+		t.Fatalf("CreateBranch child2: %v", opErr)
+	}
+	if branches, err := app.Canvas.ListBranches(b.ID); err != nil || len(branches) != 3 {
+		t.Fatalf("ListBranches: %v", err)
+	}
+	if updated, err := app.Canvas.UpdateBranch(child.ID, "child2 v2", "promoted", "ok"); err != nil ||
+		updated.Status != "promoted" {
+		t.Fatalf("UpdateBranch: %v", err)
+	}
+	if _, err := app.Canvas.GetBranch(fx.br.ID); err != nil {
+		t.Fatalf("GetBranch: %v", err)
+	}
+	if _, err := app.Canvas.SetBranchStatus(fx.br.ID, "archived"); err != nil {
+		t.Fatalf("SetBranchStatus: %v", err)
+	}
 }
 
 func TestCanvasThoughtLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, b, br := fx.app, fx.b, fx.br
+	fx := newCanvasW1Fixture(t)
+	app, b, br := fx.app, fx.b, fx.br
 
-		th, opErr := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "idea", Title: "A2", Body: "alpha2"})
-		if opErr != nil || th.Kind != "idea" {
-			t.Fatalf("CreateThought: %v", opErr)
-		}
-		if _, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "done", Title: "X"}); err == nil {
-			t.Error("expected kind done to be rejected")
-		}
+	th, opErr := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "idea", Title: "A2", Body: "alpha2"})
+	if opErr != nil || th.Kind != "idea" {
+		t.Fatalf("CreateThought: %v", opErr)
+	}
+	if _, err := app.Canvas.CreateThought(b.ID, CanvasThoughtInput{Kind: "done", Title: "X"}); err == nil {
+		t.Error("expected kind done to be rejected")
+	}
 
-		if _, err := app.Canvas.GetThought(th.ID); err != nil {
-			t.Fatalf("GetThought: %v", err)
-		}
-		if upd, err := app.Canvas.UpdateThought(th.ID, CanvasThoughtInput{
-			Kind: "decision", Title: "A2b", Body: "alpha2b",
+	if _, err := app.Canvas.GetThought(th.ID); err != nil {
+		t.Fatalf("GetThought: %v", err)
+	}
+	if upd, err := app.Canvas.UpdateThought(th.ID, CanvasThoughtInput{
+		Kind: "decision", Title: "A2b", Body: "alpha2b",
 	}); err != nil || upd.Title != "A2b" {
-			t.Fatalf("UpdateThought: %v", err)
-		}
-		if moved, err := app.Canvas.MoveThoughtToBranch(th.ID, br.ID); err != nil || moved.BranchID == nil {
-			t.Fatalf("MoveThoughtToBranch: %v", err)
-		}
-		if byBranch, err := app.Canvas.ListThoughtsByBranch(b.ID, br.ID); err != nil || len(byBranch) != 2 {
-			t.Fatalf("ListThoughtsByBranch: %v", err)
-		}
-		if all, err := app.Canvas.ListThoughts(b.ID); err != nil || len(all) != 3 {
-			t.Fatalf("ListThoughts: %v", err)
-		}
-		if _, err := app.Canvas.LinkThoughtIssue(th.ID, "f-1", ""); err != nil {
-			t.Fatalf("LinkThoughtIssue: %v", err)
-		}
+		t.Fatalf("UpdateThought: %v", err)
+	}
+	if moved, err := app.Canvas.MoveThoughtToBranch(th.ID, br.ID); err != nil || moved.BranchID == nil {
+		t.Fatalf("MoveThoughtToBranch: %v", err)
+	}
+	if byBranch, err := app.Canvas.ListThoughtsByBranch(b.ID, br.ID); err != nil || len(byBranch) != 2 {
+		t.Fatalf("ListThoughtsByBranch: %v", err)
+	}
+	if all, err := app.Canvas.ListThoughts(b.ID); err != nil || len(all) != 3 {
+		t.Fatalf("ListThoughts: %v", err)
+	}
+	if _, err := app.Canvas.LinkThoughtIssue(th.ID, "f-1", ""); err != nil {
+		t.Fatalf("LinkThoughtIssue: %v", err)
+	}
 }
 
 func TestCanvasPositionLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, b, th, bt := fx.app, fx.b, fx.th, fx.bt
+	fx := newCanvasW1Fixture(t)
+	app, b, th, bt := fx.app, fx.b, fx.th, fx.bt
 
-		if pos, err := app.Canvas.SetPosition(th.ID, 10.5, 20.25); err != nil || pos.X != 10.5 || pos.Y != 20.25 {
-			t.Fatalf("SetPosition: %v", err)
-		}
-		if _, err := app.Canvas.GetPosition(th.ID); err != nil {
-			t.Fatalf("GetPosition: %v", err)
-		}
-		if layout, err := app.Canvas.ListLayout(b.ID); err != nil || len(layout) != 1 {
-			t.Fatalf("ListLayout: %v", err)
-		}
-		if batch, err := app.Canvas.SetPositions([]CanvasPosition{
-			{ThoughtID: th.ID, X: 48, Y: 72}, {ThoughtID: bt.ID, X: 384, Y: 72},
+	if pos, err := app.Canvas.SetPosition(th.ID, 10.5, 20.25); err != nil || pos.X != 10.5 || pos.Y != 20.25 {
+		t.Fatalf("SetPosition: %v", err)
+	}
+	if _, err := app.Canvas.GetPosition(th.ID); err != nil {
+		t.Fatalf("GetPosition: %v", err)
+	}
+	if layout, err := app.Canvas.ListLayout(b.ID); err != nil || len(layout) != 1 {
+		t.Fatalf("ListLayout: %v", err)
+	}
+	if batch, err := app.Canvas.SetPositions([]CanvasPosition{
+		{ThoughtID: th.ID, X: 48, Y: 72}, {ThoughtID: bt.ID, X: 384, Y: 72},
 	}); err != nil || len(batch) != 2 {
-			t.Fatalf("SetPositions: %v", err)
-		}
-		if err := app.Canvas.DeletePosition(th.ID); err != nil {
-			t.Fatalf("DeletePosition: %v", err)
-		}
-		if _, err := app.Canvas.GetPosition(th.ID); err == nil {
-			t.Error("expected position gone after delete")
-		}
+		t.Fatalf("SetPositions: %v", err)
+	}
+	if err := app.Canvas.DeletePosition(th.ID); err != nil {
+		t.Fatalf("DeletePosition: %v", err)
+	}
+	if _, err := app.Canvas.GetPosition(th.ID); err == nil {
+		t.Error("expected position gone after delete")
+	}
 }
 
 func TestCanvasEdgeLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, b, th, bt := fx.app, fx.b, fx.th, fx.bt
+	fx := newCanvasW1Fixture(t)
+	app, b, th, bt := fx.app, fx.b, fx.th, fx.bt
 
-		e, opErr := app.Canvas.CreateEdge(b.ID, th.ID, bt.ID, "relates", false, 0.5)
-		if opErr != nil {
-			t.Fatalf("CreateEdge: %v", opErr)
-		}
-		if _, err := app.Canvas.GetEdge(e.ID); err != nil {
-			t.Fatalf("GetEdge: %v", err)
-		}
-		if _, err := app.Canvas.UpdateEdge(e.ID, "blocks", true, 0.9); err != nil {
-			t.Fatalf("UpdateEdge: %v", err)
-		}
-		if forThought, err := app.Canvas.ListEdgesForThought(th.ID); err != nil || len(forThought) != 1 {
-			t.Fatalf("ListEdgesForThought: %v", err)
-		}
-		if allEdges, err := app.Canvas.ListEdges(b.ID); err != nil || len(allEdges) != 1 {
-			t.Fatalf("ListEdges: %v", err)
-		}
-		if _, err := app.Canvas.CreateEdge(b.ID, th.ID, th.ID, "relates", false, 0); err == nil {
-			t.Error("expected self-loop to be rejected")
-		}
-		if err := app.Canvas.DeleteEdge(e.ID); err != nil {
-			t.Fatalf("DeleteEdge: %v", err)
-		}
+	e, opErr := app.Canvas.CreateEdge(b.ID, th.ID, bt.ID, "relates", false, 0.5)
+	if opErr != nil {
+		t.Fatalf("CreateEdge: %v", opErr)
+	}
+	if _, err := app.Canvas.GetEdge(e.ID); err != nil {
+		t.Fatalf("GetEdge: %v", err)
+	}
+	if _, err := app.Canvas.UpdateEdge(e.ID, "blocks", true, 0.9); err != nil {
+		t.Fatalf("UpdateEdge: %v", err)
+	}
+	if forThought, err := app.Canvas.ListEdgesForThought(th.ID); err != nil || len(forThought) != 1 {
+		t.Fatalf("ListEdgesForThought: %v", err)
+	}
+	if allEdges, err := app.Canvas.ListEdges(b.ID); err != nil || len(allEdges) != 1 {
+		t.Fatalf("ListEdges: %v", err)
+	}
+	if _, err := app.Canvas.CreateEdge(b.ID, th.ID, th.ID, "relates", false, 0); err == nil {
+		t.Error("expected self-loop to be rejected")
+	}
+	if err := app.Canvas.DeleteEdge(e.ID); err != nil {
+		t.Fatalf("DeleteEdge: %v", err)
+	}
 }
 
 func TestCanvasDecisionLifecycle(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app, th, br := fx.app, fx.th, fx.br
+	fx := newCanvasW1Fixture(t)
+	app, th, br := fx.app, fx.th, fx.br
 
-		if _, err := app.Canvas.UpsertDecision(th.ID, CanvasDecisionInput{
-			Reversibility: "type-2", InfoConfidence: 70,
-			WorkingBackwardsJSON: `{"press":"x"}`, CriteriaJSON: `[]`, OptionsJSON: `[]`,
-			SelectedBranchID: br.ID, DecidedBy: "w1",
+	if _, err := app.Canvas.UpsertDecision(th.ID, CanvasDecisionInput{
+		Reversibility: "type-2", InfoConfidence: 70,
+		WorkingBackwardsJSON: `{"press":"x"}`, CriteriaJSON: `[]`, OptionsJSON: `[]`,
+		SelectedBranchID: br.ID, DecidedBy: "w1",
 	}); err != nil {
-			t.Fatalf("UpsertDecision: %v", err)
-		}
-		if _, err := app.Canvas.GetDecision(th.ID); err != nil {
-			t.Fatalf("GetDecision: %v", err)
-		}
-		if _, err := app.Canvas.UpsertDecision(th.ID, CanvasDecisionInput{InfoConfidence: 101}); err == nil {
-			t.Error("expected confidence 101 to fail")
-		}
-		if err := app.Canvas.DeleteDecision(th.ID); err != nil {
-			t.Fatalf("DeleteDecision: %v", err)
-		}
-		if _, err := app.Canvas.GetDecision(th.ID); err == nil {
-			t.Error("expected decision gone after delete")
-		}
+		t.Fatalf("UpsertDecision: %v", err)
+	}
+	if _, err := app.Canvas.GetDecision(th.ID); err != nil {
+		t.Fatalf("GetDecision: %v", err)
+	}
+	if _, err := app.Canvas.UpsertDecision(th.ID, CanvasDecisionInput{InfoConfidence: 101}); err == nil {
+		t.Error("expected confidence 101 to fail")
+	}
+	if err := app.Canvas.DeleteDecision(th.ID); err != nil {
+		t.Fatalf("DeleteDecision: %v", err)
+	}
+	if _, err := app.Canvas.GetDecision(th.ID); err == nil {
+		t.Error("expected decision gone after delete")
+	}
 }
 
 func TestCanvasCleanupDeletesEntities(t *testing.T) {
-		fx := newCanvasW1Fixture(t)
-		app := fx.app
+	fx := newCanvasW1Fixture(t)
+	app := fx.app
 
-		for _, fn := range []func() error{
-			func() error { return app.Canvas.DeleteThought(fx.th.ID) },
-			func() error { return app.Canvas.DeleteThought(fx.bt.ID) },
-			func() error { return app.Canvas.DeleteBranch(fx.child.ID) },
-			func() error { return app.Canvas.DeleteBranch(fx.br.ID) },
-			func() error { return app.Canvas.DeleteBoard(fx.b.ID) },
-			func() error { return app.Canvas.DeleteProject(fx.p.ID) },
-		} {
-			if err := fn(); err != nil {
-				t.Fatalf("cleanup delete failed: %v", err)
-			}
+	for _, fn := range []func() error{
+		func() error { return app.Canvas.DeleteThought(fx.th.ID) },
+		func() error { return app.Canvas.DeleteThought(fx.bt.ID) },
+		func() error { return app.Canvas.DeleteBranch(fx.child.ID) },
+		func() error { return app.Canvas.DeleteBranch(fx.br.ID) },
+		func() error { return app.Canvas.DeleteBoard(fx.b.ID) },
+		func() error { return app.Canvas.DeleteProject(fx.p.ID) },
+	} {
+		if err := fn(); err != nil {
+			t.Fatalf("cleanup delete failed: %v", err)
 		}
-		if rest, err := app.Canvas.ListProjects(); err != nil || len(rest) != 0 {
-			t.Fatalf("expected 0 projects, got %d (%v)", len(rest), err)
-		}
+	}
+	if rest, err := app.Canvas.ListProjects(); err != nil || len(rest) != 0 {
+		t.Fatalf("expected 0 projects, got %d (%v)", len(rest), err)
+	}
 }
 
 // canvasW1Fixture holds an isolated project, board, branches, and thoughts for subtests.
@@ -373,112 +365,122 @@ func newCanvasW1Fixture(t *testing.T) *canvasW1Fixture {
 }
 
 func TestCanvasACPDiscovery(t *testing.T) {
-		useTempCanvasDir(t)
-		app := NewApp(nil)
+	useTempCanvasDir(t)
+	app := NewApp(nil)
 
-		cards, opErr := app.Chat.ACPDiscovery()
-		if opErr != nil || len(cards) != 4 {
-			t.Fatalf("ACPDiscovery: %v, len=%d", opErr, len(cards))
+	cards, opErr := app.Chat.ACPDiscovery()
+	if opErr != nil || len(cards) != 4 {
+		t.Fatalf("ACPDiscovery: %v, len=%d", opErr, len(cards))
+	}
+	for _, c := range cards {
+		if c.Provider != "opencode" && c.Provider != "cursor" && c.Provider != "antigravity" && c.Provider != "claude" {
+			t.Errorf("unexpected provider %q", c.Provider)
 		}
-		for _, c := range cards {
-			if c.Provider != "opencode" && c.Provider != "cursor" && c.Provider != "antigravity" && c.Provider != "claude" {
-				t.Errorf("unexpected provider %q", c.Provider)
-			}
-			if c.Binary == "" {
-				t.Error("expected binary name on card")
-			}
+		if c.Binary == "" {
+			t.Error("expected binary name on card")
 		}
+	}
 
-		models, opErr := app.Chat.ListModels("opencode")
-		if opErr != nil || len(models) == 0 || models[0].ID == "" {
-			t.Fatalf("ListModels: %v, %+v", opErr, models)
-		}
-		if _, err := app.Chat.ListModels("bogus"); err == nil {
-			t.Error("expected bogus provider to fail")
-		}
+	models, opErr := app.Chat.ListModels("opencode")
+	if opErr != nil || len(models) == 0 || models[0].ID == "" {
+		t.Fatalf("ListModels: %v, %+v", opErr, models)
+	}
+	if _, err := app.Chat.ListModels("bogus"); err == nil {
+		t.Error("expected bogus provider to fail")
+	}
 }
 
 func TestCanvasChatSessionLifecycle(t *testing.T) {
-		fx := newCanvasChatFixture(t)
-		app, b := fx.app, fx.b
+	fx := newCanvasChatFixture(t)
+	app, b := fx.app, fx.b
 
-		autoSess, opErr := app.Chat.Start(b.ID, "opencode", "", "")
-		if opErr != nil || autoSess.Model == "" {
-			t.Fatalf("Chat.Start empty model: %v", opErr)
-		}
-		if _, err := app.Chat.Close(autoSess.ID); err != nil {
-			t.Fatalf("Chat.Close auto: %v", err)
-		}
-		if sessions, err := app.Chat.ListSessions(b.ID); err != nil || len(sessions) != 1 {
-			t.Fatalf("ListSessions: %v", err)
-		}
-		if _, err := app.Chat.GetSession(fx.sess.ID); err != nil {
-			t.Fatalf("GetSession: %v", err)
-		}
+	autoSess, opErr := app.Chat.Start(b.ID, "opencode", "", "")
+	if opErr != nil || autoSess.Model == "" {
+		t.Fatalf("Chat.Start empty model: %v", opErr)
+	}
+	if _, err := app.Chat.Close(autoSess.ID); err != nil {
+		t.Fatalf("Chat.Close auto: %v", err)
+	}
+	if sessions, err := app.Chat.ListSessions(b.ID); err != nil || len(sessions) != 1 {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if _, err := app.Chat.GetSession(fx.sess.ID); err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
 }
 
 func TestCanvasChatSendHistory(t *testing.T) {
-		fx := newCanvasChatFixture(t)
-		app, sess := fx.app, fx.sess
+	fx := newCanvasChatFixture(t)
+	app, sess := fx.app, fx.sess
 
-		if _, err := app.Chat.Send(sess.ID, "   "); err == nil {
-			t.Error("expected empty message to fail")
-		}
-		send, opErr := app.Chat.Send(sess.ID, "hello board")
-		if opErr != nil || len(send.Events) == 0 || len(send.Replies) == 0 {
-			t.Fatalf("Chat.Send: %v", opErr)
-		}
+	if _, err := app.Chat.Send(sess.ID, "   "); err == nil {
+		t.Error("expected empty message to fail")
+	}
+	send, opErr := app.Chat.Send(sess.ID, "hello board")
+	if opErr != nil || len(send.Events) == 0 || len(send.Replies) == 0 {
+		t.Fatalf("Chat.Send: %v", opErr)
+	}
 
-		hist, opErr := app.Chat.History(sess.ID, -1)
-		if opErr != nil || len(hist) != 2 || hist[0].Role != "user" || hist[1].Role != "assistant" {
-			t.Fatalf("Chat.History: %v, %+v", opErr, hist)
-		}
-		if tail, err := app.Chat.History(sess.ID, 1); err != nil || len(tail) != 1 || tail[0].Role != "assistant" {
-			t.Fatalf("Chat.History tail: %v", err)
-		}
+	hist, opErr := app.Chat.History(sess.ID, -1)
+	if opErr != nil || len(hist) != 2 || hist[0].Role != "user" || hist[1].Role != "assistant" {
+		t.Fatalf("Chat.History: %v, %+v", opErr, hist)
+	}
+	if tail, err := app.Chat.History(sess.ID, 1); err != nil || len(tail) != 1 || tail[0].Role != "assistant" {
+		t.Fatalf("Chat.History tail: %v", err)
+	}
 }
 
 func TestCanvasChatCancelClose(t *testing.T) {
-		fx := newCanvasChatFixture(t)
-		app, b, sess := fx.app, fx.b, fx.sess
+	fx := newCanvasChatFixture(t)
+	app, b, sess := fx.app, fx.b, fx.sess
 
-		if _, err := app.Chat.Send(sess.ID, "hello board"); err != nil {
-			t.Fatalf("Chat.Send: %v", err)
-		}
-		if err := app.Chat.Cancel(sess.ID); err != nil {
-			t.Fatalf("Chat.Cancel: %v", err)
-		}
-		if err := app.Chat.Cancel(sess.ID); err == nil {
-			t.Error("expected double-cancel to fail")
-		}
-		if _, err := app.Chat.Send(sess.ID, "after cancel"); err == nil {
-			t.Error("expected send after cancel to fail")
-		}
-		if _, err := app.Chat.Send("cas-missing", "hi"); err == nil {
-			t.Error("expected unknown session send to fail")
-		}
-		if closed, err := app.Chat.Close(sess.ID); err != nil || closed.ID != sess.ID {
-			t.Fatalf("Chat.Close: %v", err)
-		}
-		if gone, err := app.Chat.ListSessions(b.ID); err != nil || len(gone) != 0 {
-			t.Fatalf("ListSessions after close: %v, len=%d", err, len(gone))
-		}
+	if _, err := app.Chat.Send(sess.ID, "hello board"); err != nil {
+		t.Fatalf("Chat.Send: %v", err)
+	}
+	if err := app.Chat.Cancel(sess.ID); err != nil {
+		t.Fatalf("Chat.Cancel: %v", err)
+	}
+	if err := app.Chat.Cancel(sess.ID); err == nil {
+		t.Error("expected double-cancel to fail")
+	}
+	if _, err := app.Chat.Send(sess.ID, "after cancel"); err == nil {
+		t.Error("expected send after cancel to fail")
+	}
+	if _, err := app.Chat.Send("cas-missing", "hi"); err == nil {
+		t.Error("expected unknown session send to fail")
+	}
+	if err := app.Chat.Interrupt(sess.ID); err != nil {
+		t.Fatalf("Chat.Interrupt idle session: %v", err)
+	}
+	activeTurn, err := app.Chat.ActiveTurn(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ActiveTurn: %v", err)
+	}
+	if activeTurn == nil || activeTurn.Active || len(activeTurn.Events) != 0 {
+		t.Fatalf("expected inactive empty ActiveTurn, got %+v", activeTurn)
+	}
+	if closed, err := app.Chat.Close(sess.ID); err != nil || closed.ID != sess.ID {
+		t.Fatalf("Chat.Close: %v", err)
+	}
+	if gone, err := app.Chat.ListSessions(b.ID); err != nil || len(gone) != 0 {
+		t.Fatalf("ListSessions after close: %v, len=%d", err, len(gone))
+	}
 }
 
 func TestCanvasDBPath(t *testing.T) {
-		useTempCanvasDir(t)
-		app := NewApp(nil)
-		if _, err := app.Canvas.CreateProject("W1 DB", ""); err != nil {
-			t.Fatalf("CreateProject: %v", err)
-		}
+	useTempCanvasDir(t)
+	app := NewApp(nil)
+	if _, err := app.Canvas.CreateProject("W1 DB", ""); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
 
-		dbPath, opErr := canvasapi.DBPath()
-		if opErr != nil {
-			t.Fatalf("DBPath: %v", opErr)
-		}
-		if _, err := os.Stat(dbPath); err != nil {
-			t.Fatalf("expected canvas.db at %s: %v", dbPath, err)
-		}
+	dbPath, opErr := canvasapi.DBPath()
+	if opErr != nil {
+		t.Fatalf("DBPath: %v", opErr)
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("expected canvas.db at %s: %v", dbPath, err)
+	}
 }
 
 // canvasChatFixture holds an isolated project, board, and chat session for subtests.

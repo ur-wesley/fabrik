@@ -7,6 +7,8 @@ import { matchesSearchQuery } from './settings-search';
 
 export type SectionId =
   | 'workspace'
+  | 'environments'
+  | 'this-machine'
   | 'cli'
   | 'provider'
   | 'orchestration'
@@ -34,6 +36,21 @@ const WORKSPACE: SectionMeta = {
 
 export const SECTIONS: readonly SectionMeta[] = [
   WORKSPACE,
+  {
+    id: 'environments',
+    label: 'Environments',
+    icon: 'i-mdi-lan',
+    title: 'Environments',
+    blurb: 'Remote Fabrik servers this app can work with, and how to pair with them.',
+  },
+  {
+    id: 'this-machine',
+    label: 'This machine',
+    icon: 'i-mdi-share-variant-outline',
+    title: 'This machine',
+    blurb:
+      'Share this engine with other devices, choose its folders and terminal access, and manage paired devices.',
+  },
   {
     id: 'cli',
     label: 'CLI & MCP',
@@ -89,6 +106,8 @@ export const SECTIONS: readonly SectionMeta[] = [
 export function isSettingsSection(value: string): value is SectionId {
   return (
     value === 'workspace' ||
+    value === 'environments' ||
+    value === 'this-machine' ||
     value === 'cli' ||
     value === 'provider' ||
     value === 'orchestration' ||

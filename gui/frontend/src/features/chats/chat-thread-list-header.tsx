@@ -13,6 +13,8 @@ import { ChatSidebarToggle } from './chat-sidebar-shell';
 import { CHAT_THREAD_LIST_PANE_ID } from './chat-sidebars';
 import type { ChatViewFilter } from './chat-thread-list';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface ChatThreadListHeaderProps {
   readonly threadCount: number;
@@ -36,6 +38,7 @@ export interface ChatThreadListHeaderProps {
  * Top bar, search filter input, Active/Archived tabs, and Clear Archived gate for ChatThreadList.
  */
 export function ChatThreadListHeader(props: ChatThreadListHeaderProps): JSX.Element {
+  const perms = useRemotePermissions();
   const showClearArchived = (): boolean =>
     props.viewFilter === 'archived' && props.archivedCount > 0;
   const confirmingClear = (): boolean => props.clearArchivedGate.isArmed('clear');
@@ -60,6 +63,8 @@ export function ChatThreadListHeader(props: ChatThreadListHeaderProps): JSX.Elem
             <IconButton
               icon="i-mdi-plus"
               label="Start new thread"
+              disabled={!perms.can(Capability.CapChat)}
+              title={perms.deniedTitle(Capability.CapChat)}
               onClick={() => props.onNewThread()}
             />
             <Show when={props.hasCollapseToggle}>

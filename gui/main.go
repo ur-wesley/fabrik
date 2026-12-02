@@ -1,10 +1,11 @@
+//go:build !headless
+
 package main
 
 import (
 	"embed"
-	"encoding/json"
 	"log"
-	"strings"
+	"os"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -14,31 +15,8 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-//go:embed frontend/package.json
-var frontendPkgJSON []byte
-
 //go:embed build/appicon.png
 var appIcon []byte
-
-// AppVersion may be stamped via -ldflags "-X main.AppVersion=..." at release time.
-//nolint:gochecknoglobals // ldflags-injected version string; empty means dev build.
-var AppVersion = ""
-
-// GetAppVersion returns the stamped GUI version, else frontend/package.json version, else "dev".
-func GetAppVersion() string {
-	if v := strings.TrimPrefix(strings.TrimSpace(AppVersion), "v"); v != "" {
-		return v
-	}
-	var pkg struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(frontendPkgJSON, &pkg); err == nil {
-		if v := strings.TrimPrefix(strings.TrimSpace(pkg.Version), "v"); v != "" {
-			return v
-		}
-	}
-	return "dev"
-}
 
 // mainWindowOptions returns the configuration for the primary Fabrik desktop window.
 func mainWindowOptions() application.WebviewWindowOptions {
@@ -70,8 +48,8 @@ func run() error {
 	initPlatformAppIcon()
 	appHost := NewApp(nil)
 	defer appHost.Shutdown()
-	//nolint:errcheck // best-effort: orphan recovery at startup; failures surface when jobs are listed.
-	_, _ = appHost.Scheduler.RecoverOrphans()
+	dir, dirErr := serverDir()
+	bootEngine(dir, dirErr, appHost.acquireEngine, appHost.startEngine, appHost.Share.autoStart)
 
 	notifier := notifications.New()
 	services := append(appHost.Services(), application.NewService(notifier))
@@ -91,11 +69,40 @@ func run() error {
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath: webviewDataDir,
 		},
+		// A second launch (for example from a fabrik:// link) hands its arguments to this instance and exits.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: singleInstanceID,
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if link, ok := extractDeepLink(data.Args); ok {
+					appHost.handleDeepLink(link)
+					return
+				}
+				appHost.showMainWindow()
+			},
+		},
 	})
 
 	win := app.Window.NewWithOptions(mainWindowOptions())
 	applyPlatformWindowIcon(win, appIcon)
-	appHost.BindRuntime(app, win, notifier)
+	appHost.BindRuntime(app, win, notifier, appIcon)
+	setupTray(app, win, appHost.Share, appIcon)
+	appHost.registerDeepLinks(app, os.Args[1:])
 
 	return app.Run()
+}
+
+// bootEngine starts the engine when this GUI may own it. Without a server directory there is no
+// engine lock, so the engine still starts (fail-open, as before sharing existed) but the GUI
+// skips sharing. With a directory, the engine starts and sharing resumes only when the lock is
+// taken.
+func bootEngine(dir string, dirErr error, acquire func(string) bool, startEngine, autoStart func()) {
+	if dirErr != nil {
+		log.Printf("degraded mode: no engine lock or sharing: %v", dirErr)
+		startEngine()
+		return
+	}
+	if acquire(dir) {
+		startEngine()
+		autoStart()
+	}
 }

@@ -1,4 +1,5 @@
 import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import type { EditorInfo } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
@@ -50,6 +51,10 @@ export function WorkspacePane(): JSX.Element {
   const pathStore = getPathDisplayPrefsStore();
   const [detected, setDetected] = createSignal<readonly EditorInfo[]>([]);
   onMount(() => {
+    // Editors are installed on this machine; a remote environment has no list to show.
+    if (!isLocalEnv()) {
+      return;
+    }
     void api.detectEditors().then((res) => {
       if (res.isOk()) {
         setDetected(res.value);
@@ -122,42 +127,51 @@ export function WorkspacePane(): JSX.Element {
 
       <div class="mt-6">
         <GroupLabel>Default editor</GroupLabel>
-        <SettingCard>
-          <SettingRow
-            label="Open file links in"
-            hint="Used when clicking file paths in chat and workbench views"
-            searchKeywords="default editor auto cursor vscode zed windsurf system custom external"
-          >
-            <SelectField
-              class="w-full max-w-xs"
-              aria-label="Default external editor"
-              value={editorStore.prefs().preset}
-              onChange={(value) => {
-                if (isEditorPresetId(value)) {
-                  editorStore.setPreset(value);
-                }
-              }}
-              options={editorOptions()}
-            />
-          </SettingRow>
-          <Show when={editorStore.prefs().preset === 'custom'}>
+        <Show
+          when={isLocalEnv()}
+          fallback={
+            <p class="text-meta text-muted">
+              Editors are detected on this machine. Remote files open in the in-app viewer.
+            </p>
+          }
+        >
+          <SettingCard>
             <SettingRow
-              label="Custom command"
-              hint="{path} {line} {col}"
-              searchKeywords="default editor goto"
+              label="Open file links in"
+              hint="Used when clicking file paths in chat and workbench views"
+              searchKeywords="default editor auto cursor vscode zed windsurf system custom external"
             >
-              <Input
-                value={editorStore.prefs().customCommand}
-                onInput={(event) => {
-                  editorStore.setCustomCommand(event.currentTarget.value);
+              <SelectField
+                class="w-full max-w-xs"
+                aria-label="Default external editor"
+                value={editorStore.prefs().preset}
+                onChange={(value) => {
+                  if (isEditorPresetId(value)) {
+                    editorStore.setPreset(value);
+                  }
                 }}
-                placeholder='cursor --goto "{path}:{line}:{col}"'
-                spellcheck={false}
-                class="h-9 w-full max-w-md text-code"
+                options={editorOptions()}
               />
             </SettingRow>
-          </Show>
-        </SettingCard>
+            <Show when={editorStore.prefs().preset === 'custom'}>
+              <SettingRow
+                label="Custom command"
+                hint="{path} {line} {col}"
+                searchKeywords="default editor goto"
+              >
+                <Input
+                  value={editorStore.prefs().customCommand}
+                  onInput={(event) => {
+                    editorStore.setCustomCommand(event.currentTarget.value);
+                  }}
+                  placeholder='cursor --goto "{path}:{line}:{col}"'
+                  spellcheck={false}
+                  class="h-9 w-full max-w-md text-code"
+                />
+              </SettingRow>
+            </Show>
+          </SettingCard>
+        </Show>
       </div>
 
       <div class="mt-6">

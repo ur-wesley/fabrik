@@ -1,9 +1,6 @@
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { onExternalSettingsReload } from '../../core/gui-persistence';
-import {
-  clampTerminalFontSize,
-  DEFAULT_TERMINAL_FONT_SIZE,
-} from '../../features/terminal/ghostty-loader';
+import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from '../../lib/terminal-theme';
 import { api } from '../../lib/api';
 import { slotToIndex, stepIndex } from '../../lib/tab-hotkeys';
 import { useNotificationCenter } from '../notification-center-store';
@@ -32,6 +29,7 @@ import {
   subscribeTerminalEvents,
   type ClosedTerminalTabEntry,
 } from './actions';
+import { createAdoptionController } from './adoption-controller';
 import {
   hasTabExitedError,
   isTabRunning,
@@ -76,10 +74,6 @@ function createTerminalStoreInner(): TerminalStore {
 
   onExternalSettingsReload(() => {
     setPrefsSignal(loadTerminalPrefs());
-  });
-
-  createEffect(() => {
-    saveTerminalTabsState(tabsByRepo(), activeTabIdByRepo());
   });
 
   const outputListeners = new Map<string, Set<TerminalOutputListener>>();
@@ -156,6 +150,25 @@ function createTerminalStoreInner(): TerminalStore {
     });
   };
 
+  const adoption = createAdoptionController({
+    initialMarks: initialTabsState.sessionMarks,
+    tabsByRepo,
+    setTabsByRepo,
+    setActiveTabIdByRepo,
+    upsertSession,
+    ensureInitialized: () => ensureInitialized(),
+    nextTabId,
+  });
+  const { marks, runOwnCreate, onSessionState, adoptRepoSessions, reconcileAdoptedSessions } =
+    adoption;
+
+  createEffect(() => {
+    saveTerminalTabsState(tabsByRepo(), activeTabIdByRepo(), {
+      owned: [...marks.owned],
+      dismissed: [...marks.dismissed],
+    });
+  });
+
   const rehydrateSessions = (): Promise<void> =>
     rehydrateTerminalSessions({
       nextTabId,
@@ -164,6 +177,7 @@ function createTerminalStoreInner(): TerminalStore {
       setTabsByRepo,
       setActiveTabIdByRepo,
       setSessionsById,
+      marks,
     });
 
   const wakeTabIfDormant = (repoPath: string, tabId: string): Promise<void> =>
@@ -176,6 +190,8 @@ function createTerminalStoreInner(): TerminalStore {
       tabsByRepo,
       setTabsByRepo,
       upsertSession,
+      marks,
+      runOwnCreate,
     });
 
   const ensureInitialized = async (): Promise<void> => {
@@ -186,7 +202,14 @@ function createTerminalStoreInner(): TerminalStore {
       return initPromise;
     }
     initPromise = (async () => {
-      subscribeTerminalEvents({ outputListeners, markTabUnread, upsertSession });
+      subscribeTerminalEvents({
+        outputListeners,
+        markTabUnread,
+        onSessionState,
+        onResync: () => {
+          void reconcileAdoptedSessions();
+        },
+      });
       const shellsRes = await api.terminalDetectShells();
       if (shellsRes.isOk()) {
         setShells(shellsRes.value);
@@ -210,6 +233,8 @@ function createTerminalStoreInner(): TerminalStore {
     nextTabId,
     upsertSession,
     removeSessionLocally,
+    marks,
+    runOwnCreate,
     onTabClosed: (entry) => {
       const key = normalizeTerminalRepoKey(entry.repoPath);
       const stack = closedTabsByRepo.get(key) ?? [];
@@ -327,6 +352,24 @@ function createTerminalStoreInner(): TerminalStore {
     }));
   };
 
+  const focusAdjacentPane = (repoPath: string, tabId: string, delta: 1 | -1): void => {
+    const key = normalizeTerminalRepoKey(repoPath);
+    const target = (tabsByRepo()[key] ?? []).find((t) => t.id === tabId);
+    if (target === undefined || target.panes.length < 2) {
+      return;
+    }
+    const nextIdx = stepIndex(
+      target.panes.indexOf(target.focusedSessionId),
+      target.panes.length,
+      delta,
+    );
+    const nextSid = target.panes[nextIdx];
+    if (nextSid !== undefined) {
+      focusPane(repoPath, tabId, nextSid);
+      setFocusSignal((n) => n + 1);
+    }
+  };
+
   const renameTab = (repoPath: string, tabId: string, title: string): void => {
     const clean = title.trim();
     if (clean === '') {
@@ -344,6 +387,9 @@ function createTerminalStoreInner(): TerminalStore {
   const ensureRepoTab = async (repoPath?: string | null): Promise<void> => {
     await ensureInitialized();
     const targetRepo = (repoPath ?? '').trim();
+    if (targetRepo !== '') {
+      await adoptRepoSessions(targetRepo);
+    }
     if (targetRepo !== '' && tabsForRepo(targetRepo).length === 0) {
       await sessionActions.createTab(targetRepo);
     } else if (targetRepo !== '') {
@@ -359,6 +405,9 @@ function createTerminalStoreInner(): TerminalStore {
     await ensureInitialized();
     commitDock((prev) => ({ ...prev, open: true, placement: 'bottom' }));
     const targetRepo = (repoPath ?? '').trim();
+    if (targetRepo !== '') {
+      await adoptRepoSessions(targetRepo);
+    }
     if (targetRepo !== '') {
       const active = activeTabForRepo(targetRepo);
       if (active !== null) {
@@ -444,6 +493,7 @@ function createTerminalStoreInner(): TerminalStore {
       setFocusSignal((n) => n + 1);
     },
     ensureRepoTab,
+    adoptRepoSessions,
     ...sessionActions,
     selectTab,
     selectTabBySession,
@@ -451,6 +501,7 @@ function createTerminalStoreInner(): TerminalStore {
     selectTabSlot,
     reopenTab,
     focusPane,
+    focusAdjacentPane,
     renameTab,
     sendSignal: async (sessionId: string, signal: 'INT' | 'KILL') => {
       await api.terminalSendSignal(sessionId, signal);

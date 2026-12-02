@@ -103,6 +103,7 @@ Section
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
+    !insertmacro CUSTOM_PROTOCOL_ASSOCIATE "fabrik" "Fabrik link" "$\"$INSTDIR\${PRODUCT_EXECUTABLE},0$\"" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" $\"%1$\""
     
     !insertmacro wails.writeUninstaller
 SectionEnd
@@ -119,6 +120,7 @@ Section "uninstall"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
+    !insertmacro CUSTOM_PROTOCOL_UNASSOCIATE "fabrik"
 
     !insertmacro wails.deleteUninstaller
 SectionEnd

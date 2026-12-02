@@ -1,12 +1,14 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { STORAGE_WORKSPACE_KEY } from '../core/constants';
-import { removeKey, writeString } from '../core/storage';
+import { readString, removeKey, writeString } from '../core/storage';
+import { setActiveEnvForTest } from '../lib/api/env-runtime';
 import {
   hasPersistedWorkspace,
   loadPersistedWorkspace,
   persistedWorkspaceDefaults,
   resolveInitialSelectedRepo,
   savePersistedWorkspace,
+  workspaceStorageKey,
 } from './workspace-persistence';
 
 describe('workspace-persistence', () => {
@@ -47,7 +49,6 @@ describe('workspace-persistence', () => {
       recents: ['/repo/a'],
       openTabs: ['/repo/a'],
       selectedTab: '/repo/a',
-      collapsedLanes: ['done'],
       memFilterProject: false,
     });
 
@@ -56,7 +57,6 @@ describe('workspace-persistence', () => {
         recents: ['/repo/b'],
         openTabs: ['/repo/b'],
         selectedTab: '/repo/b',
-        collapsedLanes: [],
         memFilterProject: true,
       },
       2000,
@@ -66,7 +66,6 @@ describe('workspace-persistence', () => {
       recents: ['/repo/b'],
       openTabs: ['/repo/b'],
       selectedTab: '/repo/b',
-      collapsedLanes: [],
       memFilterProject: true,
     });
     expect(hasPersistedWorkspace()).toBe(true);
@@ -80,7 +79,6 @@ describe('workspace-persistence', () => {
         recents: ['C:\\Arbeit\\fabrik'],
         openTabs: [],
         selectedTab: 'C:\\Arbeit\\fabrik',
-        collapsedLanes: [],
         memFilterProject: true,
       }),
     ).toBeNull();
@@ -90,9 +88,56 @@ describe('workspace-persistence', () => {
         recents: ['C:\\Arbeit\\alpha', 'C:\\Arbeit\\beta'],
         openTabs: ['C:\\Arbeit\\alpha', 'C:\\Arbeit\\beta'],
         selectedTab: 'c:\\arbeit\\beta',
-        collapsedLanes: [],
         memFilterProject: true,
       }),
     ).toBe('C:\\Arbeit\\beta');
+  });
+});
+
+describe('workspace-persistence per environment', () => {
+  const remoteKey = `${STORAGE_WORKSPACE_KEY}@env:remote-1`;
+  const localWorkspace = {
+    recents: ['/repo/local'],
+    openTabs: ['/repo/local'],
+    selectedTab: '/repo/local',
+    memFilterProject: true,
+  };
+
+  afterEach(() => {
+    setActiveEnvForTest('local');
+    removeKey(STORAGE_WORKSPACE_KEY);
+    removeKey(remoteKey);
+  });
+
+  test('a remote environment reads and writes its own @env key and never touches the local key', () => {
+    savePersistedWorkspace(localWorkspace, 1000);
+    const localRaw = readString(STORAGE_WORKSPACE_KEY, null);
+
+    setActiveEnvForTest('remote-1');
+    expect(loadPersistedWorkspace(1000)).toEqual(persistedWorkspaceDefaults());
+    expect(hasPersistedWorkspace()).toBe(false);
+
+    savePersistedWorkspace(
+      {
+        recents: ['/srv/remote'],
+        openTabs: ['/srv/remote'],
+        selectedTab: '/srv/remote',
+        memFilterProject: false,
+      },
+      2000,
+    );
+    expect(readString(remoteKey, null)).not.toBeNull();
+    expect(readString(STORAGE_WORKSPACE_KEY, null)).toBe(localRaw);
+    expect(loadPersistedWorkspace(2000).openTabs).toEqual(['/srv/remote']);
+
+    setActiveEnvForTest('local');
+    expect(loadPersistedWorkspace(2000).openTabs).toEqual(['/repo/local']);
+  });
+
+  test('the local environment keeps the existing un-suffixed key', () => {
+    setActiveEnvForTest('local');
+    expect(workspaceStorageKey()).toBe(STORAGE_WORKSPACE_KEY);
+    setActiveEnvForTest('remote-1');
+    expect(workspaceStorageKey()).toBe(remoteKey);
   });
 });

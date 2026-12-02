@@ -14,6 +14,8 @@ import { api } from '../../lib/api';
 import { buildFlowIssueOptions } from '../../stores/flow-store-helpers';
 import type { Issue } from '../../types/issue';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface FlowRunControlsProps {
   readonly repoPath: string;
@@ -27,6 +29,7 @@ export interface FlowRunControlsProps {
 }
 
 export function FlowRunControls(props: FlowRunControlsProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'repoPath',
     'activeSlug',
@@ -79,7 +82,8 @@ export function FlowRunControls(props: FlowRunControlsProps): JSX.Element {
       <Button
         size="sm"
         variant="primary"
-        disabled={!local.activeSlug || isRunning()}
+        disabled={!local.activeSlug || isRunning() || !perms.can(Capability.CapRun)}
+        title={perms.deniedTitle(Capability.CapRun)}
         onClick={() => local.onRun()}
       >
         <Show when={isRunning()} fallback={<span class="i-mdi-play size-3.5" aria-hidden="true" />}>

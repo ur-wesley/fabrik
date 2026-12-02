@@ -1,4 +1,5 @@
 import { For, Show, createEffect, splitProps, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../../lib/api/env-runtime';
 import type { GitDiffSnapshot } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -135,22 +136,26 @@ export function ChatContextDiff(props: ChatContextDiffProps): JSX.Element {
                     +{file.additions}
                   </span>
                   <span class="shrink-0 text-code tabular-nums text-danger">-{file.deletions}</span>
-                  <IconButton
-                    label="Reveal in Explorer"
-                    aria-label={`Reveal ${file.path} in Explorer`}
-                    onClick={() => void actions.revealFileInExplorer(file.path)}
-                    class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-                  >
-                    <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
-                  </IconButton>
-                  <IconButton
-                    label="Open in Code Editor"
-                    aria-label={`Open ${file.path} in Code Editor`}
-                    onClick={() => void actions.openFileInExternalEditor(file.path)}
-                    class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-                  >
-                    <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-                  </IconButton>
+                  <Show when={isLocalEnv()}>
+                    <IconButton
+                      label="Reveal in Explorer"
+                      aria-label={`Reveal ${file.path} in Explorer`}
+                      onClick={() => void actions.revealFileInExplorer(file.path)}
+                      class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+                    >
+                      <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
+                    </IconButton>
+                  </Show>
+                  <Show when={isLocalEnv()}>
+                    <IconButton
+                      label="Open in Code Editor"
+                      aria-label={`Open ${file.path} in Code Editor`}
+                      onClick={() => void actions.openFileInExternalEditor(file.path)}
+                      class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+                    >
+                      <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
+                    </IconButton>
+                  </Show>
                 </li>
               )}
             </For>

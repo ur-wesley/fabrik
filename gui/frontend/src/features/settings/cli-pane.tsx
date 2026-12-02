@@ -1,16 +1,22 @@
 import { For, Show, onMount, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import { LOCAL_ONLY_TOOLTIP } from '../../lib/local-only';
 import { toast } from 'solid-sonner';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
+import { McpServersCard } from './mcp-servers-card';
 import { RtkSettingsCard } from './rtk-settings-card';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
 
 const MCP_CONFIG_SNIPPET = '{"mcpServers":{"fabrik":{"command":"fabrik","args":["mcp"]}}}';
+const OPENCODE_MCP_CONFIG_SNIPPET =
+  '{"mcp":{"fabrik":{"type":"local","command":["fabrik","mcp"],"enabled":true}}}';
 
 const INSTALL_SNIPPETS: readonly {
   readonly label: string;
@@ -33,9 +39,14 @@ const INSTALL_SNIPPETS: readonly {
     cmd: 'go install github.com/ur-wesley/fabrik/cli/cmd/fabrik@latest',
   },
   {
-    label: 'MCP stdio config',
-    hint: 'For Cursor / Claude / Antigravity / OpenCode',
+    label: 'MCP stdio config (mcpServers)',
+    hint: 'For Cursor / Claude / Antigravity / Gemini / Pi',
     cmd: MCP_CONFIG_SNIPPET,
+  },
+  {
+    label: 'MCP config (OpenCode)',
+    hint: 'For opencode.json',
+    cmd: OPENCODE_MCP_CONFIG_SNIPPET,
   },
 ];
 
@@ -64,6 +75,7 @@ function copyText(text: string, label: string): void {
 }
 
 export function CliPane(): JSX.Element {
+  const [appState] = useAppContext();
   const cliStore = useCliStatusStore();
   const search = useSettingsSearch();
 
@@ -129,7 +141,8 @@ export function CliPane(): JSX.Element {
             <Button
               size="sm"
               variant="primary"
-              disabled={busy()}
+              disabled={busy() || !isLocalEnv()}
+              title={isLocalEnv() ? undefined : LOCAL_ONLY_TOOLTIP}
               onClick={handleInstall}
               data-testid="cli-pane-install"
             >
@@ -204,11 +217,23 @@ export function CliPane(): JSX.Element {
             searchKeywords={`locate binary ${st()?.custom_path ?? ''}`}
           >
             <div class="flex items-center gap-2">
-              <Button size="sm" variant="secondary" disabled={busy()} onClick={handleSelect}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy() || !isLocalEnv()}
+                title={isLocalEnv() ? undefined : LOCAL_ONLY_TOOLTIP}
+                onClick={handleSelect}
+              >
                 Locate binary…
               </Button>
               <Show when={(st()?.custom_path ?? '') !== ''}>
-                <Button size="sm" variant="ghost" disabled={busy()} onClick={handleClear}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy() || !isLocalEnv()}
+                  title={isLocalEnv() ? undefined : LOCAL_ONLY_TOOLTIP}
+                  onClick={handleClear}
+                >
                   Reset
                 </Button>
               </Show>
@@ -218,6 +243,8 @@ export function CliPane(): JSX.Element {
       </div>
 
       <RtkSettingsCard />
+
+      <McpServersCard repoPath={appState.currentRepo} />
 
       <div class="mt-6">
         <GroupLabel>Standalone CLI + MCP Install</GroupLabel>

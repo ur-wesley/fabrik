@@ -20,6 +20,8 @@ import { GitHunkView } from './git-hunk-view';
 import { findDiffFile, type GitDiffFile, type GitDiffHunk } from './git-hunks';
 import { createCommitDraft, type CommitDraft } from './use-commit-draft';
 import type { GitWorkbench } from './use-git-workbench';
+import { useRemotePermissions } from '../../environments/use-remote-permissions';
+import { Capability } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface OverviewGitChangesProps {
   readonly wb: GitWorkbench;
@@ -58,6 +60,7 @@ interface HunkListProps {
 
 /** Hunks on one side of the index: included (staged) or not (working tree). */
 function HunkList(props: HunkListProps): JSX.Element {
+  const perms = useRemotePermissions();
   const busy = () => props.wb.busy() !== null;
   const actions = (hunk: GitDiffHunk): JSX.Element => (
     <Show
@@ -67,7 +70,7 @@ function HunkList(props: HunkListProps): JSX.Element {
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy()}
+            disabled={busy() || !perms.can(Capability.CapGitWrite)}
             onClick={() => props.wb.discardHunk(props.diff, hunk)}
           >
             Discard
@@ -75,7 +78,7 @@ function HunkList(props: HunkListProps): JSX.Element {
           <Button
             size="sm"
             variant="secondary"
-            disabled={busy()}
+            disabled={busy() || !perms.can(Capability.CapGitWrite)}
             onClick={() => void props.wb.stageHunk(props.diff, hunk)}
           >
             Include hunk
@@ -86,7 +89,7 @@ function HunkList(props: HunkListProps): JSX.Element {
       <Button
         size="sm"
         variant="secondary"
-        disabled={busy()}
+        disabled={busy() || !perms.can(Capability.CapGitWrite)}
         onClick={() => void props.wb.unstageHunk(props.diff, hunk)}
       >
         Exclude hunk
@@ -115,6 +118,7 @@ interface ChangeRowProps {
 }
 
 function ChangeRow(props: ChangeRowProps): JSX.Element {
+  const perms = useRemotePermissions();
   const open = () => props.open;
   const parts = () => splitPath(props.entry.path);
   const busy = () => props.wb.busy() !== null;
@@ -176,7 +180,8 @@ function ChangeRow(props: ChangeRowProps): JSX.Element {
               label="Discard changes"
               size="sm"
               variant="danger"
-              disabled={busy()}
+              disabled={busy() || !perms.can(Capability.CapGitWrite)}
+              title={perms.deniedTitle(Capability.CapGitWrite)}
               onClick={() => props.wb.discardFile(props.entry.path)}
             />
           </Show>
@@ -227,6 +232,7 @@ function CommitBox(props: {
   readonly draft: CommitDraft;
   readonly acp: ACPModelSelection;
 }): JSX.Element {
+  const perms = useRemotePermissions();
   const commitLabel = (): string => {
     if (props.draft.amend()) {
       return 'Amend';
@@ -338,7 +344,8 @@ function CommitBox(props: {
           class="ml-auto"
           variant="primary"
           size="sm"
-          disabled={!props.draft.canCommit()}
+          disabled={!props.draft.canCommit() || !perms.can(Capability.CapGitWrite)}
+          title={perms.deniedTitle(Capability.CapGitWrite)}
           onClick={() => void props.draft.submit()}
           data-testid="git-commit"
         >

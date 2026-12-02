@@ -1,4 +1,5 @@
 import { Show, createEffect, createSignal, onCleanup, splitProps } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import type { JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
@@ -14,6 +15,10 @@ import { useTerminalStore } from '../../stores/terminal-store';
 import { FooterLatticeControls } from './footer-lattice-controls';
 import { FooterUsagePill } from './footer-usage-pill';
 import { Kbd } from '../../components/ui/kbd';
+import { ConnectedDevicesIndicator } from '../environments/connected-devices-indicator';
+import { EnvSwitcher } from '../environments/env-switcher';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 /**
  * Footer status bar — egui parity (`gui/src/ui/footer.rs`, `live_dot.rs`)
@@ -48,6 +53,7 @@ function formatElapsed(totalSeconds: number): string {
 }
 
 export function FooterBar(props: FooterBarProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'live',
     'lastOkLabel',
@@ -143,13 +149,19 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
     actions.setScreen('tracker');
   };
 
-  const terminalRunning = (): number => terminalStore.totalRunningTasks();
+  const terminalRunning = (): number => {
+    const r = repoPath();
+    return r !== '' ? terminalStore.runningCountForRepo(r) : terminalStore.totalRunningTasks();
+  };
 
   return (
     <footer
       data-testid="footer-bar"
       class="surface-toolbar h-6 shrink-0 overflow-hidden border-t border-line-subtle px-3 flex items-center gap-2 text-dense"
     >
+      <EnvSwitcher onManage={() => actions.openSettings('environments')} />
+      <ConnectedDevicesIndicator onOpenSettings={() => actions.openSettings('this-machine')} />
+
       <FastTip label={dotLive() ? 'live' : 'offline'}>
         <span
           data-testid="footer-live-dot"
@@ -228,37 +240,39 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
           </Button>
         </FastTip>
 
-        <FastTip label="Open in editor" disabled={repoPath() === ''}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Open in editor"
-            disabled={repoPath() === ''}
-            onClick={(e) => {
-              e.stopPropagation();
-              openInEditor();
-            }}
-            class="size-5 shrink-0 hover:text-accent-fg"
-          >
-            <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-          </Button>
-        </FastTip>
+        <Show when={isLocalEnv()}>
+          <FastTip label="Open in editor" disabled={repoPath() === ''}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Open in editor"
+              disabled={repoPath() === ''}
+              onClick={(e) => {
+                e.stopPropagation();
+                openInEditor();
+              }}
+              class="size-5 shrink-0 hover:text-accent-fg"
+            >
+              <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
+            </Button>
+          </FastTip>
 
-        <FastTip label="Open in explorer" disabled={repoPath() === ''}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Open in explorer"
-            disabled={repoPath() === ''}
-            onClick={(e) => {
-              e.stopPropagation();
-              openInExplorer();
-            }}
-            class="size-5 shrink-0 hover:text-accent-fg"
-          >
-            <span class="i-mdi-folder-open size-3.5" aria-hidden="true" />
-          </Button>
-        </FastTip>
+          <FastTip label="Open in explorer" disabled={repoPath() === ''}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Open in explorer"
+              disabled={repoPath() === ''}
+              onClick={(e) => {
+                e.stopPropagation();
+                openInExplorer();
+              }}
+              class="size-5 shrink-0 hover:text-accent-fg"
+            >
+              <span class="i-mdi-folder-open size-3.5" aria-hidden="true" />
+            </Button>
+          </FastTip>
+        </Show>
       </div>
 
       <span class="min-w-0 flex-1" aria-hidden="true" />
@@ -280,35 +294,37 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
       <span class="h-3 w-px bg-line-subtle shrink-0" aria-hidden="true" />
       <FooterLatticeControls />
       <span class="h-3 w-px bg-line-subtle shrink-0" aria-hidden="true" />
-      <FastTip
-        label="Toggle Terminal"
-        kbd={
-          useHotkeyPrefs().format('workspace.toggleTerminal', { emptyAsBlank: true }) || undefined
-        }
-      >
-        <Button
-          variant={terminalStore.dock().open ? 'secondary' : 'ghost'}
-          size="sm"
-          data-testid="footer-terminal-toggle"
-          aria-label="Toggle Terminal"
-          onClick={() => void terminalStore.toggleDock(state.currentRepo)}
-          class="h-5 shrink-0 gap-1.5 px-1.5 py-0 text-dense"
+      <Show when={perms.can(Capability.CapTerminal)}>
+        <FastTip
+          label="Toggle Terminal"
+          kbd={
+            useHotkeyPrefs().format('workspace.toggleTerminal', { emptyAsBlank: true }) || undefined
+          }
         >
-          <Show
-            when={terminalRunning() > 0}
-            fallback={<span class="i-mdi-console size-3.5 text-muted" aria-hidden="true" />}
+          <Button
+            variant={terminalStore.dock().open ? 'secondary' : 'ghost'}
+            size="sm"
+            data-testid="footer-terminal-toggle"
+            aria-label="Toggle Terminal"
+            onClick={() => void terminalStore.toggleDock(state.currentRepo)}
+            class="h-5 shrink-0 gap-1.5 px-1.5 py-0 text-dense"
           >
-            <span class="relative flex size-2 shrink-0">
-              <span class="absolute inline-flex size-full animate-ping rounded-pill bg-success opacity-75" />
-              <span class="relative inline-flex size-2 rounded-pill bg-success" />
-            </span>
-          </Show>
-          <span>Terminal</span>
-          <Show when={terminalRunning() > 0}>
-            <span class="font-mono tabular-nums tnum text-success">{terminalRunning()}</span>
-          </Show>
-        </Button>
-      </FastTip>
+            <Show
+              when={terminalRunning() > 0}
+              fallback={<span class="i-mdi-console size-3.5 text-muted" aria-hidden="true" />}
+            >
+              <span class="relative flex size-2 shrink-0">
+                <span class="absolute inline-flex size-full animate-ping rounded-pill bg-success opacity-75" />
+                <span class="relative inline-flex size-2 rounded-pill bg-success" />
+              </span>
+            </Show>
+            <span>Terminal</span>
+            <Show when={terminalRunning() > 0}>
+              <span class="font-mono tabular-nums tnum text-success">{terminalRunning()}</span>
+            </Show>
+          </Button>
+        </FastTip>
+      </Show>
       <Show when={runtimeErrorStore.errors().length > 0}>
         <FastTip label="Inspect captured runtime errors">
           <Button

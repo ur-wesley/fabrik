@@ -2,6 +2,13 @@ import { type JSX, createEffect, createMemo, createSignal, For, Show } from 'sol
 import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import {
+  getServerInfo,
+  suggestServerDirectories,
+  type ServerDirSuggestions,
+  type ServerInfo,
+} from '../../lib/api/server-info';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
 import { suggestFuzzy } from '../../lib/fuzzy';
 import { appendPathSeparator, normalizeRepoPath, repoPathKey, toRecentRepo } from '../../lib/repo';
@@ -15,10 +22,13 @@ import {
   CommandInput,
   CommandList,
 } from '../../components/ui/command';
+import { CloneRepoForm } from './clone-repo-form';
 import { PickerRow } from './project-picker-row';
 import { Kbd } from '../../components/ui/kbd';
 import { Spinner } from '../../components/ui/spinner';
 import { EmptyState } from '../../components/ui/empty-state';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 interface DirSearchInput {
   readonly input: string;
@@ -32,6 +42,35 @@ function emptyDirSuggestions(): DirectorySuggestions {
     exact_entry: null,
     exact_exists: false,
     normalized_input: '',
+  };
+}
+
+// Windows drive, UNC or POSIX absolute path.
+const ABSOLUTE_PATH = /^(?:\/|\\\\|[A-Za-z]:[\\/])/;
+
+// remoteSuggestInput sends an absolute query as typed. A plain name is searched inside the first
+// shared folder (root), so the server only ever sees paths it can check.
+export function remoteSuggestInput(query: string, root: string): string {
+  const trimmed = query.trim();
+  if (ABSOLUTE_PATH.test(trimmed) || root === '') {
+    return trimmed;
+  }
+  return `${appendPathSeparator(root)}${trimmed}`;
+}
+
+function remoteDirSuggestions(res: ServerDirSuggestions): DirectorySuggestions {
+  return {
+    normalized_input: '',
+    base_dir: res.base,
+    exact_exists: false,
+    exact_entry: null,
+    entries: res.entries.map((entry) => ({
+      path: entry.path,
+      name: entry.name,
+      parent: res.base,
+      is_fabrik: false,
+      is_git: entry.is_git_repo,
+    })),
   };
 }
 
@@ -51,16 +90,48 @@ function filterRepoList(items: readonly RecentRepo[], rawQuery: string): readonl
 }
 
 export function ProjectPicker(): JSX.Element {
+  const perms = useRemotePermissions();
   const [state, actions] = useAppContext();
   const [browsing, setBrowsing] = createSignal(false);
+  // A remote server has no OS folder dialog: folders come from its roots and repos are cloned there.
+  const remote = !isLocalEnv();
+  const [serverInfo, setServerInfo] = createSignal<ServerInfo | null>(null);
+  const [serverInfoError, setServerInfoError] = createSignal('');
+  const [cloning, setCloning] = createSignal(false);
+  const remoteRoot = (): string => serverInfo()?.roots[0] ?? '';
+  const loadServerInfo = (): void => {
+    void getServerInfo().then((res) => {
+      if (res.isOk()) {
+        setServerInfoError('');
+        setServerInfo(res.value);
+      } else {
+        setServerInfoError(res.error.message);
+      }
+    });
+  };
+  if (remote) {
+    loadServerInfo();
+  }
   const [selectedValue, setSelectedValue] = createSignal('');
   let inputEl: HTMLInputElement | undefined;
+
+  // The server's refusal for the last remote query, shown inline. Empty when the last query worked.
+  const [dirError, setDirError] = createSignal('');
 
   const dirSearch = createDebouncedSearchPreset<DirSearchInput, DirectorySuggestions>({
     debounceMs: 60,
     id: 'project-picker-dirs',
     initialData: emptyDirSuggestions(),
     run: async ({ fallbackRoot, input }) => {
+      if (remote) {
+        const res = await suggestServerDirectories(remoteSuggestInput(input, fallbackRoot), 25);
+        if (res.isOk()) {
+          setDirError('');
+          return remoteDirSuggestions(res.value);
+        }
+        setDirError(res.error.message);
+        return emptyDirSuggestions();
+      }
       const res = await api.suggestDirectories(input, fallbackRoot, 25);
       return res.isOk() ? res.value : emptyDirSuggestions();
     },
@@ -69,10 +140,12 @@ export function ProjectPicker(): JSX.Element {
   createEffect(() => {
     const query = state.pickerQuery.trim();
     if (!state.pickerOpen || query === '') {
+      setDirError('');
       dirSearch.clear();
       return;
     }
-    dirSearch.search({ fallbackRoot: state.currentRepo ?? '', input: state.pickerQuery });
+    const root = remote ? remoteRoot() : (state.currentRepo ?? '');
+    dirSearch.search({ fallbackRoot: root, input: state.pickerQuery });
   });
 
   const tabRepos = createMemo(() => state.openTabs.map(toRecentRepo));
@@ -175,7 +248,7 @@ export function ProjectPicker(): JSX.Element {
   };
 
   const handleBrowseDir = async (): Promise<void> => {
-    if (browsing()) {
+    if (remote || browsing()) {
       return;
     }
     setBrowsing(true);
@@ -258,114 +331,158 @@ export function ProjectPicker(): JSX.Element {
           placeholder="Filter projects or type a folder path (Tab to complete)…"
           aria-label="Filter projects"
           rightSlot={
-            <FastTip label="Browse folder…" kbd="Mod+O" disabled={browsing()}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Select directory"
-                disabled={browsing()}
-                onClick={() => {
-                  void handleBrowseDir();
-                }}
-                class="size-8 shrink-0 text-muted hover:text-fg"
-              >
-                <Show
-                  when={browsing()}
-                  fallback={<span class="size-4 i-mdi-folder-open-outline" aria-hidden="true" />}
+            <Show when={!remote}>
+              <FastTip label="Browse folder…" kbd="Mod+O" disabled={browsing()}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Select directory"
+                  disabled={browsing()}
+                  onClick={() => {
+                    void handleBrowseDir();
+                  }}
+                  class="size-8 shrink-0 text-muted hover:text-fg"
                 >
-                  <Spinner size="md" />
-                </Show>
-              </Button>
-            </FastTip>
+                  <Show
+                    when={browsing()}
+                    fallback={<span class="size-4 i-mdi-folder-open-outline" aria-hidden="true" />}
+                  >
+                    <Spinner size="md" />
+                  </Show>
+                </Button>
+              </FastTip>
+            </Show>
           }
         />
 
-        <CommandList>
-          <Show when={!dirSearch.loading()}>
-            <CommandEmpty>
-              <EmptyState variant="compact" title={emptyMessage()} />
-            </CommandEmpty>
-          </Show>
+        <Show when={remote && dirError() !== ''}>
+          <div role="alert" class="px-3 pt-2 text-meta text-danger">
+            <span class="block min-w-0 truncate">{dirError()}</span>
+          </div>
+        </Show>
 
-          <Show when={exactFolder()}>
-            {(entry) => (
-              <CommandGroup heading="Current folder">
-                <PickerRow
-                  path={entry().path}
-                  name={entry().name}
-                  parent={entry().parent}
-                  kind="exact"
-                  isActive={activeKey() === repoPathKey(entry().path)}
-                  isFabrik={entry().is_fabrik}
-                  isGit={entry().is_git}
-                  onChoose={choose}
-                />
+        <Show when={remote && serverInfoError() !== ''}>
+          <div
+            role="alert"
+            class="flex items-center justify-between gap-2 px-3 pt-2 text-meta text-danger"
+          >
+            <span class="min-w-0 truncate">
+              Could not load the server's folders: {serverInfoError()}
+            </span>
+            <Button type="button" variant="ghost" size="sm" onClick={loadServerInfo}>
+              Retry
+            </Button>
+          </div>
+        </Show>
+
+        <Show
+          when={!cloning()}
+          fallback={
+            <CloneRepoForm
+              roots={serverInfo()?.roots ?? []}
+              onCloned={(path) => {
+                setCloning(false);
+                choose(path);
+              }}
+              onCancel={() => setCloning(false)}
+            />
+          }
+        >
+          <CommandList>
+            <Show when={!dirSearch.loading()}>
+              <CommandEmpty>
+                <EmptyState variant="compact" title={emptyMessage()} />
+              </CommandEmpty>
+            </Show>
+
+            <Show when={exactFolder()}>
+              {(entry) => (
+                <CommandGroup heading="Current folder">
+                  <PickerRow
+                    path={entry().path}
+                    name={entry().name}
+                    parent={entry().parent}
+                    kind="exact"
+                    isActive={activeKey() === repoPathKey(entry().path)}
+                    isFabrik={entry().is_fabrik}
+                    isGit={entry().is_git}
+                    onChoose={choose}
+                  />
+                </CommandGroup>
+              )}
+            </Show>
+
+            <Show when={filteredTabs().length > 0}>
+              <CommandGroup heading="Open tabs">
+                <For each={filteredTabs()}>
+                  {(repo) => (
+                    <PickerRow
+                      path={repo.path}
+                      name={repo.name}
+                      parent={repo.parent}
+                      kind="tab"
+                      isActive={activeKey() === repoPathKey(repo.path)}
+                      onChoose={choose}
+                    />
+                  )}
+                </For>
               </CommandGroup>
-            )}
-          </Show>
+            </Show>
 
-          <Show when={filteredTabs().length > 0}>
-            <CommandGroup heading="Open tabs">
-              <For each={filteredTabs()}>
-                {(repo) => (
-                  <PickerRow
-                    path={repo.path}
-                    name={repo.name}
-                    parent={repo.parent}
-                    kind="tab"
-                    isActive={activeKey() === repoPathKey(repo.path)}
-                    onChoose={choose}
-                  />
-                )}
-              </For>
-            </CommandGroup>
-          </Show>
+            <Show when={filteredPools().length > 0}>
+              <CommandGroup heading="Recent">
+                <For each={filteredPools()}>
+                  {(repo) => (
+                    <PickerRow
+                      path={repo.path}
+                      name={repo.name}
+                      parent={repo.parent}
+                      kind="recent"
+                      isActive={activeKey() === repoPathKey(repo.path)}
+                      onChoose={choose}
+                      onRemove={removeRecent}
+                    />
+                  )}
+                </For>
+              </CommandGroup>
+            </Show>
 
-          <Show when={filteredPools().length > 0}>
-            <CommandGroup heading="Recent">
-              <For each={filteredPools()}>
-                {(repo) => (
-                  <PickerRow
-                    path={repo.path}
-                    name={repo.name}
-                    parent={repo.parent}
-                    kind="recent"
-                    isActive={activeKey() === repoPathKey(repo.path)}
-                    onChoose={choose}
-                    onRemove={removeRecent}
-                  />
-                )}
-              </For>
-            </CommandGroup>
-          </Show>
+            <Show when={dirEntries().length > 0}>
+              <CommandGroup heading={dirGroupHeading()}>
+                <For each={dirEntries()}>
+                  {(entry) => (
+                    <PickerRow
+                      path={entry.path}
+                      name={entry.name}
+                      parent={entry.parent}
+                      kind="dir"
+                      isActive={activeKey() === repoPathKey(entry.path)}
+                      isFabrik={entry.is_fabrik}
+                      isGit={entry.is_git}
+                      onChoose={choose}
+                      onDrillIn={completeDirectory}
+                    />
+                  )}
+                </For>
+              </CommandGroup>
+            </Show>
 
-          <Show when={dirEntries().length > 0}>
-            <CommandGroup heading={dirGroupHeading()}>
-              <For each={dirEntries()}>
-                {(entry) => (
-                  <PickerRow
-                    path={entry.path}
-                    name={entry.name}
-                    parent={entry.parent}
-                    kind="dir"
-                    isActive={activeKey() === repoPathKey(entry.path)}
-                    isFabrik={entry.is_fabrik}
-                    isGit={entry.is_git}
-                    onChoose={choose}
-                    onDrillIn={completeDirectory}
-                  />
-                )}
-              </For>
-            </CommandGroup>
-          </Show>
+            <Show when={dirSearch.loading()}>
+              <div class="flex items-center gap-2 px-3 py-2 text-meta">
+                <Spinner size="sm" />
+                <span>Searching directories…</span>
+              </div>
+            </Show>
+          </CommandList>
+        </Show>
 
-          <Show when={dirSearch.loading()}>
-            <div class="flex items-center gap-2 px-3 py-2 text-meta">
-              <Spinner size="sm" />
-              <span>Searching directories…</span>
-            </div>
-          </Show>
-        </CommandList>
+        <Show when={remote && perms.can(Capability.CapAddProjects)}>
+          <div class="flex justify-end px-3 pt-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setCloning(!cloning())}>
+              {cloning() ? 'Back to projects' : 'Clone from git URL…'}
+            </Button>
+          </div>
+        </Show>
 
         <div class="flex items-center justify-between gap-2 border-t border-pop-line bg-panel/40 px-3 py-1.5 text-meta">
           <span>↑↓ navigate · ↵ open · Tab complete folder</span>

@@ -18,9 +18,15 @@ import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-li
 import type { DoneCandidate } from './done-candidates';
 import { GraphCardActions } from './graph-card-actions';
 import { GraphCardStatus, SubtreeProgressPill } from './graph-card-status';
-import { GraphNodeContextMenu } from './graph-node-context-menu';
+import { GraphNodeContextMenu, type GraphNodeMenuMove } from './graph-node-context-menu';
+import {
+  GraphNodeMultiContextMenu,
+  type GraphNodeMultiContextMenuProps,
+} from './graph-node-multi-context-menu';
 import { hasIssue, kindIcon, providerOf, thoughtTitle } from './graph-card-meta';
 import { collectSubtreeIds, recommendedPostBuildState } from './graph-tree-ops';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface GraphCardProps {
   readonly thought: CanvasThought;
@@ -44,6 +50,7 @@ export interface GraphCardProps {
   readonly onToggleSelect?: (id: string) => void;
   readonly onOpenChat?: (id: string) => void;
   readonly onDiscuss?: (id: string) => void;
+  readonly onAddTask?: (id: string) => void;
   readonly onMakeFeature?: (id: string) => void;
   readonly onSplit?: (id: string) => void;
   readonly onRollup?: (id: string) => void;
@@ -60,6 +67,8 @@ export interface GraphCardProps {
   readonly onOpenGantt?: (id: string) => void;
   readonly onDelete?: (id: string) => void;
   readonly onSelectSubtree?: (ids: readonly string[]) => void;
+  readonly moveMenu?: (id: string) => GraphNodeMenuMove | undefined;
+  readonly multiMenu?: GraphNodeMultiContextMenuProps;
   readonly copyFeedback?: (message: string) => void;
 }
 
@@ -69,6 +78,7 @@ export interface GraphCardProps {
  * pointerdown feedback and commit on `click` — never double-click.
  */
 export function GraphCard(props: GraphCardProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'thought',
     'edges',
@@ -91,6 +101,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'onToggleSelect',
     'onOpenChat',
     'onDiscuss',
+    'onAddTask',
     'onMakeFeature',
     'onSplit',
     'onRollup',
@@ -107,6 +118,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'onOpenGantt',
     'onDelete',
     'onSelectSubtree',
+    'moveMenu',
+    'multiMenu',
     'copyFeedback',
   ]);
   const kindValue = (): string => normalizeCardType(local.thought.kind);
@@ -165,6 +178,10 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
             ? 'cursor-grabbing border-accent ring-2 ring-accent/40 shadow-lg'
             : 'cursor-grab',
           highlighted() && local.dragging !== true && 'border-accent ring-1 ring-accent',
+          multiActive() &&
+            local.selected !== true &&
+            local.dragging !== true &&
+            'border-accent ring-2 ring-accent/60',
           local.running === true &&
             local.dragging !== true &&
             !highlighted() &&
@@ -174,7 +191,15 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
         )}
       >
         <div class="flex items-start gap-1.5">
-          <StatusDot tone={kindTone(kindValue())} class="mt-1" />
+          <Show
+            when={multiActive() && local.selected !== true}
+            fallback={<StatusDot tone={kindTone(kindValue())} class="mt-1" />}
+          >
+            <span
+              class="i-mdi-check-circle mt-0.5 size-4 shrink-0 text-accent"
+              aria-hidden="true"
+            />
+          </Show>
           <span
             class={cn('mt-0.5 size-4 shrink-0 text-muted', kindIcon(kindValue()))}
             aria-hidden="true"
@@ -217,6 +242,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
               variant="danger"
               data-no-drag="true"
               label="Remove node from canvas"
+              disabled={!perms.can(Capability.CapEdit)}
+              title={perms.deniedTitle(Capability.CapEdit)}
               icon="i-mdi-close"
               class="shrink-0 text-muted hover:bg-danger-bg hover:text-danger"
               onClick={(event: MouseEvent) => {
@@ -323,6 +350,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           totalJobs={local.buildSummary?.totalJobs ?? 0}
           onOpenChat={local.onOpenChat}
           onDiscuss={local.onDiscuss}
+          onAddTask={local.onAddTask}
           onMakeFeature={local.onMakeFeature}
           onSplit={local.onSplit}
           onRollup={local.onRollup}
@@ -336,74 +364,108 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           onOpenGantt={local.onOpenGantt}
         />
       </ContextMenuTrigger>
-      <GraphNodeContextMenu
-        kind={kindValue()}
-        callbacks={{
-          onOpenChat:
-            local.onOpenChat === undefined ? undefined : () => local.onOpenChat?.(local.thought.id),
-          onDiscuss:
-            local.onDiscuss === undefined ? undefined : () => local.onDiscuss?.(local.thought.id),
-          onMakeFeature:
-            local.onMakeFeature === undefined
-              ? undefined
-              : () => local.onMakeFeature?.(local.thought.id),
-          onSplit:
-            local.onSplit === undefined ? undefined : () => local.onSplit?.(local.thought.id),
-          onRollup:
-            local.onRollup === undefined ? undefined : () => local.onRollup?.(local.thought.id),
-          onMaterialize:
-            local.onMaterialize === undefined
-              ? undefined
-              : () => local.onMaterialize?.(local.thought.id),
-          onBuild:
-            local.onBuild === undefined ? undefined : () => local.onBuild?.(local.thought.id),
-          onVerify:
-            local.onVerify === undefined ? undefined : () => local.onVerify?.(local.thought.id),
-          onDebugFailed:
-            local.onDebugFailed === undefined
-              ? undefined
-              : () => local.onDebugFailed?.(local.thought.id),
-          onOpenGantt:
-            local.onOpenGantt === undefined
-              ? undefined
-              : () => local.onOpenGantt?.(local.thought.id),
-          onSelectSubtree:
-            local.onSelectSubtree === undefined
-              ? undefined
-              : () =>
-                  local.onSelectSubtree?.(collectSubtreeIds(local.edges ?? [], local.thought.id)),
-          onToggleFold:
-            local.onToggleFold === undefined
-              ? undefined
-              : () => local.onToggleFold?.(local.thought.id),
-          onCopyTitle:
-            local.thought.title.trim() === ''
-              ? undefined
-              : () => handleCopyText(title(), 'Title copied'),
-          onCopyId: () => handleCopyText(local.thought.id, 'Node ID copied'),
-          onCopyFileRefs: () =>
-            handleCopyText(
-              parseFileRefs(local.thought.file_refs_json).join('\n'),
-              'File refs copied',
-            ),
-          onShipArchive:
-            local.onShipArchive === undefined
-              ? undefined
-              : () => local.onShipArchive?.(local.thought.id),
-          onArchiveTree:
-            local.onArchiveTree === undefined
-              ? undefined
-              : () => local.onArchiveTree?.(local.thought.id),
-          onDelete:
-            local.onDelete === undefined ? undefined : () => local.onDelete?.(local.thought.id),
-        }}
-        context={{
-          hasIssue: hasIssue(local.thought),
-          hasChildren: local.hasChildren,
-          totalJobs: local.buildSummary?.totalJobs ?? 0,
-          folded: isFolded(),
-        }}
-      />
+      <Show
+        when={local.multiMenu}
+        fallback={
+          <GraphNodeContextMenu
+            kind={kindValue()}
+            callbacks={{
+              onOpenChat:
+                local.onOpenChat === undefined
+                  ? undefined
+                  : () => local.onOpenChat?.(local.thought.id),
+              onDiscuss:
+                local.onDiscuss === undefined
+                  ? undefined
+                  : () => local.onDiscuss?.(local.thought.id),
+              onMakeFeature:
+                local.onMakeFeature === undefined
+                  ? undefined
+                  : () => local.onMakeFeature?.(local.thought.id),
+              onSplit:
+                local.onSplit === undefined ? undefined : () => local.onSplit?.(local.thought.id),
+              onRollup:
+                local.onRollup === undefined ? undefined : () => local.onRollup?.(local.thought.id),
+              onOpenIssue:
+                local.onOpenIssue === undefined || !hasIssue(local.thought)
+                  ? undefined
+                  : () => local.onOpenIssue?.(local.thought.issue_id ?? ''),
+              onMaterialize:
+                local.onMaterialize === undefined
+                  ? undefined
+                  : () => local.onMaterialize?.(local.thought.id),
+              onBuild:
+                local.onBuild === undefined ? undefined : () => local.onBuild?.(local.thought.id),
+              onVerify:
+                local.onVerify === undefined ? undefined : () => local.onVerify?.(local.thought.id),
+              onDebugFailed:
+                local.onDebugFailed === undefined
+                  ? undefined
+                  : () => local.onDebugFailed?.(local.thought.id),
+              onOpenGantt:
+                local.onOpenGantt === undefined
+                  ? undefined
+                  : () => local.onOpenGantt?.(local.thought.id),
+              onSelectSubtree:
+                local.onSelectSubtree === undefined
+                  ? undefined
+                  : () =>
+                      local.onSelectSubtree?.(
+                        collectSubtreeIds(local.edges ?? [], local.thought.id),
+                      ),
+              onToggleFold:
+                local.onToggleFold === undefined
+                  ? undefined
+                  : () => local.onToggleFold?.(local.thought.id),
+              onCopyTitle:
+                local.thought.title.trim() === ''
+                  ? undefined
+                  : () => handleCopyText(title(), 'Title copied'),
+              onCopyId: () => handleCopyText(local.thought.id, 'Node ID copied'),
+              onCopyFileRefs: () =>
+                handleCopyText(
+                  parseFileRefs(local.thought.file_refs_json).join('\n'),
+                  'File refs copied',
+                ),
+              onShipArchive:
+                local.onShipArchive === undefined
+                  ? undefined
+                  : () => local.onShipArchive?.(local.thought.id),
+              onArchiveTree:
+                local.onArchiveTree === undefined
+                  ? undefined
+                  : () => local.onArchiveTree?.(local.thought.id),
+              onDelete:
+                local.onDelete === undefined ? undefined : () => local.onDelete?.(local.thought.id),
+            }}
+            context={{
+              hasIssue: hasIssue(local.thought),
+              hasChildren: local.hasChildren,
+              totalJobs: local.buildSummary?.totalJobs ?? 0,
+              folded: isFolded(),
+            }}
+            move={local.moveMenu?.(local.thought.id)}
+          />
+        }
+      >
+        {(multi) => (
+          <GraphNodeMultiContextMenu
+            selectedIds={multi().selectedIds}
+            capabilities={multi().capabilities}
+            move={multi().move}
+            onOpenChat={multi().onOpenChat}
+            onConvertKind={multi().onConvertKind}
+            onMaterialize={multi().onMaterialize}
+            onBuild={multi().onBuild}
+            onVerify={multi().onVerify}
+            onFold={multi().onFold}
+            onShip={multi().onShip}
+            onArchive={multi().onArchive}
+            onDelete={multi().onDelete}
+            onClearSelection={multi().onClearSelection}
+          />
+        )}
+      </Show>
     </ContextMenuRoot>
   );
 }

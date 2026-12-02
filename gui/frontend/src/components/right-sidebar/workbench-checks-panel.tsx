@@ -19,6 +19,13 @@ import { IconButton } from '../ui/icon-button';
 import { RowButton } from '../ui/row-button';
 import { SectionLabel } from '../ui/section-label';
 import { Spinner } from '../ui/spinner';
+import {
+  CHECK_MARKER_FILES,
+  buildRepoTerminalChecks,
+  type TerminalCheckCommand,
+} from './workbench-checks-model';
+import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface WorkbenchChecksPanelProps {
   readonly repoPath: string | null;
@@ -28,44 +35,8 @@ export interface WorkbenchChecksPanelProps {
   readonly class?: string;
 }
 
-const TERMINAL_CHECK_COMMANDS: readonly {
-  readonly id: string;
-  readonly label: string;
-  readonly title: string;
-  readonly command: string;
-  readonly icon: string;
-}[] = [
-  {
-    id: 'git-status',
-    label: 'Git Status',
-    title: 'git status',
-    command: 'git status -sb',
-    icon: 'i-mdi-source-branch',
-  },
-  {
-    id: 'go-test',
-    label: 'Go Tests',
-    title: 'Go Tests',
-    command: 'cd cli && go test ./...',
-    icon: 'i-mdi-language-go',
-  },
-  {
-    id: 'frontend-test',
-    label: 'Frontend Tests',
-    title: 'Frontend Tests',
-    command: 'cd gui/frontend && bun test',
-    icon: 'i-mdi-test-tube',
-  },
-  {
-    id: 'frontend-guard',
-    label: 'Design Guard',
-    title: 'Design Guard',
-    command: 'cd gui/frontend && bun run guard',
-    icon: 'i-mdi-shield-check-outline',
-  },
-];
-
 export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'repoPath',
     'onRunInTerminal',
@@ -81,25 +52,32 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
     readonly boardId: string | null;
     readonly jobs: readonly CanvasQueueJob[];
     readonly gitSnap: GitDiffSnapshot | null;
+    readonly terminalChecks: readonly TerminalCheckCommand[];
   }
 
   const checksMachine = createAsyncDecisionPreset<string, ChecksSnap>({
     id: 'workbench-checks:load',
     run: async (targetRepo, signal) => {
-      const [diffRes, resolved] = await Promise.all([
+      const [diffRes, resolved, markerRes, taskRes] = await Promise.all([
         api.gitGetDiff(targetRepo, 'working', false),
         ensureProjectBoardForRepo(targetRepo).catch(() => null),
+        api.existingRepoFiles(targetRepo, CHECK_MARKER_FILES),
+        api.discoverRepoTasks(targetRepo),
       ]);
       const gitSnap = diffRes.isOk() ? diffRes.value : null;
+      const terminalChecks = buildRepoTerminalChecks(
+        markerRes.isOk() ? markerRes.value : [],
+        taskRes.isOk() ? taskRes.value.tasks : [],
+      );
       if (resolved === null) {
-        return { boardId: null, jobs: [], gitSnap };
+        return { boardId: null, jobs: [], gitSnap, terminalChecks };
       }
       const jobsRes = await api.canvasListQueueJobs(resolved.boardId);
       const nextJobs = jobsRes.isOk() ? jobsRes.value : [];
       if (!signal.aborted && jobsRes.isOk() && queueStore.state.boardId() === resolved.boardId) {
         queueStore.actions.setJobs(jobsRes.value);
       }
-      return { boardId: resolved.boardId, jobs: nextJobs, gitSnap };
+      return { boardId: resolved.boardId, jobs: nextJobs, gitSnap, terminalChecks };
     },
   });
 
@@ -117,6 +95,8 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
     actionMachine.status() === 'loading' || actionMachine.status() === 'revalidating';
   const boardId = (): string | null => checksMachine.context().data?.boardId ?? null;
   const gitSnap = (): GitDiffSnapshot | null => checksMachine.context().data?.gitSnap ?? null;
+  const terminalChecks = (): readonly TerminalCheckCommand[] =>
+    checksMachine.context().data?.terminalChecks ?? buildRepoTerminalChecks([]);
 
   const jobs = (): readonly CanvasQueueJob[] => {
     const bid = boardId();
@@ -298,7 +278,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
 
             <Show when={queueCounts().activeJob}>
               {(active) => (
-                <div class="flex items-center gap-1.5 rounded-control border border-line bg-panel/60 px-2 py-1 text-meta">
+                <div class="flex items-center gap-1.5 rounded-control bg-panel/60 px-2 py-1 text-meta">
                   <Spinner size="sm" class="shrink-0 text-accent" />
                   <TruncateTooltip
                     title={active().title || active().kind}
@@ -349,7 +329,13 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={busyAction() || boardId() === null || queueCounts().queued === 0}
+                  disabled={
+                    busyAction() ||
+                    boardId() === null ||
+                    queueCounts().queued === 0 ||
+                    !perms.can(Capability.CapRun)
+                  }
+                  title={perms.deniedTitle(Capability.CapRun)}
                   onClick={() => handleRunQueue()}
                 >
                   <span class="i-mdi-play size-3.5" aria-hidden="true" />
@@ -376,12 +362,12 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
               </FastTip>
             </div>
             <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              <For each={TERMINAL_CHECK_COMMANDS}>
+              <For each={terminalChecks()}>
                 {(item) => (
                   <FastTip label={item.command} triggerClass="flex min-w-0 flex-1">
                     <RowButton
                       onClick={() => local.onRunInTerminal(item.title, item.command)}
-                      class="w-full min-w-0 flex-1 gap-2 border border-line bg-panel/50 px-2 py-1.5 text-body text-fg hover:bg-panel"
+                      class="w-full min-w-0 flex-1 gap-2 bg-panel/50 px-2 py-1.5 text-body text-fg hover:bg-panel"
                     >
                       <span
                         class={cn(item.icon, 'size-3.5 shrink-0 text-muted')}

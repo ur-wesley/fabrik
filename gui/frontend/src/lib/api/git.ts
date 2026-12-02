@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { GitService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { GitService } from './services.gen';
 import type {
   Branch,
   BranchList,

@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -18,6 +19,171 @@ type ChatSendOut struct {
 	Events  []PatchEvent `json:"events"`
 	Replies []string     `json:"replies"`
 	Session ACPSession   `json:"session"`
+}
+
+// ActiveChatTurn describes an in-flight turn for a chat session and its
+// buffered PatchEvents so re-mounted views can reconcile live progress.
+type ActiveChatTurn struct {
+	// TurnID identifies a turn for its whole life, and after it ends it is the last turn's id. It is the turn's
+	// start time in RFC3339Nano, the same value the turn's patch and done events carry.
+	TurnID    string       `json:"turn_id"`
+	StartedAt string       `json:"started_at,omitempty"`
+	Events    []PatchEvent `json:"events"`
+	LastIndex int          `json:"last_index"`
+	Active    bool         `json:"active"`
+}
+
+const maxActiveTurnEvents = 500
+
+// ErrTurnInFlight is what a send returns when its session already has an active turn. Such a send began no turn,
+// so its error belongs to no turn and must not end the running one.
+var ErrTurnInFlight = errors.New("fabrik: session already has an active turn")
+
+// TurnError is a send error that happened after the send began its turn. TurnID names that turn, so a window
+// that is following it can end the turn when the send fails.
+type TurnError struct {
+	TurnID string
+	Err    error
+}
+
+func (e *TurnError) Error() string { return e.Err.Error() }
+
+// Unwrap exposes the underlying error to errors.Is and errors.As.
+func (e *TurnError) Unwrap() error { return e.Err }
+
+type inFlightChatTurn struct {
+	cancel    context.CancelFunc
+	startedAt time.Time
+	events    []PatchEvent
+	lastIndex int
+	turnID    string
+}
+
+type activeTurnStore struct {
+	turns map[string]*inFlightChatTurn
+	// lastTurn keeps the id of each session's most recent turn after that turn ends.
+	lastTurn map[string]string
+	mu       sync.Mutex
+}
+
+//nolint:gochecknoglobals // active turn state is intentionally tracked process-wide.
+var defaultActiveTurns = &activeTurnStore{
+	turns:    map[string]*inFlightChatTurn{},
+	lastTurn: map[string]string{},
+}
+
+func (s *activeTurnStore) begin(id string, cancel context.CancelFunc) (*inFlightChatTurn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns[id] != nil {
+		return nil, fmt.Errorf("%w: session %q", ErrTurnInFlight, id)
+	}
+	turn := &inFlightChatTurn{
+		cancel:    cancel,
+		startedAt: time.Now().UTC(),
+		lastIndex: -1,
+	}
+	turn.turnID = turn.startedAt.Format(time.RFC3339Nano)
+	s.lastTurn[id] = turn.turnID
+	s.turns[id] = turn
+	return turn, nil
+}
+
+func (s *activeTurnStore) end(id string, turn *inFlightChatTurn) {
+	s.mu.Lock()
+	if s.turns[id] == turn {
+		delete(s.turns, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *activeTurnStore) appendEvent(id string, turn *inFlightChatTurn, ev PatchEvent, index int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns[id] != turn {
+		return
+	}
+	if index > turn.lastIndex {
+		turn.lastIndex = index
+	}
+	if ev.Kind == canvasacp.EventKindText && !ev.BoardDirty && len(turn.events) > 0 {
+		last := &turn.events[len(turn.events)-1]
+		if last.Kind == canvasacp.EventKindText && !last.BoardDirty {
+			last.Reply += ev.Reply
+			return
+		}
+	}
+	if len(turn.events) < maxActiveTurnEvents {
+		turn.events = append(turn.events, ev)
+	}
+}
+
+func (s *activeTurnStore) cancel(id string) bool {
+	s.mu.Lock()
+	turn := s.turns[id]
+	var fn context.CancelFunc
+	if turn != nil {
+		fn = turn.cancel
+	}
+	s.mu.Unlock()
+	if turn == nil {
+		return false
+	}
+	if fn != nil {
+		fn()
+	}
+	return true
+}
+
+func (s *activeTurnStore) snapshot(id string) ActiveChatTurn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[id]
+	if turn == nil {
+		return ActiveChatTurn{Active: false, LastIndex: -1, Events: []PatchEvent{}, TurnID: s.lastTurn[id]}
+	}
+	evs := make([]PatchEvent, len(turn.events))
+	copy(evs, turn.events)
+	return ActiveChatTurn{
+		Active:    true,
+		TurnID:    turn.turnID,
+		LastIndex: turn.lastIndex,
+		StartedAt: turn.startedAt.Format(time.RFC3339Nano),
+		Events:    evs,
+	}
+}
+
+// startedSessions maps every session with an in-flight turn to that turn's start time.
+func (s *activeTurnStore) startedSessions() map[string]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]time.Time, len(s.turns))
+	for id, turn := range s.turns {
+		out[id] = turn.startedAt
+	}
+	return out
+}
+
+func (s *activeTurnStore) reset() {
+	s.mu.Lock()
+	clear(s.lastTurn)
+	for id, turn := range s.turns {
+		if turn != nil && turn.cancel != nil {
+			turn.cancel()
+		}
+		delete(s.turns, id)
+	}
+	s.mu.Unlock()
+}
+
+// GetActiveChatTurn reports whether sessionID currently has an in-flight turn
+// and returns the PatchEvents buffered for that turn.
+func GetActiveChatTurn(sessionID string) ActiveChatTurn {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ActiveChatTurn{Active: false, Events: []PatchEvent{}}
+	}
+	return defaultActiveTurns.snapshot(sid)
 }
 
 type chatEntry struct {
@@ -247,6 +413,15 @@ func CloseChat(sessionID string) (ACPSession, error) {
 	if err := canvasstore.DeleteACPSession(ctx, sid); err != nil {
 		return ACPSession{}, err
 	}
+	if entry, ok := defaultChatStore.get(sid); ok && entry.provider != nil {
+		//nolint:errcheck,gosec // best-effort cleanup when closing persisted chat session
+		entry.provider.Cancel(entry.handle)
+	}
 	defaultChatStore.delete(sid)
 	return sess, nil
+}
+
+// ActiveChatTurnStarts reports every session with an in-flight turn and when that turn started.
+func ActiveChatTurnStarts() map[string]time.Time {
+	return defaultActiveTurns.startedSessions()
 }

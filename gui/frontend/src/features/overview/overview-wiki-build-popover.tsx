@@ -19,6 +19,8 @@ import {
   startWikiQuickBuild,
   WikiModelPicker,
 } from './overview-wiki-header-actions';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 type BuildKind = 'ai' | 'quick';
 type BuildScope = 'update' | 'replan' | 'fresh';
@@ -34,6 +36,7 @@ export interface WikiBuildPopoverProps {
 }
 
 export function WikiBuildPopover(props: WikiBuildPopoverProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [open, setOpen] = createSignal(false);
   const [kind, setKind] = createSignal<BuildKind>('ai');
   const [scope, setScope] = createSignal<BuildScope>('update');
@@ -107,7 +110,8 @@ export function WikiBuildPopover(props: WikiBuildPopoverProps): JSX.Element {
         as={Button}
         variant={needsAttention() || building() ? 'primary' : 'secondary'}
         size="sm"
-        disabled={building()}
+        disabled={building() || !perms.can(Capability.CapRun)}
+        title={perms.deniedTitle(Capability.CapRun)}
         data-testid="wiki-build-trigger"
         aria-label="Build wiki options"
       >

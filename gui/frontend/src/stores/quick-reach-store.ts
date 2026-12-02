@@ -2,6 +2,7 @@ import { Events } from '@wailsio/runtime';
 import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api, isWailsRuntime } from '../lib/api';
+import { isLocalEnv } from '../lib/api/env-runtime';
 import { parseWailsFilesDroppedEvent, WAILS_FILES_DROPPED_EVENT } from '../lib/launcher';
 import {
   DEFAULT_QUICK_REACH_PREFS,
@@ -64,7 +65,11 @@ function createQuickReachStoreInner() {
   let eventsBound = false;
   let activeRepoPath = '';
 
+  // QuickReach state lives on This machine only; a remote environment never shows or polls it.
   const refreshRunning = async (): Promise<void> => {
+    if (!isLocalEnv()) {
+      return;
+    }
     const res = await api.qrListRunning();
     if (res.isOk()) {
       setRunning([...res.value]);
@@ -72,6 +77,9 @@ function createQuickReachStoreInner() {
   };
 
   const refreshRuns = async (stackId = ''): Promise<void> => {
+    if (!isLocalEnv()) {
+      return;
+    }
     const res = await api.qrListRuns(stackId, 50);
     if (res.isOk()) {
       setRuns([...res.value]);
@@ -114,7 +122,7 @@ function createQuickReachStoreInner() {
   };
 
   createEffect(() => {
-    if (running().length === 0) {
+    if (running().length === 0 || !isLocalEnv()) {
       return;
     }
     const timer = setInterval(() => {
@@ -127,6 +135,9 @@ function createQuickReachStoreInner() {
 
   const refresh = async (): Promise<void> => {
     bindRuntimeEvents();
+    if (!isLocalEnv()) {
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.qrGetState();

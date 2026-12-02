@@ -397,6 +397,8 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     }),
   CanvasChatGetSessionTools: (args: readonly unknown[]) =>
     mockSessionToolsResponse(rawStrArg(args, 0)),
+  CanvasChatRecheckSessionMCP: (args: readonly unknown[]) =>
+    mockSessionToolsResponse(rawStrArg(args, 0)),
   CanvasChatSetSessionTools: (args: readonly unknown[]) =>
     mockSessionFields({
       id: strArg(args, 0, 'cas-mock'),
@@ -405,6 +407,13 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
   CanvasChatWarmup: () => undefined,
   CanvasChatSend: mockChatSend,
   CanvasChatSendStream: mockChatSend,
+  CanvasChatActiveTurn: () => ({
+    active: false,
+    last_index: -1,
+    turn_id: '',
+    started_at: '',
+    events: [],
+  }),
   CanvasChatHistory: () => [],
   CanvasListACPSessions: () => [],
   CanvasFlowEvaluateGate: (args: readonly unknown[]): GateVerdict => ({

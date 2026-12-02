@@ -14,6 +14,8 @@ import { repoFileDragAttrs } from '../../../lib/launcher';
 import { GitHunkView } from './git-hunk-view';
 import { parseUnifiedDiff } from './git-hunks';
 import type { GitWorkbench } from './use-git-workbench';
+import { useRemotePermissions } from '../../environments/use-remote-permissions';
+import { Capability } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface OverviewGitHistoryProps {
   readonly wb: GitWorkbench;
@@ -151,6 +153,7 @@ function CommitDetailView(props: {
 }
 
 function StashPanel(props: { readonly wb: GitWorkbench }): JSX.Element {
+  const perms = useRemotePermissions();
   const [message, setMessage] = createSignal('');
   const [untracked, setUntracked] = createSignal(true);
   const busy = () => props.wb.busy() !== null;
@@ -208,7 +211,7 @@ function StashPanel(props: { readonly wb: GitWorkbench }): JSX.Element {
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy()}
+                disabled={busy() || !perms.can(Capability.CapGitWrite)}
                 onClick={() => void props.wb.stashApply(entry.index)}
               >
                 Apply
@@ -216,7 +219,7 @@ function StashPanel(props: { readonly wb: GitWorkbench }): JSX.Element {
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy()}
+                disabled={busy() || !perms.can(Capability.CapGitWrite)}
                 onClick={() => void props.wb.stashPop(entry.index)}
               >
                 Pop
@@ -226,7 +229,7 @@ function StashPanel(props: { readonly wb: GitWorkbench }): JSX.Element {
                 label="Drop stash"
                 size="sm"
                 variant="danger"
-                disabled={busy()}
+                disabled={busy() || !perms.can(Capability.CapGitWrite)}
                 onClick={() => props.wb.stashDrop(entry)}
               />
             </li>

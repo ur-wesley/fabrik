@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { STORAGE_WORKSPACE_KEY } from '../core/constants';
 import { readString } from '../core/storage';
+import { getActiveEnv } from '../lib/api/env-runtime';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -12,7 +13,6 @@ export interface PersistedWorkspace {
   readonly recents: readonly string[];
   readonly openTabs: readonly string[];
   readonly selectedTab: string | null;
-  readonly collapsedLanes: readonly string[];
   readonly memFilterProject: boolean;
 }
 
@@ -20,7 +20,6 @@ export const PersistedWorkspaceSchema = z.object({
   recents: z.array(z.string()),
   openTabs: z.array(z.string()),
   selectedTab: z.string().nullable(),
-  collapsedLanes: z.array(z.string()),
   memFilterProject: z.boolean(),
 });
 
@@ -28,24 +27,36 @@ const LegacyWorkspaceSchema = z.object({
   recents: z.array(z.unknown()).optional(),
   openTabs: z.array(z.unknown()).optional(),
   selectedTab: z.unknown().optional(),
-  collapsedLanes: z.array(z.unknown()).optional(),
   memFilterProject: z.unknown().optional(),
   initApps: z.array(z.unknown()).optional(),
 });
 
-export const WORKSPACE_PERSISTENCE_CONFIG: PersistenceConfig<'ready', PersistedWorkspace> = {
-  storageKey: STORAGE_WORKSPACE_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: PersistedWorkspaceSchema,
-};
+/**
+ * Storage key for one environment. This machine keeps the original key, so existing state is
+ * untouched; a remote environment gets its own key, so its tabs and recents never mix with local ones.
+ */
+export function scopedStorageKey(baseKey: string, envId: string = getActiveEnv()): string {
+  return envId === 'local' ? baseKey : `${baseKey}@env:${envId}`;
+}
+
+export function workspaceStorageKey(): string {
+  return scopedStorageKey(STORAGE_WORKSPACE_KEY);
+}
+
+export function workspacePersistenceConfig(): PersistenceConfig<'ready', PersistedWorkspace> {
+  return {
+    storageKey: workspaceStorageKey(),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: PersistedWorkspaceSchema,
+  };
+}
 
 export function persistedWorkspaceDefaults(): PersistedWorkspace {
   return {
     recents: [],
     openTabs: [],
     selectedTab: null,
-    collapsedLanes: [],
     memFilterProject: true,
   };
 }
@@ -79,7 +90,6 @@ function sanitizeWorkspace(raw: PersistedWorkspace): PersistedWorkspace {
     recents: normalizeRepoList(raw.recents),
     openTabs: normalizeRepoList(raw.openTabs),
     selectedTab: selected !== null && selected !== '' ? selected : null,
-    collapsedLanes: raw.collapsedLanes,
     memFilterProject: raw.memFilterProject,
   };
 }
@@ -87,7 +97,7 @@ function sanitizeWorkspace(raw: PersistedWorkspace): PersistedWorkspace {
 export function loadPersistedWorkspace(now = Date.now()): PersistedWorkspace {
   return sanitizeWorkspace(
     loadZodPersistedOrLegacy({
-      config: WORKSPACE_PERSISTENCE_CONFIG,
+      config: workspacePersistenceConfig(),
       fallback: persistedWorkspaceDefaults,
       now,
       parseLegacy: (rawJson) => {
@@ -99,7 +109,6 @@ export function loadPersistedWorkspace(now = Date.now()): PersistedWorkspace {
           recents: stringListFrom(legacy.data.recents),
           openTabs: stringListFrom(legacy.data.openTabs),
           selectedTab: typeof legacy.data.selectedTab === 'string' ? legacy.data.selectedTab : null,
-          collapsedLanes: stringListFrom(legacy.data.collapsedLanes),
           memFilterProject: legacy.data.memFilterProject !== false,
         };
       },
@@ -108,7 +117,7 @@ export function loadPersistedWorkspace(now = Date.now()): PersistedWorkspace {
 }
 
 export function hasPersistedWorkspace(): boolean {
-  const raw = readString(STORAGE_WORKSPACE_KEY, null);
+  const raw = readString(workspaceStorageKey(), null);
   return raw !== null && raw.trim() !== '';
 }
 
@@ -127,5 +136,5 @@ export function resolveInitialSelectedRepo(initial: PersistedWorkspace): string 
 }
 
 export function savePersistedWorkspace(snapshot: PersistedWorkspace, now = Date.now()): void {
-  saveZodPersisted(WORKSPACE_PERSISTENCE_CONFIG, sanitizeWorkspace(snapshot), now);
+  saveZodPersisted(workspacePersistenceConfig(), sanitizeWorkspace(snapshot), now);
 }

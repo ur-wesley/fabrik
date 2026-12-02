@@ -15,6 +15,8 @@ import { chatSessionTitle, type ChatThreadItem } from './chats-types';
 import { useThreadHoverPreview } from './use-thread-hover-preview';
 import { EmptyState } from '../../components/ui/empty-state';
 import { SkeletonList } from '../../components/ui/skeleton';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export type ChatViewFilter = 'active' | 'archived';
 
@@ -43,6 +45,7 @@ export interface ChatThreadListProps {
   readonly onNewThread: () => void;
   readonly onNewHomeThread: () => void;
   readonly onRefresh: () => void;
+  readonly onOpenInGraph?: (boardId: string, thoughtId: string) => void;
 }
 
 interface ThreadGroup {
@@ -144,6 +147,7 @@ function homeEmptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string
 }
 
 export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'threads',
     'pinnedIds',
@@ -169,6 +173,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
     'onNewThread',
     'onNewHomeThread',
     'onRefresh',
+    'onOpenInGraph',
   ]);
 
   const deleteThreadGate = createConfirmGatePreset({
@@ -252,6 +257,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
       onArmHover={hover.armHoverPreview}
       onDismissHover={hover.dismissHoverPreview}
       onSelect={local.onSelect}
+      onOpenInGraph={local.onOpenInGraph}
       onStop={local.onStop}
       onTogglePin={local.onTogglePin}
       onStartRename={startRename}
@@ -299,6 +305,8 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
         <IconButton
           icon="i-mdi-plus"
           label="Start new thread"
+          disabled={!perms.can(Capability.CapChat)}
+          title={perms.deniedTitle(Capability.CapChat)}
           onClick={() => local.onNewThread()}
           class="size-8"
         />

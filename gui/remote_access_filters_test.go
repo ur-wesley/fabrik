@@ -1,0 +1,335 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/cli/homeapi"
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
+)
+
+// allowOnly returns an allow function that accepts exactly the given repos.
+func allowOnly(repos ...string) func(string) bool {
+	set := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		set[r] = true
+	}
+	return func(repo string) bool { return set[repo] }
+}
+
+func rawJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestListProjectsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []CanvasProject{
+		{ID: "pa", Title: "A", RepoPath: strPtr(repoA)},
+		{ID: "pb", Title: "B", RepoPath: strPtr(repoB)},
+		{ID: "pn", Title: "no repo"},
+	}
+	out, err := remoteResultFilters["CanvasService.ListProjects"](rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []CanvasProject
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "pa" {
+		t.Fatalf("filtered projects = %+v, want only pa", got)
+	}
+}
+
+func TestRecentReposFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []RecentRepo{{Path: repoA, Name: "a"}, {Path: repoB, Name: "b"}, {Path: "relative", Name: "r"}}
+	out, err := remoteResultFilters["WorkspaceService.GetRecentRepos"](rawJSON(t, in), allowOnly(repoA, "relative"))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []RecentRepo
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Path != repoA {
+		t.Fatalf("filtered repos = %+v, want only %s (relative paths are never allowed)", got, repoA)
+	}
+}
+
+func TestMostRecentProjectFiltered(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "a")
+	filter := remoteResultFilters["CanvasService.MostRecentProject"]
+
+	out, err := filter(rawJSON(t, &CanvasProject{ID: "pa", RepoPath: strPtr(repo)}), allowOnly(repo))
+	if err != nil {
+		t.Fatalf("allowed: %v", err)
+	}
+	var got *CanvasProject
+	if err := json.Unmarshal(out, &got); err != nil || got == nil || got.ID != "pa" {
+		t.Fatalf("allowed project = %s, want pa", out)
+	}
+
+	for name, raw := range map[string]json.RawMessage{
+		"disallowed": rawJSON(t, &CanvasProject{ID: "pa", RepoPath: strPtr(repo)}),
+		"none":       json.RawMessage("null"),
+	} {
+		out, err := filter(raw, allowOnly())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if string(out) != "null" {
+			t.Fatalf("%s: result = %s, want null", name, out)
+		}
+	}
+}
+
+func TestActiveCountsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := map[string]int{repoA: 2, repoB: 1}
+	out, err := remoteResultFilters["TerminalService.ActiveCounts"](rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got map[string]int
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[repoA] != 2 {
+		t.Fatalf("filtered counts = %v, want only %s:2", got, repoA)
+	}
+}
+
+// TestWikiActiveBuildsFiltered keeps only the running wiki builds whose repo the device may see.
+func TestWikiActiveBuildsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []canvasapi.WikiBuildSnapshot{
+		{RunID: "wiki-a", RepoPath: repoA, Pages: []canvasapi.WikiBuildPageSnapshot{}},
+		{RunID: "wiki-b", RepoPath: repoB, Pages: []canvasapi.WikiBuildPageSnapshot{}},
+	}
+	out, err := remoteResultFilters["WorkspaceService.WikiActiveBuilds"](rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []canvasapi.WikiBuildSnapshot
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].RunID != "wiki-a" {
+		t.Fatalf("filtered wiki builds = %+v, want only wiki-a", got)
+	}
+}
+
+// TestChangeSetsAlwaysEmpty covers ruling R13: change sets carry no repo, so every device gets an empty list.
+func TestChangeSetsAlwaysEmpty(t *testing.T) {
+	in := []homeapi.ChangeSet{{ID: "cs_1", Status: "pending"}}
+	out, err := remoteResultFilters["HomeService.ListChangeSets"](rawJSON(t, in), func(string) bool { return true })
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	if string(out) != "[]" {
+		t.Fatalf("change sets = %s, want []", out)
+	}
+}
+
+// TestFilterAddsNothingForUnknownShape: a result the filter cannot decode is an error, so the call is rejected and
+// the unfiltered result never leaves the server.
+func TestFilterAddsNothingForUnknownShape(t *testing.T) {
+	allowAll := func(string) bool { return true }
+	for _, method := range []string{
+		"CanvasService.ListProjects",
+		"CanvasService.MostRecentProject",
+		"WorkspaceService.GetRecentRepos",
+		"TerminalService.ActiveCounts",
+		"WorkspaceService.WikiActiveBuilds",
+		"ChatService.ListActiveSessions",
+	} {
+		filter := remoteResultFilters[method]
+		for _, bad := range []string{`not json`, `{"unexpected":true}`, `[1,2]`} {
+			if _, err := filter(json.RawMessage(bad), allowAll); err == nil {
+				t.Errorf("%s on %s: want an error, got none", method, bad)
+			}
+		}
+	}
+}
+
+// TestEveryFilteredMethodHasFilter is the table-level counterpart of TestEveryRemoteMethodClassified.
+func TestEveryFilteredMethodHasFilter(t *testing.T) {
+	for m, f := range remoteResultFilters {
+		if f == nil {
+			t.Errorf("%s has a nil filter", m)
+		}
+		if remoteAccess[m].Scope != remoteserver.ScopeFiltered {
+			t.Errorf("%s has a filter but is not ScopeFiltered", m)
+		}
+	}
+}
+
+func TestRemoteEventScope(t *testing.T) {
+	useTempCanvasDir(t)
+	core := newResolverCore(t)
+	scope := remoteEventScope(newAccessResolver(core))
+
+	repo := filepath.Join(t.TempDir(), "a")
+	repoB := filepath.Join(t.TempDir(), "b")
+	if err := os.MkdirAll(repo, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p, err := canvasapi.CreateProject("Scope A", repo)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	b, err := canvasapi.CreateBoard(p.ID, "board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		data       string
+		wantRepo   string
+		wantGlobal bool
+		wantErr    bool
+	}{
+		// Top-level keys, in attribution order.
+		{name: "canvas-queue-updated", data: `{"board_id":"` + b.ID + `","job_id":"j"}`, wantRepo: repo},
+		{name: "canvas-drop-updated", data: `{"board_id":"` + b.ID + `","count":1}`, wantRepo: repo},
+		{name: "terminal-output", data: `{"session_id":"t","repo_path":"` + jsonEscape(repo) + `","data":"x"}`, wantRepo: repo},
+		{name: "canvas-queue-updated", data: `{"board_id":"missing"}`, wantErr: true},
+		{name: "canvas-chat-done", data: `{"session_id":"no-such-session"}`, wantErr: true},
+		{name: "canvas-drop-updated", data: `{"board_id":5}`, wantErr: true},
+		// One level down: the same keys inside an object-valued field.
+		{name: "terminal-state", data: `{"session":{"repo_path":"` + jsonEscape(repo) + `","id":"t"}}`, wantRepo: repo},
+		{name: "canvas-queue-stream", data: `{"event":{"kind":"x"},"job":{"board_id":"` + b.ID + `"}}`, wantRepo: repo},
+		// Global, unattributable, and dropped events.
+		{name: "home-changed", data: `{"namespaces":["*"]}`, wantGlobal: true},
+		// Two candidates naming two repos conflict (R17), in either nesting.
+		{name: "canvas-queue-stream", data: `{"a":{"board_id":"` + b.ID + `"},"b":{"repo_path":"` + jsonEscape(repoB) + `"}}`, wantErr: true},
+		// A top-level attribution wins over a nested stale id, which is ignored.
+		{name: "canvas-queue-updated", data: `{"board_id":"` + b.ID + `","x":{"board_id":"missing"}}`, wantRepo: repo},
+		// With no top-level attribution, a nested stale id fails closed.
+		{name: "canvas-queue-updated", data: `{"x":{"board_id":"missing"}}`, wantErr: true},
+		// Two candidates naming the same repo agree.
+		{name: "canvas-queue-stream", data: `{"a":{"board_id":"` + b.ID + `"},"b":{"repo_path":"` + jsonEscape(repo) + `"}}`, wantRepo: repo},
+		{name: "canvas-workflow-updated", data: `{"project_id":null,"id":"w"}`},
+		{name: "unknown-event", data: `{"x":1}`},
+		{name: "env:status", data: `{"id":"e"}`, wantErr: true},
+		{name: "canvas-queue-updated", data: `[1,2]`, wantErr: true},
+	}
+	for _, tc := range cases {
+		gotRepo, gotGlobal, err := scope(tc.name, json.RawMessage(tc.data))
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%s %s: want an error, got repo %q global %v", tc.name, tc.data, gotRepo, gotGlobal)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s %s: unexpected error %v", tc.name, tc.data, err)
+			continue
+		}
+		if gotRepo != tc.wantRepo || gotGlobal != tc.wantGlobal {
+			t.Errorf("%s %s: repo %q global %v, want repo %q global %v",
+				tc.name, tc.data, gotRepo, gotGlobal, tc.wantRepo, tc.wantGlobal)
+		}
+	}
+}
+
+// TestHostLocalEventsNeverReachRemote (R15): every host-local family is an error, so it is dropped for every
+// device, full access included. A repo in the payload does not change that.
+func TestHostLocalEventsNeverReachRemote(t *testing.T) {
+	scope := remoteEventScope(newAccessResolver(nil))
+	repo := filepath.Join(t.TempDir(), "a")
+	data := json.RawMessage(`{"repo_path":"` + jsonEscape(repo) + `","focused":true}`)
+	for _, name := range []string{
+		"desktop:window-focus-changed",
+		"desktop:files-dropped",
+		"launcher:log",
+		"launcher:action-state",
+		"quickreach:runs-changed",
+		"share:state",
+		"gui:settings-changed",
+		"fabrik-notification-clicked",
+		"env:status",
+		"env:resync",
+	} {
+		if gotRepo, gotGlobal, err := scope(name, data); err == nil {
+			t.Errorf("%s: want host-local error, got repo %q global %v", name, gotRepo, gotGlobal)
+		}
+	}
+}
+
+// jsonEscape returns s escaped for use inside a JSON string literal.
+func jsonEscape(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
+}
+
+// TestActiveChatSessionsFiltered keeps only the chats with an active turn in a repo the device may see.
+func TestActiveChatSessionsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []ActiveChatSession{
+		{SessionID: "sess-a", BoardID: "b-a", RepoPath: repoA, Title: "A", Provider: "opencode"},
+		{SessionID: "sess-b", BoardID: "b-b", RepoPath: repoB, Title: "B", Provider: "opencode"},
+	}
+	out, err := remoteResultFilters["ChatService.ListActiveSessions"](rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []ActiveChatSession
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].SessionID != "sess-a" {
+		t.Fatalf("filtered active sessions = %+v, want only sess-a", got)
+	}
+}
+
+// TestActiveWorkflowRunsFiltered keeps only the flow runs in a repo the device may see.
+func TestActiveWorkflowRunsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []canvasapi.CanvasWorkflowRun{
+		{ID: "wr-a", WorkflowID: "w1", RepoPath: repoA, Status: "running"},
+		{ID: "wr-b", WorkflowID: "w1", RepoPath: repoB, Status: "waiting_human"},
+	}
+	filter, ok := remoteResultFilters["WorkflowService.ListActiveRuns"]
+	if !ok {
+		t.Fatal("WorkflowService.ListActiveRuns has no result filter")
+	}
+	out, err := filter(rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []canvasapi.CanvasWorkflowRun
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "wr-a" {
+		t.Fatalf("filtered active runs = %+v, want only wr-a", got)
+	}
+	if _, err := filter(json.RawMessage(`{"unexpected":true}`), allowOnly(repoA)); err == nil {
+		t.Fatal("an unknown result shape must be rejected")
+	}
+}

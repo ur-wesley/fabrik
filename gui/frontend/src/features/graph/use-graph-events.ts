@@ -14,8 +14,11 @@ import {
 import type { NewRootForm } from '../../schemas/forms';
 import { saveGraphPrefs, type GraphPrefs } from './graph-background';
 import type { LivePhaseMap, LiveTokenMap } from './graph-build-links';
+import type { CanvasInteractionMode } from './graph-selection';
 import { findSessionFor, type PlacedNode } from './graph-view-helpers';
 import type { createNodeGeometryStore, WorldPos } from './node-geometry-store';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 interface ParsedQueueEventData {
   readonly boardId: string;
@@ -24,6 +27,16 @@ interface ParsedQueueEventData {
   readonly phase: string;
   readonly tokensIn: number;
   readonly tokensOut: number;
+}
+
+function formatRollupRole(role: string): string {
+  if (role === 'user') {
+    return 'User';
+  }
+  if (role === 'assistant') {
+    return 'Assistant';
+  }
+  return role;
 }
 
 function readQueueEventData(raw: unknown): ParsedQueueEventData {
@@ -56,6 +69,7 @@ export interface UseGraphEventsOptions {
   readonly activeBoard: () => string;
   readonly boardId: Accessor<string>;
   readonly setBoardId: Setter<string>;
+  readonly setRepoPath?: Setter<string>;
   readonly thoughts: Accessor<readonly CanvasThought[]>;
   readonly visibleThoughts: Accessor<readonly CanvasThought[]>;
   readonly sessions: Accessor<readonly CanvasACPSession[]>;
@@ -94,6 +108,13 @@ export interface UseGraphEventsOptions {
   readonly resetBoardTransientState: (opts?: { readonly keepSelection?: string | null }) => void;
   readonly cancelBoardMachine: () => void;
   readonly restoreTabsForBoard: (board: string) => void;
+  readonly selectMultiple: (
+    ids: readonly string[],
+    options?: { readonly additive?: boolean },
+  ) => void;
+  readonly interactionMode: Accessor<CanvasInteractionMode>;
+  readonly setInteractionMode: Setter<CanvasInteractionMode>;
+  readonly setSpacePanning: Setter<boolean>;
   readonly clearSelection: () => void;
   readonly deleteEdgeUndo: (edgeId: string) => void;
   readonly deleteSelectedNodes: () => void;
@@ -113,6 +134,8 @@ export interface UseGraphEventsOptions {
  * Side-effects, Wails queue subscriptions, palette commands, and keyboard shortcuts for GraphView.
  */
 export function useGraphEvents(opts: UseGraphEventsOptions): void {
+  // Write shortcuts (delete, create) do nothing on a remote machine without edit.
+  const perms = useRemotePermissions();
   createEffect(() => {
     const branchId = opts.appState.canvas.branchId;
     if (branchId !== null && branchId !== '') {
@@ -161,8 +184,8 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       }
       if (res.isOk()) {
         opts.setRollupTranscript(
-          res.value.map((message, index) => ({
-            role: `${message.role}-${String(index)}`,
+          res.value.map((message) => ({
+            role: formatRollupRole(message.role),
             body: message.body,
           })),
         );
@@ -181,7 +204,10 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
 
   createEffect(() => {
     const override = opts.boardIdProp();
-    void opts.repoPathProp();
+    const nextRepo = (opts.repoPathProp() ?? '').trim();
+    if (nextRepo !== '') {
+      opts.setRepoPath?.(nextRepo);
+    }
     const targetBoard = (override ?? '').trim();
     if (targetBoard === '') {
       if (opts.boardId() !== '' || opts.thoughts().length > 0) {
@@ -297,12 +323,23 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
         }
         event.preventDefault();
         const all = opts.visibleThoughts().map((thought) => thought.id);
-        opts.setSelectedIds(new Set(all));
-        const first = all[0];
-        if (first !== undefined) {
-          opts.setSelectedId(first);
-        }
+        opts.selectMultiple(all);
         return;
+      }
+      if (!inDialog && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === 'v' || event.key === 'V') {
+          opts.setInteractionMode('select');
+          return;
+        }
+        if (event.key === 'h' || event.key === 'H') {
+          opts.setInteractionMode('pan');
+          return;
+        }
+        if (event.key === ' ' && opts.interactionMode() === 'select') {
+          event.preventDefault();
+          opts.setSpacePanning(true);
+          return;
+        }
       }
       if (event.key === 'Escape') {
         if (opts.connectMode()) {
@@ -331,6 +368,9 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
         return;
       }
       if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (!perms.can(Capability.CapEdit)) {
+          return;
+        }
         const edgeId = opts.selectedEdgeId();
         if (edgeId !== null) {
           event.preventDefault();
@@ -363,6 +403,9 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       } else if (cmd.type === 'graph-select-branch') {
         opts.handleSelectBranch(cmd.branchId);
       } else if (cmd.type === 'graph-new-node') {
+        if (!perms.can(Capability.CapEdit)) {
+          return;
+        }
         if (cmd.kind === 'root' || cmd.kind === 'idea') {
           opts.setNewRootKind(cmd.kind);
           opts.setNewRootPos(null);
@@ -375,14 +418,26 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
         }
       }
     });
+    const onKeyUp = (event: KeyboardEvent): void => {
+      if (event.key === ' ') {
+        opts.setSpacePanning(false);
+      }
+    };
+    const onBlur = (): void => {
+      opts.setSpacePanning(false);
+    };
     window.addEventListener('fabrik:graph-changed', onGraphChanged);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     onCleanup(() => {
       offPalette();
       offQueueUpdated?.();
       offQueueStream?.();
       window.removeEventListener('fabrik:graph-changed', onGraphChanged);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       opts.cleanupViewport();
     });
   });

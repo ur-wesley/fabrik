@@ -1,4 +1,6 @@
 import { EmptyState } from '../ui/empty-state';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import { REMOTE_DROP_MESSAGE } from '../../lib/local-only';
 import {
   createEffect,
   createMemo,
@@ -54,7 +56,7 @@ export {
  * Global brain-dump side panel. Collapsible 280px rail with quick capture,
  * OS drag-and-drop intake, canvas-draggable cards, AI triage and
  * optimistic delete with Undo toast. Flat scroll rows — glass only in
- * overlay mode (`surface-floating` on the floating drawer).
+ * overlay mode (`GlassSurface` inside `Sidebar`).
  */
 export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Element {
   const [local, others] = splitProps(props, [
@@ -101,6 +103,10 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
     };
     window.addEventListener(FABRIK_FOCUS_QUICK_REACH, onFocusQuickReach);
     const unsubDrop = subscribeWailsFilesDropped('drop-scratchpad', (payload) => {
+      if (!isLocalEnv()) {
+        toast.message(REMOTE_DROP_MESSAGE);
+        return;
+      }
       const bodies = payload.files.map((f) => `@${f}`);
       if (bodies.length > 0) {
         local.onDropItems?.(bodies, 'os-drop', effectiveScopeId());
@@ -493,8 +499,9 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
     </div>
   );
 
+  // Quick Reach launches local apps and drops land on this machine; a remote environment shows neither.
   return (
-    <>
+    <Show when={isLocalEnv()}>
       <Sidebar
         side="left"
         mode={useOverlay() ? 'overlay' : 'docked'}
@@ -506,10 +513,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
         closeOnEscape={useOverlay()}
         ariaLabel="Drop scratchpad"
         backdropClass="scrim-blur z-50"
-        class={cn(
-          useOverlay() ? 'surface-floating border-r border-pop-line text-pop-fg' : 'bg-sunken',
-          local.class,
-        )}
+        class={cn(useOverlay() ? 'border-r border-pop-line text-pop-fg' : 'bg-sunken', local.class)}
         rail={renderCollapsedRail()}
         {...others}
       >
@@ -519,6 +523,6 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
         conflict={quickReach.state.pendingCopyConflict()}
         onResolve={(decision) => void quickReach.actions.resolvePendingCopyConflict(decision)}
       />
-    </>
+    </Show>
   );
 }

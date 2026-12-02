@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { GuiStateService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { GuiStateService } from './services.gen';
 import type { UserSettings } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/settingsfile/models.js';
 import type {
   GuiBootstrapPayload,

@@ -4,13 +4,15 @@ import { toast } from 'solid-sonner';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { SectionLabel } from '../../components/ui/section-label';
-import { SectionTitle } from '../board/detail-sections';
-import { MarkdownText } from '../board/detail-markdown';
+import { SectionTitle } from '../../components/issues/detail-sections';
+import { MarkdownText } from '../../components/issues/detail-markdown';
 import { Button } from '../../components/ui/button';
 import type { MemTimeline, Observation } from '../../types/memory';
 import { kindBadge, shortProject } from './memory-helpers';
 import { Skeleton } from '../../components/ui/skeleton';
 import { EmptyState } from '../../components/ui/empty-state';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface MemoryDetailProps {
   readonly obs: Observation;
@@ -60,6 +62,7 @@ function TimelineButton(props: {
 }
 
 export function MemoryDetail(props: MemoryDetailProps): JSX.Element {
+  const perms = useRemotePermissions();
   const pick = (obs: Observation): void => {
     props.onSelectObservation(obs);
   };
@@ -108,6 +111,8 @@ export function MemoryDetail(props: MemoryDetailProps): JSX.Element {
               <Button
                 size="sm"
                 variant="ghost"
+                disabled={!perms.can(Capability.CapEdit)}
+                title={perms.deniedTitle(Capability.CapEdit)}
                 onClick={props.onEdit}
                 aria-label="Edit observation"
               >

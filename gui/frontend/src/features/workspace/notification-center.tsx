@@ -18,8 +18,10 @@ import {
 } from '../../components/ui/segmented-control';
 import { StatusDot } from '../../components/ui/status-dot';
 import { useAppContext } from '../../context/app-context';
-import { normalizeRepoPath, repoDisplayName } from '../../lib/canvas-project';
+import { repoDisplayName } from '../../lib/canvas-project';
 import { createAppHotkey } from '../../lib/hotkeys';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import { navigateToNotificationTarget } from '../../lib/notification-navigation';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { toneTintClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
@@ -119,50 +121,18 @@ export function NotificationCenter(): JSX.Element {
   });
 
   const openNotificationTarget = (item: NotificationItem): void => {
-    center.markRead(item.id);
     setOpen(false);
-
-    const targetRepo = item.repoPath.trim();
-    if (
-      targetRepo !== '' &&
-      normalizeRepoPath(targetRepo) !== normalizeRepoPath(state.currentRepo)
-    ) {
-      actions.setCurrentRepo(targetRepo);
-    }
-
-    if (item.source === 'terminal') {
-      const repoForTerm = targetRepo !== '' ? targetRepo : state.currentRepo;
-      void terminalStore.openDock(repoForTerm || null).then(() => {
-        if (item.terminalSessionId !== '' && repoForTerm) {
-          terminalStore.selectTabBySession(repoForTerm, item.terminalSessionId);
-        }
-      });
-      return;
-    }
-
-    if (item.source === 'chat') {
-      actions.navigateCanvas({
-        boardId: item.boardId !== '' ? item.boardId : null,
-        sessionId: item.sessionId !== '' ? item.sessionId : null,
-      });
-      actions.setScreen('chats');
-      return;
-    }
-
-    if (item.source === 'queue') {
-      actions.setScreen('tracker');
-      return;
-    }
-
-    if (item.source === 'flow') {
-      if (item.flowSlug !== '') {
-        void loadWorkflowBySlug(item.flowSlug);
-      }
-      actions.setScreen('flows');
-      return;
-    }
-
-    actions.setScreen(item.screen);
+    navigateToNotificationTarget(item, {
+      getCurrentRepo: () => state.currentRepo,
+      setCurrentRepo: (repoPath) => actions.setCurrentRepo(repoPath),
+      setScreen: (screen) => actions.setScreen(screen),
+      navigateCanvas: (patch) => actions.navigateCanvas(patch),
+      openTerminalDock: (repoPath) => terminalStore.openDock(repoPath),
+      selectTerminalTabBySession: (repoPath, sessionId) =>
+        terminalStore.selectTabBySession(repoPath, sessionId),
+      loadWorkflowBySlug: (slug) => loadWorkflowBySlug(slug),
+      markReadById: (id) => center.markRead(id),
+    });
   };
 
   const triggerLabel = (): string => {
@@ -211,6 +181,11 @@ export function NotificationCenter(): JSX.Element {
           title={
             <span class="flex items-center gap-2">
               <span>Notifications</span>
+              <Show when={!isLocalEnv()}>
+                <span class="text-meta text-muted" data-testid="notification-center-scope">
+                  This machine
+                </span>
+              </Show>
               <Show when={unreadCount() > 0}>
                 <Badge variant={highestSeverity() === 'inputRequired' ? 'warning' : 'info'}>
                   <span class="tabular-nums tnum">{unreadCount()} unread</span>

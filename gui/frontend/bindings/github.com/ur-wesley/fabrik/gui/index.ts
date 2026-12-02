@@ -4,6 +4,8 @@
 import * as CanvasService from "./canvasservice.js";
 import * as ChatService from "./chatservice.js";
 import * as DesktopService from "./desktopservice.js";
+import * as EnvironmentService from "./environmentservice.js";
+import * as FilesService from "./filesservice.js";
 import * as GitService from "./gitservice.js";
 import * as GraphService from "./graphservice.js";
 import * as GuiStateService from "./guistateservice.js";
@@ -12,6 +14,7 @@ import * as IssueService from "./issueservice.js";
 import * as MemoryService from "./memoryservice.js";
 import * as QuickReachService from "./quickreachservice.js";
 import * as SchedulerService from "./schedulerservice.js";
+import * as ShareService from "./shareservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as WorkflowService from "./workflowservice.js";
 import * as WorkspaceService from "./workspaceservice.js";
@@ -19,6 +22,8 @@ export {
     CanvasService,
     ChatService,
     DesktopService,
+    EnvironmentService,
+    FilesService,
     GitService,
     GraphService,
     GuiStateService,
@@ -27,12 +32,14 @@ export {
     MemoryService,
     QuickReachService,
     SchedulerService,
+    ShareService,
     TerminalService,
     WorkflowService,
     WorkspaceService
 };
 
 export type {
+    ActiveChatSession,
     BuildCheckResult,
     BuildResult,
     C360Result,
@@ -88,9 +95,11 @@ export type {
     CanvasTriageSuggestion,
     CypherResult,
     DesktopNotificationRequest,
+    DesktopOSNotificationStatus,
     DetectChangesResult,
     DirectorySuggestions,
     EditorInfo,
+    EnvironmentView,
     FilePreview,
     GitDiffSnapshot,
     GitFilePair,
@@ -110,6 +119,9 @@ export type {
     MemStats,
     MemTimeline,
     Observation,
+    PairCodeView,
+    PairLinkView,
+    PairRequestView,
     ProjectOverview,
     QuickReachBootstrap,
     QuickReachCopyToDirInput,
@@ -134,8 +146,11 @@ export type {
     RepoFileContent,
     RepoTaskDiscovery,
     RouteMapResult,
+    ShareProject,
+    ShareState,
     SmartResult,
     SnapshotResult,
+    TerminalBufferSnapshot,
     TerminalCreateRequest,
     TerminalSessionInfo,
     TerminalShellProfile,

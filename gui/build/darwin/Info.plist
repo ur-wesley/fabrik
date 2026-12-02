@@ -26,5 +26,16 @@
 		<string>true</string>
 		<key>NSHumanReadableCopyright</key>
 		<string>(c) 2026, Fabrik</string>
+		<key>CFBundleURLTypes</key>
+		<array>
+			<dict>
+				<key>CFBundleURLName</key>
+				<string>io.fabrik.gui</string>
+				<key>CFBundleURLSchemes</key>
+				<array>
+					<string>fabrik</string>
+				</array>
+			</dict>
+		</array>
 	</dict>
 </plist>

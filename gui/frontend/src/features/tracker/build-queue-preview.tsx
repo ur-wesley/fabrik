@@ -37,6 +37,8 @@ import { OrchestratorPickerPopover } from './orchestrator-picker-popover';
 import { shortModelLabel } from './queue-progress';
 import { getJobDependents, resolveJobDependencyState } from './tracker-model';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface BuildQueuePreviewProps {
   readonly job: CanvasQueueJob;
@@ -59,6 +61,7 @@ export interface BuildQueuePreviewProps {
 }
 
 export function BuildQueuePreview(props: BuildQueuePreviewProps): JSX.Element {
+  const perms = useRemotePermissions();
   const previewMachine = createAsyncDecisionPreset<string, CanvasQueueJobPreview>({
     id: 'build-queue-preview:load',
     run: async (jobId) => {
@@ -258,11 +261,11 @@ export function BuildQueuePreview(props: BuildQueuePreviewProps): JSX.Element {
           </Show>
           <ActionBarButton
             label="Run Queue"
-            tooltip="Run Queue"
+            tooltip={perms.deniedTitle(Capability.CapRun) ?? 'Run Queue'}
             icon="i-mdi-play"
             variant="primary"
             collapseLabel="never"
-            disabled={props.busy}
+            disabled={props.busy || !perms.can(Capability.CapRun)}
             onClick={() => props.onRunQueue()}
           />
           <IconButton

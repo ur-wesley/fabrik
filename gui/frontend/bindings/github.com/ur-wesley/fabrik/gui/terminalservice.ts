@@ -22,6 +22,13 @@ export function Buffer(sessionID: string): $CancellablePromise<string> {
     return $Call.ByID(3877656547, sessionID);
 }
 
+/**
+ * BufferSnapshot returns the replay buffer and the sequence number of its last chunk.
+ */
+export function BufferSnapshot(sessionID: string): $CancellablePromise<$models.TerminalBufferSnapshot> {
+    return $Call.ByID(1860472291, sessionID);
+}
+
 export function Close(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(3052890075, sessionID);
 }

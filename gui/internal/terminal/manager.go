@@ -215,10 +215,11 @@ func (m *Manager) Create(req CreateRequest) (*SessionInfo, error) {
 			Status:     "running",
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
 		},
-		pty:  ptmx,
-		cmd:  cmd,
-		ring: newRingBuffer(ringBufferBytes),
-		done: make(chan struct{}),
+		pty:     ptmx,
+		cmd:     cmd,
+		ring:    newRingBuffer(ringBufferBytes),
+		done:    make(chan struct{}),
+		readyCh: make(chan struct{}),
 	}
 
 	repoKey := repopath.NormalizeKey(req.RepoPath)
@@ -233,18 +234,27 @@ func (m *Manager) Create(req CreateRequest) (*SessionInfo, error) {
 
 	if initialCmd := strings.TrimSpace(req.Command); initialCmd != "" {
 		go func() {
+			timer := time.NewTimer(150 * time.Millisecond)
+			defer timer.Stop()
 			select {
 			case <-sess.done:
 				return
-			case <-time.After(150 * time.Millisecond):
-				if werr := m.Write(id, initialCmd+"\r"); werr != nil {
-					m.emit.Emit(EventOutput, OutputEvent{
-						SessionID: id,
-						RepoPath:  repoKey,
-						Data:      fmt.Sprintf("\r\n[fabrik] failed to send initial command: %v\r\n", werr),
-						Seq:       sess.nextSeq(),
-					})
-				}
+			case <-sess.readyCh:
+			case <-timer.C:
+			}
+			select {
+			case <-sess.done:
+				return
+			default:
+			}
+			if werr := m.Write(id, initialCmd+"\r"); werr != nil {
+				data := fmt.Sprintf("\r\n[fabrik] failed to send initial command: %v\r\n", werr)
+				m.emit.Emit(EventOutput, OutputEvent{
+					SessionID: id,
+					RepoPath:  repoKey,
+					Data:      data,
+					Seq:       sess.recordOutput([]byte(data)),
+				})
 			}
 		}()
 	}
@@ -319,11 +329,30 @@ func (m *Manager) Resize(sessionID string, cols, rows int) error {
 
 // Buffer returns the buffered PTY output for replay.
 func (m *Manager) Buffer(sessionID string) (string, error) {
-	sess, err := m.find(sessionID)
+	snap, err := m.BufferSnapshot(sessionID)
 	if err != nil {
 		return "", err
 	}
-	return sess.ring.String(), nil
+	return snap.Data, nil
+}
+
+// BufferSnapshot returns the replay buffer with the sequence number of the last chunk it contains.
+// Live output events with a Seq at or below it are already in Data.
+func (m *Manager) BufferSnapshot(sessionID string) (BufferSnapshot, error) {
+	sess, err := m.find(sessionID)
+	if err != nil {
+		return BufferSnapshot{}, err
+	}
+	return sess.bufferSnapshot(), nil
+}
+
+// Info returns the current info of one session, including its repo path.
+func (m *Manager) Info(sessionID string) (SessionInfo, error) {
+	sess, err := m.find(sessionID)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	return sess.snapshot(), nil
 }
 
 // SendSignal sends INT, EOF, or KILL to an active session.

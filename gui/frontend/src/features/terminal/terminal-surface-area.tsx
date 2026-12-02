@@ -4,7 +4,11 @@ import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { createTabHotkeys, isDeepestTabScope } from '../../lib/tab-hotkeys';
 import { useTerminalStore } from '../../stores/terminal-store';
-import type { TerminalDockPlacement, TerminalTab } from '../../types/terminal';
+import {
+  MAX_TERMINAL_PANES,
+  type TerminalDockPlacement,
+  type TerminalTab,
+} from '../../types/terminal';
 import { GhosttySurface } from './ghostty-surface';
 import { TerminalTabBar } from './terminal-tab-bar';
 import { EmptyState } from '../../components/ui/empty-state';
@@ -43,6 +47,14 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
     void store.ensureInitialized();
   });
 
+  // Sessions other GUIs started on this engine appear as tabs of the repo whose dock is shown.
+  createEffect(() => {
+    const currentRepo = repo();
+    if (currentRepo !== '') {
+      void store.adoptRepoSessions(currentRepo);
+    }
+  });
+
   createEffect(() => {
     const currentRepo = repo();
     const active = activeTab();
@@ -78,6 +90,13 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
       const currentRepo = repo();
       if (currentRepo !== '') {
         store.stepTab(currentRepo, delta);
+      }
+    },
+    onStepPane: (delta) => {
+      const active = activeTab();
+      const currentRepo = repo();
+      if (active !== null && currentRepo !== '') {
+        store.focusAdjacentPane(currentRepo, active.id, delta);
       }
     },
     onSelectSlot: (slot) => {
@@ -122,6 +141,29 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
     void store.restartSession(currentRepo, active.id, active.focusedSessionId);
   };
 
+  const handleCloseFocusedPane = (): void => {
+    const active = activeTab();
+    const currentRepo = repo();
+    if (active === null || currentRepo === '') {
+      return;
+    }
+    const willEmpty = tabs().length <= 1 && active.panes.length <= 1;
+    void store.closePane(currentRepo, active.id, active.focusedSessionId).then(() => {
+      if (willEmpty) {
+        rootEl?.focus();
+      }
+    });
+  };
+
+  const handleToggleSplitDirection = (): void => {
+    const active = activeTab();
+    const currentRepo = repo();
+    if (active === null || currentRepo === '') {
+      return;
+    }
+    store.toggleSplitDirection(currentRepo, active.id);
+  };
+
   return (
     <div
       ref={(el) => {
@@ -138,9 +180,12 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
         onSelectTab={(tabId) => store.selectTab(repo(), tabId)}
         onNewTab={handleNewTab}
         onCloseTab={(tabId) => void store.closeTab(repo(), tabId)}
+        onCloseSession={(tabId) => void store.closeTab(repo(), tabId, { killSessions: true })}
         onRenameTab={(tabId, title) => store.renameTab(repo(), tabId, title)}
         onSplitRight={() => handleSplit('horizontal')}
         onSplitDown={() => handleSplit('vertical')}
+        onToggleSplitDirection={handleToggleSplitDirection}
+        onCloseFocusedPane={handleCloseFocusedPane}
         onSendInterrupt={handleSendInterrupt}
         onRestartFocused={handleRestartFocused}
         compact={local.compact}
@@ -180,6 +225,8 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
                 const tab = () => findTab(tabId);
                 const isTabActive = (): boolean => tabId === activeTab()?.id;
                 const panes = () => tab()?.panes ?? [];
+                const isSplit = (): boolean => panes().length > 1;
+                const canSplit = (): boolean => panes().length < MAX_TERMINAL_PANES;
                 return (
                   <div
                     class={cn(
@@ -187,63 +234,43 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
                       isTabActive() ? 'flex' : 'hidden',
                     )}
                   >
-                    <Show
-                      when={panes().length > 1}
-                      fallback={
-                        <Show when={panes()[0]}>
-                          {(sid) => (
-                            <Show
-                              when={!sid().startsWith('dormant:')}
-                              fallback={
-                                <div class="flex flex-1 items-center justify-center text-meta text-muted">
-                                  Restoring terminal session…
-                                </div>
-                              }
-                            >
-                              <GhosttySurface
-                                sessionId={sid()}
-                                repoPath={repo()}
-                                active={isTabActive()}
-                                focused={isTabActive()}
-                                onFocusPane={() => store.focusPane(repo(), tabId, sid())}
-                                onRestart={() => void store.restartSession(repo(), tabId, sid())}
-                                onOpenFile={local.onOpenFile}
-                              />
-                            </Show>
-                          )}
-                        </Show>
-                      }
+                    <ResizableSplitPane
+                      direction={tab()?.splitDirection ?? 'horizontal'}
+                      storageKey={isSplit() ? `terminal-split-${tabId}` : undefined}
+                      minSize={120}
                     >
-                      <ResizableSplitPane
-                        direction={tab()?.splitDirection ?? 'horizontal'}
-                        storageKey={`terminal-split-${tabId}`}
-                        defaultSizes={[50, 50]}
-                        minSize={120}
-                      >
-                        <For each={panes()}>
-                          {(sid) => (
-                            <Show
-                              when={!sid.startsWith('dormant:')}
-                              fallback={
-                                <div class="flex flex-1 items-center justify-center text-meta text-muted">
-                                  Restoring terminal session…
-                                </div>
+                      <For each={panes()}>
+                        {(sid) => (
+                          <Show
+                            when={!sid.startsWith('dormant:')}
+                            fallback={
+                              <div class="flex flex-1 items-center justify-center text-meta text-muted">
+                                Restoring terminal session…
+                              </div>
+                            }
+                          >
+                            <GhosttySurface
+                              sessionId={sid}
+                              repoPath={repo()}
+                              active={isTabActive()}
+                              focused={
+                                isTabActive() && (!isSplit() || tab()?.focusedSessionId === sid)
                               }
-                            >
-                              <GhosttySurface
-                                sessionId={sid}
-                                repoPath={repo()}
-                                active={isTabActive()}
-                                focused={isTabActive() && tab()?.focusedSessionId === sid}
-                                onFocusPane={() => store.focusPane(repo(), tabId, sid)}
-                                onRestart={() => void store.restartSession(repo(), tabId, sid)}
-                                onOpenFile={local.onOpenFile}
-                              />
-                            </Show>
-                          )}
-                        </For>
-                      </ResizableSplitPane>
-                    </Show>
+                              isSplit={isSplit()}
+                              canSplit={canSplit()}
+                              onFocusPane={() => store.focusPane(repo(), tabId, sid)}
+                              onRestart={() => void store.restartSession(repo(), tabId, sid)}
+                              onClosePane={() => void store.closePane(repo(), tabId, sid)}
+                              onSplitRight={() => handleSplit('horizontal')}
+                              onSplitDown={() => handleSplit('vertical')}
+                              onToggleSplitDirection={handleToggleSplitDirection}
+                              onSendInterrupt={() => void store.sendSignal(sid, 'INT')}
+                              onOpenFile={local.onOpenFile}
+                            />
+                          </Show>
+                        )}
+                      </For>
+                    </ResizableSplitPane>
                   </div>
                 );
               }}

@@ -8,6 +8,7 @@ Terminal=false
 Type=Application
 Icon=fabrik-gui
 Categories=Utility;
+MimeType=x-scheme-handler/fabrik;
 StartupWMClass=fabrik-gui
 
  

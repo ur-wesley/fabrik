@@ -1,4 +1,5 @@
 import { Show, splitProps, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { Spinner } from '../../components/ui/spinner';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
@@ -114,16 +115,18 @@ export function OverviewHero(props: OverviewHeroProps): JSX.Element {
               hotkey="workspace.toggleTerminal"
               onClick={() => local.ctrl.handleOpenTerminal()}
             />
-            <IconButton
-              icon="i-mdi-open-in-new"
-              label="Open in Code Editor"
-              onClick={() => local.ctrl.handleOpenInEditor()}
-            />
-            <IconButton
-              icon="i-mdi-folder-open-outline"
-              label="Reveal in Explorer"
-              onClick={() => local.ctrl.handleRevealInExplorer()}
-            />
+            <Show when={isLocalEnv()}>
+              <IconButton
+                icon="i-mdi-open-in-new"
+                label="Open in Code Editor"
+                onClick={() => local.ctrl.handleOpenInEditor()}
+              />
+              <IconButton
+                icon="i-mdi-folder-open-outline"
+                label="Reveal in Explorer"
+                onClick={() => local.ctrl.handleRevealInExplorer()}
+              />
+            </Show>
             <Show when={activeSubroute() === 'code'}>
               <OverviewConfigPopover />
             </Show>

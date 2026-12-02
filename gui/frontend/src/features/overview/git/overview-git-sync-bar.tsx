@@ -25,6 +25,8 @@ import { IconButton } from '../../../components/ui/icon-button';
 import { Input } from '../../../components/ui/input';
 import { Spinner } from '../../../components/ui/spinner';
 import type { GitWorkbench } from './use-git-workbench';
+import { useRemotePermissions } from '../../environments/use-remote-permissions';
+import { Capability } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface OverviewGitSyncBarProps {
   readonly wb: GitWorkbench;
@@ -34,6 +36,7 @@ const MENU_LIST_CLASS = 'max-h-80 overflow-y-auto';
 
 /** Branch picker, ahead/behind counters and fetch / pull / push actions. */
 export function OverviewGitSyncBar(props: OverviewGitSyncBarProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [createOpen, setCreateOpen] = createSignal(false);
   const [newName, setNewName] = createSignal('');
   const [startPoint, setStartPoint] = createSignal('');
@@ -84,7 +87,8 @@ export function OverviewGitSyncBar(props: OverviewGitSyncBarProps): JSX.Element 
           as={Button}
           variant="secondary"
           size="sm"
-          disabled={disabled()}
+          disabled={disabled() || !perms.can(Capability.CapGitWrite)}
+          title={perms.deniedTitle(Capability.CapGitWrite)}
           aria-label="Branch"
           data-testid="git-branch-trigger"
         >
@@ -204,7 +208,13 @@ export function OverviewGitSyncBar(props: OverviewGitSyncBarProps): JSX.Element 
         <Button
           variant="secondary"
           size="sm"
-          disabled={disabled() || !hasRemote() || (st()?.detached ?? true)}
+          disabled={
+            disabled() ||
+            !hasRemote() ||
+            (st()?.detached ?? true) ||
+            !perms.can(Capability.CapGitWrite)
+          }
+          title={perms.deniedTitle(Capability.CapGitWrite)}
           onClick={() => void props.wb.push()}
         >
           <span class="i-mdi-arrow-up size-4" aria-hidden="true" />
@@ -221,7 +231,9 @@ export function OverviewGitSyncBar(props: OverviewGitSyncBarProps): JSX.Element 
             <DropdownMenuItem
               iconClass="i-mdi-arrow-up-bold"
               variant="destructive"
-              disabled={!hasRemote() || (st()?.detached ?? true)}
+              disabled={
+                !hasRemote() || (st()?.detached ?? true) || !perms.can(Capability.CapGitWrite)
+              }
               onSelect={() => props.wb.forcePush()}
             >
               Force push (with lease)…

@@ -5,6 +5,8 @@ export const CANVAS_EVENT_CHAT_PATCH = 'canvas-chat-patch';
 export const CANVAS_EVENT_CHAT_DONE = 'canvas-chat-done';
 export const CANVAS_EVENT_CHAT_ERROR = 'canvas-chat-error';
 export const CANVAS_EVENT_CHAT_BOARD_CHANGED = 'canvas-board-changed';
+// Emitted whenever any window (or a paired remote device) creates a chat session.
+export const CANVAS_EVENT_CHAT_SESSION_CREATED = 'canvas-chat-session-created';
 export const CANVAS_EVENT_QUEUE_UPDATED = 'canvas-queue-updated';
 export const CANVAS_EVENT_QUEUE_STREAM = 'canvas-queue-stream';
 
@@ -55,6 +57,7 @@ export type CanvasThoughtIssueStatus = 'open' | 'active' | 'done';
 
 export interface CanvasChatPatchEnvelope {
   readonly session_id: string;
+  readonly turn_id?: string;
   readonly board_id?: string;
   readonly repo_path?: string;
   readonly title?: string;
@@ -64,6 +67,7 @@ export interface CanvasChatPatchEnvelope {
 
 export interface CanvasChatDoneEnvelope {
   readonly session_id: string;
+  readonly turn_id?: string;
   readonly board_id?: string;
   readonly repo_path?: string;
   readonly title?: string;
@@ -72,10 +76,13 @@ export interface CanvasChatDoneEnvelope {
 
 export interface CanvasChatErrorEnvelope {
   readonly session_id: string;
+  readonly turn_id?: string;
   readonly board_id?: string;
   readonly repo_path?: string;
   readonly title?: string;
   readonly error: string;
+  /** Set when the send was refused before it started a turn, so it does not end the running turn. */
+  readonly rejected?: boolean;
 }
 
 export interface CanvasChatBoardChangedEnvelope {

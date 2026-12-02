@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { STORAGE_GRAPH_CHAT_TABS_KEY } from '../../core/constants';
+import { scopedStorageKey } from '../../context/workspace-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -14,6 +15,7 @@ export interface CanvasChatTab {
   readonly title: string;
   readonly scopeThoughtIds: readonly string[];
   readonly initialAgent: CanvasChatAgentId;
+  readonly seedPrompt?: string;
 }
 
 export interface OpenChatTabRequest {
@@ -22,6 +24,7 @@ export interface OpenChatTabRequest {
   readonly title: string;
   readonly scopeThoughtIds: readonly string[];
   readonly initialAgent: CanvasChatAgentId;
+  readonly seedPrompt?: string;
 }
 
 export type CanvasSidePanelTabId = 'node' | (string & {});
@@ -63,6 +66,14 @@ export function openOrFocusChatTab(
       (tab) => tab.boardId === req.boardId && tab.sessionId === req.sessionId,
     );
     if (bySession !== undefined) {
+      if ((req.seedPrompt ?? '') !== '') {
+        return {
+          tabs: tabs.map((t) =>
+            t.tabId === bySession.tabId ? { ...t, seedPrompt: req.seedPrompt } : t,
+          ),
+          activeTabId: bySession.tabId,
+        };
+      }
       return { tabs, activeTabId: bySession.tabId };
     }
   }
@@ -74,6 +85,14 @@ export function openOrFocusChatTab(
         sameScope(tab.scopeThoughtIds, req.scopeThoughtIds),
     );
     if (byScope !== undefined) {
+      if ((req.seedPrompt ?? '') !== '') {
+        return {
+          tabs: tabs.map((t) =>
+            t.tabId === byScope.tabId ? { ...t, seedPrompt: req.seedPrompt } : t,
+          ),
+          activeTabId: byScope.tabId,
+        };
+      }
       return { tabs, activeTabId: byScope.tabId };
     }
   }
@@ -84,6 +103,7 @@ export function openOrFocusChatTab(
     title: req.title.trim() !== '' ? req.title.trim() : 'Board chat',
     scopeThoughtIds: [...req.scopeThoughtIds],
     initialAgent: req.initialAgent,
+    seedPrompt: req.seedPrompt,
   };
   return { tabs: [...tabs, created], activeTabId: created.tabId };
 }
@@ -146,6 +166,7 @@ const CanvasChatTabSchema = z.object({
   title: z.string(),
   scopeThoughtIds: z.array(z.string()),
   initialAgent: z.enum(['canvas', 'discuss', 'architect', 'dispatch']),
+  seedPrompt: z.string().optional(),
 });
 
 const PersistedBoardChatTabsSchema = z.object({
@@ -155,12 +176,15 @@ const PersistedBoardChatTabsSchema = z.object({
 
 const PersistedChatTabMapSchema = z.record(z.string(), PersistedBoardChatTabsSchema);
 
-const CHAT_TABS_CONFIG: PersistenceConfig<'ready', Record<string, PersistedBoardChatTabs>> = {
-  storageKey: STORAGE_GRAPH_CHAT_TABS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: PersistedChatTabMapSchema,
-};
+// The chat tabs key is per environment, so a remote's canvas chats never mix with this machine's.
+function chatTabsConfig(): PersistenceConfig<'ready', Record<string, PersistedBoardChatTabs>> {
+  return {
+    storageKey: scopedStorageKey(STORAGE_GRAPH_CHAT_TABS_KEY),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: PersistedChatTabMapSchema,
+  };
+}
 
 const UnknownRecordSchema = z.record(z.string(), z.unknown());
 
@@ -205,7 +229,7 @@ function sanitizeLegacyBoardEntry(boardId: string, entry: unknown): PersistedBoa
 
 function loadAllPersistedChatTabs(): Record<string, PersistedBoardChatTabs> {
   return loadZodPersistedOrLegacy<Record<string, PersistedBoardChatTabs>>({
-    config: CHAT_TABS_CONFIG,
+    config: chatTabsConfig(),
     fallback: () => ({}),
     parseLegacy: (raw) => {
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -247,7 +271,7 @@ export function savePersistedChatTabs(
     return;
   }
   const all = loadAllPersistedChatTabs();
-  saveZodPersisted(CHAT_TABS_CONFIG, {
+  saveZodPersisted(chatTabsConfig(), {
     ...all,
     [boardId]: {
       tabs: [...tabs],

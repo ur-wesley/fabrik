@@ -1,4 +1,5 @@
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../ui/popover';
+import { localOnly } from '../../lib/local-only';
 import { Button } from '../ui/button';
 import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../ui/action-tooltip';
@@ -144,18 +145,18 @@ export function EntityChip(props: EntityChipProps): JSX.Element {
               void actions.openEntity(props.entity);
               setOpen(false);
             }}
-            onRevealInExplorer={() => {
+            onRevealInExplorer={localOnly(() => {
               if (props.entity.kind === 'file') {
                 void actions.revealFileInExplorer(props.entity.id);
               }
               setOpen(false);
-            }}
-            onOpenInEditor={() => {
+            })}
+            onOpenInEditor={localOnly(() => {
               if (props.entity.kind === 'file') {
                 void actions.openFileInExternalEditor(props.entity.id);
               }
               setOpen(false);
-            }}
+            })}
           />
         </Show>
       </PopoverContent>

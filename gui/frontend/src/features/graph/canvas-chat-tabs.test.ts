@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import { STORAGE_GRAPH_CHAT_TABS_KEY } from '../../core/constants';
+import { setActiveEnvForTest } from '../../lib/api/env-runtime';
 import {
   bindChatTabSession,
   closeChatTab,
+  loadPersistedChatTabs,
   openOrFocusChatTab,
   renameChatTab,
+  savePersistedChatTabs,
   type CanvasChatTab,
 } from './canvas-chat-tabs';
 
@@ -66,5 +70,33 @@ describe('canvas-chat-tabs', () => {
     const closed = closeChatTab(renamed, 'tab-2', 'tab-2');
     expect(closed.tabs).toHaveLength(1);
     expect(closed.activeTabId).toBe('tab-1');
+  });
+});
+
+describe('canvas chat tabs per environment', () => {
+  const tab: CanvasChatTab = {
+    tabId: 't-scope',
+    boardId: 'board-scope',
+    sessionId: 's-scope',
+    title: 'Scoped chat',
+    scopeThoughtIds: [],
+    initialAgent: 'discuss',
+  };
+
+  test('a remote environment stores chat tabs under its own key, apart from this machine', () => {
+    const remoteKey = `${STORAGE_GRAPH_CHAT_TABS_KEY}@env:remote-1`;
+    try {
+      setActiveEnvForTest('remote-1');
+      savePersistedChatTabs('board-scope', [tab], 't-scope');
+      expect(localStorage.getItem(STORAGE_GRAPH_CHAT_TABS_KEY)).toBeNull();
+      expect(localStorage.getItem(remoteKey)).not.toBeNull();
+      expect(loadPersistedChatTabs('board-scope').tabs.map((t) => t.tabId)).toEqual(['t-scope']);
+
+      setActiveEnvForTest('local');
+      expect(loadPersistedChatTabs('board-scope').tabs).toEqual([]);
+    } finally {
+      setActiveEnvForTest('local');
+      localStorage.removeItem(remoteKey);
+    }
   });
 });

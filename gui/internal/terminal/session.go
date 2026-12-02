@@ -16,6 +16,7 @@ import (
 type session struct {
 	pty          pty.Pty
 	done         chan struct{}
+	readyCh      chan struct{}
 	cmd          *pty.Cmd
 	ring         *ringBuffer
 	procCommand  string
@@ -23,11 +24,21 @@ type session struct {
 	inputLineBuf strings.Builder
 	oscCarry     []byte
 	info         SessionInfo
-	seq          int64
-	closeOnce    sync.Once
-	mu           sync.Mutex
-	procRunning  bool
-	oscRunning   bool
+	// outMu guards the replay ring together with seq, so a snapshot's Seq names exactly the last
+	// chunk its Data contains.
+	outMu       sync.Mutex
+	seq         int64
+	closeOnce   sync.Once
+	readyOnce   sync.Once
+	mu          sync.Mutex
+	procRunning bool
+	oscRunning  bool
+}
+
+func (ts *session) markReady() {
+	if ts.readyCh != nil {
+		ts.readyOnce.Do(func() { close(ts.readyCh) })
+	}
 }
 
 func (ts *session) snapshot() SessionInfo {
@@ -45,11 +56,21 @@ func (ts *session) snapshotLocked() SessionInfo {
 	return cp
 }
 
-func (ts *session) nextSeq() int64 {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
+// recordOutput appends output to the replay ring and returns its sequence number. The ring write
+// and the sequence assignment happen under one lock.
+func (ts *session) recordOutput(raw []byte) int64 {
+	ts.outMu.Lock()
+	defer ts.outMu.Unlock()
+	ts.ring.Write(raw)
 	ts.seq++
 	return ts.seq
+}
+
+// bufferSnapshot returns the replay buffer and the sequence number of the last chunk in it.
+func (ts *session) bufferSnapshot() BufferSnapshot {
+	ts.outMu.Lock()
+	defer ts.outMu.Unlock()
+	return BufferSnapshot{Data: ts.ring.String(), Seq: ts.seq}
 }
 
 func (ts *session) close() {
@@ -113,6 +134,7 @@ func pumpOutput(sess *session, emit events.Emitter) {
 		for {
 			n, err := sess.pty.Read(buf)
 			if n > 0 {
+				sess.markReady()
 				cp := make([]byte, n)
 				copy(cp, buf[:n])
 				select {
@@ -139,14 +161,14 @@ func pumpOutput(sess *session, emit events.Emitter) {
 		payload := string(raw)
 		pending.Reset()
 
-		sess.ring.Write(raw)
+		seq := sess.recordOutput(raw)
 		stateChanged := applyOSCSequences(sess, raw)
 		snap := sess.snapshot()
 		emit.Emit(EventOutput, OutputEvent{
 			SessionID: snap.ID,
 			RepoPath:  snap.RepoPath,
 			Data:      payload,
-			Seq:       sess.nextSeq(),
+			Seq:       seq,
 		})
 		if stateChanged {
 			emit.Emit(EventState, StateEvent{Session: snap})

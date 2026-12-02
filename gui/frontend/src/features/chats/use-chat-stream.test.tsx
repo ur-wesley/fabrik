@@ -1,0 +1,376 @@
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
+import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
+import { AppProvider } from '../../context/app-context';
+import { Events } from '@wailsio/runtime';
+import { api } from '../../lib/api';
+import {
+  CANVAS_EVENT_CHAT_DONE,
+  CANVAS_EVENT_CHAT_ERROR,
+  CANVAS_EVENT_CHAT_PATCH,
+} from '../../types/canvas';
+import { useChatCenterState } from './use-chat-center-state';
+import { useChatStream } from './use-chat-stream';
+
+const activeSpies: { mockRestore: () => void }[] = [];
+const activeDisposers: (() => void)[] = [];
+
+afterEach(() => {
+  for (const dispose of activeDisposers.splice(0)) {
+    dispose();
+  }
+  for (const spy of activeSpies.splice(0)) {
+    spy.mockRestore();
+  }
+});
+
+function mountHarness(initialSessionId: string | null) {
+  const [sessionId, setSessionId] = createSignal<string | null>(initialSessionId);
+  let stateRef!: ReturnType<typeof useChatCenterState>;
+  let streamRef!: ReturnType<typeof useChatStream>;
+
+  function Harness(): null {
+    const state = useChatCenterState({
+      sessionId,
+      sessionTitle: () => 'Test Chat',
+      onDelete: () => undefined,
+      onAutoTitle: () => undefined,
+      onStreamingChange: () => undefined,
+    });
+    const stream = useChatStream({
+      state,
+      boardId: () => 'cb-1',
+      repoPath: () => 'C:\\Arbeit\\fabrik',
+      thoughtId: () => undefined,
+      sessionId,
+      sessionTitle: () => 'Test Chat',
+      scopeThoughtIds: () => undefined,
+      initialAgent: () => 'canvas',
+      onSessionCreated: () => undefined,
+      onAutoTitle: () => undefined,
+      onBoardMutated: () => undefined,
+      onEventsSnapshot: () => undefined,
+      onThinkingChange: async () => undefined,
+      onAgentChange: async () => undefined,
+    });
+    stateRef = state;
+    streamRef = stream;
+    return null;
+  }
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const dispose = render(
+    () => (
+      <AppProvider>
+        <Harness />
+      </AppProvider>
+    ),
+    host,
+  );
+  activeDisposers.push(() => {
+    dispose();
+    host.remove();
+  });
+
+  return {
+    get state() {
+      return stateRef;
+    },
+    get stream() {
+      return streamRef;
+    },
+    setSessionId,
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+describe('useChatStream recovery and active-turn reconciliation', () => {
+  it('clears stale sending and reloads history when handleCancel sees an idle backend turn after interrupt error', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() =>
+        okAsync({ active: false, last_index: -1, turn_id: '', started_at: '', events: [] }),
+      ),
+      spyOn(api, 'canvasChatInterrupt').mockImplementation(() =>
+        errAsync(new Error('session is already idle')),
+      ),
+    );
+
+    const h = mountHarness('cas-stop-recover');
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-stop-recover', true);
+    expect(h.state.sending()).toBe(true);
+
+    await h.stream.handleCancel();
+    await flushMicrotasks();
+
+    expect(h.state.sending()).toBe(false);
+  });
+
+  it('replays ActiveTurn buffered events on history load and marks sending true while turn is active', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() =>
+        okAsync([
+          {
+            id: 'm1',
+            session_id: 'cas-active-1',
+            role: 'user',
+            body: 'Check status',
+            activity_json: '[]',
+            patch_json: '',
+            attachments_json: '[]',
+            created_at: '2026-12-01T19:00:00Z',
+          },
+        ]),
+      ),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() =>
+        okAsync({
+          active: true,
+          last_index: 1,
+          turn_id: 'turn-active',
+          started_at: '2026-12-01T19:00:01Z',
+          events: [
+            { kind: 'activity', title: 'Starting agent', status: 'running' },
+            { kind: 'text', reply: 'Inspecting workspace...' },
+          ],
+        }),
+      ),
+    );
+
+    const h = mountHarness('cas-active-1');
+    await flushMicrotasks();
+
+    expect(h.state.sending()).toBe(true);
+    const texts = h.state.events().map((ev) => `${ev.kind}:${ev.label ?? ''}:${ev.body}`);
+    expect(texts.some((entry) => entry.includes('Check status'))).toBe(true);
+    expect(texts.some((entry) => entry.includes('Starting agent'))).toBe(true);
+    expect(texts.some((entry) => entry.includes('Inspecting workspace...'))).toBe(true);
+  });
+
+  it('resets sending and appends inline error event when sendMessage fails', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() =>
+        okAsync({ active: false, last_index: -1, turn_id: '', started_at: '', events: [] }),
+      ),
+      spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+        errAsync(new Error('cursor exited without producing a response')),
+      ),
+    );
+
+    const h = mountHarness('cas-err-1');
+    await flushMicrotasks();
+
+    await h.stream.sendMessage('hello agent');
+    await flushMicrotasks();
+
+    expect(h.state.sending()).toBe(false);
+    const last = h.state.events()[h.state.events().length - 1];
+    expect(last?.kind).toBe('error');
+    expect(last?.body).toContain('without producing a response');
+  });
+});
+
+// Turn ids are start times in RFC3339Nano, as the backend emits them.
+const T0 = '2026-12-02T10:00:00Z';
+const T1 = '2026-12-02T10:01:00.5Z';
+const T2 = '2026-12-02T10:02:00.25Z';
+
+type LiveHandler = (payload: { data?: unknown }) => void;
+
+const text = (reply: string) => ({ kind: 'text', reply });
+
+function inactiveTurn(turnId: string) {
+  return okAsync({ active: false, last_index: -1, turn_id: turnId, started_at: '', events: [] });
+}
+
+// Captures the Wails handlers an open chat subscribes to. snapshot is read each time history is loaded.
+function liveHarness(sessionId: string, snapshot: () => unknown) {
+  const handlers = new Map<string, LiveHandler>();
+  activeSpies.push(
+    spyOn(Events, 'On').mockImplementation((name: string, cb: unknown) => {
+      handlers.set(name, cb as LiveHandler);
+      return () => undefined;
+    }) as unknown as { mockRestore: () => void },
+    spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+    spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+    spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => snapshot() as never),
+  );
+  const h = mountHarness(sessionId);
+  const patch = (turnId: string, index: number, reply: string): void => {
+    handlers.get(CANVAS_EVENT_CHAT_PATCH)?.({
+      data: { session_id: sessionId, turn_id: turnId, index, event: text(reply) },
+    });
+  };
+  const done = (turnId: string): void => {
+    handlers.get(CANVAS_EVENT_CHAT_DONE)?.({
+      data: { session_id: sessionId, turn_id: turnId, replies: [] },
+    });
+  };
+  const fail = (turnId: string, error: string, rejected: boolean): void => {
+    handlers.get(CANVAS_EVENT_CHAT_ERROR)?.({
+      data: { session_id: sessionId, turn_id: turnId, error, rejected },
+    });
+  };
+  const resync = (): void => {
+    handlers.get('env:resync')?.({ data: undefined });
+  };
+  const bodies = (): string =>
+    h.state
+      .events()
+      .map((ev) => ev.body ?? '')
+      .join('\n');
+  return { h, patch, done, fail, resync, bodies };
+}
+
+function countOf(haystack: string, word: string): number {
+  return haystack.split(word).length - 1;
+}
+
+describe('useChatStream turn identity for an adopted session', () => {
+  it('a stale index-0 patch of the snapshot turn, delivered after history loads, is not shown twice', async () => {
+    const { promise: pending, resolve: resolveSnapshot } = Promise.withResolvers<unknown>();
+    const live = liveHarness('cas-stale-snapshot', () => pending);
+    // The turn T2 is active when history is read, so its patches 0..1 are already in the snapshot.
+    live.patch(T2, 0, 'two-a ');
+    live.patch(T2, 1, 'two-b ');
+    live.patch(T2, 2, 'two-c ');
+    resolveSnapshot(
+      okAsync({
+        active: true,
+        last_index: 1,
+        turn_id: T2,
+        started_at: T2,
+        events: [
+          { kind: 'activity', title: 'Starting agent', status: 'running' },
+          { kind: 'text', reply: 'two-a two-b ' },
+        ],
+      }),
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const joined = live.bodies();
+    expect(countOf(joined, 'two-a')).toBe(1);
+    expect(countOf(joined, 'two-b')).toBe(1);
+    expect(countOf(joined, 'two-c')).toBe(1);
+  });
+
+  it('a resync after a missed done shows the next turn in full', async () => {
+    const current = { turn: T0 };
+    const live = liveHarness('cas-resync-turn', () => inactiveTurn(current.turn));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'old-a ');
+    live.patch(T1, 40, 'old-b ');
+    // The done for T1 was lost while disconnected; the window reconnects and resyncs.
+    current.turn = T1;
+    live.resync();
+    await flushMicrotasks();
+
+    live.patch(T2, 0, 'next-a ');
+    live.patch(T2, 1, 'next-b ');
+    live.done(T2);
+    await flushMicrotasks();
+
+    expect(countOf(live.bodies(), 'next-a')).toBe(1);
+    expect(countOf(live.bodies(), 'next-b')).toBe(1);
+  });
+
+  it('a new turn that starts before the previous done arrives is shown once, and a late done does not reset it', async () => {
+    const live = liveHarness('cas-out-of-order', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'one-a ');
+    live.patch(T1, 1, 'one-b ');
+    live.patch(T2, 0, 'two-a ');
+    live.patch(T2, 1, 'two-b ');
+    live.patch(T2, 2, 'two-c ');
+    live.patch(T2, 3, 'two-d ');
+    live.done(T1);
+    live.patch(T2, 4, 'two-e ');
+    live.done(T2);
+    await flushMicrotasks();
+
+    const joined = live.bodies();
+    for (const word of ['two-a', 'two-b', 'two-c', 'two-d', 'two-e', 'one-a', 'one-b']) {
+      expect(countOf(joined, word)).toBe(1);
+    }
+  });
+
+  it('in-order turns are each shown once', async () => {
+    const live = liveHarness('cas-in-order', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'one-a ');
+    live.patch(T1, 1, 'one-b ');
+    live.done(T1);
+    live.patch(T2, 0, 'two-a ');
+    live.patch(T2, 1, 'two-b ');
+    live.done(T2);
+    await flushMicrotasks();
+
+    for (const word of ['one-a', 'one-b', 'two-a', 'two-b']) {
+      expect(countOf(live.bodies(), word)).toBe(1);
+    }
+  });
+
+  it('a patch of a turn that already finished is ignored', async () => {
+    const live = liveHarness('cas-finished', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'one-a ');
+    live.done(T1);
+    live.patch(T1, 2, 'late-x ');
+    await flushMicrotasks();
+
+    expect(live.bodies()).not.toContain('late-x');
+  });
+});
+
+describe('useChatStream errors and the running turn', () => {
+  it('a rejected send with no turn id does not end the running turn', async () => {
+    const live = liveHarness('cas-rejected-send', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'one-a ');
+    live.patch(T1, 1, 'one-b ');
+    live.fail('', 'a send is already running', true);
+    live.patch(T1, 2, 'one-c ');
+    await flushMicrotasks();
+
+    expect(countOf(live.bodies(), 'one-c')).toBe(1);
+  });
+
+  it('a mid-turn error that names the turn ends that turn', async () => {
+    const live = liveHarness('cas-mid-error', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.patch(T1, 0, 'one-a ');
+    live.fail(T1, 'boom', false);
+    live.patch(T1, 1, 'late-x ');
+    await flushMicrotasks();
+
+    expect(live.bodies()).not.toContain('late-x');
+  });
+
+  it('a send that fails after its turn began ends that turn and clears sending', async () => {
+    const live = liveHarness('cas-turn-error', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.h.state.setSendingForSession('cas-turn-error', true);
+    live.patch(T1, 0, 'one-a ');
+    expect(live.h.state.sending()).toBe(true);
+
+    // The originating window gets the error with the turn id and rejected false (R32).
+    live.fail(T1, 'could not save the reply', false);
+    live.patch(T1, 1, 'late-x ');
+    await flushMicrotasks();
+
+    expect(live.h.state.sending()).toBe(false);
+    expect(live.bodies()).not.toContain('late-x');
+  });
+});

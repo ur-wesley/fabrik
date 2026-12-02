@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { api } from '../lib/api';
+import { setActiveEnvForTest } from '../lib/api/env-runtime';
 import { resetMockQuickReachDB } from '../lib/api/mock/mock-quick-reach';
 import {
   filterByScope,
@@ -38,6 +40,30 @@ describe('QuickReachStore (SQLite-backed, zero localStorage)', () => {
     localStorage.clear();
     resetMockQuickReachDB();
     resetQuickReachStoreForTest();
+  });
+
+  test('does not read or poll local QuickReach state while a remote environment is active', async () => {
+    const getState = spyOn(api, 'qrGetState');
+    const listRunning = spyOn(api, 'qrListRunning');
+    const listRuns = spyOn(api, 'qrListRuns');
+    setActiveEnvForTest('remote-1');
+    try {
+      const store = useQuickReachStore();
+      await store.actions.ensureLoaded();
+      await store.actions.refresh();
+      await store.actions.refreshRunning();
+      await store.actions.refreshRuns();
+
+      expect(getState).not.toHaveBeenCalled();
+      expect(listRunning).not.toHaveBeenCalled();
+      expect(listRuns).not.toHaveBeenCalled();
+      expect(store.state.loaded()).toBe(false);
+    } finally {
+      setActiveEnvForTest('local');
+      getState.mockRestore();
+      listRunning.mockRestore();
+      listRuns.mockRestore();
+    }
   });
 
   test('loads state without touching localStorage', async () => {

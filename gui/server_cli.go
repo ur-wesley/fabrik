@@ -1,0 +1,684 @@
+//go:build headless
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/mdp/qrterminal/v3"
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
+)
+
+const (
+	allowedNetsHint = "allowed networks: loopback, Tailscale 100.64.0.0/10 (fd7a:115c:a1e0::/48), " +
+		"10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7"
+)
+
+// cliOut and cliErr receive CLI output. Tests replace them.
+//
+//nolint:gochecknoglobals // process-wide CLI streams, swapped by tests.
+var (
+	cliOut io.Writer = os.Stdout
+	cliErr io.Writer = os.Stderr
+)
+
+const serverUsage = `usage: fabrik-server <command> [flags]
+
+commands:
+  start [--addr ip[:port]] [--root dir]... [--no-terminal]
+        run the remote server in the foreground; without a port, a random
+        free port is chosen at first start and saved (see status)
+  pair [--preset full|work|view]
+        create a pair code (default work) and print the link and QR
+  devices list         list paired devices
+  devices permissions <id|name> [--preset full|work|view] [--allow cap,...]
+        [--deny cap,...] [--projects all|<abs path>,...]
+        change a paired device's permissions and print them
+  devices revoke <id>  revoke a paired device
+  cert rotate          replace the server certificate (devices must re-pair)
+  status               show config, fingerprint, engine state and device count
+  service install      install a per-user service that runs "start" at login
+  service uninstall    remove that service
+  version              print the Fabrik version
+`
+
+// runServerCLI runs one fabrik-server subcommand and returns the process exit code.
+func runServerCLI(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprint(cliErr, serverUsage)
+		return 2
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "start":
+		return runStart(context.Background(), rest)
+	case "pair":
+		return cmdPair(rest)
+	case "devices":
+		return cmdDevices(rest)
+	case "cert":
+		return cmdCert(rest)
+	case "status":
+		return cmdStatus()
+	case "service":
+		return cmdService(rest)
+	case "version":
+		fmt.Fprintln(cliOut, GetAppVersion())
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprint(cliOut, serverUsage)
+		return 0
+	default:
+		fmt.Fprintf(cliErr, "fabrik-server: unknown command %q\n", args[0])
+		fmt.Fprint(cliErr, serverUsage)
+		return 2
+	}
+}
+
+// stringList collects a repeatable string flag.
+type stringList []string
+
+func (s *stringList) String() string     { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
+
+// runStart runs the server in the foreground until parent is done or SIGINT/SIGTERM arrives.
+func runStart(parent context.Context, args []string) int {
+	fs := flag.NewFlagSet("start", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	addrFlag := fs.String("addr", "", "ip or ip:port to listen on (loopback, Tailscale or private LAN); "+
+		"without a port a random one is chosen at first start")
+	var roots stringList
+	fs.Var(&roots, "root", "folder remote paths must stay inside (repeatable)")
+	noTerminal := fs.Bool("no-terminal", false, "disable the terminal service for remote clients")
+	terminal := fs.Bool("terminal", false, "enable the terminal service for remote clients (overrides config)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *terminal && *noTerminal {
+		fmt.Fprintln(cliErr, "fabrik-server: --terminal and --no-terminal are mutually exclusive")
+		return 2
+	}
+
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return fail(err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return fail(err)
+	}
+	if *addrFlag != "" {
+		if err := remoteserver.ValidateListenAddr(*addrFlag); err != nil {
+			return fail(fmt.Errorf("%w; %s", err, allowedNetsHint))
+		}
+		cfg.Addr = remoteserver.KeepSavedPort(cfg.Addr, *addrFlag)
+	}
+	if len(roots) > 0 {
+		cfg.Roots = roots
+	}
+	for i, r := range cfg.Roots {
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			return fail(fmt.Errorf("root %q: %w", r, err))
+		}
+		cfg.Roots[i] = abs
+	}
+	if *terminal {
+		cfg.Terminal = true
+	}
+	if *noTerminal {
+		cfg.Terminal = false
+	}
+	if cfg.Addr == "" {
+		detectCtx, cancel := context.WithTimeout(parent, 5*time.Second)
+		ip, err := remoteserver.DetectTailscaleIP(detectCtx)
+		cancel()
+		if err != nil {
+			return fail(errors.New("no --addr given and Tailscale not found; pass --addr <LAN-or-Tailscale-IP>"))
+		}
+		cfg.Addr = ip // a bare IP: the port is chosen and saved at first start
+	}
+	if err := remoteserver.ValidateListenAddr(cfg.Addr); err != nil {
+		return fail(fmt.Errorf("%w; %s", err, allowedNetsHint))
+	}
+	if len(cfg.Roots) == 0 {
+		return fail(errors.New("no roots configured; pass --root <dir>"))
+	}
+	if err := validateSharedRoots(cfg.Roots); err != nil {
+		return fail(err)
+	}
+	release, holder, err := remoteserver.AcquireEngineLock(dir, "server")
+	if errors.Is(err, remoteserver.ErrEngineLocked) {
+		fmt.Fprintf(cliErr, "another Fabrik engine is running (kind=%s pid=%d since %s); stop it first\n",
+			holder.Kind, holder.PID, holder.Since.Local().Format(time.DateTime))
+		return 1
+	}
+	if err != nil {
+		return fail(err)
+	}
+	defer release()
+	// Saved only while this process holds the engine lock, so a refused second start leaves config.yaml alone.
+	if err := remoteserver.SaveConfig(dir, cfg); err != nil {
+		return fail(err)
+	}
+
+	root := cfg.Roots[0]
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fail(fmt.Errorf("create root: %w", err))
+	}
+	if err := os.Chdir(root); err != nil {
+		return fail(fmt.Errorf("enter root: %w", err))
+	}
+
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	hub := events.NewHub(nil)
+	fan := events.NewMulti()
+	hub.Set(fan)
+	core := newCoreServices(ctx, hub, GetAppVersion())
+
+	if n, err := canvasapi.SchedulerRecoverOrphans(); err != nil {
+		log.Printf("recover orphaned runs: %v", err)
+	} else if n > 0 {
+		log.Printf("recovered %d orphaned run(s)", n)
+	}
+	canvasapi.SetFlowNotifyHandler(func(ev canvasapi.WorkflowNotifyEvent) {
+		hub.Emit(CanvasEventFlowNotify, ev)
+		log.Printf("flow: %s: %s", ev.Title, ev.Message)
+	})
+	if err := canvasapi.CanvasStartFlowTriggerManager(ctx, "server", 0); err != nil {
+		log.Printf("flow trigger manager: %v", err)
+	}
+
+	srv, cleanup, err := startRemoteServer(ctx, core, fan, GetAppVersion(), dir, nil, cfg)
+	if err != nil {
+		shutdownEngine(core, release)
+		return fail(fmt.Errorf("start remote server: %w", err))
+	}
+	if _, _, persist, err := remoteserver.ResolveListenAddr(cfg.Addr); err == nil && persist {
+		// The server picked a random port; save it so the next start reuses it.
+		cfg.Addr = srv.Addr()
+		if err := remoteserver.SaveConfig(dir, cfg); err != nil {
+			cleanup()
+			shutdownEngine(core, release)
+			return fail(fmt.Errorf("save chosen port: %w", err))
+		}
+	}
+	fmt.Fprintf(cliOut, "Fabrik server listening on %s\n", srv.URL())
+	fmt.Fprintf(cliOut, "Fingerprint: %s\n", srv.Fingerprint())
+	fmt.Fprintln(cliOut, "Run `fabrik-server pair` in another terminal to pair a device.")
+
+	<-ctx.Done()
+	fmt.Fprintln(cliOut, "shutting down")
+	cleanup()
+	shutdownEngine(core, release)
+	return 0
+}
+
+// shutdownEngine stops the core services, flow triggers and scheduler, then releases the engine lock.
+func shutdownEngine(core *coreServices, release func()) {
+	core.shutdown()
+	canvasapi.CanvasStopFlowTriggerManager()
+	canvasapi.Shutdown()
+	release()
+}
+
+func fail(err error) int {
+	fmt.Fprintf(cliErr, "fabrik-server: %v\n", err)
+	return 1
+}
+
+// cmdPair creates a pair code and prints the link, a plain block and a QR code. The device that redeems the
+// code gets the chosen preset, work by default.
+func cmdPair(args []string) int {
+	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	preset := fs.String("preset", "work", "permissions the device gets: full, work or view")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	perms, err := remoteserver.PresetPermissions(*preset)
+	if err != nil {
+		return fail(err)
+	}
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return fail(err)
+	}
+	if cfg.Addr == "" {
+		return fail(errors.New("no address configured; run fabrik-server start --addr ... first"))
+	}
+	// Refuse before any cert or pair code is written: a bare address has no port to put in the link.
+	if _, _, persist, err := remoteserver.ResolveListenAddr(cfg.Addr); err != nil {
+		return fail(err)
+	} else if persist {
+		return fail(errors.New("no port chosen yet; run fabrik-server start first"))
+	}
+	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHosts(cfg.Addr))
+	if err != nil {
+		return fail(err)
+	}
+	code, expires, err := remoteserver.OpenPairCodes(dir).Create(time.Now(), perms)
+	if err != nil {
+		return fail(err)
+	}
+	wssURL := "wss://" + cfg.Addr
+	link := remoteserver.BuildPairLink(wssURL, fp, code)
+
+	if release, _, err := remoteserver.AcquireEngineLock(dir, "server"); err == nil {
+		release()
+		fmt.Fprintln(cliErr, "warning: fabrik-server is not running; the code works once you start it")
+	}
+
+	fmt.Fprintf(cliOut, "Pair link:   %s\n\n", link)
+	fmt.Fprintf(cliOut, "URL:         %s\n", wssURL)
+	fmt.Fprintf(cliOut, "Fingerprint: %s\n", fp)
+	fmt.Fprintf(cliOut, "Code:        %s\n", code)
+	fmt.Fprintf(cliOut, "Expires:     %s (single use)\n\n", expires.Local().Format(time.DateTime))
+	qrterminal.GenerateHalfBlock(link, qrterminal.L, cliOut)
+	return 0
+}
+
+func cmdDevices(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server devices list | devices permissions <id|name> | devices revoke <id>")
+		return 2
+	}
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		return fail(err)
+	}
+	switch args[0] {
+	case "permissions":
+		cfg, err := remoteserver.LoadConfig(dir)
+		if err != nil {
+			return fail(err)
+		}
+		return cmdDevicePermissions(store, cfg.Roots, args[1:])
+	case "list":
+		devices := store.List()
+		if len(devices) == 0 {
+			fmt.Fprintln(cliOut, "no paired devices")
+			return 0
+		}
+		tw := tabwriter.NewWriter(cliOut, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tNAME\tCREATED\tLAST SEEN\tLAST IP")
+		for _, d := range devices {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name,
+				d.CreatedAt.Local().Format(time.DateTime), formatSeen(d.LastSeenAt), d.LastIP)
+		}
+		_ = tw.Flush()
+		return 0
+	case "revoke":
+		if len(args) != 2 {
+			fmt.Fprintln(cliErr, "usage: fabrik-server devices revoke <id>")
+			return 2
+		}
+		if err := store.Revoke(args[1]); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(cliOut, "revoked %s\n", args[1])
+		return 0
+	default:
+		fmt.Fprintf(cliErr, "fabrik-server: unknown devices command %q\n", args[0])
+		return 2
+	}
+}
+
+// cmdDevicePermissions changes one device's permissions and prints the result. The device is named by ID or by
+// an exact, case-insensitive name. Flags apply in order: --preset replaces the permissions, then --allow adds
+// capabilities, --deny removes them, and --projects sets the projects. Without flags it only prints.
+func cmdDevicePermissions(store *remoteserver.DeviceStore, roots []string, args []string) int {
+	const usage = "usage: fabrik-server devices permissions <id|name> [--preset full|work|view] " +
+		"[--allow cap,...] [--deny cap,...] [--projects all|<abs path>,...]"
+	fs := flag.NewFlagSet("devices permissions", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	preset := fs.String("preset", "", "replace the permissions with a preset: full, work or view")
+	allow := fs.String("allow", "", "capabilities to add, comma-separated")
+	deny := fs.String("deny", "", "capabilities to remove, comma-separated")
+	projects := fs.String("projects", "", "all, or comma-separated absolute project paths")
+	// The flag package stops at the first non-flag, so the device may come before or after the flags.
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() == 0 {
+		fmt.Fprintln(cliErr, usage)
+		return 2
+	}
+	ref := fs.Arg(0)
+	if err := fs.Parse(fs.Args()[1:]); err != nil {
+		return 2
+	}
+
+	devices := store.List()
+	id, err := resolveDeviceRef(devices, ref)
+	if err != nil {
+		return fail(err)
+	}
+	var perms remoteserver.Permissions
+	for _, d := range devices {
+		if d.ID == id {
+			perms = d.Permissions
+		}
+	}
+
+	if *preset != "" {
+		if perms, err = remoteserver.PresetPermissions(*preset); err != nil {
+			return fail(err)
+		}
+	}
+	for _, c := range splitList(*allow) {
+		perms.Caps = append(perms.Caps, remoteserver.Capability(c))
+	}
+	if *deny != "" {
+		drop := make(map[remoteserver.Capability]bool)
+		for _, c := range splitList(*deny) {
+			drop[remoteserver.Capability(c)] = true
+		}
+		perms.Caps = slices.DeleteFunc(slices.Clone(perms.Caps), func(c remoteserver.Capability) bool { return drop[c] })
+	}
+	if *projects != "" {
+		if *projects == "all" {
+			perms.AllProjects, perms.Projects = true, nil
+		} else {
+			list := splitList(*projects)
+			if len(list) == 0 {
+				return fail(errors.New("--projects needs all or at least one project path"))
+			}
+			// A project outside the shared folders is never reachable, so it is refused rather than stored.
+			for _, p := range list {
+				if !remoteserver.RootsContain(roots, p) {
+					return fail(fmt.Errorf("project %s is outside the shared folders", p))
+				}
+			}
+			perms.AllProjects, perms.Projects = false, list
+		}
+	}
+
+	updated, err := store.SetPermissions(id, perms)
+	if err != nil {
+		return fail(err)
+	}
+	printPermissions(updated.Permissions)
+	return 0
+}
+
+// resolveDeviceRef returns the ID of the device named by ref: an exact ID, or an exact case-insensitive name
+// that matches one device. An ambiguous name is an error that lists the matches.
+func resolveDeviceRef(devices []remoteserver.PublicDevice, ref string) (string, error) {
+	for _, d := range devices {
+		if d.ID == ref {
+			return d.ID, nil
+		}
+	}
+	var matches []remoteserver.PublicDevice
+	for _, d := range devices {
+		if strings.EqualFold(d.Name, ref) {
+			matches = append(matches, d)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("%w: %s", remoteserver.ErrUnknownDevice, ref)
+	case 1:
+		return matches[0].ID, nil
+	default:
+		listed := make([]string, 0, len(matches))
+		for _, d := range matches {
+			listed = append(listed, fmt.Sprintf("%s (%s)", d.ID, d.Name))
+		}
+		return "", fmt.Errorf("device name %q is ambiguous: %s; use the device id", ref, strings.Join(listed, ", "))
+	}
+}
+
+// printPermissions prints one line each for the preset, the projects and the capabilities.
+func printPermissions(p remoteserver.Permissions) {
+	projects := "all"
+	if !p.AllProjects {
+		projects = strings.Join(p.Projects, ", ")
+	}
+	caps := make([]string, 0, len(p.Caps))
+	for _, c := range p.Caps {
+		caps = append(caps, string(c))
+	}
+	fmt.Fprintf(cliOut, "%-13s%s\n", "Preset:", p.Preset)
+	fmt.Fprintf(cliOut, "%-13s%s\n", "Projects:", projects)
+	fmt.Fprintf(cliOut, "%-13s%s\n", "Caps:", strings.Join(caps, ", "))
+}
+
+// splitList splits a comma-separated flag value, trimming spaces and dropping empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func formatSeen(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.Local().Format(time.DateTime)
+}
+
+func cmdCert(args []string) int {
+	if len(args) != 1 || args[0] != "rotate" {
+		fmt.Fprintln(cliErr, "usage: fabrik-server cert rotate")
+		return 2
+	}
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return fail(err)
+	}
+	fp, err := remoteserver.RotateCert(dir, certHosts(cfg.Addr))
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(cliOut, "New fingerprint: %s\n", fp)
+	fmt.Fprintln(cliErr, "warning: every paired device must re-pair; restart a running server to use the new certificate")
+	return 0
+}
+
+func cmdStatus() int {
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return fail(err)
+	}
+	fp, err := existingFingerprint(dir)
+	if err != nil {
+		return fail(err)
+	}
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		return fail(err)
+	}
+
+	fmt.Fprintf(cliOut, "Data dir:    %s\n", dir)
+	fmt.Fprintf(cliOut, "Address:     %s\n", addressLine(cfg.Addr))
+	fmt.Fprintf(cliOut, "Roots:       %s\n", valueOr(strings.Join(cfg.Roots, ", "), "(none)"))
+	fmt.Fprintf(cliOut, "Terminal:    %t\n", cfg.Terminal)
+	fmt.Fprintf(cliOut, "Fingerprint: %s\n", fp)
+	fmt.Fprintf(cliOut, "Engine:      %s\n", engineState(dir))
+	fmt.Fprintf(cliOut, "Devices:     %d\n", len(store.List()))
+	return 0
+}
+
+// existingFingerprint returns the certificate fingerprint without creating a
+// certificate. It returns a placeholder when cert.pem does not exist yet.
+func existingFingerprint(dir string) (string, error) {
+	_, err := os.Stat(filepath.Join(dir, "cert.pem"))
+	if os.IsNotExist(err) {
+		return "(not created yet — run start)", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("stat certificate: %w", err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return "", err
+	}
+	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHosts(cfg.Addr))
+	return fp, err
+}
+
+// certHosts returns the host from addr as the certificate SAN list, or nil.
+func certHosts(addr string) []string {
+	host, _, _, err := remoteserver.ResolveListenAddr(addr)
+	if err != nil || host == "" {
+		return nil
+	}
+	return []string{host}
+}
+
+// engineState reports whether an engine holds the lock in dir and who it is.
+func engineState(dir string) string {
+	release, holder, err := remoteserver.AcquireEngineLock(dir, "server")
+	if err == nil {
+		release()
+		return "not running"
+	}
+	if errors.Is(err, remoteserver.ErrEngineLocked) {
+		return fmt.Sprintf("running (kind=%s pid=%d since %s)", holder.Kind, holder.PID,
+			holder.Since.Local().Format(time.DateTime))
+	}
+	return fmt.Sprintf("unknown (%v)", err)
+}
+
+// addressLine describes the configured address. A bare IP has no port until the first start.
+func addressLine(addr string) string {
+	if _, _, persist, err := remoteserver.ResolveListenAddr(addr); err == nil && persist {
+		return addr + " (port chosen at first start)"
+	}
+	return valueOr(addr, "(not configured)")
+}
+
+func valueOr(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+func cmdService(args []string) int {
+	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
+		fmt.Fprintln(cliErr, "usage: fabrik-server service install | service uninstall")
+		return 2
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(fmt.Errorf("locate executable: %w", err))
+	}
+	goos := runtime.GOOS
+	path, content, err := remoteserver.ServiceUnit(goos, exe, []string{"start"})
+	if err != nil {
+		return fail(err)
+	}
+
+	if args[0] == "uninstall" {
+		return serviceUninstall(goos, path)
+	}
+	if path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return fail(fmt.Errorf("write %s: %w", path, err))
+		}
+		fmt.Fprintf(cliOut, "wrote %s\n", path)
+	}
+	cmds, err := remoteserver.ServiceInstallCommands(goos, exe, path)
+	if err != nil {
+		return fail(err)
+	}
+	pre, err := remoteserver.ServicePreInstallCommands(goos, path)
+	if err != nil {
+		return fail(err)
+	}
+	for _, c := range pre {
+		// Best effort: the service may not be loaded yet, which is fine.
+		_ = exec.Command(c[0], c[1:]...).Run()
+	}
+	if code := runCommands(cmds); code != 0 {
+		return code
+	}
+	if goos == "linux" {
+		fmt.Fprintln(cliOut, "to keep it running after logout, run: loginctl enable-linger $USER")
+	}
+	return 0
+}
+
+// serviceUninstall stops and deregisters the service, then removes its unit file.
+// Failing commands (for example, the service was never installed) are reported
+// and skipped.
+func serviceUninstall(goos, path string) int {
+	cmds, err := remoteserver.ServiceUninstallCommands(goos, path)
+	if err != nil {
+		return fail(err)
+	}
+	for _, c := range cmds {
+		fmt.Fprintf(cliOut, "running: %s\n", strings.Join(c, " "))
+		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
+			fmt.Fprintf(cliErr, "warning: %v: %s\n", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if path != "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fail(fmt.Errorf("remove %s: %w", path, err))
+		}
+		fmt.Fprintf(cliOut, "removed %s\n", path)
+	}
+	return 0
+}
+
+// runCommands runs each argv in order, printing it first. It stops at the first failure.
+func runCommands(cmds [][]string) int {
+	for _, c := range cmds {
+		fmt.Fprintf(cliOut, "running: %s\n", strings.Join(c, " "))
+		out, err := exec.Command(c[0], c[1:]...).CombinedOutput()
+		if err != nil {
+			fmt.Fprintf(cliErr, "fabrik-server: %v: %s\n", err, strings.TrimSpace(string(out)))
+			return 1
+		}
+	}
+	return 0
+}

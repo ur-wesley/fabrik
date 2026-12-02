@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import { localOnly } from '../../lib/local-only';
 import { DiffReviewPanel } from '../../components/diff-inspector/diff-fullscreen-dialog';
 import { LatticeWorkspace } from '../../components/lattice';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
@@ -63,10 +65,12 @@ export function OverviewView(): JSX.Element {
                   </p>
                 </div>
                 <div class="flex items-center gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => ctrl.handleBrowseFolder()}>
-                    <span class="i-mdi-folder-open-outline size-4" aria-hidden="true" />
-                    <span>Browse Folder</span>
-                  </Button>
+                  <Show when={isLocalEnv()}>
+                    <Button variant="secondary" size="sm" onClick={() => ctrl.handleBrowseFolder()}>
+                      <span class="i-mdi-folder-open-outline size-4" aria-hidden="true" />
+                      <span>Browse Folder</span>
+                    </Button>
+                  </Show>
                   <Button variant="primary" size="sm" onClick={() => ctrl.actions.setPicker(true)}>
                     <span class="i-mdi-magnify size-4" aria-hidden="true" />
                     <span>{openProjectLabel()}</span>
@@ -230,8 +234,8 @@ export function OverviewView(): JSX.Element {
         defaultScope="working"
         hasJob={false}
         onOpenFile={(ref) => ctrl.handleOpenFile(ref)}
-        onRevealInExplorer={(ref) => void ctrl.actions.revealFileInExplorer(ref)}
-        onOpenInEditor={(ref) => void ctrl.actions.openFileInExternalEditor(ref)}
+        onRevealInExplorer={localOnly((ref: string) => void ctrl.actions.revealFileInExplorer(ref))}
+        onOpenInEditor={localOnly((ref: string) => void ctrl.actions.openFileInExternalEditor(ref))}
       />
     </div>
   );

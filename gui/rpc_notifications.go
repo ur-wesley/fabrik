@@ -1,3 +1,5 @@
+//go:build !headless
+
 package main
 
 import "github.com/ur-wesley/fabrik/cli/canvasapi"

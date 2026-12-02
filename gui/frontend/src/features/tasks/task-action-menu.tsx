@@ -28,6 +28,8 @@ import {
   type TaskMenuEntry,
   type TaskTableActions,
 } from './task-menu-model';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface TaskMenuProps {
   readonly issue: Issue;
@@ -83,6 +85,7 @@ const DROPDOWN_MENU_COMPONENTS: MenuComponentSet = {
 };
 
 function renderTaskMenuEntries(props: TaskMenuProps, components: MenuComponentSet): JSX.Element {
+  const perms = useRemotePermissions();
   const entries = (): readonly TaskMenuEntry[] =>
     buildTaskMenuEntries(
       {
@@ -131,7 +134,7 @@ function renderTaskMenuEntries(props: TaskMenuProps, components: MenuComponentSe
                     {(opt) => (
                       <components.Item
                         iconClass={opt.current ? 'i-mdi-check' : opt.iconClass}
-                        disabled={opt.current}
+                        disabled={opt.current || !perms.can(Capability.CapEdit)}
                         onSelect={() => submenu().onSelectStatus(opt.status)}
                       >
                         {opt.label}

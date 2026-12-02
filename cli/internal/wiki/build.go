@@ -131,6 +131,10 @@ func (r *buildRun) emitEvent(ev BuildProgressEvent) {
 		return
 	}
 	ev.RunID = r.opts.RunID
+	ev.Mode = "deterministic"
+	if r.useAI {
+		ev.Mode = "ai"
+	}
 	ev.RepoPath = r.root
 	ev.Provider = r.opts.Provider
 	ev.Model = r.opts.Model

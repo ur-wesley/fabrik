@@ -31,6 +31,12 @@ func (s *TerminalService) Buffer(sessionID string) (string, error) {
 	return s.mgr.Buffer(sessionID)
 }
 
+// BufferSnapshot returns the replay buffer and the sequence number of its last chunk.
+func (s *TerminalService) BufferSnapshot(sessionID string) (TerminalBufferSnapshot, error) {
+	snap, err := s.mgr.BufferSnapshot(sessionID)
+	return TerminalBufferSnapshot(snap), err
+}
+
 func (s *TerminalService) SendSignal(sessionID, signal string) error {
 	return s.mgr.SendSignal(sessionID, signal)
 }

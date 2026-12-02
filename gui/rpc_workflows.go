@@ -34,13 +34,18 @@ func (s *WorkflowService) Save(
 ) (canvasapi.CanvasWorkflow, error) {
 	w, err := canvasapi.CanvasSaveWorkflow(projectID, repoRoot, def, scope)
 	if err == nil {
+		_ = canvasapi.CanvasReloadFlowTriggers()
 		s.emit.Emit(CanvasEventWorkflowUpdated, w)
 	}
 	return w, err
 }
 
 func (s *WorkflowService) Delete(id string) error {
-	return canvasapi.CanvasDeleteWorkflow(id)
+	err := canvasapi.CanvasDeleteWorkflow(id)
+	if err == nil {
+		_ = canvasapi.CanvasReloadFlowTriggers()
+	}
+	return err
 }
 
 func (s *WorkflowService) DiscoverMCPConnectors(repoPath string) ([]canvasapi.DiscoveredMCPServer, error) {
@@ -86,7 +91,59 @@ func (s *WorkflowService) CompleteSandboxStep(result canvasapi.SandboxExecResult
 }
 
 func (s *WorkflowService) SyncRepoFlows(repoRoot, projectID string) ([]canvasapi.CanvasWorkflow, error) {
-	return canvasapi.CanvasSyncRepoFlows(repoRoot, projectID)
+	list, err := canvasapi.CanvasSyncRepoFlows(repoRoot, projectID)
+	if err == nil {
+		_ = canvasapi.CanvasReloadFlowTriggers()
+	}
+	return list, err
+}
+
+func (s *WorkflowService) SetEnabled(id string, enabled bool) (canvasapi.CanvasWorkflow, error) {
+	w, err := canvasapi.CanvasSetWorkflowEnabled(id, enabled)
+	if err == nil {
+		s.emit.Emit(CanvasEventWorkflowUpdated, w)
+	}
+	return w, err
+}
+
+func (s *WorkflowService) ToYAML(def canvasapi.FlowPresetDefinition) (string, error) {
+	return canvasapi.CanvasWorkflowToYAML(def)
+}
+
+func (s *WorkflowService) ParseYAML(raw string) (canvasapi.FlowPresetDefinition, error) {
+	return canvasapi.CanvasParseWorkflowYAML(raw)
+}
+
+func (s *WorkflowService) PreviewCron(expr, tz string, count int) ([]string, error) {
+	return canvasapi.CanvasPreviewCron(expr, tz, count)
+}
+
+func (s *WorkflowService) TriggerStatus(repoPath string) (canvasapi.FlowTriggerStatus, error) {
+	return canvasapi.CanvasFlowTriggerStatus(repoPath)
+}
+
+func (s *WorkflowService) ListTriggerEvents(workflowID string, limit int) ([]canvasapi.WorkflowTriggerEventRecord, error) {
+	return canvasapi.CanvasListTriggerEvents(workflowID, limit)
+}
+
+func (s *WorkflowService) TestFireTrigger(workflowID, nodeID, repoPath, payloadJSON string) (canvasapi.FlowStartResult, error) {
+	res, err := canvasapi.CanvasTestFireTrigger(workflowID, nodeID, repoPath, payloadJSON)
+	if err == nil {
+		s.emit.Emit(CanvasEventWorkflowUpdated, res.Run)
+	}
+	return res, err
+}
+
+func (s *WorkflowService) InstallGitHooks(repoPath string) (canvasapi.GitHooksStatus, error) {
+	return canvasapi.CanvasInstallGitHooks(repoPath)
+}
+
+func (s *WorkflowService) UninstallGitHooks(repoPath string) (canvasapi.GitHooksStatus, error) {
+	return canvasapi.CanvasUninstallGitHooks(repoPath)
+}
+
+func (s *WorkflowService) GitHooksStatus(repoPath string) (canvasapi.GitHooksStatus, error) {
+	return canvasapi.CanvasGitHooksStatus(repoPath)
 }
 
 func (s *WorkflowService) ListRuns(workflowID string, limit int) ([]canvasapi.CanvasWorkflowRun, error) {
@@ -95,6 +152,11 @@ func (s *WorkflowService) ListRuns(workflowID string, limit int) ([]canvasapi.Ca
 
 func (s *WorkflowService) ListStepRuns(runID string) ([]canvasapi.CanvasWorkflowStepRun, error) {
 	return canvasapi.CanvasListWorkflowStepRuns(runID)
+}
+
+// ListActiveRuns returns the flow runs, in every workflow, that are queued, running, or waiting for a human.
+func (s *WorkflowService) ListActiveRuns() ([]canvasapi.CanvasWorkflowRun, error) {
+	return canvasapi.CanvasListActiveWorkflowRuns()
 }
 
 func (s *WorkflowService) UnkernelCacheDir() (string, error) {

@@ -1,0 +1,663 @@
+//go:build headless
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
+)
+
+// captureCLI redirects CLI output to buffers for the duration of the test.
+func captureCLI(t *testing.T) (out, errOut *bytes.Buffer) {
+	t.Helper()
+	out, errOut = &bytes.Buffer{}, &bytes.Buffer{}
+	prevOut, prevErr := cliOut, cliErr
+	cliOut, cliErr = out, errOut
+	t.Cleanup(func() { cliOut, cliErr = prevOut, prevErr })
+	return out, errOut
+}
+
+// setupServerCLI isolates engine state in a temp dir and returns the server dir.
+func setupServerCLI(t *testing.T) string {
+	t.Helper()
+	isolateEngineState(t)
+	dir, err := serverDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestServerCLIPairWithoutServer(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:  "127.0.0.1:7420",
+		Roots: []string{t.TempDir()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"pair"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	got := out.String()
+	for _, want := range []string{"fabrik://pair?", "fbk-", "wss://127.0.0.1:7420", "Fingerprint:"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("pair output missing %q:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(errOut.String(), "not running") {
+		t.Fatalf("pair should warn on stderr that the server is not running:\n%s", errOut.String())
+	}
+}
+
+func TestServerCLIPairWithoutAddrFails(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"pair"}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "no address configured") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIStartRejectsPublicAddr(t *testing.T) {
+	setupServerCLI(t)
+	_, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"start", "--addr", "0.0.0.0:7420"}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "allowed networks") {
+		t.Fatalf("stderr should name the allowed networks:\n%s", errOut.String())
+	}
+}
+
+func TestServerCLIStartRunsUntilContextDone(t *testing.T) {
+	setupServerCLI(t)
+	out, errOut := captureCLI(t)
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	root := t.TempDir()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	code := runStart(ctx, []string{"--addr", "127.0.0.1:" + strconv.Itoa(port), "--root", root})
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "Fabrik server listening on wss://127.0.0.1:") {
+		t.Fatalf("start output missing URL:\n%s", got)
+	}
+	if !strings.Contains(got, "Fingerprint:") {
+		t.Fatalf("start output missing fingerprint:\n%s", got)
+	}
+	wd, _ := os.Getwd()
+	if !sameDir(wd, root) {
+		t.Fatalf("working dir = %q, want root %q", wd, root)
+	}
+}
+
+func TestServerCLIDevicesListEmpty(t *testing.T) {
+	setupServerCLI(t)
+	out, _ := captureCLI(t)
+
+	if code := runServerCLI([]string{"devices", "list"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if !strings.Contains(out.String(), "no paired devices") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestServerCLIDevicesRevokeUnknown(t *testing.T) {
+	setupServerCLI(t)
+	_, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"devices", "revoke", "nope"}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "unknown device") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIStatusNotRunning(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := captureCLI(t)
+
+	if code := runServerCLI([]string{"status"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	got := out.String()
+	for _, want := range []string{"Fingerprint:", "not running", "Devices:     0"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("status missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestServerCLIVersion(t *testing.T) {
+	out, _ := captureCLI(t)
+	if code := runServerCLI([]string{"version"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if strings.TrimSpace(out.String()) != GetAppVersion() {
+		t.Fatalf("version output = %q, want %q", out.String(), GetAppVersion())
+	}
+}
+
+func TestServerCLIUnknownCommandExits2(t *testing.T) {
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"bogus"}); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "usage: fabrik-server") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func sameDir(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return strings.EqualFold(filepath.Clean(ra), filepath.Clean(rb))
+}
+
+func TestServerCLIStartTerminalFlagsConflict(t *testing.T) {
+	setupServerCLI(t)
+	_, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"start", "--terminal", "--no-terminal"}); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "mutually exclusive") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIStartTerminalFlagOverridesConfig(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Terminal: false}); err != nil {
+		t.Fatal(err)
+	}
+	captureCLI(t)
+	root := t.TempDir()
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// runStart changes cwd into the root; restore it before the temp dir is removed.
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1:" + strconv.Itoa(port), "--terminal", "--root", root}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Terminal {
+		t.Fatal("--terminal should be saved to config")
+	}
+}
+
+func TestServerCLIStartMakesRootsAbsolute(t *testing.T) {
+	dir := setupServerCLI(t)
+	base := t.TempDir()
+	t.Chdir(base)
+	captureCLI(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1:" + strconv.Itoa(port), "--root", "projects"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Roots) != 1 || !filepath.IsAbs(cfg.Roots[0]) {
+		t.Fatalf("saved roots = %v, want one absolute path", cfg.Roots)
+	}
+	if !sameDir(cfg.Roots[0], filepath.Join(base, "projects")) {
+		t.Fatalf("saved root = %q, want %q", cfg.Roots[0], filepath.Join(base, "projects"))
+	}
+}
+
+func TestServerCLIStatusDoesNotCreateCert(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := captureCLI(t)
+
+	if code := runServerCLI([]string{"status"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if !strings.Contains(out.String(), "Fingerprint: (not created yet — run start)") {
+		t.Fatalf("status output = %s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cert.pem")); !os.IsNotExist(err) {
+		t.Fatalf("status must not create cert.pem (stat err = %v)", err)
+	}
+}
+
+func TestServerCLIStartRefusesRootContainingDataDir(t *testing.T) {
+	dir := setupServerCLI(t)
+	parent := filepath.Dir(filepath.Dir(dir)) // the Fabrik data dir is <parent>/<name>/server
+	captureCLI(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1:" + strconv.Itoa(port), "--root", parent}); code == 0 {
+		t.Fatal("start with a root containing the data dir exited 0, want refusal")
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range cfg.Roots {
+		if sameDir(r, parent) {
+			t.Fatalf("refused root %q was saved", r)
+		}
+	}
+}
+
+// addCLIDevice pairs a device into dir with the work preset, the way a code pairing does.
+func addCLIDevice(t *testing.T, dir, id, name string) {
+	t.Helper()
+	codes := remoteserver.OpenPairCodes(dir)
+	code, _, err := codes.Create(time.Now(), mustCLIPreset(t, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := codes.Redeem(code, name, id, "127.0.0.1", time.Now(), store); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustCLIPreset(t *testing.T, name string) remoteserver.Permissions {
+	t.Helper()
+	p, err := remoteserver.PresetPermissions(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestServerCLIDevicesPermissions(t *testing.T) {
+	dir := setupServerCLI(t)
+	addCLIDevice(t, dir, "dev-1", "Laptop")
+	out, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"devices", "permissions", "dev-1", "--preset", "view", "--allow", "chat"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	got := out.String()
+	for _, want := range []string{"Preset:      custom", "Projects:    all", "Caps:        view, chat"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("output missing %q:\n%s", want, got)
+		}
+	}
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := store.List()
+	if len(list) != 1 || list[0].Permissions.Preset != "custom" || cliCapsString(list[0].Permissions.Caps) != "view,chat" {
+		t.Fatalf("stored permissions = %+v, want custom view,chat", list)
+	}
+}
+
+func TestServerCLIDevicesPermissionsByNameAndAmbiguity(t *testing.T) {
+	dir := setupServerCLI(t)
+	addCLIDevice(t, dir, "dev-1", "Laptop")
+	out, _ := captureCLI(t)
+	if code := runServerCLI([]string{"devices", "permissions", "LAPTOP", "--preset", "full"}); code != 0 {
+		t.Fatalf("name lookup exit = %d", code)
+	}
+	if !strings.Contains(out.String(), "Preset:      full") {
+		t.Fatalf("output = %s", out.String())
+	}
+
+	addCLIDevice(t, dir, "dev-2", "laptop")
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"devices", "permissions", "Laptop", "--preset", "view"}); code != 1 {
+		t.Fatalf("ambiguous exit = %d, want 1", code)
+	}
+	for _, want := range []string{"ambiguous", "dev-1", "dev-2"} {
+		if !strings.Contains(errOut.String(), want) {
+			t.Fatalf("ambiguity error missing %q: %s", want, errOut.String())
+		}
+	}
+}
+
+func TestServerCLIDevicesPermissionsProjects(t *testing.T) {
+	dir := setupServerCLI(t)
+	shared := t.TempDir()
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{shared}}); err != nil {
+		t.Fatal(err)
+	}
+	addCLIDevice(t, dir, "dev-1", "Laptop")
+	project := filepath.Join(shared, "repo")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"devices", "permissions", "dev-1", "--projects", project}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "Projects:    "+project) {
+		t.Fatalf("output missing project path:\n%s", out.String())
+	}
+}
+
+// TestServerCLIDevicesPermissionsProjectOutsideRootsRejected: a project outside the shared folders is refused
+// with a clear error, and the stored permissions do not change.
+func TestServerCLIDevicesPermissionsProjectOutsideRootsRejected(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	addCLIDevice(t, dir, "dev-1", "Laptop")
+	outside := filepath.Join(t.TempDir(), "private")
+	_, errOut := captureCLI(t)
+
+	if code := runServerCLI([]string{"devices", "permissions", "dev-1", "--projects", outside}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "outside the shared folders") {
+		t.Fatalf("stderr = %q, want the outside-the-shared-folders error", errOut.String())
+	}
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := store.List()[0].Permissions; !p.AllProjects || len(p.Projects) != 0 {
+		t.Fatalf("permissions changed after a refused project: %+v", p)
+	}
+}
+
+func TestServerCLIDevicesPermissionsUnknownDevice(t *testing.T) {
+	setupServerCLI(t)
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"devices", "permissions", "nope", "--preset", "view"}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "unknown device") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIPairPreset(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"pair", "--preset", "view"}); code != 0 {
+		t.Fatalf("pair exit = %d, stderr = %s", code, errOut.String())
+	}
+	code := cliOutputValue(t, out.String(), "Code:")
+
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dev, err := remoteserver.OpenPairCodes(dir).Redeem(code, "Phone", "phone-1", "127.0.0.1", time.Now(), store)
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	if got := dev.EffectivePermissions().Preset; got != "view" {
+		t.Fatalf("redeemed preset = %q, want view", got)
+	}
+}
+
+func TestServerCLIPairDefaultsToWork(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := captureCLI(t)
+	if code := runServerCLI([]string{"pair"}); code != 0 {
+		t.Fatalf("pair exit = %d", code)
+	}
+	code := cliOutputValue(t, out.String(), "Code:")
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dev, err := remoteserver.OpenPairCodes(dir).Redeem(code, "Phone", "phone-2", "127.0.0.1", time.Now(), store)
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	if got := dev.EffectivePermissions().Preset; got != "work" {
+		t.Fatalf("redeemed preset = %q, want work", got)
+	}
+}
+
+func TestServerCLIPairRejectsUnknownPreset(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"pair", "--preset", "admin"}); code == 0 {
+		t.Fatal("pair with unknown preset exited 0")
+	}
+	if !strings.Contains(errOut.String(), "unknown permission preset") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+// cliOutputValue returns the value after label on the first output line that starts with it.
+func cliOutputValue(t *testing.T, output, label string) string {
+	t.Helper()
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(line, label) {
+			return strings.TrimSpace(strings.TrimPrefix(line, label))
+		}
+	}
+	t.Fatalf("output has no %q line:\n%s", label, output)
+	return ""
+}
+
+// cliCapsString joins capability ids with commas, the form the CLI tests compare against.
+func cliCapsString(caps []remoteserver.Capability) string {
+	parts := make([]string, len(caps))
+	for i, c := range caps {
+		parts[i] = string(c)
+	}
+	return strings.Join(parts, ",")
+}
+
+func TestServerCLIStartPersistsRandomPort(t *testing.T) {
+	dir := setupServerCLI(t)
+	out, errOut := captureCLI(t)
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1", "--root", t.TempDir()}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(cfg.Addr)
+	if err != nil || port == "" || port == "0" {
+		t.Fatalf("persisted addr = %q, want 127.0.0.1:<chosen port>", cfg.Addr)
+	}
+	if !strings.Contains(out.String(), "wss://127.0.0.1:"+port) {
+		t.Fatalf("start output does not show the chosen port %s:\n%s", port, out.String())
+	}
+}
+
+func TestServerCLIPairBareAddrNeedsStart(t *testing.T) {
+	dir := setupServerCLI(t)
+	_, errOut := captureCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runServerCLI([]string{"pair"}); code != 1 {
+		t.Fatalf("pair with no chosen port: exit = %d, want 1 (stderr %s)", code, errOut.String())
+	}
+}
+
+func TestServerCLIStartLockHeldKeepsConfig(t *testing.T) {
+	dir := setupServerCLI(t)
+	_, errOut := captureCLI(t)
+	root := t.TempDir()
+	saved := remoteserver.Config{Addr: "127.0.0.1:7431", Roots: []string{root}}
+	if err := remoteserver.SaveConfig(dir, saved); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another engine (here, a handle in this process) holds the lock.
+	release, _, err := remoteserver.AcquireEngineLock(dir, "server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1", "--root", root}); code == 0 {
+		t.Fatalf("start with the engine lock held should fail; stderr = %s", errOut.String())
+	}
+	after, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("config.yaml changed on a refused start:\nbefore: %s\nafter:  %s", before, after)
+	}
+}
+
+func TestServerCLIStartSameHostReusesSavedPort(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	root := t.TempDir()
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:" + strconv.Itoa(port), Roots: []string{root}}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if code := runStart(ctx, []string{"--addr", "127.0.0.1", "--root", root}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != "127.0.0.1:"+strconv.Itoa(port) {
+		t.Fatalf("saved addr = %q, want the saved port %d kept", cfg.Addr, port)
+	}
+}
+
+func TestServerCLIPairBareAddrWritesNothing(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	before := dirNames(t, dir)
+	if code := runServerCLI([]string{"pair"}); code != 1 {
+		t.Fatalf("pair with no chosen port: exit = %d, want 1", code)
+	}
+	if after := dirNames(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("refused pair wrote files: before %v, after %v", before, after)
+	}
+}
+
+// dirNames lists the entries of dir, sorted.
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}

@@ -38,8 +38,9 @@ export interface FileViewerPanelProps {
   readonly fileRef: string | null;
   readonly repoPath: string | null;
   readonly onClose: () => void;
-  readonly onRevealInExplorer: (fileRef: string) => void | Promise<void>;
-  readonly onOpenInEditor: (fileRef: string) => void | Promise<void>;
+  // Omitted on a remote environment, where the OS explorer and editor belong to another machine.
+  readonly onRevealInExplorer?: (fileRef: string) => void | Promise<void>;
+  readonly onOpenInEditor?: (fileRef: string) => void | Promise<void>;
 }
 
 export type FileViewerDialogProps = FileViewerPanelProps;
@@ -300,38 +301,45 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
               <span class="hidden sm:inline">{copied() ? 'Copied' : 'Copy'}</span>
             </IconButton>
 
-            <FastTip label="Reveal in OS Explorer" triggerClass="inline-flex shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                data-testid="file-viewer-explorer-btn"
-                onClick={() =>
-                  void local.onRevealInExplorer(displayPath() || (local.fileRef ?? ''))
-                }
-                class="gap-1.5 px-2.5 text-body font-medium text-fg"
-              >
-                <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
-                <span>Explorer</span>
-              </Button>
-            </FastTip>
+            <Show when={local.onRevealInExplorer !== undefined}>
+              <FastTip label="Reveal in OS Explorer" triggerClass="inline-flex shrink-0">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="file-viewer-explorer-btn"
+                  onClick={() =>
+                    void local.onRevealInExplorer?.(displayPath() || (local.fileRef ?? ''))
+                  }
+                  class="gap-1.5 px-2.5 text-body font-medium text-fg"
+                >
+                  <span class="i-mdi-folder-open-outline size-3.5" aria-hidden="true" />
+                  <span>Explorer</span>
+                </Button>
+              </FastTip>
+            </Show>
 
-            <FastTip label={`Open in ${currentEditorLabel()}`} triggerClass="inline-flex shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                data-testid="file-viewer-editor-btn"
-                onClick={() => void local.onOpenInEditor(targetRefWithLine())}
-                class="gap-1.5 bg-accent/15 px-2.5 text-body font-medium text-accent-text hover:bg-accent/25"
+            <Show when={local.onOpenInEditor !== undefined}>
+              <FastTip
+                label={`Open in ${currentEditorLabel()}`}
+                triggerClass="inline-flex shrink-0"
               >
-                <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
-                <span>Code Editor</span>
-              </Button>
-            </FastTip>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="file-viewer-editor-btn"
+                  onClick={() => void local.onOpenInEditor?.(targetRefWithLine())}
+                  class="gap-1.5 bg-accent/15 px-2.5 text-body font-medium text-accent-text hover:bg-accent/25"
+                >
+                  <span class="i-mdi-open-in-new size-3.5" aria-hidden="true" />
+                  <span>Code Editor</span>
+                </Button>
+              </FastTip>
+            </Show>
           </div>
         </div>
       </DockedPanelHeader>
 
-      <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-base">
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Show when={repo() === ''}>
           <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
             <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
@@ -381,14 +389,16 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                     <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-body text-muted">
                       <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
                       <p>Directory: {f().path}</p>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void local.onRevealInExplorer(f().path)}
-                      >
-                        <span class="i-mdi-folder-open-outline size-4" aria-hidden="true" />
-                        <span>Open in Explorer</span>
-                      </Button>
+                      <Show when={local.onRevealInExplorer !== undefined}>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void local.onRevealInExplorer?.(f().path)}
+                        >
+                          <span class="i-mdi-folder-open-outline size-4" aria-hidden="true" />
+                          <span>Open in Explorer</span>
+                        </Button>
+                      </Show>
                     </div>
                   }
                 >
@@ -409,8 +419,11 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                     cachePrefix="modal-file"
                     showMinimap={true}
                     onSelectLine={(line) => setSelectedLine(line)}
-                    onRevealInExplorer={() =>
-                      void local.onRevealInExplorer(displayPath() || (local.fileRef ?? ''))
+                    onRevealInExplorer={
+                      local.onRevealInExplorer === undefined
+                        ? undefined
+                        : () =>
+                            void local.onRevealInExplorer?.(displayPath() || (local.fileRef ?? ''))
                     }
                   />
                 </Show>

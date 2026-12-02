@@ -22,7 +22,6 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: true,
     screen: 'overview',
     settingsSection: 'workspace',
@@ -59,8 +58,6 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,
@@ -354,6 +351,39 @@ describe('VirtualizedCodeViewer', () => {
       expect(hasShikiColor).toBe(true);
     } finally {
       dispose();
+      host.remove();
+    }
+  });
+});
+
+describe('FileViewerDialog on a remote environment', () => {
+  test('hides Explorer and Code Editor when the caller omits the local handlers', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [fileRef, setFileRef] = createSignal<string | null>('src/example.ts:2');
+
+    const dispose = render(
+      () => (
+        <FileViewerDialog
+          fileRef={fileRef()}
+          repoPath="/srv/repo"
+          onClose={() => setFileRef(null)}
+        />
+      ),
+      host,
+    );
+
+    try {
+      await flushUi();
+      const dialog = document.body.querySelector('[data-testid="file-viewer-panel"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.querySelector('[data-testid="file-viewer-explorer-btn"]')).toBeNull();
+      expect(dialog?.querySelector('[data-testid="file-viewer-editor-btn"]')).toBeNull();
+      setFileRef(null);
+      await flushUi(20);
+    } finally {
+      dispose();
+      await flushUi(20);
       host.remove();
     }
   });

@@ -1,8 +1,14 @@
 import type { Accessor, Setter } from 'solid-js';
 import { api } from '../../lib/api';
-import type { TerminalPrefs, TerminalSessionInfo, TerminalTab } from '../../types/terminal';
+import {
+  MAX_TERMINAL_PANES,
+  type TerminalPrefs,
+  type TerminalSessionInfo,
+  type TerminalTab,
+} from '../../types/terminal';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
 import { groupRehydratedSessions } from './queries';
+import type { TerminalSessionMarkSets } from './actions';
 
 export interface DormantTabSpec {
   readonly repoPath: string;
@@ -17,35 +23,53 @@ export async function rehydrateTerminalSessions(opts: {
   readonly setTabsByRepo: Setter<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly setActiveTabIdByRepo: Setter<Readonly<Record<string, string>>>;
   readonly setSessionsById: Setter<Readonly<Record<string, TerminalSessionInfo>>>;
+  readonly marks: TerminalSessionMarkSets;
 }): Promise<void> {
   const res = await api.terminalList('');
   const liveList = res.isOk() ? res.value : [];
   const liveIds = new Set(liveList.map((s) => s.id));
+  if (res.isOk()) {
+    // Marks only matter for sessions that are still running on the engine.
+    for (const id of opts.marks.owned) {
+      if (!liveIds.has(id)) opts.marks.owned.delete(id);
+    }
+    for (const id of opts.marks.dismissed) {
+      if (!liveIds.has(id)) opts.marks.dismissed.delete(id);
+    }
+  }
 
   opts.setTabsByRepo((prev) => {
     let anyUpdated = false;
     const next: Record<string, readonly TerminalTab[]> = {};
     for (const [k, list] of Object.entries(prev)) {
-      const updatedList = list.map((tab) => {
+      const updatedList = list.flatMap((tab): TerminalTab[] => {
         const allLive = tab.panes.length > 0 && tab.panes.every((pid) => liveIds.has(pid));
         if (allLive) {
-          return tab;
+          return [tab];
         }
         anyUpdated = true;
-        const count = Math.max(1, Math.min(2, tab.panes.length));
+        if (tab.adopted === true) {
+          // An adopted session belongs to another GUI: when it is gone there is nothing to wake.
+          return [];
+        }
+        const count = Math.max(1, Math.min(MAX_TERMINAL_PANES, tab.panes.length));
         const dormantPanes = Array.from({ length: count }, (_, idx) => `dormant:${tab.id}:${idx}`);
         opts.dormantTabSpecs.set(tab.id, {
           repoPath: tab.repoPath,
           shellId: tab.shellId ?? '',
           paneCount: count,
         });
-        return {
-          ...tab,
-          panes: dormantPanes,
-          focusedSessionId: dormantPanes[0] ?? '',
-        };
+        return [
+          {
+            ...tab,
+            panes: dormantPanes,
+            focusedSessionId: dormantPanes[0] ?? '',
+          },
+        ];
       });
-      next[k] = updatedList;
+      if (updatedList.length > 0) {
+        next[k] = updatedList;
+      }
     }
     return anyUpdated ? next : prev;
   });
@@ -53,10 +77,17 @@ export async function rehydrateTerminalSessions(opts: {
   if (liveList.length === 0) {
     return;
   }
+  const shownRepoKeys = new Set<string>();
+  for (const [key, tabs] of Object.entries(opts.tabsByRepo())) {
+    if (tabs.length > 0) {
+      shownRepoKeys.add(key);
+    }
+  }
   const { nextSessions, grouped } = groupRehydratedSessions(
     liveList,
     opts.tabsByRepo(),
     opts.nextTabId,
+    { owned: opts.marks.owned, detached: opts.marks.dismissed, shownRepoKeys },
   );
   opts.setSessionsById((prev) => ({ ...prev, ...nextSessions }));
   if (Object.keys(grouped).length === 0) {
@@ -89,6 +120,8 @@ export async function wakeDormantTerminalTab(opts: {
   readonly tabsByRepo: Accessor<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly setTabsByRepo: Setter<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly upsertSession: (session: TerminalSessionInfo) => void;
+  readonly marks: TerminalSessionMarkSets;
+  readonly runOwnCreate: <T>(create: () => Promise<T>) => Promise<T>;
 }): Promise<void> {
   const existingWake = opts.wakingTabs.get(opts.tabId);
   if (existingWake !== undefined) {
@@ -109,41 +142,47 @@ export async function wakeDormantTerminalTab(opts: {
     if (targetTab === undefined) {
       return;
     }
-    const count = spec?.paneCount ?? Math.max(1, Math.min(2, targetTab.panes.length));
+    const count =
+      spec?.paneCount ?? Math.max(1, Math.min(MAX_TERMINAL_PANES, targetTab.panes.length));
     const shellId = (spec?.shellId ?? targetTab.shellId ?? '') || opts.prefs().defaultShellId;
-    const spawned: TerminalSessionInfo[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const res = await api.terminalCreate({
-        repo_path: opts.repoPath,
-        shell_id: shellId,
-        title: i === 0 && targetTab.customTitle ? targetTab.title : '',
-        cols: 100,
-        rows: 24,
-      });
-      if (res.isOk()) {
-        spawned.push(res.value);
-        opts.upsertSession(res.value);
+    // The tab commit runs inside the own-create scope so the spawned sessions' state events never
+    // turn into a second adopted tab.
+    await opts.runOwnCreate(async () => {
+      const spawned: TerminalSessionInfo[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const res = await api.terminalCreate({
+          repo_path: opts.repoPath,
+          shell_id: shellId,
+          title: i === 0 && targetTab.customTitle ? targetTab.title : '',
+          cols: 100,
+          rows: 24,
+        });
+        if (res.isOk()) {
+          spawned.push(res.value);
+          opts.marks.owned.add(res.value.id);
+          opts.upsertSession(res.value);
+        }
       }
-    }
-    if (spawned.length === 0) {
-      return;
-    }
-    const nextPanes = spawned.map((s) => s.id);
-    const firstSess = spawned[0];
-    opts.setTabsByRepo((prev) => ({
-      ...prev,
-      [key]: (prev[key] ?? []).map((t) =>
-        t.id === opts.tabId
-          ? {
-              ...t,
-              shellId: firstSess?.shell_id ?? t.shellId,
-              title: t.customTitle ? t.title : (firstSess?.title ?? t.title),
-              panes: nextPanes,
-              focusedSessionId: nextPanes[0] ?? '',
-            }
-          : t,
-      ),
-    }));
+      if (spawned.length === 0) {
+        return;
+      }
+      const nextPanes = spawned.map((s) => s.id);
+      const firstSess = spawned[0];
+      opts.setTabsByRepo((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? []).map((t) =>
+          t.id === opts.tabId
+            ? {
+                ...t,
+                shellId: firstSess?.shell_id ?? t.shellId,
+                title: t.customTitle ? t.title : (firstSess?.title ?? t.title),
+                panes: nextPanes,
+                focusedSessionId: nextPanes[0] ?? '',
+              }
+            : t,
+        ),
+      }));
+    });
   })().finally(() => {
     opts.wakingTabs.delete(opts.tabId);
   });

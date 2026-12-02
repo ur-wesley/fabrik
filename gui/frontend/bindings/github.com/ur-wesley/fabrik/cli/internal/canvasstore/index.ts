@@ -41,5 +41,6 @@ export type {
     ThoughtInput,
     Workflow,
     WorkflowRun,
-    WorkflowStepRun
+    WorkflowStepRun,
+    WorkflowTriggerEvent
 } from "./models.js";

@@ -30,6 +30,9 @@ import * as launcher$0 from "./internal/launcher/models.js";
 import * as memory$0 from "./internal/memory/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as remoteserver$0 from "./internal/remoteserver/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as settingsfile$0 from "./internal/settingsfile/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -37,6 +40,18 @@ import * as terminal$0 from "./internal/terminal/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as workspace$0 from "./internal/workspace/models.js";
+
+/**
+ * ActiveChatSession is a chat with an in-flight turn. A window adopts these to show live chats it did not start.
+ */
+export interface ActiveChatSession {
+    "session_id": string;
+    "board_id": string;
+    "repo_path": string;
+    "title": string;
+    "provider": string;
+    "started_at": string;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -316,6 +331,11 @@ export type DesktopNotificationRequest = desktop$0.NotificationRequest;
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type DesktopOSNotificationStatus = desktop$0.OSNotificationStatus;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type DetectChangesResult = codegraph$0.DetectChangesResult;
 
 /**
@@ -327,6 +347,21 @@ export type DirectorySuggestions = workspace$0.DirectorySuggestions;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type EditorInfo = desktop$0.EditorInfo;
+
+/**
+ * EnvironmentView is the frontend-facing description of one environment.
+ */
+export interface EnvironmentView {
+    "id": string;
+    "name": string;
+    "url": string;
+    "fingerprint": string;
+    "status": string;
+    "status_detail": string;
+    "server_version": string;
+    "active": boolean;
+    "local": boolean;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -431,6 +466,35 @@ export type MemTimeline = memory$0.MemTimeline;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type Observation = memory$0.Observation;
+
+/**
+ * PairCodeView is a freshly issued pair code and the link that carries it.
+ */
+export interface PairCodeView {
+    "link": string;
+    "code": string;
+    "expires_at": string;
+}
+
+/**
+ * PairLinkView describes a fabrik://pair link for the add form, before anything is paired. Code is the pair code
+ * the link carries; it is never logged.
+ */
+export interface PairLinkView {
+    "host": string;
+    "fingerprint": string;
+    "fingerprint_short": string;
+    "code": string;
+}
+
+/**
+ * PairRequestView is what the UI shows while a pair request waits for approval on the server.
+ */
+export interface PairRequestView {
+    "request_id": string;
+    "code": string;
+    "fingerprint": string;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -577,6 +641,43 @@ export type RepoTaskDiscovery = workspace$0.RepoTaskDiscovery;
 export type RouteMapResult = codegraph$0.RouteMapResult;
 
 /**
+ * ShareProject is a canvas project whose repo lies inside a shared folder. The permission editor offers these
+ * as the projects a device may be limited to.
+ */
+export interface ShareProject {
+    "id": string;
+    "title": string;
+    "repo_path": string;
+}
+
+/**
+ * ShareState is the frontend view of "Share this machine".
+ */
+export interface ShareState {
+    "enabled": boolean;
+    "running": boolean;
+    "addr": string;
+    "url": string;
+    "fingerprint": string;
+    "error": string;
+    "roots": string[] | null;
+    "terminal": boolean;
+    "suggested_addrs": string[] | null;
+
+    /**
+     * Discovery is the saved choice "Let other machines find this one". DiscoveryActive is false when the
+     * responder is off or its UDP port is in use.
+     */
+    "discovery": boolean;
+    "discovery_active": boolean;
+
+    /**
+     * Connected lists the devices with a live connection. It is empty unless the server is running.
+     */
+    "connected": remoteserver$0.ConnectedDevice[] | null;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type SmartResult = codegraph$0.SmartResult;
@@ -585,6 +686,11 @@ export type SmartResult = codegraph$0.SmartResult;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type SnapshotResult = codegraph$0.SnapshotResult;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type TerminalBufferSnapshot = terminal$0.BufferSnapshot;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.

@@ -1,16 +1,16 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
-import { Events } from '@wailsio/runtime';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
-import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
-import { invalidateCanvasBoards, invalidateCanvasProjects } from '../../lib/queries';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
 import { useNotificationCenter } from '../../stores/notification-center-store';
-import { CANVAS_EVENT_CHAT_BOARD_CHANGED, type CanvasACPSession } from '../../types/canvas';
-import { resolveChatBoard, type ChatBoardDeps } from './chat-board-bootstrap';
+import type { CanvasACPSession } from '../../types/canvas';
+import { subscribeChatListRefresh } from './chat-list-events';
+import { resolveChatBoard } from './chat-board-bootstrap';
+import { chatBoardDeps } from './chat-board-deps';
 import { consumeNewHomeChatRequest, startNewHomeChat } from './home-chat-intent';
+import { interruptOrRecoverIdleSession } from './chat-stream-helpers';
 import type { ChatViewFilter } from './chat-thread-list';
 import {
   filterThreads,
@@ -29,33 +29,7 @@ import {
 } from './chats-types';
 import { createHomeThreadState } from './home-thread-state';
 
-export const chatBoardDeps: ChatBoardDeps = {
-  ensureRepoBoard: (repo) => ensureProjectBoardForRepo(repo, null).catch(() => null),
-  listProjects: async () => {
-    const res = await api.canvasListProjects();
-    return res.isOk() ? res.value : null;
-  },
-  createProject: async (title, repoPath) => {
-    const res = await api.canvasCreateProject(title, repoPath);
-    if (!res.isOk()) {
-      return null;
-    }
-    invalidateCanvasProjects();
-    return res.value;
-  },
-  listBoards: async (projectId) => {
-    const res = await api.canvasListBoards(projectId);
-    return res.isOk() ? res.value : null;
-  },
-  createBoard: async (projectId, title) => {
-    const res = await api.canvasCreateBoard(projectId, title);
-    if (!res.isOk()) {
-      return null;
-    }
-    invalidateCanvasBoards(projectId);
-    return res.value;
-  },
-};
+export { chatBoardDeps };
 
 export interface UseChatsThreadsOptions {
   readonly projectId: () => string | undefined;
@@ -64,6 +38,7 @@ export interface UseChatsThreadsOptions {
   readonly initialSessionId: () => string | null | undefined;
   readonly screen: () => string;
   readonly canvasSessionId: () => string | null | undefined;
+  readonly onSessionSelected?: (boardId: string | null, sessionId: string | null) => void;
   readonly onToggleLeftCollapsed: () => void;
   readonly onToggleRightCollapsed: () => void;
 }
@@ -141,6 +116,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
           setThreads([]);
           setSelectedBoardId(null);
           setSelectedSessionId(null);
+          clearRouteSession();
           return;
         }
         if (result.resolvedRepoPath !== null) {
@@ -202,11 +178,21 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
 
   let newThreadInFlight = false;
 
+  const clearRouteSession = (): void => {
+    if (opts.screen() === 'chats') opts.onSessionSelected?.(null, null);
+  };
+
+  const openBlankThreadOnBoard = (boardId: string): void => {
+    setViewFilter('active');
+    setSelectedBoardId(boardId);
+    setSelectedSessionId(null);
+    clearRouteSession();
+  };
+
   const handleNewThread = (): void => {
     const boardId = home.newThreadBoardId();
     if (boardId !== null) {
-      setSelectedBoardId(boardId);
-      setSelectedSessionId(null);
+      openBlankThreadOnBoard(boardId);
       return;
     }
     if (newThreadInFlight) {
@@ -221,8 +207,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
           toast.error('Could not create a board for this chat');
           return;
         }
-        setSelectedBoardId(target.boardId);
-        setSelectedSessionId(null);
+        openBlankThreadOnBoard(target.boardId);
         markDirtyOrRefresh();
       } finally {
         newThreadInFlight = false;
@@ -237,8 +222,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       return;
     }
     home.addHomeBoardId(target.boardId);
-    setSelectedBoardId(target.boardId);
-    setSelectedSessionId(null);
+    openBlankThreadOnBoard(target.boardId);
     markDirtyOrRefresh();
   };
   const handleNewHomeThread = (): Promise<void> => startNewHomeChat(createHomeChat);
@@ -248,12 +232,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setPinnedIds(getPinned(pinProjectId()));
     const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
     window.addEventListener('fabrik:graph-changed', markDirtyOrRefresh);
-    let offBoardChanged: (() => void) | undefined;
-    try {
-      offBoardChanged = Events.On(CANVAS_EVENT_CHAT_BOARD_CHANGED, markDirtyOrRefresh);
-    } catch {
-      /* vite dev */
-    }
+    const offListEvents = subscribeChatListRefresh(markDirtyOrRefresh);
     const offPalette = onPaletteCommand((cmd) => {
       if (opts.screen() !== 'chats') {
         return;
@@ -271,7 +250,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     onCleanup(() => {
       window.removeEventListener('fabrik:graph-changed', markDirtyOrRefresh);
       try {
-        offBoardChanged?.();
+        offListEvents();
       } catch {
         /* vite dev */
       }
@@ -298,29 +277,41 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setPinnedIds(getPinned(pinProjectId()));
   });
 
+  let lastAppliedExternalSessionId: string | null = null;
   createEffect(() => {
     const wanted = opts.canvasSessionId() ?? opts.initialSessionId() ?? null;
     if (wanted === null || wanted === '') {
+      lastAppliedExternalSessionId = null;
+      return;
+    }
+    if (wanted === lastAppliedExternalSessionId) {
       return;
     }
     const match = threads().find((e) => e.session.id === wanted);
     if (match !== undefined) {
+      lastAppliedExternalSessionId = match.session.id;
       setSelectedBoardId(match.boardId);
       setSelectedSessionId(match.session.id);
     }
   });
 
+  let prevScopeKey: string | null = null;
   createEffect(() => {
     const pid = opts.projectId() ?? '';
     const bid = opts.boardId() ?? '';
     const repo = opts.repoPath() ?? '';
-    setViewFilter('active');
-    setSearchQuery('');
-    setThreads([]);
-    setBoardMetaById({});
-    setSelectedBoardId(null);
-    setSelectedSessionId(null);
-    setResolvedRepoPath('');
+    const scopeKey = `${pid}|${bid}|${repo}`;
+    const scopeChanged = prevScopeKey !== null && prevScopeKey !== scopeKey;
+    prevScopeKey = scopeKey;
+    if (scopeChanged) {
+      setViewFilter('active');
+      setSearchQuery('');
+      setThreads([]);
+      setBoardMetaById({});
+      setSelectedBoardId(null);
+      setSelectedSessionId(null);
+      setResolvedRepoPath('');
+    }
     if (repo !== '' && pid === '' && bid === '') {
       setAwaitingProject(true);
       threadsMachine.send({ type: 'RESET' });
@@ -328,6 +319,14 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     }
     setAwaitingProject(false);
     untrack(() => void fetchThreads());
+  });
+
+  createEffect(() => {
+    const sid = selectedSessionId();
+    const bid = selectedBoardId();
+    if (opts.screen() === 'chats' && sid !== null && sid !== '') {
+      opts.onSessionSelected?.(bid, sid);
+    }
   });
 
   const handleSelect = (boardId: string, sessionId: string): void => {
@@ -364,6 +363,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       setSelectedSessionId(next.session.id);
     } else {
       setSelectedSessionId(null);
+      clearRouteSession();
     }
   };
 
@@ -419,15 +419,11 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   };
 
   const handleStop = (sessionId: string): void => {
-    void (async () => {
-      const res = await api.canvasChatInterrupt(sessionId);
-      if (!res.isOk()) {
-        toast.error(`Stop failed: ${res.error.message}`);
-        return;
+    void interruptOrRecoverIdleSession(sessionId).then((outcome) => {
+      if (outcome !== 'failed') {
+        markWorking(sessionId, false);
       }
-      markWorking(sessionId, false);
-      toast.message('Session stopped — partial output kept');
-    })();
+    });
   };
 
   const handleRename = (sessionId: string, title: string): void => {

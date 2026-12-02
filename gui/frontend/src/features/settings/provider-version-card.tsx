@@ -11,6 +11,8 @@ import { HighlightText, searchRowClass, useSettingsSearch } from './settings-hig
 import { matchesSearchQuery } from './settings-search';
 import { SettingCard, SettingRow } from './settings-ui';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export function versionStatusBadge(
   info: CanvasProviderVersion | null,
@@ -57,6 +59,7 @@ export function ProviderVersionCard(props: {
   readonly onInstallOrUpdate: (provider: ProviderId) => void;
   readonly onDismissOutput?: () => void;
 }): JSX.Element {
+  const perms = useRemotePermissions();
   const [local] = splitProps(props, [
     'provider',
     'title',
@@ -231,7 +234,8 @@ export function ProviderVersionCard(props: {
               type="button"
               size="sm"
               variant="primary"
-              disabled={local.busy || local.checking}
+              disabled={local.busy || local.checking || !perms.can(Capability.CapMachineSetup)}
+              title={perms.deniedTitle(Capability.CapMachineSetup)}
               onClick={() => local.onInstallOrUpdate(local.provider)}
               data-testid="provider-install-update-btn"
             >

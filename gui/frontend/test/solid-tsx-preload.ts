@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { transformSync } from '@babel/core';
+import { afterEach } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const win = new Window({ url: 'http://localhost/', width: 1280, height: 800 });
@@ -154,6 +155,17 @@ if (typeof Reflect.get(win, 'matchMedia') !== 'function') {
   Reflect.set(globalThis, 'matchMedia', matchMediaFallback);
 }
 
+// Run-wide Wails transport for unit tests. Without a backend, every binding call used to open a
+// real loopback connection to /wails/runtime that was refused after a variable delay. Mock
+// fallbacks then raced each test's fixed flush window, so results depended on machine load.
+// Failing at once keeps the fallback on the microtask queue, deterministically.
+const { getTransport, setTransport } = await import('@wailsio/runtime');
+if (getTransport() === null) {
+  setTransport({
+    call: () => Promise.reject(new Error('No Wails backend in unit tests')),
+  });
+}
+
 // Guard against leaking real external network calls in unit tests.
 const originalFetch = globalThis.fetch;
 const guardedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -200,4 +212,20 @@ Bun.plugin({
       };
     });
   },
+});
+
+// Environment state must never carry from one test into the next: every test starts local and
+// certain, with no pending environments-pane request and no Wails runtime flag. Imported here,
+// after the globals and the transport above are in place.
+const envRuntime = await import('../src/lib/api/env-runtime');
+const envPendingPane = await import('../src/features/environments/env-pending-pane');
+
+afterEach(() => {
+  envRuntime.resetEnvRuntimeForTest();
+  Reflect.deleteProperty(window, '_wails');
+  try {
+    window.sessionStorage.removeItem(envPendingPane.ENVIRONMENTS_PANE_FLAG_KEY);
+  } catch {
+    // Storage unavailable: nothing was stored, so there is nothing to clear.
+  }
 });

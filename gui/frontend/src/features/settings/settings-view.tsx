@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
@@ -8,6 +9,8 @@ import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { AboutPane } from './about-pane';
+import { EnvironmentsPane } from '../environments/environments-settings';
+import { ShareSettingsPane } from '../environments/share-settings';
 import { CliPane } from './cli-pane';
 import { DecisionPane } from './decision-pane';
 import { NotificationsPane } from './notifications-pane';
@@ -168,12 +171,13 @@ function SettingsShell(): JSX.Element {
                     </span>
                   </span>
                   <Show when={hasQuery() && count() > 0}>
-                    <span
+                    <Badge
                       data-testid={`settings-nav-count-${item.id}`}
-                      class="shrink-0 rounded-pill bg-accent/15 px-1.5 py-0.5 text-meta leading-none font-medium tabular-nums text-accent-text"
+                      variant="info"
+                      class="shrink-0"
                     >
                       {count()}
-                    </span>
+                    </Badge>
                   </Show>
                 </Button>
               );
@@ -238,6 +242,12 @@ function SettingsShell(): JSX.Element {
 
           <Show when={section() === 'workspace'}>
             <WorkspacePane />
+          </Show>
+          <Show when={section() === 'environments'}>
+            <EnvironmentsPane />
+          </Show>
+          <Show when={section() === 'this-machine'}>
+            <ShareSettingsPane />
           </Show>
           <Show when={section() === 'cli'}>
             <CliPane />

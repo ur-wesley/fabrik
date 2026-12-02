@@ -16,7 +16,9 @@ package canvasapi
 import (
 	"context"
 
+	"github.com/ur-wesley/fabrik/cli/homeapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/flowtrigger"
 )
 
 // Public type aliases: identical JSON shapes to the store structs, usable in
@@ -67,6 +69,7 @@ func Init() {
 
 // ResetForTest drops the shared handle so tests can re-point FABRIK_CANVAS_DIR.
 func ResetForTest() {
+	defaultActiveTurns.reset()
 	clearModelCache()
 	canvasstore.ResetSharedPoolForTest()
 }
@@ -93,6 +96,11 @@ func CreateProject(title, repoPath string) (Project, error) {
 // GetProject fetches a project by id.
 func GetProject(id string) (Project, error) {
 	return canvasstore.GetProject(background(), id)
+}
+
+// GetChangeSet fetches a home change set by id.
+func GetChangeSet(id string) (homeapi.ChangeSet, error) {
+	return homeapi.GetChangeSet(id)
 }
 
 // ListProjects returns all projects ordered by last_opened_at DESC.
@@ -220,7 +228,16 @@ func DeleteBranch(id string) error {
 // CreateThought inserts a thought. Kind is validated (open|active|done
 // rejected — those belong to issues).
 func CreateThought(boardID string, in ThoughtInput) (Thought, error) {
-	return canvasstore.CreateThought(background(), boardID, in)
+	th, err := canvasstore.CreateThought(background(), boardID, in)
+	if err == nil {
+		CanvasPublishFabrikEvent(flowtrigger.FabrikEvent{
+			Name:      "canvas.thought_created",
+			BoardID:   boardID,
+			ThoughtID: th.ID,
+			Payload:   map[string]any{"kind": th.Kind, "title": th.Title},
+		})
+	}
+	return th, err
 }
 
 // GetThought fetches a thought by id.

@@ -86,10 +86,18 @@ export function hasTabExitedError(
   });
 }
 
+/** Which live sessions init restores: owned ones as own tabs, others only in shown repos. */
+export interface RehydrateScope {
+  readonly owned: ReadonlySet<string>;
+  readonly detached: ReadonlySet<string>;
+  readonly shownRepoKeys: ReadonlySet<string>;
+}
+
 export function groupRehydratedSessions(
   sessions: readonly TerminalSessionInfo[],
   existingTabsByRepo: Readonly<Record<string, readonly TerminalTab[]>>,
   allocateTabId: () => string,
+  scope: RehydrateScope = { owned: new Set(), detached: new Set(), shownRepoKeys: new Set() },
 ): {
   readonly nextSessions: Readonly<Record<string, TerminalSessionInfo>>;
   readonly grouped: Readonly<Record<string, readonly TerminalTab[]>>;
@@ -102,7 +110,13 @@ export function groupRehydratedSessions(
     const mapped = Object.values(existingTabsByRepo).some((tabs) =>
       tabs.some((tab) => tab.panes.includes(sess.id)),
     );
-    if (mapped) {
+    if (mapped || scope.detached.has(sess.id)) {
+      continue;
+    }
+    // A session this GUI created comes back as its own tab. Any other live session is adopted only
+    // when its repo's dock is shown (has saved tabs); the rest are adopted once their dock opens.
+    const owned = scope.owned.has(sess.id);
+    if (!owned && !scope.shownRepoKeys.has(key)) {
       continue;
     }
     const list = grouped[key] ?? [];
@@ -115,6 +129,7 @@ export function groupRehydratedSessions(
       splitDirection: 'horizontal',
       focusedSessionId: sess.id,
       unread: false,
+      ...(owned ? {} : { adopted: true }),
     });
     grouped[key] = list;
   }

@@ -1,21 +1,21 @@
+//go:build !headless
+
 package main
 
 import (
 	"context"
+	"errors"
+	"log"
 	"os"
+	"sync/atomic"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/quickreach"
-	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
-	"github.com/ur-wesley/fabrik/gui/internal/codegraph"
 	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
-	"github.com/ur-wesley/fabrik/gui/internal/gitdiff"
-	"github.com/ur-wesley/fabrik/gui/internal/issues"
 	"github.com/ur-wesley/fabrik/gui/internal/launcher"
-	"github.com/ur-wesley/fabrik/gui/internal/memory"
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
-	"github.com/ur-wesley/fabrik/gui/internal/terminal"
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
@@ -26,87 +26,174 @@ import (
 type App struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
-	emit            *events.Hub
-	runner          *clirunner.Runner
-	terminals       *terminal.Manager
+	emit            *events.Hub // engine events; fans out through fan
+	ui              *events.Hub // frontend (Wails event bus)
+	fan             *events.Multi
+	core            *coreServices
 	notifier        *desktop.Notifier
 	launcher        *launcher.Manager
 	quickReachStore *quickreach.Store
+	runtimeAttached atomic.Bool
+	// engineRelease releases the engine lock taken by acquireEngine. Nil when
+	// the lock was not taken (conflict, or fail-open on a lock file error).
+	engineRelease func()
+	// engineConflict is the engine holder when acquireEngine was refused.
+	engineConflict *remoteserver.LockInfo
 
-	Workspace  *WorkspaceService
-	Issues     *IssueService
-	Memory     *MemoryService
-	Graph      *GraphService
-	Git        *GitService
-	Terminal   *TerminalService
-	Desktop    *DesktopService
-	Canvas     *CanvasService
-	Chat       *ChatService
-	Scheduler  *SchedulerService
-	Workflows  *WorkflowService
-	QuickReach *QuickReachService
-	Home       *HomeService
-	GuiState   *GuiStateService
+	Workspace    *WorkspaceService
+	Issues       *IssueService
+	Memory       *MemoryService
+	Graph        *GraphService
+	Git          *GitService
+	Terminal     *TerminalService
+	Desktop      *DesktopService
+	Canvas       *CanvasService
+	Chat         *ChatService
+	Scheduler    *SchedulerService
+	Workflows    *WorkflowService
+	QuickReach   *QuickReachService
+	Home         *HomeService
+	GuiState     *GuiStateService
+	Environments *EnvironmentService
+	Share        *ShareService
+	Files        *FilesService
+	// deepLinks holds fabrik:// links until the frontend is ready and shows the main window for each.
+	deepLinks *deepLinkQueue
 }
 
 // NewApp initializes the shared Canvas DB pool and constructs all domain Wails services.
 func NewApp(emitter events.Emitter) *App {
-	canvasapi.Init()
-
 	ctx, cancel := context.WithCancel(context.Background())
-	hub := events.NewHub(emitter)
-	runner := clirunner.New()
-	termMgr := terminal.NewManager(hub)
-	termMgr.SetExtraEnv(canvasapi.ResolvedRTKEnv)
-	//nolint:errcheck // best-effort: bundled RTK staging; failures surface when RTK runs are requested.
-	_, _ = canvasapi.StageBundledRTK()
+	ui := events.NewHub(emitter)
+	// Engine events fan out to the router (which decides what the frontend sees).
+	fan := events.NewMulti()
+	hub := events.NewHub(fan)
+	core := newCoreServices(ctx, hub, GetAppVersion())
 	notifier := desktop.NewNotifier(hub)
 	launchMgr := launcher.NewManager(hub)
 	//nolint:errcheck // best-effort: a nil store disables Quick Reach; requireStore reports it per call.
 	qrStore, _ := quickreach.Open(ctx)
 
-	canvasapi.SetFlowSandboxEmitter(hub.Emit)
-	canvasapi.SetWikiProgressEmitter(hub.Emit)
-	canvasapi.SetFlowNotifyHandler(func(ev canvasapi.WorkflowNotifyEvent) {
+	notifyOS := func(req desktop.NotificationRequest) {
 		//nolint:errcheck // best-effort: OS notification failures must not fail flow runs.
-		_, _ = notifier.NotifyOS(desktop.NotificationRequest{
-			ID:     "flow-" + ev.RunID + "-" + ev.NodeID,
-			Title:  ev.Title,
-			Body:   ev.Message,
-			Silent: ev.Level != "error",
-		})
-	})
+		_, _ = notifier.NotifyOS(req)
+	}
+	envs := newAppEnvironmentService(ui, notifyOS, GetAppVersion())
+	links := newDeepLinkQueue()
+	envs.deepLinks = links
+	fan.Add(&envRouter{active: envs.Active, ui: ui, notify: notifyOS})
 
 	a := &App{
 		ctx:             ctx,
 		cancel:          cancel,
 		emit:            hub,
-		runner:          runner,
-		terminals:       termMgr,
+		ui:              ui,
+		fan:             fan,
+		Environments:    envs,
+		deepLinks:       links,
+		core:            core,
 		notifier:        notifier,
 		launcher:        launchMgr,
 		quickReachStore: qrStore,
-		Workspace: &WorkspaceService{
-			svc:        workspace.NewService(runner),
-			runner:     runner,
-			appVersion: GetAppVersion(),
-		},
-		Issues:     &IssueService{client: issues.NewClient(runner)},
-		Memory:     &MemoryService{client: memory.NewClient(runner)},
-		Graph:      &GraphService{client: codegraph.NewClient(runner)},
-		Git:        &GitService{svc: gitdiff.NewService(), ctx: ctx},
-		Terminal:   &TerminalService{mgr: termMgr},
-		Desktop:    &DesktopService{notifier: notifier},
-		Canvas:     &CanvasService{},
-		Chat:       &ChatService{ctx: ctx, emit: hub},
-		Scheduler:  &SchedulerService{emit: hub},
-		Workflows:  &WorkflowService{emit: hub},
-		QuickReach: &QuickReachService{ctx: ctx, store: qrStore, launcher: launchMgr, emit: hub},
-		Home:       &HomeService{emit: hub},
-		GuiState:   newGuiStateService(hub),
+		Workspace:       core.Workspace,
+		Issues:          core.Issues,
+		Memory:          core.Memory,
+		Graph:           core.Graph,
+		Git:             core.Git,
+		Terminal:        core.Terminal,
+		Desktop:         newDesktopService(notifier),
+		Canvas:          core.Canvas,
+		Chat:            core.Chat,
+		Scheduler:       core.Scheduler,
+		Workflows:       core.Workflows,
+		QuickReach:      &QuickReachService{ctx: ctx, store: qrStore, launcher: launchMgr, emit: hub},
+		Home:            core.Home,
+		Files:           core.Files,
+		GuiState:        newGuiStateService(hub),
 	}
+	a.Share = newShareService(shareDeps{
+		ctx:            ctx,
+		core:           core,
+		fan:            fan,
+		appVersion:     GetAppVersion(),
+		dir:            appServerDir(),
+		ui:             ui,
+		engineConflict: func() *remoteserver.LockInfo { return a.engineConflict },
+	})
+	canvasapi.SetFlowNotifyHandler(func(ev canvasapi.WorkflowNotifyEvent) {
+		if a.runtimeAttached.Load() {
+			hub.Emit(CanvasEventFlowNotify, ev)
+			return
+		}
+		// Headless fallback when no frontend runtime is mounted.
+		//nolint:errcheck // best-effort: OS notification failures must not fail flow runs.
+		_, _ = notifier.NotifyOS(desktop.NotificationRequest{
+			ID:       "flow-" + ev.RunID + "-" + ev.NodeID,
+			Title:    ev.Title,
+			Subtitle: "Flows",
+			Body:     ev.Message,
+			ThreadID: ev.RunID,
+			Screen:   "flows",
+			Source:   "flow",
+			RepoPath: ev.RepoPath,
+			RunID:    ev.RunID,
+			Silent:   ev.Level != "error",
+		})
+	})
 	a.GuiState.StartWatcher(ctx)
+	if os.Getenv("FABRIK_CANVAS_FAKE") != "1" {
+		envs.start()
+	}
 	return a
+}
+
+// appServerDir is the remote server state directory. It logs and returns ""
+// when the global data dir cannot be resolved; share actions then report an error.
+func appServerDir() string {
+	dir, err := serverDir()
+	if err != nil {
+		log.Printf("share: %v", err)
+		return ""
+	}
+	return dir
+}
+
+// startEngine runs the side effects that only the engine owner may perform:
+// orphan recovery and flow triggers. main calls it only after acquireEngine succeeds.
+func (a *App) startEngine() {
+	//nolint:errcheck // best-effort: orphan recovery at startup; failures surface when jobs are listed.
+	_, _ = a.Scheduler.RecoverOrphans()
+	if os.Getenv("FABRIK_CANVAS_FAKE") != "1" {
+		//nolint:errcheck // best-effort: flow trigger runtime failure must not block desktop startup.
+		_ = canvasapi.CanvasStartFlowTriggerManager(a.ctx, "gui", 0)
+	}
+}
+
+// acquireEngine takes the engine lock for this GUI. It returns false when another
+// Fabrik engine holds the lock, and stores the holder in engineConflict.
+func (a *App) acquireEngine(dir string) bool {
+	release, conflict := acquireGUIEngine(dir)
+	if conflict != nil {
+		a.engineConflict = conflict
+		return false
+	}
+	a.engineRelease = release
+	return true
+}
+
+// acquireGUIEngine takes the engine lock in dir as "gui". It returns the holder
+// when the lock is busy. Any other lock error is logged and treated as acquired
+// (release nil), so a broken lock file never blocks the GUI.
+func acquireGUIEngine(dir string) (release func(), conflict *remoteserver.LockInfo) {
+	rel, holder, err := remoteserver.AcquireEngineLock(dir, "gui")
+	if err == nil {
+		return rel, nil
+	}
+	if errors.Is(err, remoteserver.ErrEngineLocked) {
+		return nil, &holder
+	}
+	log.Printf("engine lock: %v (continuing without the lock)", err)
+	return nil, nil
 }
 
 // Services returns the domain RPC services registered with Wails v3.
@@ -126,6 +213,9 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.QuickReach),
 		application.NewService(a.Home),
 		application.NewService(a.GuiState),
+		application.NewService(a.Environments),
+		application.NewService(a.Share),
+		application.NewService(a.Files),
 	}
 }
 
@@ -134,15 +224,38 @@ func (a *App) BindRuntime(
 	wailsApp *application.App,
 	win *application.WebviewWindow,
 	ns *notifications.NotificationService,
+	appIconPNG []byte,
 ) {
 	a.bindWailsServices(wailsApp, win)
 	var focusWin func()
 	if win != nil {
+		a.Desktop.setWindowFocused(win.IsFocused())
+		updateFocus := func(focused bool) {
+			if a.Desktop.setWindowFocused(focused) && a.emit != nil {
+				a.emit.Emit(EventNameWindowFocusChanged, map[string]bool{"focused": focused})
+			}
+		}
+		win.OnWindowEvent(wailsevents.Common.WindowFocus, func(_ *application.WindowEvent) {
+			updateFocus(true)
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowLostFocus, func(_ *application.WindowEvent) {
+			updateFocus(false)
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowMinimise, func(_ *application.WindowEvent) {
+			updateFocus(false)
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowRestore, func(_ *application.WindowEvent) {
+			updateFocus(win.IsFocused())
+		})
+
 		focusWin = func() {
 			win.UnMinimise()
 			win.Show()
 			win.Focus()
 		}
+		// Pair requests bring this window forward, even when it is hidden in the tray.
+		a.Share.setFocusWindow(focusWin)
+		a.deepLinks.setFocus(focusWin)
 		win.OnWindowEvent(wailsevents.Common.WindowFilesDropped, func(ev *application.WindowEvent) {
 			payload := buildFilesDroppedPayload(ev.Context().DroppedFiles(), ev.Context().DropTargetDetails())
 			if len(payload.Files) > 0 && a.emit != nil {
@@ -150,7 +263,8 @@ func (a *App) BindRuntime(
 			}
 		})
 	}
-	a.notifier.AttachRuntime(ns, focusWin)
+	a.notifier.AttachRuntime(ns, focusWin, desktop.DefaultAppName, appIconPNG)
+	a.runtimeAttached.Store(wailsApp != nil)
 	if ns != nil {
 		ns.OnNotificationResponse(a.notifier.HandleResponse)
 	}
@@ -162,7 +276,7 @@ func (a *App) bindWailsServices(wailsApp *application.App, win *application.Webv
 	if wailsApp == nil {
 		return
 	}
-	a.emit.Set(events.Func(func(name string, data any) {
+	a.ui.Set(events.Func(func(name string, data any) {
 		wailsApp.Event.Emit(name, data)
 	}))
 	a.Desktop.browserOpen = func(rawURL string) error {
@@ -262,18 +376,27 @@ func (a *App) ensureRTKInBackground() {
 	}()
 }
 
-// Shutdown cleanly closes PTY terminals and stops active scheduler jobs on exit.
+// Shutdown cleanly closes PTY terminals, notification workers, and active scheduler jobs on exit.
 func (a *App) Shutdown() {
 	if a.cancel != nil {
 		a.cancel()
 	}
-	a.terminals.Shutdown()
+	a.notifier.Shutdown()
+	a.Environments.shutdown()
+	if a.Share != nil {
+		a.Share.shutdown()
+	}
+	a.core.shutdown()
 	a.launcher.Shutdown()
 	if a.quickReachStore != nil {
 		//nolint:errcheck // best-effort: shutdown-time close; nothing to report to a caller.
 		_ = a.quickReachStore.Close()
 	}
-	_ = canvasapi.SchedulerShutdown()
+	canvasapi.CanvasStopFlowTriggerManager()
+	_ = canvasapi.Shutdown()
+	if a.engineRelease != nil {
+		a.engineRelease()
+	}
 }
 
 type desktopFilesDroppedPayload struct {

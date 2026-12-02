@@ -14,6 +14,8 @@ import {
   summarizeTaskRunners,
 } from './overview-model';
 import type { OverviewController } from './use-overview-controller';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface OverviewTasksCardProps {
   readonly ctrl: OverviewController;
@@ -34,6 +36,7 @@ function categoryBadgeVariant(category: string): BadgeVariant {
 }
 
 export function OverviewTasksCard(props: OverviewTasksCardProps): JSX.Element {
+  const perms = useRemotePermissions();
   const [runnerFilter, setRunnerFilter] = createSignal('all');
   const [query, setQuery] = createSignal('');
   const [expanded, setExpanded] = createSignal(false);
@@ -238,6 +241,8 @@ export function OverviewTasksCard(props: OverviewTasksCardProps): JSX.Element {
                       size="sm"
                       icon="i-mdi-play"
                       label={`Run ${task.name}`}
+                      disabled={!perms.can(Capability.CapRun)}
+                      title={perms.deniedTitle(Capability.CapRun)}
                       onClick={() => props.ctrl.handleRunTask(task)}
                       class="h-6 w-auto gap-1 bg-accent/15 px-2 text-accent-text hover:bg-accent/25 hover:text-accent-text"
                     >

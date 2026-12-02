@@ -99,6 +99,7 @@ type ProgressPage struct {
 type BuildProgressEvent struct {
 	RepoPath        string         `json:"repo_path"`
 	Stage           string         `json:"stage"`
+	Mode            string         `json:"mode,omitempty"`
 	Provider        string         `json:"provider,omitempty"`
 	Model           string         `json:"model,omitempty"`
 	Warning         string         `json:"warning,omitempty"`

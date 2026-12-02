@@ -1,5 +1,6 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { WorkspaceService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { WorkspaceService } from './services.gen';
+import type { WikiBuildSnapshot } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
 import type {
   AskResult as WikiAskResult,
   BuildResult as WikiBuildResult,
@@ -40,6 +41,8 @@ export interface WikiBuildProgressEvent {
   run_id: string;
   repo_path: string;
   stage: WikiBuildStage;
+  // The resolved build mode: 'ai' or 'deterministic' (auto and quick builds report what ran).
+  mode?: string;
   provider?: string;
   model?: string;
   total_pages: number;
@@ -71,6 +74,25 @@ const WIKI_STAGES = new Set<string>([
   'error',
   'cancelled',
 ]);
+
+export function isWikiBuildStage(raw: string): raw is WikiBuildStage {
+  return WIKI_STAGES.has(raw);
+}
+
+const WIKI_PAGE_STATUSES = new Set<string>([
+  'queued',
+  'writing',
+  'done',
+  'cached',
+  'failed',
+  'updated',
+  'reanchored',
+  'kept',
+]);
+
+export function isWikiPageStatus(raw: string): raw is WikiPageStatus {
+  return WIKI_PAGE_STATUSES.has(raw);
+}
 
 export function isWikiBuildProgressEvent(raw: unknown): raw is WikiBuildProgressEvent {
   if (typeof raw !== 'object' || raw === null) {
@@ -202,6 +224,16 @@ export const wikiApi = {
       },
       'WikiCancelBuild',
       WORKSPACE_MOCK_HANDLERS.WikiCancelBuild,
+    );
+  },
+
+  // Async builds still running in the engine, so a window that opened mid-run can catch up.
+  wikiActiveBuilds(): ResultAsync<readonly WikiBuildSnapshot[], Error> {
+    return callResult<readonly WikiBuildSnapshot[]>(
+      // The engine returns an empty list, never null, when nothing runs.
+      async () => (await WorkspaceService.WikiActiveBuilds()) ?? [],
+      'WikiActiveBuilds',
+      WORKSPACE_MOCK_HANDLERS.WikiActiveBuilds,
     );
   },
 

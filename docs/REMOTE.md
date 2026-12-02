@@ -1,0 +1,419 @@
+# Remote environments
+
+Hand Fabrik work to a machine you own (a VPS, a home server, a second PC).
+Pair it once, then pick it in the footer switcher and use the app as usual.
+The remote keeps running when your GUI closes, and the GUI catches up when it reconnects.
+
+**Next action:** pick your setup.
+- Tailscale VPS: [Quick start](#quick-start-tailscale-vps)
+- Second PC on the same LAN: [Second PC on LAN](#second-pc-on-lan)
+- Not sure how to connect: [Pairing](#pairing)
+
+## Quick start (Tailscale VPS)
+
+1. Install Tailscale on the VPS and on your PC. Sign both into the same tailnet.
+2. On the VPS, get its Tailscale address:
+   ```bash
+   tailscale ip -4        # e.g. 100.101.102.103
+   ```
+3. On the VPS, install the server (Linux or macOS):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/ur-wesley/fabrik/main/install/fabrik-server.sh | sh
+   ```
+   Windows: download `fabrik-server-windows-amd64.exe` from the GitHub release and put it on your `PATH` as `fabrik-server.exe`.
+4. On the VPS, log in to the agent CLIs you use (Claude, OpenCode, Cursor, ...) over SSH.
+   Agent logins live on the VPS, so the remote runs them.
+5. Start the server and leave it running in one SSH session:
+   ```bash
+   fabrik-server start --addr 100.101.102.103 --root ~/fabrik-projects
+   ```
+   Without a port, the server picks a random free port on the first start and saves it. Run `fabrik-server status` to see the address and port.
+6. In a second SSH session on the VPS, create a pair code:
+   ```bash
+   fabrik-server pair
+   ```
+   Copy the `fabrik://pair?...` link (or scan the QR code). It works once and expires after 10 minutes.
+7. On your PC, open the link. Fabrik opens **Settings → Environments** with the pair dialog filled in.
+   Click **Pair**. The link carries the certificate fingerprint, so the GUI pins it from the first connection.
+8. Pick the environment in the footer switcher (bottom left).
+9. Keep the server running after logout:
+   ```bash
+   # stop the foreground server (Ctrl+C), then:
+   fabrik-server service install
+   loginctl enable-linger $USER     # Linux only: keep it running after logout
+   ```
+
+`--addr` is saved to `config.yaml`, so later runs and the service use the same address.
+Without `--addr`, the server uses your Tailscale IP if `tailscale ip -4` works.
+
+## Second PC on LAN
+
+Use this when both machines are on the same network and you do not use Tailscale.
+
+1. On the host PC (the one with the work): **Settings → This machine**.
+2. Turn on **Share this machine**.
+3. Pick the **Address** (a LAN IP such as `192.168.1.20`), or type a **Custom address** as a bare IP. The port is random and chosen at the first start. The **Address in use** row shows the running address and port.
+4. Under **Shared folders**, add the folders remote projects may live in. Each must be a specific folder, such as `C:\Projects` or `/srv/projects`. A shared folder cannot be your home folder, a folder that contains it, a file system root, or a folder that contains Fabrik's data dir (its `server/` state holds the TLS key and device store). Sharing is refused with `shared folder <root> would expose <protected>; choose a more specific folder`.
+5. On the second PC, open **Settings → Environments**. The host appears under **Found on your network** (see [Discovery](#discovery-and-firewall)). Click **Pair**, then approve on the host (see [Pairing](#pairing), way 1).
+
+While sharing is on, closing the window hides Fabrik to the system tray instead of quitting.
+Quit from the tray menu to stop sharing. Clients then show **Offline**.
+
+## Pairing
+
+Three ways. Pick the one that fits the machine you are pairing with.
+
+| Way | Use it when | Who acts |
+|---|---|---|
+| 1. Discovered machine, approved on the host | The host is a GUI and both machines are on your LAN or tailnet | Click **Pair** on the client, then **Allow** on the host, after checking the code |
+| 2. Pair link, QR or `fabrik://` link | You can copy a link or scan a QR from the host | Host creates the link, client clicks it and then **Pair** |
+| 3. Headless pair code | The host is `fabrik-server` with no window | Host runs `fabrik-server pair`, client types the code |
+
+### Way 1: discovered machine, approved on the host
+
+1. On the client: **Settings → Environments**. Wait a few seconds for the host to appear under **Found on your network**, labelled "via LAN" or "via Tailscale".
+2. Click **Pair** next to the host. The client shows "Waiting for approval on <host>", with the six-digit code, such as `482 913`, and the text "Check that the other screen shows the same code, then allow it there."
+3. On the host, a dialog opens titled "<device name> wants to connect". Its text reads "<ip> · check that the other screen shows 482 913".
+4. Check that the two codes match. If they differ, click **Deny**. Someone else may be in the middle.
+5. Pick the access preset (default **Work on projects**), then click **Allow**.
+6. The client connects. Nothing else to type.
+
+Notes:
+- The host must be sharing. Requests are refused while sharing is off.
+- At most 3 requests wait at once. A request times out after 2 minutes.
+- After a **Deny**, the same device is ignored for 10 minutes.
+- Requests never auto-approve. You always click **Allow**.
+- A headless host cannot show the window. Its answer is "approval not available", and the client switches to the code field. Use way 3.
+
+### Way 2: pair link, QR or `fabrik://` link
+
+1. On the host, create a link:
+   - GUI: **Settings → This machine → Pair a device**. Copy the link or show the QR.
+   - Headless: `fabrik-server pair`.
+2. On the client, either:
+   - Paste the link into **Settings → Environments → Add environment**, then click **Add environment**, or
+   - Click the `fabrik://pair?...` link. Fabrik opens or focuses itself with the pair dialog filled in.
+3. Click **Pair**. A `fabrik://` link never pairs on its own. The click is always yours.
+
+Links work once and last 10 minutes. Devices paired this way get **Work on projects** unless you change it (see [Permissions](#permissions)).
+
+### Way 3: headless pair code
+
+1. On the server:
+   ```bash
+   fabrik-server pair                  # Work on projects
+   fabrik-server pair --preset view    # or full, work, view
+   ```
+2. On the client, **Settings → Environments → Add environment**, and enter the code and the server address.
+3. The client sends a proof built from the code and the server's certificate fingerprint. The raw code never travels over the network.
+
+## Permissions
+
+Every paired device has its own permissions. The server checks them on every call, every list and every live event, so a device sees and does only what it is allowed.
+
+### Presets
+
+| Preset | Projects | Capabilities |
+|---|---|---|
+| **Full access** | All projects in shared folders | All eight |
+| **Work on projects** | All projects in shared folders | View, chat, run, edit, git write, add projects |
+| **View only** | All projects in shared folders | View |
+| **Custom** | Chosen projects (shows as Custom) | Any mix you pick |
+
+Defaults:
+- Approval (way 1) starts at **Work on projects**.
+- Pair codes and links (ways 2 and 3) give **Work on projects**.
+- Devices paired before this version (v1) keep **Full access**, so nothing breaks on upgrade. Tighten them in the host's device list.
+
+### The eight capabilities
+
+| Capability | What it allows |
+|---|---|
+| View | See projects, chats, wiki, graph, history and files. Always on: without it the device is useless, so revoke instead |
+| Chat with agents | Send messages to agents in shared projects |
+| Run work | Start agent runs, flows, wiki builds, queue jobs and scheduled work |
+| Edit project data | Change tasks, notes, memory and canvas content, and write files |
+| Git write | Commit, push, branch, stash and discard in shared repos |
+| Terminal | Open terminals and run commands on this machine. Also needs the host's **Allow terminal access** setting on |
+| Add projects | Create projects inside shared folders and clone repositories |
+| Machine setup | Install or update agent CLIs, RTK, git hooks, MCP registration and engine settings |
+
+### Project scope and shared folders
+
+- **All projects** means every project inside the shared folders.
+- **Chosen projects** limits the device to the projects you list. Anything else is denied, even inside a shared folder.
+- Shared folders are the outer limit for every device, Full access included. A project outside them is never reachable.
+- A denied call returns `permission_denied:` with the capability or project named. Each denial is written to the audit log.
+
+### Edit later
+
+In the GUI (host):
+1. **Settings → This machine → Paired devices**. Each device shows its preset.
+2. Click **Edit permissions**.
+3. Pick an **Access preset**, or set project access and capability toggles.
+4. Save. Open connections change at once. No reconnect needed.
+
+From the server, headless:
+
+```bash
+fabrik-server devices list                              # find the device id or name
+fabrik-server devices permissions laptop --preset work   # reset to a preset
+fabrik-server devices permissions laptop --deny terminal # take one capability away
+fabrik-server devices permissions laptop --allow git_write
+fabrik-server devices permissions laptop --projects /srv/projects/app,/srv/projects/lib
+fabrik-server devices permissions laptop --projects all  # back to all projects
+```
+
+- `--preset` runs first. Then `--allow` and `--deny`, then `--projects`. Without flags the command only prints the current permissions.
+- Capability names: `view`, `chat`, `run`, `edit`, `git_write`, `terminal`, `add_projects`, `machine_setup`.
+- Project paths must be absolute and inside a shared folder.
+
+## Discovery and firewall
+
+Discovery finds Fabrik servers on your LAN and tailnet, on whatever TCP port the server uses (discovery itself is always UDP 7421). It is a convenience. Pairing still needs your approval or a code.
+
+### When it runs
+
+- Only while **Settings → Environments** is open on the client. It probes every 5 seconds and stops when you leave the page.
+- Entries disappear about 15 seconds after the host stops answering.
+- Nothing runs in the background, and nothing pops up.
+- Hosts answer all the time while sharing is on. Turn that off with **Let other machines find this one** in **Settings → This machine**, or with `discovery: false` in `config.yaml` (there is no CLI flag).
+
+### What it uses
+
+- UDP port **7421**. The server listens on all its addresses for probes, and only answers probes from loopback, Tailscale and private LAN addresses. Other sources are ignored.
+- The client sends probes to the broadcast address of each private network it is on, and to each online Tailscale peer.
+- Tailscale peers are found with the `tailscale` command. If it is not installed or not on the `PATH`, the client shows "Tailscale not found — showing LAN only". Install the Tailscale app on the client so it can find tailnet machines.
+- A host bound to a LAN IP but found over Tailscale is marked **LAN only** when this machine cannot reach its bind address.
+- If two machines answer with the same identity, the entry shows "Several machines claim this identity" and **Pair** is disabled until only one answers.
+
+### Firewall
+
+Allow these on the host:
+
+| Port | Protocol | Why |
+|---|---|---|
+| 7421 | UDP | Discovery. Clients find the host |
+| Server port (`fabrik-server status` shows it) | TCP | The connection itself |
+
+- **Windows:** the first time you turn on **Share this machine**, Windows asks whether to allow Fabrik through the firewall. Allow it on private networks. Without it, discovery cannot reach the host.
+- **macOS:** when sharing starts, the firewall may ask to allow incoming connections for Fabrik. Allow them.
+- **Linux (ufw):** `sudo ufw allow 7421/udp` and `sudo ufw allow <server-port>/tcp`.
+- **Linux (firewalld):** `sudo firewall-cmd --add-port=7421/udp --permanent` and the TCP port, then `sudo firewall-cmd --reload`.
+- **Tailscale:** the tailnet interface is usually allowed already. If discovery finds nothing over Tailscale, check the Tailscale firewall rules and the host's Tailscale status.
+
+## Random port
+
+- On the first start, the server picks a free random TCP port and saves it in `config.yaml`. Later starts reuse it.
+- The GUI shows it under **Address in use** in **Settings → This machine**. The server shows it in `fabrik-server status`.
+- A port you set yourself (`--addr ip:port`, or **Custom share address** with a port) stays as you set it.
+- Pair links always carry the real port.
+
+## Live mirroring
+
+Work started on one GUI shows up on every GUI that views the same machine. Watching does not start anything twice.
+
+| What | Where it shows up |
+|---|---|
+| Wiki builds | Wiki view shows the active build, with its stage and page |
+| Chats | The chat list shows sessions with an active turn. Open one to see the transcript and live output |
+| Flows and queue jobs | Flow runs and the board queue show active and finished jobs |
+| Terminals | Terminal sessions created by another GUI appear as tabs in the terminal dock |
+
+- Opening a GUI in the middle of a run catches up with what is running now.
+- Any GUI that views a terminal can type into it, resize it and close it, like the GUI that started it. The last resize wins.
+- Closing a terminal tab here does not kill the session. **Close session** does.
+- Cancel and stop work from any GUI with the same permissions as starting it.
+
+## Connected indicator
+
+While sharing is on, the footer shows **N connected** next to the switcher. Hover it to see the device names.
+
+## Switching environments
+
+1. Click the environment name at the left of the footer.
+2. The app reloads and shows that environment's projects, chats and runs.
+3. `This machine` is always there and cannot be removed.
+
+Only one environment is shown at a time. Work on other environments keeps running.
+
+## What runs where
+
+| Thing | Where it runs | Notes |
+|---|---|---|
+| Queue jobs, workflows, agent chats | Remote | Keep running when your GUI is closed |
+| Agent CLIs and their logins | Remote | Install and log in on the remote |
+| Project git clones | Remote | Remotes work on their own clones |
+| Results | Come back via git | Push from the remote, pull on your PC. No file sync |
+| Terminal tab | Remote | Needs the host's terminal setting on (`--no-terminal` or `terminal: false` turns it off) and the device's Terminal capability |
+
+Local-only actions are hidden on remote environments:
+open in editor, reveal in file explorer, OS folder dialogs, CLI install,
+Quick Reach, and drag & drop of files.
+To add a project on a remote, pick a folder under the server's roots, or **Clone from git URL**.
+
+### Clone from git URL
+
+- Accepts `https://`, `ssh://`, and `user@host:path` URLs.
+- The clone uses the server's own git credentials.
+- The SSH host key for the git host must already be known on the server (see troubleshooting).
+
+## Commands
+
+```bash
+fabrik-server start [--addr ip[:port]] [--root dir]... [--no-terminal]
+fabrik-server pair [--preset full|work|view]
+fabrik-server devices list
+fabrik-server devices permissions <id|name> [--preset full|work|view] [--allow cap,...] [--deny cap,...] [--projects all|<abs path>,...]
+fabrik-server devices revoke <id>
+fabrik-server cert rotate
+fabrik-server status
+fabrik-server service install
+fabrik-server service uninstall
+fabrik-server version
+```
+
+- `--root` may be repeated. It replaces the saved roots. Default: `~/fabrik-projects`. Each root must be a specific folder: not your home folder, not a folder containing it, not a file system root, and not a folder containing Fabrik's data dir. The server refuses to start otherwise.
+- `--terminal` and `--no-terminal` cannot be used together.
+- The address must be loopback, Tailscale (`100.64.0.0/10`), or private LAN. `0.0.0.0` and `::` are refused.
+- Port: a random free port, chosen at the first start and saved in `config.yaml`. Pass `--addr ip:port` to pin a specific port.
+
+## Managing devices
+
+List paired devices and their presets:
+
+```bash
+fabrik-server devices list
+```
+
+Revoke one (on the server):
+
+```bash
+fabrik-server devices revoke <id>
+```
+
+Live connections from that device close within a few seconds.
+In the GUI host, use **This machine → Paired devices → Revoke**.
+
+On the device that was revoked, **Forget** the environment (it asks the server to revoke too, if reachable).
+To connect again, pair with a new link.
+
+## Rotating the certificate
+
+```bash
+fabrik-server cert rotate     # prints the new fingerprint
+# restart the running server so it uses the new certificate
+```
+
+Every paired device now shows **Certificate changed** and must be forgotten and paired again.
+This is expected after a rotation. If you did not rotate, do not re-pair. Investigate first.
+
+## Running as a service
+
+**Linux (systemd user unit)**
+
+```bash
+fabrik-server service install       # writes ~/.config/systemd/user/fabrik-server.service and enables it
+loginctl enable-linger $USER        # keep it running after logout
+systemctl --user status fabrik-server
+```
+
+Remove it with `fabrik-server service uninstall`.
+
+**macOS (LaunchAgent)**
+
+```bash
+fabrik-server service install       # writes ~/Library/LaunchAgents/io.w4y.fabrik.server.plist and loads it
+```
+
+**Windows (Task Scheduler, at logon)**
+
+```powershell
+fabrik-server service install       # creates the scheduled task "FabrikServer"
+schtasks /Run /TN FabrikServer      # start it now, or sign out and back in
+```
+
+The service runs `fabrik-server start` with no flags, so run `start --addr ...` once first to save the address and roots.
+
+## Troubleshooting
+
+Next step first: check `fabrik-server status` on the server, then find your symptom below.
+
+| You see | Meaning | Fix |
+|---|---|---|
+| `connecting` | First connection or a retry is starting | Wait a few seconds. If it stays, check the server is running |
+| `connected` | Fine | Nothing to do |
+| `reconnecting` | Link dropped. Retrying with backoff (1 s up to 30 s) | Wait. Work keeps running on the server |
+| `offline` | Server unreachable | `fabrik-server status` on the server. `tailscale status` on both sides. Check the address (LAN IPs can change) and firewall for the server port |
+| `version-mismatch`: "Server is vX, this app is vY" | Major or minor version differs | Update the older side. Re-run the install script with `FABRIK_SERVER_VERSION=vX.Y.Z` for the server |
+| `pin-mismatch`: "Certificate changed" | Server certificate is not the pinned one | If you rotated it: Forget, then pair again. If not: do not connect until you know why |
+| `revoked`: "Device revoked" | The device was revoked on the server | Forget the environment, then add it again with a new `fabrik-server pair` link |
+| `permission_denied: ...` | The device lacks the capability, or the project is outside its scope | Ask the host to check the device's permissions (**Edit permissions**, or `fabrik-server devices permissions`) |
+| Discovery shows nothing | The host is not sharing, discovery is off, a firewall blocks UDP 7421, or you are not on the same LAN or tailnet | Check **Share this machine** and **Let other machines find this one** on the host. Allow UDP 7421 (see Firewall). Keep **Settings → Environments** open while you look: discovery runs only there |
+| "Discovery unavailable (port 7421 in use)" | Another Fabrik on this machine holds UDP 7421 | Quit the other Fabrik (GUI or `fabrik-server`). Sharing still works; pair with the address or a link |
+| Discovery shows "LAN only" next to a host | The host's LAN address is not reachable from this machine | Pair over the Tailscale address (`fabrik-server start --addr <tailscale-ip>`), or use a link |
+| "Tailscale not found — showing LAN only" | The `tailscale` command is missing from this machine | Install Tailscale on this machine so tailnet hosts are found. LAN discovery works without it |
+| "Several machines claim this identity" | Two machines answer discovery with the same identity (often a copied data dir) | Pair by link or code with the one you mean. Do not copy `server/` between machines |
+| Approval: "This machine can't approve requests" | The host is headless, or has no window | Run `fabrik-server pair` on the host and enter the code on the client |
+| Approval: "Request denied" | The host clicked **Deny**. The host then ignores that device for 10 minutes | Wait 10 minutes, or check the codes match and try again |
+| Approval: "Request expired" | No decision within 2 minutes | Click **Pair** again and tell the host to look |
+| Approval: "Too many requests" | The host allows 5 requests from one address in 10 minutes | Wait up to 10 minutes, then try again |
+| `certificate` or code mismatch during approval | The codes on the two screens differ | Click **Deny** on the host. Someone may be between the two machines. Check the network before trying again |
+| `pairing code invalid or expired` / "Pair code expired" | Codes are single use and last 10 minutes | Run `fabrik-server pair` again |
+| `too many attempts, wait 15 minutes` | 5 failed attempts from one IP within 10 minutes | Wait 15 minutes. Check `audit.log` for `pair_ip_blocked` |
+| Pairing refused after many failures | 20 failures from any IPs within 10 minutes (`pair_lockdown`) clears all pending codes | Run `fabrik-server pair` again. Check `audit.log` |
+| `another Fabrik engine is running (kind=... pid=...)` | Another engine holds `engine.lock` on this machine | `fabrik-server status` shows who. Stop it: `systemctl --user stop fabrik-server` (Linux), or quit the GUI. Or connect to it as an environment |
+| `clone failed: ... the server needs git access to this host` | The server does not know the git host's SSH key, or has no credentials | On the server: `ssh -T git@<host>` once (accept the host key), then retry the clone |
+| `no --addr given and Tailscale not found` | No saved address and no Tailscale IP | Pass `--addr <ip>` |
+
+## Security notes
+
+- **TLS 1.3 only.** There is no plaintext mode. The server uses a self-signed ECDSA P-256 certificate.
+- **Certificate pinning.** The pair link, or the certificate the client sees during approval, sets the fingerprint. The GUI refuses any other certificate for that environment.
+- **Numeric comparison.** Approval shows the same six-digit code on both screens. The code is derived from both nonces and both sides' view of the certificate. A man in the middle has a different certificate, so the codes differ.
+- **Proofs, not raw codes.** A pair code is 128 bits and random. The client sends `HMAC-SHA256(key = SHA-256(code), msg = the server certificate fingerprint it saw, as hex)`, never the code itself. A relaying attacker presents a different certificate, so the proof fails. Codes cannot be brute-forced.
+- **Approval is never automatic.** Requests reach you only while sharing is on. You click **Allow** each time. A denied device is ignored for 10 minutes.
+- **Network allowlist.** The server binds only to loopback, Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), or private LAN ranges. Connections from other ranges are dropped before TLS. There is no public-internet bind. Discovery answers only the same ranges.
+- **Paired devices only.** Every request needs a device token. The server stores only its SHA-256 hash.
+- **Token storage.** The GUI keeps the token in the OS keychain. It never reaches the webview.
+- **Per-device permissions.** Enforced on the server for every call, list and event. Unknown methods are denied. Changes apply at once to open connections.
+- **Path confinement.** Paths must stay inside the shared folders. `..` and symlink escapes are refused. Paths nested in request payloads are checked too. A shared folder that would expose Fabrik's own state or the home folder is refused.
+- **Terminal access.** Needs both the host's terminal setting and the device's Terminal capability. When the host setting is off, the terminal service is not offered and terminal output and state events are not streamed to paired devices.
+- **Revocation.** Revoke in **Paired devices** or with `fabrik-server devices revoke <id>`. Open connections close within seconds.
+- **Audit log.** `audit.log` records pairing, approvals and denials (by a hash of the request id, never the id itself), connections, auth failures, permission denials, revocations and certificate rotation. It never records call payloads. Location: `<data dir>/server/audit.log`.
+
+## Files and locations
+
+On Windows, the `0600` modes below are not enforced by ACLs. The state files (`key.pem`, `devices.json`, `config.yaml`, `audit.log`) rely on the user profile's ACLs, so keep the profile private to your account.
+
+The server state dir is `<data dir>/server/`. The data dir is the first that applies:
+
+1. `$FABRIK_MEMORY_DIR` if set
+2. `$FABRIK_DATA_DIR` if set
+3. Default: Windows `%AppData%\io.w4y.fabrik`, macOS `~/Library/Application Support/io.w4y.fabrik`, Linux `~/.config/io.w4y.fabrik`
+
+| File | In `server/` | What it is |
+|---|---|---|
+| `config.yaml` | yes | Address and saved port, roots, terminal setting, share toggle, discovery (`discovery: false` turns it off) |
+| `cert.pem`, `key.pem` | yes | TLS certificate and private key (mode 0600) |
+| `devices.json` | yes | Paired devices, their permissions, and token hashes only |
+| `pending-pairs.json` | yes | Unused pair codes (hashed) |
+| `audit.log` | yes | JSON lines audit log |
+| `engine.lock` | yes | Lock held by the running engine (server or GUI) |
+| `server-id` | yes | Stable server identifier |
+| `environments.json` | no, in the data dir | Environments known to the GUI. No tokens |
+| Device token | OS keychain | Service `io.w4y.fabrik.remote`, one entry per environment |
+| systemd unit | `~/.config/systemd/user/fabrik-server.service` | Linux service |
+| LaunchAgent | `~/Library/LaunchAgents/io.w4y.fabrik.server.plist` | macOS service |
+| Scheduled task | Task Scheduler: `FabrikServer` | Windows service |
+| Binary (install script) | `~/.local/bin/fabrik-server` | Override with `FABRIK_SERVER_INSTALL_DIR` |
+
+Install script environment variables:
+
+| Variable | Effect |
+|---|---|
+| `FABRIK_SERVER_VERSION` | Release tag to install, e.g. `v3.0.0`. Default: latest |
+| `FABRIK_SERVER_INSTALL_DIR` | Install directory. Default: `~/.local/bin` |
+| `FABRIK_SERVER_SKIP_CHECKSUM` | `1` skips SHA-256 verification. Not recommended |
+
+The install script verifies the binary against `checksums.txt` from the same release and refuses to install on a mismatch.

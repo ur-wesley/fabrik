@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { HomeService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { HomeService } from './services.gen';
 import type { ChangeSet as RawChangeSet } from '../../../bindings/github.com/ur-wesley/fabrik/cli/homeapi/models';
 import type { HomeChangeSet, HomeChangeStatus, HomeRisk } from '../../types/home';
 import { HOME_MOCK_HANDLERS } from './mock/mock-home';

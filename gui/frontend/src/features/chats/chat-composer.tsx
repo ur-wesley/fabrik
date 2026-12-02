@@ -3,11 +3,18 @@ import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { IconButton } from '../../components/ui/icon-button';
 import { Textarea } from '../../components/ui/textarea';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { createPointerDropBinder } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
-import type { CanvasAccessMode, CanvasChatAgentId, CanvasProjectFile } from '../../types/canvas';
+import type {
+  CanvasAccessMode,
+  CanvasChatAgentId,
+  CanvasChatMCPStatus,
+  CanvasProjectFile,
+} from '../../types/canvas';
 import { AccessModePopover } from './access-mode-popover';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { CompressionPopover } from './compression-popover';
 import type { ChatAttachment } from './chat-attachments';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
@@ -51,6 +58,9 @@ export interface ChatComposerOption {
 export interface ChatComposerProps {
   readonly boardId?: string | null;
   readonly repoPath?: string | null;
+  readonly sessionId?: string | null;
+  readonly mcpServers?: readonly CanvasChatMCPStatus[];
+  readonly onEnableMCPServer?: (serverName: string) => void;
   readonly projectFiles?: readonly CanvasProjectFile[];
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
@@ -77,7 +87,7 @@ export interface ChatComposerProps {
   readonly discussDisabled: boolean;
   readonly onSend: () => void;
   readonly onCancel: () => void;
-  readonly onSpinDiscuss: () => void;
+  readonly onSpinDiscuss: (topic?: string) => void;
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
@@ -101,12 +111,17 @@ function autoGrow(element: HTMLTextAreaElement): void {
 }
 
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
+  const inputId = createUniqueId();
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
   let surfaceRef: HTMLDivElement | undefined;
   const [dragActive, setDragActive] = createSignal(false);
   // Mirrors the textarea's scroll offset so the mention highlight layer stays aligned.
   const [scrollTop, setScrollTop] = createSignal(0);
+  // On a remote machine without the chat capability the composer cannot send.
+  const perms = useRemotePermissions();
+  const chatAllowed = (): boolean => perms.can(Capability.CapChat);
+  const sendAllowed = (): boolean => props.canSend && chatAllowed();
 
   const focusInput = (): void => {
     textareaRef?.focus();
@@ -115,16 +130,19 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const ctrl = useComposerController({
     boardId: () => props.boardId,
     repoPath: () => props.repoPath,
+    sessionId: () => props.sessionId,
+    mcpServers: () => props.mcpServers,
+    onEnableMCPServer: (serverName) => props.onEnableMCPServer?.(serverName),
     projectFiles: () => props.projectFiles,
     draft: () => props.draft,
     onDraftChange: (v) => props.onDraftChange(v),
     agent: () => props.agent,
     onAgentChange: (v) => props.onAgentChange(v),
     sending: () => props.sending,
-    canSend: () => props.canSend,
+    canSend: () => sendAllowed(),
     onSend: () => props.onSend(),
     onCancel: () => props.onCancel(),
-    onSpinDiscuss: () => props.onSpinDiscuss(),
+    onSpinDiscuss: (topic) => props.onSpinDiscuss(topic),
     onCopyTranscript: () => props.onCopyTranscript(),
     onCommitRename: (t) => props.onCommitRename(t),
     onBuildFlow: (name) => props.onBuildFlow?.(name),
@@ -230,7 +248,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               void ctrl.attachFiles(files);
             }
           }}
-          class="composer-surface @container/composer relative flex flex-col gap-2 rounded-dialog border bg-field px-3 pb-2 pt-3"
+          class="composer-surface @container/composer relative flex flex-col gap-2 rounded-dialog px-3 pb-2 pt-3"
         >
           <Show when={dragActive()}>
             <div class="composer-drop-overlay gap-1.5 text-meta font-medium text-accent-text">
@@ -261,12 +279,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             onRemoveAttachment={props.onRemoveAttachment}
           />
 
-          <FormField
-            label="Message"
-            for="chats-composer-input"
-            labelClass="sr-only"
-            class="contents"
-          >
+          <FormField label="Message" for={inputId} labelClass="sr-only" class="contents">
             <div class="relative">
               <ComposerMentionHighlight
                 draft={props.draft}
@@ -277,7 +290,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 ref={(element) => {
                   textareaRef = element;
                 }}
-                id="chats-composer-input"
+                id={inputId}
+                data-composer-input="true"
                 variant="bare"
                 spellcheck={false}
                 role="combobox"
@@ -375,7 +389,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     icon="i-mdi-arrow-up"
                     label="Send (Enter)"
                     aria-label="Send message"
-                    disabled={!props.canSend}
+                    disabled={!sendAllowed()}
+                    title={perms.deniedTitle(Capability.CapChat)}
                     class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
                   />
                 }

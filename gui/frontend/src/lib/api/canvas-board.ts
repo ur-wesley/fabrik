@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { CanvasService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { CanvasService } from './services.gen';
 import type {
   CanvasAutoLinkResult,
   CanvasThoughtInput,

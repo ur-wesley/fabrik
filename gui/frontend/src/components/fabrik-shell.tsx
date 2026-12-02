@@ -1,4 +1,5 @@
 import { Outlet } from '@tanstack/solid-router';
+import { localOnly } from '../lib/local-only';
 import { createSignal, onMount, Show, type JSX } from 'solid-js';
 import { useDropActions } from '../app/use-drop-actions';
 import { useShellActions } from '../app/use-shell-actions';
@@ -6,8 +7,13 @@ import { useShellBoardSync } from '../app/use-shell-board-sync';
 import { useShellPaletteData } from '../app/use-shell-palette-data';
 import { useAppContext } from '../context/app-context';
 import { MainLayoutPropsProvider } from '../context/main-layout-props';
-import { CreateIssuePanel } from '../features/board/create-issue-modal';
+import { CreateIssuePanel } from './issues/create-issue-modal';
 import { TerminalDock } from '../features/terminal/terminal-dock';
+import { EnvironmentOverlays } from '../features/environments/environment-overlays';
+import {
+  ActiveEnvUncertainBanner,
+  EnvStatusBanner,
+} from '../features/environments/env-status-banner';
 import { CliStatusBanner } from '../features/workspace/cli-status-banner';
 import { FooterBar } from '../features/workspace/footer-bar';
 import { HeaderBar } from '../features/workspace/header-bar';
@@ -105,7 +111,6 @@ export function FabrikShell(): JSX.Element {
     activeBoardId: boardSync.activeBoardId,
     graphStore,
     queueStore,
-    setPausedBoardIds: boardSync.setPausedBoardIds,
     setActiveProvider: boardSync.setActiveProvider,
     refreshProviders: boardSync.refreshProviders,
   });
@@ -120,7 +125,7 @@ export function FabrikShell(): JSX.Element {
       canvas={() => state.canvas}
       fallbackScreen={() => state.screen}
     >
-      <div class="h-screen w-screen flex flex-col overflow-hidden bg-base text-fg text-body">
+      <div class="h-dvh w-screen flex flex-col overflow-hidden bg-base text-fg text-body">
         <Show when={boardSync.showMock()}>
           <div
             role="status"
@@ -138,9 +143,16 @@ export function FabrikShell(): JSX.Element {
           title="Project tabs error"
           variant="compact"
         >
-          <ProjectTabs activeQueueByRepo={paletteData.activeQueueByRepo()} />
+          <ProjectTabs
+            activeQueueByRepo={paletteData.activeQueueByRepo()}
+            activeFlowsByRepo={paletteData.activeFlowsByRepo()}
+            activeChatsByRepo={paletteData.activeChatsByRepo()}
+          />
         </ScopedErrorBoundary>
         <ScopedErrorBoundary scope="chrome:banners" title="Banner error" variant="compact">
+          <ActiveEnvUncertainBanner />
+          <EnvStatusBanner />
+          <EnvironmentOverlays />
           <CliStatusBanner />
           <ProjectSetupBanner />
         </ScopedErrorBoundary>
@@ -212,8 +224,8 @@ export function FabrikShell(): JSX.Element {
               fileRef={state.fileViewerRef}
               repoPath={state.currentRepo}
               onClose={actions.closeFileViewer}
-              onRevealInExplorer={(ref) => actions.revealFileInExplorer(ref)}
-              onOpenInEditor={(ref) => actions.openFileInExternalEditor(ref)}
+              onRevealInExplorer={localOnly((ref: string) => actions.revealFileInExplorer(ref))}
+              onOpenInEditor={localOnly((ref: string) => actions.openFileInExternalEditor(ref))}
             />
           </ScopedErrorBoundary>
           <ScopedErrorBoundary
@@ -235,8 +247,12 @@ export function FabrikShell(): JSX.Element {
               defaultScope={state.diffReview?.defaultScope}
               hasJob={state.diffReview?.hasJob}
               onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
-              onRevealInExplorer={(ref) => void actions.revealFileInExplorer(ref)}
-              onOpenInEditor={(ref) => void actions.openFileInExternalEditor(ref)}
+              onRevealInExplorer={localOnly(
+                (ref: string) => void actions.revealFileInExplorer(ref),
+              )}
+              onOpenInEditor={localOnly(
+                (ref: string) => void actions.openFileInExternalEditor(ref),
+              )}
             />
           </ScopedErrorBoundary>
           <ScopedErrorBoundary
@@ -249,8 +265,12 @@ export function FabrikShell(): JSX.Element {
               screen={state.screen}
               repoPath={state.currentRepo}
               onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
-              onRevealInExplorer={(ref) => void actions.revealFileInExplorer(ref)}
-              onOpenInEditor={(ref) => void actions.openFileInExternalEditor(ref)}
+              onRevealInExplorer={localOnly(
+                (ref: string) => void actions.revealFileInExplorer(ref),
+              )}
+              onOpenInEditor={localOnly(
+                (ref: string) => void actions.openFileInExternalEditor(ref),
+              )}
               onToggleFullscreenDiff={openWorkbenchDiff}
             />
           </ScopedErrorBoundary>

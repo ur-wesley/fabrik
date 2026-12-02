@@ -9,6 +9,8 @@ import { MemoryEditorPanel } from './create-memory-modal';
 import { MemoryDetail } from './memory-detail';
 import { MemoryList } from './memory-list';
 import { useMemoryController } from './use-memory-controller';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface MemoryViewProps {
   readonly createModalOpen: boolean;
@@ -16,6 +18,7 @@ export interface MemoryViewProps {
 }
 
 export function MemoryView(props: MemoryViewProps): JSX.Element {
+  const perms = useRemotePermissions();
   const ctrl = useMemoryController();
 
   return (
@@ -103,6 +106,8 @@ export function MemoryView(props: MemoryViewProps): JSX.Element {
             <Button
               size="sm"
               variant="primary"
+              disabled={!perms.can(Capability.CapEdit)}
+              title={perms.deniedTitle(Capability.CapEdit)}
               onClick={() => {
                 ctrl.setEditing(null);
                 props.onOpenChangeCreateModal(true);

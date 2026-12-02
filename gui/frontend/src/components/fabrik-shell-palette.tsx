@@ -1,4 +1,5 @@
 import { createMemo, type Accessor, type JSX } from 'solid-js';
+import { localOnly } from '../lib/local-only';
 import { toast, Toaster } from 'solid-sonner';
 import type { AppActions, AppState } from '../context/app-context';
 import { dispatchPaletteCommand } from '../lib/palette-events';
@@ -10,8 +11,9 @@ import type { CanvasBoard, CanvasModel } from '../types/canvas';
 import type { Screen } from '../types/workspace';
 import type { useShellPaletteData } from '../app/use-shell-palette-data';
 import { CommandPalette } from './command-palette/command-palette';
-import { requestNewHomeChat } from '../features/chats/home-chat-intent';
+import { requestNewHomeChat } from '../lib/home-chat-intent';
 import { repoPathKey, toRecentRepo } from '../lib/repo';
+import { resolvedTheme } from '../lib/theme';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
 
 export interface FabrikShellOverlaysProps {
@@ -109,12 +111,12 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           onSelectFile={(filePath) => {
             void props.actions.openEntity({ kind: 'file', id: filePath });
           }}
-          onRevealFileInExplorer={(filePath) => {
+          onRevealFileInExplorer={localOnly((filePath: string) => {
             void props.actions.revealFileInExplorer(filePath);
-          }}
-          onOpenFileInEditor={(filePath) => {
+          })}
+          onOpenFileInEditor={localOnly((filePath: string) => {
             void props.actions.openFileInExternalEditor(filePath);
-          }}
+          })}
           onSelectMemory={(obsId) => {
             void props.actions.openEntity({ kind: 'observation', id: obsId });
           }}
@@ -220,6 +222,30 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
               void props.terminalStore.openDock(repo);
             }
           }}
+          onSplitTerminalDown={() => {
+            const repo = props.state.currentRepo;
+            if (repo === null || repo === '') {
+              return;
+            }
+            const active = props.terminalStore.activeTabForRepo(repo);
+            if (active !== null) {
+              void props.terminalStore
+                .openDock(repo)
+                .then(() => props.terminalStore.splitTab(repo, active.id, 'vertical'));
+            } else {
+              void props.terminalStore.openDock(repo);
+            }
+          }}
+          onCloseTerminalPane={() => {
+            const repo = props.state.currentRepo;
+            if (repo === null || repo === '') {
+              return;
+            }
+            const active = props.terminalStore.activeTabForRepo(repo);
+            if (active !== null) {
+              void props.terminalStore.closePane(repo, active.id, active.focusedSessionId);
+            }
+          }}
           onMaximizeTerminal={() => {
             props.terminalStore.toggleMaximize();
           }}
@@ -264,7 +290,7 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
         auto-dismiss ~4s (INFO_TTL). egui keeps errors sticky until
         cleared; Wails auto-dismisses them too (no global tick loop). */}
       <Toaster
-        theme="system"
+        theme={resolvedTheme()}
         position="bottom-right"
         richColors
         visibleToasts={3}

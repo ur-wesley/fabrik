@@ -7,7 +7,8 @@
 #
 # Job graph:
 #   version -> build-cli (4 Go targets) --\
-#           \-> build-gui (3 desktop OS) --+-> release (draft -> published) -> publish-npm
+#           |-> build-gui (3 desktop OS) --+-> release (draft -> published) -> publish-npm
+#           \-> build-server (5 headless targets) --/
 #
 # The GitHub release is created as a DRAFT and only published after every CLI and GUI
 # artifact is attached, so a first-time user never sees a release that is missing the
@@ -16,9 +17,9 @@
 # CLI targets (pure Go, CGO_ENABLED=0): win32-x64, linux-x64, linux-arm64, darwin-arm64.
 # Version is stamped from package.json via ldflags.
 #
-# GUI targets: Windows (win32-amd64): portable .exe + NSIS installer
-#              macOS (darwin-arm64): .dmg + .app.zip
-#              Linux (linux-amd64): binary + .AppImage + .deb
+# GUI targets: Windows (win32-amd64): NSIS installer (.exe)
+#              macOS (darwin-arm64): .dmg
+#              Linux (linux-amd64): .AppImage + .deb
 #
 # Install options after release:
 #   npm i -g @ur-wesley/fabrik        # npm
@@ -246,11 +247,7 @@ jobs:
         run: |
           mkdir -p ../dist
           wails3 task windows:package ARCH=amd64 FORMAT=nsis
-          cp bin/fabrik-gui.exe ../dist/fabrik-gui-windows-amd64.exe
           cp bin/fabrik-gui-amd64-installer.exe ../dist/fabrik-gui-windows-amd64-installer.exe
-          cd ../dist
-          sha256sum fabrik-gui-windows-amd64.exe > fabrik-gui-windows-amd64.exe.sha256
-          sha256sum fabrik-gui-windows-amd64-installer.exe > fabrik-gui-windows-amd64-installer.exe.sha256
 
       - name: build & package macOS GUI
         if: matrix.os_key == 'darwin'
@@ -259,10 +256,6 @@ jobs:
           mkdir -p ../dist
           wails3 task darwin:package:dmg ARCH=arm64
           cp bin/fabrik-gui.dmg ../dist/fabrik-gui-darwin-arm64.dmg
-          ditto -c -k --keepParent bin/fabrik-gui.app ../dist/fabrik-gui-darwin-arm64.app.zip
-          cd ../dist
-          shasum -a 256 fabrik-gui-darwin-arm64.dmg > fabrik-gui-darwin-arm64.dmg.sha256
-          shasum -a 256 fabrik-gui-darwin-arm64.app.zip > fabrik-gui-darwin-arm64.app.zip.sha256
 
       - name: build & package Linux GUI
         if: matrix.os_key == 'linux'
@@ -275,13 +268,8 @@ jobs:
           mkdir -p ../dist
           wails3 task linux:create:appimage ARCH=${{ matrix.arch }}
           wails3 task linux:create:deb ARCH=${{ matrix.arch }}
-          cp bin/fabrik-gui ../dist/fabrik-gui-linux-amd64
           cp bin/fabrik-gui*.AppImage ../dist/fabrik-gui-linux-amd64.AppImage
           cp bin/fabrik-gui*.deb ../dist/fabrik-gui-linux-amd64.deb
-          cd ../dist
-          sha256sum fabrik-gui-linux-amd64 > fabrik-gui-linux-amd64.sha256
-          sha256sum fabrik-gui-linux-amd64.AppImage > fabrik-gui-linux-amd64.AppImage.sha256
-          sha256sum fabrik-gui-linux-amd64.deb > fabrik-gui-linux-amd64.deb.sha256
 
       - name: upload GUI artifacts
         uses: actions/upload-artifact@v4
@@ -289,8 +277,52 @@ jobs:
           name: fabrik-gui-${{ matrix.os_key }}-${{ matrix.arch }}
           path: dist/fabrik-gui-*
 
+  build-server:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
+          - { goos: darwin, goarch: amd64, ext: "" }
+          - { goos: darwin, goarch: arm64, ext: "" }
+          - { goos: windows, goarch: amd64, ext: ".exe" }
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: gui/go.sum
+
+      - name: build headless server
+        working-directory: gui
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p ../dist
+          go build -tags headless -trimpath \
+            -ldflags="-s -w -X main.AppVersion=${VERSION}" \
+            -o "../dist/fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
+
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/fabrik-server-*
+
   release:
-    needs: [version, build-cli, build-gui]
+    needs: [version, build-cli, build-gui, build-server]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/update the release and upload assets

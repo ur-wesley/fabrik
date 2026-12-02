@@ -7,12 +7,14 @@ import {
   type JSX,
   type ParentProps,
 } from 'solid-js';
+import { localOnly } from '../../lib/local-only';
 import { Portal } from 'solid-js/web';
 import { useAppContext } from '../../context/app-context';
 import { loadEntityPreview, type EntityPreview } from '../../lib/entity-cache';
 import type { AppEntityRef } from '../../lib/entity-links';
 import { parseEntityId, parseFabrikUri, parseFileRef } from '../../lib/entity-links';
 import { startRepoFileDrag } from '../../lib/launcher';
+import { GlassSurface } from '../ui/glass-surface';
 import { EntityPreviewBody } from './entity-preview-body';
 
 function resolveEventElement(target: EventTarget | null): Element | null {
@@ -121,7 +123,7 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
   const [ref, setRef] = createSignal<AppEntityRef | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [portalSize, setPortalSize] = createSignal<HoverPortalSize | null>(null);
-  const [portalEl, setPortalEl] = createSignal<HTMLDivElement | undefined>(undefined);
+  const [portalEl, setPortalEl] = createSignal<HTMLElement | undefined>(undefined);
   let closeTimer: number | undefined;
   let openTimer: number | undefined;
 
@@ -272,7 +274,7 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
     });
   });
 
-  const measurePortal = (el: HTMLDivElement | undefined): void => {
+  const measurePortal = (el: HTMLElement | undefined): void => {
     if (el === undefined) {
       return;
     }
@@ -327,10 +329,10 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
         <Show when={ref()}>
           {(currentRef) => (
             <Portal>
-              <div
+              <GlassSurface
                 ref={(el) => setPortalEl(el)}
                 data-entity-hover-portal
-                class="surface-floating pointer-events-auto fixed z-50 max-w-[min(600px,92vw)] rounded-card text-fg"
+                class="pointer-events-auto fixed z-50 max-w-[min(600px,92vw)] text-fg"
                 style={style()}
                 onMouseEnter={() => clearTimers()}
                 onMouseLeave={() => {
@@ -357,24 +359,24 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
                     setAnchor(null);
                     setRef(null);
                   }}
-                  onRevealInExplorer={() => {
+                  onRevealInExplorer={localOnly(() => {
                     const current = ref();
                     if (current !== null && current.kind === 'file') {
                       void actions.revealFileInExplorer(current.id);
                     }
                     setAnchor(null);
                     setRef(null);
-                  }}
-                  onOpenInEditor={() => {
+                  })}
+                  onOpenInEditor={localOnly(() => {
                     const current = ref();
                     if (current !== null && current.kind === 'file') {
                       void actions.openFileInExternalEditor(current.id);
                     }
                     setAnchor(null);
                     setRef(null);
-                  }}
+                  })}
                 />
-              </div>
+              </GlassSurface>
             </Portal>
           )}
         </Show>

@@ -1,5 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { GraphService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { GraphService } from './services.gen';
 import {
   GRAPH_BUDGET_DEFAULT,
   GRAPH_NODES_DEFAULT,

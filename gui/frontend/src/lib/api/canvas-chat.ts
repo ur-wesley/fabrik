@@ -1,8 +1,10 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
-import { ChatService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { ChatService } from './services.gen';
 import type {
   CanvasACPDiscovery,
   CanvasACPSession,
+  CanvasActiveChatSession,
+  CanvasActiveChatTurn,
   CanvasChatMessage,
   CanvasChatSend,
   CanvasChatSessionToolsState,
@@ -255,6 +257,31 @@ export const canvasChatApi = {
     return callResult<void>(() => ChatService.Interrupt(sessionID), 'CanvasChatInterrupt');
   },
 
+  // Chats with an in-flight turn, wherever they were started. Windows adopt these to show live activity.
+  canvasChatListActiveSessions(): ResultAsync<CanvasActiveChatSession[], Error> {
+    return callResult<CanvasActiveChatSession[]>(
+      async () => (await ChatService.ListActiveSessions()) ?? [],
+      'CanvasChatListActiveSessions',
+    );
+  },
+
+  canvasChatActiveTurn(sessionID: string): ResultAsync<CanvasActiveChatTurn, Error> {
+    return callResult<CanvasActiveChatTurn>(
+      async () => {
+        const res = await ChatService.ActiveTurn(sessionID);
+        return {
+          active: res?.active ?? false,
+          last_index: res?.last_index ?? -1,
+          turn_id: res?.turn_id ?? '',
+          started_at: res?.started_at ?? '',
+          events: res?.events ?? [],
+        };
+      },
+      'CanvasChatActiveTurn',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasChatActiveTurn,
+    );
+  },
+
   canvasChatSendStreamWithAttachments(
     sessionID: string,
     message: string,
@@ -425,6 +452,23 @@ export const canvasChatApi = {
         ),
       'CanvasChatGetSessionTools',
       () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatGetSessionTools([sessionID, repoPath]),
+    );
+  },
+
+  canvasChatRecheckSessionMCP(
+    sessionID: string,
+    repoPath: string,
+    serverName: string,
+  ): ResultAsync<CanvasChatSessionToolsState, Error> {
+    return callResult<CanvasChatSessionToolsState>(
+      async () =>
+        requireNonNull(
+          await ChatService.RecheckSessionMCP(sessionID, repoPath, serverName),
+          'CanvasChatRecheckSessionMCP',
+        ),
+      'CanvasChatRecheckSessionMCP',
+      () =>
+        CANVAS_CHAT_MOCK_HANDLERS.CanvasChatRecheckSessionMCP([sessionID, repoPath, serverName]),
     );
   },
 

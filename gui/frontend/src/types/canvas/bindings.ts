@@ -1,4 +1,5 @@
 import type {
+  ActiveChatTurn as CanvasActiveChatTurn,
   ChatMCPStatus as CanvasChatMCPStatus,
   ChatSessionToolsState as CanvasChatSessionToolsState,
   ChatSkillStatus as CanvasChatSkillStatus,
@@ -12,6 +13,7 @@ import type {
   ThinkClusterGroup as CanvasThinkClusterGroup,
   ThinkMergeResult as CanvasThinkMergeResult,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
+import type { ActiveChatSession as CanvasActiveChatSession } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 
 export type {
   FeatureGanttBar,
@@ -59,6 +61,8 @@ export type {
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasstore/models';
 
 export type {
+  CanvasActiveChatSession,
+  CanvasActiveChatTurn,
   CanvasChatMCPStatus,
   CanvasChatSessionToolsState,
   CanvasChatSkillStatus,

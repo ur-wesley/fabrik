@@ -22,11 +22,11 @@ Or download `fabrik-windows-amd64.exe`, `fabrik-linux-amd64`, `fabrik-linux-arm6
 
 ### 2. Desktop GUI (`fabrik-gui`)
 
-Download the desktop bundle from the GitHub release:
+Download the desktop installer from the GitHub release:
 
-- **Windows (`windows-amd64`)**: `fabrik-gui-windows-amd64-installer.exe` (NSIS) or portable `fabrik-gui-windows-amd64.exe`
-- **macOS (`darwin-arm64`)**: `fabrik-gui-darwin-arm64.dmg` or `fabrik-gui-darwin-arm64.app.zip`
-- **Linux (`linux-amd64`)**: `fabrik-gui-linux-amd64.AppImage`, `fabrik-gui-linux-amd64.deb`, or `fabrik-gui-linux-amd64`
+- **Windows (`windows-amd64`)**: `fabrik-gui-windows-amd64-installer.exe` (NSIS)
+- **macOS (`darwin-arm64`)**: `fabrik-gui-darwin-arm64.dmg`
+- **Linux (`linux-amd64`)**: `fabrik-gui-linux-amd64.AppImage` or `fabrik-gui-linux-amd64.deb`
 
 The desktop app provides a multi-pane workbench with **Overview**, **Canvas** (spatial ideation + branching + decision matrix + issue promotion), **Flows** (visual workflow blueprints), **Chats**, **Tasks** (Kanban & table backed by `.fabrik/issues.db`), **Tracker**, **Next**, **Improve**, **Memory** (`~/.fabrik/memory.db`), **Lookup** (`.fabrik/graph.db`), a global **Drop** scratchpad drawer (`Ctrl+D`), an integrated terminal dock, and **Settings**.
 
@@ -126,6 +126,17 @@ fabrik mcp                              # stdio MCP server (mem_*, issue_*, grap
 fabrik listen                           # loopback SSE for local GUI refresh
 fabrik usage <summary|providers|record|hook>
 ```
+
+## Remote environments
+
+Run Fabrik work on a VPS or a second PC and drive it from the desktop GUI. Pair a machine once, then pick it in the footer switcher. Work keeps running when the GUI closes. Connections use TLS with a pinned certificate over Tailscale or your LAN.
+
+- **Pairing:** approve a discovered machine on the host with a matching six-digit code, use a pair link, QR or `fabrik://` link, or enter a code from `fabrik-server pair`.
+- **Permissions:** each paired device gets Full access, Work on projects, View only or a custom set, limited to chosen projects inside the shared folders.
+- **Discovery:** Settings → Environments finds machines on your LAN and Tailscale while it is open (UDP port 7421). Allow that port in the firewall.
+- **Ports:** the main port is random and saved on first start.
+
+Setup, pairing, permissions, and troubleshooting are in [docs/REMOTE.md](docs/REMOTE.md).
 
 ## Session loop (all apps)
 

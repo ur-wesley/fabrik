@@ -7,6 +7,7 @@ export type {
     CatalogPreset,
     CatalogResponse,
     CatalogSkill,
+    FlowConcurrency,
     PresetDefinition,
     PresetEdge,
     PresetNode,

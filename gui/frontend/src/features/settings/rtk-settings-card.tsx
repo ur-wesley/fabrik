@@ -9,6 +9,8 @@ import { useAppContext } from '../../context/app-context';
 import { useRtkStatusStore } from '../../stores/rtk-status-store';
 import { useSettingsConfigStore } from './settings-config-store';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 type GainScope = 'global' | 'project';
 
@@ -42,6 +44,7 @@ function badgeForRtk(
 }
 
 export function RtkSettingsCard(): JSX.Element {
+  const perms = useRemotePermissions();
   const [state] = useAppContext();
   const rtkStore = useRtkStatusStore();
   const configStore = useSettingsConfigStore();
@@ -123,7 +126,8 @@ export function RtkSettingsCard(): JSX.Element {
           <Button
             size="sm"
             variant="primary"
-            disabled={busy()}
+            disabled={busy() || !perms.can(Capability.CapMachineSetup)}
+            title={perms.deniedTitle(Capability.CapMachineSetup)}
             onClick={handleInstall}
             data-testid="rtk-install"
           >

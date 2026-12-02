@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	SandboxEventExec = "canvas-workflow-sandbox-exec"
+	SandboxEventExec      = "canvas-workflow-sandbox-exec"
 	SandboxErrGUIRequired = "fabrik: sandbox.unkernel requires Fabrik GUI (WebView2 JSPI); " +
 		"use fallback: host or run from gui"
 )
@@ -25,9 +25,11 @@ type SandboxExecRequest struct {
 	MountPaths []string          `json:"mount_paths,omitempty"`
 }
 
-// SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep.
+// SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep. RunID and StepID together
+// identify the waiting step, because step ids are only unique within one run.
 type SandboxExecResult struct {
 	Files    map[string]string `json:"files,omitempty"`
+	RunID    string            `json:"run_id"`
 	StepID   string            `json:"step_id"`
 	Stdout   string            `json:"stdout"`
 	Stderr   string            `json:"stderr"`
@@ -50,6 +52,11 @@ func NewSandboxBridge(emit func(event string, data any)) *SandboxBridge {
 	return &SandboxBridge{waiters: map[string]*sandboxWait{}, emit: emit}
 }
 
+// sandboxKey is the waiter key for one step of one run.
+func sandboxKey(runID, stepID string) string {
+	return runID + "\x00" + stepID
+}
+
 // Emit is the outbound hook (Wails events).
 func (b *SandboxBridge) Emit(event string, data any) {
 	if b != nil && b.emit != nil {
@@ -57,15 +64,17 @@ func (b *SandboxBridge) Emit(event string, data any) {
 	}
 }
 
-// Complete fulfills a pending sandbox step (frontend callback).
+// Complete fulfills the pending sandbox step of (RunID, StepID). The lookup and removal happen under one lock
+// hold, so a step completes at most once.
 func (b *SandboxBridge) Complete(result SandboxExecResult) error {
 	if b == nil {
 		return errors.New("fabrik: sandbox bridge not configured")
 	}
+	key := sandboxKey(result.RunID, result.StepID)
 	b.mu.Lock()
-	w, ok := b.waiters[result.StepID]
+	w, ok := b.waiters[key]
 	if ok {
-		delete(b.waiters, result.StepID)
+		delete(b.waiters, key)
 	}
 	b.mu.Unlock()
 	if !ok {
@@ -75,21 +84,25 @@ func (b *SandboxBridge) Complete(result SandboxExecResult) error {
 	return nil
 }
 
-// Run executes one sandbox node, waiting for UI completion or ctx cancel.
+// Run executes one sandbox node, waiting for UI completion or ctx cancel. Only the caller's own (run, step)
+// waiter is ever removed.
 func (b *SandboxBridge) Run(ctx context.Context, req SandboxExecRequest) (SandboxExecResult, error) {
 	if b == nil || b.emit == nil {
 		return SandboxExecResult{}, errors.New(SandboxErrGUIRequired)
 	}
+	key := sandboxKey(req.RunID, req.StepID)
 	w := &sandboxWait{ch: make(chan SandboxExecResult, 1)}
 	b.mu.Lock()
-	b.waiters[req.StepID] = w
+	if _, busy := b.waiters[key]; busy {
+		b.mu.Unlock()
+		return SandboxExecResult{}, errors.New("fabrik: sandbox step already pending")
+	}
+	b.waiters[key] = w
 	b.mu.Unlock()
 	b.Emit(SandboxEventExec, req)
 	select {
 	case <-ctx.Done():
-		b.mu.Lock()
-		delete(b.waiters, req.StepID)
-		b.mu.Unlock()
+		b.release(key, w)
 		return SandboxExecResult{}, ctx.Err()
 	case res := <-w.ch:
 		if strings.TrimSpace(res.Error) != "" {
@@ -97,9 +110,16 @@ func (b *SandboxBridge) Run(ctx context.Context, req SandboxExecRequest) (Sandbo
 		}
 		return res, nil
 	case <-time.After(30 * time.Minute):
-		b.mu.Lock()
-		delete(b.waiters, req.StepID)
-		b.mu.Unlock()
+		b.release(key, w)
 		return SandboxExecResult{}, errors.New("fabrik: sandbox step timed out")
+	}
+}
+
+// release removes the waiter under key only if it is still w.
+func (b *SandboxBridge) release(key string, w *sandboxWait) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waiters[key] == w {
+		delete(b.waiters, key)
 	}
 }

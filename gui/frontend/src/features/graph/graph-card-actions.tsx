@@ -5,6 +5,8 @@ import { Button } from '../../components/ui/button';
 import type { CanvasThought } from '../../types/canvas';
 import { hasIssue } from './graph-card-meta';
 import type { PostBuildState } from './graph-tree-ops';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 export interface GraphCardActionsProps {
   readonly thought: CanvasThought;
@@ -16,6 +18,7 @@ export interface GraphCardActionsProps {
   readonly totalJobs: number;
   readonly onOpenChat?: (id: string) => void;
   readonly onDiscuss?: (id: string) => void;
+  readonly onAddTask?: (id: string) => void;
   readonly onMakeFeature?: (id: string) => void;
   readonly onSplit?: (id: string) => void;
   readonly onRollup?: (id: string) => void;
@@ -30,6 +33,7 @@ export interface GraphCardActionsProps {
 }
 
 export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
+  const perms = useRemotePermissions();
   return (
     <>
       <Show when={props.postBuild !== 'none'}>
@@ -189,6 +193,30 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
             Discuss
           </Button>
         </FastTip>
+        <Show
+          when={
+            (props.kind === 'root' ||
+              props.kind === 'feature' ||
+              props.kind === 'spec' ||
+              props.kind === 'discuss') &&
+            props.onAddTask !== undefined
+          }
+        >
+          <FastTip label="Add child Task">
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Add Task"
+              disabled={!perms.can(Capability.CapEdit)}
+              title={perms.deniedTitle(Capability.CapEdit)}
+              onClick={() => props.onAddTask?.(props.thought.id)}
+              class="text-meta gap-1 border-line bg-panel hover:text-fg"
+            >
+              <span class="i-mdi-plus size-3.5" aria-hidden="true" />
+              Task
+            </Button>
+          </FastTip>
+        </Show>
         <Show
           when={
             (props.kind === 'note' || props.kind === 'idea') && props.onMakeFeature !== undefined

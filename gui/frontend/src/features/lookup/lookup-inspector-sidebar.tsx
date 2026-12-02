@@ -1,4 +1,5 @@
 import { type JSX } from 'solid-js';
+import { localOnly } from '../../lib/local-only';
 import { SectionLabel } from '../../components/ui/section-label';
 import {
   ContextPanel,
@@ -32,16 +33,16 @@ export function LookupInspectorSidebar(props: { readonly ctrl: LookupController 
         incoming={c().incomingEdges()}
         onSelect={c().selectNode}
         onOpenFile={(ref) => void c().actions.openEntity({ kind: 'file', id: ref })}
-        onRevealInExplorer={(ref) => void c().actions.revealFileInExplorer(ref)}
-        onOpenInEditor={(ref) => void c().actions.openFileInExternalEditor(ref)}
+        onRevealInExplorer={localOnly((ref: string) => void c().actions.revealFileInExplorer(ref))}
+        onOpenInEditor={localOnly((ref: string) => void c().actions.openFileInExternalEditor(ref))}
       />
       <GodsPanel gods={c().gods()} onSelect={c().selectNode} />
       <ContextPanel
         c360={c().c360()}
         onSelect={c().selectNode}
         onOpenFile={(ref) => void c().actions.openEntity({ kind: 'file', id: ref })}
-        onRevealInExplorer={(ref) => void c().actions.revealFileInExplorer(ref)}
-        onOpenInEditor={(ref) => void c().actions.openFileInExternalEditor(ref)}
+        onRevealInExplorer={localOnly((ref: string) => void c().actions.revealFileInExplorer(ref))}
+        onOpenInEditor={localOnly((ref: string) => void c().actions.openFileInExternalEditor(ref))}
       />
       <ImpactPanel impact={c().impact()} onSelect={c().selectNode} />
       <TracePanel trace={c().trace()} onSelect={c().selectNode} />

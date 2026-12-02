@@ -11,14 +11,20 @@ export interface DiscoveredServer {
     "name": string;
     "transport": string;
     "source": string;
+    "config_path"?: string;
     "url"?: string;
     "command"?: string[] | null;
     "enabled": boolean;
+    "repo_local"?: boolean;
 }
 
 export interface MCPContent {
     "type": string;
-    "text": string;
+    "text"?: string;
+    "mime_type"?: string;
+    "data"?: string;
+    "uri"?: string;
+    "resource"?: MCPResourceContent | null;
 }
 
 export interface MCPResourceContent {
@@ -40,6 +46,8 @@ export interface MCPTool {
 
 export interface MCPToolResult {
     "structured_content"?: any;
+    "_meta"?: { [_ in string]?: any } | null;
+    "resource_uri"?: string;
     "content": MCPContent[] | null;
     "is_error": boolean;
 }

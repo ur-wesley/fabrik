@@ -33,6 +33,9 @@ import * as connectors$0 from "../internal/connectors/models.js";
 import * as flowcatalog$0 from "../internal/flowcatalog/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as flowtrigger$0 from "../internal/flowtrigger/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as rtk$0 from "../internal/rtk/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -73,6 +76,22 @@ export interface ACPDiscovery {
  * Wails bindings without importing internal packages.
  */
 export type ACPSession = canvasstore$0.ACPSession;
+
+/**
+ * ActiveChatTurn describes an in-flight turn for a chat session and its
+ * buffered PatchEvents so re-mounted views can reconcile live progress.
+ */
+export interface ActiveChatTurn {
+    /**
+     * TurnID identifies a turn for its whole life, and after it ends it is the last turn's id. It is the turn's
+     * start time in RFC3339Nano, the same value the turn's patch and done events carry.
+     */
+    "turn_id": string;
+    "started_at"?: string;
+    "events": PatchEvent[] | null;
+    "last_index": number;
+    "active": boolean;
+}
 
 /**
  * ArchiveThoughtInput configures archiving or restoring a thought (and optional subtree).
@@ -147,8 +166,11 @@ export interface ChatMCPStatus {
     "name": string;
     "transport": string;
     "source": string;
+    "config_path"?: string;
+    "probe_state"?: string;
     "error"?: string;
     "available": boolean;
+    "repo_local"?: boolean;
     "default_enabled": boolean;
     "enabled": boolean;
     "overridden": boolean;
@@ -177,6 +199,7 @@ export interface ChatSessionToolsState {
     "session_id"?: string;
     "skills": ChatSkillStatus[] | null;
     "mcp": ChatMCPStatus[] | null;
+    "discovery_warnings"?: string[] | null;
     "has_overrides": boolean;
 }
 
@@ -290,6 +313,13 @@ export interface FlowStartInput {
     "repo_path": string;
     "issue_id": string;
     "board_id": string;
+    "trigger_kind"?: string;
+    "trigger_node_id"?: string;
+    "trigger_ref"?: string;
+    "inputs"?: { [_ in string]?: any } | null;
+    "trigger_payload"?: { [_ in string]?: any } | null;
+    "depth"?: number;
+    "sync"?: boolean;
     "dry_run"?: boolean;
 }
 
@@ -298,12 +328,16 @@ export interface FlowStartResult {
     "run": CanvasWorkflowRun;
 }
 
+export type FlowTriggerStatus = flowtrigger$0.TriggerStatus;
+
 export type FlowValidationReport = flowcatalog$0.ValidationReport;
 
 /**
  * FlowVerdict is the gate decision (exported for Wails bindings; gui cannot import internal packages).
  */
 export type FlowVerdict = canvasflow$0.Verdict;
+
+export type GitHooksStatus = flowtrigger$0.GitHooksStatus;
 
 export type HandoffCompileOut = canvashandoff$0.CompileOut;
 
@@ -320,6 +354,20 @@ export type ImproveItem = canvasstore$0.ImproveItem;
  * Public Loop Factory type aliases: identical JSON shapes to the store structs.
  */
 export type ImproveItemInput = canvasstore$0.ImproveItemInput;
+
+/**
+ * MCPHostRegistration reports whether the local `fabrik mcp` stdio server is
+ * registered in a supported IDE or agent harness configuration file.
+ */
+export interface MCPHostRegistration {
+    "app": string;
+    "label": string;
+    "config_path": string;
+    "registered": boolean;
+    "command"?: string;
+    "scope": string;
+    "error"?: string;
+}
 
 export type MCPResourceContent = connectors$0.MCPResourceContent;
 
@@ -654,7 +702,37 @@ export type ThoughtInput = canvasstore$0.ThoughtInput;
 
 export type WikiAskResult = wiki$0.AskResult;
 
+/**
+ * WikiBuildPageSnapshot is one page of a running wiki build's outline with its latest status.
+ */
+export interface WikiBuildPageSnapshot {
+    "slug": string;
+    "title": string;
+    "parent_slug"?: string;
+    "status"?: string;
+    "error"?: string;
+}
+
 export type WikiBuildResult = wiki$0.BuildResult;
+
+/**
+ * WikiBuildSnapshot is the state of one async wiki build that is still running in this engine. It mirrors what
+ * the run's `wiki-build-progress` events last said, so a window that opens mid-run can catch up.
+ */
+export interface WikiBuildSnapshot {
+    "repo_path": string;
+    "run_id": string;
+    "mode": string;
+    "provider": string;
+    "model": string;
+    "stage": string;
+    "current_slug": string;
+    "current_title": string;
+    "total_pages": number;
+    "completed_pages": number;
+    "started_at": string;
+    "pages": WikiBuildPageSnapshot[] | null;
+}
 
 export type WikiManifest = wiki$0.Manifest;
 
@@ -663,3 +741,5 @@ export type WikiPageContent = wiki$0.PageContent;
 export type WikiSearchResult = wiki$0.SearchResult;
 
 export type WikiStatusResult = wiki$0.StatusResult;
+
+export type WorkflowTriggerEventRecord = canvasstore$0.WorkflowTriggerEvent;
