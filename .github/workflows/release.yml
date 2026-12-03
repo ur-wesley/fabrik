@@ -151,7 +151,7 @@ jobs:
           fi
 
       - name: upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fabrik-${{ matrix.suffix }}
           path: |
@@ -272,7 +272,7 @@ jobs:
           cp bin/fabrik-gui*.deb ../dist/fabrik-gui-linux-amd64.deb
 
       - name: upload GUI artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fabrik-gui-${{ matrix.os_key }}-${{ matrix.arch }}
           path: dist/fabrik-gui-*
@@ -316,7 +316,7 @@ jobs:
             -o "../dist/fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
       - name: upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/fabrik-server-*
