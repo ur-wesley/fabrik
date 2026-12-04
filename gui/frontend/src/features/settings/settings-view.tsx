@@ -8,6 +8,7 @@ import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
+import { useEnvironmentsStore } from '../environments/use-environments';
 import { AboutPane } from './about-pane';
 import { EnvironmentsPane } from '../environments/environments-settings';
 import { ShareSettingsPane } from '../environments/share-settings';
@@ -24,9 +25,23 @@ import {
   countMatchesBySection,
   totalSearchMatches,
 } from './settings-search';
-import { SECTIONS, sectionById, type SectionId } from './settings-ui';
+import { SECTIONS, sectionById, type SectionId, type SectionMeta } from './settings-ui';
+import {
+  resolveSettingsEnvContext,
+  SettingsInstanceCard,
+  SettingsScopeBanner,
+} from './settings-scope';
 import { ShortcutsPane } from './shortcuts-pane';
 import { EmptyState } from '../../components/ui/empty-state';
+
+const environmentSections = (): readonly SectionMeta[] =>
+  SECTIONS.filter((item) => item.scope === 'environment');
+const deviceSections = (): readonly SectionMeta[] =>
+  SECTIONS.filter((item) => item.scope === 'local');
+const environmentGroupLabel = (): string => {
+  const context = resolveSettingsEnvContext();
+  return context.isLocal ? 'This machine' : `Remote · ${context.machineName}`;
+};
 
 function SettingsShell(): JSX.Element {
   const [state, actions] = useAppContext();
@@ -34,6 +49,7 @@ function SettingsShell(): JSX.Element {
   const configStore = useSettingsConfigStore();
   const cliStore = useCliStatusStore();
   const hotkeyStore = useHotkeyPrefs();
+  const envStore = useEnvironmentsStore();
   const [scrollContainer, setScrollContainer] = createSignal<HTMLDivElement | undefined>(undefined);
 
   onMount(() => {
@@ -41,11 +57,46 @@ function SettingsShell(): JSX.Element {
     if (cliStore.status() === null) {
       void cliStore.check();
     }
+    // Settings can open directly; load the environment list so remote names are available.
+    if (envStore.environments().length === 0 || envStore.activeEnvironment() === undefined) {
+      void envStore.refresh();
+    }
   });
 
   const section = (): SectionId => state.settingsSection;
   const query = (): string => search.query().trim();
   const hasQuery = (): boolean => query() !== '';
+
+  const renderSectionButton = (item: SectionMeta): JSX.Element => {
+    const count = (): number => matchCounts()[item.id];
+    const dimmed = (): boolean => hasQuery() && count() === 0;
+    return (
+      <Button
+        variant={section() === item.id ? 'secondary' : 'ghost'}
+        size="sm"
+        aria-current={section() === item.id ? 'page' : undefined}
+        onClick={() => {
+          actions.openSettings(item.id);
+        }}
+        class={cn(
+          'h-9 w-auto shrink-0 justify-between gap-2 rounded-card px-2.5 text-left md:w-full',
+          dimmed() && 'opacity-50',
+        )}
+      >
+        <span class="flex min-w-0 items-center gap-2.5">
+          <span class={cn(item.icon, 'size-4 shrink-0')} aria-hidden="true" />
+          <span class="truncate text-body-strong">
+            <HighlightText text={item.label} />
+          </span>
+        </span>
+        <Show when={hasQuery() && count() > 0}>
+          <Badge data-testid={`settings-nav-count-${item.id}`} variant="info" class="shrink-0">
+            {count()}
+          </Badge>
+        </Show>
+      </Button>
+    );
+  };
 
   const catalog = createMemo(() =>
     buildSettingsSearchCatalog({
@@ -143,51 +194,29 @@ function SettingsShell(): JSX.Element {
           </Show>
         </div>
 
-        <SectionLabel as="p" class="hidden px-2.5 pt-1 pb-1 md:block">
-          Settings
+        <SettingsInstanceCard onOpenEnvironments={() => actions.openSettings('environments')} />
+
+        <SectionLabel as="p" class="px-2.5 pt-1 pb-1">
+          {environmentGroupLabel()}
         </SectionLabel>
         <div class="flex gap-1 overflow-x-auto md:flex-col md:overflow-x-visible">
-          <For each={SECTIONS}>
-            {(item) => {
-              const count = (): number => matchCounts()[item.id];
-              const dimmed = (): boolean => hasQuery() && count() === 0;
-              return (
-                <Button
-                  variant={section() === item.id ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-current={section() === item.id ? 'page' : undefined}
-                  onClick={() => {
-                    actions.openSettings(item.id);
-                  }}
-                  class={cn(
-                    'h-9 w-auto shrink-0 justify-between gap-2 rounded-card px-2.5 text-left md:w-full',
-                    dimmed() && 'opacity-50',
-                  )}
-                >
-                  <span class="flex min-w-0 items-center gap-2.5">
-                    <span class={cn(item.icon, 'size-4 shrink-0')} aria-hidden="true" />
-                    <span class="truncate text-body-strong">
-                      <HighlightText text={item.label} />
-                    </span>
-                  </span>
-                  <Show when={hasQuery() && count() > 0}>
-                    <Badge
-                      data-testid={`settings-nav-count-${item.id}`}
-                      variant="info"
-                      class="shrink-0"
-                    >
-                      {count()}
-                    </Badge>
-                  </Show>
-                </Button>
-              );
-            }}
-          </For>
+          <For each={environmentSections()}>{renderSectionButton}</For>
+        </div>
+
+        <SectionLabel as="p" class="px-2.5 pt-1 pb-1">
+          This device
+        </SectionLabel>
+        <div class="flex gap-1 overflow-x-auto md:flex-col md:overflow-x-visible">
+          <For each={deviceSections()}>{renderSectionButton}</For>
         </div>
       </nav>
 
       <div ref={setScrollContainer} class="min-h-0 flex-1 overflow-y-auto surface-workspace">
         <div class="mx-auto w-full max-w-3xl px-8 py-6">
+          <SettingsScopeBanner
+            section={sectionById(section())}
+            onOpenEnvironments={() => actions.openSettings('environments')}
+          />
           <Show when={hasQuery() && currentSectionMatches() === 0}>
             <div
               data-testid="settings-search-empty-section"

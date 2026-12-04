@@ -3,7 +3,10 @@ import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { SectionLabel } from '../../components/ui/section-label';
 import { cn } from '../../lib/utils';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
+import { SettingsScopeBadge } from './settings-scope';
 import { matchesSearchQuery } from './settings-search';
+
+export type SettingsScope = 'environment' | 'local';
 
 export type SectionId =
   | 'workspace'
@@ -23,6 +26,7 @@ export interface SectionMeta {
   readonly icon: string;
   readonly title: string;
   readonly blurb: string;
+  readonly scope: SettingsScope;
 }
 
 const WORKSPACE: SectionMeta = {
@@ -32,6 +36,7 @@ const WORKSPACE: SectionMeta = {
   title: 'Workspace',
   blurb:
     'Appearance theme, default external editor, open repository tabs, and recent repositories.',
+  scope: 'local',
 };
 
 export const SECTIONS: readonly SectionMeta[] = [
@@ -42,6 +47,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-lan',
     title: 'Environments',
     blurb: 'Remote Fabrik servers this app can work with, and how to pair with them.',
+    scope: 'local',
   },
   {
     id: 'this-machine',
@@ -50,6 +56,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     title: 'This machine',
     blurb:
       'Share this engine with other devices, choose its folders and terminal access, and manage paired devices.',
+    scope: 'local',
   },
   {
     id: 'cli',
@@ -58,6 +65,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     title: 'CLI & MCP Runtime',
     blurb:
       'Fabrik CLI & RTK binary resolution, version parity, MCP readiness, and managed installation.',
+    scope: 'environment',
   },
   {
     id: 'provider',
@@ -65,6 +73,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-robot-outline',
     title: 'Providers & Models',
     blurb: 'Global ACP defaults, CLI configuration, usage limits, and enabled models.',
+    scope: 'environment',
   },
   {
     id: 'orchestration',
@@ -72,6 +81,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-transit-connection-variant',
     title: 'Build & Agents',
     blurb: 'Default build orchestrator, allowed subagents, model routing, and wave retries.',
+    scope: 'environment',
   },
   {
     id: 'decision',
@@ -79,6 +89,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-scale-balance',
     title: 'Decision Models & Rubric',
     blurb: 'Default decision classifier, local fallback, matrix scoring, and hosted model keys.',
+    scope: 'environment',
   },
   {
     id: 'notifications',
@@ -86,6 +97,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-bell-outline',
     title: 'Sounds & Alerts',
     blurb: 'Calm synthesized sounds and native desktop notifications.',
+    scope: 'local',
   },
   {
     id: 'shortcuts',
@@ -93,6 +105,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-keyboard-outline',
     title: 'Shortcuts',
     blurb: 'Customize keyboard shortcuts and view built-in chords across the workbench.',
+    scope: 'local',
   },
   {
     id: 'about',
@@ -100,6 +113,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-information-outline',
     title: 'About Fabrik',
     blurb: 'Version details, open-source usages, and embedded engines.',
+    scope: 'local',
   },
 ];
 
@@ -150,10 +164,13 @@ export function PaneTitle(props: {
     <header class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
       <div class="flex items-start gap-3">
         <span class={cn(local.section.icon, 'mt-1 size-5 text-fg')} aria-hidden="true" />
-        <div>
-          <h2 class="text-heading text-fg">
-            <HighlightText text={local.section.title} />
-          </h2>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-heading text-fg">
+              <HighlightText text={local.section.title} />
+            </h2>
+            <SettingsScopeBadge scope={local.section.scope} />
+          </div>
           <p class="mt-1 text-body text-muted">
             <HighlightText text={local.section.blurb} />
           </p>
