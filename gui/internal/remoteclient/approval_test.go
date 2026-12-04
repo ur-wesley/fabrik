@@ -136,29 +136,52 @@ func TestApprovalUnavailableWithoutApprover(t *testing.T) {
 	}
 }
 
-// TestApprovalCodeLoggedHeadless checks that a 501 carrying code_logged maps to ErrApprovalCodeLogged, which
-// tells the user to read the code from the server console. A 501 without it still means approval_unavailable.
+// TestApprovalCodeLoggedHeadless checks that a headless server's 202 with code_logged is a normal success: the
+// handle reports CodeLogged and StartApproval returns no error, so the UI never logs an error on this path. An
+// older server's 501 with code_logged maps the same way, and a plain 501 still means approval_unavailable.
 func TestApprovalCodeLoggedHeadless(t *testing.T) {
 	base := startFakeTLSServer(t, &tls.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotImplemented)
-		_, _ = w.Write([]byte(`{"error":"approval_unavailable","code_logged":true}`))
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"code_logged":true}`))
 	}))
 	ctx := approvalTestCtx(t)
 
-	_, err := StartApproval(ctx, base, "Laptop", "dev-code-logged-1")
-	if !errors.Is(err, ErrApprovalCodeLogged) {
-		t.Fatalf("StartApproval err = %v, want ErrApprovalCodeLogged", err)
+	pending, err := StartApproval(ctx, base, "Laptop", "dev-code-logged-1")
+	if err != nil {
+		t.Fatalf("StartApproval err = %v, want nil", err)
 	}
+	if pending == nil || !pending.CodeLogged() {
+		t.Fatalf("pending = %v, want CodeLogged", pending)
+	}
+	if pending.Fingerprint() == "" {
+		t.Fatal("CodeLogged handle lost the server fingerprint")
+	}
+	if _, err := pending.Wait(ctx); !errors.Is(err, ErrApprovalCodeLogged) {
+		t.Fatalf("Wait err = %v, want ErrApprovalCodeLogged", err)
+	}
+	pending.Close()
+	pending.Close() // idempotent
 
 	legacy := startFakeTLSServer(t, &tls.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte(`{"error":"approval_unavailable","code_logged":true}`))
+	}))
+	legacyPending, err := StartApproval(ctx, legacy, "Laptop", "dev-code-logged-2")
+	if err != nil || legacyPending == nil || !legacyPending.CodeLogged() {
+		t.Fatalf("legacy 501 code_logged = %v, %v; want a CodeLogged handle and nil", legacyPending, err)
+	}
+	legacyPending.Close()
+
+	unavailable := startFakeTLSServer(t, &tls.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotImplemented)
 		_, _ = w.Write([]byte(`{"error":"approval_unavailable"}`))
 	}))
-	_, err = StartApproval(ctx, legacy, "Laptop", "dev-code-logged-2")
+	_, err = StartApproval(ctx, unavailable, "Laptop", "dev-code-logged-3")
 	if !errors.Is(err, ErrApprovalUnavailable) {
-		t.Fatalf("legacy 501 err = %v, want ErrApprovalUnavailable", err)
+		t.Fatalf("plain 501 err = %v, want ErrApprovalUnavailable", err)
 	}
 }
 

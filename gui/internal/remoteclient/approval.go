@@ -187,6 +187,9 @@ type PendingApproval struct {
 	// fingerprint is the server certificate fingerprint seen on the first connection.
 	fingerprint string
 	deadline    time.Time
+	// codeLogged is set when the server logged a one-time pair code to its console instead of opening an
+	// approval. There is nothing to poll: the user types the code in the code-entry view.
+	codeLogged bool
 	// ctx is cancelled by Close, and every poll is bound to it.
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -216,6 +219,9 @@ type approvalPollReply struct {
 // StartApproval opens a pair request with the server at baseURL. The server shows the user a code; the
 // same code is computed here from the nonces and the server's fingerprint, so the user can compare them.
 // ctx bounds only this request. Call Wait to block until the user decides.
+//
+// A headless server that has no approver logs a one-time pair code to its console instead. That is a normal
+// success: StartApproval returns a handle with CodeLogged true and a nil error, and the user types the code.
 func StartApproval(ctx context.Context, baseURL, deviceName, deviceID string) (*PendingApproval, error) {
 	base, err := NormalizeServerURL(baseURL)
 	if err != nil {
@@ -240,16 +246,11 @@ func StartApproval(ctx context.Context, baseURL, deviceName, deviceID string) (*
 	client, closeIdle := pin.client(0)
 	started := time.Now()
 	postCtx, cancelPost := context.WithTimeout(ctx, pairTimeout)
-	reply, err := postApprovalRequest(postCtx, client, base+"/v1/pair/request", body)
+	reply, codeLogged, err := postApprovalRequest(postCtx, client, base+"/v1/pair/request", body)
 	cancelPost()
 	if err != nil {
 		closeIdle()
 		return nil, err
-	}
-	serverNonce, err := hex.DecodeString(reply.ServerNonce)
-	if err != nil || len(serverNonce) != approvalNonceBytes || reply.RequestID == "" {
-		closeIdle()
-		return nil, errors.New("approval: reply is missing request_id or server_nonce")
 	}
 	fp := pin.seen()
 	if fp == "" {
@@ -257,29 +258,43 @@ func StartApproval(ctx context.Context, baseURL, deviceName, deviceID string) (*
 		return nil, errors.New("approval: no server certificate seen")
 	}
 	pctx, cancel := context.WithCancel(context.Background())
-	return &PendingApproval{
+	pending := &PendingApproval{
 		client:      client,
 		closeIdle:   closeIdle,
 		base:        base,
-		id:          reply.RequestID,
-		code:        remoteserver.SAS(clientNonce, serverNonce, fp),
 		fingerprint: fp,
 		deadline:    started.Add(approvalLifetime),
+		codeLogged:  codeLogged,
 		ctx:         pctx,
 		cancel:      cancel,
-	}, nil
+	}
+	if codeLogged {
+		// No request to poll: the code lives only on the server's console. The fingerprint is still pinned,
+		// so the caller can show it alongside the code-entry form.
+		return pending, nil
+	}
+	serverNonce, err := hex.DecodeString(reply.ServerNonce)
+	if err != nil || len(serverNonce) != approvalNonceBytes || reply.RequestID == "" {
+		pending.Close()
+		return nil, errors.New("approval: reply is missing request_id or server_nonce")
+	}
+	pending.id = reply.RequestID
+	pending.code = remoteserver.SAS(clientNonce, serverNonce, fp)
+	return pending, nil
 }
 
-// postApprovalRequest sends POST /v1/pair/request and maps its refusals to errors.
-func postApprovalRequest(ctx context.Context, client *http.Client, endpoint string, body []byte) (approvalRequestReply, error) {
+// postApprovalRequest sends POST /v1/pair/request and maps its replies. codeLogged reports a headless server
+// that logged a one-time pair code to its console: 202 on current servers, and 501 with code_logged from older
+// ones. A plain 501 without code_logged means approval is unavailable.
+func postApprovalRequest(ctx context.Context, client *http.Client, endpoint string, body []byte) (approvalRequestReply, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return approvalRequestReply{}, fmt.Errorf("approval: build request: %w", err)
+		return approvalRequestReply{}, false, fmt.Errorf("approval: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return approvalRequestReply{}, fmt.Errorf("approval: %w", err)
+		return approvalRequestReply{}, false, fmt.Errorf("approval: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -287,28 +302,29 @@ func postApprovalRequest(ctx context.Context, client *http.Client, endpoint stri
 	case http.StatusOK:
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPairReply))
 		if err != nil {
-			return approvalRequestReply{}, fmt.Errorf("approval: read reply: %w", err)
+			return approvalRequestReply{}, false, fmt.Errorf("approval: read reply: %w", err)
 		}
 		var out approvalRequestReply
 		if err := json.Unmarshal(raw, &out); err != nil {
-			return approvalRequestReply{}, fmt.Errorf("approval: decode reply: %w", err)
+			return approvalRequestReply{}, false, fmt.Errorf("approval: decode reply: %w", err)
 		}
-		return out, nil
-	case http.StatusNotImplemented:
-		// A headless server logs a fresh code to its console and sets code_logged, so the user can type it
-		// in. Older servers send only approval_unavailable.
+		return out, false, nil
+	case http.StatusAccepted, http.StatusNotImplemented:
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxPairReply))
 		var out struct {
 			CodeLogged bool `json:"code_logged"`
 		}
 		if len(raw) > 0 && json.Unmarshal(raw, &out) == nil && out.CodeLogged {
-			return approvalRequestReply{}, ErrApprovalCodeLogged
+			return approvalRequestReply{}, true, nil
 		}
-		return approvalRequestReply{}, ErrApprovalUnavailable
+		if resp.StatusCode == http.StatusNotImplemented {
+			return approvalRequestReply{}, false, ErrApprovalUnavailable
+		}
+		return approvalRequestReply{}, false, fmt.Errorf("approval: server returned HTTP %d", resp.StatusCode)
 	case http.StatusTooManyRequests:
-		return approvalRequestReply{}, ErrApprovalLimited
+		return approvalRequestReply{}, false, ErrApprovalLimited
 	default:
-		return approvalRequestReply{}, fmt.Errorf("approval: server returned HTTP %d", resp.StatusCode)
+		return approvalRequestReply{}, false, fmt.Errorf("approval: server returned HTTP %d", resp.StatusCode)
 	}
 }
 
@@ -321,11 +337,19 @@ func (p *PendingApproval) ID() string { return p.id }
 // Fingerprint is the server certificate fingerprint this request is pinned to.
 func (p *PendingApproval) Fingerprint() string { return p.fingerprint }
 
+// CodeLogged reports whether the server logged a one-time pair code to its console instead of opening an
+// approval. Such a handle has no request to poll: the user types the code in the code-entry view.
+func (p *PendingApproval) CodeLogged() bool { return p.codeLogged }
+
 // Wait long-polls the server until the request is approved, denied or expired, or ctx ends. Approval returns
 // the token and server ID. Denial returns ErrApprovalDenied and a lapsed request returns ErrApprovalExpired.
 // Network errors are retried with a short backoff until the request lifetime ends. A certificate that differs
 // from the fingerprint seen at start fails at once with an error wrapping remoteserver.ErrPinMismatch.
+// A handle from a console-logged code has nothing to wait for and returns ErrApprovalCodeLogged.
 func (p *PendingApproval) Wait(ctx context.Context) (PairResult, error) {
+	if p.codeLogged {
+		return PairResult{}, ErrApprovalCodeLogged
+	}
 	backoff := approvalRetryMin
 	for {
 		if err := p.done(ctx); err != nil {

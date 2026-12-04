@@ -45,7 +45,8 @@ export function AddWithCode(baseURL: string, code: string, name: string): $Cance
 /**
  * AwaitPairRequest blocks until the server approves or denies the request, then stores and connects the
  * environment exactly as Add does. Errors are "approval_denied", "approval_expired", "approval_unavailable" or
- * "pair_canceled" (after CancelPairRequest). Each request can be awaited once.
+ * "pair_canceled" (after CancelPairRequest). Each request can be awaited once. A console-logged request is never
+ * stored, so awaiting one reports an unknown pair request.
  */
 export function AwaitPairRequest(requestID: string): $CancellablePromise<$models.EnvironmentView> {
     return $Call.ByID(1391248699, requestID);
@@ -135,7 +136,9 @@ export function StartDiscovery(): $CancellablePromise<void> {
 
 /**
  * StartPairRequest opens an approval request on the server at baseURL. The user compares the returned Code with
- * the code on the server's screen; AwaitPairRequest then waits for the server's decision.
+ * the code on the server's screen; AwaitPairRequest then waits for the server's decision. On a headless server
+ * that has no approver, the server logs a one-time code to its console and returns CodeLogged with no request to
+ * await: that is a normal success, not an error.
  */
 export function StartPairRequest(baseURL: string, name: string): $CancellablePromise<$models.PairRequestView> {
     return $Call.ByID(2500407893, baseURL, name);

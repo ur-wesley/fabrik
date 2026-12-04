@@ -232,9 +232,9 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 
 // handleConsolePairRequest answers a headless server's POST /v1/pair/request: it validates and rate-limits the
 // request, issues a fresh single-use pair code and hands it to consolePair so the operator can read it from the
-// server's logs. The code is never returned over HTTP and never written to the audit log. The reply is a 501
-// approval_unavailable with code_logged, so older clients fall back to code entry and new ones say where the
-// code was logged.
+// server's logs. The code is never returned over HTTP and never written to the audit log. The reply is a 202
+// with code_logged: logging a code is a normal success on a headless server, not an error. Older clients that
+// only understand 501 fall back to code entry.
 func (s *Server) handleConsolePairRequest(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -293,9 +293,7 @@ func (s *Server) handleConsolePairRequest(
 	s.audit.Log("pair_code_requested", map[string]any{
 		"ip": ip, "device_id": body.DeviceID, "device_name": name,
 	})
-	writeJSON(w, http.StatusNotImplemented, map[string]any{
-		"error": approvalUnavailable, "code_logged": true,
-	})
+	writeJSON(w, http.StatusAccepted, map[string]any{"code_logged": true})
 }
 
 // allowApprovalRequest enforces the per-IP pair-request rate limit and records the attempt when it passes. It

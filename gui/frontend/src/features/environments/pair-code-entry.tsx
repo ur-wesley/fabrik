@@ -45,13 +45,20 @@ export function PairCodeEntry(props: PairCodeEntryProps): JSX.Element {
       <p class="text-meta text-muted">{props.message}</p>
       <Input
         aria-label="Pair code"
-        placeholder="6-digit pair code"
-        inputMode="numeric"
+        placeholder="Pair code (fbk-…)"
+        autocomplete="off"
+        spellcheck={false}
         value={code()}
         invalid={error() !== null}
         disabled={busy()}
         onInput={(event) => setCode(event.currentTarget.value)}
-        class="h-8 text-body"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            submit();
+          }
+        }}
+        class="h-8 font-mono text-body"
       />
       <Show when={error()}>
         {(text) => (

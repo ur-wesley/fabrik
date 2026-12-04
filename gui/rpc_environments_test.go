@@ -1069,13 +1069,14 @@ var _ events.Emitter = (*envRouter)(nil)
 
 // fakePending is a pending pair approval the test releases by hand.
 type fakePending struct {
-	id      string
-	code    string
-	fp      string
-	result  remoteclient.PairResult
-	err     error
-	release chan struct{}
-	closes  atomic.Int32
+	id         string
+	code       string
+	fp         string
+	codeLogged bool
+	result     remoteclient.PairResult
+	err        error
+	release    chan struct{}
+	closes     atomic.Int32
 }
 
 // Close records that the service released this request.
@@ -1088,8 +1089,11 @@ func newFakePending(id, code, fp string) *fakePending {
 func (f *fakePending) ID() string          { return f.id }
 func (f *fakePending) Code() string        { return f.code }
 func (f *fakePending) Fingerprint() string { return f.fp }
-
+func (f *fakePending) CodeLogged() bool    { return f.codeLogged }
 func (f *fakePending) Wait(ctx context.Context) (remoteclient.PairResult, error) {
+	if f.codeLogged {
+		return remoteclient.PairResult{}, remoteclient.ErrApprovalCodeLogged
+	}
 	select {
 	case <-f.release:
 		return f.result, f.err
@@ -1115,6 +1119,31 @@ func TestEnvironmentStartPairRequestReturnsCodeAndFingerprint(t *testing.T) {
 	}
 	if rig.approvalBase != testServerBase || rig.approvalDevice == "" {
 		t.Fatalf("startApproval got base %q device %q", rig.approvalBase, rig.approvalDevice)
+	}
+}
+
+func TestEnvironmentStartPairRequestCodeLoggedIsSuccess(t *testing.T) {
+	rig := newEnvRig(t)
+	pending := newFakePending("", "", testFingerprint)
+	pending.codeLogged = true
+	rig.approval = pending
+
+	view, err := rig.svc.StartPairRequest(testServerBase, "Office")
+	if err != nil {
+		t.Fatalf("StartPairRequest: %v", err)
+	}
+	want := PairRequestView{Fingerprint: testFingerprint, CodeLogged: true}
+	if view != want {
+		t.Fatalf("view = %+v, want %+v", view, want)
+	}
+	if got := pending.closes.Load(); got != 1 {
+		t.Fatalf("Close calls = %d, want 1", got)
+	}
+	if len(rig.svc.pairs) != 0 {
+		t.Fatalf("pairs = %d, want none stored for a console-logged code", len(rig.svc.pairs))
+	}
+	if _, err := rig.svc.AwaitPairRequest(""); err == nil {
+		t.Fatal("awaiting a console-logged request succeeded")
 	}
 }
 

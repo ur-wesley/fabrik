@@ -64,6 +64,8 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
   const [flow, setFlow] = createSignal<ApprovalFlow | null>(null);
   const [pairCode, setPairCode] = createSignal('');
   const [addressError, setAddressError] = createSignal<string | null>(null);
+  // The hint above the pair-code field. It explains why a code is needed and where to read it.
+  const [codeMessage, setCodeMessage] = createSignal<string>(APPROVAL_MESSAGES.unavailable);
   // The approval this form is on. Every cancel and unmount bumps `attempt`, so a connect that is still
   // opening or waiting sees that it is stale and stops without changing the form or adding anything.
   let active: ApprovalFlow | null = null;
@@ -77,6 +79,7 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
     setAddressName('');
     setPairCode('');
     setAddressError(null);
+    setCodeMessage(APPROVAL_MESSAGES.unavailable);
   };
 
   const finishAdded = async (): Promise<void> => {
@@ -112,7 +115,7 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
     setPairInfo(next);
   });
 
-  /** Shows a failure. "unavailable" moves to manual code entry; "canceled" is silent. */
+  /** Shows a failure. A missing or console-logged code moves to manual code entry; "canceled" is silent. */
   const showFailure = (reason: ApprovalFailure, message: string): void => {
     if (reason === 'canceled') {
       setPhase('form');
@@ -120,6 +123,13 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
     }
     if (reason === 'unavailable') {
       setAddressError(null);
+      setCodeMessage(APPROVAL_MESSAGES.unavailable);
+      setPhase('code');
+      return;
+    }
+    if (reason === 'code_logged') {
+      setAddressError(null);
+      setCodeMessage(APPROVAL_MESSAGES.code_logged);
       setPhase('code');
       return;
     }
@@ -228,16 +238,23 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
         class="h-8 text-body"
       />
       <Show when={phase() === 'code' || phase() === 'adding'}>
-        <p class="text-meta text-muted">{APPROVAL_MESSAGES.unavailable}</p>
+        <p class="text-meta text-muted">{codeMessage()}</p>
         <Input
           aria-label="Pair code"
-          placeholder="6-digit pair code"
-          inputMode="numeric"
+          placeholder="Pair code (fbk-…)"
+          autocomplete="off"
+          spellcheck={false}
           value={pairCode()}
           invalid={addressError() !== null}
           disabled={phase() === 'adding'}
           onInput={(event) => setPairCode(event.currentTarget.value)}
-          class="h-8 text-body"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              addWithCode();
+            }
+          }}
+          class="h-8 font-mono text-body"
         />
       </Show>
       <Show when={addressError()}>

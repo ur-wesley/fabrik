@@ -131,7 +131,7 @@ describe('DiscoveredList', () => {
     }
   });
 
-  it('Pair on a discovered headless server calls StartPairRequest and enters the console-logged code', async () => {
+  it('Pair on a discovered headless server enters code entry when the server logs a code', async () => {
     stubSearch([
       server({
         server_id: 'srv-vps',
@@ -141,8 +141,14 @@ describe('DiscoveredList', () => {
       }),
     ]);
     const startRequest = spyOn(EnvironmentService, 'StartPairRequest').mockImplementation(() =>
-      rejectedCall(new Error('approval_code_logged')),
+      resolvedCall({
+        request_id: '',
+        code: '',
+        fingerprint: 'sha256:aa',
+        code_logged: true,
+      }),
     );
+    const awaitRequest = spyOn(EnvironmentService, 'AwaitPairRequest');
     const add = spyOn(EnvironmentService, 'AddWithCode').mockImplementation(() =>
       resolvedCall(envView({ id: 'vps', name: 'fabrik-vps' })),
     );
@@ -152,18 +158,25 @@ describe('DiscoveredList', () => {
       buttonWithText(host, 'Pair')?.click();
       await flush();
       expect(startRequest).toHaveBeenCalledWith('https://100.64.0.7:7420', 'fabrik-vps');
+      expect(awaitRequest).not.toHaveBeenCalled();
       expect(host.textContent).toContain(
-        'A pair code was logged to the server console. Enter it below.',
+        'A pair code was logged to the server console. Paste it below.',
       );
       const code = host.querySelector<HTMLInputElement>('input[aria-label="Pair code"]');
       if (code === null) {
         throw new Error('pair code input missing');
       }
-      code.value = '482913';
+      expect(code.placeholder).toBe('Pair code (fbk-…)');
+      expect(code.getAttribute('inputmode')).toBeNull();
+      code.value = 'fbk-abcdefghijklmnopqrstuvwxyz';
       code.dispatchEvent(new Event('input', { bubbles: true }));
       buttonWithText(host, 'Add environment')?.click();
       await flush();
-      expect(add).toHaveBeenCalledWith('100.64.0.7:7420', '482913', 'fabrik-vps');
+      expect(add).toHaveBeenCalledWith(
+        '100.64.0.7:7420',
+        'fbk-abcdefghijklmnopqrstuvwxyz',
+        'fabrik-vps',
+      );
     } finally {
       dispose();
     }

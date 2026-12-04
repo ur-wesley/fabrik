@@ -403,21 +403,24 @@ func (ts *testServer) startConsolePair(deviceID string) (*http.Response, []byte)
 }
 
 // TestConsolePairLogsCodeOnHeadless checks that a headless server with ConsolePair set issues a fresh code to
-// the console, replies 501 with code_logged, keeps the code out of the HTTP reply and the audit log, and lets
-// the code redeem a device with the configured preset.
+// the console, replies 202 with code_logged (and no error), keeps the code out of the HTTP reply and the audit
+// log, and lets the code redeem a device with the configured preset.
 func TestConsolePairLogsCodeOnHeadless(t *testing.T) {
 	notices := make(chan ConsolePairNotice, 1)
 	ts := startTestServerWith(t, nil, consolePairDeps(notices, "view"))
 	resp, body := ts.startConsolePair("console-dev")
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("console pair status = %d, want 501: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("console pair status = %d, want 202: %s", resp.StatusCode, body)
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(body, &reply); err != nil {
 		t.Fatal(err)
 	}
-	if reply["error"] != approvalUnavailable || reply["code_logged"] != true {
-		t.Fatalf("reply = %v, want approval_unavailable with code_logged", reply)
+	if _, hasError := reply["error"]; hasError {
+		t.Fatalf("reply = %v, want no error field", reply)
+	}
+	if reply["code_logged"] != true {
+		t.Fatalf("reply = %v, want code_logged", reply)
 	}
 
 	var notice ConsolePairNotice
@@ -461,8 +464,8 @@ func TestConsolePairRateLimited(t *testing.T) {
 	ts := startTestServerWith(t, nil, consolePairDeps(notices, "work"))
 	for i := 0; i < maxApprovalRequestsPerIP; i++ {
 		resp, _ := ts.startConsolePair(fmt.Sprintf("console-dev-%d", i))
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Fatalf("console pair %d = %d, want 501", i+1, resp.StatusCode)
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("console pair %d = %d, want 202", i+1, resp.StatusCode)
 		}
 	}
 	if resp, _ := ts.startConsolePair("console-dev-over"); resp.StatusCode != http.StatusTooManyRequests {

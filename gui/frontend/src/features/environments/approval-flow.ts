@@ -41,7 +41,7 @@ export const APPROVAL_MESSAGES: Readonly<
   Record<'unavailable' | 'code_logged' | 'denied' | 'expired' | 'limited', string>
 > = {
   unavailable: "This machine can't approve requests. Enter a pair code from fabrik-server pair.",
-  code_logged: 'A pair code was logged to the server console. Enter it below.',
+  code_logged: 'A pair code was logged to the server console. Paste it below.',
   denied: 'Request denied',
   expired: 'Request expired — try again',
   limited: 'Too many requests — wait a few minutes',
@@ -92,14 +92,21 @@ export function formatPairCode(code: string): string {
 
 /**
  * Opens an approval request on the server at baseURL and starts waiting for its decision. It never rejects:
- * a start failure comes back as { ok: false }. Once started, call cancel to stop waiting.
+ * a start failure comes back as { ok: false }. A headless server that logged a pair code to its console replies
+ * with code_logged instead of opening an approval; that is a successful start that leads to code entry, not an
+ * error, so it comes back as { ok: false, reason: 'code_logged' } without any rejected promise. Once started,
+ * call cancel to stop waiting.
  */
 export async function startApprovalFlow(baseURL: string, name: string): Promise<ApprovalStart> {
-  let view: { request_id: string; code: string; fingerprint: string };
+  let view: { request_id: string; code: string; fingerprint: string; code_logged?: boolean };
   try {
     view = await EnvironmentService.StartPairRequest(baseURL, name);
   } catch (error) {
     return { ok: false, ...classifyApprovalError(error) };
+  }
+
+  if (view.code_logged) {
+    return { ok: false, reason: 'code_logged', message: APPROVAL_MESSAGES.code_logged };
   }
 
   const requestId = view.request_id;

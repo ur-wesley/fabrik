@@ -553,12 +553,14 @@ export interface PairLinkView {
 }
 
 /**
- * PairRequestView is what the UI shows while a pair request waits for approval on the server.
+ * PairRequestView is what the UI shows while a pair request waits for approval on the server. CodeLogged means
+ * the server has no approver and logged a one-time code to its console instead; the user then enters that code.
  */
 export interface PairRequestView {
     "request_id": string;
     "code": string;
     "fingerprint": string;
+    "code_logged"?: boolean;
 }
 
 /**

@@ -155,10 +155,46 @@ describe('AddEnvironmentForm connect by address', () => {
     setValue(input('Server address'), '192.168.1.10:7420');
     button('Connect')?.click();
     await flush();
-    setValue(input('Pair code'), '123456');
+    const code = input('Pair code');
+    expect(code.placeholder).toBe('Pair code (fbk-…)');
+    expect(code.getAttribute('inputmode')).toBeNull();
+    setValue(code, 'fbk-abcdefghijklmnopqrstuvwxyz');
     button('Add environment')?.click();
     await flush();
-    expect(addWithCode).toHaveBeenCalledWith('192.168.1.10:7420', '123456', '');
+    expect(addWithCode).toHaveBeenCalledWith(
+      '192.168.1.10:7420',
+      'fbk-abcdefghijklmnopqrstuvwxyz',
+      '',
+    );
+  });
+
+  it('treats a console-logged code as a hint, not an error, and submits it with Enter', async () => {
+    const startRequest = spyOn(EnvironmentService, 'StartPairRequest').mockImplementation(() =>
+      resolvedCall({ request_id: '', code: '', fingerprint: 'ab', code_logged: true }),
+    );
+    const awaitRequest = spyOn(EnvironmentService, 'AwaitPairRequest');
+    const addWithCode = spyOn(EnvironmentService, 'AddWithCode').mockImplementation(() =>
+      resolvedCall(envView({ id: 'office', name: 'Office' })),
+    );
+    await startWaiting();
+    expect(startRequest).toHaveBeenCalledWith('192.168.1.10:7420', 'Office');
+    expect(awaitRequest).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(
+      'A pair code was logged to the server console. Paste it below.',
+    );
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Waiting for approval');
+    const code = input('Pair code');
+    expect(code.placeholder).toBe('Pair code (fbk-…)');
+    expect(code.getAttribute('inputmode')).toBeNull();
+    setValue(code, 'fbk-abcdefghijklmnopqrstuvwxyz');
+    code.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(addWithCode).toHaveBeenCalledWith(
+      '192.168.1.10:7420',
+      'fbk-abcdefghijklmnopqrstuvwxyz',
+      'Office',
+    );
   });
 
   it('unmounting while waiting cancels the request', async () => {

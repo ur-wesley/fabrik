@@ -77,6 +77,9 @@ type pendingPair interface {
 	ID() string
 	Code() string
 	Fingerprint() string
+	// CodeLogged reports that the server logged a one-time pair code to its console instead of opening an
+	// approval. Such a request has nothing to await.
+	CodeLogged() bool
 	Wait(ctx context.Context) (remoteclient.PairResult, error)
 	// Close releases the request's connections and stops any wait. It is idempotent.
 	Close()
@@ -100,11 +103,13 @@ type envPairRequest struct {
 	claimed bool
 }
 
-// PairRequestView is what the UI shows while a pair request waits for approval on the server.
+// PairRequestView is what the UI shows while a pair request waits for approval on the server. CodeLogged means
+// the server has no approver and logged a one-time code to its console instead; the user then enters that code.
 type PairRequestView struct {
 	RequestID   string `json:"request_id"`
 	Code        string `json:"code"`
 	Fingerprint string `json:"fingerprint"`
+	CodeLogged  bool   `json:"code_logged,omitempty"`
 }
 
 var (
@@ -578,7 +583,9 @@ func (s *EnvironmentService) AddWithCode(baseURL, code, name string) (Environmen
 }
 
 // StartPairRequest opens an approval request on the server at baseURL. The user compares the returned Code with
-// the code on the server's screen; AwaitPairRequest then waits for the server's decision.
+// the code on the server's screen; AwaitPairRequest then waits for the server's decision. On a headless server
+// that has no approver, the server logs a one-time code to its console and returns CodeLogged with no request to
+// await: that is a normal success, not an error.
 func (s *EnvironmentService) StartPairRequest(baseURL, name string) (PairRequestView, error) {
 	base, err := remoteclient.NormalizeServerURL(baseURL)
 	if err != nil {
@@ -595,6 +602,12 @@ func (s *EnvironmentService) StartPairRequest(baseURL, name string) (PairRequest
 	pending, err := s.deps.startApproval(ctx, base, host, deviceID)
 	if err != nil {
 		return PairRequestView{}, err
+	}
+	if pending.CodeLogged() {
+		// Nothing to poll or store: the code is on the server's console. Close now so no connections linger.
+		fingerprint := pending.Fingerprint()
+		pending.Close()
+		return PairRequestView{Fingerprint: fingerprint, CodeLogged: true}, nil
 	}
 
 	waitCtx, cancelWait := context.WithCancel(context.Background())
@@ -621,9 +634,9 @@ func (s *EnvironmentService) StartPairRequest(baseURL, name string) (PairRequest
 }
 
 // AwaitPairRequest blocks until the server approves or denies the request, then stores and connects the
-// environment exactly as Add does. Errors are "approval_denied", "approval_expired", "approval_unavailable",
-// "approval_code_logged" (after StartPairRequest on a headless server) or "pair_canceled" (after
-// CancelPairRequest). Each request can be awaited once.
+// environment exactly as Add does. Errors are "approval_denied", "approval_expired", "approval_unavailable" or
+// "pair_canceled" (after CancelPairRequest). Each request can be awaited once. A console-logged request is never
+// stored, so awaiting one reports an unknown pair request.
 func (s *EnvironmentService) AwaitPairRequest(requestID string) (EnvironmentView, error) {
 	s.pairMu.Lock()
 	s.sweepPairsLocked(s.deps.now())
