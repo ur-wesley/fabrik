@@ -335,6 +335,62 @@ func parseCargoTasks(c *taskCollector, d taskDir) {
 	}
 }
 
+func parseDartTasks(c *taskCollector, d taskDir) {
+	pubPath := filepath.Join(d.abs, "pubspec.yaml")
+	if !fileExists(pubPath) {
+		return
+	}
+	data, err := os.ReadFile(pubPath) //nolint:gosec // walk-discovered manifest path
+	if err != nil {
+		return
+	}
+	runner := "dart"
+	isFlutter := strings.Contains(string(data), "flutter")
+	if isFlutter {
+		runner = "flutter"
+	}
+	srcRel := joinRelPath(d.rel, "pubspec.yaml")
+
+	base := []struct {
+		name, cmd, desc, cat string
+	}{
+		{runner + " test", runner + " test", "Run " + runner + " tests", "test"},
+		{runner + " analyze", runner + " analyze", "Analyze " + runner + " sources", "lint"},
+		{runner + " pub get", runner + " pub get", "Resolve " + runner + " packages", "other"},
+		{runner + " run", runner + " run", "Run the " + runner + " entrypoint", "dev"},
+	}
+	buildCmd := "dart compile exe bin/main.dart"
+	buildDesc := "Compile the Dart executable"
+	if isFlutter {
+		buildCmd = "flutter build apk"
+		buildDesc = "Build a Flutter APK"
+	}
+	for _, b := range base {
+		c.add(RepoTaskItem{
+			Name:        b.name,
+			Runner:      runner,
+			RunnerBin:   runner,
+			Command:     b.cmd,
+			RawCommand:  b.cmd,
+			Description: b.desc,
+			SourceFile:  srcRel,
+			WorkingDir:  d.rel,
+			Category:    b.cat,
+		}, "")
+	}
+	c.add(RepoTaskItem{
+		Name:        runner + " build",
+		Runner:      runner,
+		RunnerBin:   runner,
+		Command:     buildCmd,
+		RawCommand:  buildCmd,
+		Description: buildDesc,
+		SourceFile:  srcRel,
+		WorkingDir:  d.rel,
+		Category:    "build",
+	}, "")
+}
+
 func parsePythonTasks(c *taskCollector, d taskDir) {
 	pyPath := filepath.Join(d.abs, "pyproject.toml")
 	hasPyproject := fileExists(pyPath)

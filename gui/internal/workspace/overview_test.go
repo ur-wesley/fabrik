@@ -21,75 +21,99 @@ func mustWriteFile(t *testing.T, p, content string) {
 }
 
 func TestProjectOverviewMetadata(t *testing.T) {
-		ov := overviewAlphaFixture(t)
+	ov := overviewAlphaFixture(t)
 
-		if !ov.Exists {
-			t.Fatal("expected Exists=true")
-		}
-		if !ov.IsFabrik || !ov.HasIssuesDB || !ov.HasGraphDB {
-			t.Fatalf("expected fabrik metadata true, got %+v", ov)
-		}
-		if ov.FileCount != 6 {
-			t.Fatalf("expected 6 non-ignored files, got %d", ov.FileCount)
-		}
-		if ov.SpecCount != 1 || ov.FlowCount != 1 || ov.DocCount != 1 {
-			t.Fatalf("unexpected artifact counts: specs=%d flows=%d docs=%d", ov.SpecCount, ov.FlowCount, ov.DocCount)
-		}
-		if ov.ReadmePath != "README.md" || ov.ReadmeTitle != "Alpha Project" ||
-			ov.ReadmeExcerpt != "Fast agentic workflow engine." {
-			t.Fatalf("unexpected readme summary: path=%q title=%q excerpt=%q", ov.ReadmePath, ov.ReadmeTitle, ov.ReadmeExcerpt)
-		}
+	if !ov.Exists {
+		t.Fatal("expected Exists=true")
+	}
+	if !ov.IsFabrik || !ov.HasIssuesDB || !ov.HasGraphDB {
+		t.Fatalf("expected fabrik metadata true, got %+v", ov)
+	}
+	if ov.FileCount != 6 {
+		t.Fatalf("expected 6 non-ignored files, got %d", ov.FileCount)
+	}
+	if ov.SpecCount != 1 || ov.FlowCount != 1 || ov.DocCount != 1 {
+		t.Fatalf("unexpected artifact counts: specs=%d flows=%d docs=%d", ov.SpecCount, ov.FlowCount, ov.DocCount)
+	}
+	if ov.ReadmePath != "README.md" || ov.ReadmeTitle != "Alpha Project" ||
+		ov.ReadmeExcerpt != "Fast agentic workflow engine." {
+		t.Fatalf("unexpected readme summary: path=%q title=%q excerpt=%q", ov.ReadmePath, ov.ReadmeTitle, ov.ReadmeExcerpt)
+	}
 }
 
 func TestProjectOverviewExcerpt(t *testing.T) {
-		longMd := "**Alpha** uses `go test` across packages and [architecture notes](docs/ARCHITECTURE.md)" +
-			" with extra descriptive details that keep going well past the limit " +
-			strings.Repeat("word ", 40) + "[unclosed link target](https://example.com/very/long/path)"
-		_, truncated := parseReadmeExcerpt("# Alpha\n\n" + longMd)
-		if !strings.HasPrefix(truncated, "**Alpha** uses `go test`") || !strings.HasSuffix(truncated, "...") {
-			t.Fatalf("expected markdown preserved in excerpt, got %q", truncated)
-		}
-		if strings.Contains(truncated, "[unclosed link") {
-			t.Fatalf("expected safe truncation before unclosed markdown link, got %q", truncated)
-		}
+	longMd := "**Alpha** uses `go test` across packages and [architecture notes](docs/ARCHITECTURE.md)" +
+		" with extra descriptive details that keep going well past the limit " +
+		strings.Repeat("word ", 40) + "[unclosed link target](https://example.com/very/long/path)"
+	_, truncated := parseReadmeExcerpt("# Alpha\n\n" + longMd)
+	if !strings.HasPrefix(truncated, "**Alpha** uses `go test`") || !strings.HasSuffix(truncated, "...") {
+		t.Fatalf("expected markdown preserved in excerpt, got %q", truncated)
+	}
+	if strings.Contains(truncated, "[unclosed link") {
+		t.Fatalf("expected safe truncation before unclosed markdown link, got %q", truncated)
+	}
 }
 
 func TestProjectOverviewConfig(t *testing.T) {
-		ov := overviewAlphaFixture(t)
+	ov := overviewAlphaFixture(t)
 
-		if ov.Config.Agent != "pi" || len(ov.Config.Apps) != 2 || ov.Config.SkillsCount != 1 || ov.Config.SubagentCount != 2 {
-			t.Fatalf("unexpected config summary: %+v", ov.Config)
-		}
+	if ov.Config.Agent != "pi" || len(ov.Config.Apps) != 2 || ov.Config.SkillsCount != 1 || ov.Config.SubagentCount != 2 {
+		t.Fatalf("unexpected config summary: %+v", ov.Config)
+	}
+}
+
+func TestProjectOverviewConfigTOMLOverridesYAML(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "gamma")
+	mustWriteFile(t, filepath.Join(repo, "README.md"), "# Gamma\n")
+	mustWriteFile(t, filepath.Join(repo, ".fabrik", "config.yaml"),
+		"agent: pi\nskills:\n  - tdd\nsubagents:\n  - builder\n")
+	mustWriteFile(t, filepath.Join(repo, ".fabrik", "config.toml"),
+		"[project]\nagent = \"opencode\"\napps = [\"cursor\", \"opencode\"]\n")
+
+	svc := NewService(clirunner.New())
+	ov, err := svc.ProjectOverview(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Config.Agent != "opencode" {
+		t.Fatalf("expected TOML agent to win, got %+v", ov.Config)
+	}
+	if len(ov.Config.Apps) != 2 || ov.Config.Apps[0] != "cursor" {
+		t.Fatalf("expected TOML apps, got %+v", ov.Config.Apps)
+	}
+	if ov.Config.SkillsCount != 1 || ov.Config.SubagentCount != 1 {
+		t.Fatalf("expected YAML fallback counts, got %+v", ov.Config)
+	}
 }
 
 func TestProjectOverviewSiblings(t *testing.T) {
-		ov := overviewAlphaFixture(t)
+	ov := overviewAlphaFixture(t)
 
-		if ov.SiblingProjectCount != 2 {
-			t.Fatalf("expected 2 sibling/fabrik repos (alpha + beta), got %d: %+v", ov.SiblingProjectCount, ov.SiblingRepos)
-		}
+	if ov.SiblingProjectCount != 2 {
+		t.Fatalf("expected 2 sibling/fabrik repos (alpha + beta), got %d: %+v", ov.SiblingProjectCount, ov.SiblingRepos)
+	}
 }
 
 func TestProjectOverviewLanguages(t *testing.T) {
-		ov := overviewAlphaFixture(t)
+	ov := overviewAlphaFixture(t)
 
-		if len(ov.Languages) == 0 || ov.Languages[0].Language != "Go" || ov.Languages[0].Files != 2 {
-			t.Fatalf("expected Go as top language with 2 files, got %+v", ov.Languages)
-		}
-		if len(ov.TopDirs) == 0 {
-			t.Fatal("expected non-empty TopDirs")
-		}
-		if len(ov.RecentFiles) == 0 {
-			t.Fatal("expected non-empty RecentFiles")
-		}
+	if len(ov.Languages) == 0 || ov.Languages[0].Language != "Go" || ov.Languages[0].Files != 2 {
+		t.Fatalf("expected Go as top language with 2 files, got %+v", ov.Languages)
+	}
+	if len(ov.TopDirs) == 0 {
+		t.Fatal("expected non-empty TopDirs")
+	}
+	if len(ov.RecentFiles) == 0 {
+		t.Fatal("expected non-empty RecentFiles")
+	}
 }
 
 func TestProjectOverviewTasks(t *testing.T) {
-		ov := overviewAlphaFixture(t)
+	ov := overviewAlphaFixture(t)
 
-		if _, ok := findTask(ov.Tasks, "go", "go test"); !ok {
-			t.Fatalf("expected go test task on ProjectOverview, got %+v", ov.Tasks)
-		}
+	if _, ok := findTask(ov.Tasks, "go", "go test"); !ok {
+		t.Fatalf("expected go test task on ProjectOverview, got %+v", ov.Tasks)
+	}
 }
 
 // overviewAlphaFixture builds the alpha/beta sibling fixture and returns its overview.

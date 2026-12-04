@@ -114,7 +114,8 @@ type ProjectGitInfo struct {
 	IsGit          bool                `json:"is_git"`
 }
 
-// ProjectConfigSummary carries parsed metadata from .fabrik/config.yaml.
+// ProjectConfigSummary carries parsed metadata from .fabrik/config.toml
+// (with .fabrik/config.yaml fallback).
 type ProjectConfigSummary struct {
 	Agent         string   `json:"agent"`
 	Apps          []string `json:"apps"`

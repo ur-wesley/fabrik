@@ -4,7 +4,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/langcatalog"
 )
 
 const maxFileSize = 1 << 20
@@ -18,26 +19,12 @@ var skipDirs = map[string]bool{
 	".next": true, ".nuxt": true, ".svelte-kit": true,
 	".cache": true, ".turbo": true, "out": true,
 	"coverage": true, ".pnpm-store": true, ".worktrees": true,
-}
-
-//nolint:gochecknoglobals // lookup table, intentionally package-level.
-var extLang = map[string]string{
-	".go":   "go",
-	".rs":   "rust",
-	".ts":   "typescript",
-	".tsx":  "tsx",
-	".js":   "javascript",
-	".jsx":  "jsx",
-	".py":   "python",
-	".java": "java",
-	".kt":   "kotlin",
-	".kts":  "kotlin",
-	".cs":   "c_sharp",
+	".dart_tool": true, ".fvm": true, ".zig-cache": true, "zig-out": true,
+	"zig-cache": true, "_build": true, ".idea": true, "Pods": true, "DerivedData": true,
 }
 
 func langForPath(rel string) string {
-	ext := strings.ToLower(filepath.Ext(rel))
-	return extLang[ext]
+	return langcatalog.DetectGraphLanguage(rel)
 }
 
 func walkSourceFiles(repo string) ([]string, error) {

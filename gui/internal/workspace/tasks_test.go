@@ -196,15 +196,15 @@ func ecoTasksFixture(t *testing.T) []RepoTaskItem {
 	// C# / .NET solution + web app + test project
 	mustWriteFile(t, filepath.Join(root, "App.sln"), "Microsoft Visual Studio Solution File\n")
 	mustWriteFile(t, filepath.Join(root, "src", "WebApi", "WebApi.csproj"),
-		`<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>` +
+		`<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>`+
 			`<TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>`)
 	mustWriteFile(t, filepath.Join(root, "tests", "WebApi.Tests", "WebApi.Tests.csproj"),
-		`<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>` +
+		`<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>`+
 			`<PackageReference Include="xunit" Version="2.9.0" /></ItemGroup></Project>`)
 
 	// Java Maven + wrapper
 	mustWriteFile(t, filepath.Join(root, "svc-maven", "pom.xml"),
-		`<project><build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId>` +
+		`<project><build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId>`+
 			`</plugin></plugins></build></project>`)
 	if runtime.GOOS == "windows" {
 		mustWriteFile(t, filepath.Join(root, "svc-maven", "mvnw.cmd"), "@echo off\n")

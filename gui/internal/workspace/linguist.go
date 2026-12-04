@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/langcatalog"
 )
 
 type linguistCategory string
@@ -34,118 +36,28 @@ const (
 )
 
 //nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
-var linguistByName = map[string]languageSpec{
-	"Go":         {Name: "Go", Category: catProgramming, Color: "#00ADD8"},
-	"TypeScript": {Name: "TypeScript", Category: catProgramming, Color: "#3178C6"},
-	"JavaScript": {Name: "JavaScript", Category: catProgramming, Color: "#F1E05A"},
-	"Rust":       {Name: "Rust", Category: catProgramming, Color: "#DEA584"},
-	"Python":     {Name: "Python", Category: catProgramming, Color: "#3572A5"},
-	"Ruby":       {Name: "Ruby", Category: catProgramming, Color: "#701516"},
-	"Shell":      {Name: "Shell", Category: catProgramming, Color: "#89E051"},
-	"PowerShell": {Name: "PowerShell", Category: catProgramming, Color: "#012456"},
-	"C":          {Name: "C", Category: catProgramming, Color: "#555555"},
-	"C++":        {Name: "C++", Category: catProgramming, Color: "#F34B7D"},
-	"Java":       {Name: "Java", Category: catProgramming, Color: "#B07219"},
-	"Kotlin":     {Name: "Kotlin", Category: catProgramming, Color: "#A97BFF"},
-	"PHP":        {Name: "PHP", Category: catProgramming, Color: "#4F5D95"},
-	"Swift":      {Name: "Swift", Category: catProgramming, Color: "#F05138"},
-	"C#":         {Name: "C#", Category: catProgramming, Color: "#178600"},
-	"Dockerfile": {Name: "Dockerfile", Category: catProgramming, Color: "#384D54"},
-	"Makefile":   {Name: "Makefile", Category: catProgramming, Color: "#427819"},
-	"Batchfile":  {Name: "Batchfile", Category: catProgramming, Color: "#C1F12E"},
-	"HTML":       {Name: "HTML", Category: catMarkup, Color: "#E34C26"},
-	"CSS":        {Name: "CSS", Category: catMarkup, Color: "#663399"},
-	"SCSS":       {Name: "SCSS", Category: catMarkup, Color: "#C6538C"},
-	"Svelte":     {Name: "Svelte", Category: catMarkup, Color: "#FF3E00"},
-	"Vue":        {Name: "Vue", Category: catMarkup, Color: "#41B883"},
-	"SQL":        {Name: "SQL", Category: catData, Color: "#E38C00"},
-	"JSON":       {Name: "JSON", Category: catData, Color: "#292929"},
-	"YAML":       {Name: "YAML", Category: catData, Color: "#CB171E"},
-	"TOML":       {Name: "TOML", Category: catData, Color: "#9C4221"},
-	"XML":        {Name: "XML", Category: catData, Color: "#0060AC"},
-	"Markdown":   {Name: "Markdown", Category: catProse, Color: "#083FA1"},
-	"Text":       {Name: "Text", Category: catProse, Color: "#8B949E"},
-}
-
-//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
-var linguistByExt = map[string]string{
-	".go":       "Go",
-	".ts":       "TypeScript",
-	".tsx":      "TypeScript",
-	".mts":      "TypeScript",
-	".cts":      "TypeScript",
-	".js":       "JavaScript",
-	".jsx":      "JavaScript",
-	".mjs":      "JavaScript",
-	".cjs":      "JavaScript",
-	".rs":       "Rust",
-	".py":       "Python",
-	".rb":       "Ruby",
-	".rake":     "Ruby",
-	".sh":       "Shell",
-	".bash":     "Shell",
-	".zsh":      "Shell",
-	".ps1":      "PowerShell",
-	".psm1":     "PowerShell",
-	".bat":      "Batchfile",
-	".cmd":      "Batchfile",
-	".c":        "C",
-	".cpp":      "C++",
-	".cc":       "C++",
-	".cxx":      "C++",
-	".hpp":      "C++",
-	".hh":       "C++",
-	".java":     "Java",
-	".kt":       "Kotlin",
-	".kts":      "Kotlin",
-	".php":      "PHP",
-	".swift":    "Swift",
-	".cs":       "C#",
-	".html":     "HTML",
-	".htm":      "HTML",
-	".css":      "CSS",
-	".scss":     "SCSS",
-	".svelte":   "Svelte",
-	".vue":      "Vue",
-	".sql":      "SQL",
-	".json":     "JSON",
-	".jsonl":    "JSON",
-	".jsonc":    "JSON",
-	".yaml":     "YAML",
-	".yml":      "YAML",
-	".toml":     "TOML",
-	".xml":      "XML",
-	".svg":      "XML",
-	".md":       "Markdown",
-	".mdx":      "Markdown",
-	".markdown": "Markdown",
-	".txt":      "Text",
-}
-
-//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
-var linguistExactFilename = map[string]string{
-	"dockerfile":  "Dockerfile",
-	"makefile":    "Makefile",
-	"gnumakefile": "Makefile",
-	"rakefile":    "Ruby",
-	"gemfile":     "Ruby",
-	"justfile":    "Makefile",
-	".bashrc":     "Shell",
-	".zshrc":      "Shell",
-}
-
-//nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
 var linguistGeneratedExact = map[string]bool{
-	"go.sum":            true,
-	"package-lock.json": true,
-	"yarn.lock":         true,
-	"pnpm-lock.yaml":    true,
-	"bun.lock":          true,
-	"bun.lockb":         true,
-	"cargo.lock":        true,
-	"gemfile.lock":      true,
-	"poetry.lock":       true,
-	"composer.lock":     true,
+	"go.sum":             true,
+	"package-lock.json":  true,
+	"yarn.lock":          true,
+	"pnpm-lock.yaml":     true,
+	"bun.lock":           true,
+	"bun.lockb":          true,
+	"cargo.lock":         true,
+	"gemfile.lock":       true,
+	"poetry.lock":        true,
+	"composer.lock":      true,
+	"pubspec.lock":       true,
+	"uv.lock":            true,
+	"pdm.lock":           true,
+	"pipfile.lock":       true,
+	"mix.lock":           true,
+	"podfile.lock":       true,
+	"package.resolved":   true,
+	"flake.lock":         true,
+	"deno.lock":          true,
+	"gradle.lockfile":    true,
+	"packages.lock.json": true,
 }
 
 //nolint:gochecknoglobals // process-wide language tables; immutable after init, safe for concurrent reads.
@@ -277,7 +189,8 @@ func isGeneratedContentHeader(header []byte) bool {
 	}
 	lower := strings.ToLower(string(header))
 	return strings.Contains(lower, "code generated") && strings.Contains(lower, "do not edit") ||
-		strings.Contains(lower, "automatically generated") && strings.Contains(lower, "do not edit")
+		strings.Contains(lower, "automatically generated") && strings.Contains(lower, "do not edit") ||
+		strings.Contains(lower, "generated code") && strings.Contains(lower, "do not modify")
 }
 
 func isDefaultGeneratedPath(relSlash, nameLower string) bool {
@@ -288,6 +201,10 @@ func isDefaultGeneratedPath(relSlash, nameLower string) bool {
 		strings.HasSuffix(nameLower, ".min.css") ||
 		strings.HasSuffix(nameLower, ".map") ||
 		strings.HasSuffix(nameLower, ".pb.go") ||
+		strings.HasSuffix(nameLower, ".g.dart") ||
+		strings.HasSuffix(nameLower, ".freezed.dart") ||
+		strings.HasSuffix(nameLower, ".gr.dart") ||
+		strings.HasSuffix(nameLower, ".mocks.dart") ||
 		strings.Contains(nameLower, ".generated.") {
 		return true
 	}
@@ -311,41 +228,19 @@ func isDefaultDocPath(relSlash, nameLower string) bool {
 	return false
 }
 
-func detectShebangLanguage(header []byte) string {
-	firstLine, _, _ := strings.Cut(string(header), "\n")
-	if !strings.HasPrefix(firstLine, "#!") {
-		return ""
-	}
-	lower := strings.ToLower(firstLine)
-	switch {
-	case strings.Contains(lower, "python"):
-		return "Python"
-	case strings.Contains(lower, "node") || strings.Contains(lower, "bun") || strings.Contains(lower, "deno"):
-		return "JavaScript"
-	case strings.Contains(lower, "ruby"):
-		return "Ruby"
-	case strings.Contains(lower, "pwsh") || strings.Contains(lower, "powershell"):
-		return "PowerShell"
-	case strings.Contains(lower, "sh") || strings.Contains(lower, "bash") || strings.Contains(lower, "zsh"):
-		return "Shell"
-	}
-	return ""
-}
-
 func lookupLanguageSpec(name string) (languageSpec, bool) {
-	if spec, ok := linguistByName[name]; ok {
-		return spec, true
-	}
-	for k, spec := range linguistByName {
-		if strings.EqualFold(k, name) {
-			return spec, true
-		}
+	if spec, ok := langcatalog.SpecForName(name); ok {
+		return languageSpec{
+			Name:     spec.Name,
+			Category: linguistCategory(spec.Category),
+			Color:    spec.Color,
+		}, true
 	}
 	return languageSpec{Name: name, Category: catProgramming, Color: linguistOtherColor}, true
 }
 
 func colorForLanguage(name string) string {
-	if spec, ok := linguistByName[name]; ok {
+	if spec, ok := langcatalog.SpecForName(name); ok {
 		return spec.Color
 	}
 	return linguistOtherColor
@@ -420,7 +315,7 @@ func preclassifyFileLinguist(relSlash, name string, attrRules []gitAttrRule) lin
 		ext:           ext,
 		documentation: documentation,
 		langOverride:  langOverride,
-		needHeader:    ext == "" || ext == ".h" || ext == ".go" || ext == ".ts" || ext == ".js",
+		needHeader:    ext == "" || ext == ".h" || ext == ".go" || ext == ".ts" || ext == ".js" || ext == ".dart" || ext == ".m",
 	}
 	if detectableOverride != nil {
 		pre.hasDetectableOver = true
@@ -464,24 +359,7 @@ func resolveFinalLangName(pre linguistPreclass, header []byte) string {
 	if pre.langOverride != "" {
 		return pre.langOverride
 	}
-	if exact, ok := linguistExactFilename[pre.nameLower]; ok {
-		return exact
-	}
-	if pre.ext == ".h" {
-		s := string(header)
-		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") ||
-			strings.Contains(s, "class ") || strings.Contains(s, "std::") {
-			return "C++"
-		}
-		return "C"
-	}
-	if mapped, ok := linguistByExt[pre.ext]; ok {
-		return mapped
-	}
-	if pre.ext == "" && len(header) > 0 {
-		return detectShebangLanguage(header)
-	}
-	return ""
+	return langcatalog.ResolveLanguageName(pre.name, string(header))
 }
 
 func buildLinguistStats(files map[string]int, bytesByLang map[string]int64) ([]ProjectLanguageStat, int64) {

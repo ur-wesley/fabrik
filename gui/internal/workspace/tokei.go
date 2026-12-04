@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/langcatalog"
 )
 
 const (
@@ -142,6 +144,24 @@ var tokeiSyntaxByLang = map[string]tokeiSyntax{
 	"Text":       {},
 }
 
+// tokeiSyntaxForLanguage prefers the local table (kept for exact Tokei
+// parity) and falls back to the shared catalog for every other tree-sitter
+// language, including Dart.
+func tokeiSyntaxForLanguage(language string) tokeiSyntax {
+	if syn, ok := tokeiSyntaxByLang[language]; ok {
+		return syn
+	}
+	syn := langcatalog.SyntaxForLanguage(language)
+	return tokeiSyntax{
+		lineComments:      syn.LineComments,
+		blockComments:     syn.BlockComments,
+		multiLineQuotes:   syn.MultiLineQuotes,
+		nestedBlock:       syn.NestedBlock,
+		doubleQuoteString: syn.DoubleQuoteString,
+		singleQuoteString: syn.SingleQuoteString,
+	}
+}
+
 func loadTokeiIgnore(root string) []string {
 	raw, err := os.ReadFile(filepath.Join(root, ".tokeignore")) //nolint:gosec // fixed name under root
 	if err != nil {
@@ -241,7 +261,7 @@ func countTokeiContent(data []byte, language string) (lines, code, comments, bla
 	if len(data) == 0 {
 		return 0, 0, 0, 0
 	}
-	syntax := tokeiSyntaxByLang[language]
+	syntax := tokeiSyntaxForLanguage(language)
 	st := tokeiLineState{syntax: syntax, canEscapeMulti: language != "Go"}
 
 	pos := 0

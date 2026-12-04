@@ -3,6 +3,7 @@ module github.com/ur-wesley/fabrik/cli
 go 1.27
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287

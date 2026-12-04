@@ -57,7 +57,8 @@ export interface ProjectCommitInfo {
 }
 
 /**
- * ProjectConfigSummary carries parsed metadata from .fabrik/config.yaml.
+ * ProjectConfigSummary carries parsed metadata from .fabrik/config.toml
+ * (with .fabrik/config.yaml fallback).
  */
 export interface ProjectConfigSummary {
     "agent": string;

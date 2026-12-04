@@ -16,21 +16,23 @@ const taskScanMaxDepth = 2
 
 //nolint:gochecknoglobals // process-wide ranking tables; immutable after init, safe for concurrent reads.
 var runnerPriority = map[string]int{
-	"mise":   0,
-	"just":   1,
-	"task":   2,
-	"make":   3,
-	"bun":    4,
-	"pnpm":   5,
-	"yarn":   6,
-	"npm":    7,
-	"deno":   8,
-	"go":     9,
-	"cargo":  10,
-	"python": 11,
-	"dotnet": 12,
-	"maven":  13,
-	"gradle": 14,
+	"mise":    0,
+	"just":    1,
+	"task":    2,
+	"make":    3,
+	"bun":     4,
+	"pnpm":    5,
+	"yarn":    6,
+	"npm":     7,
+	"deno":    8,
+	"go":      9,
+	"cargo":   10,
+	"python":  11,
+	"dotnet":  12,
+	"maven":   13,
+	"gradle":  14,
+	"flutter": 15,
+	"dart":    16,
 }
 
 //nolint:gochecknoglobals // process-wide ranking tables; immutable after init, safe for concurrent reads.
@@ -148,6 +150,7 @@ func DiscoverRepoTasks(repo string) (*RepoTaskDiscovery, error) {
 		parseDenoTasks(c, d)
 		parseGoTasks(c, d)
 		parseCargoTasks(c, d)
+		parseDartTasks(c, d)
 		parsePythonTasks(c, d)
 		parseDotnetTasks(c, d)
 		parseMavenTasks(c, d)

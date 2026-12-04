@@ -121,10 +121,10 @@ func boundedParserPool(name string, lang *gts.Language) *gts.ParserPool {
 	return pp
 }
 
-func parseFileBounded(relPath string, source []byte) (*gts.BoundTree, error) {
+func parseTreeBounded(relPath string, source []byte) (*gts.Tree, *grammars.LangEntry, error) {
 	entry := grammars.DetectLanguage(relPath)
 	if entry == nil {
-		return nil, fmt.Errorf("unsupported file type: %s", relPath)
+		return nil, nil, fmt.Errorf("unsupported file type: %s", relPath)
 	}
 	lang := entry.Language()
 	pp := boundedParserPool(entry.Name, lang)
@@ -140,23 +140,43 @@ func parseFileBounded(relPath string, source []byte) (*gts.BoundTree, error) {
 		if tree != nil {
 			tree.Release()
 		}
-		return nil, fmt.Errorf("parse %s: %w", relPath, err)
+		return nil, entry, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	return tree, entry, nil
+}
+
+func parseFileBounded(relPath string, source []byte) (*gts.BoundTree, error) {
+	tree, _, err := parseTreeBounded(relPath, source)
+	if err != nil {
+		return nil, err
 	}
 	return gts.Bind(tree), nil
+}
+
+// isCoreExtractLang reports whether a specialized per-language extractor owns
+// this language. Everything else is projected through the generic Outliner.
+func isCoreExtractLang(lang string) bool {
+	switch lang {
+	case "go", "rust", "typescript", "tsx", "javascript", "jsx",
+		"python", "java", "kotlin", "c_sharp":
+		return true
+	}
+	return false
 }
 
 // parseFile parses one source file with tree-sitter (gotreesitter, pure Go).
 // Parse failures never fail the build: on error it falls back to the
 // line-scan extractor and records Warn (spec 2.1 grammar-missing fallback).
 func parseFile(relPath string, lang string, source []byte) fileExtract {
-	bt, err := parseFileBounded(relPath, source)
+	tree, entry, err := parseTreeBounded(relPath, source)
 	if err != nil {
 		fe := fallbackExtract(relPath, lang, source)
 		fe.Warn = "parse-failure " + relPath + ": " + err.Error()
 		fe.OK = false
 		return fe
 	}
-	defer bt.Release()
+	bt := gts.Bind(tree)
+	defer tree.Release()
 	root := bt.RootNode()
 	if root == nil {
 		fe := fallbackExtract(relPath, lang, source)
@@ -168,7 +188,11 @@ func parseFile(relPath string, lang string, source []byte) fileExtract {
 	if bt.ParseStoppedEarly() {
 		fe.Warn = "parse-partial " + relPath
 	}
-	walkExtract(bt, root, lang, &fe, extractCtx{})
+	if isCoreExtractLang(lang) {
+		walkExtract(bt, root, lang, &fe, extractCtx{})
+	} else {
+		extractWithOutliner(tree, entry, source, &fe)
+	}
 	finalizeExtract(&fe)
 	return fe
 }

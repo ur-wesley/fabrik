@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BurntSushi/toml"
+	"github.com/ur-wesley/fabrik/cli/langcatalog"
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 	"gopkg.in/yaml.v3"
@@ -53,6 +55,14 @@ var overviewIgnoredDirs = map[string]bool{
 	"coverage":      true,
 	"bin":           true,
 	"obj":           true,
+	".dart_tool":    true,
+	".fvm":          true,
+	".gradle":       true,
+	".zig-cache":    true,
+	"zig-out":       true,
+	"zig-cache":     true,
+	"_build":        true,
+	".idea":         true,
 }
 
 //nolint:gochecknoglobals // process-wide scan tables; immutable after init, safe for concurrent reads.
@@ -80,40 +90,23 @@ var overviewKeyFileSet = map[string]bool{
 	"tsconfig.json":      true,
 	"wails.json":         true,
 	"lefthook.yml":       true,
-}
-
-//nolint:gochecknoglobals // process-wide scan tables; immutable after init, safe for concurrent reads.
-var extToLanguage = map[string]string{
-	".go":     "Go",
-	".ts":     "TypeScript",
-	".tsx":    "TSX",
-	".js":     "JavaScript",
-	".jsx":    "JSX",
-	".mjs":    "JavaScript",
-	".cjs":    "JavaScript",
-	".rs":     "Rust",
-	".py":     "Python",
-	".md":     "Markdown",
-	".mdx":    "Markdown",
-	".json":   "JSON",
-	".yaml":   "YAML",
-	".yml":    "YAML",
-	".toml":   "TOML",
-	".css":    "CSS",
-	".scss":   "SCSS",
-	".html":   "HTML",
-	".sql":    "SQL",
-	".sh":     "Shell",
-	".ps1":    "PowerShell",
-	".svelte": "Svelte",
-	".vue":    "Vue",
-	".c":      "C",
-	".h":      "C/C++",
-	".cpp":    "C++",
-	".java":   "Java",
-	".kt":     "Kotlin",
-	".rb":     "Ruby",
-	".php":    "PHP",
+	"pubspec.yaml":       true,
+	"mix.exs":            true,
+	"build.zig":          true,
+	"build.zig.zon":      true,
+	"composer.json":      true,
+	"gemfile":            true,
+	"package.swift":      true,
+	"cmakelists.txt":     true,
+	"meson.build":        true,
+	"build.sbt":          true,
+	"project.clj":        true,
+	"deps.edn":           true,
+	"flake.nix":          true,
+	"deno.json":          true,
+	"deno.jsonc":         true,
+	"gleam.toml":         true,
+	"elm.json":           true,
 }
 
 // ProjectOverview gathers comprehensive project telemetry for the project landing page.
@@ -257,17 +250,17 @@ func fileExists(p string) bool {
 }
 
 func languageForFile(name string) string {
-	ext := strings.ToLower(filepath.Ext(name))
-	if lang, ok := extToLanguage[ext]; ok {
-		return lang
-	}
 	lower := strings.ToLower(name)
 	switch lower {
-	case "dockerfile":
+	case "dockerfile", "containerfile":
 		return "Docker"
-	case "makefile":
+	case "makefile", "gnumakefile":
 		return "Make"
 	}
+	if lang := langcatalog.ResolveLanguageName(name, ""); lang != "" {
+		return lang
+	}
+	ext := strings.ToLower(filepath.Ext(name))
 	if ext != "" {
 		return strings.ToUpper(strings.TrimPrefix(ext, "."))
 	}
@@ -309,18 +302,7 @@ func inspectHeaderMeta(pre linguistPreclass, header []byte) (generatedHeader boo
 	if isGeneratedContentHeader(header) {
 		return true, ""
 	}
-	if pre.ext == ".h" {
-		s := string(header)
-		if strings.Contains(s, "namespace ") || strings.Contains(s, "template<") ||
-			strings.Contains(s, "class ") || strings.Contains(s, "std::") {
-			return false, "C++"
-		}
-		return false, "C"
-	}
-	if pre.ext == "" && len(header) > 0 {
-		return false, detectShebangLanguage(header)
-	}
-	return false, ""
+	return false, langcatalog.ResolveLanguageName(pre.name, string(header))
 }
 
 func classifyFromHeaderMeta(pre linguistPreclass, generatedHeader bool, headerLang string) linguistClassification {
@@ -354,22 +336,10 @@ func resolveHeaderLangName(pre linguistPreclass, headerLang string) string {
 	if pre.langOverride != "" {
 		return pre.langOverride
 	}
-	if exact, ok := linguistExactFilename[pre.nameLower]; ok {
-		return exact
-	}
-	if pre.ext == ".h" {
-		if headerLang != "" {
-			return headerLang
-		}
-		return "C"
-	}
-	if mapped, ok := linguistByExt[pre.ext]; ok {
-		return mapped
-	}
-	if pre.ext == "" {
+	if headerLang != "" {
 		return headerLang
 	}
-	return ""
+	return langcatalog.ResolveLanguageName(pre.name, "")
 }
 
 func processScanJob(item *walkFileItem) {
@@ -815,11 +785,67 @@ func buildRecentFiles(candidates []recentFileCandidate) []ProjectFileItem {
 	return out
 }
 
+type rawFabrikProject struct {
+	Agent     string   `yaml:"agent" toml:"agent"`
+	Apps      []string `yaml:"apps" toml:"apps"`
+	Skills    []string `yaml:"skills" toml:"skills"`
+	Subagents []string `yaml:"subagents" toml:"subagents"`
+}
+
 type rawFabrikConfig struct {
-	Agent     string   `yaml:"agent"`
-	Apps      []string `yaml:"apps"`
-	Skills    []string `yaml:"skills"`
-	Subagents []string `yaml:"subagents"`
+	Project rawFabrikProject `yaml:"project" toml:"project"`
+
+	// Pre-TOML flat layout, still accepted from config.yaml.
+	Agent     string   `yaml:"agent" toml:"agent"`
+	Apps      []string `yaml:"apps" toml:"apps"`
+	Skills    []string `yaml:"skills" toml:"skills"`
+	Subagents []string `yaml:"subagents" toml:"subagents"`
+}
+
+// loadFabrikConfigSummary reads .fabrik/config.toml with a .fabrik/config.yaml
+// fallback. YAML is decoded first so TOML values win field by field.
+func loadFabrikConfigSummary(root string) ProjectConfigSummary {
+	var raw rawFabrikConfig
+	loaded := false
+	if data, err := os.ReadFile(filepath.Join(root, ".fabrik", "config.yaml")); err == nil { //nolint:gosec // repo config path
+		if yaml.Unmarshal(data, &raw) == nil {
+			loaded = true
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, ".fabrik", "config.toml")); err == nil { //nolint:gosec // repo config path
+		if toml.Unmarshal(data, &raw) == nil {
+			loaded = true
+		}
+	}
+	if !loaded {
+		return ProjectConfigSummary{Apps: []string{}}
+	}
+
+	agent := strings.TrimSpace(raw.Project.Agent)
+	if agent == "" {
+		agent = strings.TrimSpace(raw.Agent)
+	}
+	apps := raw.Project.Apps
+	if apps == nil {
+		apps = raw.Apps
+	}
+	if apps == nil {
+		apps = []string{}
+	}
+	skills := raw.Project.Skills
+	if skills == nil {
+		skills = raw.Skills
+	}
+	subagents := raw.Project.Subagents
+	if subagents == nil {
+		subagents = raw.Subagents
+	}
+	return ProjectConfigSummary{
+		Agent:         agent,
+		Apps:          apps,
+		SkillsCount:   len(skills),
+		SubagentCount: len(subagents),
+	}
 }
 
 func scanFabrikMetadata(root string, out *ProjectOverview) {
@@ -838,22 +864,7 @@ func scanFabrikMetadata(root string, out *ProjectOverview) {
 	sortArtifactsByModDesc(out.Flows)
 	out.FlowCount = len(out.Flows)
 
-	cfgBytes, err := os.ReadFile(filepath.Join(root, ".fabrik", "config.yaml")) //nolint:gosec // repo config path
-	if err == nil {
-		var parsed rawFabrikConfig
-		if yaml.Unmarshal(cfgBytes, &parsed) == nil {
-			apps := parsed.Apps
-			if apps == nil {
-				apps = []string{}
-			}
-			out.Config = ProjectConfigSummary{
-				Agent:         strings.TrimSpace(parsed.Agent),
-				Apps:          apps,
-				SkillsCount:   len(parsed.Skills),
-				SubagentCount: len(parsed.Subagents),
-			}
-		}
-	}
+	out.Config = loadFabrikConfigSummary(root)
 }
 
 func collectArtifactsInDir(root, relDir, kind, extFilter string) []ProjectArtifactItem {

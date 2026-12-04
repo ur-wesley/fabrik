@@ -4,6 +4,12 @@
  * emits CSS rules only for icons referenced here.
  */
 
+import {
+  EXTRA_COMPOUND_EXT_ICONS,
+  EXTRA_EXACT_FILE_ICONS,
+  EXTRA_EXT_ICONS,
+} from './file-icons-extra';
+
 export interface ResolveFileIconOptions {
   readonly isDir?: boolean;
   readonly isOpen?: boolean;
@@ -136,7 +142,7 @@ export const FOLDER_OPEN_ICONS: Readonly<Record<string, string>> = {
   workflows: 'i-catppuccin-folder-workflows-open',
 };
 
-export const EXACT_FILE_ICONS: Readonly<Record<string, string>> = {
+const CORE_EXACT_FILE_ICONS: Readonly<Record<string, string>> = {
   'go.mod': 'i-catppuccin-go-mod',
   'go.sum': 'i-catppuccin-go-mod',
   'package.json': 'i-catppuccin-package-json',
@@ -208,7 +214,12 @@ export const EXACT_FILE_ICONS: Readonly<Record<string, string>> = {
   'favicon.svg': 'i-catppuccin-favicon',
 };
 
-export const COMPOUND_EXT_ICONS: readonly (readonly [string, string])[] = [
+export const EXACT_FILE_ICONS: Readonly<Record<string, string>> = {
+  ...CORE_EXACT_FILE_ICONS,
+  ...EXTRA_EXACT_FILE_ICONS,
+};
+
+const CORE_COMPOUND_EXT_ICONS: readonly (readonly [string, string])[] = [
   ['.test.tsx', 'i-catppuccin-typescript-test'],
   ['.spec.tsx', 'i-catppuccin-typescript-test'],
   ['.test.ts', 'i-catppuccin-typescript-test'],
@@ -232,7 +243,12 @@ export const COMPOUND_EXT_ICONS: readonly (readonly [string, string])[] = [
   ['.pb.go', 'i-catppuccin-go'],
 ];
 
-export const EXT_ICONS: Readonly<Record<string, string>> = {
+export const COMPOUND_EXT_ICONS: readonly (readonly [string, string])[] = [
+  ...CORE_COMPOUND_EXT_ICONS,
+  ...EXTRA_COMPOUND_EXT_ICONS,
+];
+
+const CORE_EXT_ICONS: Readonly<Record<string, string>> = {
   '.go': 'i-catppuccin-go',
   '.tmpl': 'i-catppuccin-go-template',
   '.gotmpl': 'i-catppuccin-go-template',
@@ -315,6 +331,11 @@ export const EXT_ICONS: Readonly<Record<string, string>> = {
   '.bin': 'i-catppuccin-binary',
   '.conf': 'i-catppuccin-config',
   '.ini': 'i-catppuccin-config',
+};
+
+export const EXT_ICONS: Readonly<Record<string, string>> = {
+  ...CORE_EXT_ICONS,
+  ...EXTRA_EXT_ICONS,
 };
 
 function baseSegmentLower(nameOrPath: string): string {
