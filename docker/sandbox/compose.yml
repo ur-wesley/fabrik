@@ -44,7 +44,7 @@ services:
       context: ../..
       dockerfile: docker/sandbox/Dockerfile
       args:
-        VERSION: ${FABRIK_VERSION:-dev}
+        VERSION: ${FABRIK_VERSION:-}
         ALLOW_PARTIAL_PROVIDERS: ${ALLOW_PARTIAL_PROVIDERS:-0}
     restart: unless-stopped
     depends_on:

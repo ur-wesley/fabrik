@@ -9,13 +9,17 @@
 #
 # Version stamping matches the release workflow:
 #   --build-arg VERSION=3.0.0
+# When no VERSION is supplied the version is read from gui/frontend/package.json,
+# so the sandbox binaries always match a locally built GUI (avoids the remote
+# "Version mismatch" when the image is built without an explicit FABRIK_VERSION).
 
 # ---------------------------------------------------------------------------
 # Stage 1: build the static binaries
 # ---------------------------------------------------------------------------
 FROM golang:1.27-bookworm AS builder
 
-ARG VERSION=dev
+# Empty default: defer to gui/frontend/package.json (see the version step below).
+ARG VERSION=
 
 WORKDIR /src
 
@@ -33,15 +37,35 @@ COPY gui/ ./gui/
 
 ENV CGO_ENABLED=0
 
-# Headless fabrik-server (GUI main.go is excluded by the headless tag).
-RUN cd /src/gui && go build -tags headless -trimpath \
-	-ldflags="-s -w -X main.AppVersion=${VERSION}" \
-	-o /out/fabrik-server .
+# Resolve the version once. An explicit --build-arg VERSION wins (release builds
+# pass the tag version); otherwise read the version from gui/frontend/package.json,
+# which fabrik-server embeds, so fabrik and fabrik-server always agree and match
+# the GUI instead of stamping a stale "dev".
+RUN if [ -n "${VERSION}" ]; then \
+		printf '%s' "${VERSION}" > /tmp/version; \
+	else \
+		sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' gui/frontend/package.json \
+			| head -n1 | tr -d '\r\n' > /tmp/version; \
+	fi; \
+	test -n "$(cat /tmp/version)" || { echo "could not resolve VERSION" >&2; exit 1; }; \
+	echo "building fabrik $(cat /tmp/version)"
 
-# fabrik CLI.
-RUN cd /src/cli && go build -trimpath \
-	-ldflags="-s -w -X github.com/ur-wesley/fabrik/cli/internal/version.Version=${VERSION}" \
-	-o /out/fabrik ./cmd/fabrik
+# Headless fabrik-server (GUI main.go is excluded by the headless tag). Only
+# stamp the version when it resolved to a non-empty value; otherwise the embedded
+# frontend/package.json fallback applies.
+RUN version="$(cat /tmp/version)" && \
+	ldflags="-s -w" && \
+	if [ -n "${version}" ]; then ldflags="-s -w -X main.AppVersion=${version}"; fi && \
+	cd /src/gui && \
+	go build -tags headless -trimpath -ldflags="${ldflags}" -o /out/fabrik-server .
+
+# fabrik CLI. Stamped with the same resolved version so the CLI and the GUI never
+# disagree; when empty the embedded cli/package.json fallback applies.
+RUN version="$(cat /tmp/version)" && \
+	ldflags="-s -w" && \
+	if [ -n "${version}" ]; then ldflags="-s -w -X github.com/ur-wesley/fabrik/cli/internal/version.Version=${version}"; fi && \
+	cd /src/cli && \
+	go build -trimpath -ldflags="${ldflags}" -o /out/fabrik ./cmd/fabrik
 
 # ---------------------------------------------------------------------------
 # Stage 2: runtime image
