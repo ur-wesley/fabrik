@@ -21,6 +21,10 @@ func newCanvasCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "canvas",
 		Short: "Global thinking-canvas sidecar (canvas.db, never inside a repo)",
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			autoImportRepo(cmd)
+			return nil
+		},
 		Long: `Global thinking-canvas sidecar (SQLite canvas.db under FABRIK_CANVAS_DIR or ~/.fabrik).
 
 Canvas lives beside tickets, never inside them: thoughts end in tickets only

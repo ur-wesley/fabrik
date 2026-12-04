@@ -34,6 +34,25 @@ type UserSettings struct {
 	Diff          DiffSettings         `toml:"diff" json:"diff"`
 	Workflow      WorkflowSettings     `toml:"workflow" json:"workflow"`
 	Git           GitSettings          `toml:"git" json:"git"`
+	Sync          SyncSettings         `toml:"sync" json:"sync"`
+}
+
+// SyncSettings is the machine-wide sync configuration stored in settings.toml.
+// Quick Reach is intentionally absent: it is machine-local and never synced.
+type SyncSettings struct {
+	Global GlobalSyncSettings `toml:"global" json:"global"`
+}
+
+// GlobalSyncSettings mirrors the [sync.global] section of settings.toml.
+//
+// Quick Reach is intentionally absent: global sync never touches quick-reach.db.
+type GlobalSyncSettings struct {
+	Enabled  bool     `toml:"enabled" json:"enabled"`
+	Dir      string   `toml:"dir" json:"dir"`
+	Remote   string   `toml:"remote" json:"remote"`
+	Branch   string   `toml:"branch" json:"branch"`
+	Include  []string `toml:"include" json:"include"`
+	AutoSync bool     `toml:"auto_sync" json:"auto_sync"`
 }
 
 type AppearanceSettings struct {
@@ -56,12 +75,12 @@ type AlertEventSettings struct {
 }
 
 type NotificationSettings struct {
-	Events                  map[string]AlertEventSettings `toml:"events" json:"events"`
-	Volume                  float64                       `toml:"volume" json:"volume"`
-	SoundsEnabled           bool                          `toml:"sounds_enabled" json:"sounds_enabled"`
-	OSNotificationsEnabled bool `toml:"os_notifications_enabled" json:"os_notifications_enabled"`
-	OnlyUnfocusedSounds    bool `toml:"only_when_unfocused_sounds" json:"only_when_unfocused_sounds"`
-	OnlyUnfocusedOS        bool `toml:"only_when_unfocused_os" json:"only_when_unfocused_os"`
+	Events                 map[string]AlertEventSettings `toml:"events" json:"events"`
+	Volume                 float64                       `toml:"volume" json:"volume"`
+	SoundsEnabled          bool                          `toml:"sounds_enabled" json:"sounds_enabled"`
+	OSNotificationsEnabled bool                          `toml:"os_notifications_enabled" json:"os_notifications_enabled"`
+	OnlyUnfocusedSounds    bool                          `toml:"only_when_unfocused_sounds" json:"only_when_unfocused_sounds"`
+	OnlyUnfocusedOS        bool                          `toml:"only_when_unfocused_os" json:"only_when_unfocused_os"`
 }
 
 type HotkeySettings struct {
@@ -135,7 +154,7 @@ func DefaultUserSettings() UserSettings {
 			OSNotificationsEnabled: true,
 			OnlyUnfocusedSounds:    false,
 			OnlyUnfocusedOS:        true,
-			Volume:                  0.45,
+			Volume:                 0.45,
 			Events: map[string]AlertEventSettings{
 				"inputRequired": {Sound: true, OS: true, Preset: "gentle-bell"},
 				"chatReady":     {Sound: true, OS: true, Preset: "soft-chime"},
@@ -169,6 +188,13 @@ func DefaultUserSettings() UserSettings {
 		},
 		Git: GitSettings{
 			AutoCommitMessage: true,
+		},
+		Sync: SyncSettings{
+			Global: GlobalSyncSettings{
+				Enabled: false,
+				Branch:  "main",
+				Include: []string{"memory", "canvas", "flows"},
+			},
 		},
 		Models: ModelPickerSettings{
 			Favorites:   []string{},
@@ -292,6 +318,43 @@ func Normalize(in UserSettings) UserSettings {
 		"RIGHT", "DOWN",
 	)
 
+	out.Sync.Global = normalizeGlobalSyncSettings(out.Sync.Global, def.Sync.Global)
+
+	return out
+}
+
+// normalizeGlobalSyncSettings sanitizes [sync.global] while preserving user values.
+// Quick Reach is never a valid include target.
+func normalizeGlobalSyncSettings(in, def GlobalSyncSettings) GlobalSyncSettings {
+	out := in
+	out.Dir = strings.TrimSpace(out.Dir)
+	out.Remote = strings.TrimSpace(out.Remote)
+	out.Branch = strings.TrimSpace(out.Branch)
+	if out.Branch == "" {
+		out.Branch = def.Branch
+	}
+	out.Include = normalizeGlobalSyncInclude(out.Include, def.Include)
+	return out
+}
+
+func normalizeGlobalSyncInclude(in, def []string) []string {
+	allowed := map[string]bool{"memory": true, "canvas": true, "flows": true}
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, raw := range in {
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if v == "quickreach" || v == "quick-reach" || v == "quick_reach" {
+			continue
+		}
+		if !allowed[v] || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	if len(out) == 0 {
+		return append([]string(nil), def...)
+	}
 	return out
 }
 

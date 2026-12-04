@@ -12,7 +12,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/clierr"
 	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
-	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 var issueIDRe = regexp.MustCompile(`^f-[0-9a-f]{8,32}$`)
@@ -52,11 +51,7 @@ func publishIssueNote(ctx context.Context, st *issuestore.Store, issueID string)
 }
 
 func openIssueStore(cmd *cobra.Command) (*issuestore.Store, error) {
-	root, err := store.RequireRepo(repoStartDir())
-	if err != nil {
-		return nil, err
-	}
-	return issuestore.Open(cmd.Context(), root)
+	return openRepoStore(cmd)
 }
 
 func newIssueListCmd() *cobra.Command {

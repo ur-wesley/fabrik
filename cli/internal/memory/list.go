@@ -82,7 +82,7 @@ func List(ctx context.Context, opt ListOptions) (ListResult, error) {
 
 	//nolint:gosec // where/pClause use allowlisted columns; values are bound args.
 	q := `
-		SELECT id, session_id, project, kind, title, body, symbol_id, created_at
+		SELECT id, session_id, project, kind, title, body, symbol_id, created_at, updated_at
 		FROM observations WHERE deleted_at IS NULL` + where +
 		` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	listArgs := append(append([]any{}, args...), limit, offset)

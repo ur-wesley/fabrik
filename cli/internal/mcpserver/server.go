@@ -18,7 +18,8 @@ const serverInstructions = `1. mem_current_project then mem_context (cwd project
 3. Work queue: issue_claim (omit id for claim-next) → issue_show → implement → ` +
 	`issue_transition (in_review / needs_testing) or issue_close (as assignee).
 4. Hand off with mem_session_summary and mem_save for durable decisions.
-5. Shared repo: human or script runs fabrik sync; MCP does not auto-sync.
+5. Shared repo: human or script runs fabrik sync (git push); call sync_status/sync_import to merge ` +
+	`a plain git pull into local stores. MCP sync_import never pushes.
 6. Fabrik itself (Quick Reach, settings, docs, cross-project issues/memory): call fabrik_api, ` +
 	`then fabrik_exec with a short JS script against fabrik.*.`
 
@@ -82,6 +83,8 @@ var defaultTools = []string{ //nolint:gochecknoglobals // read-only default tool
 	"fabrik_api",
 	"fabrik_exec",
 	"fabrik_changes",
+	"sync_status",
+	"sync_import",
 }
 
 var extraTools = []string{ //nolint:gochecknoglobals // read-only extra tool table, intentionally package-level.
@@ -152,12 +155,13 @@ var knownTools = map[string]bool{ //nolint:gochecknoglobals // read-only tool al
 	"canvas_state": true, "canvas_patch": true, "canvas_decide": true,
 	"canvas_promote": true, "canvas_chat": true, "canvas_think": true,
 	"canvas_autolink": true,
-	"flow_gate": true,
-	"canvas_handoff": true, "canvas_sync_status": true, "canvas_queue": true,
+	"flow_gate":       true,
+	"canvas_handoff":  true, "canvas_sync_status": true, "canvas_queue": true,
 	"mcp_discover": true, "mcp_list_tools": true, "mcp_call_tool": true,
 	"flow_catalog": true, "flow_list": true, "flow_get": true,
 	"flow_validate": true, "flow_save": true, "flow_delete": true,
 	"flow_sync": true, "flow_run": true, "flow_runs": true,
 	"wiki_status": true, "wiki_list": true, "wiki_read": true, "wiki_search": true, "wiki_build": true, "wiki_ask": true,
 	"fabrik_api": true, "fabrik_exec": true, "fabrik_changes": true,
+	"sync_status": true, "sync_import": true,
 }

@@ -20,7 +20,7 @@ func Get(ctx context.Context, id string) (Observation, error) {
 	defer releaseDB(db)
 
 	row := db.QueryRowContext(ctx, `
-		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at
+		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at, updated_at
 		FROM observations WHERE id = ? AND deleted_at IS NULL`, id)
 
 	o, err := scanObservationRow(row)
@@ -36,7 +36,9 @@ func Get(ctx context.Context, id string) (Observation, error) {
 func scanObservationRow(row *sql.Row) (Observation, error) {
 	var o Observation
 	var sess, topic, sym sql.NullString
-	if err := row.Scan(&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &topic, &sym, &o.CreatedAt); err != nil {
+	if err := row.Scan(
+		&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &topic, &sym, &o.CreatedAt, &o.UpdatedAt,
+	); err != nil {
 		return Observation{}, err
 	}
 	if sess.Valid {

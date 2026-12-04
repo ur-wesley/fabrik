@@ -5,16 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-type configWrapper struct {
-	Wiki Config `yaml:"wiki"`
-}
-
-// LoadConfig reads the optional `wiki:` block from .fabrik/config.yaml with defaults.
+// LoadConfig reads the optional `wiki:` block from .fabrik/config.toml (with a
+// .fabrik/config.yaml fallback) and applies defaults.
 func LoadConfig(repoRoot string) Config {
 	cfg := Config{
 		Dir:         DefaultOutDirRel,
@@ -24,25 +19,20 @@ func LoadConfig(repoRoot string) Config {
 	siteDefault := true
 	cfg.Site = &siteDefault
 
-	//nolint:gosec // G304: fixed .fabrik/config.yaml joined to the repo root.
-	raw, err := os.ReadFile(filepath.Join(repoRoot, ".fabrik", "config.yaml"))
+	projectCfg, err := store.LoadProjectConfig(repoRoot)
 	if err != nil {
 		return cfg
 	}
-	var parsed configWrapper
-	if err := yaml.Unmarshal(raw, &parsed); err != nil {
-		return cfg
-	}
-	if d := strings.TrimSpace(parsed.Wiki.Dir); d != "" {
+	if d := strings.TrimSpace(projectCfg.Wiki.Dir); d != "" {
 		cfg.Dir = filepath.ToSlash(d)
 	}
-	if m := strings.ToLower(strings.TrimSpace(parsed.Wiki.Mode)); m == "auto" || m == "deterministic" || m == "ai" {
+	if m := strings.ToLower(strings.TrimSpace(projectCfg.Wiki.Mode)); m == "auto" || m == "deterministic" || m == "ai" {
 		cfg.Mode = m
 	}
-	if parsed.Wiki.Site != nil {
-		cfg.Site = parsed.Wiki.Site
+	if projectCfg.Wiki.Site != nil {
+		cfg.Site = projectCfg.Wiki.Site
 	}
-	cfg.RootLLMsTxt = parsed.Wiki.RootLLMsTxt
+	cfg.RootLLMsTxt = projectCfg.Wiki.RootLLMsTxt
 	return cfg
 }
 

@@ -26,6 +26,7 @@ import {
   type HostedDecisionModelKey,
 } from './decision-models-meta';
 import { buildCliSearchRows, type SettingsEntryRow } from './settings-search-cli';
+import { buildProjectSearchRows } from './settings-search-project';
 import type { SectionId } from './settings-ui';
 
 export interface SettingsSearchEntry {
@@ -106,6 +107,10 @@ function buildWorkspaceEntries(input: BuildSettingsCatalogInput): SettingsSearch
     ['recent', 'repo'],
   ]);
   return mapRows('workspace', [...staticRows, ...tabRows, ...recentRows]);
+}
+
+function buildProjectEntries(): SettingsSearchEntry[] {
+  return mapRows('project', buildProjectSearchRows());
 }
 
 function buildCliEntries(cliStatus: CLIStatus | null): SettingsSearchEntry[] {
@@ -480,6 +485,7 @@ export function buildSettingsSearchCatalog(
 ): readonly SettingsSearchEntry[] {
   return [
     ...buildWorkspaceEntries(input),
+    ...buildProjectEntries(),
     ...buildEnvironmentAndMachineEntries(),
     ...buildCliEntries(input.cliStatus),
     ...buildProviderEntries(input.config, input.discovery),

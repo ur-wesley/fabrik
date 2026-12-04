@@ -27,11 +27,40 @@ func openIssueStore(ctx context.Context, projectPath string) (*issuestore.Store,
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
+	autoImportRepoBestEffort(ctx, root)
 	st, err := issuestore.Open(ctx, root)
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
 	return st, nil
+}
+
+// autoImportRepoBestEffort merges changed .fabrik/export snapshots before a
+// store read. Import failures must not block the MCP tool. Explicit
+// FABRIK_MEMORY_DIR overrides stay isolated from repo snapshots.
+func autoImportRepoBestEffort(ctx context.Context, root string) {
+	if os.Getenv("FABRIK_MEMORY_DIR") != "" {
+		return
+	}
+	//nolint:errcheck // best-effort auto-import; store reads stay available.
+	_, _ = export.ImportRepoIfChanged(ctx, root)
+}
+
+// afterMemoryWrite debounces a repo memory export when cwd is inside a repo.
+func afterMemoryWrite() {
+	if os.Getenv("FABRIK_MEMORY_DIR") != "" {
+		return
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	root, err := store.RequireRepo(wd)
+	if err != nil {
+		return
+	}
+	//nolint:errcheck // best-effort debounced export.
+	_ = export.PublishMemoryAfterSave(root)
 }
 
 func afterIssueWrite(ctx context.Context, st *issuestore.Store, issueID string, publish bool) error {

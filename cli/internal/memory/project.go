@@ -47,6 +47,12 @@ func normalizeProjectKey(raw string) string {
 	return s
 }
 
+// NormalizeProjectKey exposes the canonical project-key normalization used for
+// matching stored project values (separators, drive/UNC casing).
+func NormalizeProjectKey(raw string) string {
+	return normalizeProjectKey(raw)
+}
+
 // matchProjects returns every known stored project value matching query after normalization.
 func matchProjects(known []string, query string) []string {
 	want := normalizeProjectKey(query)

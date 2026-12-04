@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ur-wesley/fabrik/cli/internal/listen"
@@ -114,12 +115,18 @@ func resolveUpdateRefs(opt UpdateOptions, cur Observation) (topic, sym sql.NullS
 func persistObservationUpdate(
 	ctx context.Context, tx *sql.Tx, id, title, body, kind string, topic, sym sql.NullString,
 ) error {
+	// Remove the old index entry while the content row still holds the old
+	// title/body (external-content FTS5 deletes read the content row).
+	if err := removeFTS(ctx, tx, id); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE observations SET title = ?, body = ?, kind = ?, topic_key = ?, symbol_id = ?
+		UPDATE observations
+		SET title = ?, body = ?, kind = ?, topic_key = ?, symbol_id = ?, updated_at = ?
 		WHERE id = ? AND deleted_at IS NULL`,
-		title, body, kind, topic, sym, id,
+		title, body, kind, topic, sym, time.Now().UTC().Format(time.RFC3339), id,
 	); err != nil {
 		return err
 	}
-	return replaceFTS(ctx, tx, id, title, body)
+	return insertFTS(ctx, tx, id, title, body)
 }

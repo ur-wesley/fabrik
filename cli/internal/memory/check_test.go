@@ -30,5 +30,7 @@ func TestCheckOK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ok", r.Memory)
 	assert.Equal(t, dbPath, r.MemoryPath)
-	assert.Equal(t, 3, r.SchemaMemory)
+	maxVersion, err := sqlmigrate.MaxVersion("memory")
+	require.NoError(t, err)
+	assert.Equal(t, maxVersion, r.SchemaMemory)
 }

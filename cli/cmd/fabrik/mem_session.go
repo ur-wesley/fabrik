@@ -131,6 +131,7 @@ func newMemUpdateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			publishMemoryRepo()
 			if asJSON {
 				return memory.PrintObservationJSON(cmd.OutOrStdout(), o)
 			}
@@ -155,7 +156,11 @@ func newMemDeleteCmd() *cobra.Command {
 		Use:   "delete",
 		Short: "Soft-delete an observation",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return memory.Delete(cmd.Context(), id)
+			if err := memory.Delete(cmd.Context(), id); err != nil {
+				return err
+			}
+			publishMemoryRepo()
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&id, "id", "", "observation id")

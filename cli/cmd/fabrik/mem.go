@@ -17,6 +17,10 @@ func newMemCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "mem",
 		Short: "Machine-wide memory (SQLite)",
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			autoImportRepo(cmd)
+			return nil
+		},
 	}
 	root.AddCommand(
 		newMemCheckCmd(),
@@ -187,6 +191,7 @@ func newMemSaveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			publishMemoryRepo()
 			if asJSON {
 				return memory.PrintObservationJSON(cmd.OutOrStdout(), o)
 			}

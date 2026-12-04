@@ -78,8 +78,8 @@ func CheckSetup(repo string) error {
 	if _, ok := store.RepoRoot(repo); !ok {
 		return fmt.Errorf("fabrik setup incomplete: no store (run fabrik init first)")
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".fabrik", "config.yaml")); err != nil {
-		return fmt.Errorf("fabrik setup incomplete: missing .fabrik/config.yaml (run fabrik init first)")
+	if !store.ProjectConfigExists(repo) {
+		return fmt.Errorf("fabrik setup incomplete: missing .fabrik/config.toml or .fabrik/config.yaml (run fabrik init first)")
 	}
 	return nil
 }

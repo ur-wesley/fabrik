@@ -168,6 +168,7 @@ func handleMemSave(ctx context.Context,
 	if err != nil {
 		return nil, memory.Observation{}, err
 	}
+	afterMemoryWrite()
 	return nil, o, nil
 }
 
@@ -271,6 +272,7 @@ func handleMemUpdate(ctx context.Context,
 	if err != nil {
 		return nil, memory.Observation{}, err
 	}
+	afterMemoryWrite()
 	return nil, o, nil
 }
 
@@ -279,6 +281,7 @@ func handleMemDelete(ctx context.Context,
 	if err := memory.Delete(ctx, in.ID); err != nil {
 		return nil, nil, err
 	}
+	afterMemoryWrite()
 	return nil, map[string]string{"id": in.ID, "deleted": "true"}, nil
 }
 

@@ -17,7 +17,7 @@ type IssueStatusEntry struct {
 }
 
 type SyncStatusResult struct {
-	ByThought map[string]string `json:"by_thought"`
+	ByThought map[string]string  `json:"by_thought"`
 	Entries   []IssueStatusEntry `json:"entries"`
 }
 

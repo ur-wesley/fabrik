@@ -10,18 +10,20 @@ import (
 // newTestCoreServices returns a coreServices with every remote-capable service populated.
 func newTestCoreServices() *coreServices {
 	return &coreServices{
-		Workspace: &WorkspaceService{},
-		Issues:    &IssueService{},
-		Memory:    &MemoryService{},
-		Graph:     &GraphService{},
-		Git:       &GitService{},
-		Terminal:  &TerminalService{},
-		Canvas:    &CanvasService{},
-		Chat:      &ChatService{},
-		Scheduler: &SchedulerService{},
-		Workflows: &WorkflowService{},
-		Home:      &HomeService{},
-		Files:     &FilesService{},
+		Workspace:     &WorkspaceService{},
+		Issues:        &IssueService{},
+		Memory:        &MemoryService{},
+		Graph:         &GraphService{},
+		Git:           &GitService{},
+		Terminal:      &TerminalService{},
+		Canvas:        &CanvasService{},
+		Chat:          &ChatService{},
+		Scheduler:     &SchedulerService{},
+		Workflows:     &WorkflowService{},
+		Home:          &HomeService{},
+		Files:         &FilesService{},
+		ProjectConfig: &ProjectConfigService{},
+		Sync:          &SyncService{},
 	}
 }
 
@@ -35,8 +37,8 @@ func TestRemoteServiceMapNames(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"CanvasService", "ChatService", "FilesService", "GitService", "GraphService", "HomeService",
-		"IssueService", "MemoryService", "SchedulerService", "TerminalService",
-		"WorkflowService", "WorkspaceService",
+		"IssueService", "MemoryService", "ProjectConfigService", "SchedulerService", "SyncService",
+		"TerminalService", "WorkflowService", "WorkspaceService",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("remoteServiceMap(true) keys = %v, want %v", got, want)

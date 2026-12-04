@@ -10,6 +10,7 @@ export type SettingsScope = 'environment' | 'local';
 
 export type SectionId =
   | 'workspace'
+  | 'project'
   | 'environments'
   | 'this-machine'
   | 'cli'
@@ -41,6 +42,15 @@ const WORKSPACE: SectionMeta = {
 
 export const SECTIONS: readonly SectionMeta[] = [
   WORKSPACE,
+  {
+    id: 'project',
+    label: 'Project',
+    icon: 'i-mdi-folder-cog-outline',
+    title: 'Project Settings',
+    blurb:
+      'Git data sharing, sync controls, wiki, project defaults, and session behavior for the active repository.',
+    scope: 'local',
+  },
   {
     id: 'environments',
     label: 'Environments',
@@ -120,6 +130,7 @@ export const SECTIONS: readonly SectionMeta[] = [
 export function isSettingsSection(value: string): value is SectionId {
   return (
     value === 'workspace' ||
+    value === 'project' ||
     value === 'environments' ||
     value === 'this-machine' ||
     value === 'cli' ||

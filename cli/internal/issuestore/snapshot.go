@@ -11,6 +11,11 @@ import (
 
 // ExportIssues writes the .fabrik/export/issues.jsonl sync snapshot.
 func (s *Store) ExportIssues(ctx context.Context) (int, error) {
+	return s.ExportIssuesTo(ctx, filepath.Join(s.Repo, ".fabrik", "export", "issues.jsonl"))
+}
+
+// ExportIssuesTo writes the rich issues snapshot to an explicit path.
+func (s *Store) ExportIssuesTo(ctx context.Context, path string) (int, error) {
 	issues, err := s.List(ctx, "")
 	if err != nil {
 		return 0, err
@@ -23,12 +28,11 @@ func (s *Store) ExportIssues(ctx context.Context) (int, error) {
 	for _, d := range deps {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
-	dir := filepath.Join(s.Repo, ".fabrik", "export")
-	if merr := os.MkdirAll(dir, fileutil.DirPerm); merr != nil {
+	clean := filepath.Clean(path)
+	if merr := os.MkdirAll(filepath.Dir(clean), fileutil.DirPerm); merr != nil {
 		return 0, merr
 	}
-	path := filepath.Clean(filepath.Join(dir, "issues.jsonl"))
-	f, err := os.Create(path) //nolint:gosec // G304: path is built from the repo root plus fixed segments.
+	f, err := os.Create(clean) //nolint:gosec // G304: caller-provided snapshot destination.
 	if err != nil {
 		return 0, err
 	}

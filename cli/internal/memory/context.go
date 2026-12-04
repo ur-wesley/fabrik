@@ -167,7 +167,7 @@ func scanSessionRow(ctx context.Context, db *sql.DB, q string, args ...any) (*Se
 
 func loadRecentObservations(ctx context.Context, db *sql.DB, projects []string, limit int) ([]Observation, error) {
 	q := `
-		SELECT id, session_id, project, kind, title, body, symbol_id, created_at
+		SELECT id, session_id, project, kind, title, body, symbol_id, created_at, updated_at
 		FROM observations WHERE deleted_at IS NULL`
 	pClause, args := projectFilterSQL("project", projects)
 	q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
@@ -193,7 +193,9 @@ func loadRecentObservations(ctx context.Context, db *sql.DB, projects []string, 
 func scanObservation(rows *sql.Rows) (Observation, error) {
 	var o Observation
 	var sess, sym sql.NullString
-	if err := rows.Scan(&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &sym, &o.CreatedAt); err != nil {
+	if err := rows.Scan(
+		&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &sym, &o.CreatedAt, &o.UpdatedAt,
+	); err != nil {
 		return Observation{}, err
 	}
 	if sess.Valid {

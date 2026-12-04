@@ -102,7 +102,7 @@ describe('settings-search pure helpers', () => {
     ]);
   });
 
-  it('indexes settings across all 8 sections and counts matches per section', () => {
+  it('indexes settings across every section and counts matches per section', () => {
     const catalog = buildSettingsSearchCatalog({
       config: createDefaultCanvasConfig(),
       discovery: null,
@@ -129,6 +129,9 @@ describe('settings-search pure helpers', () => {
     const rtkCounts = countMatchesBySection(catalog, 'rtk');
     expect(rtkCounts.cli).toBeGreaterThan(0);
     expect(rtkCounts.about).toBeGreaterThan(0);
+
+    const projectCounts = countMatchesBySection(catalog, 'sync branch');
+    expect(projectCounts.project).toBeGreaterThan(0);
   });
 });
 

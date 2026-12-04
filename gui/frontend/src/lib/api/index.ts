@@ -10,6 +10,7 @@ import {
   type DesktopNotificationPayload,
   type DesktopOSNotificationStatus,
 } from './notifications';
+import { projectConfigApi, syncApi } from './project-sync';
 import { quickReachApi } from './quick-reach';
 import { schedulerApi, type SubtreeBuildInput, type SubtreeBuildResult } from './scheduler';
 import { terminalFlowsApi } from './terminal-flows';
@@ -34,6 +35,15 @@ export type { GraphBudgetOptions } from './graph';
 export type { ListMemoryOptions, SearchMemoryOptions } from './issues-memory';
 export type { StartChatWithOptionsInput } from './canvas-chat';
 export type { SchedulerRollupInput } from './scheduler';
+export type {
+  GlobalSyncResult,
+  GlobalSyncStatusView,
+  ProjectConfig,
+  RepoExportResult,
+  RepoImportResult,
+  RepoSyncResult,
+  RepoSyncStatus,
+} from './project-sync';
 export type {
   CanvasNotification,
   CanvasNotificationInput,
@@ -60,4 +70,6 @@ export const api = {
   ...homeApi,
   ...notificationsApi,
   ...guiStateApi,
+  ...projectConfigApi,
+  ...syncApi,
 };

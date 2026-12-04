@@ -1,0 +1,118 @@
+import type { SettingsEntryRow } from './settings-search-cli';
+
+export function buildProjectSearchRows(): SettingsEntryRow[] {
+  return [
+    [
+      'project:sync-issues',
+      'Git Data Sharing',
+      'Sync issues',
+      'Share this repository issue tracker through the Fabrik snapshot branch',
+      ['issues', 'tracker', 'sync', 'git'],
+    ],
+    [
+      'project:sync-memory',
+      'Git Data Sharing',
+      'Sync memory',
+      'Share project memory observations through the Fabrik snapshot branch',
+      ['memory', 'observations', 'sync', 'git'],
+    ],
+    [
+      'project:sync-canvas',
+      'Git Data Sharing',
+      'Sync canvas',
+      'Share boards and thoughts through the Fabrik snapshot branch',
+      ['canvas', 'boards', 'sync', 'git'],
+    ],
+    [
+      'project:sync-auto-import',
+      'Git Data Sharing',
+      'Auto-import',
+      'Hash-gated import of changed .fabrik/export snapshots after pull',
+      ['import', 'pull', 'auto'],
+    ],
+    [
+      'project:sync-auto-export',
+      'Git Data Sharing',
+      'Auto-export',
+      'Export enabled stores before committing the snapshot',
+      ['export', 'commit', 'auto'],
+    ],
+    [
+      'project:sync-branch',
+      'Git Data Sharing',
+      'Sync branch',
+      'Optional orphan branch that stores the Fabrik snapshot; empty uses the current branch',
+      ['branch', 'orphan', 'ref'],
+    ],
+    [
+      'project:sync-actions',
+      'Git Data Sharing',
+      'Sync now Pull Push',
+      'Run a project sync, pull, or push and read the live status badge',
+      ['sync now', 'pull', 'push', 'status'],
+    ],
+    [
+      'project:wiki-dir',
+      'Project Defaults',
+      'Wiki directory',
+      'Where generated wiki pages and site assets are written',
+      ['wiki', 'docs', 'directory'],
+    ],
+    [
+      'project:wiki-mode',
+      'Project Defaults',
+      'Wiki mode',
+      'Auto, deterministic, or AI wiki generation',
+      ['wiki', 'auto', 'deterministic', 'ai'],
+    ],
+    [
+      'project:wiki-site',
+      'Project Defaults',
+      'Wiki site',
+      'Generate a browsable wiki site',
+      ['wiki', 'site', 'html'],
+    ],
+    [
+      'project:wiki-root-llms',
+      'Project Defaults',
+      'Root llms.txt',
+      'Write a root llms.txt file for agents',
+      ['wiki', 'llms', 'agents'],
+    ],
+    [
+      'project:agent',
+      'Project Defaults',
+      'Default agent',
+      'Agent used when starting sessions in this project',
+      ['agent', 'default'],
+    ],
+    [
+      'project:apps',
+      'Project Defaults',
+      'Project apps',
+      'Comma-separated app names this project exposes',
+      ['apps', 'applications'],
+    ],
+    [
+      'project:session-auto-lock',
+      'Project Defaults',
+      'Session auto-lock',
+      'Lock agent sessions automatically when idle',
+      ['session', 'lock', 'auto'],
+    ],
+    [
+      'project:session-auto-commit',
+      'Project Defaults',
+      'Session auto-commit',
+      'Commit agent changes automatically after a session',
+      ['session', 'commit', 'auto'],
+    ],
+    [
+      'project:global-sync',
+      'Git Data Sharing',
+      'Personal global sync',
+      'Machine-wide memory, canvas, and flows sync; Quick Reach is local-only',
+      ['global', 'memory', 'canvas', 'flows', 'quick reach'],
+    ],
+  ];
+}

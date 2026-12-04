@@ -78,6 +78,24 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.UndoTurn":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UpdateAllProviders": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 
+	// ProjectConfigService: the repo path gates .fabrik/config.toml reads and writes.
+	"ProjectConfigService.Get":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ProjectConfigService.Save": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+
+	// SyncService: repo sync writes snapshots and git refs, so it is git_write scoped to the repo.
+	// Tier 2 global sync touches the host's machine-wide stores, so its actions are machine_setup.
+	"SyncService.Status":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Pull":         {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Push":         {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Sync":         {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Import":       {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Export":       {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.GlobalStatus": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalInit":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalPull":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalPush":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalSync":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+
 	// HomeService
 	"HomeService.ApplyChangeSet":   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChangeSet}}},
 	"HomeService.DiscardChangeSet": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChangeSet}}},
@@ -188,6 +206,12 @@ var remoteAccessIDExemptions = map[string]map[string]string{
 	},
 	"ChatService.RejectQuestion": {
 		"formID": "question form of the session; the session resource is checked",
+	},
+	"ChatService.ReadArtifact": {
+		"artifactID": "artifact of the session; the session resource is checked",
+	},
+	"ChatService.ReadArtifactBinary": {
+		"artifactID": "artifact of the session; the session resource is checked",
 	},
 	"ChatService.ReplyPermission": {
 		"requestID": "permission request of the session; the session resource is checked",

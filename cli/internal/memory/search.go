@@ -66,7 +66,7 @@ func Search(ctx context.Context, opt SearchOptions) ([]Observation, error) {
 	}
 
 	q := `
-		SELECT o.id, o.session_id, o.project, o.kind, o.title, o.body, o.symbol_id, o.created_at
+		SELECT o.id, o.session_id, o.project, o.kind, o.title, o.body, o.symbol_id, o.created_at, o.updated_at
 		FROM observations o
 		INNER JOIN observations_fts fts ON o.rowid = fts.rowid
 		WHERE observations_fts MATCH ? AND o.deleted_at IS NULL`

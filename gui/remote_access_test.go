@@ -82,6 +82,10 @@ var globalNonViewAllowed = map[string]string{
 	"ChatService.UpdateAllProviders":       "updates every agent CLI installed on the host",
 	"TerminalService.DetectShells":         "lists the shells installed on the host; gated by the terminal capability",
 	"ServerInfoService.ListListeningPorts": "lists the host's listening TCP ports; gated by the port-forward capability and server ceiling",
+	"SyncService.GlobalInit":               "configures and clones the host's personal global sync repo",
+	"SyncService.GlobalPull":               "imports the host's personal global memory, canvas, and flows",
+	"SyncService.GlobalPush":               "exports and pushes the host's personal global memory, canvas, and flows",
+	"SyncService.GlobalSync":               "pulls then pushes the host's personal global sync repo",
 	"WorkflowService.UnkernelCacheDir":     "creates the shared ~/.fabrik/cache/unkernel directory for the flow runner",
 	"WorkspaceService.InstallOrUpdateRTK":  "installs or updates the RTK binary on the host",
 }

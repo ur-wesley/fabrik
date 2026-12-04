@@ -27,10 +27,19 @@ func Issues(ctx context.Context, st Store) (int, error) {
 	if s, ok := st.(*issuestore.Store); ok {
 		return s.ExportIssues(ctx)
 	}
-	return writeIssuesJSONL(ctx, st)
+	return writeIssuesJSONLTo(ctx, st, filepath.Join(st.RepoPath(), ".fabrik", "export", "issues.jsonl"))
 }
 
-func writeIssuesJSONL(ctx context.Context, st Store) (int, error) {
+// IssuesTo writes the issues snapshot to an explicit path (used by orphan
+// sync-branch worktrees so the active repo tree stays untouched).
+func IssuesTo(ctx context.Context, st Store, path string) (int, error) {
+	if s, ok := st.(*issuestore.Store); ok {
+		return s.ExportIssuesTo(ctx, path)
+	}
+	return writeIssuesJSONLTo(ctx, st, path)
+}
+
+func writeIssuesJSONLTo(ctx context.Context, st Store, path string) (int, error) {
 	issues, err := st.List(ctx, "")
 	if err != nil {
 		return 0, err
@@ -43,12 +52,10 @@ func writeIssuesJSONL(ctx context.Context, st Store) (int, error) {
 	for _, d := range deps {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
-	dir := filepath.Join(st.RepoPath(), ".fabrik", "export")
-	if merr := os.MkdirAll(dir, fileutil.DirPerm); merr != nil {
+	if merr := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); merr != nil {
 		return 0, merr
 	}
-	path := filepath.Join(dir, "issues.jsonl")
-	f, err := os.Create(filepath.Clean(path)) //nolint:gosec // path built from repo root + fixed filename
+	f, err := os.Create(filepath.Clean(path)) //nolint:gosec // path is the caller's snapshot destination
 	if err != nil {
 		return 0, err
 	}

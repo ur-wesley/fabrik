@@ -11,6 +11,7 @@ func openRepoStore(cmd *cobra.Command) (*issuestore.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	autoImportRepo(cmd)
 	return issuestore.Open(cmd.Context(), root)
 }
 

@@ -17,6 +17,7 @@ export {
 
 const SECTION_IDS: readonly SectionId[] = [
   'workspace',
+  'project',
   'environments',
   'this-machine',
   'cli',
@@ -56,6 +57,7 @@ export function countMatchesBySection(
 ): Record<SectionId, number> {
   const counts: Record<SectionId, number> = {
     workspace: 0,
+    project: 0,
     environments: 0,
     'this-machine': 0,
     cli: 0,

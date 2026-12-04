@@ -26,7 +26,8 @@ func Delete(ctx context.Context, id string) error {
 	}
 	deleted := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE observations SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`, deleted, id)
+		UPDATE observations SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
+		deleted, deleted, id)
 	if err != nil {
 		rollbackQuiet(tx)
 		return err

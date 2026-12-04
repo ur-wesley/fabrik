@@ -27,19 +27,21 @@ import (
 
 // remoteServices are the receiver type names whose methods are reachable over remote RPC.
 var remoteServices = map[string]bool{
-	"CanvasService":     true,
-	"FilesService":      true,
-	"ChatService":       true,
-	"GitService":        true,
-	"GraphService":      true,
-	"HomeService":       true,
-	"IssueService":      true,
-	"MemoryService":     true,
-	"SchedulerService":  true,
-	"ServerInfoService": true,
-	"TerminalService":   true,
-	"WorkflowService":   true,
-	"WorkspaceService":  true,
+	"CanvasService":        true,
+	"FilesService":         true,
+	"ChatService":          true,
+	"GitService":           true,
+	"GraphService":         true,
+	"HomeService":          true,
+	"IssueService":         true,
+	"MemoryService":        true,
+	"ProjectConfigService": true,
+	"SchedulerService":     true,
+	"SyncService":          true,
+	"ServerInfoService":    true,
+	"TerminalService":      true,
+	"WorkflowService":      true,
+	"WorkspaceService":     true,
 }
 
 // pathParamNames are lowercased parameter names treated as paths.

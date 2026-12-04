@@ -93,9 +93,12 @@
 //   ChatService.InstallOrUpdateProvider | machine_setup | global | -
 //   ChatService.Interrupt | chat | resource | chat_session#0
 //   ChatService.ListActiveSessions | view | filtered | -
+//   ChatService.ListArtifacts | view | resource | chat_session#0
 //   ChatService.ListModels | view | global | -
 //   ChatService.ListQueue | view | resource | chat_session#0
 //   ChatService.ListSessions | view | resource | board#0
+//   ChatService.ReadArtifact | view | resource | chat_session#0
+//   ChatService.ReadArtifactBinary | view | resource | chat_session#0
 //   ChatService.RecheckSessionMCP | chat | resource | chat_session#0, path#1?
 //   ChatService.RecommendQuestion | chat | resource | chat_session#0
 //   ChatService.RejectQuestion | chat | resource | chat_session#0
@@ -194,6 +197,8 @@
 //   MemoryService.Stats | edit | resource | path#0
 //   MemoryService.Timeline | edit | resource | path#0
 //   MemoryService.Update | edit | resource | path#0
+//   ProjectConfigService.Get | view | resource | path#0
+//   ProjectConfigService.Save | edit | resource | path#0
 //   SchedulerService.ApplyTriage | run | resource | board#0
 //   SchedulerService.CancelJob | run | resource | queue_job#0
 //   SchedulerService.CreateDropItem | run | resource | project#0
@@ -239,6 +244,17 @@
 //   ServerInfoService.Info | view | global | -
 //   ServerInfoService.ListListeningPorts | port_forward | global | -
 //   ServerInfoService.SuggestDirectories | view | global | -
+//   SyncService.Export | git_write | resource | path#0
+//   SyncService.GlobalInit | machine_setup | global | -
+//   SyncService.GlobalPull | machine_setup | global | -
+//   SyncService.GlobalPush | machine_setup | global | -
+//   SyncService.GlobalStatus | view | global | -
+//   SyncService.GlobalSync | machine_setup | global | -
+//   SyncService.Import | git_write | resource | path#0
+//   SyncService.Pull | git_write | resource | path#0
+//   SyncService.Push | git_write | resource | path#0
+//   SyncService.Status | view | resource | path#0
+//   SyncService.Sync | git_write | resource | path#0
 //   TerminalService.ActiveCounts | terminal | filtered | -
 //   TerminalService.Buffer | terminal | resource | terminal_session#0
 //   TerminalService.BufferSnapshot | terminal | resource | terminal_session#0
@@ -404,9 +420,12 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.InstallOrUpdateProvider":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Interrupt":                 {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListActiveSessions":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
+	"ChatService.ListArtifacts":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListModels":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ListQueue":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListSessions":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.ReadArtifact":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ReadArtifactBinary":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RecheckSessionMCP":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.RecommendQuestion":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RejectQuestion":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -505,6 +524,8 @@ var remoteAccess = remoteserver.AccessTable{
 	"MemoryService.Stats":                   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"MemoryService.Timeline":                {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"MemoryService.Update":                  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ProjectConfigService.Get":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ProjectConfigService.Save":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SchedulerService.ApplyTriage":          {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.CancelJob":            {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 	"SchedulerService.CreateDropItem":       {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResProject}}},
@@ -550,6 +571,17 @@ var remoteAccess = remoteserver.AccessTable{
 	"ServerInfoService.Info":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.ListListeningPorts":  {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"SyncService.Export":                    {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.GlobalInit":                {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalPull":                {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalPush":                {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalStatus":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"SyncService.GlobalSync":                {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"SyncService.Import":                    {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Pull":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Push":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Status":                    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SyncService.Sync":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"TerminalService.ActiveCounts":          {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
 	"TerminalService.Buffer":                {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},
 	"TerminalService.BufferSnapshot":        {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},

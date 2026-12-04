@@ -187,9 +187,15 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.ListActiveSessions',
     () => Bindings.ChatService.ListActiveSessions,
   ),
+  ListArtifacts: routed('ChatService.ListArtifacts', () => Bindings.ChatService.ListArtifacts),
   ListModels: routed('ChatService.ListModels', () => Bindings.ChatService.ListModels),
   ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
+  ReadArtifact: routed('ChatService.ReadArtifact', () => Bindings.ChatService.ReadArtifact),
+  ReadArtifactBinary: routed(
+    'ChatService.ReadArtifactBinary',
+    () => Bindings.ChatService.ReadArtifactBinary,
+  ),
   RecheckSessionMCP: routed(
     'ChatService.RecheckSessionMCP',
     () => Bindings.ChatService.RecheckSessionMCP,
@@ -361,6 +367,11 @@ export const MemoryService: typeof Bindings.MemoryService = {
 
 export const PortForwardService = Bindings.PortForwardService;
 
+export const ProjectConfigService: typeof Bindings.ProjectConfigService = {
+  Get: routed('ProjectConfigService.Get', () => Bindings.ProjectConfigService.Get),
+  Save: routed('ProjectConfigService.Save', () => Bindings.ProjectConfigService.Save),
+};
+
 export const QuickReachService = Bindings.QuickReachService;
 
 export const SchedulerService: typeof Bindings.SchedulerService = {
@@ -493,6 +504,20 @@ export const SchedulerService: typeof Bindings.SchedulerService = {
 };
 
 export const ShareService = Bindings.ShareService;
+
+export const SyncService: typeof Bindings.SyncService = {
+  Export: routed('SyncService.Export', () => Bindings.SyncService.Export),
+  GlobalInit: routed('SyncService.GlobalInit', () => Bindings.SyncService.GlobalInit),
+  GlobalPull: routed('SyncService.GlobalPull', () => Bindings.SyncService.GlobalPull),
+  GlobalPush: routed('SyncService.GlobalPush', () => Bindings.SyncService.GlobalPush),
+  GlobalStatus: routed('SyncService.GlobalStatus', () => Bindings.SyncService.GlobalStatus),
+  GlobalSync: routed('SyncService.GlobalSync', () => Bindings.SyncService.GlobalSync),
+  Import: routed('SyncService.Import', () => Bindings.SyncService.Import),
+  Pull: routed('SyncService.Pull', () => Bindings.SyncService.Pull),
+  Push: routed('SyncService.Push', () => Bindings.SyncService.Push),
+  Status: routed('SyncService.Status', () => Bindings.SyncService.Status),
+  Sync: routed('SyncService.Sync', () => Bindings.SyncService.Sync),
+};
 
 export const TerminalService: typeof Bindings.TerminalService = {
   ActiveCounts: routed('TerminalService.ActiveCounts', () => Bindings.TerminalService.ActiveCounts),

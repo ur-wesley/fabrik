@@ -77,7 +77,7 @@ func Save(ctx context.Context, opt SaveOptions) (Observation, error) {
 	listen.SignalMemory() //nolint:contextcheck // no ctx API.
 
 	o := Observation{
-		ID: id, Project: project, Kind: kind, Title: title, Body: body, CreatedAt: created,
+		ID: id, Project: project, Kind: kind, Title: title, Body: body, CreatedAt: created, UpdatedAt: created,
 	}
 	if sessionID.Valid {
 		o.SessionID = &sessionID.String
@@ -156,9 +156,10 @@ func persistSaveObservation(
 	project, kind, title, body, created string,
 ) error {
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO observations (id, session_id, project, kind, title, body, topic_key, symbol_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, sessionID, project, kind, title, body, topic, sym, created,
+		INSERT INTO observations
+		  (id, session_id, project, kind, title, body, topic_key, symbol_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, sessionID, project, kind, title, body, topic, sym, created, created,
 	); err != nil {
 		return err
 	}

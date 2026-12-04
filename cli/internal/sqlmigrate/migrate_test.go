@@ -32,8 +32,40 @@ func TestApplySQLiteMemoryIdempotent(t *testing.T) {
 	if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); scanErr != nil {
 		t.Fatal(scanErr)
 	}
-	if n != 3 {
-		t.Fatalf("expected 3 migration rows, got %d", n)
+	if n != 4 {
+		t.Fatalf("expected 4 migration rows, got %d", n)
+	}
+}
+
+func TestApplySQLiteMemorySyncMetadata(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "memory.db")
+	ctx := context.Background()
+	if _, err := ApplySQLite(ctx, "memory", dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuiet(db)
+
+	var n int
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('observations') WHERE name = 'updated_at'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if n != 1 {
+		t.Fatal("expected observations.updated_at column")
+	}
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_state'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if n != 1 {
+		t.Fatal("expected sync_state table")
 	}
 }
 
@@ -70,8 +102,8 @@ func TestMaxVersionCanvas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v < 17 {
-		t.Fatalf("expected canvas max version >= 17, got %d", v)
+	if v < 28 {
+		t.Fatalf("expected canvas max version >= 28, got %d", v)
 	}
 }
 
@@ -519,8 +551,8 @@ func TestMaxVersionIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 3 {
-		t.Fatalf("expected 3, got %d", v)
+	if v != 4 {
+		t.Fatalf("expected 4, got %d", v)
 	}
 }
 
@@ -539,7 +571,7 @@ func TestApplySQLiteIssuesCreatesTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeQuiet(db)
-	for _, table := range []string{"issues", "issue_deps", "issue_notes", "meta"} {
+	for _, table := range []string{"issues", "issue_deps", "issue_notes", "meta", "sync_state"} {
 		var n int
 		if scanErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); scanErr != nil {
 			t.Fatalf("table %s: %v", table, scanErr)
@@ -633,5 +665,101 @@ func TestApplySQLiteCanvasMigration021(t *testing.T) {
 		if idxCount != 1 {
 			t.Fatalf("expected index %s on canvas_notifications", idxName)
 		}
+	}
+}
+
+func TestApplySQLiteCanvasMigration027(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "canvas.db")
+	ctx := context.Background()
+	if _, err := ApplySQLite(ctx, "canvas", dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuiet(db)
+
+	mustColumn := func(table, column string) {
+		t.Helper()
+		var n int
+		if scanErr := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column,
+		).Scan(&n); scanErr != nil {
+			t.Fatalf("%s.%s: %v", table, column, scanErr)
+		}
+		if n != 1 {
+			t.Fatalf("expected column %s.%s", table, column)
+		}
+	}
+
+	mustColumn("canvas_projects", "project_key")
+	for _, table := range []string{
+		"canvas_boards", "canvas_branches", "canvas_thoughts", "canvas_edges",
+		"canvas_drop_items", "canvas_outcomes", "canvas_improve_items",
+	} {
+		mustColumn(table, "deleted_at")
+	}
+	mustColumn("canvas_decisions", "updated_at")
+	mustColumn("canvas_layout", "updated_at")
+
+	var n int
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'canvas_sync_state'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if n != 1 {
+		t.Fatal("expected canvas_sync_state table")
+	}
+}
+
+func TestApplySQLiteCanvasMigration028(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "canvas.db")
+	ctx := context.Background()
+	if _, err := ApplySQLite(ctx, "canvas", dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuiet(db)
+
+	for _, column := range []string{
+		"id", "session_id", "message_id", "kind", "title", "summary",
+		"path", "abs_path", "scope", "mime_type", "request_feedback",
+		"revision", "created_at", "updated_at",
+	} {
+		var n int
+		if scanErr := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info('canvas_chat_artifacts') WHERE name = ?`,
+			column,
+		).Scan(&n); scanErr != nil {
+			t.Fatalf("canvas_chat_artifacts.%s: %v", column, scanErr)
+		}
+		if n != 1 {
+			t.Fatalf("expected column canvas_chat_artifacts.%s", column)
+		}
+	}
+
+	var n int
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_index_list('canvas_chat_artifacts') WHERE "unique" = 1`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if n < 1 {
+		t.Fatal("expected unique index on canvas_chat_artifacts(session_id, path)")
+	}
+	if scanErr := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_index_list('canvas_chat_artifacts') WHERE name = 'idx_chat_artifacts_session'`,
+	).Scan(&n); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if n != 1 {
+		t.Fatal("expected index idx_chat_artifacts_session")
 	}
 }

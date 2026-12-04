@@ -72,7 +72,7 @@ func Timeline(ctx context.Context, opt TimelineOptions) (TimelineResult, error) 
 func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []string, before bool,
 	limit int) ([]Observation, error) {
 	q := `
-		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at
+		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at, updated_at
 		FROM observations WHERE deleted_at IS NULL`
 	pClause, args := projectFilterSQL("project", projects)
 	q += pClause //nolint:gosec // clause uses allowlisted columns; values are bound args.
@@ -102,7 +102,9 @@ func timelineSide(ctx context.Context, db *sql.DB, createdAt string, projects []
 func scanObservationRows(rows *sql.Rows) (Observation, error) {
 	var o Observation
 	var sess, topic, sym sql.NullString
-	if err := rows.Scan(&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &topic, &sym, &o.CreatedAt); err != nil {
+	if err := rows.Scan(
+		&o.ID, &sess, &o.Project, &o.Kind, &o.Title, &o.Body, &topic, &sym, &o.CreatedAt, &o.UpdatedAt,
+	); err != nil {
 		return Observation{}, err
 	}
 	if sess.Valid {

@@ -35,6 +35,9 @@ type coreServices struct {
 	Workflows *WorkflowService
 	Home      *HomeService
 	Files     *FilesService
+
+	ProjectConfig *ProjectConfigService
+	Sync          *SyncService
 }
 
 // newChatService builds the chat service. On startup it pauses every session that still has queued messages, so a
@@ -81,6 +84,9 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 		Workflows: &WorkflowService{emit: hub},
 		Home:      &HomeService{emit: hub},
 		Files:     &FilesService{},
+
+		ProjectConfig: &ProjectConfigService{emit: hub},
+		Sync:          &SyncService{},
 	}
 }
 
@@ -88,17 +94,19 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 // TerminalService is omitted when terminalEnabled is false.
 func (c *coreServices) remoteServiceMap(terminalEnabled bool) map[string]any {
 	m := map[string]any{
-		"WorkspaceService": c.Workspace,
-		"IssueService":     c.Issues,
-		"MemoryService":    c.Memory,
-		"GraphService":     c.Graph,
-		"GitService":       c.Git,
-		"CanvasService":    c.Canvas,
-		"ChatService":      c.Chat,
-		"SchedulerService": c.Scheduler,
-		"WorkflowService":  c.Workflows,
-		"HomeService":      c.Home,
-		"FilesService":     c.Files,
+		"WorkspaceService":     c.Workspace,
+		"IssueService":         c.Issues,
+		"MemoryService":        c.Memory,
+		"GraphService":         c.Graph,
+		"GitService":           c.Git,
+		"CanvasService":        c.Canvas,
+		"ChatService":          c.Chat,
+		"SchedulerService":     c.Scheduler,
+		"WorkflowService":      c.Workflows,
+		"HomeService":          c.Home,
+		"FilesService":         c.Files,
+		"ProjectConfigService": c.ProjectConfig,
+		"SyncService":          c.Sync,
 	}
 	if terminalEnabled {
 		m["TerminalService"] = c.Terminal

@@ -40,23 +40,25 @@ type App struct {
 	// engineConflict is the engine holder when acquireEngine was refused.
 	engineConflict *remoteserver.LockInfo
 
-	Workspace    *WorkspaceService
-	Issues       *IssueService
-	Memory       *MemoryService
-	Graph        *GraphService
-	Git          *GitService
-	Terminal     *TerminalService
-	Desktop      *DesktopService
-	Canvas       *CanvasService
-	Chat         *ChatService
-	Scheduler    *SchedulerService
-	Workflows    *WorkflowService
-	QuickReach   *QuickReachService
-	Home         *HomeService
-	GuiState     *GuiStateService
-	Environments *EnvironmentService
-	Share        *ShareService
-	Files        *FilesService
+	Workspace     *WorkspaceService
+	Issues        *IssueService
+	Memory        *MemoryService
+	Graph         *GraphService
+	Git           *GitService
+	Terminal      *TerminalService
+	Desktop       *DesktopService
+	Canvas        *CanvasService
+	Chat          *ChatService
+	Scheduler     *SchedulerService
+	Workflows     *WorkflowService
+	QuickReach    *QuickReachService
+	Home          *HomeService
+	GuiState      *GuiStateService
+	Environments  *EnvironmentService
+	Share         *ShareService
+	Files         *FilesService
+	ProjectConfig *ProjectConfigService
+	Sync          *SyncService
 	// PortForward owns remote port forwards; it is local-only and never part of the remote service map.
 	PortForward *PortForwardService
 	// deepLinks holds fabrik:// links until the frontend is ready and shows the main window for each.
@@ -111,6 +113,8 @@ func NewApp(emitter events.Emitter) *App {
 		QuickReach:      &QuickReachService{ctx: ctx, store: qrStore, launcher: launchMgr, emit: hub},
 		Home:            core.Home,
 		Files:           core.Files,
+		ProjectConfig:   core.ProjectConfig,
+		Sync:            core.Sync,
 		GuiState:        newGuiStateService(hub),
 	}
 	a.PortForward = newPortForwardService(envs, a.Desktop, ui)
@@ -221,6 +225,8 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.PortForward),
 		application.NewService(a.Share),
 		application.NewService(a.Files),
+		application.NewService(a.ProjectConfig),
+		application.NewService(a.Sync),
 	}
 }
 

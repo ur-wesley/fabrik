@@ -13,9 +13,11 @@ import * as HomeService from "./homeservice.js";
 import * as IssueService from "./issueservice.js";
 import * as MemoryService from "./memoryservice.js";
 import * as PortForwardService from "./portforwardservice.js";
+import * as ProjectConfigService from "./projectconfigservice.js";
 import * as QuickReachService from "./quickreachservice.js";
 import * as SchedulerService from "./schedulerservice.js";
 import * as ShareService from "./shareservice.js";
+import * as SyncService from "./syncservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as WorkflowService from "./workflowservice.js";
 import * as WorkspaceService from "./workspaceservice.js";
@@ -32,9 +34,11 @@ export {
     IssueService,
     MemoryService,
     PortForwardService,
+    ProjectConfigService,
     QuickReachService,
     SchedulerService,
     ShareService,
+    SyncService,
     TerminalService,
     WorkflowService,
     WorkspaceService
@@ -55,6 +59,7 @@ export type {
     CanvasBoardQueueState,
     CanvasBranch,
     CanvasChangedFile,
+    CanvasChatArtifact,
     CanvasChatMessage,
     CanvasChatQueueEvent,
     CanvasChatQueueItem,

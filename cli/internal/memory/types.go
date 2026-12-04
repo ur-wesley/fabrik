@@ -21,7 +21,9 @@ type Observation struct {
 	Body      string  `json:"body"`
 	TopicKey  *string `json:"topic_key,omitempty"`
 	SymbolID  *string `json:"symbol_id,omitempty"`
+	DeletedAt *string `json:"deleted_at,omitempty"`
 	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 type ContextStats struct {

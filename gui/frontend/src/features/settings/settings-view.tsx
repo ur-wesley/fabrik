@@ -16,6 +16,7 @@ import { CliPane } from './cli-pane';
 import { DecisionPane } from './decision-pane';
 import { NotificationsPane } from './notifications-pane';
 import { OrchestrationPane } from './orchestration-pane';
+import { ProjectSettingsPane } from './project-settings-pane';
 import { ProvidersPane } from './providers-pane';
 import { WorkspacePane } from './settings-panes';
 import { useSettingsConfigStore } from './settings-config-store';
@@ -271,6 +272,9 @@ function SettingsShell(): JSX.Element {
 
           <Show when={section() === 'workspace'}>
             <WorkspacePane />
+          </Show>
+          <Show when={section() === 'project'}>
+            <ProjectSettingsPane />
           </Show>
           <Show when={section() === 'environments'}>
             <EnvironmentsPane />

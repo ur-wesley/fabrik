@@ -28,6 +28,20 @@ export interface GitSettings {
     "auto_commit_message": boolean;
 }
 
+/**
+ * GlobalSyncSettings mirrors the [sync.global] section of settings.toml.
+ * 
+ * Quick Reach is intentionally absent: global sync never touches quick-reach.db.
+ */
+export interface GlobalSyncSettings {
+    "enabled": boolean;
+    "dir": string;
+    "remote": string;
+    "branch": string;
+    "include": string[] | null;
+    "auto_sync": boolean;
+}
+
 export interface GraphViewSettings {
     "background": string;
     "intensity": string;
@@ -71,6 +85,14 @@ export interface PathDisplaySettings {
     "style": string;
 }
 
+/**
+ * SyncSettings is the machine-wide sync configuration stored in settings.toml.
+ * Quick Reach is intentionally absent: it is machine-local and never synced.
+ */
+export interface SyncSettings {
+    "global": GlobalSyncSettings;
+}
+
 export interface TerminalSettings {
     "cursor_style": string;
     "default_shell_id": string;
@@ -95,6 +117,7 @@ export interface UserSettings {
     "diff": DiffSettings;
     "workflow": WorkflowSettings;
     "git": GitSettings;
+    "sync": SyncSettings;
 }
 
 export interface WorkflowSettings {

@@ -2,13 +2,14 @@ import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js
 import { isLocalEnv } from '../../lib/api/env-runtime';
 import type { EditorInfo } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import { SelectField } from '../../components/ui/select';
 import { useAppContext } from '../../context/app-context';
 import { getGuiPathsInfo } from '../../core/gui-persistence';
-import { api } from '../../lib/api';
+import { api, type GlobalSyncStatusView } from '../../lib/api';
 import { tabLabel } from '../../lib/repo';
 import { isThemePref, setThemePref, themePref, type ThemePref } from '../../lib/theme';
 import { cn } from '../../lib/utils';
@@ -50,7 +51,42 @@ export function WorkspacePane(): JSX.Element {
   const editorStore = useEditorPrefs();
   const pathStore = getPathDisplayPrefsStore();
   const [detected, setDetected] = createSignal<readonly EditorInfo[]>([]);
+  const [globalSync, setGlobalSync] = createSignal<GlobalSyncStatusView | null>(null);
+  const [globalRemote, setGlobalRemote] = createSignal('');
+  const [globalDir, setGlobalDir] = createSignal('');
+  const [globalBusy, setGlobalBusy] = createSignal(false);
+
+  const loadGlobalSync = async (): Promise<void> => {
+    const result = await api.syncGlobalStatus();
+    if (result.isOk()) {
+      setGlobalSync(result.value);
+      setGlobalRemote(result.value.remote);
+      setGlobalDir(result.value.dir);
+    }
+  };
+
+  const initGlobalSync = async (): Promise<void> => {
+    setGlobalBusy(true);
+    const result = await api.syncGlobalInit(globalRemote().trim(), globalDir().trim());
+    if (result.isOk()) {
+      setGlobalSync(result.value);
+      setGlobalRemote(result.value.remote);
+      setGlobalDir(result.value.dir);
+    }
+    setGlobalBusy(false);
+  };
+
+  const runGlobalSync = async (): Promise<void> => {
+    setGlobalBusy(true);
+    const result = await api.syncGlobalNow();
+    if (result.isOk()) {
+      await loadGlobalSync();
+    }
+    setGlobalBusy(false);
+  };
+
   onMount(() => {
+    void loadGlobalSync();
     // Editors are installed on this machine; a remote environment has no list to show.
     if (!isLocalEnv()) {
       return;
@@ -384,6 +420,91 @@ export function WorkspacePane(): JSX.Element {
           </SettingCard>
         </Show>
       </div>
+
+      <Show when={isLocalEnv()}>
+        <div class="mt-6" data-testid="settings-global-sync">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <GroupLabel>Personal Global Sync</GroupLabel>
+            <Badge
+              variant={globalSync()?.enabled ? 'success' : 'neutral'}
+              data-testid="global-sync-status"
+              class="shrink-0"
+            >
+              {globalSync()?.enabled ? 'enabled' : 'off'}
+            </Badge>
+          </div>
+          <SettingCard>
+            <SettingRow
+              label="Git remote"
+              hint="Personal repository that carries machine-wide memory, canvas, and flows"
+              searchKeywords="global sync remote git memory canvas flows"
+            >
+              <Input
+                aria-label="Global sync remote"
+                value={globalRemote()}
+                placeholder="git@example.com:me/fabrik-sync.git"
+                disabled={globalBusy()}
+                onInput={(event) => setGlobalRemote(event.currentTarget.value)}
+                class="h-8 w-full max-w-72 text-code"
+              />
+            </SettingRow>
+            <SettingRow
+              label="Local clone folder"
+              hint="Managed clone under AppData/io.w4y.fabrik/global-sync by default"
+              searchKeywords="global sync folder dir clone appdata"
+            >
+              <Input
+                aria-label="Global sync folder"
+                value={globalDir()}
+                placeholder="AppData/io.w4y.fabrik/global-sync"
+                disabled={globalBusy()}
+                onInput={(event) => setGlobalDir(event.currentTarget.value)}
+                class="h-8 w-full max-w-72 text-code"
+              />
+            </SettingRow>
+            <SettingRow
+              label="Sync controls"
+              hint={
+                globalSync()?.repo_exists
+                  ? `${globalSync()?.branch ?? 'main'} · ${(globalSync()?.include ?? []).join(', ')}`
+                  : 'Initialize the personal sync repo, then pull or push'
+              }
+              searchKeywords="global sync now init pull push include"
+            >
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={globalBusy()}
+                  onClick={() => {
+                    void initGlobalSync();
+                  }}
+                  data-testid="global-sync-init"
+                >
+                  <span class="i-mdi-source-branch-plus size-3.5" aria-hidden="true" />
+                  <span>{globalBusy() ? 'Working…' : 'Enable & Sync'}</span>
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={globalBusy()}
+                  onClick={() => {
+                    void runGlobalSync();
+                  }}
+                  data-testid="global-sync-now"
+                >
+                  <span class="i-mdi-sync size-3.5" aria-hidden="true" />
+                  <span>Sync now</span>
+                </Button>
+              </div>
+            </SettingRow>
+          </SettingCard>
+          <p class="mt-2 px-1 text-meta text-muted" data-testid="global-sync-quickreach-note">
+            <span class="i-mdi-lock-outline mr-1 align-[-2px] size-3.5" aria-hidden="true" />
+            Quick Reach is local-only and excluded from global sync.
+          </p>
+        </div>
+      </Show>
     </section>
   );
 }

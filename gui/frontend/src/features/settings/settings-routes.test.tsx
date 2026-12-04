@@ -134,6 +134,16 @@ describe('Settings subroutes and UX cleanup', () => {
       expect(host.querySelector('[data-testid="settings-diagnostics"]')).toBeNull();
       expect(host.querySelector('[data-testid="settings-runtime"]')).toBeNull();
 
+      const initialNavButtons = [
+        ...host.querySelectorAll('nav[aria-label="Settings sections"] button'),
+      ];
+      const projectNav = initialNavButtons.find((btn) => btn.textContent?.trim() === 'Project') as
+        | HTMLButtonElement
+        | undefined;
+      projectNav?.click();
+      expect(await waitForSelector(host, '[data-testid="settings-project"]')).not.toBeNull();
+      expect(fabrikRouter.state.location.pathname).toBe('/settings/project');
+
       // Alias /settings/providers normalizes to /settings/provider.
       await fabrikRouter.navigate({
         to: '/settings/$section',

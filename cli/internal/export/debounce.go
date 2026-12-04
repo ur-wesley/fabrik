@@ -38,6 +38,7 @@ func CancelPendingForTest() {
 	exportMu.Unlock()
 	exportRunMu.Lock()
 	exportRunMu.Unlock() //nolint:staticcheck // barrier: wait for in-flight timer callback to exit
+	CancelRepoPendingForTest()
 }
 
 func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string, op string) error {

@@ -22,6 +22,7 @@ func registerTools(s *mcp.Server, names []string) {
 	registerFlowTools(s, enabled)
 	registerWikiTools(s, enabled)
 	registerHomeTools(s, enabled)
+	registerSyncTools(s, enabled)
 }
 
 func registerMemTools(s *mcp.Server, enabled map[string]bool) {
@@ -272,5 +273,14 @@ func registerHomeTools(s *mcp.Server, enabled map[string]bool) {
 	if toolEnabled(enabled, "fabrik_changes") {
 		addTool(s, "fabrik_changes", "List or discard staged Fabrik change sets (apply is done by the user in Fabrik)",
 			handleFabrikChanges)
+	}
+}
+
+func registerSyncTools(s *mcp.Server, enabled map[string]bool) {
+	if toolEnabled(enabled, "sync_status") {
+		addTool(s, "sync_status", "Show repo sync mode, remote, branch, and enabled stores", handleSyncStatus)
+	}
+	if toolEnabled(enabled, "sync_import") {
+		addTool(s, "sync_import", "Hash-gated import of local .fabrik/export snapshots (never pushes)", handleSyncImport)
 	}
 }
