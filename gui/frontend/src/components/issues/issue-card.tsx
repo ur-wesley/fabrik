@@ -6,7 +6,7 @@ import { Card } from '../../components/ui/card';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { cn } from '../../lib/utils';
 import type { Issue } from '../../types/issue';
-import { formatIssueStatusLabel, LANES, laneOfIssue } from './board-model';
+import { formatIssueStatusLabel, LANES, laneOfIssue } from './issue-form-model';
 
 export interface IssueCardProps {
   readonly issue: Issue;

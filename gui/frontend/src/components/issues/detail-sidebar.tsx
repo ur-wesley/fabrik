@@ -8,7 +8,7 @@ import { RowButton } from '../../components/ui/row-button';
 import { SelectField } from '../../components/ui/select';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import type { CanvasThought } from '../../types/canvas';
-import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
+import { formatTokenCount, shortModelLabel } from '../../lib/token-format';
 import { MetaRow, SectionTitle } from './detail-sections';
 import { formatDateTime } from './detail-helpers';
 import {
@@ -18,7 +18,7 @@ import {
   parseIssueKind,
   parseIssuePriority,
   tierOfKind,
-} from './board-model';
+} from './issue-form-model';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
 import { EmptyState } from '../../components/ui/empty-state';
 

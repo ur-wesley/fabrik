@@ -20,7 +20,7 @@ import {
   parseIssueKind,
   parseIssuePriority,
   parseIssueStatus,
-} from './board-model';
+} from './issue-form-model';
 import { TicketEditorTabs } from './ticket-editor-tabs';
 import { TicketLabelsInput } from './ticket-labels-input';
 import { TicketTemplateStrip } from './ticket-template-strip';

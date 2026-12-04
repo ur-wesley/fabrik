@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { formatIssueStatusLabel, laneOfIssue, parseLabelsInput, tierOfKind } from './board-model';
+import {
+  formatIssueStatusLabel,
+  laneOfIssue,
+  parseLabelsInput,
+  tierOfKind,
+} from './issue-form-model';
 
 describe('laneOfIssue', () => {
   test('maps all 8 software ticket states to expected Kanban lanes', () => {

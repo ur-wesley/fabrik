@@ -1,13 +1,5 @@
-import { z } from 'zod';
-import type { IssueKind, IssuePriority, IssueStatus, IssueTier, LaneKey } from '../../types/issue';
-import { STORAGE_BOARD_COLLAPSED_KEY, STORAGE_BOARD_VIEW_MODE_KEY } from '../../core/constants';
-import { readString, writeString } from '../../core/storage';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from '../../lib/decision-machine';
 import type { SelectFieldOption } from '../../components/ui/select';
+import type { IssueKind, IssuePriority, IssueStatus, IssueTier, LaneKey } from '../../types/issue';
 
 export interface LaneConfig {
   readonly key: LaneKey;
@@ -34,33 +26,6 @@ export const LANES: readonly LaneConfig[] = [
     dotColor: 'bg-danger',
   },
   { key: 'done', label: 'Done', icon: 'i-mdi-check-all', dotColor: 'bg-muted/60' },
-];
-
-export interface FilterChip {
-  readonly key: LaneKey | 'all';
-  readonly label: string;
-  readonly icon: string;
-}
-
-export const FILTERS: readonly FilterChip[] = [
-  { key: 'all', label: 'All', icon: 'i-mdi-apps' },
-  { key: 'backlog', label: 'Backlog', icon: 'i-mdi-tray-full' },
-  { key: 'ready', label: 'Ready', icon: 'i-mdi-check-circle-outline' },
-  { key: 'wip', label: 'WIP', icon: 'i-mdi-progress-wrench' },
-  { key: 'review', label: 'Review', icon: 'i-mdi-eye-check-outline' },
-  { key: 'testing', label: 'Testing', icon: 'i-mdi-flask-outline' },
-  { key: 'blocked', label: 'Blocked', icon: 'i-mdi-alert-octagon-outline' },
-  { key: 'done', label: 'Done', icon: 'i-mdi-check-all' },
-];
-
-export const LANE_KEYS: readonly LaneKey[] = [
-  'backlog',
-  'ready',
-  'wip',
-  'review',
-  'testing',
-  'blocked',
-  'done',
 ];
 
 export const ISSUE_STATUS_OPTIONS: readonly SelectFieldOption[] = [
@@ -182,46 +147,6 @@ export function parseLabelsInput(raw: string): string[] {
     }
   }
   return out;
-}
-
-export type BoardViewMode = 'list' | 'kanban';
-
-export function loadViewMode(): BoardViewMode {
-  return readString(STORAGE_BOARD_VIEW_MODE_KEY, 'kanban') === 'list' ? 'list' : 'kanban';
-}
-
-export function saveViewMode(mode: BoardViewMode): void {
-  writeString(STORAGE_BOARD_VIEW_MODE_KEY, mode);
-}
-
-const CollapsedLanesSchema = z.array(
-  z.enum(['backlog', 'ready', 'wip', 'review', 'testing', 'blocked', 'done']),
-);
-
-const BOARD_COLLAPSED_CONFIG: PersistenceConfig<'ready', readonly LaneKey[]> = {
-  storageKey: STORAGE_BOARD_COLLAPSED_KEY,
-  version: 2,
-  statusSchema: z.literal('ready'),
-  contextSchema: CollapsedLanesSchema,
-};
-
-export function loadCollapsed(): readonly LaneKey[] {
-  return loadZodPersistedOrLegacy<readonly LaneKey[]>({
-    config: BOARD_COLLAPSED_CONFIG,
-    fallback: () => [],
-    parseLegacy: (parsed) => {
-      if (!Array.isArray(parsed)) {
-        return null;
-      }
-      return parsed.filter(
-        (v): v is LaneKey => typeof v === 'string' && (LANE_KEYS as readonly string[]).includes(v),
-      );
-    },
-  });
-}
-
-export function saveCollapsed(collapsed: readonly LaneKey[]): void {
-  saveZodPersisted(BOARD_COLLAPSED_CONFIG, [...collapsed]);
 }
 
 /** Lane membership across the 7-stage software ticket lifecycle. */

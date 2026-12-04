@@ -4,7 +4,7 @@ import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { trackSignals } from '../../lib/utils';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
-import { formatIssueStatusLabel } from './board-model';
+import { formatIssueStatusLabel } from './issue-form-model';
 import { canPostComment, canSubmitDep, type DepKind } from './detail-helpers';
 import { createIssueDetailMachines, type IssueOpKind } from './detail-machines';
 import type { IssueDetailModalProps } from './issue-detail-modal';
