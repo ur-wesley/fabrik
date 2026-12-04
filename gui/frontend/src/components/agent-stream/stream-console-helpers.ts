@@ -1,4 +1,4 @@
-import type { CanvasSuggestedAction } from '../../types/canvas';
+import type { CanvasArtifactEvent, CanvasSuggestedAction } from '../../types/canvas';
 import type { ChatAttachment } from '../../lib/chat-attachments';
 import type { ConversationTurn } from './chat-turn-rail';
 import {
@@ -36,6 +36,7 @@ export interface AgentStreamEvent {
   readonly patchOp?: string;
   readonly suggestedActions?: readonly CanvasSuggestedAction[];
   readonly attachments?: readonly ChatAttachment[];
+  readonly artifact?: CanvasArtifactEvent;
 }
 
 export function toolIcon(label: string | undefined): string {

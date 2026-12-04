@@ -11,6 +11,7 @@ import { cn } from '../../lib/utils';
 import {
   formatElapsedFromStart,
   formatTokenCount,
+  resolveJobFailureReason,
   resolveQueueJobTitle,
   shortModelLabel,
 } from './queue-progress';
@@ -127,6 +128,8 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
       }
       return '';
     };
+    const failureSummary = (): string =>
+      job.status === 'failed' ? resolveJobFailureReason(job) : '';
 
     return (
       <ContextMenuRoot>
@@ -214,6 +217,14 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
                   )}
                 >
                   ↳ {blockerSummary()}
+                </TruncateTooltip>
+              </Show>
+              <Show when={blockerSummary() === '' && failureSummary() !== ''}>
+                <TruncateTooltip
+                  title={failureSummary()}
+                  triggerClass="block truncate text-body text-danger"
+                >
+                  ↳ {failureSummary()}
                 </TruncateTooltip>
               </Show>
             </span>

@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils';
 import {
   formatElapsedFromStart,
   formatTokenCount,
+  resolveJobFailureReason,
   resolveQueueJobTitle,
   shortModelLabel,
 } from './queue-progress';
@@ -148,6 +149,8 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
                   job.status === 'running'
                     ? formatElapsedFromStart(job.started_at, local.nowMs)
                     : '';
+                const failureReason = (): string =>
+                  job.status === 'failed' ? resolveJobFailureReason(job) : '';
                 return (
                   <ContextMenuRoot>
                     <ContextMenuTrigger
@@ -192,6 +195,14 @@ export function ParallelWorkersPane(props: ParallelWorkersPaneProps): JSX.Elemen
                               <span> · {elapsed()}</span>
                             </Show>
                           </TruncateTooltip>
+                          <Show when={failureReason() !== ''}>
+                            <TruncateTooltip
+                              title={failureReason()}
+                              triggerClass="block truncate text-body text-danger"
+                            >
+                              ↳ {failureReason()}
+                            </TruncateTooltip>
+                          </Show>
                         </span>
                         <FastTip label={job.status}>
                           <Badge

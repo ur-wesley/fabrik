@@ -197,7 +197,9 @@ export type RepoTaskRunner =
   | 'python'
   | 'dotnet'
   | 'maven'
-  | 'gradle';
+  | 'gradle'
+  | 'flutter'
+  | 'dart';
 
 export type RepoTaskCategory = 'dev' | 'test' | 'lint' | 'build' | 'other';
 

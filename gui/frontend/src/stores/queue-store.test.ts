@@ -179,7 +179,7 @@ describe('queue-store hardening', () => {
     });
   });
 
-  test('caps liveStreams at 500 events per job and evicts buffers on terminal job status', () => {
+  test('caps liveStreams at 500 events per job and defers terminal eviction to refresh', () => {
     createRoot((dispose) => {
       const store = createIsolatedQueueStore();
       store.actions.setBoardId('cb-1');
@@ -224,9 +224,106 @@ describe('queue-store hardening', () => {
         },
         'cb-1',
       );
-      expect(store.state.liveStreams()['cq-cap']).toBeUndefined();
-      expect(store.state.liveDiffs()['cq-cap']).toBeUndefined();
+      // No persisted job yet: the live buffer survives so the console never
+      // flashes empty while SQLite catches up.
+      expect(store.state.liveStreams()['cq-cap']?.length).toBe(500);
+      expect(store.state.liveDiffs()['cq-cap']).toBe('+added line');
       expect(store.state.livePhases()['cq-cap']).toBeUndefined();
+      dispose();
+    });
+  });
+
+  test('terminal failure event patches status and error reason immediately', () => {
+    createRoot((dispose) => {
+      const store = createIsolatedQueueStore();
+      store.actions.setBoardId('cb-1');
+      store.actions.setJobs([
+        makeJob({ id: 'cq-fail', status: 'running' }),
+        makeJob({ id: 'cq-other', status: 'running' }),
+      ]);
+
+      store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-1',
+          job_id: 'cq-fail',
+          event: 'failed',
+          status: 'failed',
+          message: 'build failed: exit 1',
+          blocked_by_job_id: 'cq-upstream',
+        },
+        'cb-1',
+      );
+
+      const failed = store.state.jobs().find((job) => job.id === 'cq-fail');
+      expect(failed?.status).toBe('failed');
+      expect(failed?.error_text).toBe('build failed: exit 1');
+      expect(failed?.blocked_by_job_id).toBe('cq-upstream');
+      expect(store.state.jobs().find((job) => job.id === 'cq-other')?.status).toBe('running');
+      dispose();
+    });
+  });
+
+  test('does not overwrite an existing error_text from a terminal event', () => {
+    createRoot((dispose) => {
+      const store = createIsolatedQueueStore();
+      store.actions.setBoardId('cb-1');
+      store.actions.setJobs([
+        makeJob({ id: 'cq-fail', status: 'running', error_text: 'original failure' }),
+      ]);
+
+      store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-1',
+          job_id: 'cq-fail',
+          event: 'failed',
+          status: 'failed',
+          message: 'late duplicate message',
+        },
+        'cb-1',
+      );
+
+      expect(store.state.jobs()[0]?.error_text).toBe('original failure');
+      dispose();
+    });
+  });
+
+  test('refresh clears live streams and diffs for terminal jobs once persisted jobs arrive', async () => {
+    await createRoot(async (dispose) => {
+      const store = createIsolatedQueueStore({
+        loadJobs: async () => [
+          makeJob({ id: 'cq-done', status: 'done', log_text: 'persisted log' }),
+          makeJob({ id: 'cq-running', status: 'running' }),
+        ],
+        loadBoardState: async () => ({ paused: false }),
+      });
+      store.actions.setBoardId('cb-1');
+      store.actions.setJobs([
+        makeJob({ id: 'cq-done', status: 'running' }),
+        makeJob({ id: 'cq-running', status: 'running' }),
+      ]);
+      for (const jobId of ['cq-done', 'cq-running']) {
+        store.actions.handleQueueStreamEvent(
+          {
+            board_id: 'cb-1',
+            job_id: jobId,
+            index: 0,
+            phase: 'build',
+            event: { kind: 'text', reply: `live ${jobId}` },
+          },
+          'cb-1',
+        );
+        store.actions.handleQueueUpdatedEvent(
+          { board_id: 'cb-1', job_id: jobId, event: 'diff', message: `+${jobId}` },
+          'cb-1',
+        );
+      }
+
+      await store.actions.refresh('cb-1');
+
+      expect(store.state.liveStreams()['cq-done']).toBeUndefined();
+      expect(store.state.liveDiffs()['cq-done']).toBeUndefined();
+      expect(store.state.liveStreams()['cq-running']?.length).toBe(1);
+      expect(store.state.liveDiffs()['cq-running']).toBe('+cq-running');
       dispose();
     });
   });

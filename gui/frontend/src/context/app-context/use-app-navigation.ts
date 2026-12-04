@@ -464,6 +464,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     setCanvasLink(emptyCanvasLink());
     setNavTargetSignal(emptyNavTarget());
     fileOps.setFileViewerRefSignal(null);
+    fileOps.setArtifactViewerTargetSignal(null);
   };
 
   // Persist active screen, subroutes & Drop drawer open state to SQLite gui_state.
@@ -487,6 +488,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     canvasLink,
     dropDrawerOpen,
     fileViewerRef: fileOps.fileViewerRef,
+    artifactViewerTarget: fileOps.artifactViewerTarget,
     diffReview: fileOps.diffReview,
     navTarget,
     canGoBack: () => canNavBack(navHistory()),
@@ -513,6 +515,8 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     openEntity,
     openFileViewer: fileOps.openFileViewer,
     closeFileViewer: fileOps.closeFileViewer,
+    openArtifactViewer: fileOps.openArtifactViewer,
+    closeArtifactViewer: fileOps.closeArtifactViewer,
     openDiffReview: fileOps.openDiffReview,
     closeDiffReview: fileOps.closeDiffReview,
     openFileInExternalEditor: fileOps.openFileInExternalEditor,

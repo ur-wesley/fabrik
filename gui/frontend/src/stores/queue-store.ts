@@ -20,6 +20,12 @@ import type {
 import { appendQueueLivePatch, type QueueUpdatedPayload } from './queue-live-events';
 import { bindQueueCanvasListeners } from './queue-store-listeners';
 import type { QueueCanvasListenersOptions, QueueStore } from './queue-store-types';
+import {
+  applyTerminalJobPatch,
+  pruneLiveForRunning,
+  terminalStatusOf,
+  type TerminalQueueStatus,
+} from './queue-store-terminal';
 import { normalizeTerminalRepoKey } from './terminal-prefs';
 
 export type {
@@ -101,11 +107,25 @@ export function createIsolatedQueueStore(deps?: {
       return res.isOk() ? { paused: res.value.paused } : null;
     });
 
+  /**
+   * Drops buffered live stream/diff entries once refreshed SQLite jobs prove a
+   * job is no longer running. Terminal queue events deliberately keep the live
+   * buffer so the console never flashes empty before the refresh lands.
+   */
+  const retainLiveForRunningJobs = (nextJobs: readonly CanvasQueueJob[]): void => {
+    const running = new Set(
+      nextJobs.filter((job) => job.status === 'running').map((job) => job.id),
+    );
+    setLiveStreams((prev) => pruneLiveForRunning(prev, running));
+    setLiveDiffs((prev) => pruneLiveForRunning(prev, running));
+  };
+
   const refreshMachine = createQueueRefreshMachine({
     loadJobs: loadJobsFn,
     loadBoardState: loadBoardStateFn,
     applyResult: (nextJobs, boardState) => {
       setJobsSignal(nextJobs);
+      retainLiveForRunningJobs(nextJobs);
       const activeBid = (boardId() ?? '').trim();
       const fallbackRepoKey = activeBid !== '' ? (boardRepoById.get(activeBid) ?? '') : '';
       syncRunningFromJobs(nextJobs, fallbackRepoKey);
@@ -221,6 +241,25 @@ export function createIsolatedQueueStore(deps?: {
     }
   };
 
+  const patchTerminalJob = (
+    jobId: string,
+    status: TerminalQueueStatus,
+    data: QueueUpdatedPayload,
+  ): void => {
+    setJobsSignal((prev) => {
+      let changed = false;
+      const next = prev.map((job) => {
+        if (job.id !== jobId) {
+          return job;
+        }
+        const updated = applyTerminalJobPatch(job, status, data);
+        changed = changed || updated !== job;
+        return updated;
+      });
+      return changed ? next : prev;
+    });
+  };
+
   const handleQueueUpdatedEvent = (
     data: QueueUpdatedPayload,
     activeBoardId: string | null,
@@ -251,36 +290,17 @@ export function createIsolatedQueueStore(deps?: {
       setLiveStreams((prev) => ({ ...prev, [jid]: [] }));
       setLivePhases((prev) => ({ ...prev, [jid]: 'starting' }));
     }
-    if (
-      (data.status === 'done' || data.status === 'failed' || data.status === 'cancelled') &&
-      typeof data.job_id === 'string' &&
-      data.job_id !== ''
-    ) {
-      const jid = data.job_id;
-      setLivePhases((prev) => {
-        if (!(jid in prev)) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[jid];
-        return next;
-      });
-      setLiveStreams((prev) => {
-        if (!(jid in prev)) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[jid];
-        return next;
-      });
-      setLiveDiffs((prev) => {
-        if (!(jid in prev)) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[jid];
-        return next;
-      });
+    const terminalStatus = terminalStatusOf(data);
+    const terminalJobId = typeof data.job_id === 'string' ? data.job_id.trim() : '';
+    if (terminalStatus !== null && terminalJobId !== '') {
+      patchTerminalJob(terminalJobId, terminalStatus, data);
+      setLivePhases((prev) =>
+        terminalJobId in prev
+          ? Object.fromEntries(Object.entries(prev).filter(([id]) => id !== terminalJobId))
+          : prev,
+      );
+      // Keep liveStreams / liveDiffs until refreshMachine.applyResult runs.
+      // Deleting here flashes the console empty before SQLite persist lands.
     }
     return true;
   };

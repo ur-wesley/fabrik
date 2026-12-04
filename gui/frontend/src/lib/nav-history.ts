@@ -60,6 +60,7 @@ const SCREEN_LABELS: Record<Screen, string> = {
 
 const SETTINGS_SECTION_LABELS: Record<SectionId, string> = {
   workspace: 'Workspace',
+  project: 'Project',
   environments: 'Environments',
   'this-machine': 'This machine',
   cli: 'CLI & MCP',

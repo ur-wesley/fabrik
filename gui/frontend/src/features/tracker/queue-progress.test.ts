@@ -5,6 +5,7 @@ import {
   formatElapsedFromStart,
   formatTokenCount,
   logToStreamEvents,
+  resolveJobFailureReason,
   resolveQueueJobTitle,
   shortModelLabel,
 } from './queue-progress';
@@ -91,6 +92,67 @@ describe('queue-progress helpers', () => {
     expect(events[1]?.label).toBe('read_file');
     expect(events[1]?.body).toBe('queue.go');
     expect(events[4]?.body).toBe('lint failed');
+  });
+
+  test('resolveJobFailureReason prefers error_text, then scans log lines bottom-up', () => {
+    expect(
+      resolveJobFailureReason(
+        makeJob({ status: 'failed', error_text: '  build failed: exit 1  ', log_text: '' }),
+      ),
+    ).toBe('build failed: exit 1');
+
+    expect(
+      resolveJobFailureReason(
+        makeJob({
+          status: 'failed',
+          error_text: '',
+          log_text: [
+            'starting build',
+            'error: first failure',
+            'still working',
+            'Cancelled: user stopped the run',
+          ].join('\n'),
+        }),
+      ),
+    ).toBe('user stopped the run');
+
+    expect(
+      resolveJobFailureReason(
+        makeJob({
+          status: 'failed',
+          error_text: '   ',
+          log_text: ['starting build', 'Error: compile exploded'].join('\n'),
+        }),
+      ),
+    ).toBe('compile exploded');
+
+    expect(
+      resolveJobFailureReason(
+        makeJob({ status: 'failed', error_text: '', log_text: 'all good, no markers' }),
+      ),
+    ).toBe('');
+  });
+
+  test('logToStreamEvents does not duplicate error_text when the last error line matches', () => {
+    const matching = logToStreamEvents(
+      makeJob({
+        log_text: ['thinking: inspect', 'error: lint failed'].join('\n'),
+        error_text: 'lint failed',
+      }),
+    );
+    expect(matching.filter((event) => event.kind === 'error').length).toBe(1);
+
+    const distinct = logToStreamEvents(
+      makeJob({
+        log_text: ['error: first failure', 'error: second failure'].join('\n'),
+        error_text: 'final failure',
+      }),
+    );
+    expect(distinct.filter((event) => event.kind === 'error').map((event) => event.body)).toEqual([
+      'first failure',
+      'second failure',
+      'final failure',
+    ]);
   });
 
   test('formatTokenCount and resolveQueueJobTitle format compact tokens and readable titles', () => {

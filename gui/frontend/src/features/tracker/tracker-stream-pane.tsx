@@ -17,10 +17,24 @@ import {
 import { cn } from '../../lib/utils';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { BuildQueuePreview } from './build-queue-preview';
-import { formatTokenCount, resolveQueueJobTitle, shortModelLabel } from './queue-progress';
+import {
+  formatTokenCount,
+  resolveJobFailureReason,
+  resolveQueueJobTitle,
+  shortModelLabel,
+} from './queue-progress';
+import { writeClipboardText } from '../../lib/clipboard';
 import { getBlockedDownstreamJobs, type JobDependencyState } from './tracker-model';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
+
+function isDangerBanner(job: CanvasQueueJob): boolean {
+  return job.status === 'failed';
+}
+
+function isLongFailure(reason: string): boolean {
+  return reason.includes('\n') || reason.length > 140;
+}
 
 export interface TrackerStreamPaneProps {
   readonly selectedJob: CanvasQueueJob | null;
@@ -82,16 +96,45 @@ export function TrackerStreamPane(props: TrackerStreamPaneProps): JSX.Element {
     return getBlockedDownstreamJobs(job.id, local.allJobs);
   });
 
+  const failureReason = createMemo((): string => {
+    const job = local.selectedJob;
+    return job === null ? '' : resolveJobFailureReason(job);
+  });
+
+  const showBanner = (job: CanvasQueueJob): boolean =>
+    job.status === 'failed' ||
+    (job.status === 'cancelled' && failureReason() !== '') ||
+    (local.selectedDepState?.waitingOn.length ?? 0) > 0 ||
+    (local.selectedDepState?.isBlockedFailure ?? false) ||
+    blockedDownstream().length > 0;
+
   const bannerMessage = (job: CanvasQueueJob): string => {
-    if (local.selectedDepState?.isBlockedFailure) {
-      return job.error_text || 'Blocked by upstream failure';
+    const reason = failureReason();
+    if (job.status === 'failed') {
+      return reason !== '' ? reason : 'Job failed with no error details recorded.';
+    }
+    if (job.status === 'cancelled' && reason !== '') {
+      return reason;
     }
     const waitingOn = local.selectedDepState?.waitingOn ?? [];
     if (waitingOn.length > 0) {
       return `Waiting on ${waitingOn.map((b) => resolveQueueJobTitle(b)).join(', ')}`;
     }
-    const count = blockedDownstream().length;
-    return `Blocks ${count} downstream step${count === 1 ? '' : 's'}`;
+    if (local.selectedDepState?.isBlockedFailure) {
+      return 'Blocked by upstream failure';
+    }
+    if (job.status === 'cancelled') {
+      return 'Job cancelled';
+    }
+    return '';
+  };
+
+  const copyFailure = (): void => {
+    const reason = failureReason();
+    if (reason === '') {
+      return;
+    }
+    void writeClipboardText(reason).catch(() => undefined);
   };
 
   return (
@@ -186,25 +229,50 @@ export function TrackerStreamPane(props: TrackerStreamPaneProps): JSX.Element {
 
       <Show when={local.selectedJob}>
         {(job) => (
-          <Show
-            when={
-              (local.selectedDepState !== null &&
-                (local.selectedDepState.waitingOn.length > 0 ||
-                  local.selectedDepState.isBlockedFailure)) ||
-              blockedDownstream().length > 0
-            }
-          >
-            <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-card-line bg-warning-bg/50 px-3 py-1.5 text-body">
+          <Show when={showBanner(job())}>
+            <div
+              class={cn(
+                'flex shrink-0 flex-wrap items-start gap-2 border-b px-3 py-2 text-body',
+                isDangerBanner(job())
+                  ? 'border-danger/30 bg-danger-bg/60'
+                  : 'border-card-line bg-warning-bg/50',
+              )}
+            >
               <span
                 class={cn(
-                  'size-3.5 shrink-0',
-                  local.selectedDepState?.isBlockedFailure || blockedDownstream().length > 0
+                  'mt-0.5 size-3.5 shrink-0',
+                  isDangerBanner(job())
                     ? 'i-mdi-alert-circle-outline text-danger'
                     : 'i-mdi-clock-outline text-warning',
                 )}
                 aria-hidden="true"
               />
-              <span class="min-w-0 flex-1 truncate text-fg">{bannerMessage(job())}</span>
+              <div class="min-w-0 flex-1">
+                <Show
+                  when={isLongFailure(bannerMessage(job()))}
+                  fallback={
+                    <p class="whitespace-pre-wrap break-words text-body text-fg">
+                      {bannerMessage(job())}
+                    </p>
+                  }
+                >
+                  <pre class="max-h-28 overflow-auto whitespace-pre-wrap break-words text-code text-fg">
+                    {bannerMessage(job())}
+                  </pre>
+                </Show>
+                <Show when={blockedDownstream().length > 0}>
+                  <p class="mt-0.5 text-meta">
+                    Blocks {blockedDownstream().length} downstream step
+                    {blockedDownstream().length === 1 ? '' : 's'}
+                  </p>
+                </Show>
+              </div>
+              <Show when={failureReason() !== ''}>
+                <Button variant="secondary" size="sm" onClick={copyFailure}>
+                  <span class="i-mdi-content-copy size-3.5" aria-hidden="true" />
+                  <span>Copy error</span>
+                </Button>
+              </Show>
               <Show when={local.selectedDepState?.blockedBy}>
                 {(blocker) => (
                   <Button
@@ -224,6 +292,16 @@ export function TrackerStreamPane(props: TrackerStreamPaneProps): JSX.Element {
                   onClick={() => local.onRetryJob(job())}
                 >
                   Continue from here
+                </Button>
+              </Show>
+              <Show when={job().status === 'failed' && !local.selectedDepState?.isBlockedFailure}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={local.busy}
+                  onClick={() => local.onRetryJob(job())}
+                >
+                  Retry step
                 </Button>
               </Show>
               <Show

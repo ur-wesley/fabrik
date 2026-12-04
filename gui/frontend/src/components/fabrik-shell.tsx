@@ -222,6 +222,7 @@ export function FabrikShell(): JSX.Element {
           >
             <FileViewerPanel
               fileRef={state.fileViewerRef}
+              artifactTarget={state.artifactViewerTarget}
               repoPath={state.currentRepo}
               onClose={actions.closeFileViewer}
               onRevealInExplorer={localOnly((ref: string) => actions.revealFileInExplorer(ref))}

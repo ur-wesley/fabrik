@@ -19,6 +19,79 @@ function mockRect(top: number, height: number): DOMRect {
   } as DOMRect;
 }
 
+function makeUserEvents(count: number, prefix = 'evt'): AgentStreamEvent[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `${prefix}-${i}`,
+    kind: 'text' as const,
+    label: 'You',
+    body: `Message ${i}`,
+    role: 'user' as const,
+    timestamp: '2026-11-24T16:20:00Z',
+  }));
+}
+
+interface CapturedResizeObserver {
+  readonly callback: ResizeObserverCallback;
+  readonly targets: Element[];
+}
+
+function installResizeObserverMock(): {
+  readonly observers: CapturedResizeObserver[];
+  readonly restore: () => void;
+} {
+  const original = globalThis.ResizeObserver;
+  const observers: CapturedResizeObserver[] = [];
+  globalThis.ResizeObserver = class MockResizeObserver {
+    private readonly targets: Element[] = [];
+
+    constructor(callback: ResizeObserverCallback) {
+      observers.push({ callback, targets: this.targets });
+    }
+
+    observe(target: Element): void {
+      this.targets.push(target);
+    }
+
+    unobserve(): void {}
+
+    disconnect(): void {}
+  } as unknown as typeof ResizeObserver;
+  return {
+    observers,
+    restore: () => {
+      globalThis.ResizeObserver = original;
+    },
+  };
+}
+
+function fireResizeObserver(observer: CapturedResizeObserver): void {
+  observer.callback([], {} as ResizeObserver);
+}
+
+function spacerHeight(host: HTMLElement): number {
+  const spacer = host.querySelector<HTMLElement>('[data-virtual-spacer="top"]');
+  if (spacer === null) return -1;
+  return Number.parseFloat(spacer.style.height);
+}
+
+function scrollerOf(host: HTMLElement): HTMLDivElement | null {
+  return host.querySelector<HTMLDivElement>('[aria-label="Agent stream"]');
+}
+
+function setScrollGeometry(
+  scroller: HTMLDivElement,
+  geometry: { readonly scrollHeight: number; readonly clientHeight: number },
+): void {
+  Object.defineProperty(scroller, 'scrollHeight', {
+    configurable: true,
+    get: () => geometry.scrollHeight,
+  });
+  Object.defineProperty(scroller, 'clientHeight', {
+    configurable: true,
+    get: () => geometry.clientHeight,
+  });
+}
+
 const ACTIVE_TOOL_EVENTS: readonly AgentStreamEvent[] = [
   {
     id: 'user-1',
@@ -729,6 +802,179 @@ describe('AgentStreamConsole live working view', () => {
       setStreaming(false);
       await Promise.resolve();
       expect(host.querySelector('[data-testid="turn-starting-row"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('terminal virtualized list recomputes its slice after row heights are measured', async () => {
+    const resize = installResizeObserverMock();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={makeUserEvents(160)} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const scroller = scrollerOf(host);
+      expect(scroller).not.toBeNull();
+      if (scroller === null) return;
+      setScrollGeometry(scroller, { scrollHeight: 16000, clientHeight: 400 });
+
+      const before = spacerHeight(host);
+      expect(before).toBeGreaterThan(0);
+
+      // Shrink every rendered row below the 96px default; the virtualizer must
+      // pick up the measured heights and recompute the window.
+      for (const row of host.querySelectorAll<HTMLElement>('[data-turn-anchor]')) {
+        row.getBoundingClientRect = () => mockRect(0, 50);
+      }
+      for (const observer of resize.observers) {
+        if (observer.targets.some((target) => target.hasAttribute('data-turn-anchor'))) {
+          fireResizeObserver(observer);
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(spacerHeight(host)).toBeLessThan(before);
+    } finally {
+      dispose();
+      host.remove();
+      resize.restore();
+    }
+  });
+
+  test('terminal virtual top spacer subtracts the flex gap to avoid double spacing', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={makeUserEvents(160)} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const scroller = scrollerOf(host);
+      expect(scroller).not.toBeNull();
+      if (scroller === null) return;
+      setScrollGeometry(scroller, { scrollHeight: 20000, clientHeight: 400 });
+
+      // Unpin and land at scrollTop 5000. With 160 rows at the 96px default and
+      // an 8px flex gap, item 43 starts at 4472px; the top spacer renders that
+      // offset minus one gap: 4464px.
+      scroller.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      scroller.scrollTop = 5000;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(spacerHeight(host)).toBe(4464);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('does not show Jump to bottom when content resizes while unpinned', async () => {
+    const resize = installResizeObserverMock();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={makeUserEvents(4)} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const scroller = scrollerOf(host);
+      expect(scroller).not.toBeNull();
+      if (scroller === null) return;
+      let scrollHeight = 1000;
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 });
+      scroller.getBoundingClientRect = () => mockRect(0, 400);
+
+      scroller.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      scroller.scrollTop = 300;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(host.querySelector('button[aria-label="Jump to bottom"]')).toBeNull();
+
+      // Virtualizer height adjustments grow the content while the user is
+      // reading. That must not be treated as new content below.
+      scrollHeight = 1400;
+      const contentHost = scroller.firstElementChild;
+      const contentObserver = resize.observers.find((observer) =>
+        observer.targets.includes(contentHost ?? scroller),
+      );
+      expect(contentObserver).toBeDefined();
+      if (contentObserver !== undefined) {
+        fireResizeObserver(contentObserver);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(host.querySelector('button[aria-label="Jump to bottom"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+      resize.restore();
+    }
+  });
+
+  test('syncs virtual metrics when the scroll key switches so the slice matches the snapped bottom', async () => {
+    const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>(makeUserEvents(160));
+    const [scrollKey, setScrollKey] = createSignal('chat-1');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={events()} scrollKey={scrollKey()} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const scroller = scrollerOf(host);
+      expect(scroller).not.toBeNull();
+      if (scroller === null) return;
+
+      let scrollHeight = 20000;
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 });
+
+      scroller.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      scroller.scrollTop = 5000;
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // A 20-row thread totals 20 * 96 + 19 * 8 = 2072px; snapped bottom is 1672px.
+      scrollHeight = 2072;
+      setEvents(makeUserEvents(20, 'chat2-evt'));
+      setScrollKey('chat-2');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      const afterSwitch = spacerHeight(host);
+      expect(afterSwitch).toBeGreaterThanOrEqual(0);
+
+      // Metrics were synced with the snap; a redundant scroll event must not move the slice.
+      scroller.dispatchEvent(new window.Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(spacerHeight(host)).toBe(afterSwitch);
     } finally {
       dispose();
       host.remove();

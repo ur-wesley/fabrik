@@ -122,6 +122,32 @@ export function formatElapsedFromStart(
   return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
+const FAILURE_REASON_LINE = /^\s*(?:error|cancelled)\s*:\s*(.+)$/iu;
+
+/**
+ * Best-effort failure reason for a job: explicit `error_text` wins, otherwise
+ * the most recent `error:` / `cancelled:` log line supplies the detail.
+ */
+export function resolveJobFailureReason(
+  job: Pick<CanvasQueueJob, 'status' | 'error_text' | 'log_text'>,
+): string {
+  const direct = job.error_text.trim();
+  if (direct !== '') {
+    return direct;
+  }
+  const lines = job.log_text.split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const match = FAILURE_REASON_LINE.exec(lines[index] ?? '');
+    if (match !== null) {
+      const detail = (match[1] ?? '').trim();
+      if (detail !== '') {
+        return detail;
+      }
+    }
+  }
+  return '';
+}
+
 export function logToStreamEvents(job: CanvasQueueJob): readonly AgentStreamEvent[] {
   const events: AgentStreamEvent[] = [];
   const lines = job.log_text.split('\n');
@@ -181,8 +207,12 @@ export function logToStreamEvents(job: CanvasQueueJob): readonly AgentStreamEven
     }
     events.push({ id: `${job.id}-text-${index}`, kind: 'text', body: line });
   });
-  if (job.error_text.trim() !== '') {
-    events.push({ id: `${job.id}-error`, kind: 'error', label: 'Error', body: job.error_text });
+  const errorText = job.error_text.trim();
+  if (errorText !== '') {
+    const lastError = events.findLast((event) => event.kind === 'error');
+    if (lastError === undefined || lastError.body.trim() !== errorText) {
+      events.push({ id: `${job.id}-error`, kind: 'error', label: 'Error', body: job.error_text });
+    }
   }
   return events;
 }

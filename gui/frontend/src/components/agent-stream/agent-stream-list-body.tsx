@@ -1,5 +1,16 @@
-import { createEffect, createMemo, For, on, Show, splitProps, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  For,
+  on,
+  onCleanup,
+  Show,
+  splitProps,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import { cn } from '../../lib/utils';
+import { anchorScrollDelta } from '../../lib/virtual-list';
 import type { CanvasSuggestedAction } from '../../types/canvas';
 import { createStreamVirtualizer } from './agent-stream-virtual';
 import { isAssistantTurn, type StreamDisplayItem, type TurnDisplayItem } from './stream-coalescer';
@@ -32,6 +43,7 @@ export interface AgentStreamListBodyProps {
   readonly scrollTop?: number;
   readonly viewportHeight?: number;
   readonly pinnedToBottom?: boolean;
+  readonly getScrollElement?: () => HTMLElement | undefined;
   readonly latestAssistantActionState: {
     readonly eventId: string | null;
     readonly actions: readonly CanvasSuggestedAction[];
@@ -43,6 +55,10 @@ export interface AgentStreamListBodyProps {
   readonly onReviewTurn?: (userMessageId: string) => void;
   /** Edit / rewind / retry / fork offered by the pane for this thread. */
   readonly turnActions?: TurnActions;
+}
+
+function topSpacerHeight(slice: { readonly topSpacerPx: number }, gapPx: number): number {
+  return slice.topSpacerPx > 0 ? Math.max(0, slice.topSpacerPx - gapPx) : 0;
 }
 
 export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Element {
@@ -65,6 +81,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
     'scrollTop',
     'viewportHeight',
     'pinnedToBottom',
+    'getScrollElement',
     'latestAssistantActionState',
     'onSuggestedAction',
     'onWidgetChatAction',
@@ -99,11 +116,54 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
       gapPx: 16,
     }),
   );
-  const measureRow = (id: string, el: HTMLElement): void => {
-    const height = el.getBoundingClientRect().height;
-    if (height > 0) {
+  const displayGapPx = (): number => (local.terminalMode ? 8 : 4);
+  const turnGapPx = 16;
+  const attachRowMeasure = (
+    id: string,
+    el: HTMLElement,
+    getIndex: () => number,
+    gapPx: number,
+  ): void => {
+    const apply = (): void => {
+      const height = el.getBoundingClientRect().height;
+      if (height <= 0) {
+        return;
+      }
+      const prevHeight = virtualizer.getHeight(id);
       virtualizer.measure(id, height);
+      const nextHeight = virtualizer.getHeight(id);
+      if (nextHeight === prevHeight) {
+        return;
+      }
+      if (local.pinnedToBottom !== false) {
+        return;
+      }
+      const scrollEl = local.getScrollElement?.();
+      if (scrollEl === undefined) {
+        return;
+      }
+      const items: readonly { readonly id: string }[] = local.centered
+        ? local.turnItems
+        : local.displayItems;
+      const offsets = virtualizer.getOffsets(items, gapPx);
+      const delta = anchorScrollDelta(offsets, scrollEl.scrollTop, {
+        index: getIndex(),
+        prevHeight,
+        nextHeight,
+      });
+      if (delta !== 0) {
+        scrollEl.scrollTop += delta;
+      }
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
     }
+    const observer = new ResizeObserver(apply);
+    observer.observe(el);
+    onCleanup(() => {
+      observer.disconnect();
+    });
   };
   const showPendingStartingRow = createMemo(() => {
     if (!local.centered || local.streaming !== true || local.turnItems.length === 0) {
@@ -132,7 +192,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
                   aria-hidden="true"
                   data-virtual-spacer="top"
                   class="shrink-0 list-none"
-                  style={{ height: `${virtualDisplay().topSpacerPx}px` }}
+                  style={{ height: `${topSpacerHeight(virtualDisplay(), displayGapPx())}px` }}
                 />
               </Show>
               <For each={virtualDisplay().items}>
@@ -146,6 +206,20 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
                     actionsDisabled={local.actionsDisabled}
                     onApplyPatch={local.onApplyPatch}
                     onRefinePatch={local.onRefinePatch}
+                    itemRef={(el) => {
+                      if (!el) {
+                        return;
+                      }
+                      attachRowMeasure(
+                        item.id,
+                        el,
+                        () =>
+                          untrack(() =>
+                            local.displayItems.findIndex((entry) => entry.id === item.id),
+                          ),
+                        untrack(displayGapPx),
+                      );
+                    }}
                   />
                 )}
               </For>
@@ -166,13 +240,24 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
                 aria-hidden="true"
                 data-virtual-spacer="top"
                 class="shrink-0 list-none"
-                style={{ height: `${virtualTurns().topSpacerPx}px` }}
+                style={{ height: `${topSpacerHeight(virtualTurns(), turnGapPx)}px` }}
               />
             </Show>
             <For each={virtualTurns().items}>
               {(item) => (
                 <li
-                  ref={(el) => measureRow(item.id, el)}
+                  ref={(el) => {
+                    if (!el) {
+                      return;
+                    }
+                    attachRowMeasure(
+                      item.id,
+                      el,
+                      () =>
+                        untrack(() => local.turnItems.findIndex((entry) => entry.id === item.id)),
+                      turnGapPx,
+                    );
+                  }}
                   data-turn-anchor={item.id}
                   class="flex scroll-mt-20 flex-col"
                 >

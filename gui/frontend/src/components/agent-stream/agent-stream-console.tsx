@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- AgentStreamConsole owns the scroll controller, virtual metrics and observer wiring; splitting them would scatter one tightly coupled lifecycle. */
 import {
   createEffect,
   createMemo,
@@ -16,6 +17,7 @@ import type { CanvasSuggestedAction } from '../../types/canvas';
 import { EntityHoverPortal } from '../entity-links';
 import { GlassSurface } from '../ui/glass-surface';
 import { AgentStreamListBody } from './agent-stream-list-body';
+import { STREAM_VIRTUAL_THRESHOLD } from './agent-stream-virtual';
 import { ChatTurnRail, type ConversationTurn } from './chat-turn-rail';
 import { createSmoothScrollController } from './smooth-auto-scroll';
 import {
@@ -182,6 +184,8 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   const showRail = (): boolean => local.showTurnRail === true && turns().length > 0;
   const centered = (): boolean => local.centeredLayout === true;
   const terminalMode = (): boolean => local.variant === 'terminal' && !centered();
+  const activeListVirtualized = (): boolean =>
+    (centered() ? turnStore.items.length : displayStore.items.length) >= STREAM_VIRTUAL_THRESHOLD;
 
   const turnAnchorMap = createMemo((): ReadonlyMap<string, number> =>
     buildTurnAnchorIndexMap(displayItems(), turnDisplayItems(), centered()),
@@ -383,15 +387,28 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
 
   createEffect(() => {
     const host = contentHostRef;
-    if (host === undefined || typeof ResizeObserver === 'undefined') {
+    const scroller = scrollRef;
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    if (host === undefined && scroller === undefined) {
       return;
     }
     const ro = new ResizeObserver(() => {
-      scrollController.smoothFollowToBottom();
+      // Virtualizer height adjustments during manual scrolling must not be
+      // treated as new content below the viewport.
+      if (scrollController.isPinned()) {
+        scrollController.smoothFollowToBottom();
+      }
       syncVirtualMetrics();
       scheduleViewportIndicatorSync();
     });
-    ro.observe(host);
+    if (host !== undefined) {
+      ro.observe(host);
+    }
+    if (scroller !== undefined) {
+      ro.observe(scroller);
+    }
     onCleanup(() => {
       ro.disconnect();
     });
@@ -418,7 +435,9 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
         }
         if (keyChanged || firstChanged) {
           scrollController.snapToBottom();
+          syncVirtualMetrics();
         } else {
+          scrollController.noteContentChange();
           scrollController.smoothFollowToBottom();
         }
         syncViewportIndicators();
@@ -445,6 +464,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
       <div
         ref={(el) => {
           scrollRef = el;
+          syncVirtualMetrics();
         }}
         aria-label="Agent stream"
         aria-live="polite"
@@ -467,7 +487,9 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
         }}
         class={cn(
           'min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent',
-          followTail() ? '[overflow-anchor:none]' : '[overflow-anchor:auto]',
+          followTail() || activeListVirtualized()
+            ? '[overflow-anchor:none]'
+            : '[overflow-anchor:auto]',
         )}
         {...others}
       >
@@ -497,6 +519,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
               scrollTop={virtualScrollTop()}
               viewportHeight={virtualViewportHeight()}
               pinnedToBottom={followTail()}
+              getScrollElement={() => scrollRef}
               latestAssistantActionState={latestAssistantActionState()}
               onSuggestedAction={local.onSuggestedAction}
               onWidgetChatAction={local.onWidgetChatAction}

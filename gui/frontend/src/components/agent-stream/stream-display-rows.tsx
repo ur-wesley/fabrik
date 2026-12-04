@@ -60,6 +60,7 @@ export interface TerminalStreamItemRowProps {
   readonly actionsDisabled?: boolean;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
+  readonly itemRef?: (el: HTMLLIElement) => void;
 }
 
 function thinkingItemLabel(terminalMode: boolean, item: StreamDisplayItem): string {
@@ -71,7 +72,7 @@ function thinkingItemLabel(terminalMode: boolean, item: StreamDisplayItem): stri
 
 export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.Element {
   return (
-    <li data-turn-anchor={props.item.id} class="min-w-0 scroll-mt-20">
+    <li ref={props.itemRef} data-turn-anchor={props.item.id} class="min-w-0 scroll-mt-20">
       <Show when={props.item.kind === 'step_group' ? props.item : undefined}>
         {(group) => (
           <StreamStepGroupView
@@ -79,6 +80,7 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
             provider={props.provider}
             streaming={props.streaming}
             inline={props.terminalMode}
+            containInParentScroll={props.terminalMode}
           />
         )}
       </Show>

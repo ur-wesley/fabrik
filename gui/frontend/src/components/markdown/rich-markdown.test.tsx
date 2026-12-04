@@ -33,6 +33,7 @@ function makeAppContextStub(): AppContextValue {
     dropDrawerOpen: false,
     commandPaletteOpen: false,
     fileViewerRef: null,
+    artifactViewerTarget: null,
     newRootTrigger: 0,
     navTarget: emptyNavTarget(),
     canGoBack: false,

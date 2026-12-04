@@ -17,6 +17,20 @@ const LANG_ALIASES: Readonly<Record<string, string>> = {
   shell: 'bash',
   sh: 'bash',
   'objective-c': 'objc',
+  'objective-c++': 'cpp',
+  'protocol buffer': 'proto',
+  'protocol buffer text format': 'proto',
+  batchfile: 'bat',
+  'visual basic .net': 'vb',
+  'common lisp': 'lisp',
+  'emacs lisp': 'emacs-lisp',
+  'java properties': 'properties',
+  restructuredtext: 'rst',
+  'git commit': 'git-commit',
+  'git rebase': 'git-rebase',
+  webassembly: 'wasm',
+  'wolfram language': 'wolfram',
+  cuda: 'cpp',
 };
 const CHUNKED_HIGHLIGHT_CHAR_THRESHOLD = 200_000;
 const CHUNKED_HIGHLIGHT_LINE_BATCH = 400;
@@ -123,6 +137,11 @@ export function resolveShikiLanguage(pathOrLang: string): string {
   if (trimmed === '') {
     return 'text';
   }
+  const lower = trimmed.toLowerCase();
+  const aliased = LANG_ALIASES[lower];
+  if (aliased !== undefined) {
+    return aliased;
+  }
   const fromPath = getFiletypeFromFileName(trimmed);
   if (fromPath !== 'text') {
     return fromPath;
@@ -130,11 +149,10 @@ export function resolveShikiLanguage(pathOrLang: string): string {
   if (trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('.')) {
     return 'text';
   }
-  const lower = trimmed.toLowerCase();
   if (PLAIN_LANGS.has(lower)) {
     return 'text';
   }
-  return LANG_ALIASES[lower] ?? lower;
+  return lower;
 }
 
 async function ensureShikiLanguage(
