@@ -115,6 +115,8 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 
 	// TerminalService: every method, reads included, needs terminal because buffers and listings expose shell output.
 	"TerminalService.ActiveCounts": {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
+	// repoPath may be empty (all repos); the result filter keeps only the repos the device may see.
+	"TerminalService.List": {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
 	// working_dir may be empty: the session then starts in the repo.
 	"TerminalService.Create":       {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Field: "repo_path"}, {Index: 0, Kind: remoteserver.ResPath, Field: "working_dir", Optional: true}}},
 	"TerminalService.DetectShells": {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeGlobal},
@@ -149,8 +151,8 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"WorkspaceService.CheckCLI": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	// Fixed tool version/status probe; no user-controlled command.
 	"WorkspaceService.CheckRTK": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	// relDir is empty for the repo root.
-	"WorkspaceService.ListRepoDir":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
+	// relDir is validated as a relative path by PathGuard (remote_pathargs_gen.go), confined to the repo.
+	"WorkspaceService.ListRepoDir":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.DiscoverRepoTasks": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.DiscoverRepos":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.GetAppVersion":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},

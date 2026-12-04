@@ -159,6 +159,7 @@ func TestFilterAddsNothingForUnknownShape(t *testing.T) {
 		"CanvasService.MostRecentProject",
 		"WorkspaceService.GetRecentRepos",
 		"TerminalService.ActiveCounts",
+		"TerminalService.List",
 		"WorkspaceService.WikiActiveBuilds",
 		"ChatService.ListActiveSessions",
 	} {
@@ -283,6 +284,37 @@ func TestHostLocalEventsNeverReachRemote(t *testing.T) {
 func jsonEscape(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b[1 : len(b)-1])
+}
+
+// TestTerminalSessionsFiltered keeps only the terminal sessions whose repo the device may see. A session
+// with an empty repo (listed for every repo) is never allowed.
+func TestTerminalSessionsFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []TerminalSessionInfo{
+		{ID: "term-a", RepoPath: repoA},
+		{ID: "term-b", RepoPath: repoB},
+		{ID: "term-empty"},
+	}
+	filter, ok := remoteResultFilters["TerminalService.List"]
+	if !ok {
+		t.Fatal("TerminalService.List has no result filter")
+	}
+	out, err := filter(rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []TerminalSessionInfo
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "term-a" {
+		t.Fatalf("filtered terminal sessions = %+v, want only term-a", got)
+	}
+	if _, err := filter(json.RawMessage(`{"unexpected":true}`), allowOnly(repoA)); err == nil {
+		t.Fatal("an unknown result shape must be rejected")
+	}
 }
 
 // TestActiveChatSessionsFiltered keeps only the chats with an active turn in a repo the device may see.

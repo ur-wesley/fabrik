@@ -118,6 +118,12 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
   };
 
   const refresh = async (projectID: string): Promise<void> => {
+    if (projectID.trim() === '') {
+      fetchMachine.send({ type: 'RESET' });
+      setMutationError(null);
+      setItems([]);
+      return;
+    }
     await runLoad({ kind: 'project', id: projectID.trim() });
   };
 

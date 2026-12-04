@@ -25,6 +25,7 @@ var remoteResultFilters = map[string]remoteserver.ResultFilter{
 	"WorkspaceService.GetRecentRepos":   filterRecentRepos,
 	"HomeService.ListChangeSets":        filterChangeSets,
 	"TerminalService.ActiveCounts":      filterActiveCounts,
+	"TerminalService.List":              filterTerminalSessions,
 	"WorkspaceService.WikiActiveBuilds": filterWikiBuilds,
 	"ChatService.ListActiveSessions":    filterActiveChatSessions,
 	"WorkflowService.ListActiveRuns":    filterWorkflowRuns,
@@ -277,6 +278,11 @@ func filterActiveCounts(raw json.RawMessage, allow func(string) bool) (json.RawM
 		}
 	}
 	return json.Marshal(kept)
+}
+
+// filterTerminalSessions keeps the terminal sessions whose repo the device may see.
+func filterTerminalSessions(raw json.RawMessage, allow func(string) bool) (json.RawMessage, error) {
+	return filterList(raw, func(s TerminalSessionInfo) string { return s.RepoPath }, allow)
 }
 
 // filterActiveChatSessions keeps the chats with an active turn whose repo the device may see.

@@ -38,6 +38,7 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"WorkspaceService.Grouped": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.WithCtx": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.NotPath": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"GitService.Rel":           {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeGlobal},
 }
 `
 
@@ -151,6 +152,68 @@ func TestInferAccess(t *testing.T) {
 	}
 	if got := table["GitService.StashList"]; got.Cap != "CapGitWrite" {
 		t.Errorf("GitService.StashList cap = %s, want CapGitWrite (service default)", got.Cap)
+	}
+}
+
+// relativeAccessRPC names the three relative path parameters. They are validated as relative paths by
+// PathGuard and must not be emitted as project resources.
+const relativeAccessRPC = `package main
+
+type FilesService struct{}
+
+func (s *FilesService) Preview(repoPath, fileRef string) {}
+
+type GitService struct{}
+
+func (s *GitService) StageFile(repoPath, filePath string) {}
+
+type WorkspaceService struct{}
+
+func (s *WorkspaceService) ListRepoDir(repo, relDir string) {}
+`
+
+// TestRelativePathArgsAreNotProjectResources is the regression for a cloned repo on a remote server: a
+// relative file or dir argument (fileRef, filePath, relDir) must be a Relative path arg, never a ResPath
+// project resource. A ResPath forces an absolute path and denied every call with project <unresolved>.
+func TestRelativePathArgsAreNotProjectResources(t *testing.T) {
+	dir := writeFixture(t, map[string]string{"rpc_rel.go": relativeAccessRPC})
+	pathSrc, accessSrc, err := generate(dir)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	wantPaths := map[string]string{
+		"file ref":     `"FilesService\.Preview":\s*\{\{Index: 0\}, \{Index: 1, Relative: true, FileRef: true\}\}`,
+		"file path":    `"GitService\.StageFile":\s*\{\{Index: 0\}, \{Index: 1, Relative: true\}\}`,
+		"relative dir": `"WorkspaceService\.ListRepoDir":\s*\{\{Index: 0\}, \{Index: 1, Relative: true\}\}`,
+	}
+	for name, pat := range wantPaths {
+		if !regexp.MustCompile(pat).MatchString(string(pathSrc)) {
+			t.Errorf("path args (%s): pattern %s not found in:\n%s", name, pat, pathSrc)
+		}
+	}
+
+	wantAccess := map[string]accessSpec{
+		"FilesService.Preview":         {Cap: "CapView", Scope: "ScopeResource", Resources: []resourceSpec{{Index: 0, Kind: "ResPath"}}},
+		"GitService.StageFile":         {Cap: "CapGitWrite", Scope: "ScopeResource", Resources: []resourceSpec{{Index: 0, Kind: "ResPath"}}},
+		"WorkspaceService.ListRepoDir": {Cap: "CapView", Scope: "ScopeResource", Resources: []resourceSpec{{Index: 0, Kind: "ResPath"}}},
+	}
+	table, err := accessFromDir(dir)
+	if err != nil {
+		t.Fatalf("accessFromDir: %v", err)
+	}
+	for key, spec := range wantAccess {
+		got, ok := table[key]
+		if !ok {
+			t.Errorf("%s missing from access table", key)
+			continue
+		}
+		if !reflect.DeepEqual(got, spec) {
+			t.Errorf("%s = %+v, want %+v (the relative path must not be a ResPath resource)", key, got, spec)
+		}
+	}
+	if strings.Contains(string(accessSrc), "path#1") {
+		t.Errorf("access review table names path#1 as a resource:\n%s", accessSrc)
 	}
 }
 

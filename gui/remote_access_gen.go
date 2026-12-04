@@ -124,34 +124,34 @@
 //   ChatService.UpdateAllProviders | machine_setup | global | -
 //   ChatService.Warmup | chat | resource | board#0
 //   FilesService.ExistingRepoFiles | view | resource | path#0
-//   FilesService.PreviewRepoFile | view | resource | path#0, path#1
-//   FilesService.ReadRepoBinaryFile | view | resource | path#0, path#1
-//   FilesService.ReadRepoFile | view | resource | path#0, path#1
+//   FilesService.PreviewRepoFile | view | resource | path#0
+//   FilesService.ReadRepoBinaryFile | view | resource | path#0
+//   FilesService.ReadRepoFile | view | resource | path#0
 //   GitService.ApplyPatch | git_write | resource | path#0
 //   GitService.Commit | git_write | resource | path#0
 //   GitService.CreateBranch | git_write | resource | path#0
 //   GitService.DeleteBranch | git_write | resource | path#0
-//   GitService.DiscardFile | git_write | resource | path#0, path#1
+//   GitService.DiscardFile | git_write | resource | path#0
 //   GitService.Fetch | git_write | resource | path#0
 //   GitService.GenerateCommitMessage | git_write | resource | path#0
 //   GitService.GetBranches | view | resource | path#0
 //   GitService.GetCommitDetail | view | resource | path#0
 //   GitService.GetDiff | view | resource | path#0
-//   GitService.GetFilePair | view | resource | path#0, path#1
+//   GitService.GetFilePair | view | resource | path#0
 //   GitService.GetLog | view | resource | path#0
 //   GitService.GetRemotes | view | resource | path#0
 //   GitService.GetRepoStatus | view | resource | path#0
 //   GitService.LastCommitMessage | view | resource | path#0
 //   GitService.Pull | git_write | resource | path#0
 //   GitService.Push | git_write | resource | path#0
-//   GitService.StageFile | git_write | resource | path#0, path#1
+//   GitService.StageFile | git_write | resource | path#0
 //   GitService.StashApply | git_write | resource | path#0
 //   GitService.StashDrop | git_write | resource | path#0
 //   GitService.StashList | view | resource | path#0
 //   GitService.StashPop | git_write | resource | path#0
 //   GitService.StashPush | git_write | resource | path#0
 //   GitService.SwitchBranch | git_write | resource | path#0
-//   GitService.UnstageFile | git_write | resource | path#0, path#1
+//   GitService.UnstageFile | git_write | resource | path#0
 //   GraphService.Build | run | resource | path#0
 //   GraphService.BuildCheck | run | resource | path#0
 //   GraphService.Context360 | view | resource | path#0
@@ -246,7 +246,7 @@
 //   TerminalService.CloseRepo | terminal | resource | path#0
 //   TerminalService.Create | terminal | resource | path#0.repo_path, path#0.working_dir?
 //   TerminalService.DetectShells | terminal | global | -
-//   TerminalService.List | terminal | resource | path#0
+//   TerminalService.List | terminal | filtered | -
 //   TerminalService.Resize | terminal | resource | terminal_session#0
 //   TerminalService.SendSignal | terminal | resource | terminal_session#0
 //   TerminalService.Write | terminal | resource | terminal_session#0
@@ -291,7 +291,7 @@
 //   WorkspaceService.InstallOrUpdateRTK | machine_setup | global | -
 //   WorkspaceService.IsFabrikRepo | view | resource | path#0
 //   WorkspaceService.IsGitRepo | view | resource | path#0
-//   WorkspaceService.ListRepoDir | view | resource | path#0, path#1?
+//   WorkspaceService.ListRepoDir | view | resource | path#0
 //   WorkspaceService.LiveStatus | view | resource | path#0
 //   WorkspaceService.NormalizeRepoPath | view | global | -
 //   WorkspaceService.ProjectOverview | view | resource | path#0
@@ -435,34 +435,34 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.UpdateAllProviders":        {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Warmup":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"FilesService.ExistingRepoFiles":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"FilesService.PreviewRepoFile":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
-	"FilesService.ReadRepoBinaryFile":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
-	"FilesService.ReadRepoFile":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"FilesService.PreviewRepoFile":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"FilesService.ReadRepoBinaryFile":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"FilesService.ReadRepoFile":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.ApplyPatch":                 {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.Commit":                     {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.CreateBranch":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.DeleteBranch":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"GitService.DiscardFile":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"GitService.DiscardFile":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.Fetch":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GenerateCommitMessage":      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetBranches":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetCommitDetail":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetDiff":                    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"GitService.GetFilePair":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"GitService.GetFilePair":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetLog":                     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetRemotes":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GetRepoStatus":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.LastCommitMessage":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.Pull":                       {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.Push":                       {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"GitService.StageFile":                  {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"GitService.StageFile":                  {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.StashApply":                 {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.StashDrop":                  {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.StashList":                  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.StashPop":                   {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.StashPush":                  {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.SwitchBranch":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"GitService.UnstageFile":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"GitService.UnstageFile":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GraphService.Build":                    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GraphService.BuildCheck":               {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GraphService.Context360":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -557,7 +557,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"TerminalService.CloseRepo":             {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"TerminalService.Create":                {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Field: "repo_path"}, {Index: 0, Kind: remoteserver.ResPath, Field: "working_dir", Optional: true}}},
 	"TerminalService.DetectShells":          {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeGlobal},
-	"TerminalService.List":                  {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"TerminalService.List":                  {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
 	"TerminalService.Resize":                {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},
 	"TerminalService.SendSignal":            {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},
 	"TerminalService.Write":                 {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},
@@ -602,7 +602,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"WorkspaceService.InstallOrUpdateRTK":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"WorkspaceService.IsFabrikRepo":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.IsGitRepo":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.ListRepoDir":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
+	"WorkspaceService.ListRepoDir":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.LiveStatus":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.NormalizeRepoPath":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"WorkspaceService.ProjectOverview":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},

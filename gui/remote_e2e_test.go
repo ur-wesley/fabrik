@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -108,6 +109,12 @@ func startE2EServer(t *testing.T) (*remoteserver.Server, string) {
 // nil disables approval.
 func startE2EHost(t *testing.T, approver remoteserver.Approver) e2eHost {
 	t.Helper()
+	return startE2EHostConfig(t, approver, remoteserver.Config{})
+}
+
+// startE2EHostConfig is startE2EHost with extra server configuration, such as enabling the terminal.
+func startE2EHostConfig(t *testing.T, approver remoteserver.Approver, base remoteserver.Config) e2eHost {
+	t.Helper()
 	isolateEngineState(t)
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
 
@@ -122,7 +129,9 @@ func startE2EHost(t *testing.T, approver remoteserver.Approver) e2eHost {
 	dir := filepath.Join(t.TempDir(), "server")
 	var lastErr error
 	for i := 0; i < 20; i++ {
-		cfg := remoteserver.Config{Addr: freeLoopbackAddr(t), Roots: []string{root}}
+		cfg := base
+		cfg.Addr = freeLoopbackAddr(t)
+		cfg.Roots = []string{root}
 		srv, cleanup, err := startRemoteServer(ctx, core, fan, e2eAppVersion, dir, approver, cfg)
 		if err != nil {
 			lastErr = err
@@ -344,6 +353,111 @@ func TestRemoteE2EDeniedMethod(t *testing.T) {
 	}
 }
 
+// TestRemoteE2EFileAndDirRelativePaths is the regression for opening a cloned repo on a remote server: a
+// relative file or dir argument is confined to the repo as a relative path, not resolved as a project.
+func TestRemoteE2EFileAndDirRelativePaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping remote end-to-end test in short mode")
+	}
+	s := newE2ESession(t)
+
+	repo := filepath.Join(s.root, "relative-project")
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello remote"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := invokeE2E(t, s.conn, "FilesService.ReadRepoFile", repo, "README.md")
+	if err != nil {
+		t.Fatalf("ReadRepoFile(README.md): %v", err)
+	}
+	if !strings.Contains(string(raw), "hello remote") {
+		t.Errorf("ReadRepoFile(README.md) = %s, want the file contents", raw)
+	}
+
+	raw, err = invokeE2E(t, s.conn, "WorkspaceService.ListRepoDir", repo, "sub")
+	if err != nil {
+		t.Fatalf("ListRepoDir(sub): %v", err)
+	}
+	if !strings.Contains(string(raw), `"rel_dir":"sub"`) {
+		t.Errorf("ListRepoDir(sub) = %s, want rel_dir sub", raw)
+	}
+
+	// A relative path may not escape the repo, so the path guard still refuses .. traversal.
+	_, err = invokeE2E(t, s.conn, "FilesService.ReadRepoFile", repo, "../escape")
+	if err == nil || !strings.Contains(err.Error(), "path outside allowed roots") {
+		t.Fatalf("ReadRepoFile(../escape) error = %v, want path outside allowed roots", err)
+	}
+}
+
+// TestRemoteE2ETerminalList covers listing terminals across repos: TerminalService.List("") is allowed by the
+// terminal capability (the empty repo means every repo), and its result is filtered to the device's projects.
+func TestRemoteE2ETerminalList(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping remote end-to-end test in short mode")
+	}
+	approver := &e2eApprover{}
+	host := startE2EHostConfig(t, approver, remoteserver.Config{Terminal: true})
+	repoA := filepath.Join(host.root, "terminal-a")
+	repoB := filepath.Join(host.root, "terminal-b")
+	for _, repo := range []string{repoA, repoB} {
+		if err := os.MkdirAll(repo, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An owner with every project and the terminal capability creates one session in each repo.
+	approver.bind(host.srv, remoteserver.Permissions{AllProjects: true, Caps: remoteserver.AllCapabilities})
+	owner := pairApprovedE2E(t, host.srv, approver)
+	createTerminal := func(repo string) string {
+		t.Helper()
+		raw, err := invokeE2E(t, owner, "TerminalService.Create", map[string]any{
+			"repo_path": repo, "shell_id": "", "title": "e2e", "cols": 80, "rows": 24,
+		})
+		if err != nil {
+			t.Fatalf("TerminalService.Create(%s): %v", repo, err)
+		}
+		var sess struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &sess); err != nil || sess.ID == "" {
+			t.Fatalf("TerminalService.Create(%s) result %s: %v", repo, raw, err)
+		}
+		t.Cleanup(func() { _, _ = invokeE2E(t, owner, "TerminalService.Close", sess.ID) })
+		return sess.ID
+	}
+	sessA := createTerminal(repoA)
+	sessB := createTerminal(repoB)
+
+	// A terminal-capable guest limited to project A sees only project A's session.
+	approver.bind(host.srv, remoteserver.Permissions{
+		AllProjects: false,
+		Projects:    []string{repoA},
+		Caps:        []remoteserver.Capability{remoteserver.CapTerminal},
+	})
+	guest := pairApprovedE2E(t, host.srv, approver)
+	raw, err := invokeE2E(t, guest, "TerminalService.List", "")
+	if err != nil {
+		t.Fatalf("guest TerminalService.List(\"\"): %v", err)
+	}
+	if !strings.Contains(string(raw), sessA) {
+		t.Errorf("guest TerminalService.List does not list its own session %s: %s", sessA, raw)
+	}
+	if strings.Contains(string(raw), sessB) {
+		t.Errorf("guest TerminalService.List lists another project's session %s: %s", sessB, raw)
+	}
+
+	// A device without the terminal capability is still denied, empty repo path or not.
+	approver.bind(host.srv, remoteserver.Permissions{AllProjects: true, Caps: []remoteserver.Capability{remoteserver.CapView}})
+	noTerm := pairApprovedE2E(t, host.srv, approver)
+	_, err = invokeE2E(t, noTerm, "TerminalService.List", "")
+	if err == nil || !strings.Contains(err.Error(), "permission_denied") {
+		t.Fatalf("TerminalService.List without the terminal capability error = %v, want permission_denied", err)
+	}
+}
+
 // e2eApprover allows every pair request with perms, the way the host GUI's Allow button does. It records the
 // six-digit code the host showed, so the test can compare it with the code the guest shows.
 type e2eApprover struct {
@@ -354,12 +468,15 @@ type e2eApprover struct {
 	decideErr error
 }
 
-// bind gives the approver the server it answers for. It runs before any pair request reaches the server.
+// bind gives the approver the server it answers for. It runs before any pair request reaches the server and
+// clears the previous pairing's recorded code, so a test that pairs several devices can bind perms each time.
 func (a *e2eApprover) bind(srv *remoteserver.Server, perms remoteserver.Permissions) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.srv = srv
 	a.perms = perms
+	a.codes = nil
+	a.decideErr = nil
 }
 
 func (a *e2eApprover) PairRequested(req remoteserver.PairApprovalRequest) {
@@ -410,6 +527,16 @@ func approveDeviceE2E(t *testing.T, srv *remoteserver.Server, approver *e2eAppro
 		ServerID:    res.ServerID,
 	}
 	return env, res.Token
+}
+
+// pairApprovedE2E pairs a device through the approval flow with the approver's current permissions and waits
+// until it is connected.
+func pairApprovedE2E(t *testing.T, srv *remoteserver.Server, approver *e2eApprover) *remoteclient.Conn {
+	t.Helper()
+	env, token := approveDeviceE2E(t, srv, approver)
+	conn := dialE2E(t, env, token, &e2eRecorder{})
+	waitConnectedE2E(t, conn)
+	return conn
 }
 
 // e2eJSONFragment is s as it appears inside a JSON string, so raw JSON can be searched for it (Windows paths

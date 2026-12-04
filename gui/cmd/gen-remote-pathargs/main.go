@@ -647,7 +647,7 @@ func inferAccess(f remoteFunc) (accessSpec, bool) {
 func resourceKind(svc string, p wireParam) string {
 	lower := strings.ToLower(p.Name)
 	switch {
-	case p.String && pathParamNames[lower]:
+	case p.String && pathParamNames[lower] && !relativeParamNames[lower]:
 		return "ResPath"
 	case lower == "sessionid":
 		return sessionKinds[svc]
