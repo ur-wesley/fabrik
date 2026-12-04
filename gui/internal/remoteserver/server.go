@@ -54,6 +54,12 @@ type Deps struct {
 	// POST /v1/pair/request answers 501 approval_unavailable. It is set at New, so the approver must exist
 	// before the server does; it may hold a pointer to the server and call DecidePairRequest later.
 	Approver Approver
+	// ConsolePair, when set on a headless server (Approver == nil), is called when a client posts
+	// /v1/pair/request. The server generates a single-use pair code using ConsolePairPreset (defaulting to
+	// work) and passes it to ConsolePair so the operator can read it from server/container logs. The code is
+	// never returned over HTTP and never written to audit.log.
+	ConsolePair       func(req ConsolePairNotice)
+	ConsolePairPreset string // optional: "full", "work", or "view"; empty => defaultPairPermissions()
 }
 
 // now is the server's clock.

@@ -26,7 +26,10 @@ var (
 	ErrApprovalDenied      = errors.New("approval_denied")
 	ErrApprovalExpired     = errors.New("approval_expired")
 	ErrApprovalUnavailable = errors.New("approval_unavailable")
-	ErrApprovalLimited     = errors.New("approval_limited")
+	// ErrApprovalCodeLogged is returned by a headless server that logged a one-time pair code to its console
+	// instead of approving interactively. The user enters that code in the code-entry view.
+	ErrApprovalCodeLogged = errors.New("approval_code_logged")
+	ErrApprovalLimited    = errors.New("approval_limited")
 )
 
 const (
@@ -292,6 +295,15 @@ func postApprovalRequest(ctx context.Context, client *http.Client, endpoint stri
 		}
 		return out, nil
 	case http.StatusNotImplemented:
+		// A headless server logs a fresh code to its console and sets code_logged, so the user can type it
+		// in. Older servers send only approval_unavailable.
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxPairReply))
+		var out struct {
+			CodeLogged bool `json:"code_logged"`
+		}
+		if len(raw) > 0 && json.Unmarshal(raw, &out) == nil && out.CodeLogged {
+			return approvalRequestReply{}, ErrApprovalCodeLogged
+		}
 		return approvalRequestReply{}, ErrApprovalUnavailable
 	case http.StatusTooManyRequests:
 		return approvalRequestReply{}, ErrApprovalLimited

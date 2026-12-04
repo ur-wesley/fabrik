@@ -47,6 +47,7 @@ var (
 	detectTailscaleIP  = remoteserver.DetectTailscaleIP
 	detectAutoListenIP = detectPrimaryPrivateIPv4
 	runProviderLogin   = runProviderLoginCommand
+	sandboxDetected    = inSandbox
 )
 
 // providerNames are the ACP provider CLIs the sandbox installs and logs in.
@@ -280,7 +281,8 @@ func runStart(parent context.Context, args []string) int {
 		log.Printf("flow trigger manager: %v", err)
 	}
 
-	srv, cleanup, err := startRemoteServer(ctx, core, fan, GetAppVersion(), dir, nil, cfg)
+	srv, cleanup, err := startRemoteServer(ctx, core, fan, GetAppVersion(), dir, nil, cfg,
+		consolePairOption(cliOut, consolePairPreset()))
 	if err != nil {
 		shutdownEngine(core, release)
 		return fail(fmt.Errorf("start remote server: %w", err))
@@ -296,13 +298,36 @@ func runStart(parent context.Context, args []string) int {
 	}
 	fmt.Fprintf(cliOut, "Fabrik server listening on %s\n", srv.URL())
 	fmt.Fprintf(cliOut, "Fingerprint: %s\n", srv.Fingerprint())
-	fmt.Fprintln(cliOut, "Run `fabrik-server pair` in another terminal to pair a device.")
+	fmt.Fprintln(cliOut, "Pair requests from discovered machines print a one-time code here; `fabrik-server pair` also works.")
 
 	<-ctx.Done()
 	fmt.Fprintln(cliOut, "shutting down")
 	cleanup()
 	shutdownEngine(core, release)
 	return 0
+}
+
+// consolePairPreset returns the preset a headless console pair grants. A sandbox container takes full so the
+// pairing device unlocks terminal and port forwarding automatically; elsewhere the work preset is enough.
+func consolePairPreset() string {
+	if sandboxDetected() {
+		return "full"
+	}
+	return "work"
+}
+
+// consolePairOption wires a headless server's pair requests to out. The server generates the code; this only
+// prints it, so it never travels back over HTTP or into the audit log.
+func consolePairOption(out io.Writer, preset string) remoteServerOption {
+	return func(deps *remoteserver.Deps) {
+		deps.ConsolePair = func(n remoteserver.ConsolePairNotice) {
+			fmt.Fprintf(out, "[pair] %s (%s) requested pairing:\n", n.DeviceName, n.IP)
+			fmt.Fprintf(out, "[pair] Code:    %s\n", n.Code)
+			fmt.Fprintf(out, "[pair] Expires: %s (single use, preset: %s)\n",
+				n.ExpiresAt.Local().Format(time.DateTime), n.Preset)
+		}
+		deps.ConsolePairPreset = preset
+	}
 }
 
 // shutdownEngine stops the core services, flow triggers and scheduler, then releases the engine lock.

@@ -18,6 +18,10 @@ const (
 	remoteEventMaxAge  = 10 * time.Minute
 )
 
+// remoteServerOption adjusts a remote server's Deps before it is built. GUI hosts pass none, so their pair
+// requests are answered by an Approver; a headless server passes one that logs codes to its console.
+type remoteServerOption func(*remoteserver.Deps)
+
 // startRemoteServer serves the remote API for core over TLS, state in dir.
 // The server's broadcaster is added to fan so every engine event reaches
 // remote clients. The returned cleanup removes the broadcaster and closes the
@@ -30,6 +34,7 @@ func startRemoteServer(
 	appVersion, dir string,
 	approver remoteserver.Approver,
 	cfg remoteserver.Config,
+	opts ...remoteServerOption,
 ) (*remoteserver.Server, func(), error) {
 	if err := validateSharedRoots(cfg.Roots); err != nil {
 		return nil, nil, err
@@ -56,7 +61,7 @@ func startRemoteServer(
 		}
 		return port
 	}
-	srv, err := remoteserver.New(dir, cfg, remoteserver.Deps{
+	deps := remoteserver.Deps{
 		Dispatcher:    remoteserver.NewDispatcher(buildRemoteServiceMap(core, appVersion, cfg, listenPort), remoteDeniedMethods),
 		Broadcaster:   bc,
 		PathArgs:      remotePathArgs,
@@ -66,7 +71,11 @@ func startRemoteServer(
 		ResultFilters: remoteResultFilters,
 		EventScoper:   remoteEventScope(resolver),
 		Approver:      approver,
-	})
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	srv, err := remoteserver.New(dir, cfg, deps)
 	if err != nil {
 		removeFan()
 		return nil, nil, err

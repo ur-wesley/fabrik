@@ -495,6 +495,46 @@ func TestServerCLIPairDefaultsToWork(t *testing.T) {
 	}
 }
 
+// TestConsolePairPresetAndMessage checks the headless preset choice (full in a sandbox, work elsewhere) and the
+// exact console lines the operator reads.
+func TestConsolePairPresetAndMessage(t *testing.T) {
+	prev := sandboxDetected
+	t.Cleanup(func() { sandboxDetected = prev })
+	for _, tc := range []struct {
+		sandbox bool
+		preset  string
+	}{{true, "full"}, {false, "work"}} {
+		sandboxDetected = func() bool { return tc.sandbox }
+		if got := consolePairPreset(); got != tc.preset {
+			t.Errorf("consolePairPreset(sandbox=%v) = %q, want %q", tc.sandbox, got, tc.preset)
+		}
+	}
+
+	var buf bytes.Buffer
+	opt := consolePairOption(&buf, "full")
+	var deps remoteserver.Deps
+	opt(&deps)
+	if deps.ConsolePair == nil || deps.ConsolePairPreset != "full" {
+		t.Fatalf("consolePairOption set ConsolePair=%v preset=%q, want a func and full",
+			deps.ConsolePair != nil, deps.ConsolePairPreset)
+	}
+	expires := time.Date(2026, 12, 1, 12, 10, 0, 0, time.UTC)
+	deps.ConsolePair(remoteserver.ConsolePairNotice{
+		DeviceName: "fabrik-vps",
+		DeviceID:   "dev-1",
+		IP:         "100.64.0.7",
+		Code:       "fbk-abc",
+		Preset:     "full",
+		ExpiresAt:  expires,
+	})
+	want := "[pair] fabrik-vps (100.64.0.7) requested pairing:\n" +
+		"[pair] Code:    fbk-abc\n" +
+		"[pair] Expires: " + expires.Local().Format(time.DateTime) + " (single use, preset: full)\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("console pair output =\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestServerCLIPairRejectsUnknownPreset(t *testing.T) {
 	dir := setupServerCLI(t)
 	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {

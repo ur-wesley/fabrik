@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -381,6 +382,94 @@ func TestApprovalUnavailableHeadless(t *testing.T) {
 	})
 	if resp.StatusCode != http.StatusNotImplemented || !strings.Contains(string(body), "approval_unavailable") {
 		t.Fatalf("headless request = %d %s, want 501 approval_unavailable", resp.StatusCode, body)
+	}
+}
+
+// consolePairDeps is approvalDeps for a headless server that logs pair codes through notices.
+func consolePairDeps(notices chan<- ConsolePairNotice, preset string) Deps {
+	deps := approvalDeps(nil, nil)
+	deps.ConsolePair = func(n ConsolePairNotice) { notices <- n }
+	deps.ConsolePairPreset = preset
+	return deps
+}
+
+// startConsolePair posts a /v1/pair/request for a headless server.
+func (ts *testServer) startConsolePair(deviceID string) (*http.Response, []byte) {
+	return ts.postJSON("/v1/pair/request", map[string]string{
+		"device_name":  "Phone",
+		"device_id":    deviceID,
+		"client_nonce": hex.EncodeToString(seqNonce(0x00)),
+	})
+}
+
+// TestConsolePairLogsCodeOnHeadless checks that a headless server with ConsolePair set issues a fresh code to
+// the console, replies 501 with code_logged, keeps the code out of the HTTP reply and the audit log, and lets
+// the code redeem a device with the configured preset.
+func TestConsolePairLogsCodeOnHeadless(t *testing.T) {
+	notices := make(chan ConsolePairNotice, 1)
+	ts := startTestServerWith(t, nil, consolePairDeps(notices, "view"))
+	resp, body := ts.startConsolePair("console-dev")
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("console pair status = %d, want 501: %s", resp.StatusCode, body)
+	}
+	var reply map[string]any
+	if err := json.Unmarshal(body, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply["error"] != approvalUnavailable || reply["code_logged"] != true {
+		t.Fatalf("reply = %v, want approval_unavailable with code_logged", reply)
+	}
+
+	var notice ConsolePairNotice
+	select {
+	case notice = <-notices:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ConsolePair was not called")
+	}
+	if !strings.HasPrefix(notice.Code, "fbk-") || notice.Preset != "view" ||
+		notice.DeviceName != "Phone" || notice.DeviceID != "console-dev" || notice.IP != "127.0.0.1" {
+		t.Fatalf("notice = %+v", notice)
+	}
+	if strings.Contains(string(body), notice.Code) {
+		t.Fatal("HTTP reply leaked the pair code")
+	}
+	log := ts.auditLog()
+	if strings.Contains(log, notice.Code) {
+		t.Fatal("audit log leaked the pair code")
+	}
+	if !strings.Contains(log, `"event":"pair_code_requested"`) {
+		t.Fatal("audit missing pair_code_requested")
+	}
+
+	resp, body = ts.postPair(proofBody(notice.Code, ts.srv.Fingerprint(), "Phone", "console-dev"))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem status = %d: %s", resp.StatusCode, body)
+	}
+	var out pairResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Device.Permissions.Preset != "view" {
+		t.Fatalf("redeemed preset = %q, want view", out.Device.Permissions.Preset)
+	}
+}
+
+// TestConsolePairRateLimited checks that the per-IP request limiter also guards console pairing, so an
+// unauthenticated peer cannot flood stdout or pending-pairs.json.
+func TestConsolePairRateLimited(t *testing.T) {
+	notices := make(chan ConsolePairNotice, 8)
+	ts := startTestServerWith(t, nil, consolePairDeps(notices, "work"))
+	for i := 0; i < maxApprovalRequestsPerIP; i++ {
+		resp, _ := ts.startConsolePair(fmt.Sprintf("console-dev-%d", i))
+		if resp.StatusCode != http.StatusNotImplemented {
+			t.Fatalf("console pair %d = %d, want 501", i+1, resp.StatusCode)
+		}
+	}
+	if resp, _ := ts.startConsolePair("console-dev-over"); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("console pair over the limit = %d, want 429", resp.StatusCode)
+	}
+	if got := len(notices); got != maxApprovalRequestsPerIP {
+		t.Fatalf("ConsolePair calls = %d, want %d", got, maxApprovalRequestsPerIP)
 	}
 }
 

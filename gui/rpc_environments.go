@@ -621,8 +621,9 @@ func (s *EnvironmentService) StartPairRequest(baseURL, name string) (PairRequest
 }
 
 // AwaitPairRequest blocks until the server approves or denies the request, then stores and connects the
-// environment exactly as Add does. Errors are "approval_denied", "approval_expired", "approval_unavailable" or
-// "pair_canceled" (after CancelPairRequest). Each request can be awaited once.
+// environment exactly as Add does. Errors are "approval_denied", "approval_expired", "approval_unavailable",
+// "approval_code_logged" (after StartPairRequest on a headless server) or "pair_canceled" (after
+// CancelPairRequest). Each request can be awaited once.
 func (s *EnvironmentService) AwaitPairRequest(requestID string) (EnvironmentView, error) {
 	s.pairMu.Lock()
 	s.sweepPairsLocked(s.deps.now())

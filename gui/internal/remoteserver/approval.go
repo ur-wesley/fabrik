@@ -73,6 +73,18 @@ type Approver interface {
 	PairRequestClosed(id string)
 }
 
+// ConsolePairNotice is what a headless server hands to Deps.ConsolePair when a client asks to pair without an
+// Approver. Code is a fresh single-use pair code: it is shown only on the server's console, never sent back to
+// the client and never written to the audit log.
+type ConsolePairNotice struct {
+	DeviceName string
+	DeviceID   string
+	IP         string
+	Code       string
+	Preset     string
+	ExpiresAt  time.Time
+}
+
 // pairApproval is one pair request. Fields after done are guarded by approvalState.mu.
 type pairApproval struct {
 	req    PairApprovalRequest
@@ -150,7 +162,11 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	approver := s.deps.Approver
 	if !approverAvailable(approver) {
-		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": approvalUnavailable})
+		if s.deps.ConsolePair == nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": approvalUnavailable})
+			return
+		}
+		s.handleConsolePairRequest(w, r, ip, s.deps.ConsolePair)
 		return
 	}
 	now := s.now()
@@ -212,6 +228,83 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 	go s.watchApproval(ap, approver)
 
 	writeJSON(w, http.StatusOK, pairRequestReply{RequestID: reqID, ServerNonce: hex.EncodeToString(serverNonce)})
+}
+
+// handleConsolePairRequest answers a headless server's POST /v1/pair/request: it validates and rate-limits the
+// request, issues a fresh single-use pair code and hands it to consolePair so the operator can read it from the
+// server's logs. The code is never returned over HTTP and never written to the audit log. The reply is a 501
+// approval_unavailable with code_logged, so older clients fall back to code entry and new ones say where the
+// code was logged.
+func (s *Server) handleConsolePairRequest(
+	w http.ResponseWriter,
+	r *http.Request,
+	ip string,
+	consolePair func(ConsolePairNotice),
+) {
+	now := s.now()
+	if s.pairs.IPBlocked(ip, now) {
+		s.failPair(w, ip, http.StatusTooManyRequests)
+		return
+	}
+	if !s.allowApprovalRequest(ip, now) {
+		s.failPair(w, ip, http.StatusTooManyRequests)
+		return
+	}
+	setPairReadDeadline(w)
+	r.Body = http.MaxBytesReader(w, r.Body, maxPairBodyBytes)
+	var body pairRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		status := http.StatusBadRequest
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		s.refuseMalformed(w, ip, status)
+		return
+	}
+
+	name, err := normalizeDeviceName(body.DeviceName)
+	if err == nil {
+		err = validateDeviceID(body.DeviceID)
+	}
+	if err != nil {
+		s.refuseMalformed(w, ip, pairErrorStatus(err))
+		return
+	}
+	perms := defaultPairPermissions()
+	if preset := s.deps.ConsolePairPreset; preset != "" {
+		if p, perr := PresetPermissions(preset); perr == nil {
+			perms = p
+		}
+	}
+	code, expires, err := s.pairs.Create(now, perms)
+	if err != nil {
+		s.failPair(w, ip, http.StatusInternalServerError)
+		return
+	}
+	consolePair(ConsolePairNotice{
+		DeviceName: name,
+		DeviceID:   body.DeviceID,
+		IP:         ip,
+		Code:       code,
+		Preset:     perms.Preset,
+		ExpiresAt:  expires,
+	})
+	s.audit.Log("pair_code_requested", map[string]any{
+		"ip": ip, "device_id": body.DeviceID, "device_name": name,
+	})
+	writeJSON(w, http.StatusNotImplemented, map[string]any{
+		"error": approvalUnavailable, "code_logged": true,
+	})
+}
+
+// allowApprovalRequest enforces the per-IP pair-request rate limit and records the attempt when it passes. It
+// is the limiter admitApproval applies, exposed for the console-pair path, which opens no pending approval.
+func (s *Server) allowApprovalRequest(ip string, now time.Time) bool {
+	st := &s.approvals
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.admitRequestLocked(ip, now)
 }
 
 // handlePairPoll long-polls GET /v1/pair/request/{id}. It answers as soon as the request is decided, expires or
@@ -330,20 +423,9 @@ func (s *Server) admitApproval(req PairApprovalRequest, now time.Time) (*pairApp
 	if st.requests == nil {
 		st.requests = make(map[string][]time.Time)
 	}
-	cutoff := now.Add(-approvalRateWindow)
-	for ip, times := range st.requests {
-		kept := pruneTimes(times, cutoff)
-		if len(kept) == 0 {
-			delete(st.requests, ip)
-		} else {
-			st.requests[ip] = kept
-		}
-	}
-	recent := st.requests[req.IP]
-	if len(recent) >= maxApprovalRequestsPerIP {
+	if !st.admitRequestLocked(req.IP, now) {
 		return nil, errApprovalLimited
 	}
-	st.requests[req.IP] = append(recent, now)
 
 	for id, until := range st.denied {
 		if !now.Before(until) {
@@ -369,6 +451,28 @@ func (s *Server) admitApproval(req PairApprovalRequest, now time.Time) (*pairApp
 	ap := &pairApproval{req: req, status: approvalPending, done: make(chan struct{})}
 	st.pending[req.ID] = ap
 	return ap, nil
+}
+
+// admitRequestLocked enforces the per-IP pair-request rate limit, recording the attempt when it passes. A
+// request that passes counts toward the limit, valid or not. Caller holds st.mu.
+func (st *approvalState) admitRequestLocked(ip string, now time.Time) bool {
+	if st.requests == nil {
+		st.requests = make(map[string][]time.Time)
+	}
+	cutoff := now.Add(-approvalRateWindow)
+	for key, times := range st.requests {
+		kept := pruneTimes(times, cutoff)
+		if len(kept) == 0 {
+			delete(st.requests, key)
+		} else {
+			st.requests[key] = kept
+		}
+	}
+	if len(st.requests[ip]) >= maxApprovalRequestsPerIP {
+		return false
+	}
+	st.requests[ip] = append(st.requests[ip], now)
+	return true
 }
 
 // deviceNameFor returns the name of the paired device with id, or "" when none has it.

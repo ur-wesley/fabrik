@@ -10,6 +10,7 @@ import { EnvironmentService } from '../../lib/api/services.gen';
 /** Why an approval did not add an environment. "canceled" is what the user chose; it is not an error. */
 export type ApprovalFailure =
   | 'unavailable'
+  | 'code_logged'
   | 'denied'
   | 'expired'
   | 'limited'
@@ -37,9 +38,10 @@ export type ApprovalStart =
 
 /** The messages shown for each failure. "unavailable" has its own copy in the code-entry view. */
 export const APPROVAL_MESSAGES: Readonly<
-  Record<'unavailable' | 'denied' | 'expired' | 'limited', string>
+  Record<'unavailable' | 'code_logged' | 'denied' | 'expired' | 'limited', string>
 > = {
   unavailable: "This machine can't approve requests. Enter a pair code from fabrik-server pair.",
+  code_logged: 'A pair code was logged to the server console. Enter it below.',
   denied: 'Request denied',
   expired: 'Request expired — try again',
   limited: 'Too many requests — wait a few minutes',
@@ -51,6 +53,9 @@ export function classifyApprovalError(error: unknown): {
   message: string;
 } {
   const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('approval_code_logged')) {
+    return { reason: 'code_logged', message };
+  }
   if (message.includes('approval_unavailable')) {
     return { reason: 'unavailable', message };
   }

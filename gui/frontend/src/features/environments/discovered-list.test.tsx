@@ -131,20 +131,30 @@ describe('DiscoveredList', () => {
     }
   });
 
-  it('Pair without approval goes to code entry and adds with AddWithCode', async () => {
+  it('Pair on a discovered headless server calls StartPairRequest and enters the console-logged code', async () => {
     stubSearch([
-      server({ server_id: 'srv-a', name: 'Office', address: '192.168.1.20:7420', approval: false }),
+      server({
+        server_id: 'srv-vps',
+        name: 'fabrik-vps',
+        address: '100.64.0.7:7420',
+        approval: false,
+      }),
     ]);
-    const startRequest = spyOn(EnvironmentService, 'StartPairRequest');
+    const startRequest = spyOn(EnvironmentService, 'StartPairRequest').mockImplementation(() =>
+      rejectedCall(new Error('approval_code_logged')),
+    );
     const add = spyOn(EnvironmentService, 'AddWithCode').mockImplementation(() =>
-      resolvedCall(envView({ id: 'office', name: 'Office' })),
+      resolvedCall(envView({ id: 'vps', name: 'fabrik-vps' })),
     );
     const { host, dispose } = mountList();
     try {
       await flush();
       buttonWithText(host, 'Pair')?.click();
       await flush();
-      expect(startRequest).not.toHaveBeenCalled();
+      expect(startRequest).toHaveBeenCalledWith('https://100.64.0.7:7420', 'fabrik-vps');
+      expect(host.textContent).toContain(
+        'A pair code was logged to the server console. Enter it below.',
+      );
       const code = host.querySelector<HTMLInputElement>('input[aria-label="Pair code"]');
       if (code === null) {
         throw new Error('pair code input missing');
@@ -153,13 +163,13 @@ describe('DiscoveredList', () => {
       code.dispatchEvent(new Event('input', { bubbles: true }));
       buttonWithText(host, 'Add environment')?.click();
       await flush();
-      expect(add).toHaveBeenCalledWith('192.168.1.20:7420', '482913', 'Office');
+      expect(add).toHaveBeenCalledWith('100.64.0.7:7420', '482913', 'fabrik-vps');
     } finally {
       dispose();
     }
   });
 
-  it('falls back to code entry when the server cannot approve', async () => {
+  it('falls back to code entry with the fabrik-server pair message on approval_unavailable', async () => {
     stubSearch([server({ server_id: 'srv-a', name: 'Office', address: '192.168.1.20:7420' })]);
     spyOn(EnvironmentService, 'StartPairRequest').mockImplementation(() =>
       rejectedCall(new Error('approval_unavailable')),
@@ -169,6 +179,9 @@ describe('DiscoveredList', () => {
       await flush();
       buttonWithText(host, 'Pair')?.click();
       await flush();
+      expect(host.textContent).toContain(
+        "This machine can't approve requests. Enter a pair code from fabrik-server pair.",
+      );
       expect(host.querySelector('input[aria-label="Pair code"]')).not.toBeNull();
     } finally {
       dispose();

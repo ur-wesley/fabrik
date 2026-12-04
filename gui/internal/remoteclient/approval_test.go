@@ -136,6 +136,32 @@ func TestApprovalUnavailableWithoutApprover(t *testing.T) {
 	}
 }
 
+// TestApprovalCodeLoggedHeadless checks that a 501 carrying code_logged maps to ErrApprovalCodeLogged, which
+// tells the user to read the code from the server console. A 501 without it still means approval_unavailable.
+func TestApprovalCodeLoggedHeadless(t *testing.T) {
+	base := startFakeTLSServer(t, &tls.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte(`{"error":"approval_unavailable","code_logged":true}`))
+	}))
+	ctx := approvalTestCtx(t)
+
+	_, err := StartApproval(ctx, base, "Laptop", "dev-code-logged-1")
+	if !errors.Is(err, ErrApprovalCodeLogged) {
+		t.Fatalf("StartApproval err = %v, want ErrApprovalCodeLogged", err)
+	}
+
+	legacy := startFakeTLSServer(t, &tls.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte(`{"error":"approval_unavailable"}`))
+	}))
+	_, err = StartApproval(ctx, legacy, "Laptop", "dev-code-logged-2")
+	if !errors.Is(err, ErrApprovalUnavailable) {
+		t.Fatalf("legacy 501 err = %v, want ErrApprovalUnavailable", err)
+	}
+}
+
 // TestApprovalMITMCodesDiffer puts a TLS relay with its own certificate between client and server. The
 // client pins the relay, so its code is computed over the relay's fingerprint and cannot match the code
 // the server shows the user.

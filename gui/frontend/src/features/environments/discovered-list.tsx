@@ -24,7 +24,6 @@ const SEARCHING_MS = 5000;
 const DISCOVERY_REFRESH_MS = 5 * 60 * 1000;
 const NO_MACHINES_TEXT =
   'No Fabrik machines found. Make sure sharing is on and UDP 7421 is allowed.';
-const CODE_MESSAGE = 'Enter a pair code from fabrik-server pair on that machine.';
 const CONFLICT_TEXT = 'Several machines claim this identity';
 
 /** The one pairing in progress: waiting for the server's decision, or typing a pair code. */
@@ -221,7 +220,7 @@ export function DiscoveredList(props: DiscoveredListProps): JSX.Element {
     void store.refresh();
   };
 
-  /** Shows a failed approval. "unavailable" moves to code entry; "canceled" is silent. */
+  /** Shows a failed approval. A missing or console-logged code moves to code entry; "canceled" is silent. */
   const approvalFailed = (
     server: DiscoveredServer,
     reason: ApprovalFailure,
@@ -229,6 +228,10 @@ export function DiscoveredList(props: DiscoveredListProps): JSX.Element {
   ): void => {
     if (reason === 'canceled') {
       setPairing(null);
+      return;
+    }
+    if (reason === 'code_logged') {
+      setPairing({ kind: 'code', server, message: APPROVAL_MESSAGES.code_logged });
       return;
     }
     if (reason === 'unavailable') {
@@ -242,10 +245,6 @@ export function DiscoveredList(props: DiscoveredListProps): JSX.Element {
   const pair = async (server: DiscoveredServer): Promise<void> => {
     cancelPairing();
     setNotice(null);
-    if (!server.approval) {
-      setPairing({ kind: 'code', server, message: CODE_MESSAGE });
-      return;
-    }
     const start = await startApprovalFlow(`https://${server.address}`, server.name);
     if (!start.ok) {
       approvalFailed(server, start.reason, start.message);
