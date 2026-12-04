@@ -57,6 +57,8 @@ type App struct {
 	Environments *EnvironmentService
 	Share        *ShareService
 	Files        *FilesService
+	// PortForward owns remote port forwards; it is local-only and never part of the remote service map.
+	PortForward *PortForwardService
 	// deepLinks holds fabrik:// links until the frontend is ready and shows the main window for each.
 	deepLinks *deepLinkQueue
 }
@@ -111,6 +113,8 @@ func NewApp(emitter events.Emitter) *App {
 		Files:           core.Files,
 		GuiState:        newGuiStateService(hub),
 	}
+	a.PortForward = newPortForwardService(envs, a.Desktop, ui)
+	envs.setOnEnvTeardown(a.PortForward.stopEnv)
 	a.Share = newShareService(shareDeps{
 		ctx:            ctx,
 		core:           core,
@@ -214,6 +218,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.Home),
 		application.NewService(a.GuiState),
 		application.NewService(a.Environments),
+		application.NewService(a.PortForward),
 		application.NewService(a.Share),
 		application.NewService(a.Files),
 	}
@@ -382,6 +387,9 @@ func (a *App) Shutdown() {
 		a.cancel()
 	}
 	a.notifier.Shutdown()
+	if a.PortForward != nil {
+		a.PortForward.shutdown()
+	}
 	a.Environments.shutdown()
 	if a.Share != nil {
 		a.Share.shutdown()

@@ -63,7 +63,7 @@ describe('DevicePermissionsDialog', () => {
     await resetEnvRuntimeForTest();
   });
 
-  it('renders the preset radio and eight capability toggles, with View on and locked', async () => {
+  it('renders the preset radio and nine capability toggles, with View on and locked', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const dispose = render(
@@ -75,7 +75,7 @@ describe('DevicePermissionsDialog', () => {
       for (const value of ['full', 'work', 'view']) {
         expect(radio(value)).toBeDefined();
       }
-      expect(switches()).toHaveLength(8);
+      expect(switches()).toHaveLength(9);
       const view = switches()[0];
       expect(view?.checked).toBe(true);
       expect(view?.disabled).toBe(true);
@@ -98,6 +98,7 @@ describe('DevicePermissionsDialog', () => {
       await flush();
       expect(switches().map((s) => s.checked)).toEqual([
         true,
+        false,
         false,
         false,
         false,

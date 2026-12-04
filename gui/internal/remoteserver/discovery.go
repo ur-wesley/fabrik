@@ -240,14 +240,23 @@ func (l *replyLimiter) prune(cutoff time.Time) {
 }
 
 // discoveryReplyFor returns the reply builder for a server whose TCP listener is tcp. Every field is fixed
-// once the server is created, so the builder reads no mutable state and needs no lock.
+// once the server is created, so the builder reads no mutable state and needs no lock. An advertise address
+// replaces the listener host and port, so a bridge-mode container reports its reachable Tailscale/LAN address.
 func (s *Server) discoveryReplyFor(tcp *net.TCPAddr) func() DiscoveryReply {
 	host := ""
-	if !tcp.IP.IsUnspecified() {
+	port := tcp.Port
+	if s.cfg.AdvertiseAddr != "" {
+		adv := resolveAdvertiseAddr(s.cfg.AdvertiseAddr, tcp.String())
+		if h, p, err := net.SplitHostPort(adv); err == nil {
+			host = h
+			if n, err := strconv.Atoi(p); err == nil {
+				port = n
+			}
+		}
+	} else if !tcp.IP.IsUnspecified() {
 		host = tcp.IP.String()
 	}
 	name, _ := os.Hostname()
-	port := tcp.Port
 	return func() DiscoveryReply {
 		return DiscoveryReply{
 			ServerID:    s.serverID,

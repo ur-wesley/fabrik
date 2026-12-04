@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ur-wesley/fabrik/gui/internal/events"
@@ -32,11 +35,29 @@ func startRemoteServer(
 		return nil, nil, err
 	}
 	bc := remoteserver.NewBroadcaster(remoteEventBacklog, remoteEventMaxAge)
-	removeFan := fan.Add(remoteEventSink(bc, cfg.Terminal))
+	removeFan := fan.Add(remoteEventSink(bc, cfg.Terminal, cfg.PortForwardEnabled()))
 
 	resolver := newAccessResolver(core)
+	// srvPtr bridges the dispatcher built before the server exists to the listener the server opens.
+	// The getter returns 0 until Start binds the TCP port, so ServerInfoService never excludes a stale port.
+	var srvPtr atomic.Pointer[remoteserver.Server]
+	listenPort := func() int {
+		s := srvPtr.Load()
+		if s == nil {
+			return 0
+		}
+		_, portStr, err := net.SplitHostPort(s.Addr())
+		if err != nil {
+			return 0
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil {
+			return 0
+		}
+		return port
+	}
 	srv, err := remoteserver.New(dir, cfg, remoteserver.Deps{
-		Dispatcher:    remoteserver.NewDispatcher(buildRemoteServiceMap(core, appVersion, cfg), remoteDeniedMethods),
+		Dispatcher:    remoteserver.NewDispatcher(buildRemoteServiceMap(core, appVersion, cfg, listenPort), remoteDeniedMethods),
 		Broadcaster:   bc,
 		PathArgs:      remotePathArgs,
 		AppVersion:    appVersion,
@@ -50,6 +71,7 @@ func startRemoteServer(
 		removeFan()
 		return nil, nil, err
 	}
+	srvPtr.Store(srv)
 	if err := srv.Start(ctx); err != nil {
 		removeFan()
 		_ = srv.Close()
@@ -67,23 +89,33 @@ func startRemoteServer(
 }
 
 // buildRemoteServiceMap returns the services a remote server dispatches. ServerInfoService is
-// added here rather than in remoteServiceMap because only the remote server serves it.
-func buildRemoteServiceMap(core *coreServices, appVersion string, cfg remoteserver.Config) map[string]any {
+// added here rather than in remoteServiceMap because only the remote server serves it. listenPort
+// reports the server's bound port once Start runs; nil is safe for tests.
+func buildRemoteServiceMap(
+	core *coreServices,
+	appVersion string,
+	cfg remoteserver.Config,
+	listenPort func() int,
+) map[string]any {
 	svcs := core.remoteServiceMap(cfg.Terminal)
-	svcs["ServerInfoService"] = newServerInfoService(cfg.Roots, cfg.Terminal, appVersion)
+	svcs["ServerInfoService"] = newServerInfoService(
+		cfg.Roots, cfg.Terminal, cfg.PortForwardEnabled(), appVersion, listenPort,
+	)
 	return svcs
 }
 
 // remoteEventSink is the sink the remote broadcaster receives. Host-local events
 // (launcher, desktop, gui, quickreach) are always dropped, and when Terminal is off,
 // terminal events are dropped too so terminal output never reaches paired devices.
-func remoteEventSink(bc *remoteserver.Broadcaster, terminal bool) events.Emitter {
-	return remoteSinkFilter{next: bc, terminal: terminal}
+// When port forwarding is off, remote-ports-changed is dropped as well.
+func remoteEventSink(bc *remoteserver.Broadcaster, terminal, portForward bool) events.Emitter {
+	return remoteSinkFilter{next: bc, terminal: terminal, portForward: portForward}
 }
 
 type remoteSinkFilter struct {
-	next     events.Emitter
-	terminal bool
+	next        events.Emitter
+	terminal    bool
+	portForward bool
 }
 
 func (f remoteSinkFilter) Emit(name string, data any) {
@@ -93,6 +125,9 @@ func (f remoteSinkFilter) Emit(name string, data any) {
 		}
 	}
 	if !f.terminal && strings.HasPrefix(name, "terminal-") {
+		return
+	}
+	if !f.portForward && name == remoteserver.RemotePortsChangedEvent {
 		return
 	}
 	f.next.Emit(name, data)

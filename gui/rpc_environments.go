@@ -152,6 +152,11 @@ type EnvironmentService struct {
 	gens    map[string]*envGen
 	states  map[string]envState
 
+	// teardownMu guards onTeardown, the hook that drops env-scoped resources when an environment is forgotten
+	// or revoked.
+	teardownMu sync.Mutex
+	onTeardown func(string)
+
 	pairMu sync.Mutex
 	pairs  map[string]*envPairRequest
 	// closed is set by shutdown. Guarded by pairMu.
@@ -192,6 +197,25 @@ func newEnvironmentService(deps environmentDeps) (*EnvironmentService, error) {
 		states: map[string]envState{},
 		pairs:  map[string]*envPairRequest{},
 	}, nil
+}
+
+// setOnEnvTeardown registers a hook that drops environment-scoped resources (currently port forwards) when an
+// environment is forgotten or the server reports it revoked.
+func (s *EnvironmentService) setOnEnvTeardown(fn func(string)) {
+	s.teardownMu.Lock()
+	s.onTeardown = fn
+	s.teardownMu.Unlock()
+}
+
+// teardownEnv informs the teardown hook that envID's resources must be dropped. It never blocks the caller on
+// the hook's own work beyond the hook's execution.
+func (s *EnvironmentService) teardownEnv(envID string) {
+	s.teardownMu.Lock()
+	fn := s.onTeardown
+	s.teardownMu.Unlock()
+	if fn != nil {
+		fn(envID)
+	}
 }
 
 // startApprovalProd adapts remoteclient.StartApproval to pendingPair without a typed nil on failure.
@@ -721,6 +745,7 @@ func (s *EnvironmentService) Forget(id string) error {
 	delete(s.states, id)
 	s.mu.Unlock()
 
+	s.teardownEnv(id)
 	return errors.Join(tokenErr, storeErr)
 }
 
@@ -732,6 +757,26 @@ func (s *EnvironmentService) SetActive(id string) error {
 // Active returns the active environment ID, or "local".
 func (s *EnvironmentService) Active() string {
 	return s.deps.store.Active()
+}
+
+// credentials resolves the stored environment and its device token inside Go. The token never crosses the
+// webview boundary.
+func (s *EnvironmentService) credentials(envID string) (remoteclient.Environment, string, error) {
+	if envID == remoteclient.LocalEnvID {
+		return remoteclient.Environment{}, "", errEnvLocal
+	}
+	env, ok := s.deps.store.Get(envID)
+	if !ok {
+		return remoteclient.Environment{}, "", remoteclient.ErrEnvNotFound
+	}
+	token, err := s.deps.tokens.Get(envID)
+	if err != nil {
+		if errors.Is(err, remoteclient.ErrTokenNotFound) {
+			return remoteclient.Environment{}, "", errors.New(envMissingCredsMsg)
+		}
+		return remoteclient.Environment{}, "", fmt.Errorf("read device token: %w", err)
+	}
+	return env, token, nil
 }
 
 // Invoke calls a method on a remote environment and returns the raw JSON result.
@@ -787,6 +832,9 @@ func (s *EnvironmentService) connect(env remoteclient.Environment, token string)
 		func(st remoteclient.Status, detail string) {
 			if s.live(id, gen) {
 				s.setStatus(id, string(st), detail)
+				if st == remoteclient.StatusRevoked {
+					s.teardownEnv(id)
+				}
 			}
 		},
 		func() { s.handleResync(id, gen) },

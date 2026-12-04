@@ -12,7 +12,7 @@ const WORK_CAPS = [
 ];
 
 describe('permission presets', () => {
-  it('lists the eight capabilities with their labels and hints', () => {
+  it('lists the nine capabilities with their labels and hints', () => {
     expect(CAPABILITIES.map((cap) => cap.label)).toEqual([
       'View',
       'Chat with agents',
@@ -22,6 +22,7 @@ describe('permission presets', () => {
       'Terminal',
       'Add projects',
       'Machine setup',
+      'Port forwarding',
     ]);
     for (const cap of CAPABILITIES) {
       expect(cap.hint.length).toBeGreaterThan(0);
@@ -39,6 +40,12 @@ describe('permission presets', () => {
     expect(presetCaps('full')).toHaveLength(CAPABILITIES.length);
   });
 
+  it('includes port forwarding in the full preset but not in work or view', () => {
+    expect(presetCaps('full')).toContain(Capability.CapPortForward);
+    expect(presetCaps('work')).not.toContain(Capability.CapPortForward);
+    expect(presetCaps('view')).not.toContain(Capability.CapPortForward);
+  });
+
   it('recognises each preset from its capabilities when all projects are shared', () => {
     expect(presetOf(presetCaps('full'), true)).toBe('full');
     expect(presetOf(presetCaps('work'), true)).toBe('work');
@@ -52,6 +59,7 @@ describe('permission presets', () => {
 
   it('reports custom when capabilities match no preset', () => {
     expect(presetOf([Capability.CapView, Capability.CapTerminal], true)).toBe('custom');
+    expect(presetOf([Capability.CapView, Capability.CapPortForward], true)).toBe('custom');
     expect(presetOf(WORK_CAPS.slice(1), true)).toBe('work');
   });
 

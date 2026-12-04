@@ -158,6 +158,29 @@ describe('ShareSettingsPane', () => {
     }
   });
 
+  it('turns port forwarding off through SetSharePortForward', async () => {
+    stubShareReads(shareStateView({ enabled: true, running: true, port_forward: true }));
+    const setPortForward = spyOn(ShareService, 'SetSharePortForward').mockImplementation(() =>
+      resolvedCall(shareStateView({ enabled: true, running: true, port_forward: false })),
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ShareSettingsPane />, host);
+    try {
+      await flush();
+      const toggle = host.querySelector<HTMLElement>('[aria-label="Allow port forwarding"]');
+      if (toggle === null) {
+        throw new Error('port forwarding switch missing');
+      }
+      toggle.click();
+      await flush();
+      expect(setPortForward).toHaveBeenCalledWith(false);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   it('turns discovery off through SetShareDiscovery', async () => {
     stubShareReads(
       shareStateView({ enabled: true, running: true, discovery: true, discovery_active: true }),

@@ -152,6 +152,20 @@ func TestAuthorizeTerminalCeiling(t *testing.T) {
 	wantDenied(t, err, "permission_denied: capability terminal")
 }
 
+func TestAuthorizePortForwardCeiling(t *testing.T) {
+	fx := newAuthFixture(t)
+	off := false
+	fx.cfg.PortForward = &off
+	acc := MethodAccess{Cap: CapPortForward, Scope: ScopeGlobal}
+	err := authorize(fullPerms(t), fx.cfg, fx.guard, acc, nil, fx.res)
+	wantDenied(t, err, "permission_denied: capability port_forward")
+
+	fx.cfg.PortForward = nil
+	if err := authorize(fullPerms(t), fx.cfg, fx.guard, acc, nil, fx.res); err != nil {
+		t.Fatalf("port-forward call denied with the ceiling on: %v", err)
+	}
+}
+
 func TestAuthorizeProjectOutsideScope(t *testing.T) {
 	fx := newAuthFixture(t)
 	acc := MethodAccess{Cap: CapView, Scope: ScopeResource, Resources: []ResourceArg{{Index: 0, Kind: ResBoard}}}

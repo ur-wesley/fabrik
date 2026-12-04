@@ -30,7 +30,7 @@ func TestSuggestDirectoriesEmptyInputListsRoots(t *testing.T) {
 	r2 := filepath.Join(t.TempDir(), "two")
 	mkdirs(t, r1, "inside")
 	mkdirs(t, r2)
-	svc := newServerInfoService([]string{r1, r2}, false, "test")
+	svc := newServerInfoService([]string{r1, r2}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories("", 20)
 	if err != nil {
@@ -49,7 +49,7 @@ func TestSuggestDirectoriesRootWithoutSeparatorListsItsChildren(t *testing.T) {
 	root := filepath.Join(parent, "shared")
 	mkdirs(t, root, "child")
 	mkdirs(t, parent, "sibling-outside")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(root, 20)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestSuggestDirectoriesRootWithoutSeparatorListsItsChildren(t *testing.T) {
 func TestSuggestDirectoriesPrefixFilterIsCaseInsensitive(t *testing.T) {
 	root := t.TempDir()
 	mkdirs(t, root, "alpha", "alphabet", "beta")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(filepath.Join(root, "ALP"), 20)
 	if err != nil {
@@ -84,7 +84,7 @@ func TestSuggestDirectoriesPrefixFilterIsCaseInsensitive(t *testing.T) {
 func TestSuggestDirectoriesTrailingSeparatorListsDirectory(t *testing.T) {
 	root := t.TempDir()
 	mkdirs(t, root, "docs", "src")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(root+string(filepath.Separator), 20)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestSuggestDirectoriesBaseOutsideRootsIsEmpty(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	mkdirs(t, outside, "secret")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	for _, in := range []string{
 		outside + string(filepath.Separator),
@@ -118,7 +118,7 @@ func TestSuggestDirectoriesBaseOutsideRootsIsEmpty(t *testing.T) {
 
 func TestSuggestDirectoriesRefusesRelativeHomeAndDotDot(t *testing.T) {
 	root := t.TempDir()
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	for _, in := range []string{"projects", "relative/path", "~", "~/code", "~/", root + string(filepath.Separator) + "..", root + "/../x"} {
 		if _, err := svc.SuggestDirectories(in, 20); err == nil {
@@ -134,7 +134,7 @@ func TestSuggestDirectoriesRefusesRelativeHomeAndDotDot(t *testing.T) {
 func TestSuggestDirectoriesSkipsHiddenUnlessPrefixDot(t *testing.T) {
 	root := t.TempDir()
 	mkdirs(t, root, ".cache", "visible")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(root+string(filepath.Separator), 20)
 	if err != nil {
@@ -156,7 +156,7 @@ func TestSuggestDirectoriesMarksGitRepos(t *testing.T) {
 	root := t.TempDir()
 	mkdirs(t, root, "repo", "plain")
 	mkdirs(t, filepath.Join(root, "repo"), ".git")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(root+string(filepath.Separator), 20)
 	if err != nil {
@@ -175,7 +175,7 @@ func TestSuggestDirectoriesMarksGitRepos(t *testing.T) {
 func TestSuggestDirectoriesLimit(t *testing.T) {
 	root := t.TempDir()
 	mkdirs(t, root, "a", "b", "c", "d", "e")
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 	in := root + string(filepath.Separator)
 
 	res, err := svc.SuggestDirectories(in, 2)
@@ -201,7 +201,7 @@ func TestSuggestDirectoriesDropsSymlinkEscapes(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
 		t.Skipf("symlink creation not available: %v", err)
 	}
-	svc := newServerInfoService([]string{root}, false, "test")
+	svc := newServerInfoService([]string{root}, false, false, "test", nil)
 
 	res, err := svc.SuggestDirectories(root+string(filepath.Separator), 20)
 	if err != nil {

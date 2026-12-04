@@ -359,6 +359,8 @@ export const MemoryService: typeof Bindings.MemoryService = {
   Update: routed('MemoryService.Update', () => Bindings.MemoryService.Update),
 };
 
+export const PortForwardService = Bindings.PortForwardService;
+
 export const QuickReachService = Bindings.QuickReachService;
 
 export const SchedulerService: typeof Bindings.SchedulerService = {

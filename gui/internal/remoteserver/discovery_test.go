@@ -396,3 +396,37 @@ func TestServerCloseStopsResponder(t *testing.T) {
 		t.Fatal("responder socket still open after Close")
 	}
 }
+
+func TestDiscoveryReplyUsesAdvertiseAddr(t *testing.T) {
+	srv, err := New(t.TempDir(), Config{
+		Addr:          "127.0.0.1",
+		AdvertiseAddr: "100.64.1.2",
+		Roots:         []string{t.TempDir()},
+	}, testDeps(nil))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	reply := srv.discoveryReplyFor(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7234})()
+	if reply.Host != "100.64.1.2" || reply.Port != 7234 {
+		t.Fatalf("reply host/port = %q/%d, want 100.64.1.2/7234", reply.Host, reply.Port)
+	}
+}
+
+func TestDiscoveryReplyUsesAdvertisePort(t *testing.T) {
+	srv, err := New(t.TempDir(), Config{
+		Addr:          "127.0.0.1",
+		AdvertiseAddr: "100.64.1.2:9999",
+		Roots:         []string{t.TempDir()},
+	}, testDeps(nil))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	reply := srv.discoveryReplyFor(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7234})()
+	if reply.Host != "100.64.1.2" || reply.Port != 9999 {
+		t.Fatalf("reply host/port = %q/%d, want 100.64.1.2/9999", reply.Host, reply.Port)
+	}
+}

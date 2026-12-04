@@ -26,6 +26,9 @@ func authorize(perms Permissions, cfg Config, guard *PathGuard, acc MethodAccess
 	if acc.Cap == CapTerminal && !cfg.Terminal {
 		return denied("capability " + string(acc.Cap))
 	}
+	if acc.Cap == CapPortForward && !cfg.PortForwardEnabled() {
+		return denied("capability " + string(acc.Cap))
+	}
 	if acc.Scope != ScopeResource {
 		return nil
 	}

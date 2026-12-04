@@ -52,6 +52,7 @@ const LOCAL_SERVICES: ReadonlySet<string> = new Set([
   'GuiStateService',
   'EnvironmentService',
   'ShareService',
+  'PortForwardService',
 ]);
 
 // Same options as the repo's oxfmt config (.oxfmtrc.json), so the output is already formatted.

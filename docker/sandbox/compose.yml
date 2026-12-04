@@ -1,0 +1,104 @@
+# Fabrik VPS sandbox stack.
+#
+# Default (Tailscale sidecar):
+#   docker compose -f docker/sandbox/compose.yml up -d
+# fabrik-sandbox shares the Tailscale container's network namespace, so it is
+# reachable only over your tailnet. No public ports are published.
+#
+# Optional nested Docker (rootless sidecar, no host socket):
+#   docker compose -f docker/sandbox/compose.yml --profile dind up -d
+#   # then set FABRIK_DOCKER_HOST=tcp://dind:2375 in .env
+#
+# VPS that already runs Tailscale on the host:
+#   docker compose -f compose.yml -f compose.hostnet.yml up -d
+name: fabrik-sandbox
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: ${FABRIK_SANDBOX_NAME:-fabrik-vps}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${FABRIK_SANDBOX_NAME:-fabrik-vps}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_AUTH_ONCE: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    # Attached to dind-net so the sandbox, which shares this network namespace,
+    # can resolve and reach the optional dind sidecar at dind:2375.
+    networks:
+      - default
+      - dind-net
+
+  fabrik-sandbox:
+    image: ghcr.io/ur-wesley/fabrik-sandbox:${FABRIK_VERSION:-latest}
+    build:
+      context: ../..
+      dockerfile: docker/sandbox/Dockerfile
+      args:
+        VERSION: ${FABRIK_VERSION:-dev}
+        ALLOW_PARTIAL_PROVIDERS: ${ALLOW_PARTIAL_PROVIDERS:-0}
+    restart: unless-stopped
+    depends_on:
+      - tailscale
+    network_mode: "service:tailscale"
+    environment:
+      FABRIK_SANDBOX: "1"
+      FABRIK_SANDBOX_PROFILE: full
+      FABRIK_WAIT_TAILSCALE: "1"
+      FABRIK_SERVER_ADDR: ${FABRIK_SERVER_ADDR:-auto}
+      FABRIK_SERVER_ADVERTISE_ADDR: ${FABRIK_SERVER_ADVERTISE_ADDR:-}
+      # Empty unless you opt into the dind profile (tcp://dind:2375).
+      # Accepts either DOCKER_HOST or the older FABRIK_DOCKER_HOST spelling.
+      DOCKER_HOST: ${DOCKER_HOST:-${FABRIK_DOCKER_HOST:-}}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
+    mem_limit: ${FABRIK_MEM_LIMIT:-8g}
+    cpus: ${FABRIK_CPUS:-4}
+    volumes:
+      - fabrik-home:/home/fabrik
+      - fabrik-workspace:/workspace
+    healthcheck:
+      test: ["CMD", "fabrik-server", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Opt-in nested Docker. Rootless, isolated on dind-net, and reachable only
+  # through the Tailscale sidecar's shared network namespace. The host's
+  # /var/run/docker.sock is never mounted.
+  dind:
+    image: docker:27-dind-rootless
+    profiles: ["dind"]
+    restart: unless-stopped
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - dind-data:/home/rootless/.local/share/docker
+    networks:
+      - default
+      - dind-net
+
+networks:
+  default:
+  # DinD is reachable only from the sidecar's shared network namespace.
+  dind-net:
+    name: fabrik-sandbox-dind
+    internal: true
+
+volumes:
+  tailscale-state:
+  fabrik-home:
+  fabrik-workspace:
+  dind-data:

@@ -18,6 +18,7 @@ import { Kbd } from '../../components/ui/kbd';
 import { ConnectedDevicesIndicator } from '../environments/connected-devices-indicator';
 import { EnvSwitcher } from '../environments/env-switcher';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { PortsPill } from '../ports/ports-pill';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
 /**
@@ -325,6 +326,7 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
           </Button>
         </FastTip>
       </Show>
+      <PortsPill />
       <Show when={runtimeErrorStore.errors().length > 0}>
         <FastTip label="Inspect captured runtime errors">
           <Button

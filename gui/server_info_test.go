@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
 
 func newCloneTestService(t *testing.T) (*ServerInfoService, string) {
 	t.Helper()
 	root := t.TempDir()
-	return newServerInfoService([]string{root}, true, "test"), root
+	return newServerInfoService([]string{root}, true, false, "test", nil), root
 }
 
 func TestCloneRepoValidation(t *testing.T) {
@@ -130,6 +132,56 @@ func TestServerInfoInfo(t *testing.T) {
 	}
 	if len(info.Roots) != 1 || info.Roots[0] != root {
 		t.Fatalf("Info().Roots = %v, want [%s]", info.Roots, root)
+	}
+}
+
+func TestServerInfoReportsPortForwardFlag(t *testing.T) {
+	if newServerInfoService(nil, false, false, "test", nil).Info().PortForward {
+		t.Fatal("Info().PortForward = true, want false")
+	}
+	if !newServerInfoService(nil, false, true, "test", nil).Info().PortForward {
+		t.Fatal("Info().PortForward = false, want true")
+	}
+}
+
+func TestServerInfoSandboxMetadata(t *testing.T) {
+	t.Setenv("FABRIK_SANDBOX", "1")
+	t.Setenv("FABRIK_SANDBOX_PROFILE", "dind")
+	info := newServerInfoService(nil, false, false, "test", nil).Info()
+	if !info.Sandbox {
+		t.Fatal("Info().Sandbox = false with FABRIK_SANDBOX=1, want true")
+	}
+	if info.SandboxProfile != "dind" {
+		t.Fatalf("Info().SandboxProfile = %q, want dind", info.SandboxProfile)
+	}
+}
+
+func TestServerInfoToolsReportsInstalled(t *testing.T) {
+	info := newServerInfoService(nil, false, false, "test", nil).Info()
+	if _, err := exec.LookPath("go"); err == nil && !slices.Contains(info.Tools, "go") {
+		t.Fatalf("Info().Tools = %v, want go", info.Tools)
+	}
+}
+
+func TestServerInfoListListeningPortsExcludesServerPort(t *testing.T) {
+	svc, _ := newCloneTestService(t)
+	var got int
+	svc.listPorts = func(exclude int) ([]remoteserver.ListeningPort, error) {
+		got = exclude
+		return nil, nil
+	}
+	if _, err := svc.ListListeningPorts(); err != nil {
+		t.Fatal(err)
+	}
+	if got != 0 {
+		t.Fatalf("exclude port = %d, want 0 when no getter is set", got)
+	}
+	svc.listenPort = func() int { return 7420 }
+	if _, err := svc.ListListeningPorts(); err != nil {
+		t.Fatal(err)
+	}
+	if got != 7420 {
+		t.Fatalf("exclude port = %d, want 7420", got)
 	}
 }
 

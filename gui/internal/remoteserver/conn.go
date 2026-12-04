@@ -223,6 +223,10 @@ func (c *conn) deliverable(ev Event) bool {
 	if strings.HasPrefix(ev.Name, terminalEventPrefix) && !(c.s.cfg.Terminal && perms.Has(CapTerminal)) {
 		return false
 	}
+	// Port-forward listings need the port-forward capability, under the same server-wide ceiling.
+	if ev.Name == RemotePortsChangedEvent && !(c.s.cfg.PortForwardEnabled() && perms.Has(CapPortForward)) {
+		return false
+	}
 	repo, global, err := c.s.scopeOf(ev)
 	switch {
 	case err != nil:
@@ -368,12 +372,22 @@ func (c *conn) answerPermissions(call Call) {
 		Permissions: perms,
 		Roots:       append([]string(nil), c.s.cfg.Roots...),
 		Terminal:    c.s.cfg.Terminal && perms.Has(CapTerminal),
+		PortForward: c.s.cfg.PortForwardEnabled() && perms.Has(CapPortForward),
 		DeviceID:    dev.ID,
 		DeviceName:  dev.Name,
 	}
+	stripped := false
 	if !c.s.cfg.Terminal {
 		view.Caps = slices.DeleteFunc(view.Caps, func(cp Capability) bool { return cp == CapTerminal })
-		// The preset is recomputed from the capabilities that remain, so a full device without terminal is custom.
+		stripped = true
+	}
+	if !c.s.cfg.PortForwardEnabled() {
+		view.Caps = slices.DeleteFunc(view.Caps, func(cp Capability) bool { return cp == CapPortForward })
+		stripped = true
+	}
+	if stripped {
+		// The preset is recomputed from the capabilities that remain, so a full device without a ceiling
+		// capability is custom.
 		capped, err := view.Permissions.Normalize()
 		if err != nil {
 			c.deny(call, fmt.Sprintf("%v: device unavailable", ErrPermissionDenied))

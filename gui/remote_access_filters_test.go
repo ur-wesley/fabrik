@@ -221,6 +221,7 @@ func TestRemoteEventScope(t *testing.T) {
 		{name: "canvas-queue-stream", data: `{"event":{"kind":"x"},"job":{"board_id":"` + b.ID + `"}}`, wantRepo: repo},
 		// Global, unattributable, and dropped events.
 		{name: "home-changed", data: `{"namespaces":["*"]}`, wantGlobal: true},
+		{name: "remote-ports-changed", data: `{"ports":[{"port":3000}]}`, wantGlobal: true},
 		// Two candidates naming two repos conflict (R17), in either nesting.
 		{name: "canvas-queue-stream", data: `{"a":{"board_id":"` + b.ID + `"},"b":{"repo_path":"` + jsonEscape(repoB) + `"}}`, wantErr: true},
 		// A top-level attribution wins over a nested stale id, which is ignored.
@@ -270,6 +271,7 @@ func TestHostLocalEventsNeverReachRemote(t *testing.T) {
 		"fabrik-notification-clicked",
 		"env:status",
 		"env:resync",
+		"ports:forwards-changed",
 	} {
 		if gotRepo, gotGlobal, err := scope(name, data); err == nil {
 			t.Errorf("%s: want host-local error, got repo %q global %v", name, gotRepo, gotGlobal)

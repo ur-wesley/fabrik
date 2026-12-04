@@ -18,6 +18,9 @@ type Config struct {
 	// Addr is the listen address: "ip:port", or a bare IP when no port is chosen yet. A bare IP gets a random
 	// free port at first start, and the caller saves the chosen "ip:port" here. Empty means not configured.
 	Addr string `yaml:"addr"`
+	// AdvertiseAddr is the host clients should reach when Addr is an internal bind (for example 0.0.0.0 inside
+	// a bridge container). A bare IP reuses the bound port. Empty means Addr is advertised unchanged.
+	AdvertiseAddr string `yaml:"advertise_addr,omitempty"`
 	// Roots are the absolute folders that path arguments must stay inside.
 	Roots []string `yaml:"roots"`
 	// Terminal enables the terminal service for remote clients.
@@ -26,12 +29,21 @@ type Config struct {
 	ShareEnabled bool `yaml:"share_enabled"`
 	// Discovery turns the UDP discovery responder on. Nil means on, so an absent key keeps discovery enabled.
 	Discovery *bool `yaml:"discovery,omitempty"`
+	// PortForward turns the /v1/tunnel port-forwarding service on. Nil means on, so an absent key keeps it
+	// enabled; setting it false is the server-wide ceiling for CapPortForward.
+	PortForward *bool `yaml:"port_forward,omitempty"`
 }
 
 // DiscoveryEnabled reports whether the discovery responder should run. It is true unless the config sets
 // discovery: false.
 func (c Config) DiscoveryEnabled() bool {
 	return c.Discovery == nil || *c.Discovery
+}
+
+// PortForwardEnabled reports whether the port-forwarding service should run. It is true unless the config
+// sets port_forward: false.
+func (c Config) PortForwardEnabled() bool {
+	return c.PortForward == nil || *c.PortForward
 }
 
 // ResolveListenAddr splits a configured listen address into host and port. A bare IP (IPv4, or IPv6 with or

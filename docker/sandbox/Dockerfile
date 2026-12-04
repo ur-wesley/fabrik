@@ -1,0 +1,186 @@
+# syntax=docker/dockerfile:1.7
+#
+# Fabrik VPS sandbox: a hardened, non-root Debian container that runs the headless
+# fabrik-server with every ACP provider plus the full Go/Node/Bun/Python/Playwright
+# toolchain. Built for linux/amd64 and linux/arm64 by .github/workflows/release.yml.
+#
+# Build from the repository root (the gui module replaces ../cli):
+#   docker build -f docker/sandbox/Dockerfile -t fabrik-sandbox .
+#
+# Version stamping matches the release workflow:
+#   --build-arg VERSION=3.0.0
+
+# ---------------------------------------------------------------------------
+# Stage 1: build the static binaries
+# ---------------------------------------------------------------------------
+FROM golang:1.27-bookworm AS builder
+
+ARG VERSION=dev
+
+WORKDIR /src
+
+# Copy module files first so dependency downloads stay cached across source edits.
+COPY cli/go.mod cli/go.sum ./cli/
+COPY gui/go.mod gui/go.sum ./gui/
+
+RUN cd /src/cli && go mod download
+RUN cd /src/gui && go mod download
+
+# The gui module replaces github.com/ur-wesley/fabrik/cli => ../cli, so both
+# trees must live under the same parent.
+COPY cli/ ./cli/
+COPY gui/ ./gui/
+
+ENV CGO_ENABLED=0
+
+# Headless fabrik-server (GUI main.go is excluded by the headless tag).
+RUN cd /src/gui && go build -tags headless -trimpath \
+	-ldflags="-s -w -X main.AppVersion=${VERSION}" \
+	-o /out/fabrik-server .
+
+# fabrik CLI.
+RUN cd /src/cli && go build -trimpath \
+	-ldflags="-s -w -X github.com/ur-wesley/fabrik/cli/internal/version.Version=${VERSION}" \
+	-o /out/fabrik ./cmd/fabrik
+
+# ---------------------------------------------------------------------------
+# Stage 2: runtime image
+# ---------------------------------------------------------------------------
+FROM debian:bookworm-slim AS sandbox
+
+ARG TARGETARCH
+ARG ALLOW_PARTIAL_PROVIDERS=0
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Base tools. iproute2 is needed by the entrypoint to detect the Tailscale
+# interface address in the shared network namespace.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+		tini \
+		git \
+		curl \
+		wget \
+		ca-certificates \
+		openssh-client \
+		build-essential \
+		pkg-config \
+		ripgrep \
+		fd-find \
+		jq \
+		tmux \
+		sqlite3 \
+		unzip \
+		xz-utils \
+		procps \
+		gnupg \
+		python3 \
+		python3-venv \
+		python3-pip \
+		iproute2 \
+	&& ln -sf "$(command -v fdfind)" /usr/local/bin/fd \
+	&& rm -rf /var/lib/apt/lists/*
+
+# GitHub CLI and the Docker client CLI. Only the client is installed: the host
+# Docker socket is never mounted. Nested containers come from the optional
+# rootless dind sidecar (see compose.yml, --profile dind).
+RUN install -d -m 0755 /etc/apt/keyrings \
+	&& curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+	&& chmod a+r /etc/apt/keyrings/docker.asc \
+	&& echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+		> /etc/apt/sources.list.d/docker.list \
+	&& curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+		-o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+	&& chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+	&& echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+		> /etc/apt/sources.list.d/github-cli.list \
+	&& apt-get update \
+	&& apt-get install -y --no-install-recommends docker-ce-cli gh \
+	&& rm -rf /var/lib/apt/lists/*
+
+# Node.js 22 LTS (matches .github/workflows/release.yml).
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+	&& apt-get install -y --no-install-recommends nodejs \
+	&& rm -rf /var/lib/apt/lists/*
+
+# Go 1.27 toolchain copied from the builder image, so the runtime matches
+# cli/go.mod and the release workflow exactly.
+COPY --from=builder /usr/local/go /usr/local/go
+
+# Bun pinned to the version in gui/frontend/package.json (packageManager).
+ENV BUN_INSTALL=/usr/local/bun
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5" \
+	&& ln -sf /usr/local/bun/bin/bun /usr/local/bin/bun \
+	&& ln -sf /usr/local/bun/bin/bunx /usr/local/bin/bunx \
+	&& bun --version
+
+# uv (Python package/tool runner) from the official installer.
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
+	&& uv --version
+
+# rtk, pinned and checksum-verified from cli/internal/deps/deps.json, the
+# repository's source of truth for the version and release assets.
+COPY cli/internal/deps/deps.json /tmp/deps.json
+RUN set -eux; \
+	case "${TARGETARCH}" in \
+		amd64) key="linux_amd64" ;; \
+		arm64) key="linux_arm64" ;; \
+		*) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+	esac; \
+	tag="$(jq -r '.rtk.tag' /tmp/deps.json)"; \
+	repo="$(jq -r '.rtk.repo' /tmp/deps.json)"; \
+	checksums="$(jq -r '.rtk.checksumFile // "checksums.txt"' /tmp/deps.json)"; \
+	asset="$(jq -r --arg key "${key}" '.rtk.assets[$key]' /tmp/deps.json)"; \
+	base="https://github.com/${repo}/releases/download/${tag}"; \
+	tmp="$(mktemp -d)"; \
+	curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"; \
+	curl -fsSL -o "${tmp}/checksums.txt" "${base}/${checksums}"; \
+	expected="$(awk -v a="${asset}" '{n=$2; sub(/^\*/, "", n); if (n == a) { print $1; exit }}' "${tmp}/checksums.txt")"; \
+	[ -n "${expected}" ] || { echo "no checksum entry for ${asset}" >&2; exit 1; }; \
+	actual="$(sha256sum "${tmp}/${asset}" | awk '{print $1}')"; \
+	[ "${actual}" = "${expected}" ] || { echo "checksum mismatch for ${asset}" >&2; exit 1; }; \
+	tar -xzf "${tmp}/${asset}" -C "${tmp}"; \
+	install -m 0755 "$(find "${tmp}" -type f -name rtk -print -quit)" /usr/local/bin/rtk; \
+	rm -rf "${tmp}" /tmp/deps.json; \
+	rtk --version
+
+# Playwright + Chromium, including system libraries. Browsers live in a shared
+# path so every project can run browser E2E tests as the non-root user.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright
+RUN npm install -g playwright \
+	&& mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" \
+	&& playwright install --with-deps chromium
+
+# Non-root runtime user and writable directories. Named volumes inherit these
+# owners on first use (fabrik-home, fabrik-workspace in compose.yml).
+RUN groupadd --gid 1000 fabrik \
+	&& useradd --uid 1000 --gid 1000 --create-home --home-dir /home/fabrik --shell /bin/bash fabrik \
+	&& mkdir -p \
+		/workspace \
+		/home/fabrik/.local/bin \
+		/home/fabrik/.config/io.w4y.fabrik \
+		/opt/fabrik/providers/bin \
+	&& chown -R fabrik:fabrik /workspace /home/fabrik /opt/fabrik/providers \
+	&& chmod -R a+rX /opt/fabrik/playwright
+
+# Provider installers run as fabrik; binaries are staged in
+# /opt/fabrik/providers/bin and seeded into ~/.local/bin at container start.
+COPY docker/sandbox/scripts/install-providers.sh /usr/local/bin/fabrik-install-providers
+RUN chmod 0755 /usr/local/bin/fabrik-install-providers \
+	&& su fabrik -s /bin/bash -c "ALLOW_PARTIAL_PROVIDERS=${ALLOW_PARTIAL_PROVIDERS} /usr/local/bin/fabrik-install-providers"
+
+# Fabrik binaries and the entrypoint.
+COPY --from=builder /out/fabrik-server /usr/local/bin/fabrik-server
+COPY --from=builder /out/fabrik /usr/local/bin/fabrik
+COPY docker/sandbox/scripts/entrypoint.sh /usr/local/bin/fabrik-sandbox-entrypoint
+RUN chmod 0755 /usr/local/bin/fabrik-server /usr/local/bin/fabrik /usr/local/bin/fabrik-sandbox-entrypoint
+
+ENV FABRIK_SANDBOX=1 \
+	FABRIK_SANDBOX_PROFILE=full \
+	PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright \
+	HOME=/home/fabrik \
+	PATH=/home/fabrik/.local/bin:/opt/fabrik/providers/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
+
+USER fabrik
+WORKDIR /workspace
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/fabrik-sandbox-entrypoint"]

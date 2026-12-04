@@ -95,6 +95,14 @@ export function SetShareDiscovery(on: boolean): $CancellablePromise<$models.Shar
 }
 
 /**
+ * SetSharePortForward toggles the port-forwarding service for remote clients. A running
+ * server is restarted so the change applies.
+ */
+export function SetSharePortForward(enabled: boolean): $CancellablePromise<$models.ShareState> {
+    return $Call.ByID(135788311, enabled);
+}
+
+/**
  * SetShareRoots replaces the folders remote clients may use. A running server
  * is restarted on the same address so the change applies.
  */

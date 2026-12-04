@@ -110,6 +110,7 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	// ServerInfoService: CloneRepo's parentDir is confined by the server to the shared roots.
 	"ServerInfoService.CloneRepo":          {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"ServerInfoService.Info":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"ServerInfoService.ListListeningPorts": {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 
 	// TerminalService: every method, reads included, needs terminal because buffers and listings expose shell output.

@@ -16,8 +16,9 @@ import {
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { StatusDot } from '../../components/ui/status-dot';
-import { getActiveEnv, setActiveEnv } from '../../lib/api/env-runtime';
+import { getActiveEnv, isLocalEnv, setActiveEnv } from '../../lib/api/env-runtime';
 import { EnvironmentService } from '../../lib/api/services.gen';
+import { getServerInfo, type ServerInfo } from '../../lib/api/server-info';
 import { GroupLabel, PaneTitle, SettingCard, sectionById } from '../settings/settings-ui';
 import { AddEnvironmentForm } from './add-environment-form';
 import { DiscoveredList } from './discovered-list';
@@ -36,6 +37,8 @@ interface EnvRowProps {
   readonly env: EnvironmentView;
   readonly renaming: boolean;
   readonly draftName: string;
+  /** Sandbox metadata for the active remote, or null when unknown or local. */
+  readonly sandbox: ServerInfo | null;
   readonly onDraftName: (name: string) => void;
   readonly onStartRename: () => void;
   readonly onSaveRename: () => void;
@@ -43,9 +46,21 @@ interface EnvRowProps {
   readonly onForget: () => void;
 }
 
+/** Human hint for the Sandbox badge: the profile name, else the detected tool count. */
+function sandboxHint(info: ServerInfo): string {
+  const profile = info.sandbox_profile?.trim() ?? '';
+  if (profile !== '') {
+    return `Sandbox profile: ${profile}`;
+  }
+  const tools = info.tools?.length ?? 0;
+  return tools > 0 ? `Sandbox with ${tools} tools available` : 'Sandbox environment';
+}
+
 function EnvironmentRow(props: EnvRowProps): JSX.Element {
   const isActive = (): boolean => props.env.id === getActiveEnv();
   const tone = (): ReturnType<typeof envStatusTone> => envStatusTone(props.env.status);
+  const sandbox = (): ServerInfo | null =>
+    props.sandbox !== null && props.sandbox.sandbox === true ? props.sandbox : null;
 
   return (
     <div
@@ -75,6 +90,14 @@ function EnvironmentRow(props: EnvRowProps): JSX.Element {
           <Badge variant="info">Active</Badge>
         </Show>
         <Badge variant={tone()}>{envStatusLabel(props.env.status)}</Badge>
+        <Show when={sandbox()}>
+          {(info) => (
+            <Badge variant="purple" title={sandboxHint(info())}>
+              <span class="i-mdi-cube-outline size-3.5" aria-hidden="true" />
+              Sandbox
+            </Badge>
+          )}
+        </Show>
         <Show when={props.env.server_version !== ''}>
           <span class="text-meta text-muted">v{props.env.server_version}</span>
         </Show>
@@ -127,9 +150,17 @@ export function EnvironmentsPane(): JSX.Element {
   const [renameDraft, setRenameDraft] = createSignal('');
   const [forgetTarget, setForgetTarget] = createSignal<EnvironmentView | null>(null);
   const [forgetting, setForgetting] = createSignal(false);
+  const [sandboxInfo, setSandboxInfo] = createSignal<ServerInfo | null>(null);
 
   onMount(() => {
     void store.refresh();
+    if (!isLocalEnv()) {
+      void getServerInfo().then((res) => {
+        if (res.isOk()) {
+          setSandboxInfo(res.value);
+        }
+      });
+    }
   });
 
   const handleSaveRename = (id: string): void => {
@@ -184,6 +215,7 @@ export function EnvironmentsPane(): JSX.Element {
               env={env}
               renaming={renameTarget() === env.id}
               draftName={renameDraft()}
+              sandbox={env.id === getActiveEnv() && !env.local ? sandboxInfo() : null}
               onDraftName={setRenameDraft}
               onStartRename={() => {
                 setRenameDraft(env.name);

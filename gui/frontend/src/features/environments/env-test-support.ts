@@ -60,6 +60,7 @@ export function shareStateView(overrides: Partial<ShareState> = {}): ShareState 
     error: '',
     roots: [],
     terminal: false,
+    port_forward: false,
     suggested_addrs: ['192.168.1.20:7443'],
     discovery: true,
     discovery_active: false,

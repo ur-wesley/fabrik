@@ -17,11 +17,12 @@ const (
 	CapTerminal     Capability = "terminal"
 	CapAddProjects  Capability = "add_projects"
 	CapMachineSetup Capability = "machine_setup"
+	CapPortForward  Capability = "port_forward"
 )
 
 // AllCapabilities lists every capability in canonical order.
 var AllCapabilities = []Capability{
-	CapView, CapChat, CapRun, CapEdit, CapGitWrite, CapTerminal, CapAddProjects, CapMachineSetup,
+	CapView, CapChat, CapRun, CapEdit, CapGitWrite, CapTerminal, CapAddProjects, CapMachineSetup, CapPortForward,
 }
 
 // presetCaps maps each preset id to its capabilities. Every preset covers all projects.
@@ -149,14 +150,16 @@ func sameCaps(a, b []Capability) bool {
 }
 
 // PermissionsView is the answer to $server.Permissions: the device's effective permissions, the shared
-// folders, and the terminal ceiling. Terminal is true only when the server allows terminals and the device
-// has the terminal capability, and terminal is then listed among Caps.
+// folders, and the terminal and port-forward ceilings. Terminal is true only when the server allows terminals
+// and the device has the terminal capability, and terminal is then listed among Caps; PortForward follows the
+// same rule for CapPortForward.
 type PermissionsView struct {
 	Permissions
-	Roots      []string `json:"roots"`
-	Terminal   bool     `json:"terminal"`
-	DeviceID   string   `json:"device_id"`
-	DeviceName string   `json:"device_name"`
+	Roots       []string `json:"roots"`
+	Terminal    bool     `json:"terminal"`
+	PortForward bool     `json:"port_forward"`
+	DeviceID    string   `json:"device_id"`
+	DeviceName  string   `json:"device_name"`
 }
 
 // defaultPairPermissions is the work preset. It is granted to a code-paired device when the code names no

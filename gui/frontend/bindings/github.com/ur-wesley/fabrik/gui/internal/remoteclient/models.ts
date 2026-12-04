@@ -20,3 +20,19 @@ export interface DiscoveredServer {
     "conflict": boolean;
     "last_seen": string;
 }
+
+/**
+ * ForwardedPort is one remote port forwarded to a loopback listener on this machine.
+ */
+export interface ForwardedPort {
+    "env_id": string;
+    "remote_port": number;
+    "remote_host": string;
+    "local_port": number;
+    "local_url": string;
+    "label"?: string;
+    "auto"?: boolean;
+    "active_conns": number;
+    "last_error"?: string;
+    "created_at": string;
+}

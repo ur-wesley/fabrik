@@ -30,6 +30,9 @@ import * as launcher$0 from "./internal/launcher/models.js";
 import * as memory$0 from "./internal/memory/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as remoteclient$0 from "./internal/remoteclient/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as remoteserver$0 from "./internal/remoteserver/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -426,6 +429,11 @@ export interface EnvironmentView {
 export type FilePreview = desktop$0.FilePreview;
 
 /**
+ * Type aliases keep generated bindings and frontend imports stable.
+ */
+export type ForwardedPort = remoteclient$0.ForwardedPort;
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type GitDiffSnapshot = gitdiff$0.Snapshot;
@@ -663,6 +671,11 @@ export type RTKStatus = canvasapi$0.RTKStatus;
 export type RecentRepo = workspace$0.RecentRepo;
 
 /**
+ * Type aliases keep generated bindings and frontend imports stable.
+ */
+export type RemoteListeningPort = remoteserver$0.ListeningPort;
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type RenameResult = codegraph$0.RenameResult;
@@ -719,6 +732,7 @@ export interface ShareState {
     "error": string;
     "roots": string[] | null;
     "terminal": boolean;
+    "port_forward": boolean;
     "suggested_addrs": string[] | null;
 
     /**

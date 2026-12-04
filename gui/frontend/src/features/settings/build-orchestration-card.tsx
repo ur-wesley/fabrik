@@ -40,7 +40,7 @@ export interface BuildOrchestrationCardProps {
   readonly config: CanvasConfigPublic;
   readonly discovery: readonly CanvasACPDiscovery[] | null;
   readonly saving: boolean;
-  readonly onSave: (patch: BuildOrchestrationSavePatch) => Promise<void>;
+  readonly onSave: (patch: BuildOrchestrationSavePatch) => Promise<unknown>;
 }
 
 const ORCHESTRATOR_OPTIONS: readonly SelectFieldOption[] = BUILD_ORCHESTRATORS.map((entry) => ({

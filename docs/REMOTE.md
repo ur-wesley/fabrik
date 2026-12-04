@@ -6,6 +6,7 @@ The remote keeps running when your GUI closes, and the GUI catches up when it re
 
 **Next action:** pick your setup.
 - Tailscale VPS: [Quick start](#quick-start-tailscale-vps)
+- VPS sandbox with every provider: [VPS sandbox](#vps-sandbox-docker--all-providers)
 - Second PC on the same LAN: [Second PC on LAN](#second-pc-on-lan)
 - Not sure how to connect: [Pairing](#pairing)
 
@@ -45,6 +46,86 @@ The remote keeps running when your GUI closes, and the GUI catches up when it re
 
 `--addr` is saved to `config.yaml`, so later runs and the service use the same address.
 Without `--addr`, the server uses your Tailscale IP if `tailscale ip -4` works.
+
+## VPS sandbox (Docker + all providers)
+
+Run the whole remote as one hardened container. The image ships `fabrik-server`, the `fabrik` CLI, rtk, Go/Node/Bun/Python/uv, Playwright + Chromium, and all four ACP providers. Projects and provider logins live in volumes, so they survive image updates.
+
+### Tailscale sidecar (recommended)
+
+1. On the VPS, install Docker Engine 24+ with the Compose plugin (Compose v2.24+; the host-network override uses `!reset`).
+2. Create a Tailscale auth key (admin console → **Settings → Keys**), then run:
+   ```bash
+   export TS_AUTHKEY=tskey-auth-...
+   export FABRIK_SANDBOX_NAME=fabrik-vps
+   curl -fsSL https://raw.githubusercontent.com/ur-wesley/fabrik/main/install/fabrik-sandbox.sh | sh
+   ```
+   The script writes `~/.fabrik-sandbox/.env`, pulls `ghcr.io/ur-wesley/fabrik-sandbox`, starts the stack, and runs `fabrik-server doctor`.
+3. Check the stack:
+   ```bash
+   cd ~/.fabrik-sandbox
+   docker compose ps
+   docker compose exec fabrik-sandbox fabrik-server doctor
+   ```
+4. Log in to the providers you use. Logins persist in the `fabrik-home` volume:
+   ```bash
+   docker compose exec fabrik-sandbox fabrik-server providers status
+   docker compose exec fabrik-sandbox fabrik-server providers login claude
+   ```
+   `fabrik-server providers login` with no provider walks through all four.
+5. Pair from your PC with full access:
+   ```bash
+   docker compose exec fabrik-sandbox fabrik-server pair --preset full
+   ```
+   Open the link, then pick the sandbox in the footer switcher.
+
+No ports are published. The container shares the Tailscale sidecar's network namespace, so the only reachable address is the tailnet one. The sandbox drops all capabilities (`cap_drop: ALL`), sets `no-new-privileges`, runs as uid/gid 1000 under `tini`, and keeps `/home/fabrik` and `/workspace` in named volumes.
+
+### Host-network mode
+
+Use this when Tailscale already runs on the VPS:
+
+```bash
+export FABRIK_SANDBOX_MODE=hostnet
+export FABRIK_SANDBOX_NAME=fabrik-vps
+curl -fsSL https://raw.githubusercontent.com/ur-wesley/fabrik/main/install/fabrik-sandbox.sh | sh
+```
+
+Or run the compose files directly:
+
+```bash
+cd ~/.fabrik-sandbox
+docker compose -f compose.yml -f compose.hostnet.yml up -d
+```
+
+The override hides the Tailscale sidecar behind an inactive profile and gives `fabrik-sandbox` the host network namespace. `fabrik-server` then binds the host's Tailscale address (`--addr auto`).
+
+### Docker inside the sandbox (`--profile dind`)
+
+The sandbox includes the Docker CLI but never mounts the host's `/var/run/docker.sock`. Enable the optional rootless daemon instead:
+
+```bash
+# .env
+DOCKER_HOST=tcp://dind:2375
+
+docker compose --profile dind up -d
+```
+
+`dind` runs `docker:27-dind-rootless` on a dedicated `dind-net` network. Because `fabrik-sandbox` shares the Tailscale namespace and Tailscale attaches to that network, the sandbox reaches `dind:2375` directly. Set `FABRIK_SANDBOX_DIND=1` when using the install script to do the same.
+
+### Sandbox settings
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TS_AUTHKEY` | none | Tailscale auth key. Required for sidecar mode |
+| `FABRIK_SANDBOX_NAME` | `fabrik-vps` | Tailnet hostname |
+| `FABRIK_SANDBOX_MODE` | `tailscale` | `tailscale` sidecar or `hostnet` |
+| `FABRIK_VERSION` | `latest` | Sandbox image tag |
+| `FABRIK_MEM_LIMIT` | `8g` | Container memory limit |
+| `FABRIK_CPUS` | `4` | Container CPU limit |
+| `FABRIK_SERVER_ADDR` | `auto` | Address passed to `fabrik-server start` |
+| `FABRIK_SERVER_ADVERTISE_ADDR` | none | Optional certificate SAN address |
+| `FABRIK_SANDBOX_DIND` | `0` | `1` starts the rootless DinD sidecar |
 
 ## Second PC on LAN
 
@@ -115,7 +196,7 @@ Every paired device has its own permissions. The server checks them on every cal
 
 | Preset | Projects | Capabilities |
 |---|---|---|
-| **Full access** | All projects in shared folders | All eight |
+| **Full access** | All projects in shared folders | All nine |
 | **Work on projects** | All projects in shared folders | View, chat, run, edit, git write, add projects |
 | **View only** | All projects in shared folders | View |
 | **Custom** | Chosen projects (shows as Custom) | Any mix you pick |
@@ -125,7 +206,7 @@ Defaults:
 - Pair codes and links (ways 2 and 3) give **Work on projects**.
 - Devices paired before this version (v1) keep **Full access**, so nothing breaks on upgrade. Tighten them in the host's device list.
 
-### The eight capabilities
+### The nine capabilities
 
 | Capability | What it allows |
 |---|---|
@@ -137,6 +218,7 @@ Defaults:
 | Terminal | Open terminals and run commands on this machine. Also needs the host's **Allow terminal access** setting on |
 | Add projects | Create projects inside shared folders and clone repositories |
 | Machine setup | Install or update agent CLIs, RTK, git hooks, MCP registration and engine settings |
+| Port forwarding | Forward remote listening ports to `127.0.0.1` on this machine. Also needs the server's port forwarding setting on (`--no-ports` turns it off) |
 
 ### Project scope and shared folders
 
@@ -165,7 +247,7 @@ fabrik-server devices permissions laptop --projects all  # back to all projects
 ```
 
 - `--preset` runs first. Then `--allow` and `--deny`, then `--projects`. Without flags the command only prints the current permissions.
-- Capability names: `view`, `chat`, `run`, `edit`, `git_write`, `terminal`, `add_projects`, `machine_setup`.
+- Capability names: `view`, `chat`, `run`, `edit`, `git_write`, `terminal`, `add_projects`, `machine_setup`, `port_forward`.
 - Project paths must be absolute and inside a shared folder.
 
 ## Discovery and firewall
@@ -258,15 +340,29 @@ To add a project on a remote, pick a folder under the server's roots, or **Clone
 - The clone uses the server's own git credentials.
 - The SSH host key for the git host must already be known on the server (see troubleshooting).
 
+## Port forwarding
+
+Remote dev servers keep running on the remote. Forward a port and it appears on your PC at `127.0.0.1:<local port>`.
+
+- While a device with the **Port forwarding** capability is connected, the server scans its listening TCP ports every 2 seconds and reports new, changed and closed ports.
+- The footer **Ports** popover lists remote ports. Click **Forward** to map one (Fabrik picks a free local port), or add a manual forward for a port Fabrik did not discover.
+- Tunnels run inside the existing pinned TLS 1.3 connection (`/v1/tunnel`), so there is no extra firewall port. HTTP, WebSocket, HMR and plain TCP databases all work.
+- The tunnel target is `127.0.0.1` or `::1` on the remote only. The server refuses its own port. Each device gets 64 concurrent tunnels; revoking the device or stopping the server closes them immediately.
+- Server-wide switch: `--no-ports` turns forwarding off, `--ports` (the default) turns it on. The device still needs the capability.
+
 ## Commands
 
 ```bash
-fabrik-server start [--addr ip[:port]] [--root dir]... [--no-terminal]
+fabrik-server start [--addr ip[:port]|auto] [--advertise-addr ip] [--root dir]... [--no-terminal] [--ports|--no-ports]
 fabrik-server pair [--preset full|work|view]
 fabrik-server devices list
 fabrik-server devices permissions <id|name> [--preset full|work|view] [--allow cap,...] [--deny cap,...] [--projects all|<abs path>,...]
 fabrik-server devices revoke <id>
 fabrik-server cert rotate
+fabrik-server providers status
+fabrik-server providers install [claude|opencode|cursor-agent|agy]
+fabrik-server providers login [provider]
+fabrik-server doctor
 fabrik-server status
 fabrik-server service install
 fabrik-server service uninstall
@@ -275,7 +371,10 @@ fabrik-server version
 
 - `--root` may be repeated. It replaces the saved roots. Default: `~/fabrik-projects`. Each root must be a specific folder: not your home folder, not a folder containing it, not a file system root, and not a folder containing Fabrik's data dir. The server refuses to start otherwise.
 - `--terminal` and `--no-terminal` cannot be used together.
-- The address must be loopback, Tailscale (`100.64.0.0/10`), or private LAN. `0.0.0.0` and `::` are refused.
+- The address must be loopback, Tailscale (`100.64.0.0/10`), or private LAN. `0.0.0.0` and `::` are refused. `--addr auto` picks the machine's Tailscale IPv4 address.
+- `--advertise-addr` adds a certificate SAN when the listening address is behind a proxy or sidecar. It passes the same loopback/Tailscale/private-LAN check.
+- `--no-ports` disables port forwarding for every device; `--ports` re-enables it. They cannot be used together.
+- `providers status` lists the four ACP CLIs and their versions; `providers install` (re)installs them; `providers login` opens their login flows. `doctor` checks the toolchain, providers, volumes and Tailscale address.
 - Port: a random free port, chosen at the first start and saved in `config.yaml`. Pass `--addr ip:port` to pin a specific port.
 
 ## Managing devices
@@ -379,6 +478,7 @@ Next step first: check `fabrik-server status` on the server, then find your symp
 - **Per-device permissions.** Enforced on the server for every call, list and event. Unknown methods are denied. Changes apply at once to open connections.
 - **Path confinement.** Paths must stay inside the shared folders. `..` and symlink escapes are refused. Paths nested in request payloads are checked too. A shared folder that would expose Fabrik's own state or the home folder is refused.
 - **Terminal access.** Needs both the host's terminal setting and the device's Terminal capability. When the host setting is off, the terminal service is not offered and terminal output and state events are not streamed to paired devices.
+- **Port forwarding.** Targets are limited to `127.0.0.1` or `::1` on the remote and never the server's own port. Tunnels are multiplexed inside the pinned TLS 1.3 connection, so they add no listening port on the remote or on your PC. Each device is capped at 64 streams; revoking it closes them immediately.
 - **Revocation.** Revoke in **Paired devices** or with `fabrik-server devices revoke <id>`. Open connections close within seconds.
 - **Audit log.** `audit.log` records pairing, approvals and denials (by a hash of the request id, never the id itself), connections, auth failures, permission denials, revocations and certificate rotation. It never records call payloads. Location: `<data dir>/server/audit.log`.
 
@@ -394,7 +494,7 @@ The server state dir is `<data dir>/server/`. The data dir is the first that app
 
 | File | In `server/` | What it is |
 |---|---|---|
-| `config.yaml` | yes | Address and saved port, roots, terminal setting, share toggle, discovery (`discovery: false` turns it off) |
+| `config.yaml` | yes | Address and saved port, roots, terminal setting, port forwarding, share toggle, discovery (`discovery: false` turns it off) |
 | `cert.pem`, `key.pem` | yes | TLS certificate and private key (mode 0600) |
 | `devices.json` | yes | Paired devices, their permissions, and token hashes only |
 | `pending-pairs.json` | yes | Unused pair codes (hashed) |

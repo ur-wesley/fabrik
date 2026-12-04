@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -660,4 +661,238 @@ func dirNames(t *testing.T, dir string) []string {
 		names = append(names, e.Name())
 	}
 	return names
+}
+
+// runStartForTest runs runStart with a short deadline and restores the working directory it changes.
+func runStartForTest(t *testing.T, args ...string) int {
+	t.Helper()
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return runStart(ctx, args)
+}
+
+func TestServerCLIStartPortsFlagsConflict(t *testing.T) {
+	setupServerCLI(t)
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"start", "--ports", "--no-ports"}); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "mutually exclusive") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIStartPortsFlagOverridesConfig(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Terminal: false}); err != nil {
+		t.Fatal(err)
+	}
+	captureCLI(t)
+	root := t.TempDir()
+	port := freeTCPPort(t)
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port), "--no-ports", "--root", root); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PortForwardEnabled() {
+		t.Fatal("--no-ports should be saved as port_forward: false")
+	}
+}
+
+func TestServerCLIStartAdvertiseAddrFromEnv(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	t.Setenv("FABRIK_SERVER_ADVERTISE_ADDR", "192.168.1.5")
+	port := freeTCPPort(t)
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port), "--root", t.TempDir()); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdvertiseAddr != "192.168.1.5" {
+		t.Fatalf("AdvertiseAddr = %q, want 192.168.1.5", cfg.AdvertiseAddr)
+	}
+}
+
+func TestServerCLIStartUsesEnvAddrWhenNoFlag(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	port := freeTCPPort(t)
+	want := "127.0.0.1:" + strconv.Itoa(port)
+	t.Setenv("FABRIK_SERVER_ADDR", want)
+	if code := runStartForTest(t, "--root", t.TempDir()); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != want {
+		t.Fatalf("Addr = %q, want %q", cfg.Addr, want)
+	}
+}
+
+func TestServerCLIStartAddrAutoUsesPrimaryIP(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	prevTail, prevPrimary := detectTailscaleIP, detectAutoListenIP
+	t.Cleanup(func() {
+		detectTailscaleIP, detectAutoListenIP = prevTail, prevPrimary
+	})
+	detectTailscaleIP = func(context.Context) (string, error) { return "", errors.New("no tailscale") }
+	detectAutoListenIP = func() (string, error) { return "127.0.0.1", nil }
+
+	if code := runStartForTest(t, "--addr", "auto", "--root", t.TempDir()); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port, err := net.SplitHostPort(cfg.Addr)
+	if err != nil || host != "127.0.0.1" || port == "" || port == "0" {
+		t.Fatalf("Addr = %q, want 127.0.0.1:<chosen port>", cfg.Addr)
+	}
+}
+
+func TestServerCLIPairUsesAdvertiseAddr(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:          "127.0.0.1:7420",
+		AdvertiseAddr: "192.168.1.5",
+		Roots:         []string{t.TempDir()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"pair"}); code != 0 {
+		t.Fatalf("pair exit = %d, stderr = %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "wss://192.168.1.5:7420") {
+		t.Fatalf("pair output should advertise the advertise address:\n%s", out.String())
+	}
+}
+
+func TestServerCLIStatusShowsPortsAndAdvertise(t *testing.T) {
+	dir := setupServerCLI(t)
+	off := false
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:          "127.0.0.1:7420",
+		AdvertiseAddr: "192.168.1.5",
+		Roots:         []string{t.TempDir()},
+		PortForward:   &off,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := captureCLI(t)
+	if code := runServerCLI([]string{"status"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	for _, want := range []string{"Advertise:   192.168.1.5", "Ports:       false", "Sandbox:"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestServerCLIProvidersStatus(t *testing.T) {
+	isolateEngineState(t)
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"providers", "status"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	got := out.String()
+	for _, want := range []string{"PROVIDER", "BINARY", "INSTALLED", "VERSION", "LATEST", "STATUS", "claude", "opencode"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("providers status missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestServerCLIProvidersInstall(t *testing.T) {
+	isolateEngineState(t)
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"providers", "install", "all"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	got := out.String()
+	for _, want := range []string{"claude:", "opencode:", "cursor:", "antigravity:"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("providers install missing %q:\n%s", want, got)
+		}
+	}
+
+	_, errOut = captureCLI(t)
+	if code := runServerCLI([]string{"providers", "install", "bogus"}); code != 1 {
+		t.Fatalf("unknown provider exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "unknown provider") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIProvidersLogin(t *testing.T) {
+	captureCLI(t)
+	prev := runProviderLogin
+	t.Cleanup(func() { runProviderLogin = prev })
+	var got []string
+	runProviderLogin = func(argv []string) error {
+		got = argv
+		return nil
+	}
+	if code := runServerCLI([]string{"providers", "login", "opencode"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if want := []string{"opencode", "auth", "login"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("login argv = %v, want %v", got, want)
+	}
+	_, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"providers", "login", "bogus"}); code != 1 {
+		t.Fatalf("unknown provider exit = %d, want 1", code)
+	}
+	if !strings.Contains(errOut.String(), "unknown provider") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+func TestServerCLIDoctorReportsEnvironment(t *testing.T) {
+	dir := setupServerCLI(t)
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"doctor"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	for _, want := range []string{
+		"Sandbox:", "Data dir:", "Bind addr:", "Advertise:", "Roots:",
+		"Terminal:", "Ports:", "fabrik CLI:", "rtk:", "Tools:",
+		"ACP providers:", "Listening ports:",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("doctor missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// freeTCPPort returns a currently free loopback TCP port.
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
 }

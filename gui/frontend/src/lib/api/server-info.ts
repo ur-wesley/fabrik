@@ -11,6 +11,12 @@ export interface ServerInfo {
   readonly app_version: string;
   readonly roots: readonly string[];
   readonly terminal: boolean;
+  /** True when the server runs inside the sandbox container. */
+  readonly sandbox?: boolean;
+  /** Sandbox profile name, when the container sets FABRIK_SANDBOX_PROFILE. */
+  readonly sandbox_profile?: string;
+  /** Dev/test tools found on the server's PATH. */
+  readonly tools?: readonly string[];
 }
 
 export function getServerInfo(): ResultAsync<ServerInfo, Error> {

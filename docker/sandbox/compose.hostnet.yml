@@ -1,0 +1,16 @@
+# Override for a VPS that already runs Tailscale on the host.
+#
+#   docker compose -f compose.yml -f compose.hostnet.yml up -d
+#
+# fabrik-sandbox uses the host network namespace and can bind the host's
+# Tailscale address directly. The Tailscale sidecar is disabled. Nested Docker
+# (--profile dind) is not available in host-network mode.
+services:
+  tailscale:
+    profiles: ["hostnet-disabled"]
+
+  fabrik-sandbox:
+    network_mode: host
+    depends_on: !reset []
+    environment:
+      FABRIK_WAIT_TAILSCALE: "0"

@@ -107,6 +107,51 @@ func TestLoadConfigRejectsInvalidYAML(t *testing.T) {
 	}
 }
 
+func TestPortForwardEnabledDefaultsOn(t *testing.T) {
+	if !(Config{}).PortForwardEnabled() {
+		t.Fatal("nil PortForward must default on")
+	}
+	on := true
+	if !(Config{PortForward: &on}).PortForwardEnabled() {
+		t.Fatal("PortForward true must be enabled")
+	}
+	off := false
+	if (Config{PortForward: &off}).PortForwardEnabled() {
+		t.Fatal("PortForward false must be disabled")
+	}
+}
+
+func TestSaveLoadConfigWithAdvertiseAndPortForward(t *testing.T) {
+	dir := t.TempDir()
+	off := false
+	in := Config{
+		Addr:          "127.0.0.1:7420",
+		AdvertiseAddr: "100.64.1.2",
+		Roots:         []string{filepath.Join(dir, "a")},
+		Terminal:      true,
+		PortForward:   &off,
+	}
+	if err := SaveConfig(dir, in); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"advertise_addr: 100.64.1.2", "port_forward: false"} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("config.yaml missing %q:\n%s", key, raw)
+		}
+	}
+	out, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !reflect.DeepEqual(in, out) {
+		t.Fatalf("round trip mismatch:\n got %+v\nwant %+v", out, in)
+	}
+}
+
 func TestResolveListenAddrBareHost(t *testing.T) {
 	cases := []struct {
 		in, host, port string

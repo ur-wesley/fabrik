@@ -18,6 +18,7 @@ export enum Capability {
     CapTerminal = "terminal",
     CapAddProjects = "add_projects",
     CapMachineSetup = "machine_setup",
+    CapPortForward = "port_forward",
 };
 
 /**
@@ -29,6 +30,17 @@ export interface ConnectedDevice {
     "name": string;
     "ip": string;
     "since": string;
+}
+
+/**
+ * ListeningPort is one TCP port accepting connections on this host.
+ */
+export interface ListeningPort {
+    "port": number;
+    "bind": string;
+    "process": string;
+    "pid"?: number;
+    "scheme"?: string;
 }
 
 /**

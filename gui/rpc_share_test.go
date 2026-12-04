@@ -419,6 +419,27 @@ func TestShareSetTerminalRestartsRunningServer(t *testing.T) {
 	}
 }
 
+func TestShareSetPortForwardRestartsRunningServer(t *testing.T) {
+	fx := newShareFixture(t, nil)
+	st, err := fx.svc.SetSharing(true, "127.0.0.1:7420")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.PortForward {
+		t.Fatal("port forwarding should default on in ShareState")
+	}
+	st, err = fx.svc.SetSharePortForward(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.PortForward || fx.starter.closes != 1 || len(fx.starter.starts) != 2 {
+		t.Fatalf("port_forward=%v closes=%d starts=%d", st.PortForward, fx.starter.closes, len(fx.starter.starts))
+	}
+	if fx.starter.starts[1].PortForwardEnabled() {
+		t.Fatal("restarted server still has port forwarding enabled")
+	}
+}
+
 func TestShareEveryChangeEmitsState(t *testing.T) {
 	fx := newShareFixture(t, nil)
 	if _, err := fx.svc.SetSharing(true, "127.0.0.1:7420"); err != nil {

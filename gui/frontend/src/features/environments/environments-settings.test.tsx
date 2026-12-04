@@ -6,6 +6,7 @@ import { resetEnvironmentsStoreForTest } from './use-environments';
 import {
   envView,
   localEnvView,
+  makeRemoteActive,
   rejectedCall,
   resetEnvRuntimeForTest,
   resolvedCall,
@@ -59,6 +60,42 @@ describe('EnvironmentsPane', () => {
       expect(text).toContain('2.9.1');
       expect(text).toContain('https://10.0.0.5:7443');
       expect(text).toContain('sha256:0123…abcdef');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  it('shows a Sandbox badge for an active sandbox server', async () => {
+    spyOn(EnvironmentService, 'List').mockImplementation(() =>
+      resolvedCall([localEnvView(), envView({ id: 'office', name: 'Office box' })]),
+    );
+    await makeRemoteActive('office');
+    spyOn(EnvironmentService, 'Invoke').mockImplementation(
+      (_env: string, method: string) =>
+        resolvedCall(
+          method === 'ServerInfoService.Info'
+            ? JSON.stringify({
+                hostname: 'box',
+                os: 'linux',
+                arch: 'amd64',
+                app_version: '3.0.0',
+                roots: [],
+                terminal: true,
+                sandbox: true,
+                sandbox_profile: 'dind',
+                tools: ['go', 'node'],
+              })
+            : 'null',
+        ) as never,
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <EnvironmentsPane />, host);
+    try {
+      await flush();
+      expect(host.textContent).toContain('Sandbox');
+      expect(host.querySelector('[title="Sandbox profile: dind"]')).not.toBeNull();
     } finally {
       dispose();
       host.remove();

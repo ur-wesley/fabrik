@@ -102,7 +102,7 @@ func TestServerHostDispatchesServerInfo(t *testing.T) {
 	}
 	defer cleanup()
 
-	svcs := buildRemoteServiceMap(core, "test", cfg)
+	svcs := buildRemoteServiceMap(core, "test", cfg, nil)
 	if _, ok := svcs["TerminalService"]; ok {
 		t.Fatal("TerminalService must be omitted when cfg.Terminal is false")
 	}

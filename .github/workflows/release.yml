@@ -8,7 +8,8 @@
 # Job graph:
 #   version -> build-cli (4 Go targets) --\
 #           |-> build-gui (3 desktop OS) --+-> release (draft -> published) -> publish-npm
-#           \-> build-server (5 headless targets) --/
+#           |-> build-server (5 headless targets) --/
+#           \-> build-sandbox-image (ghcr.io, linux/amd64 + linux/arm64)
 #
 # The GitHub release is created as a DRAFT and only published after every CLI and GUI
 # artifact is attached, so a first-time user never sees a release that is missing the
@@ -320,6 +321,42 @@ jobs:
         with:
           name: fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/fabrik-server-*
+
+  build-sandbox-image:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push the sandbox image to GHCR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: build and push sandbox image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/sandbox/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/fabrik-sandbox:${{ needs.version.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/fabrik-sandbox:latest
+          build-args: |
+            VERSION=${{ needs.version.outputs.version }}
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,mode=max,scope=sandbox
 
   release:
     needs: [version, build-cli, build-gui, build-server]

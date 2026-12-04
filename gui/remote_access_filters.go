@@ -38,13 +38,17 @@ var remoteGlobalEvents = map[string]bool{
 	"home-changed": true,
 	// rtk-status-changed is the machine-wide RTK install status, which CheckRTK already exposes to every view device.
 	"rtk-status-changed": true,
+	// remote-ports-changed is the machine-wide listening-port list; conn.deliverable already gates it on
+	// CapPortForward plus the PortForward ceiling.
+	remoteserver.RemotePortsChangedEvent: true,
 }
 
 // remoteHostLocalPrefixes name events that belong to the host's own desktop: launcher, Quick Reach, share, GUI
-// and environment state, and desktop shell events. No remote device receives them, full access included (R15).
+// and environment state, the local port-forward list, and desktop shell events. No remote device receives them,
+// full access included (R15).
 //
 //nolint:gochecknoglobals // policy table read by remoteEventScope.
-var remoteHostLocalPrefixes = []string{"desktop:", "launcher:", "quickreach:", "share:", "gui:", "env:", "deeplink:"}
+var remoteHostLocalPrefixes = []string{"desktop:", "launcher:", "quickreach:", "share:", "gui:", "env:", "deeplink:", "ports:"}
 
 // remoteHostLocalNames are host-local events that no prefix covers.
 //

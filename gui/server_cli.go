@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -39,12 +40,33 @@ var (
 	cliErr io.Writer = os.Stderr
 )
 
+// Provider commands and the address-detection seams are variables so tests can substitute them.
+//
+//nolint:gochecknoglobals // test hooks.
+var (
+	detectTailscaleIP  = remoteserver.DetectTailscaleIP
+	detectAutoListenIP = detectPrimaryPrivateIPv4
+	runProviderLogin   = runProviderLoginCommand
+)
+
+// providerNames are the ACP provider CLIs the sandbox installs and logs in.
+//
+//nolint:gochecknoglobals // fixed provider order shared by providers and doctor.
+var providerNames = []string{"claude", "opencode", "cursor", "antigravity"}
+
+// doctorTools are the dev/test tools doctor reports, in probe order.
+//
+//nolint:gochecknoglobals // fixed probe order.
+var doctorTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "chromium", "docker"}
+
 const serverUsage = `usage: fabrik-server <command> [flags]
 
 commands:
-  start [--addr ip[:port]] [--root dir]... [--no-terminal]
+  start [--addr ip[:port]|auto] [--advertise-addr ip[:port]] [--root dir]...
+        [--no-terminal] [--no-ports]
         run the remote server in the foreground; without a port, a random
-        free port is chosen at first start and saved (see status)
+        free port is chosen at first start and saved (see status). --addr auto
+        picks the Tailscale address, then the primary private IPv4.
   pair [--preset full|work|view]
         create a pair code (default work) and print the link and QR
   devices list         list paired devices
@@ -53,6 +75,12 @@ commands:
         change a paired device's permissions and print them
   devices revoke <id>  revoke a paired device
   cert rotate          replace the server certificate (devices must re-pair)
+  providers status     show installed vs latest ACP provider versions
+  providers install [all|claude|opencode|cursor|antigravity]
+        install or update ACP provider CLIs
+  providers login <claude|opencode|cursor|antigravity>
+        run the provider's interactive sign-in command
+  doctor               print a sandbox and environment diagnostic report
   status               show config, fingerprint, engine state and device count
   service install      install a per-user service that runs "start" at login
   service uninstall    remove that service
@@ -75,6 +103,10 @@ func runServerCLI(args []string) int {
 		return cmdDevices(rest)
 	case "cert":
 		return cmdCert(rest)
+	case "providers":
+		return cmdProviders(rest)
+	case "doctor":
+		return cmdDoctor()
 	case "status":
 		return cmdStatus()
 	case "service":
@@ -102,17 +134,25 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 func runStart(parent context.Context, args []string) int {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	fs.SetOutput(cliErr)
-	addrFlag := fs.String("addr", "", "ip or ip:port to listen on (loopback, Tailscale or private LAN); "+
+	addrFlag := fs.String("addr", "", "ip, ip:port or auto to listen on (loopback, Tailscale or private LAN); "+
 		"without a port a random one is chosen at first start")
+	advertiseFlag := fs.String("advertise-addr", "", "ip or ip:port advertised in certs, pair links and discovery; "+
+		"defaults to FABRIK_SERVER_ADVERTISE_ADDR")
 	var roots stringList
 	fs.Var(&roots, "root", "folder remote paths must stay inside (repeatable)")
 	noTerminal := fs.Bool("no-terminal", false, "disable the terminal service for remote clients")
 	terminal := fs.Bool("terminal", false, "enable the terminal service for remote clients (overrides config)")
+	noPorts := fs.Bool("no-ports", false, "disable the port-forwarding service for remote clients")
+	ports := fs.Bool("ports", false, "enable the port-forwarding service for remote clients (overrides config)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *terminal && *noTerminal {
 		fmt.Fprintln(cliErr, "fabrik-server: --terminal and --no-terminal are mutually exclusive")
+		return 2
+	}
+	if *ports && *noPorts {
+		fmt.Fprintln(cliErr, "fabrik-server: --ports and --no-ports are mutually exclusive")
 		return 2
 	}
 
@@ -127,11 +167,32 @@ func runStart(parent context.Context, args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	if *addrFlag != "" {
-		if err := remoteserver.ValidateListenAddr(*addrFlag); err != nil {
+	addrIn := *addrFlag
+	if addrIn == "" && cfg.Addr == "" {
+		addrIn = os.Getenv("FABRIK_SERVER_ADDR")
+	}
+	switch {
+	case addrIn == "auto":
+		ip, err := detectAutoAddr(parent)
+		if err != nil {
+			return fail(fmt.Errorf("--addr auto: %w; pass --addr <LAN-or-Tailscale-IP>", err))
+		}
+		cfg.Addr = remoteserver.KeepSavedPort(cfg.Addr, ip)
+	case addrIn != "":
+		if err := remoteserver.ValidateListenAddr(addrIn); err != nil {
 			return fail(fmt.Errorf("%w; %s", err, allowedNetsHint))
 		}
-		cfg.Addr = remoteserver.KeepSavedPort(cfg.Addr, *addrFlag)
+		cfg.Addr = remoteserver.KeepSavedPort(cfg.Addr, addrIn)
+	}
+	advertise := *advertiseFlag
+	if advertise == "" {
+		advertise = os.Getenv("FABRIK_SERVER_ADVERTISE_ADDR")
+	}
+	if advertise != "" {
+		if err := remoteserver.ValidateListenAddr(advertise); err != nil {
+			return fail(fmt.Errorf("advertise address: %w; %s", err, allowedNetsHint))
+		}
+		cfg.AdvertiseAddr = advertise
 	}
 	if len(roots) > 0 {
 		cfg.Roots = roots
@@ -149,9 +210,17 @@ func runStart(parent context.Context, args []string) int {
 	if *noTerminal {
 		cfg.Terminal = false
 	}
+	if *ports {
+		on := true
+		cfg.PortForward = &on
+	}
+	if *noPorts {
+		off := false
+		cfg.PortForward = &off
+	}
 	if cfg.Addr == "" {
 		detectCtx, cancel := context.WithTimeout(parent, 5*time.Second)
-		ip, err := remoteserver.DetectTailscaleIP(detectCtx)
+		ip, err := detectTailscaleIP(detectCtx)
 		cancel()
 		if err != nil {
 			return fail(errors.New("no --addr given and Tailscale not found; pass --addr <LAN-or-Tailscale-IP>"))
@@ -279,7 +348,15 @@ func cmdPair(args []string) int {
 	} else if persist {
 		return fail(errors.New("no port chosen yet; run fabrik-server start first"))
 	}
-	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHosts(cfg.Addr))
+	wssAddr := cfg.Addr
+	if cfg.AdvertiseAddr != "" {
+		adv, err := advertisePairAddr(cfg.AdvertiseAddr, cfg.Addr)
+		if err != nil {
+			return fail(err)
+		}
+		wssAddr = adv
+	}
+	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHostsForConfig(cfg))
 	if err != nil {
 		return fail(err)
 	}
@@ -287,7 +364,7 @@ func cmdPair(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	wssURL := "wss://" + cfg.Addr
+	wssURL := "wss://" + wssAddr
 	link := remoteserver.BuildPairLink(wssURL, fp, code)
 
 	if release, _, err := remoteserver.AcquireEngineLock(dir, "server"); err == nil {
@@ -506,7 +583,7 @@ func cmdCert(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	fp, err := remoteserver.RotateCert(dir, certHosts(cfg.Addr))
+	fp, err := remoteserver.RotateCert(dir, certHostsForConfig(cfg))
 	if err != nil {
 		return fail(err)
 	}
@@ -535,8 +612,13 @@ func cmdStatus() int {
 
 	fmt.Fprintf(cliOut, "Data dir:    %s\n", dir)
 	fmt.Fprintf(cliOut, "Address:     %s\n", addressLine(cfg.Addr))
+	if cfg.AdvertiseAddr != "" {
+		fmt.Fprintf(cliOut, "Advertise:   %s\n", cfg.AdvertiseAddr)
+	}
 	fmt.Fprintf(cliOut, "Roots:       %s\n", valueOr(strings.Join(cfg.Roots, ", "), "(none)"))
 	fmt.Fprintf(cliOut, "Terminal:    %t\n", cfg.Terminal)
+	fmt.Fprintf(cliOut, "Ports:       %t\n", cfg.PortForwardEnabled())
+	fmt.Fprintf(cliOut, "Sandbox:     %t\n", inSandbox())
 	fmt.Fprintf(cliOut, "Fingerprint: %s\n", fp)
 	fmt.Fprintf(cliOut, "Engine:      %s\n", engineState(dir))
 	fmt.Fprintf(cliOut, "Devices:     %d\n", len(store.List()))
@@ -557,7 +639,7 @@ func existingFingerprint(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHosts(cfg.Addr))
+	_, fp, err := remoteserver.LoadOrCreateCert(dir, certHostsForConfig(cfg))
 	return fp, err
 }
 
@@ -568,6 +650,50 @@ func certHosts(addr string) []string {
 		return nil
 	}
 	return []string{host}
+}
+
+// certHostsForConfig returns every host a paired device may use to reach the server: the bind host
+// and, when set, the advertise host. Both must be in the certificate SANs.
+func certHostsForConfig(cfg remoteserver.Config) []string {
+	hosts := certHosts(cfg.Addr)
+	if cfg.AdvertiseAddr != "" {
+		hosts = append(hosts, certHosts(cfg.AdvertiseAddr)...)
+	}
+	return dedupeStrings(hosts)
+}
+
+// advertisePairAddr returns the advertise address with a real port: its own port when given, else the
+// bound port from cfgAddr (a bare advertise IP reuses the server's port).
+func advertisePairAddr(advertise, bindAddr string) (string, error) {
+	host, port, persist, err := remoteserver.ResolveListenAddr(advertise)
+	if err != nil {
+		return "", err
+	}
+	if !persist && port != "0" {
+		return net.JoinHostPort(host, port), nil
+	}
+	_, bindPort, _, err := remoteserver.ResolveListenAddr(bindAddr)
+	if err != nil {
+		return "", err
+	}
+	if bindPort == "" || bindPort == "0" {
+		return "", errors.New("no port chosen yet; run fabrik-server start first")
+	}
+	return net.JoinHostPort(host, bindPort), nil
+}
+
+// dedupeStrings returns values without duplicates, keeping the first occurrence.
+func dedupeStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 // engineState reports whether an engine holds the lock in dir and who it is.
@@ -595,6 +721,297 @@ func addressLine(addr string) string {
 func valueOr(v, fallback string) string {
 	if v == "" {
 		return fallback
+	}
+	return v
+}
+
+// detectAutoAddr resolves --addr auto: the Tailscale IP first, then the host's primary private IPv4.
+func detectAutoAddr(ctx context.Context) (string, error) {
+	if ip, err := detectTailscaleIP(ctx); err == nil && ip != "" {
+		return ip, nil
+	}
+	return detectAutoListenIP()
+}
+
+// detectPrimaryPrivateIPv4 returns the first allowed non-loopback IPv4 address of an up interface,
+// falling back to loopback when nothing else is bound. This is container-safe: a bridge network's
+// RFC1918 address is chosen there.
+func detectPrimaryPrivateIPv4() (string, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return "", fmt.Errorf("list interfaces: %w", err)
+	}
+	loopback := ""
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || !remoteserver.AllowedIP(ip4) {
+				continue
+			}
+			if ip4.IsLoopback() {
+				if loopback == "" {
+					loopback = ip4.String()
+				}
+				continue
+			}
+			return ip4.String(), nil
+		}
+	}
+	if loopback != "" {
+		return loopback, nil
+	}
+	return "", errors.New("no private IPv4 address found")
+}
+
+// cmdProviders runs the provider management subcommands.
+func cmdProviders(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server providers status | install [all|claude|opencode|cursor|antigravity] | "+
+			"login <claude|opencode|cursor|antigravity>")
+		return 2
+	}
+	switch args[0] {
+	case "status":
+		return cmdProvidersStatus()
+	case "install":
+		return cmdProvidersInstall(args[1:])
+	case "login":
+		return cmdProvidersLogin(args[1:])
+	default:
+		fmt.Fprintf(cliErr, "fabrik-server: unknown providers command %q\n", args[0])
+		return 2
+	}
+}
+
+// cmdProvidersStatus prints installed vs latest versions for every ACP provider.
+func cmdProvidersStatus() int {
+	infos, err := canvasapi.CheckProviderVersions(true)
+	if err != nil {
+		return fail(fmt.Errorf("check provider versions: %w", err))
+	}
+	tw := tabwriter.NewWriter(cliOut, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "PROVIDER\tBINARY\tINSTALLED\tVERSION\tLATEST\tSTATUS")
+	for _, info := range infos {
+		installed := "no"
+		if info.Installed {
+			installed = "yes"
+		}
+		status := info.Status
+		if info.Error != "" {
+			status += " (" + info.Error + ")"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			info.Provider, info.Binary, installed,
+			orDash(info.InstalledVersion), orDash(info.LatestVersion), orDash(status))
+	}
+	_ = tw.Flush()
+	return 0
+}
+
+// cmdProvidersInstall installs or updates the named provider, or every provider with "all".
+func cmdProvidersInstall(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server providers install [all|claude|opencode|cursor|antigravity]")
+		return 2
+	}
+	names, err := expandProviderNames(args[0])
+	if err != nil {
+		return fail(err)
+	}
+	failed := false
+	for _, name := range names {
+		res, err := canvasapi.InstallOrUpdateProvider(name)
+		switch {
+		case err != nil:
+			fmt.Fprintf(cliErr, "%s: %v\n", name, err)
+			failed = true
+		case !res.Success:
+			msg := res.Error
+			if msg == "" {
+				msg = "install failed"
+			}
+			fmt.Fprintf(cliErr, "%s: %s\n", name, msg)
+			failed = true
+		default:
+			fmt.Fprintf(cliOut, "%s: %s %s -> %s\n", name, res.Action,
+				valueOr(res.PreviousVersion, "(none)"), valueOr(res.CurrentVersion, "(unknown)"))
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+// cmdProvidersLogin runs the provider's interactive sign-in command on this terminal.
+func cmdProvidersLogin(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server providers login <claude|opencode|cursor|antigravity>")
+		return 2
+	}
+	argv, ok := providerLoginCommand(args[0])
+	if !ok {
+		return fail(fmt.Errorf("unknown provider %q; use %s", args[0], strings.Join(providerNames, ", ")))
+	}
+	fmt.Fprintf(cliOut, "running: %s\n", strings.Join(argv, " "))
+	if err := runProviderLogin(argv); err != nil {
+		return fail(fmt.Errorf("%s login: %w", args[0], err))
+	}
+	return 0
+}
+
+// expandProviderNames resolves "all" or validates one provider name.
+func expandProviderNames(arg string) ([]string, error) {
+	if arg == "all" {
+		return append([]string(nil), providerNames...), nil
+	}
+	for _, name := range providerNames {
+		if name == arg {
+			return []string{name}, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown provider %q; use all, %s", arg, strings.Join(providerNames, ", "))
+}
+
+// providerLoginCommand returns the interactive auth argv for a provider.
+func providerLoginCommand(name string) ([]string, bool) {
+	switch name {
+	case "claude":
+		return []string{"claude"}, true
+	case "opencode":
+		return []string{"opencode", "auth", "login"}, true
+	case "cursor":
+		return []string{"cursor-agent", "login"}, true
+	case "antigravity":
+		return []string{"agy", "login"}, true
+	default:
+		return nil, false
+	}
+}
+
+// runProviderLoginCommand runs argv attached to the terminal. Tests replace runProviderLogin.
+func runProviderLoginCommand(argv []string) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// cmdDoctor prints a concise sandbox and environment diagnostic report.
+func cmdDoctor() int {
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		return fail(err)
+	}
+
+	fmt.Fprintf(cliOut, "Sandbox:     %s\n", sandboxLabel(inSandbox(), os.Getenv("FABRIK_SANDBOX_PROFILE")))
+	fmt.Fprintf(cliOut, "Data dir:    %s\n", dir)
+	fmt.Fprintf(cliOut, "Bind addr:   %s\n", addressLine(cfg.Addr))
+	fmt.Fprintf(cliOut, "Advertise:   %s\n", valueOr(cfg.AdvertiseAddr, "(none)"))
+	if len(cfg.Roots) == 0 {
+		fmt.Fprintln(cliOut, "Roots:       (none)")
+	} else {
+		fmt.Fprintf(cliOut, "Roots:       %s\n", strings.Join(cfg.Roots, ", "))
+		for _, r := range cfg.Roots {
+			fmt.Fprintf(cliOut, "  %s: %s\n", r, writableLabel(r))
+		}
+	}
+	fmt.Fprintf(cliOut, "Terminal:    %t\n", cfg.Terminal)
+	fmt.Fprintf(cliOut, "Ports:       %t\n", cfg.PortForwardEnabled())
+	fmt.Fprintf(cliOut, "fabrik CLI:  %s\n", toolLabel("fabrik"))
+	fmt.Fprintf(cliOut, "rtk:         %s\n", toolLabel("rtk"))
+	fmt.Fprintf(cliOut, "Tools:       %s\n", valueOr(strings.Join(detectTools(doctorTools), ", "), "(none)"))
+
+	fmt.Fprintln(cliOut, "\nACP providers:")
+	if infos, err := canvasapi.CheckProviderVersions(true); err != nil {
+		fmt.Fprintf(cliOut, "  unavailable: %v\n", err)
+	} else {
+		tw := tabwriter.NewWriter(cliOut, 2, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "  PROVIDER\tINSTALLED\tVERSION\tSTATUS")
+		for _, info := range infos {
+			installed := "no"
+			if info.Installed {
+				installed = "yes"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", info.Provider, installed,
+				orDash(info.InstalledVersion), orDash(info.Status))
+		}
+		_ = tw.Flush()
+	}
+
+	fmt.Fprintln(cliOut, "\nListening ports:")
+	if ports, err := remoteserver.ListListeningPorts(0); err != nil {
+		fmt.Fprintf(cliOut, "  unavailable: %v\n", err)
+	} else {
+		fmt.Fprintf(cliOut, "  %d listening\n", len(ports))
+		for i, p := range ports {
+			if i >= 10 {
+				fmt.Fprintf(cliOut, "  ... and %d more\n", len(ports)-10)
+				break
+			}
+			fmt.Fprintf(cliOut, "  %d/%s %s\n", p.Port, valueOr(p.Bind, "0.0.0.0"), valueOr(p.Process, ""))
+		}
+	}
+	return 0
+}
+
+// sandboxLabel renders the sandbox state with an optional profile.
+func sandboxLabel(sandbox bool, profile string) string {
+	switch {
+	case !sandbox:
+		return "no"
+	case profile != "":
+		return "yes (" + profile + ")"
+	default:
+		return "yes"
+	}
+}
+
+// writableLabel probes whether dir accepts a new file, without leaving one behind.
+func writableLabel(dir string) string {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "missing"
+	}
+	if !info.IsDir() {
+		return "not a directory"
+	}
+	f, err := os.CreateTemp(dir, ".fabrik-doctor-*")
+	if err != nil {
+		return "not writable"
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return "writable"
+}
+
+// toolLabel reports where an executable resolves from, or that it is absent.
+func toolLabel(name string) string {
+	if path, err := exec.LookPath(name); err == nil {
+		return path
+	}
+	return "not found"
+}
+
+// orDash returns v, or "-" when it is empty, so table cells stay readable.
+func orDash(v string) string {
+	if v == "" {
+		return "-"
 	}
 	return v
 }

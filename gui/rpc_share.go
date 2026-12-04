@@ -118,6 +118,7 @@ type ShareState struct {
 	Error          string   `json:"error"`
 	Roots          []string `json:"roots"`
 	Terminal       bool     `json:"terminal"`
+	PortForward    bool     `json:"port_forward"`
 	SuggestedAddrs []string `json:"suggested_addrs"`
 	// Discovery is the saved choice "Let other machines find this one". DiscoveryActive is false when the
 	// responder is off or its UDP port is in use.
@@ -307,6 +308,7 @@ func (s *ShareService) buildStateLocked(cfg remoteserver.Config) ShareState {
 		Error:          s.lastErr,
 		Roots:          append([]string(nil), cfg.Roots...),
 		Terminal:       cfg.Terminal,
+		PortForward:    cfg.PortForwardEnabled(),
 		SuggestedAddrs: append([]string(nil), s.sug...),
 		Discovery:      cfg.DiscoveryEnabled(),
 		Connected:      []remoteserver.ConnectedDevice{},
@@ -735,6 +737,21 @@ func (s *ShareService) SetShareTerminal(on bool) (ShareState, error) {
 	s.mu.Lock()
 	st, err := s.updateConfigLocked(func(cfg *remoteserver.Config) error {
 		cfg.Terminal = on
+		return nil
+	})
+	s.mu.Unlock()
+	s.emitState(false)
+	return st, err
+}
+
+// SetSharePortForward toggles the port-forwarding service for remote clients. A running
+// server is restarted so the change applies.
+func (s *ShareService) SetSharePortForward(enabled bool) (ShareState, error) {
+	s.ensureSuggestions()
+	s.mu.Lock()
+	st, err := s.updateConfigLocked(func(cfg *remoteserver.Config) error {
+		on := enabled
+		cfg.PortForward = &on
 		return nil
 	})
 	s.mu.Unlock()

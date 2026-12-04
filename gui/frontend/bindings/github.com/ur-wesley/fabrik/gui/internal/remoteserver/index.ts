@@ -7,6 +7,7 @@ export {
 
 export type {
     ConnectedDevice,
+    ListeningPort,
     LockInfo,
     Permissions,
     PublicDevice

@@ -2,7 +2,9 @@ package remoteserver
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -820,7 +822,9 @@ func (c *fakeConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakeConn) SetWriteDeadline(time.Time) error { return nil }
 
 type fakeListener struct {
-	conns []net.Conn
+	conns   []net.Conn
+	tcpAddr *net.TCPAddr
+	closed  bool
 }
 
 func (l *fakeListener) Accept() (net.Conn, error) {
@@ -831,8 +835,16 @@ func (l *fakeListener) Accept() (net.Conn, error) {
 	l.conns = l.conns[1:]
 	return c, nil
 }
-func (l *fakeListener) Close() error   { return nil }
-func (l *fakeListener) Addr() net.Addr { return fakeAddr("127.0.0.1:7420") }
+func (l *fakeListener) Close() error {
+	l.closed = true
+	return nil
+}
+func (l *fakeListener) Addr() net.Addr {
+	if l.tcpAddr != nil {
+		return l.tcpAddr
+	}
+	return fakeAddr("127.0.0.1:7420")
+}
 
 func TestAcceptFilterDropsDisallowedPeers(t *testing.T) {
 	refused := &fakeConn{remote: "8.8.8.8:5555"}
@@ -895,17 +907,21 @@ func TestHelloCarriesBootIDThatDiffersPerServer(t *testing.T) {
 // Serve must refuse a listener bound to an unspecified address, and must close
 // it so the caller does not leak the port.
 func TestServeRefusesUnspecifiedListener(t *testing.T) {
-	ln, err := net.Listen("tcp", "0.0.0.0:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := &fakeListener{tcpAddr: &net.TCPAddr{IP: net.IPv4zero, Port: 9}}
 	srv, err := New(t.TempDir(), Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}, testDeps(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if err := srv.Serve(context.Background(), ln); err == nil {
+	err = srv.Serve(context.Background(), ln)
+	if err == nil {
 		t.Fatal("Serve accepted an unspecified listener")
+	}
+	if err.Error() != errBindPolicy {
+		t.Fatalf("Serve error = %q, want %q", err, errBindPolicy)
+	}
+	if !ln.closed {
+		t.Fatal("Serve did not close the listener")
 	}
 }
 
@@ -1055,5 +1071,162 @@ func TestStartBusyPortNamesPort(t *testing.T) {
 	err = srv.Start(context.Background())
 	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(port)) {
 		t.Fatalf("Start on busy port = %v, want an error naming port %d", err, port)
+	}
+}
+
+func TestNewRejectsInvalidAdvertiseAddr(t *testing.T) {
+	cfg := Config{Addr: "127.0.0.1:7420", AdvertiseAddr: "8.8.8.8", Roots: []string{t.TempDir()}}
+	if _, err := New(t.TempDir(), cfg, testDeps(nil)); err == nil {
+		t.Fatal("New accepted a public advertise address")
+	}
+}
+
+func TestServerAdvertiseAddrDefaultsToListener(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	cfg := Config{Addr: ln.Addr().String(), Roots: []string{root}, Discovery: &off}
+	srv, err := New(dir, cfg, testDeps(nil))
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("New: %v", err)
+	}
+	if err := srv.Serve(context.Background(), ln); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if got, want := srv.AdvertiseAddr(), srv.Addr(); got != want {
+		t.Fatalf("AdvertiseAddr = %q, want the listener %q", got, want)
+	}
+	if got, want := srv.URL(), "wss://"+srv.Addr(); got != want {
+		t.Fatalf("URL = %q, want %q", got, want)
+	}
+}
+
+func TestServerAdvertiseAddrBareIPUsesBoundPort(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundPort := ln.Addr().(*net.TCPAddr).Port
+	off := false
+	cfg := Config{Addr: ln.Addr().String(), AdvertiseAddr: "100.64.1.2", Roots: []string{root}, Discovery: &off}
+	srv, err := New(dir, cfg, testDeps(nil))
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("New: %v", err)
+	}
+	if err := srv.Serve(context.Background(), ln); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	want := net.JoinHostPort("100.64.1.2", strconv.Itoa(boundPort))
+	if got := srv.AdvertiseAddr(); got != want {
+		t.Fatalf("AdvertiseAddr = %q, want %q", got, want)
+	}
+	if got := srv.URL(); got != "wss://"+want {
+		t.Fatalf("URL = %q, want %q", got, "wss://"+want)
+	}
+	if code := "abc"; !strings.Contains(srv.PairLink(code), url.QueryEscape(want)) {
+		t.Fatalf("PairLink does not advertise %q: %s", want, srv.PairLink(code))
+	}
+}
+
+func TestServerAdvertiseAddrKeepsExplicitPort(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	cfg := Config{Addr: ln.Addr().String(), AdvertiseAddr: "100.64.1.2:9999", Roots: []string{root}, Discovery: &off}
+	srv, err := New(dir, cfg, testDeps(nil))
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("New: %v", err)
+	}
+	if err := srv.Serve(context.Background(), ln); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if got := srv.AdvertiseAddr(); got != "100.64.1.2:9999" {
+		t.Fatalf("AdvertiseAddr = %q, want the explicit address", got)
+	}
+}
+
+func TestNewCertIncludesAdvertiseAddr(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{Addr: "127.0.0.1:7420", AdvertiseAddr: "100.64.9.9", Roots: []string{t.TempDir()}}
+	srv, err := New(dir, cfg, testDeps(nil))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	raw, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		t.Fatal("cert.pem is not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range cert.IPAddresses {
+		if ip.String() == "100.64.9.9" {
+			return
+		}
+	}
+	t.Fatalf("certificate SANs do not include the advertise address: %v", cert.IPAddresses)
+}
+
+func TestBuiltinPermissionsReportsPortForward(t *testing.T) {
+	ts := startTunnelServer(t, true)
+	token := ts.pairScoped("Laptop", "dev-pf-view", fullTo(t))
+	c := ts.connect(token)
+	send(t, c, callFrame(t, "p1", "$server.Permissions"))
+	r := awaitResult(t, c, "p1")
+	if !r.OK {
+		t.Fatalf("$server.Permissions result = %+v", r)
+	}
+	var got PermissionsView
+	if err := json.Unmarshal(r.Value, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.PortForward || !got.Has(CapPortForward) {
+		t.Fatalf("port forwarding is on but view reports port_forward=%v caps=%s", got.PortForward, capsString(got.Caps))
+	}
+}
+
+func TestBuiltinPermissionsAppliesPortForwardCeiling(t *testing.T) {
+	ts := startTunnelServer(t, false)
+	token := ts.pairScoped("Laptop", "dev-pf-off", fullTo(t))
+	c := ts.connect(token)
+	send(t, c, callFrame(t, "p1", "$server.Permissions"))
+	r := awaitResult(t, c, "p1")
+	if !r.OK {
+		t.Fatalf("$server.Permissions result = %+v", r)
+	}
+	var got PermissionsView
+	if err := json.Unmarshal(r.Value, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.PortForward || got.Has(CapPortForward) {
+		t.Fatalf("ceiling off but view reports port_forward=%v caps=%s", got.PortForward, capsString(got.Caps))
+	}
+	if got.Preset != "custom" {
+		t.Fatalf("preset = %q after the port-forward ceiling, want custom", got.Preset)
+	}
+	if !got.Has(CapEdit) {
+		t.Fatalf("caps = %s, want other full capabilities kept", capsString(got.Caps))
 	}
 }

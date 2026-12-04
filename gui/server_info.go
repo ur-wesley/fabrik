@@ -30,26 +30,49 @@ var scpLikeURL = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$`)
 
 // ServerInfo describes the machine and configuration of a remote server.
 type ServerInfo struct {
-	Hostname   string   `json:"hostname"`
-	OS         string   `json:"os"`
-	Arch       string   `json:"arch"`
-	AppVersion string   `json:"app_version"`
-	Roots      []string `json:"roots"`
-	Terminal   bool     `json:"terminal"`
+	Hostname       string   `json:"hostname"`
+	OS             string   `json:"os"`
+	Arch           string   `json:"arch"`
+	AppVersion     string   `json:"app_version"`
+	Roots          []string `json:"roots"`
+	Terminal       bool     `json:"terminal"`
+	PortForward    bool     `json:"port_forward"`
+	Sandbox        bool     `json:"sandbox"`
+	SandboxProfile string   `json:"sandbox_profile,omitempty"`
+	Tools          []string `json:"tools,omitempty"`
 }
+
+// serverInfoTools are the dev/test tools a remote sandbox is expected to provide, in probe order.
+//
+//nolint:gochecknoglobals // fixed probe order.
+var serverInfoTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "docker"}
 
 // ServerInfoService is served only by the remote server, never by the local Wails app.
 type ServerInfoService struct {
-	roots      []string
-	terminal   bool
-	appVersion string
+	roots       []string
+	terminal    bool
+	portForward bool
+	appVersion  string
+	// listenPort returns the server's own TCP port, or 0 before the listener exists.
+	listenPort func() int
+	// listPorts is the port scanner. It is a field so tests can observe the exclude port.
+	listPorts func(excludePort int) ([]remoteserver.ListeningPort, error)
 }
 
-func newServerInfoService(roots []string, terminal bool, appVersion string) *ServerInfoService {
+// newServerInfoService builds the service. listenPort may be nil when no server port is known yet.
+func newServerInfoService(
+	roots []string,
+	terminal, portForward bool,
+	appVersion string,
+	listenPort func() int,
+) *ServerInfoService {
 	return &ServerInfoService{
-		roots:      append([]string(nil), roots...),
-		terminal:   terminal,
-		appVersion: appVersion,
+		roots:       append([]string(nil), roots...),
+		terminal:    terminal,
+		portForward: portForward,
+		appVersion:  appVersion,
+		listenPort:  listenPort,
+		listPorts:   remoteserver.ListListeningPorts,
 	}
 }
 
@@ -57,13 +80,55 @@ func newServerInfoService(roots []string, terminal bool, appVersion string) *Ser
 func (s *ServerInfoService) Info() ServerInfo {
 	host, _ := os.Hostname()
 	return ServerInfo{
-		Hostname:   host,
-		OS:         runtime.GOOS,
-		Arch:       runtime.GOARCH,
-		AppVersion: s.appVersion,
-		Roots:      append([]string{}, s.roots...),
-		Terminal:   s.terminal,
+		Hostname:       host,
+		OS:             runtime.GOOS,
+		Arch:           runtime.GOARCH,
+		AppVersion:     s.appVersion,
+		Roots:          append([]string{}, s.roots...),
+		Terminal:       s.terminal,
+		PortForward:    s.portForward,
+		Sandbox:        inSandbox(),
+		SandboxProfile: os.Getenv("FABRIK_SANDBOX_PROFILE"),
+		Tools:          detectTools(serverInfoTools),
 	}
+}
+
+// ListListeningPorts lists the host's listening TCP ports, excluding the server's own port so a
+// forwarded port is never the server itself.
+func (s *ServerInfoService) ListListeningPorts() ([]remoteserver.ListeningPort, error) {
+	exclude := 0
+	if s.listenPort != nil {
+		exclude = s.listenPort()
+	}
+	list := s.listPorts
+	if list == nil {
+		list = remoteserver.ListListeningPorts
+	}
+	return list(exclude)
+}
+
+// inSandbox reports whether the process runs inside a sandbox container.
+func inSandbox() bool {
+	if os.Getenv("FABRIK_SANDBOX") == "1" {
+		return true
+	}
+	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// detectTools returns the names from names found on PATH, in the given order.
+func detectTools(names []string) []string {
+	found := make([]string, 0, len(names))
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err == nil {
+			found = append(found, name)
+		}
+	}
+	return found
 }
 
 // suggestDefaultLimit and suggestMaxLimit bound SuggestDirectories results.

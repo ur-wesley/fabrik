@@ -12,6 +12,7 @@ import * as GuiStateService from "./guistateservice.js";
 import * as HomeService from "./homeservice.js";
 import * as IssueService from "./issueservice.js";
 import * as MemoryService from "./memoryservice.js";
+import * as PortForwardService from "./portforwardservice.js";
 import * as QuickReachService from "./quickreachservice.js";
 import * as SchedulerService from "./schedulerservice.js";
 import * as ShareService from "./shareservice.js";
@@ -30,6 +31,7 @@ export {
     HomeService,
     IssueService,
     MemoryService,
+    PortForwardService,
     QuickReachService,
     SchedulerService,
     ShareService,
@@ -106,6 +108,7 @@ export type {
     EditorInfo,
     EnvironmentView,
     FilePreview,
+    ForwardedPort,
     GitDiffSnapshot,
     GitFilePair,
     GodsResult,
@@ -144,6 +147,7 @@ export type {
     RTKGainSummary,
     RTKStatus,
     RecentRepo,
+    RemoteListeningPort,
     RenameResult,
     RepairResult,
     RepoBinaryContent,

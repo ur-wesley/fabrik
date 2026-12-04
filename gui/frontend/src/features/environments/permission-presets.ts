@@ -52,6 +52,11 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
     label: 'Machine setup',
     hint: 'Change machine-level settings and tools',
   },
+  {
+    id: Capability.CapPortForward,
+    label: 'Port forwarding',
+    hint: 'Forward listening ports from this machine to localhost',
+  },
 ];
 
 const ALL_CAPS: readonly Capability[] = CAPABILITIES.map((cap) => cap.id);

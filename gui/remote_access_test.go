@@ -18,7 +18,7 @@ func dispatcherForRemote(t *testing.T) *remoteserver.Dispatcher {
 	core := newCoreServices(ctx, hub, "test")
 	t.Cleanup(core.shutdown)
 	cfg := remoteserver.Config{Terminal: true}
-	return remoteserver.NewDispatcher(buildRemoteServiceMap(core, "test", cfg), remoteDeniedMethods)
+	return remoteserver.NewDispatcher(buildRemoteServiceMap(core, "test", cfg, nil), remoteDeniedMethods)
 }
 
 func TestEveryRemoteMethodClassified(t *testing.T) {
@@ -75,14 +75,15 @@ func TestDeniedMethodsStayDenied(t *testing.T) {
 //
 //nolint:gochecknoglobals // review list read by the test only.
 var globalNonViewAllowed = map[string]string{
-	"CanvasService.ResetConfig":           "resets the machine-wide canvas config file",
-	"CanvasService.SaveConfig":            "writes the machine-wide canvas config file",
-	"CanvasService.TestDecisionModel":     "runs a decision-model probe with the host's provider settings",
-	"ChatService.InstallOrUpdateProvider": "installs an agent CLI into the host's tool directory",
-	"ChatService.UpdateAllProviders":      "updates every agent CLI installed on the host",
-	"TerminalService.DetectShells":        "lists the shells installed on the host; gated by the terminal capability",
-	"WorkflowService.UnkernelCacheDir":    "creates the shared ~/.fabrik/cache/unkernel directory for the flow runner",
-	"WorkspaceService.InstallOrUpdateRTK": "installs or updates the RTK binary on the host",
+	"CanvasService.ResetConfig":            "resets the machine-wide canvas config file",
+	"CanvasService.SaveConfig":             "writes the machine-wide canvas config file",
+	"CanvasService.TestDecisionModel":      "runs a decision-model probe with the host's provider settings",
+	"ChatService.InstallOrUpdateProvider":  "installs an agent CLI into the host's tool directory",
+	"ChatService.UpdateAllProviders":       "updates every agent CLI installed on the host",
+	"TerminalService.DetectShells":         "lists the shells installed on the host; gated by the terminal capability",
+	"ServerInfoService.ListListeningPorts": "lists the host's listening TCP ports; gated by the port-forward capability and server ceiling",
+	"WorkflowService.UnkernelCacheDir":     "creates the shared ~/.fabrik/cache/unkernel directory for the flow runner",
+	"WorkspaceService.InstallOrUpdateRTK":  "installs or updates the RTK binary on the host",
 }
 
 func TestGlobalNonViewMethodsAreReviewed(t *testing.T) {

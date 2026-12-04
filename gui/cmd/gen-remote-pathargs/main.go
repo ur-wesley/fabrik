@@ -163,6 +163,7 @@ var (
 		"CapTerminal":     "terminal",
 		"CapAddProjects":  "add_projects",
 		"CapMachineSetup": "machine_setup",
+		"CapPortForward":  "port_forward",
 	}
 	scopeValues = map[string]string{
 		"ScopeResource": "resource",

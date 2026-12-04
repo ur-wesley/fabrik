@@ -122,6 +122,11 @@ type Server struct {
 	stop     chan struct{}
 	// conns indexes live connections by device ID for revocation.
 	conns map[string]map[*conn]struct{}
+	// tunnels indexes live port-forward tunnels by device ID for revocation and Close.
+	tunnels map[string]map[*tunnel]struct{}
+
+	// portWatcher polls listening TCP ports while an authorized client is connected. Nil before start.
+	portWatcher *PortWatcher
 
 	// discovery holds the running discovery responders (IPv4, and IPv6 when available). discoveryActive is
 	// true while the IPv4 responder runs. discoveryReply builds this server's reply once its TCP listener is up.
@@ -151,10 +156,20 @@ func New(dir string, cfg Config, deps Deps) (*Server, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create server dir: %w", err)
 	}
+	if cfg.AdvertiseAddr != "" {
+		if err := ValidateListenAddr(cfg.AdvertiseAddr); err != nil {
+			return nil, fmt.Errorf("advertise address: %w", err)
+		}
+	}
 
 	var hosts []string
 	if host, _, _, err := ResolveListenAddr(cfg.Addr); err == nil {
-		hosts = []string{host}
+		hosts = append(hosts, host)
+	}
+	if cfg.AdvertiseAddr != "" {
+		if host, _, _, err := ResolveListenAddr(cfg.AdvertiseAddr); err == nil {
+			hosts = append(hosts, host)
+		}
 	}
 	cert, fp, err := LoadOrCreateCert(dir, hosts)
 	if err != nil {
@@ -198,6 +213,7 @@ func New(dir string, cfg Config, deps Deps) (*Server, error) {
 		guard:       guard,
 		stop:        make(chan struct{}),
 		conns:       make(map[string]map[*conn]struct{}),
+		tunnels:     make(map[string]map[*tunnel]struct{}),
 	}, nil
 }
 
@@ -281,6 +297,7 @@ func (s *Server) serveLocked(ctx context.Context, ln net.Listener) error {
 	s.started = true
 	s.discoveryReply = s.discoveryReplyFor(tcp)
 	s.startDiscoveryLocked()
+	s.portWatcher = startPortWatcher(s)
 
 	go func() {
 		_ = srv.Serve(tls.NewListener(filtered, s.tlsConf))
@@ -302,6 +319,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/pair/request", s.handlePairRequest)
 	mux.HandleFunc("/v1/pair/request/", s.handlePairPoll)
 	mux.HandleFunc("/v1/ws", s.handleWS)
+	mux.HandleFunc("/v1/tunnel", s.handleTunnel)
 	return mux
 }
 
@@ -506,9 +524,59 @@ func (s *Server) Addr() string {
 	return s.listener.Addr().String()
 }
 
+// AdvertiseAddr returns the address clients should use: cfg.AdvertiseAddr when set, otherwise the listener
+// address. A bare advertised IP reuses the bound TCP port, so a container can advertise its Tailscale/LAN host
+// while binding an internal address.
+func (s *Server) AdvertiseAddr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.advertiseAddrLocked()
+}
+
+// advertiseAddrLocked is AdvertiseAddr with s.mu held.
+func (s *Server) advertiseAddrLocked() string {
+	bound := ""
+	if s.listener != nil {
+		bound = s.listener.Addr().String()
+	}
+	return resolveAdvertiseAddr(s.cfg.AdvertiseAddr, bound)
+}
+
+// resolveAdvertiseAddr returns adv with a bare-IP (or port 0) address replaced by the bound port.
+func resolveAdvertiseAddr(adv, bound string) string {
+	if adv == "" {
+		return bound
+	}
+	host, port, persist, err := ResolveListenAddr(adv)
+	if err != nil {
+		return adv
+	}
+	if !persist && port != "0" {
+		return net.JoinHostPort(host, port)
+	}
+	_, boundPort, err := net.SplitHostPort(bound)
+	if err != nil || boundPort == "" {
+		return adv
+	}
+	return net.JoinHostPort(host, boundPort)
+}
+
+// listenPort returns the bound TCP port, or 0 before Start.
+func (s *Server) listenPort() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener == nil {
+		return 0
+	}
+	if tcp, ok := s.listener.Addr().(*net.TCPAddr); ok {
+		return tcp.Port
+	}
+	return 0
+}
+
 // URL is the WebSocket base URL clients connect to, "wss://host:port".
 func (s *Server) URL() string {
-	return "wss://" + s.Addr()
+	return "wss://" + s.AdvertiseAddr()
 }
 
 // Fingerprint is the lowercase hex SHA-256 of the server certificate.
@@ -545,7 +613,7 @@ func (s *Server) SetDevicePermissions(id string, p Permissions) (PublicDevice, e
 	return s.devices.SetPermissions(id, p)
 }
 
-// RevokeDevice removes a device and closes its live sockets with bye revoked.
+// RevokeDevice removes a device and closes its live sockets and tunnels with bye revoked.
 func (s *Server) RevokeDevice(id string) error {
 	if err := s.devices.Revoke(id); err != nil {
 		return err
@@ -555,7 +623,14 @@ func (s *Server) RevokeDevice(id string) error {
 	for c := range s.conns[id] {
 		live = append(live, c)
 	}
+	tunnels := make([]*tunnel, 0, len(s.tunnels[id]))
+	for t := range s.tunnels[id] {
+		tunnels = append(tunnels, t)
+	}
 	s.mu.Unlock()
+	for _, t := range tunnels {
+		t.terminate()
+	}
 	for _, c := range live {
 		go c.terminate(ByeRevoked, websocket.StatusPolicyViolation)
 	}
@@ -573,6 +648,8 @@ func (s *Server) Close() error {
 	s.closed = true
 	close(s.stop)
 	s.stopDiscoveryLocked()
+	watcher := s.portWatcher
+	s.portWatcher = nil
 	httpSrv := s.httpSrv
 	live := make([]*conn, 0)
 	for _, set := range s.conns {
@@ -580,7 +657,20 @@ func (s *Server) Close() error {
 			live = append(live, c)
 		}
 	}
+	tunnels := make([]*tunnel, 0)
+	for _, set := range s.tunnels {
+		for t := range set {
+			tunnels = append(tunnels, t)
+		}
+	}
 	s.mu.Unlock()
+
+	if watcher != nil {
+		watcher.stop()
+	}
+	for _, t := range tunnels {
+		t.terminate()
+	}
 
 	var firstErr error
 	if httpSrv != nil {

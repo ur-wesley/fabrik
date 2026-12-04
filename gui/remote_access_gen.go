@@ -237,6 +237,7 @@
 //   SchedulerService.UpdateQueueJob | run | resource | queue_job#0
 //   ServerInfoService.CloneRepo | add_projects | resource | path#1
 //   ServerInfoService.Info | view | global | -
+//   ServerInfoService.ListListeningPorts | port_forward | global | -
 //   ServerInfoService.SuggestDirectories | view | global | -
 //   TerminalService.ActiveCounts | terminal | filtered | -
 //   TerminalService.Buffer | terminal | resource | terminal_session#0
@@ -547,6 +548,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"SchedulerService.UpdateQueueJob":       {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 	"ServerInfoService.CloneRepo":           {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"ServerInfoService.Info":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"ServerInfoService.ListListeningPorts":  {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TerminalService.ActiveCounts":          {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
 	"TerminalService.Buffer":                {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},

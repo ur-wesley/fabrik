@@ -31,7 +31,7 @@ export type { DecisionModelSavePatch, HostedDecisionModelKey };
 export function DecisionModelsCard(props: {
   readonly config: CanvasConfigPublic;
   readonly saving: boolean;
-  readonly onSave: (patch: DecisionModelSavePatch) => Promise<void>;
+  readonly onSave: (patch: DecisionModelSavePatch) => Promise<unknown>;
 }): JSX.Element {
   const [local] = splitProps(props, ['config', 'saving', 'onSave']);
   const search = useSettingsSearch();

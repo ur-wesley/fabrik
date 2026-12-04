@@ -22,8 +22,8 @@ func TestPresetPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("full: %v", err)
 	}
-	if len(full.Caps) != 8 || !full.AllProjects || full.Preset != "full" {
-		t.Fatalf("full = %+v, want 8 caps, AllProjects, preset full", full)
+	if len(full.Caps) != 9 || !full.AllProjects || full.Preset != "full" {
+		t.Fatalf("full = %+v, want 9 caps, AllProjects, preset full", full)
 	}
 	for _, c := range AllCapabilities {
 		if !full.Has(c) {

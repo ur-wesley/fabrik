@@ -16,7 +16,7 @@ import (
 // The remote event stream must not carry terminal output while the Terminal setting is off.
 func TestRemoteEventSinkDropsTerminalEventsWhenOff(t *testing.T) {
 	bc := remoteserver.NewBroadcaster(100, time.Minute)
-	sink := remoteEventSink(bc, false)
+	sink := remoteEventSink(bc, false, true)
 	sink.Emit("terminal-output", map[string]any{"data": "secret"})
 	sink.Emit("terminal-state", map[string]any{"open": true})
 	sink.Emit("issue-updated", map[string]any{"id": 1})
@@ -27,11 +27,22 @@ func TestRemoteEventSinkDropsTerminalEventsWhenOff(t *testing.T) {
 
 func TestRemoteEventSinkPassesTerminalEventsWhenOn(t *testing.T) {
 	bc := remoteserver.NewBroadcaster(100, time.Minute)
-	sink := remoteEventSink(bc, true)
+	sink := remoteEventSink(bc, true, true)
 	sink.Emit("terminal-output", map[string]any{"data": "x"})
 	sink.Emit("terminal-state", map[string]any{"open": true})
 	if got := bc.LastSeq(); got != 2 {
 		t.Fatalf("broadcaster saw %d events, want 2", got)
+	}
+}
+
+// The remote event stream must not carry the listening-port list while port forwarding is off.
+func TestRemoteEventSinkDropsPortEventsWhenOff(t *testing.T) {
+	bc := remoteserver.NewBroadcaster(100, time.Minute)
+	sink := remoteEventSink(bc, true, false)
+	sink.Emit(remoteserver.RemotePortsChangedEvent, map[string]any{"ports": []any{}})
+	sink.Emit("issue-updated", map[string]any{"id": 1})
+	if got := bc.LastSeq(); got != 1 {
+		t.Fatalf("broadcaster saw %d events, want 1 (only issue-updated)", got)
 	}
 }
 

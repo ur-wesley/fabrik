@@ -103,6 +103,14 @@ export function ShareSettingsPane(): JSX.Element {
       });
   };
 
+  const handleTogglePortForward = (on: boolean): void => {
+    ShareService.SetSharePortForward(on)
+      .then(applyShareResult)
+      .catch((error: unknown) => {
+        toast.error(`Could not change port forwarding: ${messageOf(error)}`);
+      });
+  };
+
   const handleToggleDiscovery = (on: boolean): void => {
     ShareService.SetShareDiscovery(on)
       .then(applyShareResult)
@@ -255,6 +263,17 @@ export function ShareSettingsPane(): JSX.Element {
             checked={share()?.terminal === true}
             onChange={handleToggleTerminal}
             aria-label="Allow terminal access"
+          />
+        </SettingRow>
+
+        <SettingRow
+          label="Port forwarding"
+          hint="Allow paired devices to forward listening ports to their localhost"
+        >
+          <Switch
+            checked={share()?.port_forward === true}
+            onChange={handleTogglePortForward}
+            aria-label="Allow port forwarding"
           />
         </SettingRow>
 

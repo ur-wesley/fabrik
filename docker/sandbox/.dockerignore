@@ -1,0 +1,65 @@
+# Keep the build context lean. The Dockerfile only needs the two Go modules
+# (gui replaces ../cli) and docker/sandbox. The build context is the repository
+# root, so these patterns are relative to it. BuildKit reads the sibling
+# Dockerfile.dockerignore file; this file mirrors it for directory-local tools.
+
+.git
+.git/**
+**/.git
+.github
+.fabrik
+.atl
+.beads*
+.idea
+.vscode
+node_modules
+**/node_modules
+dist
+**/dist
+gui/frontend/dist
+gui/frontend/build
+gui/frontend/.svelte-kit
+gui/frontend/.vite
+gui/bin
+bin
+**/bin
+npm
+coverage
+**/coverage
+playwright-report
+**/playwright-report
+test-results
+**/test-results
+docs
+install
+v2
+plugins
+skills
+*.log
+*.tsbuildinfo
+
+# Runtime state and secrets
+gui/server
+*.pem
+*.key
+.env
+**/.env
+!docker/sandbox/.env.example
+
+# Python caches
+__pycache__
+**/__pycache__
+.venv
+**/.venv
+venv
+**/venv
+
+# Archives and binaries
+*.exe
+*.app
+*.dmg
+*.AppImage
+*.deb
+*.msi
+*.zip
+*.tar.gz
