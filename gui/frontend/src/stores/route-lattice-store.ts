@@ -22,10 +22,7 @@ import {
   type LatticeZoomMode,
 } from '../components/lattice';
 import { STORAGE_ROUTE_LATTICE_KEY, STORAGE_ROUTE_LATTICE_PREFS_KEY } from '../core/constants';
-import {
-  buildRoutePreset,
-  type RouteLatticePresetId,
-} from '../features/workspace/route-lattice-presets';
+import { buildRoutePreset, type RouteLatticePresetId } from './route-lattice-presets';
 import {
   clearPersistedStorage,
   loadZodPersistedOrLegacy,

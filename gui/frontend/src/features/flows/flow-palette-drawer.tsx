@@ -6,6 +6,7 @@ import { RowButton } from '../../components/ui/row-button';
 import { DEFAULT_SPLIT_WIDTHS, splitPaneKey } from '../../core/constants';
 import { cn } from '../../lib/utils';
 import type { CatalogAgent, CatalogNativeTool, CatalogSkill } from '../../types/flow';
+import { FlowIcon } from './flow-icon';
 import { resolveFlowIcon } from './flow-icons';
 
 export interface FlowPaletteDrawerProps {
@@ -53,7 +54,7 @@ export function FlowPaletteDrawer(props: FlowPaletteDrawerProps): JSX.Element {
     'onToggleSkill',
   ]);
   const q = () => local.filter.trim().toLowerCase();
-  const tools = () =>
+  const filteredTools = () =>
     local.nativeTools.filter(
       (t) =>
         !q() ||
@@ -61,6 +62,8 @@ export function FlowPaletteDrawer(props: FlowPaletteDrawerProps): JSX.Element {
         t.kind.toLowerCase().includes(q()) ||
         t.description.toLowerCase().includes(q()),
     );
+  const triggers = () => filteredTools().filter((t) => t.kind.startsWith('trigger.'));
+  const tools = () => filteredTools().filter((t) => !t.kind.startsWith('trigger.'));
   const agents = () =>
     local.agents.filter(
       (a) =>
@@ -104,7 +107,49 @@ export function FlowPaletteDrawer(props: FlowPaletteDrawerProps): JSX.Element {
         <p class="mb-3 text-meta">Click or drag onto canvas to add nodes.</p>
 
         <section class="mb-4">
-          <h2 class="mb-2 text-label">Tools &amp; Control ({tools().length})</h2>
+          <h2 class="mb-2 text-label">Triggers (on:) ({triggers().length})</h2>
+          <ul class="flex flex-col gap-1">
+            <For each={triggers()}>
+              {(tool) => (
+                <li>
+                  <RowButton
+                    draggable={true}
+                    aria-label={tool.title}
+                    class={cn(
+                      'flex w-full cursor-grab items-start gap-2 rounded-control border border-accent/35 bg-card px-2 py-1.5 text-left text-body text-fg transition-colors hover:border-accent active:cursor-grabbing',
+                    )}
+                    onDragStart={(e) => onDragNode(e, tool.kind, tool.title, tool.description)}
+                    onClick={() =>
+                      local.onAddNode(tool.kind, tool.title, { description: tool.description })
+                    }
+                  >
+                    <FlowIcon
+                      kind={tool.kind}
+                      iconClass={resolveFlowIcon(tool.kind, tool.icon)}
+                      class="mt-0.5 size-4 shrink-0"
+                      toneClass="text-accent-text"
+                    />
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-body-strong">{tool.title}</span>
+                      <Show when={tool.description}>
+                        <TruncateTooltip
+                          title={tool.description}
+                          triggerClass="block truncate text-meta"
+                        >
+                          {tool.description}
+                        </TruncateTooltip>
+                      </Show>
+                    </span>
+                    <span class="shrink-0 text-meta">+</span>
+                  </RowButton>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+
+        <section class="mb-4">
+          <h2 class="mb-2 text-label">Actions &amp; Control ({tools().length})</h2>
           <ul class="flex flex-col gap-1">
             <For each={tools()}>
               {(tool) => (
@@ -120,12 +165,11 @@ export function FlowPaletteDrawer(props: FlowPaletteDrawerProps): JSX.Element {
                       local.onAddNode(tool.kind, tool.title, { description: tool.description })
                     }
                   >
-                    <span
-                      class={cn(
-                        resolveFlowIcon(tool.kind, tool.icon),
-                        'mt-0.5 size-4 shrink-0 text-muted',
-                      )}
-                      aria-hidden="true"
+                    <FlowIcon
+                      kind={tool.kind}
+                      iconClass={resolveFlowIcon(tool.kind, tool.icon)}
+                      class="mt-0.5 size-4 shrink-0"
+                      toneClass="text-muted"
                     />
                     <span class="min-w-0 flex-1">
                       <span class="block truncate text-body-strong">{tool.title}</span>
@@ -167,12 +211,11 @@ export function FlowPaletteDrawer(props: FlowPaletteDrawerProps): JSX.Element {
                       })
                     }
                   >
-                    <span
-                      class={cn(
-                        resolveFlowIcon(agent.id, agent.icon),
-                        'mt-0.5 size-4 shrink-0 text-muted',
-                      )}
-                      aria-hidden="true"
+                    <FlowIcon
+                      kind={agent.id}
+                      iconClass={resolveFlowIcon(agent.id, agent.icon)}
+                      class="mt-0.5 size-4 shrink-0"
+                      toneClass="text-muted"
                     />
                     <span class="min-w-0 flex-1">
                       <span class="block truncate text-body-strong">{agent.title}</span>

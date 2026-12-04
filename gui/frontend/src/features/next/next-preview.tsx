@@ -9,9 +9,10 @@ import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { cn } from '../../lib/utils';
 import { Badge } from '../../components/ui/badge';
 import { SectionLabel } from '../../components/ui/section-label';
-import { SectionTitle } from '../board/detail-sections';
+import { SectionTitle } from '../../components/issues/detail-sections';
 import type {
   CanvasDropItem,
+  CanvasImproveItem,
   CanvasOutcome,
   CanvasQueueJob,
   CanvasTriageSuggestion,
@@ -19,12 +20,13 @@ import type {
 import type { CanvasDecideClassifyOut } from '../../types/canvas';
 import type { IssueDetail } from '../../types/issue';
 import { DecisionPreview } from './decision-preview';
+import { ImprovePreview } from './next-preview-improve';
 import { ActionBar, copyText, DismissButton, OutcomePreview } from './next-preview-outcome';
 import type { TriageSelection } from './triage-model';
 import { EmptyState } from '../../components/ui/empty-state';
 
 export interface NextPreviewActions {
-  readonly onRollupOutcome: (outcome: CanvasOutcome) => void;
+  readonly onRollupOutcome: (outcome: CanvasOutcome, saveToMemory: boolean) => void;
   readonly onClassifyDecision: (thoughtId: string) => void;
   readonly onOpenDecisionInGraph: (thoughtId: string) => void;
   readonly onApplySuggestion: (suggestion: CanvasTriageSuggestion) => void;
@@ -32,6 +34,10 @@ export interface NextPreviewActions {
   readonly onOpenIssueAsRoot: (issueId: string) => void;
   readonly onClaimIssue: (issueId: string) => void;
   readonly onEnqueueIssue: (issueId: string) => void;
+  readonly onRunVerify: (job: CanvasQueueJob) => void;
+  readonly onInspectDiff: (job: CanvasQueueJob) => void;
+  readonly onAdoptImprove: (item: CanvasImproveItem, createIssue: boolean) => void;
+  readonly onOpenImprove: () => void;
   readonly onDismiss: (selection: TriageSelection) => void;
   readonly onCopyLogs: (job: CanvasQueueJob) => void;
   readonly onOpenTracker: () => void;
@@ -101,6 +107,31 @@ function QueuePreview(props: {
       </Show>
       <ActionBar>
         <ActionBarGroup variant="attached" label="Queue job actions">
+          <Show when={job().kind === 'build' && job().status === 'done'}>
+            <ActionBarButton
+              label="Run Verify"
+              tooltip="Enqueue verify gate for this completed build"
+              icon="i-mdi-check-decagram-outline"
+              variant="primary"
+              collapseLabel="never"
+              disabled={props.busy}
+              onClick={() => props.actions.onRunVerify(job())}
+            />
+          </Show>
+          <Show
+            when={
+              job().diff_text.trim() !== '' || (job().kind === 'build' && job().status === 'done')
+            }
+          >
+            <ActionBarButton
+              label="Inspect Diff"
+              tooltip="Open diff review"
+              icon="i-mdi-file-compare"
+              variant="secondary"
+              collapseLabel="auto"
+              onClick={() => props.actions.onInspectDiff(job())}
+            />
+          </Show>
           <ActionBarButton
             label="Copy logs"
             icon="i-mdi-content-copy"
@@ -346,6 +377,17 @@ export function NextPreview(props: NextPreviewProps): JSX.Element {
               loading={props.detailLoading}
               busy={props.busy}
               actions={props.actions}
+            />
+          )}
+        </Show>
+        <Show when={props.selection?.kind === 'improve' ? props.selection : null}>
+          {(sel) => (
+            <ImprovePreview
+              selection={sel()}
+              busy={props.busy}
+              onAdoptImprove={props.actions.onAdoptImprove}
+              onOpenImprove={props.actions.onOpenImprove}
+              onDismiss={props.actions.onDismiss}
             />
           )}
         </Show>

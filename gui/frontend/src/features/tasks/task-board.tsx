@@ -14,7 +14,8 @@ import { Input } from '../../components/ui/input';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { CanvasThought } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
-import { IssueCard } from '../board/issue-card';
+import { boardCardDomId, IssueCard } from '../../components/issues/issue-card';
+import { isEditable } from '../../lib/shortcuts';
 import { TaskActionsButton, TaskContextMenu } from './task-action-menu';
 import type { TaskTableActions } from './task-menu-model';
 import { TASK_LANES, compareIssues, taskLaneOf, type TaskLane } from './task-model';
@@ -112,8 +113,53 @@ export function TaskBoard(props: TaskBoardProps): JSX.Element {
     }
   };
 
+  const moveHighlight = (delta: number): void => {
+    const list = props.issues;
+    if (list.length === 0) return;
+    const current = list.findIndex((issue) => issue.id === props.selectedId);
+    const fallback = delta > 0 ? 0 : list.length - 1;
+    const target = current < 0 ? fallback : (current + delta + list.length) % list.length;
+    const item = list[target];
+    if (item === undefined) return;
+    props.onHighlight(item.id);
+    const el = document.getElementById(boardCardDomId(item.id));
+    if (el !== null) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey || isEditable(event.target)) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof HTMLElement && target.tagName === 'BUTTON') {
+      return;
+    }
+    const key = event.key;
+    if (key === 'j' || key === 'J' || key === 'ArrowDown') {
+      event.preventDefault();
+      moveHighlight(1);
+      return;
+    }
+    if (key === 'k' || key === 'K' || key === 'ArrowUp') {
+      event.preventDefault();
+      moveHighlight(-1);
+      return;
+    }
+    if (key === 'Enter' && props.selectedId !== null) {
+      event.preventDefault();
+      props.onSelect(props.selectedId);
+    }
+  };
+
   return (
-    <div class="min-h-0 flex-1 overflow-x-auto px-2 py-2">
+    <div
+      class="min-h-0 flex-1 overflow-x-auto px-2 py-2 outline-none"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      aria-label="Task board — J/K move highlight, Enter opens"
+    >
       <div
         class="grid h-full min-h-0 w-full gap-2"
         style={{

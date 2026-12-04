@@ -126,7 +126,6 @@ describe('build-orchestration helpers', () => {
       fastTier: true,
       scout: true,
       desc: '',
-      icon: '',
     };
     expect(subagentModelSummaryLabel(exploreMeta, undefined, 'gemini-flash')).toBe(
       'fast (gemini-flash)',

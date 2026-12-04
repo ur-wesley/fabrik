@@ -4,11 +4,21 @@ import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Textarea } from '../../components/ui/textarea';
-import type { FlowNode } from '../../types/flow';
+import type { FlowNode, GitHooksStatusInfo } from '../../types/flow';
+import { FlowFabrikOpsConfigFields } from './flow-fabrik-ops-config-fields';
+import { FlowMcpConfigFields } from './flow-mcp-config-fields';
+import { FlowTriggerConfigFields } from './flow-trigger-config-fields';
+import { FlowWikiConfigFields } from './flow-wiki-config-fields';
 
 export interface FlowNodeConfigFieldsProps {
   readonly node: FlowNode;
+  readonly workflowSlug?: string;
+  readonly repoPath?: string;
+  readonly webhookBaseUrl?: string;
+  readonly gitHooksStatus?: GitHooksStatusInfo | null;
   readonly onUpdateConfig: (next: Record<string, unknown>) => void;
+  readonly onInstallGitHooks?: () => void;
+  readonly onTestFire?: (nodeId: string) => void;
 }
 
 function configTextValue(
@@ -46,8 +56,46 @@ function configArgsText(config: Readonly<Record<string, unknown>> | undefined): 
   return '{}';
 }
 
+function configHeadersText(config: Readonly<Record<string, unknown>> | undefined): string {
+  const headers = config?.headers;
+  if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) {
+    return '';
+  }
+  return Object.entries(headers)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+}
+
+function parseHeadersText(raw: string): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    const colon = trimmed.indexOf(':');
+    const sep = eq > 0 && (colon < 0 || eq < colon) ? eq : colon;
+    if (sep <= 0) continue;
+    const key = trimmed.slice(0, sep).trim();
+    const val = trimmed.slice(sep + 1).trim();
+    if (key) {
+      next[key] = val;
+    }
+  }
+  return next;
+}
+
 export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Element {
-  const [local] = splitProps(props, ['node', 'onUpdateConfig']);
+  const [local] = splitProps(props, [
+    'node',
+    'workflowSlug',
+    'repoPath',
+    'webhookBaseUrl',
+    'gitHooksStatus',
+    'onUpdateConfig',
+    'onInstallGitHooks',
+    'onTestFire',
+  ]);
   const [mcpArgsText, setMcpArgsText] = createSignal('{}');
   const [mcpArgsError, setMcpArgsError] = createSignal<string | null>(null);
 
@@ -62,6 +110,18 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
 
   return (
     <>
+      <Show when={local.node.kind.startsWith('trigger.')}>
+        <FlowTriggerConfigFields
+          node={local.node}
+          workflowSlug={local.workflowSlug}
+          repoPath={local.repoPath}
+          webhookBaseUrl={local.webhookBaseUrl}
+          gitHooksStatus={local.gitHooksStatus}
+          onUpdateConfig={local.onUpdateConfig}
+          onInstallGitHooks={local.onInstallGitHooks}
+          onTestFire={local.onTestFire}
+        />
+      </Show>
       <Show when={local.node.kind === 'control.quality_gate'}>
         <Checkbox
           size="sm"
@@ -124,28 +184,15 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
         </FormField>
       </Show>
 
-      <Show when={local.node.kind === 'fabrik.git_worktree'}>
-        <FormField label="Worktree Operation" class="flex flex-col gap-1">
-          <SelectField
-            aria-label="Worktree operation"
-            value={configTextValue(local.node.config, 'op', 'create')}
-            options={[
-              { value: 'create', label: 'create (isolate HEAD)' },
-              { value: 'cleanup', label: 'cleanup (remove temporary worktree)' },
-            ]}
-            onChange={(v) => updateKey('op', v)}
-          />
-        </FormField>
+      <Show when={local.node.kind === 'fabrik.wiki_ops'}>
+        <FlowWikiConfigFields node={local.node} onUpdateConfig={local.onUpdateConfig} />
+      </Show>
+
+      <Show when={local.node.kind.startsWith('fabrik.') && local.node.kind !== 'fabrik.wiki_ops'}>
+        <FlowFabrikOpsConfigFields node={local.node} onUpdateConfig={local.onUpdateConfig} />
       </Show>
 
       <Show when={local.node.kind === 'control.condition'}>
-        <FormField label="Variable / Step Field" class="flex flex-col gap-1">
-          <Input
-            value={configTextValue(local.node.config, 'field', 'steps.n_gate.exit_code')}
-            placeholder="steps.<node_id>.stdout"
-            onInput={(e) => updateKey('field', e.currentTarget.value)}
-          />
-        </FormField>
         <FormField label="Operator" class="flex flex-col gap-1">
           <SelectField
             aria-label="Condition operator"
@@ -154,56 +201,72 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               { value: 'nonempty', label: 'nonempty' },
               { value: 'exit_zero', label: 'exit_zero' },
               { value: 'equals', label: 'equals' },
+              { value: 'not_equals', label: 'not_equals' },
+              { value: 'starts_with', label: 'starts_with' },
               { value: 'contains', label: 'contains' },
+              { value: 'expr', label: 'expr (GitHub Actions expression)' },
             ]}
             onChange={(v) => updateKey('op', v)}
           />
         </FormField>
-        <FormField label="Expected Value" class="flex flex-col gap-1">
-          <Input
-            value={configTextValue(local.node.config, 'value', '')}
-            onInput={(e) => updateKey('value', e.currentTarget.value)}
-          />
-        </FormField>
+        <Show
+          when={configTextValue(local.node.config, 'op', 'nonempty') === 'expr'}
+          fallback={
+            <>
+              <FormField label="Variable / Step Field" class="flex flex-col gap-1">
+                <Input
+                  value={configTextValue(local.node.config, 'field', 'steps.n_gate.exit_code')}
+                  placeholder="steps.<node_id>.stdout"
+                  onInput={(e) => updateKey('field', e.currentTarget.value)}
+                />
+              </FormField>
+              <FormField label="Expected Value" class="flex flex-col gap-1">
+                <Input
+                  value={configTextValue(local.node.config, 'value', '')}
+                  onInput={(e) => updateKey('value', e.currentTarget.value)}
+                />
+              </FormField>
+            </>
+          }
+        >
+          <FormField
+            label="Condition Expression"
+            helper="Example: ${{ contains(steps.n_gate.stdout, 'ok') }}"
+            class="flex flex-col gap-1"
+          >
+            <Textarea
+              rows={2}
+              class="text-code"
+              placeholder="${{ steps.n_gate.status == 'passed' }}"
+              value={configTextValue(local.node.config, 'expr', '')}
+              onInput={(e) => updateKey('expr', e.currentTarget.value)}
+            />
+          </FormField>
+        </Show>
       </Show>
 
       <Show when={local.node.kind === 'connector.mcp_tool'}>
-        <FormField label="MCP Server Name" class="flex flex-col gap-1">
-          <Input
-            value={configTextValue(local.node.config, 'server', '')}
-            placeholder="fabrik"
-            onInput={(e) => updateKey('server', e.currentTarget.value)}
-          />
-        </FormField>
-        <FormField label="Tool Name" class="flex flex-col gap-1">
-          <Input
-            value={configTextValue(local.node.config, 'tool', '')}
-            placeholder="issue_ready"
-            onInput={(e) => updateKey('tool', e.currentTarget.value)}
-          />
-        </FormField>
-        <FormField label="Arguments (JSON)" class="flex flex-col gap-1" error={mcpArgsError()}>
-          <Textarea
-            rows={3}
-            class="text-code"
-            value={mcpArgsText()}
-            onInput={(e) => {
-              const raw = e.currentTarget.value;
-              setMcpArgsText(raw);
-              try {
-                const parsed: unknown = JSON.parse(raw || '{}');
-                if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-                  setMcpArgsError('Arguments must be a JSON object');
-                  return;
-                }
-                setMcpArgsError(null);
-                updateKey('args', parsed);
-              } catch (err) {
-                setMcpArgsError(err instanceof Error ? err.message : 'Invalid JSON');
+        <FlowMcpConfigFields
+          repoPath={local.repoPath}
+          config={local.node.config}
+          argsText={mcpArgsText()}
+          argsError={mcpArgsError()}
+          onUpdateKey={updateKey}
+          onArgsInput={(raw) => {
+            setMcpArgsText(raw);
+            try {
+              const parsed: unknown = JSON.parse(raw || '{}');
+              if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                setMcpArgsError('Arguments must be a JSON object');
+                return;
               }
-            }}
-          />
-        </FormField>
+              setMcpArgsError(null);
+              updateKey('args', parsed);
+            } catch (err) {
+              setMcpArgsError(err instanceof Error ? err.message : 'Invalid JSON');
+            }
+          }}
+        />
       </Show>
 
       <Show when={local.node.kind === 'connector.notify'}>
@@ -227,6 +290,8 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             value={configTextValue(local.node.config, 'level', 'info')}
             options={[
               { value: 'info', label: 'info' },
+              { value: 'success', label: 'success' },
+              { value: 'warning', label: 'warning' },
               { value: 'error', label: 'error' },
             ]}
             onChange={(v) => updateKey('level', v)}
@@ -235,55 +300,17 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
       </Show>
 
       <Show when={local.node.kind === 'connector.app_cli'}>
-        <FormField label="Command" class="flex flex-col gap-1">
-          <Input
+        <FormField
+          label="Command"
+          helper="Supports ${{ ... }} expressions and multiline scripts"
+          class="flex flex-col gap-1"
+        >
+          <Textarea
+            rows={3}
             class="text-code"
             value={configTextValue(local.node.config, 'command', '')}
             placeholder="git status --short"
             onInput={(e) => updateKey('command', e.currentTarget.value)}
-          />
-        </FormField>
-      </Show>
-
-      <Show when={local.node.kind === 'fabrik.issue_ops'}>
-        <FormField label="Operation" class="flex flex-col gap-1">
-          <SelectField
-            aria-label="Issue operation"
-            value={configTextValue(local.node.config, 'op', 'claim')}
-            options={[
-              { value: 'claim', label: 'claim' },
-              { value: 'close', label: 'close' },
-              { value: 'note', label: 'note' },
-            ]}
-            onChange={(v) => updateKey('op', v)}
-          />
-        </FormField>
-        <FormField label="Reason / Note" class="flex flex-col gap-1">
-          <Input
-            value={configTextValue(local.node.config, 'reason', '')}
-            placeholder="Verified by Flow"
-            onInput={(e) => updateKey('reason', e.currentTarget.value)}
-          />
-        </FormField>
-      </Show>
-
-      <Show when={local.node.kind === 'fabrik.graph_explore'}>
-        <FormField label="Mode" class="flex flex-col gap-1">
-          <SelectField
-            aria-label="Graph explore mode"
-            value={configTextValue(local.node.config, 'mode', 'smart')}
-            options={[
-              { value: 'smart', label: 'smart' },
-              { value: 'context360', label: 'context360' },
-            ]}
-            onChange={(v) => updateKey('mode', v)}
-          />
-        </FormField>
-        <FormField label="Token Budget" class="flex flex-col gap-1">
-          <Input
-            type="number"
-            value={configTextValue(local.node.config, 'budget', '4000')}
-            onInput={(e) => updateKey('budget', Number(e.currentTarget.value) || 4000)}
           />
         </FormField>
       </Show>
@@ -297,71 +324,63 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
               { value: 'GET', label: 'GET' },
               { value: 'POST', label: 'POST' },
               { value: 'PUT', label: 'PUT' },
+              { value: 'PATCH', label: 'PATCH' },
               { value: 'DELETE', label: 'DELETE' },
+              { value: 'HEAD', label: 'HEAD' },
             ]}
             onChange={(v) => updateKey('method', v)}
           />
         </FormField>
         <FormField label="URL" class="flex flex-col gap-1">
           <Input
+            class="text-code"
             value={configTextValue(local.node.config, 'url', '')}
             placeholder="https://…"
             onInput={(e) => updateKey('url', e.currentTarget.value)}
           />
         </FormField>
-      </Show>
-
-      <Show when={local.node.kind === 'fabrik.memory_ops'}>
-        <FormField label="Memory Operation" class="flex flex-col gap-1">
-          <SelectField
-            aria-label="Memory operation"
-            value={configTextValue(local.node.config, 'op', 'context')}
-            options={[
-              { value: 'context', label: 'context (load recent project observations)' },
-              { value: 'search', label: 'search (FTS query)' },
-              { value: 'save', label: 'save (persist observation)' },
-            ]}
-            onChange={(v) => updateKey('op', v)}
+        <FormField label="Headers (Key=Value per line)" class="flex flex-col gap-1">
+          <Textarea
+            rows={2}
+            class="text-code"
+            placeholder="Authorization=Bearer ${{ env.API_TOKEN }}"
+            value={configHeadersText(local.node.config)}
+            onInput={(e) => updateKey('headers', parseHeadersText(e.currentTarget.value))}
           />
         </FormField>
-        <Show when={configTextValue(local.node.config, 'op', 'context') === 'search'}>
-          <FormField label="Search Query" class="flex flex-col gap-1">
-            <Input
-              value={configTextValue(local.node.config, 'query', '')}
-              placeholder="architecture or feature keyword…"
-              onInput={(e) => updateKey('query', e.currentTarget.value)}
-            />
-          </FormField>
-        </Show>
-        <Show when={configTextValue(local.node.config, 'op', 'context') === 'save'}>
-          <FormField label="Observation Title" class="flex flex-col gap-1">
-            <Input
-              value={configTextValue(local.node.config, 'title', '')}
-              placeholder="Decision or run summary…"
-              onInput={(e) => updateKey('title', e.currentTarget.value)}
-            />
-          </FormField>
-          <FormField label="Observation Kind" class="flex flex-col gap-1">
-            <SelectField
-              aria-label="Observation kind"
-              value={configTextValue(local.node.config, 'kind', 'decision')}
-              options={[
-                { value: 'decision', label: 'decision' },
-                { value: 'discovery', label: 'discovery' },
-                { value: 'bugfix', label: 'bugfix' },
-                { value: 'feature', label: 'feature' },
-              ]}
-              onChange={(v) => updateKey('kind', v)}
-            />
-          </FormField>
-          <FormField label="Body" class="flex flex-col gap-1">
-            <Textarea
-              rows={2}
-              value={configTextValue(local.node.config, 'body', '')}
-              onInput={(e) => updateKey('body', e.currentTarget.value)}
-            />
-          </FormField>
-        </Show>
+        <FormField label="Request Body" class="flex flex-col gap-1">
+          <Textarea
+            rows={3}
+            class="text-code"
+            placeholder='{"status":"${{ steps.n_gate.status }}"}'
+            value={configTextValue(local.node.config, 'body', '')}
+            onInput={(e) => updateKey('body', e.currentTarget.value)}
+          />
+        </FormField>
+        <FormField label="Expected Status Code (optional)">
+          <Input
+            type="number"
+            min="100"
+            max="599"
+            placeholder="200"
+            value={
+              typeof local.node.config?.expected_status === 'number' &&
+              local.node.config.expected_status > 0
+                ? String(local.node.config.expected_status)
+                : ''
+            }
+            onInput={(e) => {
+              const code = Number(e.currentTarget.value);
+              updateKey('expected_status', code > 0 ? code : 0);
+            }}
+          />
+        </FormField>
+        <Checkbox
+          size="sm"
+          checked={configBoolValue(local.node.config, 'fail_on_error_status', false)}
+          onChange={(checked) => updateKey('fail_on_error_status', checked)}
+          label="Fail step on HTTP 4xx / 5xx status"
+        />
       </Show>
 
       <Show when={local.node.kind === 'control.foreach_issue'}>
@@ -381,6 +400,34 @@ export function FlowNodeConfigFields(props: FlowNodeConfigFieldsProps): JSX.Elem
             value={configTextValue(local.node.config, 'kind', '')}
             placeholder="task | bug | feature"
             onInput={(e) => updateKey('kind', e.currentTarget.value)}
+          />
+        </FormField>
+        <FormField label="Max Priority (optional)" class="flex flex-col gap-1">
+          <SelectField
+            aria-label="Max priority filter"
+            value={
+              typeof local.node.config?.max_priority === 'number'
+                ? String(local.node.config.max_priority)
+                : ''
+            }
+            options={[
+              { value: '', label: 'Any priority' },
+              { value: '0', label: 'P0 only' },
+              { value: '1', label: 'P0–P1' },
+              { value: '2', label: 'P0–P2' },
+              { value: '3', label: 'P0–P3' },
+              { value: '4', label: 'P0–P4' },
+            ]}
+            onChange={(v) => {
+              if (v === '') {
+                const entries = Object.entries({ ...local.node.config }).filter(
+                  ([k]) => k !== 'max_priority',
+                );
+                local.onUpdateConfig(Object.fromEntries(entries));
+              } else {
+                updateKey('max_priority', Number(v));
+              }
+            }}
           />
         </FormField>
         <FormField label="Max Items" class="flex flex-col gap-1">

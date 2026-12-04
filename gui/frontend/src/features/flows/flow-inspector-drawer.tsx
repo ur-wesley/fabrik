@@ -1,34 +1,38 @@
-import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
-import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { Sidebar } from '../../components/layout/sidebar';
-import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import { Checkbox } from '../../components/ui/checkbox';
-import { IconButton } from '../../components/ui/icon-button';
 import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
-import { SelectField } from '../../components/ui/select';
 import { Textarea } from '../../components/ui/textarea';
 import { DEFAULT_SPLIT_WIDTHS, splitPaneKey } from '../../core/constants';
+import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
 import type {
   CatalogAgent,
   CatalogNativeTool,
   CatalogSkill,
+  FlowConcurrency,
   FlowDefinition,
   FlowEdge,
   FlowNode,
+  FlowTriggerStatusInfo,
   FlowValidationReport,
   WorkflowEventPayload,
   WorkflowRunRecord,
+  WorkflowTriggerEventItem,
 } from '../../types/flow';
 import { FlowNodeConfigFields } from './flow-node-config-fields';
 import { FlowOverviewInspector } from './flow-overview-inspector';
+import { FlowStepExecutionFields } from './flow-step-execution-fields';
+import { FlowSubagentConfigFields } from './flow-subagent-config-fields';
 
 export interface FlowInspectorDrawerProps {
   readonly open: boolean;
   readonly definition: FlowDefinition | null;
   readonly workflowScope?: string;
+  readonly repoPath?: string;
+  readonly triggerStatus?: FlowTriggerStatusInfo | null;
+  readonly triggerEvents?: readonly WorkflowTriggerEventItem[];
   readonly validation?: FlowValidationReport;
   readonly node: FlowNode | null;
   readonly selectedEdge?: FlowEdge | null;
@@ -42,7 +46,14 @@ export interface FlowInspectorDrawerProps {
   readonly onUpdateWorkflowMeta?: (patch: {
     readonly title?: string;
     readonly description?: string;
+    readonly enabled?: boolean;
+    readonly env?: Readonly<Record<string, string>>;
+    readonly concurrency?: FlowConcurrency | null;
+    readonly timeout_sec?: number;
   }) => void;
+  readonly onToggleEnabled?: (enabled: boolean) => void;
+  readonly onInstallGitHooks?: () => void;
+  readonly onTestFire?: (nodeId: string) => void;
   readonly onSelectRun?: (run: WorkflowRunRecord) => void;
   readonly onSelectNode?: (nodeId: string) => void;
   readonly onCloneFlow?: () => void;
@@ -50,7 +61,21 @@ export interface FlowInspectorDrawerProps {
   readonly onImportJson?: (rawJson: string) => string | null;
   readonly onUpdateNode: (
     id: string,
-    patch: Partial<Pick<FlowNode, 'title' | 'description' | 'provider' | 'skills' | 'config'>>,
+    patch: Partial<
+      Pick<
+        FlowNode,
+        | 'title'
+        | 'description'
+        | 'provider'
+        | 'skills'
+        | 'config'
+        | 'if'
+        | 'env'
+        | 'working_directory'
+        | 'timeout_sec'
+        | 'continue_on_error'
+      >
+    >,
   ) => void;
   readonly onDeleteNode: (id: string) => void;
   readonly onDeleteEdge?: (id: string) => void;
@@ -66,26 +91,6 @@ function compiledPromptFromStep(step?: WorkflowEventPayload | null): string {
   return typeof value === 'string' ? value : '';
 }
 
-function configTextValue(
-  config: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-  fallback: string,
-): string {
-  const val = config?.[key];
-  if (typeof val === 'string') return val;
-  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
-  return fallback;
-}
-
-function configBoolValue(
-  config: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-  fallback = false,
-): boolean {
-  const val = config?.[key];
-  return typeof val === 'boolean' ? val : fallback;
-}
-
 function parseConfigObject(raw: string): Record<string, unknown> | null {
   const parsed: unknown = JSON.parse(raw);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -99,6 +104,9 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
     'open',
     'definition',
     'workflowScope',
+    'repoPath',
+    'triggerStatus',
+    'triggerEvents',
     'validation',
     'node',
     'selectedEdge',
@@ -110,6 +118,9 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
     'recentRuns',
     'selectedRunId',
     'onUpdateWorkflowMeta',
+    'onToggleEnabled',
+    'onInstallGitHooks',
+    'onTestFire',
     'onSelectRun',
     'onSelectNode',
     'onCloneFlow',
@@ -141,13 +152,6 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
     }
     return '';
   });
-
-  const availableSkills = () => {
-    const current = new Set(local.node?.skills ?? []);
-    return local.skillsCatalog
-      .filter((s) => !current.has(s.id))
-      .map((s) => ({ value: s.id, label: `${s.id} — ${s.title}` }));
-  };
 
   const compiledPrompt = () => compiledPromptFromStep(local.stepState);
 
@@ -193,7 +197,9 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
                       validation={local.validation}
                       recentRuns={local.recentRuns}
                       selectedRunId={local.selectedRunId}
+                      triggerEvents={local.triggerEvents}
                       onUpdateWorkflowMeta={local.onUpdateWorkflowMeta}
+                      onToggleEnabled={local.onToggleEnabled}
                       onSelectRun={local.onSelectRun}
                       onSelectNode={local.onSelectNode}
                       onCloneFlow={local.onCloneFlow}
@@ -281,95 +287,27 @@ export function FlowInspectorDrawer(props: FlowInspectorDrawerProps): JSX.Elemen
               </FormField>
 
               <Show when={node().kind.startsWith('subagent.')}>
-                <FormField label="Provider">
-                  {(f) => (
-                    <Input
-                      id={f.id}
-                      aria-describedby={f.describedBy}
-                      value={node().provider ?? ''}
-                      placeholder="default"
-                      onInput={(e) =>
-                        local.onUpdateNode(node().id, { provider: e.currentTarget.value })
-                      }
-                    />
-                  )}
-                </FormField>
-
-                <FormField label="Task Prompt Override">
-                  {(f) => (
-                    <Textarea
-                      id={f.id}
-                      aria-describedby={f.describedBy}
-                      rows={3}
-                      value={configTextValue(node().config, 'prompt', '')}
-                      placeholder="Optional task prompt appended to agent template…"
-                      onInput={(e) =>
-                        local.onUpdateNode(node().id, {
-                          config: { ...node().config, prompt: e.currentTarget.value },
-                        })
-                      }
-                    />
-                  )}
-                </FormField>
-
-                <Checkbox
-                  size="sm"
-                  checked={configBoolValue(node().config, 'dry_run', false)}
-                  onChange={(checked) =>
-                    local.onUpdateNode(node().id, {
-                      config: { ...node().config, dry_run: checked },
-                    })
-                  }
-                  label="Dry run (compile prompt only, skip ACP execution)"
+                <FlowSubagentConfigFields
+                  node={node()}
+                  skillsCatalog={local.skillsCatalog}
+                  onUpdateNode={local.onUpdateNode}
                 />
-
-                <div class="flex flex-col gap-1.5">
-                  <span class="text-meta font-medium">Skills</span>
-                  <div class="flex flex-wrap gap-1">
-                    <For each={node().skills ?? []}>
-                      {(skillId) => (
-                        <Badge variant="info" class="gap-1">
-                          <span>{skillId}</span>
-                          <FastTip label={`Remove ${skillId}`}>
-                            <IconButton
-                              label={`Remove ${skillId}`}
-                              tooltip={false}
-                              icon="i-mdi-close size-3"
-                              size="sm"
-                              variant="ghost"
-                              class="ml-0.5 hover:text-danger"
-                              onClick={() =>
-                                local.onUpdateNode(node().id, {
-                                  skills: (node().skills ?? []).filter((s) => s !== skillId),
-                                })
-                              }
-                            />
-                          </FastTip>
-                        </Badge>
-                      )}
-                    </For>
-                  </div>
-                  <Show when={availableSkills().length > 0}>
-                    <SelectField
-                      aria-label="Add skill"
-                      value=""
-                      options={availableSkills()}
-                      onChange={(skillId) => {
-                        if (!skillId) return;
-                        const prev = node().skills ?? [];
-                        if (!prev.includes(skillId)) {
-                          local.onUpdateNode(node().id, { skills: [...prev, skillId] });
-                        }
-                      }}
-                    />
-                  </Show>
-                </div>
               </Show>
 
               <FlowNodeConfigFields
                 node={node()}
+                workflowSlug={local.definition?.slug}
+                repoPath={local.repoPath}
+                webhookBaseUrl={local.triggerStatus?.webhook_base_url}
+                gitHooksStatus={local.triggerStatus?.git_hooks}
                 onUpdateConfig={(next) => local.onUpdateNode(node().id, { config: next })}
+                onInstallGitHooks={local.onInstallGitHooks}
+                onTestFire={local.onTestFire}
               />
+
+              <Show when={!node().kind.startsWith('trigger.')}>
+                <FlowStepExecutionFields node={node()} onUpdateNode={local.onUpdateNode} />
+              </Show>
 
               <FormField label="Config (JSON)" error={configError()}>
                 {(f) => (

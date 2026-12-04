@@ -10,9 +10,11 @@ import {
   fetchCanvasThoughts,
   fetchIssues,
   fetchQueueJobs,
+  fabrikKeys,
   invalidateCanvasBoard,
   invalidateIssueQueries,
 } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession, CanvasBranch, CanvasEdge, CanvasThought } from '../../types/canvas';
 import type {
   CanvasOutcome,
@@ -38,6 +40,44 @@ export interface GraphBoardMachineOptions {
   readonly onBoardMissing: () => void;
   readonly onBoardLoaded: (payload: GraphBoardLoadedPayload) => void;
   readonly onBoardError: (message: string) => void;
+}
+
+function getCachedBoard(board: string, repo: string): GraphBoardLoadedPayload | null {
+  if (board === '') {
+    return null;
+  }
+  const thoughtList = queryClient.getQueryData<readonly CanvasThought[]>(
+    fabrikKeys.canvas.thoughts(board),
+  );
+  const edgeList = queryClient.getQueryData<readonly CanvasEdge[]>(fabrikKeys.canvas.edges(board));
+  const layoutList = queryClient.getQueryData<readonly CanvasPosition[]>(
+    fabrikKeys.canvas.layout(board),
+  );
+  if (thoughtList === undefined || edgeList === undefined || layoutList === undefined) {
+    return null;
+  }
+  const queueList =
+    queryClient.getQueryData<readonly CanvasQueueJob[]>(fabrikKeys.canvas.queue(board)) ?? [];
+  const branchList =
+    queryClient.getQueryData<readonly CanvasBranch[]>(fabrikKeys.canvas.branches(board)) ?? [];
+  const sessionList =
+    queryClient.getQueryData<readonly CanvasACPSession[]>(fabrikKeys.canvas.sessions(board)) ?? [];
+  const outcomeList =
+    queryClient.getQueryData<readonly CanvasOutcome[]>(fabrikKeys.canvas.outcomes(board)) ?? [];
+  const issueList =
+    repo !== ''
+      ? (queryClient.getQueryData<readonly Issue[]>(fabrikKeys.issues(repo)) ?? null)
+      : null;
+  return {
+    thoughtList,
+    edgeList,
+    layoutList,
+    queueList,
+    branchList,
+    sessionList,
+    outcomeList,
+    issueList,
+  };
 }
 
 /**
@@ -118,6 +158,22 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
     return resolving || (fetching && !silentRefresh());
   };
 
+  const loadBoard = async (board: string, silent?: boolean): Promise<void> => {
+    if (board === '') {
+      return;
+    }
+    const repo = options.getRepoPath().trim();
+    const cached = getCachedBoard(board, repo);
+    if (cached !== null) {
+      options.onBoardLoaded(cached);
+    }
+    setSilentRefresh(silent ?? cached !== null);
+    loadMachine.send({ type: 'LOAD', input: { board, repo }, force: true });
+    await loadMachine.tryWaitFor(
+      (snap) => snap.status !== 'loading' && snap.status !== 'revalidating',
+    );
+  };
+
   const refreshBoard = async (board: string, silent = false): Promise<void> => {
     if (board === '') {
       return;
@@ -150,6 +206,7 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
 
   return {
     loading,
+    loadBoard,
     refreshBoard,
     resolveForRepo,
     cancelAll,

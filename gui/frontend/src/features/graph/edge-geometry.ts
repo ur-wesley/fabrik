@@ -1,3 +1,7 @@
+import { DEFAULT_CARD_H, DEFAULT_CARD_W } from '../../lib/card-dimensions';
+
+export { DEFAULT_CARD_H, DEFAULT_CARD_W };
+
 export type CardSide = 'left' | 'right' | 'top' | 'bottom';
 
 export interface CardRect {
@@ -37,8 +41,6 @@ export interface NodeFacePortEntry {
   readonly endCoord?: number;
 }
 
-export const DEFAULT_CARD_W = 240;
-export const DEFAULT_CARD_H = 150;
 export const EDGE_BORDER_GAP = 2;
 export const CORNER_PADDING = 14;
 export const PORT_SLOT_STEP = 18;

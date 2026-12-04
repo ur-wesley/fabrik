@@ -74,7 +74,6 @@ export interface BuildSubagentOption {
   readonly fastTier: boolean;
   readonly scout: boolean;
   readonly desc: string;
-  readonly icon: string;
 }
 
 export interface BuildOrchestrationPreset {
@@ -132,7 +131,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: true,
     scout: true,
     desc: 'Read-only codebase & graph scout (file:line refs, call paths, blast radius)',
-    icon: 'i-mdi-magnify',
   },
   {
     id: 'researcher',
@@ -142,7 +140,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: true,
     scout: true,
     desc: 'External docs, APIs & memory verification with source ranking',
-    icon: 'i-mdi-book-search-outline',
   },
   {
     id: 'planner',
@@ -152,7 +149,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: true,
     scout: false,
     desc: 'Lands approved specs into atomic Fabrik issues and dependency edges',
-    icon: 'i-mdi-clipboard-text-outline',
   },
   {
     id: 'briefer',
@@ -162,7 +158,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'Creates IDEA/STACK/BRAND foundation docs for new or empty repos',
-    icon: 'i-mdi-file-document-outline',
   },
   {
     id: 'builder',
@@ -172,7 +167,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'Single-writer TDD implementer with minimal diffs and anti-cheat gates',
-    icon: 'i-mdi-hammer-wrench',
   },
   {
     id: 'tester',
@@ -182,7 +176,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'Read-only verifier running test/lint/build gates and mapping acceptance',
-    icon: 'i-mdi-test-tube',
   },
   {
     id: 'reviewer',
@@ -192,7 +185,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'Spec-conformance diff audit (confidence >= 80%)',
-    icon: 'i-mdi-eye-outline',
   },
   {
     id: 'style-smells',
@@ -202,7 +194,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'YAGNI/KISS/DRY/SOLID craft lens for large diffs',
-    icon: 'i-mdi-broom',
   },
   {
     id: 'security',
@@ -212,7 +203,6 @@ export const BUILD_SUBAGENTS: readonly BuildSubagentOption[] = [
     fastTier: false,
     scout: false,
     desc: 'Threat model & vulnerability audit for auth, secrets, SQL, RPC, deps',
-    icon: 'i-mdi-shield-check-outline',
   },
 ] as const;
 

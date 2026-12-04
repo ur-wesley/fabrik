@@ -5,7 +5,7 @@ import { invalidateIssueQueries } from '../../lib/queries';
 import { readPreferredBuildOrchestration } from '../../lib/build-orchestration';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import type { CreateIssueInput, Issue, UpdateIssueInput } from '../../types/issue';
-import type { TransitionOpts } from '../board/issue-detail-modal';
+import type { TransitionOpts } from '../../components/issues/issue-detail-modal';
 import type { BoardContext } from './task-model';
 import { makeBuildJobInput } from './tasks-mutations';
 
@@ -19,9 +19,14 @@ export interface TasksIssueOpsDeps {
 }
 
 export function createTasksIssueOps(deps: TasksIssueOpsDeps) {
-  const handleCloseIssue = async (id: string, reason: string): Promise<void> => {
+  const handleCloseIssue = async (
+    id: string,
+    reason: string,
+    by?: string,
+    force?: boolean,
+  ): Promise<void> => {
     const current = deps.repo() ?? '';
-    const res = await api.closeIssue(current, id, reason);
+    const res = await api.closeIssue(current, id, reason, { by, force });
     if (res.isOk()) {
       toast.success(id.concat(' closed'));
       if (current !== '') invalidateIssueQueries(current);
@@ -156,6 +161,10 @@ export function createTasksIssueOps(deps: TasksIssueOpsDeps) {
     );
     if (res.isOk()) {
       toast.success(id.concat(' enqueued'));
+      const stateRes = await api.canvasSchedulerGetBoardState(ctx.boardId);
+      if (stateRes.isOk() && !stateRes.value.paused) {
+        void api.canvasSchedulerStartBoard(ctx.boardId);
+      }
       await deps.fetchAll(true);
     } else {
       toast.error('Enqueue failed: '.concat(res.error.message));

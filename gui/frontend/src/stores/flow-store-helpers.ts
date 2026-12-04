@@ -2,27 +2,37 @@
  * Runtime decoding and ELK auto-layout helpers for the workflow builder store.
  */
 
-import { computeElkLayout } from '../features/graph/elk-layout';
+import { computeElkLayout } from '../lib/elk-layout';
 import type { ComboboxFieldOption } from '../components/ui/combobox';
 import { isPlainRecord, isUnknownArray, recordNumber, recordString } from '../lib/record-utils';
 import type { Issue } from '../types/issue';
 import type {
+  FlowConcurrency,
   FlowDefinition,
   FlowEdge,
   FlowNode,
   FlowNodePosition,
-  FlowValidationIssue,
-  FlowValidationReport,
+  FlowTriggerStatusInfo,
   WorkflowEventPayload,
+  WorkflowLogChunkPayload,
   WorkflowRunRecord,
   WorkflowStepOutput,
   WorkflowStepRunRecord,
   WorkflowStepStatus,
 } from '../types/flow';
-import { portsForKind } from '../types/flow';
+
+export { extractManualInputs, validateFlowDefinition } from './flow-store-validation';
 
 export function isWorkflowEventPayload(raw: unknown): raw is WorkflowEventPayload {
   return isPlainRecord(raw) && 'node_id' in raw;
+}
+
+export function isWorkflowLogChunkPayload(raw: unknown): raw is WorkflowLogChunkPayload {
+  return isPlainRecord(raw) && 'chunk' in raw && 'node_id' in raw;
+}
+
+export function isFlowTriggerStatusPayload(raw: unknown): raw is FlowTriggerStatusInfo {
+  return isPlainRecord(raw) && 'armed_count' in raw && 'running' in raw;
 }
 
 export function normalizeStepStatus(raw: string): WorkflowStepStatus {
@@ -93,7 +103,7 @@ export function stepRunsToStateMap(
 
 export function isFlowUpdatedPayload(
   raw: unknown,
-): raw is { readonly status?: string; readonly id?: string } {
+): raw is { readonly status?: string; readonly id?: string; readonly repo_path?: string } {
   return isPlainRecord(raw);
 }
 
@@ -113,6 +123,12 @@ function decodeFlowNode(raw: unknown): FlowNode | null {
     : undefined;
   const providerVal = raw['provider'];
   const descVal = raw['description'];
+  const ifVal = raw['if'];
+  const wdVal = raw['working_directory'];
+  const timeoutVal = raw['timeout_sec'];
+  const coeVal = raw['continue_on_error'];
+  const envRaw = raw['env'];
+  const env = isPlainRecord(envRaw) ? decodeStringMap(envRaw) : undefined;
   return {
     id: recordString(raw, 'id'),
     kind: recordString(raw, 'kind'),
@@ -122,7 +138,24 @@ function decodeFlowNode(raw: unknown): FlowNode | null {
     ...(config !== undefined ? { config } : {}),
     ...(typeof providerVal === 'string' ? { provider: providerVal } : {}),
     ...(skills !== undefined ? { skills } : {}),
+    ...(typeof ifVal === 'string' && ifVal.trim() !== '' ? { if: ifVal } : {}),
+    ...(env !== undefined && Object.keys(env).length > 0 ? { env } : {}),
+    ...(typeof wdVal === 'string' && wdVal.trim() !== '' ? { working_directory: wdVal } : {}),
+    ...(typeof timeoutVal === 'number' && timeoutVal > 0 ? { timeout_sec: timeoutVal } : {}),
+    ...(coeVal === true ? { continue_on_error: true } : {}),
   };
+}
+
+function decodeStringMap(raw: Readonly<Record<string, unknown>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') {
+      out[k] = v;
+    } else if (typeof v === 'number' || typeof v === 'boolean') {
+      out[k] = String(v);
+    }
+  }
+  return out;
 }
 
 function decodeFlowEdge(raw: unknown): FlowEdge | null {
@@ -151,6 +184,17 @@ export function parseFlowDefinitionJson(rawJson: string): FlowDefinition {
     ? edgesRaw.map(decodeFlowEdge).filter((edge): edge is FlowEdge => edge !== null)
     : [];
   const categoryVal = parsed['category'];
+  const enabledVal = parsed['enabled'];
+  const timeoutVal = parsed['timeout_sec'];
+  const envRaw = parsed['env'];
+  const env = isPlainRecord(envRaw) ? decodeStringMap(envRaw) : undefined;
+  const concRaw = parsed['concurrency'];
+  const concurrency: FlowConcurrency | undefined = isPlainRecord(concRaw)
+    ? {
+        group: recordString(concRaw, 'group'),
+        mode: recordString(concRaw, 'mode', 'cancel'),
+      }
+    : undefined;
   return {
     id: recordString(parsed, 'id'),
     slug: recordString(parsed, 'slug'),
@@ -159,6 +203,10 @@ export function parseFlowDefinitionJson(rawJson: string): FlowDefinition {
     ...(typeof categoryVal === 'string' && categoryVal.trim() !== ''
       ? { category: categoryVal }
       : {}),
+    ...(enabledVal === true ? { enabled: true } : {}),
+    ...(env !== undefined && Object.keys(env).length > 0 ? { env } : {}),
+    ...(concurrency !== undefined ? { concurrency } : {}),
+    ...(typeof timeoutVal === 'number' && timeoutVal > 0 ? { timeout_sec: timeoutVal } : {}),
     nodes,
     edges,
   };
@@ -179,6 +227,12 @@ export function buildWorkflowSavePayload(def: FlowDefinition, slug: string, titl
     title,
     description: def.description ?? '',
     category: def.category ?? '',
+    ...(def.enabled !== undefined ? { enabled: def.enabled } : {}),
+    ...(def.env && Object.keys(def.env).length > 0 ? { env: { ...def.env } } : {}),
+    ...(def.concurrency ? { concurrency: { ...def.concurrency } } : {}),
+    ...(def.timeout_sec !== undefined && def.timeout_sec > 0
+      ? { timeout_sec: def.timeout_sec }
+      : {}),
     nodes: def.nodes.map((n) => ({
       id: n.id,
       kind: n.kind,
@@ -188,6 +242,11 @@ export function buildWorkflowSavePayload(def: FlowDefinition, slug: string, titl
       config: n.config ? { ...n.config } : undefined,
       provider: n.provider ?? '',
       skills: n.skills ? [...n.skills] : undefined,
+      ...(n.if ? { if: n.if } : {}),
+      ...(n.env && Object.keys(n.env).length > 0 ? { env: { ...n.env } } : {}),
+      ...(n.working_directory ? { working_directory: n.working_directory } : {}),
+      ...(n.timeout_sec !== undefined && n.timeout_sec > 0 ? { timeout_sec: n.timeout_sec } : {}),
+      ...(n.continue_on_error ? { continue_on_error: true } : {}),
     })),
     edges: def.edges.map((e) => ({
       id: e.id,
@@ -310,205 +369,4 @@ export async function computeFlowAutoLayoutPositions(
     { direction: 'RIGHT', gridSize: 16 },
   );
   return new Map(positions.map((p) => [p.thought_id, { x: p.x, y: p.y }]));
-}
-
-function configStringField(node: FlowNode, key: string): string {
-  const val = node.config?.[key];
-  return typeof val === 'string' ? val.trim() : '';
-}
-
-function validateNodeConfigRules(node: FlowNode, errors: FlowValidationIssue[]): void {
-  if (node.kind.startsWith('subagent.subagent.')) {
-    errors.push({
-      severity: 'error',
-      code: 'double_subagent_prefix',
-      node_id: node.id,
-      message: `Node "${node.title || node.id}" has double-prefixed kind "${node.kind}"`,
-    });
-  }
-  if (node.kind === 'connector.app_cli' && !configStringField(node, 'command')) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_command',
-      node_id: node.id,
-      message: `App CLI node "${node.title || node.id}" requires a command`,
-    });
-  }
-  if (
-    node.kind === 'connector.mcp_tool' &&
-    (!configStringField(node, 'server') || !configStringField(node, 'tool'))
-  ) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_mcp_target',
-      node_id: node.id,
-      message: `MCP Tool node "${node.title || node.id}" requires server and tool`,
-    });
-  }
-  if (node.kind === 'connector.http_request' && !configStringField(node, 'url')) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_url',
-      node_id: node.id,
-      message: `HTTP Request node "${node.title || node.id}" requires a URL`,
-    });
-  }
-  if (node.kind === 'connector.cross_repo' && !configStringField(node, 'repo_path')) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_repo_path',
-      node_id: node.id,
-      message: `Cross Repo node "${node.title || node.id}" requires repo_path`,
-    });
-  }
-  if (node.kind === 'sandbox.unkernel' && !configStringField(node, 'command')) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_sandbox_command',
-      node_id: node.id,
-      message: `Sandbox node "${node.title || node.id}" requires a command`,
-    });
-  }
-}
-
-export function validateFlowDefinition(def: FlowDefinition | null): FlowValidationReport {
-  if (!def) {
-    return { valid: false, errors: [], warnings: [] };
-  }
-  const errors: FlowValidationIssue[] = [];
-  const warnings: FlowValidationIssue[] = [];
-  if (!def.slug.trim()) {
-    errors.push({ severity: 'error', code: 'missing_slug', message: 'Workflow slug is required' });
-  }
-  if (!def.title.trim()) {
-    errors.push({
-      severity: 'error',
-      code: 'missing_title',
-      message: 'Workflow title is required',
-    });
-  }
-  if (def.nodes.length === 0) {
-    errors.push({
-      severity: 'error',
-      code: 'empty_nodes',
-      message: 'Workflow must have at least one node',
-    });
-    return { valid: false, errors, warnings };
-  }
-
-  const byId = new Map<string, FlowNode>();
-  let hasTrigger = false;
-  for (const node of def.nodes) {
-    const id = node.id.trim();
-    if (!id) {
-      errors.push({ severity: 'error', code: 'empty_node_id', message: 'Node is missing an id' });
-      continue;
-    }
-    if (byId.has(id)) {
-      errors.push({
-        severity: 'error',
-        code: 'duplicate_node_id',
-        node_id: id,
-        message: `Duplicate node id "${id}"`,
-      });
-      continue;
-    }
-    byId.set(id, node);
-    if (node.kind.startsWith('trigger.')) {
-      hasTrigger = true;
-    }
-    validateNodeConfigRules(node, errors);
-  }
-  if (!hasTrigger) {
-    warnings.push({
-      severity: 'warning',
-      code: 'no_trigger',
-      message: 'No trigger.* node in flow; add Manual or Ready Issue trigger',
-    });
-  }
-
-  const indeg = new Map<string, number>();
-  const adj = new Map<string, string[]>();
-  const degree = new Map<string, number>();
-  for (const id of byId.keys()) {
-    indeg.set(id, 0);
-    adj.set(id, []);
-    degree.set(id, 0);
-  }
-  for (const edge of def.edges) {
-    if (edge.from === edge.to) {
-      errors.push({
-        severity: 'error',
-        code: 'self_loop_edge',
-        node_id: edge.from,
-        edge_id: edge.id,
-        message: `Edge "${edge.id}" cannot connect a node to itself`,
-      });
-      continue;
-    }
-    const fromNode = byId.get(edge.from);
-    const toNode = byId.get(edge.to);
-    if (!fromNode || !toNode) {
-      errors.push({
-        severity: 'error',
-        code: 'dangling_edge',
-        edge_id: edge.id,
-        message: `Edge "${edge.id}" references a missing node`,
-      });
-      continue;
-    }
-    const fromPort = edge.from_port || 'out';
-    if (!portsForKind(fromNode.kind).outputs.includes(fromPort)) {
-      errors.push({
-        severity: 'error',
-        code: 'invalid_from_port',
-        node_id: edge.from,
-        edge_id: edge.id,
-        message: `Edge "${edge.id}" uses unknown output port "${fromPort}"`,
-      });
-    }
-    degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1);
-    degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1);
-    if (fromPort !== 'fail' && fromPort !== 'review') {
-      adj.get(edge.from)?.push(edge.to);
-      indeg.set(edge.to, (indeg.get(edge.to) ?? 0) + 1);
-    }
-  }
-
-  const queue: string[] = [];
-  for (const [id, d] of indeg.entries()) {
-    if (d === 0) queue.push(id);
-  }
-  let visited = 0;
-  while (queue.length > 0) {
-    const cur = queue.shift();
-    if (!cur) break;
-    visited += 1;
-    for (const nxt of adj.get(cur) ?? []) {
-      const nextDeg = (indeg.get(nxt) ?? 0) - 1;
-      indeg.set(nxt, nextDeg);
-      if (nextDeg === 0) queue.push(nxt);
-    }
-  }
-  if (visited !== byId.size) {
-    errors.push({
-      severity: 'error',
-      code: 'cycle',
-      message: 'Forward workflow graph contains a cycle outside fail/review retry branches',
-    });
-  }
-  if (byId.size > 1) {
-    for (const [id, node] of byId.entries()) {
-      if ((degree.get(id) ?? 0) === 0) {
-        warnings.push({
-          severity: 'warning',
-          code: 'disconnected_node',
-          node_id: id,
-          message: `Node "${node.title || id}" is disconnected`,
-        });
-      }
-    }
-  }
-
-  return { valid: errors.length === 0, errors, warnings };
 }

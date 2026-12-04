@@ -1,21 +1,30 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { Events } from '@wailsio/runtime';
 import { useAppContext } from '../../context/app-context';
-import { api } from '../../lib/api';
 import { trackSignals } from '../../lib/utils';
 import { FABRIK_ISSUES_CHANGED } from '../../lib/issue-events';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
 import { FABRIK_DROP_CHANGED, sharedTriageSuggestionsForBoard } from '../../stores/drop-store';
 import {
+  fabrikKeys,
+  fetchCanvasDecision,
   fetchCanvasOutcomes,
   fetchCanvasThoughts,
   fetchDropItems,
+  fetchImproveItems,
   fetchIssues,
   fetchQueueJobs,
   fetchReadyIssueIds,
 } from '../../lib/queries';
-import type { CanvasDecideClassifyOut } from '../../types/canvas';
+import { queryClient } from '../../lib/query-client';
+import {
+  CANVAS_EVENT_CHAT_BOARD_CHANGED,
+  CANVAS_EVENT_QUEUE_UPDATED,
+  type CanvasDecideClassifyOut,
+} from '../../types/canvas';
 import type {
   CanvasDropItem,
+  CanvasImproveItem,
   CanvasOutcome,
   CanvasQueueJob,
   CanvasTriageSuggestion,
@@ -32,7 +41,13 @@ import {
 } from './triage-model';
 import { createNextTriageActions } from './use-next-triage-actions';
 
-export function useNextController() {
+export interface NextControllerOptions {
+  readonly projectId?: string;
+  readonly boardId?: string;
+  readonly repoPath?: string;
+}
+
+export function useNextController(opts?: NextControllerOptions) {
   const [state] = useAppContext();
   const [boardCtx, setBoardCtx] = createSignal<BoardContext | null>(null);
   const [outcomes, setOutcomes] = createSignal<readonly CanvasOutcome[]>([]);
@@ -46,6 +61,7 @@ export function useNextController() {
   const [jobs, setJobs] = createSignal<readonly CanvasQueueJob[]>([]);
   const [issues, setIssues] = createSignal<readonly Issue[]>([]);
   const [readyIds, setReadyIds] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const [improveItems, setImproveItems] = createSignal<readonly CanvasImproveItem[]>([]);
   const [drops, setDrops] = createSignal<readonly CanvasDropItem[]>([]);
   const [dismissedIds, setDismissedIds] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
@@ -58,8 +74,58 @@ export function useNextController() {
   const [previewBusy, setPreviewBusy] = createSignal(false);
   const [loadError, setLoadError] = createSignal<string | null>(null);
 
-  const repo = (): string | null => state.currentRepo;
+  const repo = (): string | null => opts?.repoPath ?? state.currentRepo;
   let fetchAllSeq = 0;
+
+  const seedFromCache = (currentRepo: string, boardId: string, projectId: string): boolean => {
+    let seeded = false;
+    if (state.repoInitialized) {
+      const cachedIssues = queryClient.getQueryData<readonly Issue[]>(
+        fabrikKeys.issues(currentRepo),
+      );
+      const cachedReady = queryClient.getQueryData<readonly string[]>(
+        fabrikKeys.readyIssues(currentRepo),
+      );
+      if (cachedIssues !== undefined) {
+        setIssues(cachedIssues);
+        seeded = true;
+      }
+      if (cachedReady !== undefined) {
+        setReadyIds(new Set(cachedReady));
+      }
+    }
+    if (boardId !== '') {
+      const cachedOutcomes = queryClient.getQueryData<readonly CanvasOutcome[]>(
+        fabrikKeys.canvas.outcomes(boardId),
+      );
+      const cachedJobs = queryClient.getQueryData<readonly CanvasQueueJob[]>(
+        fabrikKeys.canvas.queue(boardId),
+      );
+      const cachedImprove = queryClient.getQueryData<readonly CanvasImproveItem[]>(
+        fabrikKeys.canvas.improve(boardId),
+      );
+      const cachedDrops =
+        projectId !== ''
+          ? queryClient.getQueryData<readonly CanvasDropItem[]>(fabrikKeys.canvas.drops(projectId))
+          : undefined;
+      if (cachedOutcomes !== undefined) {
+        setOutcomes(cachedOutcomes);
+        seeded = true;
+      }
+      if (cachedJobs !== undefined) {
+        setJobs(cachedJobs);
+        seeded = true;
+      }
+      if (cachedImprove !== undefined) {
+        setImproveItems(cachedImprove);
+      }
+      if (cachedDrops !== undefined) {
+        setDrops(cachedDrops);
+        seeded = true;
+      }
+    }
+    return seeded;
+  };
 
   const fetchAll = async (): Promise<void> => {
     const token = ++fetchAllSeq;
@@ -70,23 +136,58 @@ export function useNextController() {
       setJobs([]);
       setIssues([]);
       setReadyIds(new Set<string>());
+      setImproveItems([]);
       setDrops([]);
       setBoardCtx(null);
       setSelectedId(null);
       return;
     }
-    setLoading(true);
+    const explicitBoardId = (opts?.boardId ?? state.canvas.boardId ?? '').trim();
+    const explicitProjectId = (opts?.projectId ?? '').trim();
+    const hasSeeded = seedFromCache(current, explicitBoardId, explicitProjectId);
+    setLoading(!hasSeeded);
     setLoadError(null);
-    const ctx = await resolveBoardContext(state.canvas.boardId, current);
+
+    const issuesPromise = state.repoInitialized
+      ? Promise.all([fetchIssues(current), fetchReadyIssueIds(current)])
+          .then(([issueList, readyList]) => ({ ok: true as const, issueList, readyList }))
+          .catch((err: unknown) => ({
+            ok: false as const,
+            message: err instanceof Error ? err.message : String(err),
+          }))
+      : Promise.resolve({
+          ok: true as const,
+          issueList: [] as readonly Issue[],
+          readyList: [] as readonly string[],
+        });
+
+    const boardPromise =
+      explicitBoardId !== '' && explicitProjectId !== ''
+        ? Promise.resolve<BoardContext | null>({
+            boardId: explicitBoardId,
+            projectId: explicitProjectId,
+          })
+        : resolveBoardContext(explicitBoardId || state.canvas.boardId, current);
+
+    const [ctx, issueOutcome] = await Promise.all([boardPromise, issuesPromise]);
     if (token !== fetchAllSeq || repo() !== current) return;
+
+    if (issueOutcome.ok) {
+      setIssues(issueOutcome.issueList);
+      setReadyIds(new Set(issueOutcome.readyList));
+    } else {
+      setLoadError(issueOutcome.message);
+    }
+
     setBoardCtx(ctx);
     const boardId = ctx?.boardId ?? '';
     const projectId = ctx?.projectId ?? '';
     if (boardId !== '') {
-      const [outList, thoughtList, jobList, dropList] = await Promise.all([
+      const [outList, thoughtList, jobList, improveList, dropList] = await Promise.all([
         fetchCanvasOutcomes(boardId),
         fetchCanvasThoughts(boardId),
         fetchQueueJobs(boardId),
+        fetchImproveItems(boardId).catch((): readonly CanvasImproveItem[] => []),
         fetchDropItems(projectId),
       ]);
       const decisionThoughts = thoughtList.filter(
@@ -94,10 +195,10 @@ export function useNextController() {
       );
       const decisionEntries = await Promise.all(
         decisionThoughts.map(async (thought): Promise<TriageDecisionEntry> => {
-          const decRes = await api.canvasGetDecision(thought.id);
+          const decision = await fetchCanvasDecision(thought.id).catch(() => null);
           return {
             thought,
-            decision: decRes.isOk() ? decRes.value : null,
+            decision,
           };
         }),
       );
@@ -105,29 +206,14 @@ export function useNextController() {
       setOutcomes(outList);
       setDecisions(decisionEntries);
       setJobs(jobList);
+      setImproveItems(improveList);
       setDrops(dropList);
     } else {
       setOutcomes([]);
       setDecisions([]);
       setJobs([]);
+      setImproveItems([]);
       setDrops([]);
-    }
-    if (state.repoInitialized) {
-      try {
-        const [issueList, readyList] = await Promise.all([
-          fetchIssues(current),
-          fetchReadyIssueIds(current),
-        ]);
-        if (token !== fetchAllSeq || repo() !== current) return;
-        setIssues(issueList);
-        setReadyIds(new Set(readyList));
-      } catch (err) {
-        if (token !== fetchAllSeq || repo() !== current) return;
-        setLoadError(err instanceof Error ? err.message : String(err));
-      }
-    } else {
-      setIssues([]);
-      setReadyIds(new Set<string>());
     }
     if (token !== fetchAllSeq) return;
     setLoading(false);
@@ -149,11 +235,26 @@ export function useNextController() {
     window.addEventListener(FABRIK_ISSUES_CHANGED, markDirtyOrRefresh);
     window.addEventListener(FABRIK_DROP_CHANGED, markDirtyOrRefresh);
     window.addEventListener(FABRIK_REPO_INITIALIZED, markDirtyOrRefresh);
+    const offs: (() => void)[] = [];
+    try {
+      offs.push(
+        Events.On(CANVAS_EVENT_QUEUE_UPDATED, markDirtyOrRefresh),
+        Events.On(CANVAS_EVENT_CHAT_BOARD_CHANGED, markDirtyOrRefresh),
+        Events.On('canvas-drop-updated', markDirtyOrRefresh),
+        Events.On('canvas-improve-updated', markDirtyOrRefresh),
+        Events.On('canvas-outcome-ready', markDirtyOrRefresh),
+      );
+    } catch {
+      /* vite dev / test: no Wails event bus */
+    }
     onCleanup(() => {
       window.removeEventListener('fabrik:graph-changed', markDirtyOrRefresh);
       window.removeEventListener(FABRIK_ISSUES_CHANGED, markDirtyOrRefresh);
       window.removeEventListener(FABRIK_DROP_CHANGED, markDirtyOrRefresh);
       window.removeEventListener(FABRIK_REPO_INITIALIZED, markDirtyOrRefresh);
+      for (const off of offs) {
+        off();
+      }
     });
   });
 
@@ -188,6 +289,7 @@ export function useNextController() {
       jobs: jobs(),
       issues: issues(),
       readyIds: readyIds(),
+      improveItems: improveItems(),
       drops: drops(),
       dismissedIssueIds: dismissedIds(),
       dismissedDecisionIds: dismissedDecisionIds(),
@@ -246,7 +348,9 @@ export function useNextController() {
     setOutcomes,
     jobs,
     setJobs,
+    drops,
     setDrops,
+    setImproveItems,
     setSelectedId,
     setTriaging,
     setPreviewBusy,

@@ -5,11 +5,13 @@ import type { GraphViewProps } from './graph-view-helpers';
 import { useGraphBoardState } from './use-graph-board-state';
 import { useGraphBranchRollup } from './use-graph-branch-rollup';
 import { useGraphBuildArchiveActions } from './use-graph-build-archive-actions';
+import { useGraphBulkActions } from './use-graph-bulk-actions';
 import { useGraphChatTabs } from './use-graph-chat-tabs';
 import { useGraphCrudActions } from './use-graph-crud-actions';
 import { useGraphDerivations } from './use-graph-derivations';
 import { useGraphDropIntake } from './use-graph-drop-intake';
 import { useGraphEvents } from './use-graph-events';
+import { useGraphMoveActions } from './use-graph-move-actions';
 import { useGraphViewport } from './use-graph-viewport';
 
 export interface GraphControllerLocal {
@@ -21,6 +23,10 @@ export interface GraphControllerLocal {
 const NOOP_VOID = (): void => {};
 const NOOP_STR = (_value: string): void => {};
 const NOOP_OPT_STR = (_value: string | null): void => {};
+const NOOP_MULTI = (
+  _ids: readonly string[],
+  _options?: { readonly additive?: boolean },
+): void => {};
 
 /**
  * Orchestrates GraphView state, derivations, canvas viewport, chat tabs, and board actions.
@@ -32,6 +38,11 @@ export function useGraphController(local: GraphControllerLocal) {
   let restoreTabs: (board: string) => void = NOOP_STR;
   let resetViewport: () => void = NOOP_VOID;
   let onSelectSingle: (id: string | null) => void = NOOP_OPT_STR;
+  let onSelectMultiple: (
+    ids: readonly string[],
+    options?: { readonly additive?: boolean },
+  ) => void = NOOP_MULTI;
+  let onClearSelection: () => void = NOOP_VOID;
   let onToggleSelect: (id: string) => void = NOOP_STR;
 
   const state = useGraphBoardState({
@@ -80,9 +91,14 @@ export function useGraphController(local: GraphControllerLocal) {
     prefs: state.prefs,
     nodeGeo: state.nodeGeo,
     visibleThoughtIds: derivations.visibleThoughtIds,
+    visibleThoughts: derivations.visibleThoughts,
+    selectedIds: state.selectedIds,
+    interactionMode: state.interactionMode,
     nodePosFor: derivations.nodePosFor,
     setSelectedId: state.setSelectedId,
     selectSingle: (id) => onSelectSingle(id),
+    selectMultiple: (ids, options) => onSelectMultiple(ids, options),
+    clearSelection: () => onClearSelection(),
     toggleSelect: (id) => onToggleSelect(id),
     setNewRootPos: state.setNewRootPos,
     setNewRootKind: state.setNewRootKind,
@@ -113,9 +129,29 @@ export function useGraphController(local: GraphControllerLocal) {
     nodeGeo: state.nodeGeo,
     nodePosFor: derivations.nodePosFor,
     refreshBoard: state.refreshBoard,
+    onSyncThoughtParam: (thoughtId) => {
+      if (appState.canvas.thoughtId !== thoughtId) {
+        appActions.navigateCanvas({ thoughtId });
+      }
+    },
   });
   onSelectSingle = crud.selectSingle;
+  onSelectMultiple = crud.selectMultiple;
+  onClearSelection = crud.clearSelection;
   onToggleSelect = crud.toggleSelect;
+
+  const move = useGraphMoveActions({
+    activeBoard: state.activeBoard,
+    thoughts: state.thoughts,
+    edges: state.edges,
+    queueJobs: state.queueJobs,
+    selectedIds: state.selectedIds,
+    setThoughts: state.setThoughts,
+    setEdges: state.setEdges,
+    setSelectedId: state.setSelectedId,
+    setSelectedIds: state.setSelectedIds,
+    nodeGeo: state.nodeGeo,
+  });
 
   const intake = useGraphDropIntake({
     activeBoard: state.activeBoard,
@@ -192,6 +228,20 @@ export function useGraphController(local: GraphControllerLocal) {
     openChatForThoughts: chatTabs.openChatForThoughts,
   });
 
+  const bulk = useGraphBulkActions({
+    activeBoard: state.activeBoard,
+    repoPath: state.repoPath,
+    currentRepo: () => appState.currentRepo,
+    thoughts: state.thoughts,
+    setThoughts: state.setThoughts,
+    thoughtsById: derivations.thoughtsById,
+    collapsedRootIds: state.collapsedRootIds,
+    setCollapsedRootIds: state.setCollapsedRootIds,
+    clearSelection: crud.clearSelection,
+    refreshBoard: state.refreshBoard,
+    restoreArchivedThought: buildArchive.restoreArchivedThought,
+  });
+
   useGraphEvents({
     appState,
     consumeNewRoot: appActions.consumeNewRoot,
@@ -201,6 +251,7 @@ export function useGraphController(local: GraphControllerLocal) {
     activeBoard: state.activeBoard,
     boardId: state.boardId,
     setBoardId: state.setBoardId,
+    setRepoPath: state.setRepoPath,
     thoughts: state.thoughts,
     visibleThoughts: derivations.visibleThoughts,
     sessions: state.sessions,
@@ -235,10 +286,15 @@ export function useGraphController(local: GraphControllerLocal) {
     rollupId: state.rollupId,
     setRollupTranscript: state.setRollupTranscript,
     resolveBoard: state.resolveBoard,
+    loadBoard: state.loadBoard,
     refreshBoard: state.refreshBoard,
     resetBoardTransientState: state.resetBoardTransientState,
     cancelBoardMachine: state.boardMachine.cancelAll,
     restoreTabsForBoard: chatTabs.restoreTabsForBoard,
+    selectMultiple: crud.selectMultiple,
+    interactionMode: state.interactionMode,
+    setInteractionMode: state.setInteractionMode,
+    setSpacePanning: viewport.setSpacePanning,
     clearSelection: crud.clearSelection,
     deleteEdgeUndo: crud.deleteEdgeUndo,
     deleteSelectedNodes: crud.deleteSelectedNodes,
@@ -295,9 +351,11 @@ export function useGraphController(local: GraphControllerLocal) {
     chatTabs,
     viewport,
     crud,
+    move,
     intake,
     branchRollup,
     buildArchive,
+    bulk,
     selectedPanelFoldCount,
     selectedPanelHasChildren,
     connectHint,

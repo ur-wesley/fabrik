@@ -7,9 +7,11 @@ import {
 
 export interface FlowNodeContextMenuProps {
   readonly nodeId: string;
+  readonly isTrigger?: boolean;
   readonly outputs: readonly string[];
   readonly connectedEdgeCount: number;
   readonly onInspect?: (id: string) => void;
+  readonly onTestFire?: (id: string) => void;
   readonly onDuplicate?: (id: string) => void;
   readonly onBeginClickWire?: (nodeId: string, port: string) => void;
   readonly onDisconnect?: (id: string) => void;
@@ -20,9 +22,11 @@ export interface FlowNodeContextMenuProps {
 export function FlowNodeContextMenu(props: FlowNodeContextMenuProps): JSX.Element {
   const [local] = splitProps(props, [
     'nodeId',
+    'isTrigger',
     'outputs',
     'connectedEdgeCount',
     'onInspect',
+    'onTestFire',
     'onDuplicate',
     'onBeginClickWire',
     'onDisconnect',
@@ -35,6 +39,14 @@ export function FlowNodeContextMenu(props: FlowNodeContextMenuProps): JSX.Elemen
       <Show when={local.onInspect}>
         <ContextMenuItem iconClass="i-mdi-tune" onSelect={() => local.onInspect?.(local.nodeId)}>
           Inspect / Edit Step
+        </ContextMenuItem>
+      </Show>
+      <Show when={local.isTrigger && local.onTestFire}>
+        <ContextMenuItem
+          iconClass="i-mdi-lightning-bolt-outline"
+          onSelect={() => local.onTestFire?.(local.nodeId)}
+        >
+          Test Fire Trigger
         </ContextMenuItem>
       </Show>
       <Show when={local.onDuplicate}>

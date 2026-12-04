@@ -19,6 +19,7 @@ import {
   type LiveTokenMap,
 } from './graph-build-links';
 import { computeHiddenByFold } from './graph-tree-ops';
+import { computeSelectionCapabilities } from './graph-selection';
 import { scopeIncludes, type PlacedNode } from './graph-view-helpers';
 import type { createNodeGeometryStore, WorldPos } from './node-geometry-store';
 
@@ -42,6 +43,42 @@ export interface UseGraphDerivationsOptions {
   readonly chatActivity: Accessor<ChatActivityState>;
   readonly nodeGeo: ReturnType<typeof createNodeGeometryStore>;
   readonly canvasThoughtId: Accessor<string | null>;
+}
+
+export function collectIsolatedPathIds(
+  centerId: string,
+  edges: readonly CanvasEdge[],
+): ReadonlySet<string> {
+  const pathIds = new Set<string>([centerId]);
+  // Walk all ancestors (incoming edges) and all descendants (outgoing edges)
+  // so path-isolation focuses the full root-to-leaf branch.
+  const upQueue: string[] = [centerId];
+  const upSeen = new Set<string>([centerId]);
+  while (upQueue.length > 0) {
+    const cur = upQueue.shift();
+    if (cur === undefined) break;
+    for (const edge of edges) {
+      if (edge.to_id === cur && !upSeen.has(edge.from_id)) {
+        upSeen.add(edge.from_id);
+        pathIds.add(edge.from_id);
+        upQueue.push(edge.from_id);
+      }
+    }
+  }
+  const downQueue: string[] = [centerId];
+  const downSeen = new Set<string>([centerId]);
+  while (downQueue.length > 0) {
+    const cur = downQueue.shift();
+    if (cur === undefined) break;
+    for (const edge of edges) {
+      if (edge.from_id === cur && !downSeen.has(edge.to_id)) {
+        downSeen.add(edge.to_id);
+        pathIds.add(edge.to_id);
+        downQueue.push(edge.to_id);
+      }
+    }
+  }
+  return pathIds;
 }
 
 export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
@@ -70,16 +107,11 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
         : filtered.filter((thought) => (thought.branch_id ?? '') === branch);
     if (opts.isolate() && opts.selectedId() !== null) {
       const center = opts.selectedId();
-      const neighbours = new Set<string>([center ?? '']);
-      for (const edge of opts.edges()) {
-        if (edge.from_id === center) {
-          neighbours.add(edge.to_id);
-        }
-        if (edge.to_id === center) {
-          neighbours.add(edge.from_id);
-        }
+      if (center === null) {
+        return scoped;
       }
-      return scoped.filter((thought) => neighbours.has(thought.id));
+      const pathIds = collectIsolatedPathIds(center, opts.edges());
+      return scoped.filter((thought) => pathIds.has(thought.id));
     }
     return scoped;
   });
@@ -268,6 +300,16 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
       visibleEdges().map((edge) => ({ fromId: edge.from_id, toId: edge.to_id })),
   );
 
+  const selectionCapabilities = createMemo(() =>
+    computeSelectionCapabilities({
+      ids: [...opts.selectedIds()],
+      thoughtsById: thoughtsById(),
+      thoughts: opts.thoughts(),
+      edges: opts.edges(),
+      collapsedRootIds: opts.collapsedRootIds(),
+    }),
+  );
+
   return {
     activeThoughts,
     archivedThoughts,
@@ -288,6 +330,7 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
     selectedThought,
     selectedThoughtJobs,
     selectedEdge,
+    selectionCapabilities,
     sessionsForThought,
     isThoughtChatStreaming,
     featureRoots,

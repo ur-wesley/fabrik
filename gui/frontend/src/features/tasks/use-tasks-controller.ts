@@ -13,31 +13,53 @@ import {
   queryIssues,
   queryReadyIssueIds,
 } from '../../lib/queries';
-import type { Issue, IssueDetail } from '../../types/issue';
-import { tierOfKind, type TierFilter } from '../board/board-model';
-import { resolveBoardContext, type BoardContext, type TasksViewMode } from './task-model';
-import type { TaskTableActions } from './task-table';
-import type { StatusFilter } from './tasks-toolbar';
+import type { Issue, IssueDetail, IssuePriority, UpdateIssueInput } from '../../types/issue';
+import {
+  loadTasksViewMode,
+  resolveBoardContext,
+  saveTasksViewMode,
+  taskLaneOf,
+  type BoardContext,
+  type TaskLane,
+  type TasksViewMode,
+} from './task-model';
+import {
+  collectLabels,
+  EMPTY_TASK_FILTERS,
+  matchesTaskFilters,
+  type TaskFilters,
+} from './task-list-model';
+import type { TaskTableActions } from './task-menu-model';
 import {
   createTaskClaimMutations,
   extractEventBoardId,
   groupJobsByIssue,
   groupThoughtsByIssue,
   matchesQuery,
-  matchesStatus,
   pickLatestJobs,
 } from './tasks-mutations';
 import { createTasksIssueOps } from './use-tasks-issue-ops';
 
-export function useTasksController() {
+export interface TasksControllerOptions {
+  readonly projectId?: string;
+  readonly boardId?: string;
+}
+
+export function useTasksController(opts?: TasksControllerOptions) {
   const [state, actions] = useAppContext();
   const [queuedIds, setQueuedIds] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [boardJobs, setBoardJobs] = createSignal<readonly CanvasQueueJob[]>([]);
   const [boardThoughts, setBoardThoughts] = createSignal<readonly CanvasThought[]>([]);
   const [boardCtx, setBoardCtx] = createSignal<BoardContext | null>(null);
-  const [view, setView] = createSignal<TasksViewMode>('table');
-  const [statusFilter, setStatusFilter] = createSignal<StatusFilter>('all');
-  const [tierFilter, setTierFilter] = createSignal<TierFilter>('all');
+  const [view, setViewSignal] = createSignal<TasksViewMode>(loadTasksViewMode());
+  const setView = (next: TasksViewMode): void => {
+    setViewSignal(next);
+    saveTasksViewMode(next);
+  };
+  const [filters, setFiltersSignal] = createSignal<TaskFilters>(EMPTY_TASK_FILTERS);
+  const setFilters = (next: TaskFilters): void => {
+    setFiltersSignal(next);
+  };
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [detail, setDetail] = createSignal<IssueDetail | null>(null);
@@ -94,7 +116,7 @@ export function useTasksController() {
     setSelectedId(null);
     setDetail(null);
     setDetailOpen(false);
-    setStatusFilter('all');
+    setFilters(EMPTY_TASK_FILTERS);
   };
 
   const fetchAll = async (force = false): Promise<void> => {
@@ -107,12 +129,17 @@ export function useTasksController() {
       setBoardCtx(null);
       return;
     }
-    setLoading(issuesQuery.isFetching || readyQuery.isFetching);
+    setLoading(issuesQuery.isLoading || readyQuery.isLoading);
     if (force) {
       await Promise.all([issuesQuery.refetch(), readyQuery.refetch()]);
     }
     if (token !== fetchAllSeq || repo() !== current) return;
-    const ctx = await resolveBoardContext(state.canvas.boardId, current);
+    const explicitBoardId = (opts?.boardId ?? state.canvas.boardId ?? '').trim();
+    const explicitProjectId = (opts?.projectId ?? '').trim();
+    const ctx =
+      !force && explicitBoardId !== '' && explicitProjectId !== ''
+        ? { boardId: explicitBoardId, projectId: explicitProjectId }
+        : await resolveBoardContext(explicitBoardId || state.canvas.boardId, current);
     if (token !== fetchAllSeq || repo() !== current) return;
     setBoardCtx(ctx);
     if (ctx !== null) {
@@ -123,7 +150,10 @@ export function useTasksController() {
         ]);
         if (token !== fetchAllSeq || repo() !== current) return;
         setBoardJobs(jobsList);
-        const ids = jobsList.map((job) => job.issue_id ?? '').filter((id) => id !== '');
+        const ids = jobsList
+          .filter((job) => job.status === 'queued' || job.status === 'running')
+          .map((job) => job.issue_id ?? '')
+          .filter((id) => id !== '');
         setQueuedIds(new Set(ids));
         setBoardThoughts(thoughtsList);
       } catch {
@@ -183,16 +213,17 @@ export function useTasksController() {
     }
   });
 
+  const laneOf = (issue: Issue): TaskLane =>
+    taskLaneOf(issue.status, issue.assignee, queuedIds().has(issue.id), readyIds().has(issue.id));
+
+  const allLabels = createMemo((): readonly string[] => collectLabels(issues()));
+
   const filtered = createMemo(() => {
     const query = state.searchQuery;
-    const filter = statusFilter();
-    const tier = tierFilter();
-    const ready = readyIds();
+    const activeFilters = filters();
     return issues().filter(
       (issue) =>
-        (tier === 'all' || tierOfKind(issue.kind) === tier) &&
-        matchesStatus(issue, filter, ready.has(issue.id)) &&
-        matchesQuery(issue, query),
+        matchesTaskFilters(issue, laneOf(issue), activeFilters) && matchesQuery(issue, query),
     );
   });
 
@@ -224,11 +255,11 @@ export function useTasksController() {
   });
 
   const { claimMutation, unclaimMutation } = createTaskClaimMutations(repo, refreshDetail);
-  const handleClaim = async (id: string): Promise<void> => {
-    await claimMutation.mutateAsync(id);
+  const handleClaim = async (id: string, by?: string, force?: boolean): Promise<void> => {
+    await claimMutation.mutateAsync({ id, by, force });
   };
-  const handleUnclaim = async (id: string): Promise<void> => {
-    await unclaimMutation.mutateAsync(id);
+  const handleUnclaim = async (id: string, by?: string, force?: boolean): Promise<void> => {
+    await unclaimMutation.mutateAsync({ id, by, force });
   };
 
   const issueOps = createTasksIssueOps({
@@ -242,6 +273,11 @@ export function useTasksController() {
       actions.setScreen('graph');
     },
   });
+
+  const handleSetPriority = (id: string, priority: IssuePriority): void => {
+    const input: UpdateIssueInput = { priority };
+    void issueOps.handleUpdateIssue(id, input).catch(() => {});
+  };
 
   const tableActions: TaskTableActions = {
     onClaim: (id) => void handleClaim(id),
@@ -269,10 +305,11 @@ export function useTasksController() {
     boardCtx,
     view,
     setView,
-    statusFilter,
-    setStatusFilter,
-    tierFilter,
-    setTierFilter,
+    filters,
+    setFilters,
+    laneOf,
+    allLabels,
+    handleSetPriority,
     selectedId,
     loading,
     detail,

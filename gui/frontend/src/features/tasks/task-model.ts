@@ -3,6 +3,8 @@
  * Pure helpers, `readonly` everywhere, zero `any`.
  */
 
+import { STORAGE_BOARD_VIEW_MODE_KEY } from '../../core/constants';
+import { readString, writeString } from '../../core/storage';
 import type { Issue, IssuePriority } from '../../types/issue';
 import { resolveBoardContext } from '../next/triage-model';
 
@@ -10,6 +12,14 @@ export type { BoardContext } from '../next/triage-model';
 export { resolveBoardContext };
 
 export type TasksViewMode = 'table' | 'board';
+
+export function loadTasksViewMode(): TasksViewMode {
+  return readString(STORAGE_BOARD_VIEW_MODE_KEY, 'table') === 'board' ? 'board' : 'table';
+}
+
+export function saveTasksViewMode(mode: TasksViewMode): void {
+  writeString(STORAGE_BOARD_VIEW_MODE_KEY, mode);
+}
 
 export type TaskLane = 'backlog' | 'ready' | 'progress' | 'review' | 'testing' | 'blocked' | 'done';
 

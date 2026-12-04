@@ -2,11 +2,16 @@ import { type Accessor, type Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { writeClipboardText } from '../../lib/clipboard';
+import { FABRIK_ISSUES_CHANGED } from '../../lib/issue-events';
+import { invalidateImproveQueries } from '../../lib/queries';
 import { removeSharedTriageSuggestion, setSharedTriageSuggestions } from '../../stores/drop-store';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import type { CanvasDecideClassifyOut } from '../../types/canvas';
 import type {
   CanvasDropItem,
+  CanvasImproveInput,
+  CanvasImproveItem,
   CanvasOutcome,
   CanvasQueueJob,
   CanvasTriageSuggestion,
@@ -25,7 +30,9 @@ export interface NextTriageActionsDeps {
   readonly setOutcomes: Setter<readonly CanvasOutcome[]>;
   readonly jobs: Accessor<readonly CanvasQueueJob[]>;
   readonly setJobs: Setter<readonly CanvasQueueJob[]>;
+  readonly drops: Accessor<readonly CanvasDropItem[]>;
   readonly setDrops: Setter<readonly CanvasDropItem[]>;
+  readonly setImproveItems: Setter<readonly CanvasImproveItem[]>;
   readonly setSelectedId: Setter<string | null>;
   readonly setTriaging: Setter<boolean>;
   readonly setPreviewBusy: Setter<boolean>;
@@ -36,14 +43,29 @@ export interface NextTriageActionsDeps {
 }
 
 function handleCopyLogs(job: CanvasQueueJob): void {
-  void navigator.clipboard
-    .writeText(job.log_text)
+  void writeClipboardText(job.log_text)
     .then(() => {
       toast.success('Logs copied');
     })
     .catch(() => {
       toast.error('Copy failed');
     });
+}
+
+function toImproveInput(item: CanvasImproveItem, status: string): CanvasImproveInput {
+  return {
+    RepoPath: item.repo_path,
+    Category: item.category,
+    Title: item.title,
+    Rationale: item.rationale,
+    FilePath: item.file_path,
+    LineStart: item.line_start,
+    LineEnd: item.line_end,
+    CodeSnippet: item.code_snippet,
+    Status: status,
+    RootThoughtID: item.root_thought_id ?? '',
+    IssueID: item.issue_id ?? '',
+  };
 }
 
 export function createNextTriageActions(deps: NextTriageActionsDeps) {
@@ -71,7 +93,10 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
     }
   };
 
-  const handleRollupOutcome = async (outcome: CanvasOutcome): Promise<void> => {
+  const handleRollupOutcome = async (
+    outcome: CanvasOutcome,
+    persistMemory = true,
+  ): Promise<void> => {
     const ctx = requireBoard();
     if (ctx === null) return;
     const thoughtId = outcome.thought_id ?? '';
@@ -87,8 +112,8 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
       targetThoughtID: targetId,
       summary: outcome.summary,
       sessionID: outcome.session_id ?? '',
-      persistMemory: false,
-      memoryTitle: '',
+      persistMemory,
+      memoryTitle: persistMemory ? outcome.summary.trim().slice(0, 80) : '',
     });
     deps.setPreviewBusy(false);
     if (res.isOk()) {
@@ -196,7 +221,7 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
   const restoreDrop = async (snapshot: CanvasDropItem): Promise<void> => {
     await restoreDropWithRollback({
       snapshot,
-      getList: () => [],
+      getList: deps.drops,
       setList: deps.setDrops,
       onError: (msg) => toast.error('Undo failed: '.concat(msg)),
     });
@@ -307,6 +332,39 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
       });
       return;
     }
+    if (selection.kind === 'improve') {
+      const snapshot = selection.item;
+      deps.setImproveItems((prev) => prev.filter((item) => item.id !== snapshot.id));
+      deps.setSelectedId(null);
+      void api
+        .canvasUpdateImproveItem(snapshot.id, toImproveInput(snapshot, 'dismissed'))
+        .then((res) => {
+          if (res.isErr()) {
+            deps.setImproveItems((prev) => [...prev, snapshot]);
+            toast.error('Dismiss failed: '.concat(res.error.message));
+            return;
+          }
+          invalidateImproveQueries(ctx.boardId);
+          toast.success('Improve suggestion dismissed', {
+            action: {
+              label: 'Undo',
+              onClick: () => {
+                void api
+                  .canvasUpdateImproveItem(snapshot.id, toImproveInput(snapshot, 'open'))
+                  .then((undoRes) => {
+                    if (undoRes.isErr()) {
+                      toast.error('Undo failed: '.concat(undoRes.error.message));
+                      return;
+                    }
+                    deps.setImproveItems((prev) => [...prev, undoRes.value]);
+                    invalidateImproveQueries(ctx.boardId);
+                  });
+              },
+            },
+          });
+        });
+      return;
+    }
     const snapshot = selection.drop;
     deps.setDrops((prev) => prev.filter((d) => d.id !== snapshot.id));
     removeSharedTriageSuggestion(snapshot.id);
@@ -356,6 +414,79 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
     });
   };
 
+  const handleRunVerify = async (job: CanvasQueueJob): Promise<void> => {
+    const ctx = requireBoard();
+    const current = deps.repo() ?? job.repo_path;
+    if (ctx === null || current === '') {
+      toast.error('Repo + board required.');
+      return;
+    }
+    deps.setPreviewBusy(true);
+    const pref = readPreferredBuildModel();
+    const res = await api.canvasSchedulerEnqueue(ctx.boardId, {
+      RepoPath: current,
+      ThoughtID: job.thought_id ?? '',
+      IssueID: job.issue_id ?? '',
+      Title: `Verify: ${job.title || job.issue_id || job.thought_id || job.id}`,
+      Kind: 'verify',
+      Lane: 'sequential',
+      Provider: job.provider || pref.provider,
+      Model: job.model || pref.model,
+      Status: 'queued',
+      Position: deps.jobs().length,
+      RunID: job.run_id ?? '',
+      DependsOnJobID: job.id,
+      StepIndex: job.step_index + 1,
+    });
+    if (res.isOk()) {
+      deps.setJobs((prev) => [...prev, res.value]);
+      void api.canvasSchedulerStartBoard(ctx.boardId);
+      toast.success('Verify gate queued');
+    } else {
+      toast.error('Run Verify failed: '.concat(res.error.message));
+    }
+    deps.setPreviewBusy(false);
+  };
+
+  const handleInspectDiff = (job: CanvasQueueJob): void => {
+    const hasDiff = job.diff_text.trim() !== '';
+    actions.openDiffReview?.({
+      title: job.title !== '' ? `Diff Review · ${job.title}` : `Diff Review · ${job.id}`,
+      diff: job.diff_text,
+      repoPath: deps.repo() ?? (job.repo_path || undefined),
+      defaultScope: hasDiff ? 'job' : 'working',
+      hasJob: hasDiff,
+    });
+  };
+
+  const handleAdoptImprove = async (
+    item: CanvasImproveItem,
+    createIssue: boolean,
+  ): Promise<void> => {
+    const ctx = requireBoard();
+    const current = deps.repo() ?? item.repo_path;
+    if (ctx === null) return;
+    deps.setPreviewBusy(true);
+    const res = await api.canvasSchedulerImportImprove(ctx.boardId, item.id, createIssue, current);
+    deps.setPreviewBusy(false);
+    if (res.isErr()) {
+      toast.error('Adopt failed: '.concat(res.error.message));
+      return;
+    }
+    deps.setImproveItems((prev) => prev.filter((entry) => entry.id !== item.id));
+    deps.setSelectedId(null);
+    invalidateImproveQueries(ctx.boardId);
+    if (createIssue) {
+      window.dispatchEvent(new CustomEvent(FABRIK_ISSUES_CHANGED));
+    }
+    toast.success(createIssue ? 'Created issue & graph root' : 'Adopted into graph');
+    const thoughtId = res.value.id;
+    if (thoughtId !== '') {
+      actions.navigateCanvas({ sub: 'viewport', boardId: ctx.boardId, thoughtId });
+      actions.setScreen('graph');
+    }
+  };
+
   return {
     handleTriage,
     handleRollupOutcome,
@@ -363,6 +494,10 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
     openIssueAsRoot,
     handleClaimIssue,
     handleEnqueueIssue,
+    handleRunVerify,
+    handleInspectDiff,
+    handleAdoptImprove,
+    handleOpenImprove: () => actions.setScreen('improve'),
     handleClassifyDecision,
     handleOpenDecisionInGraph,
     handleDismiss,

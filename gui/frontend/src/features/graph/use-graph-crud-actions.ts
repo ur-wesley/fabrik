@@ -30,6 +30,7 @@ export interface UseGraphCrudActionsOptions {
   readonly nodeGeo: ReturnType<typeof createNodeGeometryStore>;
   readonly nodePosFor: (id: string) => WorldPos;
   readonly refreshBoard: (board: string, silent?: boolean) => Promise<void>;
+  readonly onSyncThoughtParam?: (thoughtId: string | null) => void;
 }
 
 export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
@@ -157,8 +158,11 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     })();
   };
 
-  const deleteSelectedNodes = (): void => {
-    const ids = [...opts.selectedIds()];
+  const deleteSelectedNodes = (explicitIds?: readonly string[]): void => {
+    const ids =
+      explicitIds !== undefined && explicitIds.length > 0
+        ? [...explicitIds]
+        : [...opts.selectedIds()];
     const fallback = opts.selectedId();
     let targets = ids;
     if (targets.length === 0) {
@@ -216,13 +220,13 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     if (board === '') {
       return;
     }
-    const visible = opts.visibleThoughts();
-    if (visible.length === 0 && opts.edges().length === 0) {
+    const allThoughts = opts.thoughts();
+    if (allThoughts.length === 0 && opts.edges().length === 0) {
       toast('Canvas already empty');
       return;
     }
     void (async () => {
-      for (const thought of visible) {
+      for (const thought of allThoughts) {
         await api.canvasDeleteThought(thought.id);
       }
       for (const edge of opts.edges()) {
@@ -231,10 +235,11 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
       opts.setSelectedId(null);
       opts.setSelectedIds(new Set<string>());
       opts.setSelectedEdgeId(null);
+      opts.onSyncThoughtParam?.(null);
       await opts.refreshBoard(board);
       emitGraphChanged();
       notifyIssuesChanged((opts.currentRepo() ?? '').trim());
-      toast.success(`Canvas cleared (${String(visible.length)} nodes)`);
+      toast.success(`Canvas cleared (${String(allThoughts.length)} nodes)`);
     })();
   };
 
@@ -274,31 +279,62 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     opts.setConnectMode(false);
   };
 
+  const applySelectionSet = (next: ReadonlySet<string>): void => {
+    opts.setSelectedEdgeId(null);
+    opts.setSplitOpen(false);
+    if (next.size === 0) {
+      opts.setSelectedId(null);
+      opts.setSelectedIds(new Set<string>());
+      opts.onSyncThoughtParam?.(null);
+      return;
+    }
+    if (next.size === 1) {
+      const [only] = next;
+      const onlyId = only ?? null;
+      opts.setSelectedId(onlyId);
+      opts.setSelectedIds(new Set(next));
+      opts.setActivePanelTab('node');
+      opts.onSyncThoughtParam?.(onlyId);
+      return;
+    }
+    opts.setSelectedId(null);
+    opts.setSelectedIds(new Set(next));
+    opts.onSyncThoughtParam?.(null);
+  };
+
   const selectSingle = (id: string | null): void => {
     if (id !== null && opts.connectMode()) {
       void handleConnectPick(id);
       return;
     }
-    opts.setSelectedEdgeId(null);
-    opts.setSelectedId(id);
-    opts.setSplitOpen(false);
     if (id === null) {
-      opts.setSelectedIds(new Set<string>());
+      applySelectionSet(new Set<string>());
       return;
     }
-    opts.setActivePanelTab('node');
-    opts.setSelectedIds(new Set([id]));
+    applySelectionSet(new Set([id]));
+  };
+
+  const selectMultiple = (
+    ids: readonly string[],
+    options?: { readonly additive?: boolean },
+  ): void => {
+    if (opts.connectMode()) {
+      return;
+    }
+    const next = new Set<string>(options?.additive === true ? opts.selectedIds() : []);
+    for (const id of ids) {
+      if (id.trim() !== '') {
+        next.add(id);
+      }
+    }
+    applySelectionSet(next);
   };
 
   const selectSubtree = (ids: readonly string[]): void => {
     if (ids.length === 0 || opts.connectMode()) {
       return;
     }
-    opts.setSelectedEdgeId(null);
-    opts.setSplitOpen(false);
-    opts.setSelectedId(ids[0] ?? null);
-    opts.setSelectedIds(new Set(ids));
-    opts.setActivePanelTab('node');
+    selectMultiple(ids);
   };
 
   const toggleSelect = (id: string): void => {
@@ -306,17 +342,17 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
       void handleConnectPick(id);
       return;
     }
-    opts.setSelectedEdgeId(null);
-    opts.setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-    opts.setSelectedId(id);
+    const next = new Set<string>(opts.selectedIds());
+    const curSingle = opts.selectedId();
+    if (next.size === 0 && curSingle !== null) {
+      next.add(curSingle);
+    }
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    applySelectionSet(next);
   };
 
   const clearSelection = (): void => {
@@ -324,6 +360,7 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     opts.setSelectedIds(new Set<string>());
     opts.setSelectedEdgeId(null);
     opts.setConnectFromId(null);
+    opts.onSyncThoughtParam?.(null);
   };
 
   const selectEdge = (edgeId: string): void => {
@@ -338,6 +375,7 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     deleteSelectedNodes,
     clearCanvasBoard,
     selectSingle,
+    selectMultiple,
     selectSubtree,
     toggleSelect,
     clearSelection,

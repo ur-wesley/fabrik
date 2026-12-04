@@ -7,10 +7,15 @@ import {
   ActionBarSpacer,
 } from '../../components/ui/action-bar';
 import { PaneHeader } from '../../components/ui/pane-header';
+import { SegmentedControl } from '../../components/ui/segmented-control';
+import { Switch } from '../../components/ui/switch';
 import type { CatalogPreset, WorkflowRecord } from '../../types/flow';
 import { FlowPanelToggles } from './flow-panel-toggles';
 import { FlowRunControls } from './flow-run-controls';
 import { FlowSwitcherPopover } from './flow-switcher-popover';
+
+export type FlowViewTab = 'flows' | 'editor' | 'runs';
+export type FlowEditorMode = 'canvas' | 'yaml';
 
 export interface FlowToolbarProps {
   readonly workflows: readonly WorkflowRecord[];
@@ -18,6 +23,9 @@ export interface FlowToolbarProps {
   readonly activeSlug: string | null;
   readonly activeWorkflow: WorkflowRecord | null;
   readonly hasDefinition: boolean;
+  readonly activeTab?: FlowViewTab;
+  readonly editorMode?: FlowEditorMode;
+  readonly workflowEnabled?: boolean;
   readonly repoPath: string;
   readonly dirty: boolean;
   readonly saving: boolean;
@@ -27,9 +35,9 @@ export interface FlowToolbarProps {
   readonly paletteOpen: boolean;
   readonly inspectorOpen: boolean;
   readonly onSelectWorkflow: (slug: string) => void;
-  readonly onToggleNewFlow: () => void;
+  readonly onChangeEditorMode?: (mode: FlowEditorMode) => void;
+  readonly onToggleEnabled?: (enabled: boolean) => void;
   readonly onCloneFlow: () => void;
-  readonly onSyncRepo: () => void;
   readonly onSave: () => void;
   readonly onDelete: (id: string) => void;
   readonly onIssueIdChange: (next: string) => void;
@@ -46,6 +54,9 @@ export function FlowToolbar(props: FlowToolbarProps): JSX.Element {
     'activeSlug',
     'activeWorkflow',
     'hasDefinition',
+    'activeTab',
+    'editorMode',
+    'workflowEnabled',
     'repoPath',
     'dirty',
     'saving',
@@ -55,9 +66,9 @@ export function FlowToolbar(props: FlowToolbarProps): JSX.Element {
     'paletteOpen',
     'inspectorOpen',
     'onSelectWorkflow',
-    'onToggleNewFlow',
+    'onChangeEditorMode',
+    'onToggleEnabled',
     'onCloneFlow',
-    'onSyncRepo',
     'onSave',
     'onDelete',
     'onIssueIdChange',
@@ -71,75 +82,88 @@ export function FlowToolbar(props: FlowToolbarProps): JSX.Element {
     if (local.saving) return 'Saving…';
     return local.dirty ? 'Save *' : 'Saved';
   };
+  const isEditorTab = (): boolean => (local.activeTab ?? 'editor') === 'editor';
+  const isCanvasEditor = (): boolean =>
+    isEditorTab() && (local.editorMode ?? 'canvas') === 'canvas';
 
   return (
     <PaneHeader variant="toolbar" class="surface-toolbar">
-      <span class="text-body-strong text-fg">Flows</span>
       <FlowSwitcherPopover
         workflows={local.workflows}
         catalogPresets={local.catalogPresets}
         activeSlug={local.activeSlug}
         onSelect={local.onSelectWorkflow}
       />
+
+      <Show when={isEditorTab() && local.hasDefinition && local.onToggleEnabled}>
+        <Switch
+          size="sm"
+          checked={local.workflowEnabled === true}
+          onChange={(checked) => local.onToggleEnabled?.(checked)}
+          label={local.workflowEnabled ? 'Enabled' : 'Disabled'}
+        />
+      </Show>
+
+      <Show when={isEditorTab() && local.onChangeEditorMode}>
+        <SegmentedControl
+          size="sm"
+          aria-label="Editor mode"
+          value={local.editorMode ?? 'canvas'}
+          options={[
+            { value: 'canvas', label: 'Visual' },
+            { value: 'yaml', label: 'YAML' },
+          ]}
+          onChange={(val) => {
+            if (val === 'canvas' || val === 'yaml') {
+              local.onChangeEditorMode?.(val);
+            }
+          }}
+        />
+      </Show>
+
       <ActionBar
         variant="plain"
         density="md"
         compactBelow={640}
-        aria-label="Flow actions"
+        aria-label="Flow editing actions"
         class="w-auto flex-1"
       >
-        <ActionBarGroup variant="attached" label="Flow editing actions">
-          <ActionBarButton
-            label="New"
-            tooltip="Create new flow"
-            icon="i-mdi-plus"
-            variant="ghost"
-            collapseLabel="auto"
-            onClick={() => local.onToggleNewFlow()}
-          />
-          <Show when={local.hasDefinition}>
-            <ActionBarButton
-              label="Fork"
-              tooltip="Fork flow"
-              icon="i-mdi-source-fork"
-              variant="ghost"
-              collapseLabel="auto"
-              onClick={() => local.onCloneFlow()}
-            />
-          </Show>
-          <Show when={local.repoPath}>
-            <ActionBarButton
-              label="Sync Repo"
-              tooltip="Sync repository flows"
-              icon="i-mdi-sync"
-              variant="ghost"
-              collapseLabel="auto"
-              onClick={() => local.onSyncRepo()}
-            />
-          </Show>
-          <ActionBarButton
-            label={saveLabel()}
-            tooltip="Save flow"
-            icon="i-mdi-content-save-outline"
-            variant={local.dirty ? 'primary' : 'outline'}
-            collapseLabel="never"
-            disabled={!local.hasDefinition || local.saving || !local.dirty}
-            onClick={() => local.onSave()}
-          />
-          <Show when={local.activeWorkflow?.scope !== 'preset' ? local.activeWorkflow : null}>
-            {(wf) => (
+        <Show when={isEditorTab()}>
+          <ActionBarGroup variant="attached" label="Workflow file actions">
+            <Show when={local.hasDefinition}>
               <ActionBarButton
-                label="Delete"
-                tooltip="Delete flow"
-                icon="i-mdi-trash-can-outline"
+                label="Fork"
+                tooltip="Fork flow"
+                icon="i-mdi-source-fork"
                 variant="ghost"
                 collapseLabel="auto"
-                class="text-danger"
-                onClick={() => local.onDelete(wf().id)}
+                onClick={() => local.onCloneFlow()}
               />
-            )}
-          </Show>
-        </ActionBarGroup>
+            </Show>
+            <ActionBarButton
+              label={saveLabel()}
+              tooltip="Save flow"
+              icon="i-mdi-content-save-outline"
+              variant={local.dirty ? 'primary' : 'outline'}
+              collapseLabel="never"
+              disabled={!local.hasDefinition || local.saving || !local.dirty}
+              onClick={() => local.onSave()}
+            />
+            <Show when={local.activeWorkflow?.scope !== 'preset' ? local.activeWorkflow : null}>
+              {(wf) => (
+                <ActionBarButton
+                  label="Delete"
+                  tooltip="Delete flow"
+                  icon="i-mdi-trash-can-outline"
+                  variant="ghost"
+                  collapseLabel="auto"
+                  class="text-danger"
+                  onClick={() => local.onDelete(wf().id)}
+                />
+              )}
+            </Show>
+          </ActionBarGroup>
+        </Show>
 
         <ActionBarSpacer />
 
@@ -154,13 +178,15 @@ export function FlowToolbar(props: FlowToolbarProps): JSX.Element {
             onRun={local.onRun}
             onCancel={local.onCancel}
           />
-          <ActionBarSeparator />
-          <FlowPanelToggles
-            paletteOpen={local.paletteOpen}
-            inspectorOpen={local.inspectorOpen}
-            onTogglePalette={local.onTogglePalette}
-            onToggleInspector={local.onToggleInspector}
-          />
+          <Show when={isCanvasEditor()}>
+            <ActionBarSeparator />
+            <FlowPanelToggles
+              paletteOpen={local.paletteOpen}
+              inspectorOpen={local.inspectorOpen}
+              onTogglePalette={local.onTogglePalette}
+              onToggleInspector={local.onToggleInspector}
+            />
+          </Show>
         </ActionBarGroup>
       </ActionBar>
     </PaneHeader>

@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { AgentGlyph } from '../../components/ui/agent-glyph';
 import { RowButton } from '../../components/ui/row-button';
 import { SelectField, type SelectFieldOption } from '../../components/ui/select';
 import { SectionLabel } from '../../components/ui/section-label';
@@ -146,10 +147,7 @@ export function OrchestratorSubagentSection(props: OrchestratorSubagentSectionPr
                               )}
                               aria-hidden="true"
                             />
-                            <span
-                              class={cn(entry.icon, 'size-3.5 shrink-0 text-muted')}
-                              aria-hidden="true"
-                            />
+                            <AgentGlyph name={entry.id} class="size-3.5 shrink-0" />
                             <span class="min-w-0 flex-1 truncate text-body-strong text-fg">
                               {entry.label}
                             </span>

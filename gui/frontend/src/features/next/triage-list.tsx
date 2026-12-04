@@ -33,6 +33,7 @@ const SOURCE_FILTERS: readonly { readonly key: SourceFilter; readonly label: str
   { key: 'decision', label: 'Decisions' },
   { key: 'queue', label: 'Gates' },
   { key: 'issue', label: 'Issues' },
+  { key: 'improve', label: 'Improve' },
   { key: 'drop', label: 'Drops' },
 ];
 
@@ -41,10 +42,18 @@ const KIND_META: Record<TriageKind, { readonly label: string; readonly icon: str
   decision: { label: 'Open Decisions', icon: 'i-mdi-scale-balance' },
   queue: { label: 'Verify / Build Gates', icon: 'i-mdi-check-decagram-outline' },
   issue: { label: 'Ready Fabrik Issues', icon: 'i-mdi-checkbox-marked-outline' },
+  improve: { label: 'Improve Suggestions', icon: 'i-mdi-wrench-outline' },
   drop: { label: 'Drop Inbox · unsorted', icon: 'i-mdi-tray-arrow-down' },
 };
 
-const KIND_ORDER: readonly TriageKind[] = ['outcome', 'decision', 'queue', 'issue', 'drop'];
+const KIND_ORDER: readonly TriageKind[] = [
+  'outcome',
+  'decision',
+  'queue',
+  'issue',
+  'improve',
+  'drop',
+];
 
 function rowIcon(kind: TriageKind): string {
   return KIND_META[kind].icon;

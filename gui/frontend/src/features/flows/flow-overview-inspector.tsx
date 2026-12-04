@@ -5,9 +5,17 @@ import { Button } from '../../components/ui/button';
 import { RowButton } from '../../components/ui/row-button';
 import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
+import { SelectField } from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
 import { Textarea } from '../../components/ui/textarea';
 import { cn } from '../../lib/utils';
-import type { FlowDefinition, FlowValidationReport, WorkflowRunRecord } from '../../types/flow';
+import type {
+  FlowConcurrency,
+  FlowDefinition,
+  FlowValidationReport,
+  WorkflowRunRecord,
+  WorkflowTriggerEventItem,
+} from '../../types/flow';
 import { EmptyState } from '../../components/ui/empty-state';
 
 export interface FlowOverviewInspectorProps {
@@ -16,15 +24,42 @@ export interface FlowOverviewInspectorProps {
   readonly validation?: FlowValidationReport;
   readonly recentRuns?: readonly WorkflowRunRecord[];
   readonly selectedRunId?: string | null;
+  readonly triggerEvents?: readonly WorkflowTriggerEventItem[];
   readonly onUpdateWorkflowMeta?: (patch: {
     readonly title?: string;
     readonly description?: string;
+    readonly enabled?: boolean;
+    readonly env?: Readonly<Record<string, string>>;
+    readonly concurrency?: FlowConcurrency | null;
+    readonly timeout_sec?: number;
   }) => void;
+  readonly onToggleEnabled?: (enabled: boolean) => void;
   readonly onSelectRun?: (run: WorkflowRunRecord) => void;
   readonly onSelectNode?: (nodeId: string) => void;
   readonly onCloneFlow?: () => void;
   readonly onCopyJson?: () => void;
   readonly onImportJson?: (rawJson: string) => string | null;
+}
+
+function formatEnvText(env?: Readonly<Record<string, string>>): string {
+  if (!env) return '';
+  return Object.entries(env)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+}
+
+function parseEnvText(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    const eq = t.indexOf('=');
+    if (eq <= 0) continue;
+    const k = t.slice(0, eq).trim();
+    const v = t.slice(eq + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
 }
 
 function formatRunTime(raw: string): string {
@@ -46,6 +81,12 @@ function validationBadgeLabel(rep: FlowValidationReport): string {
   return 'valid';
 }
 
+function triggerOutcomeBadgeVariant(outcome: string): 'success' | 'danger' | 'neutral' {
+  if (outcome === 'fired') return 'success';
+  if (outcome === 'failed' || outcome === 'rejected') return 'danger';
+  return 'neutral';
+}
+
 export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.Element {
   const [local] = splitProps(props, [
     'definition',
@@ -53,7 +94,9 @@ export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.El
     'validation',
     'recentRuns',
     'selectedRunId',
+    'triggerEvents',
     'onUpdateWorkflowMeta',
+    'onToggleEnabled',
     'onSelectRun',
     'onSelectNode',
     'onCloneFlow',
@@ -113,6 +156,79 @@ export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.El
         <span>{local.definition.nodes.length} nodes</span>
         <span>·</span>
         <span>{local.definition.edges.length} edges</span>
+      </div>
+
+      <div class="flex flex-col gap-2 rounded-control border border-card-line bg-card p-2.5">
+        <Switch
+          size="sm"
+          checked={local.definition.enabled === true}
+          onChange={(checked) => {
+            if (local.onToggleEnabled) {
+              local.onToggleEnabled(checked);
+            } else {
+              local.onUpdateWorkflowMeta?.({ enabled: checked });
+            }
+          }}
+          label="Armed (enable automatic triggers)"
+        />
+        <FormField label="Concurrency Group">
+          <Input
+            class="text-code"
+            value={local.definition.concurrency?.group ?? ''}
+            placeholder="ci-${{ trigger.repo }}-${{ trigger.branch }}"
+            onInput={(e) => {
+              const g = e.currentTarget.value;
+              const mode = local.definition.concurrency?.mode || 'cancel';
+              local.onUpdateWorkflowMeta?.({
+                concurrency: g.trim() ? { group: g, mode } : null,
+              });
+            }}
+          />
+        </FormField>
+        <Show when={local.definition.concurrency}>
+          {(conc) => (
+            <FormField label="Concurrency Mode">
+              <SelectField
+                aria-label="Concurrency mode"
+                value={conc().mode || 'cancel'}
+                options={[
+                  { value: 'cancel', label: 'cancel in-progress' },
+                  { value: 'queue', label: 'queue' },
+                  { value: 'skip', label: 'skip if busy' },
+                ]}
+                onChange={(mode) =>
+                  local.onUpdateWorkflowMeta?.({
+                    concurrency: { group: conc().group, mode },
+                  })
+                }
+              />
+            </FormField>
+          )}
+        </Show>
+        <FormField label="Workflow Timeout (seconds)">
+          <Input
+            type="number"
+            min="0"
+            value={local.definition.timeout_sec ? String(local.definition.timeout_sec) : ''}
+            placeholder="0 (unlimited)"
+            onInput={(e) =>
+              local.onUpdateWorkflowMeta?.({
+                timeout_sec: Number(e.currentTarget.value) || 0,
+              })
+            }
+          />
+        </FormField>
+        <FormField label="Workflow Env (KEY=VALUE per line)">
+          <Textarea
+            rows={2}
+            class="text-code"
+            value={formatEnvText(local.definition.env)}
+            placeholder="CI=true"
+            onInput={(e) =>
+              local.onUpdateWorkflowMeta?.({ env: parseEnvText(e.currentTarget.value) })
+            }
+          />
+        </FormField>
       </div>
 
       <Show when={local.validation}>
@@ -242,6 +358,32 @@ export function FlowOverviewInspector(props: FlowOverviewInspectorProps): JSX.El
           </div>
         </Show>
       </div>
+
+      <Show when={(local.triggerEvents?.length ?? 0) > 0}>
+        <div class="flex flex-col gap-1.5 border-t border-line pt-3">
+          <div class="flex items-center justify-between">
+            <span class="text-label">Trigger Audit Log</span>
+            <span class="tnum text-meta">{local.triggerEvents?.length ?? 0}</span>
+          </div>
+          <div class="flex flex-col gap-1">
+            <For each={(local.triggerEvents ?? []).slice(0, 8)}>
+              {(ev) => (
+                <div class="flex items-center justify-between gap-2 rounded-control border border-card-line bg-card px-2 py-1 text-meta">
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-fg">
+                      {ev.trigger_kind.replace('trigger.', '')} · {ev.event_name}
+                    </div>
+                    <Show when={ev.reason}>
+                      <div class="truncate text-muted">{ev.reason}</div>
+                    </Show>
+                  </div>
+                  <Badge variant={triggerOutcomeBadgeVariant(ev.outcome)}>{ev.outcome}</Badge>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

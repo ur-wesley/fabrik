@@ -1,30 +1,9 @@
-import { Events } from '@wailsio/runtime';
-import { createSignal, untrack } from 'solid-js';
 import { api } from '../lib/api';
-import type {
-  CatalogAgent,
-  CatalogNativeTool,
-  CatalogPreset,
-  CatalogSkill,
-  FlowDefinition,
-  FlowNode,
-  FlowNodePosition,
-  WorkflowEventPayload,
-  WorkflowRecord,
-  WorkflowRunRecord,
-} from '../types/flow';
-import { FLOW_EVENT_STEP_STREAM, FLOW_EVENT_UPDATED } from '../types/flow';
 import {
-  buildWorkflowSavePayload,
-  computeFlowAutoLayoutPositions,
-  disconnectFlowNode,
-  duplicateFlowNode,
-  isFlowUpdatedPayload,
-  isWorkflowEventPayload,
-  parseFlowDefinitionJson,
-  slugifyTitle,
-  stepRunsToStateMap,
-} from './flow-store-helpers';
+  activeFlowCountForRepo,
+  activeFlowsByRepo,
+  resetActiveRunsForTest,
+} from './flow-store-active-runs';
 import {
   appendFlowEdge,
   applyFlowAutoLayoutPositions,
@@ -35,87 +14,92 @@ import {
   removeFlowDefinitionNode,
   updateFlowDefinitionNode,
 } from './flow-store-blueprints';
+import {
+  buildWorkflowSavePayload,
+  computeFlowAutoLayoutPositions,
+  disconnectFlowNode,
+  duplicateFlowNode,
+  parseFlowDefinitionJson,
+  slugifyTitle,
+} from './flow-store-helpers';
+import {
+  cancelRun,
+  installGitHooks,
+  loadRunSteps,
+  loadWorkflowRuns,
+  resumeRun,
+  setWorkflowEnabledById,
+  startRun,
+  subscribeFlowEvents,
+  testFireTrigger,
+  toggleWorkflowEnabled,
+  uninstallGitHooks,
+  type FlowRunStartOutcome,
+} from './flow-store-runs';
+import {
+  activeRunId,
+  activeSlug,
+  activeWorkflow,
+  catalogAgents,
+  catalogNativeTools,
+  catalogPresets,
+  catalogSkills,
+  definition,
+  dirty,
+  loadError,
+  recentRuns,
+  runStatus,
+  saving,
+  selectedRunId,
+  setActiveRunId,
+  setActiveSlug,
+  setActiveWorkflow,
+  setCatalogAgents,
+  setCatalogNativeTools,
+  setCatalogPresets,
+  setCatalogSkills,
+  setDefinition,
+  setDirty,
+  setLoadError,
+  setRecentRuns,
+  setRunStatus,
+  setSaving,
+  setSelectedRunId,
+  setStepLogs,
+  setStepStates,
+  setWorkflows,
+  stepLogs,
+  stepStates,
+  workflows,
+} from './flow-store-signals';
+import {
+  loadTriggerEvents,
+  loadTriggerStatus,
+  triggerEvents,
+  triggerStatus,
+} from './flow-store-triggers';
+import type { FlowDefinition, FlowNode, FlowNodePosition, WorkflowRecord } from '../types/flow';
 
-export { slugifyTitle };
-
-const [catalogAgents, setCatalogAgents] = createSignal<readonly CatalogAgent[]>([]);
-const [catalogSkills, setCatalogSkills] = createSignal<readonly CatalogSkill[]>([]);
-const [catalogNativeTools, setCatalogNativeTools] = createSignal<readonly CatalogNativeTool[]>([]);
-const [catalogPresets, setCatalogPresets] = createSignal<readonly CatalogPreset[]>([]);
-const [workflows, setWorkflows] = createSignal<readonly WorkflowRecord[]>([]);
-const [activeSlug, setActiveSlug] = createSignal<string | null>(null);
-const [activeWorkflow, setActiveWorkflow] = createSignal<WorkflowRecord | null>(null);
-const [definition, setDefinition] = createSignal<FlowDefinition | null>(null);
-const [dirty, setDirty] = createSignal(false);
-const [saving, setSaving] = createSignal(false);
-const [loadError, setLoadError] = createSignal<string | null>(null);
-const [activeRunId, setActiveRunId] = createSignal<string | null>(null);
-const [runStatus, setRunStatus] = createSignal<string | null>(null);
-const [stepStates, setStepStates] = createSignal<Record<string, WorkflowEventPayload>>({});
-const [recentRuns, setRecentRuns] = createSignal<readonly WorkflowRunRecord[]>([]);
-const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null);
-
-let eventsSubscribed = false;
-
-export function subscribeFlowEvents(): () => void {
-  if (eventsSubscribed) {
-    return () => {};
-  }
-  eventsSubscribed = true;
-  let offStep: (() => void) | undefined;
-  let offUpdated: (() => void) | undefined;
-  try {
-    offStep = Events.On(FLOW_EVENT_STEP_STREAM, (payload) => {
-      untrack(() => {
-        const raw: unknown = payload.data;
-        if (!isWorkflowEventPayload(raw) || !raw.node_id) {
-          return;
-        }
-        const ev = raw;
-        const currentRun = activeRunId();
-        if (ev.run_id && currentRun && ev.run_id !== currentRun) {
-          return;
-        }
-        if (!currentRun && ev.run_id) {
-          setActiveRunId(ev.run_id);
-        }
-        setStepStates((prev) => ({ ...prev, [ev.node_id]: ev }));
-        if (ev.status === 'waiting_human') {
-          setRunStatus('waiting_human');
-        } else if (ev.status === 'failed') {
-          setRunStatus('failed');
-        }
-      });
-    });
-    offUpdated = Events.On(FLOW_EVENT_UPDATED, (payload) => {
-      untrack(() => {
-        const raw: unknown = payload.data;
-        if (!isFlowUpdatedPayload(raw)) {
-          return;
-        }
-        const currentRun = activeRunId();
-        if (raw.status && (!currentRun || raw.id === currentRun)) {
-          setRunStatus(raw.status);
-          const wfId = activeWorkflow()?.id;
-          if (wfId) {
-            void loadWorkflowRuns(wfId);
-          }
-        }
-      });
-    });
-  } catch {
-    /* vite dev: no Wails event bus */
-  }
-  return () => {
-    eventsSubscribed = false;
-    try {
-      offStep?.();
-      offUpdated?.();
-    } catch {
-      /* noop */
-    }
-  };
-}
+export {
+  activeFlowCountForRepo,
+  activeFlowsByRepo,
+  cancelRun,
+  installGitHooks,
+  loadRunSteps,
+  loadTriggerEvents,
+  loadTriggerStatus,
+  loadWorkflowRuns,
+  resetActiveRunsForTest,
+  resumeRun,
+  setWorkflowEnabledById,
+  slugifyTitle,
+  startRun,
+  subscribeFlowEvents,
+  testFireTrigger,
+  toggleWorkflowEnabled,
+  uninstallGitHooks,
+};
+export type { FlowRunStartOutcome };
 
 export function useFlowStore() {
   return {
@@ -133,14 +117,27 @@ export function useFlowStore() {
     activeRunId,
     runStatus,
     stepStates,
+    stepLogs,
     recentRuns,
     selectedRunId,
+    triggerStatus,
+    triggerEvents,
+    activeFlowsByRepo,
+    activeFlowCountForRepo,
     setActiveSlug,
     loadCatalog,
     loadWorkflows,
+    ensureFlowsLoaded,
     loadWorkflowBySlug,
     loadWorkflowRuns,
     loadRunSteps,
+    loadTriggerStatus,
+    loadTriggerEvents,
+    toggleWorkflowEnabled,
+    testFireTrigger,
+    installGitHooks,
+    uninstallGitHooks,
+    applyParsedDefinition,
     createWorkflow,
     cloneWorkflowAsCustom,
     importWorkflowDefinition,
@@ -150,6 +147,7 @@ export function useFlowStore() {
     syncRepoFlows,
     startRun,
     resumeRun,
+    setWorkflowEnabledById,
     cancelRun,
     addNode,
     duplicateNode,
@@ -163,13 +161,31 @@ export function useFlowStore() {
   };
 }
 
-export async function loadCatalog(repoPath?: string): Promise<void> {
-  const res = await api.canvasGetFlowCatalog(repoPath ?? '');
+const FLOW_CACHE_TTL_MS = 30_000;
+let lastCatalogRepo: string | null = null;
+let lastCatalogAt = 0;
+let lastWorkflowsProject: string | null = null;
+let lastWorkflowsAt = 0;
+
+export async function loadCatalog(repoPath?: string, force = false): Promise<void> {
+  const key = repoPath ?? '';
+  const now = Date.now();
+  if (
+    !force &&
+    lastCatalogRepo === key &&
+    catalogPresets().length + catalogNativeTools().length + catalogAgents().length > 0 &&
+    now - lastCatalogAt < FLOW_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  const res = await api.canvasGetFlowCatalog(key);
   if (res.isErr()) {
     setLoadError(res.error.message);
     return;
   }
   const cat = res.value;
+  lastCatalogRepo = key;
+  lastCatalogAt = Date.now();
   setCatalogAgents(cat.agents ?? []);
   setCatalogSkills(cat.skills ?? []);
   setCatalogNativeTools(cat.native_tools ?? []);
@@ -177,38 +193,36 @@ export async function loadCatalog(repoPath?: string): Promise<void> {
   setLoadError(null);
 }
 
-export async function loadWorkflows(projectId?: string): Promise<void> {
-  const res = await api.canvasListWorkflows(projectId ?? '');
+export async function loadWorkflows(projectId?: string, force = false): Promise<void> {
+  const key = projectId ?? '';
+  const now = Date.now();
+  if (
+    !force &&
+    lastWorkflowsProject === key &&
+    workflows().length > 0 &&
+    now - lastWorkflowsAt < FLOW_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  const res = await api.canvasListWorkflows(key);
   if (res.isErr()) {
     setLoadError(res.error.message);
     return;
   }
+  lastWorkflowsProject = key;
+  lastWorkflowsAt = Date.now();
   setWorkflows(res.value);
   setLoadError(null);
 }
 
-export async function loadWorkflowRuns(workflowId: string, limit = 15): Promise<void> {
-  if (!workflowId) {
-    setRecentRuns([]);
-    return;
-  }
-  const res = await api.canvasListWorkflowRuns(workflowId, limit);
-  if (res.isErr()) {
-    return;
-  }
-  setRecentRuns(res.value);
-}
-
-export async function loadRunSteps(run: WorkflowRunRecord): Promise<void> {
-  const res = await api.canvasListWorkflowStepRuns(run.id);
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  setSelectedRunId(run.id);
-  setActiveRunId(run.id);
-  setRunStatus(run.status);
-  setStepStates(stepRunsToStateMap(run, res.value));
+export async function ensureFlowsLoaded(repoPath?: string): Promise<void> {
+  const repo = repoPath ?? '';
+  await Promise.all([
+    loadCatalog(repo),
+    loadWorkflows(),
+    loadTriggerStatus(repo),
+    loadTriggerEvents(''),
+  ]);
 }
 
 export async function loadWorkflowBySlug(slug: string, projectId?: string): Promise<void> {
@@ -223,11 +237,18 @@ export async function loadWorkflowBySlug(slug: string, projectId?: string): Prom
   setDefinition(parseFlowDefinitionJson(w.definition_json));
   setDirty(false);
   setStepStates({});
+  setStepLogs({});
   setRunStatus(null);
   setActiveRunId(null);
   setSelectedRunId(null);
   setLoadError(null);
   void loadWorkflowRuns(w.id);
+  void loadTriggerEvents(w.id);
+}
+
+export function applyParsedDefinition(nextDef: FlowDefinition): void {
+  setDefinition(nextDef);
+  setDirty(true);
 }
 
 export function createWorkflow(title: string, slug?: string, description = ''): void {
@@ -268,13 +289,22 @@ export function importWorkflowDefinition(rawJson: string): string | null {
 }
 
 export function updateWorkflowMeta(
-  patch: Partial<Pick<FlowDefinition, 'title' | 'description' | 'category'>>,
+  patch: Partial<
+    Pick<
+      FlowDefinition,
+      'title' | 'description' | 'category' | 'enabled' | 'env' | 'concurrency' | 'timeout_sec'
+    >
+  >,
 ): void {
   updateDefinition((d) => ({
     ...d,
     ...(patch.title !== undefined ? { title: patch.title } : {}),
     ...(patch.description !== undefined ? { description: patch.description } : {}),
     ...(patch.category !== undefined ? { category: patch.category } : {}),
+    ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+    ...(patch.env !== undefined ? { env: patch.env } : {}),
+    ...(patch.concurrency !== undefined ? { concurrency: patch.concurrency } : {}),
+    ...(patch.timeout_sec !== undefined ? { timeout_sec: patch.timeout_sec } : {}),
   }));
 }
 
@@ -312,7 +342,7 @@ export async function saveWorkflow(
     setDefinition(parseFlowDefinitionJson(saved.definition_json));
     setDirty(false);
     setLoadError(null);
-    await loadWorkflows(projectId);
+    await loadWorkflows(projectId, true);
     void loadWorkflowRuns(saved.id);
     return saved;
   } finally {
@@ -326,7 +356,7 @@ export async function deleteWorkflow(id: string, projectId?: string): Promise<vo
     setLoadError(res.error.message);
     return;
   }
-  await loadWorkflows(projectId);
+  await loadWorkflows(projectId, true);
   const remaining = workflows();
   const first = remaining[0];
   if (first) {
@@ -350,78 +380,7 @@ export async function syncRepoFlows(repoRoot: string, projectId?: string): Promi
     setLoadError(res.error.message);
     return;
   }
-  await loadWorkflows(projectId);
-  setLoadError(null);
-}
-
-export interface FlowRunStartOutcome {
-  readonly ok: boolean;
-  readonly runId: string | null;
-  readonly workflowTitle: string;
-  readonly error: string | null;
-}
-
-export async function startRun(
-  slug: string,
-  repoPath: string,
-  issueId?: string,
-): Promise<FlowRunStartOutcome> {
-  subscribeFlowEvents();
-  setStepStates({});
-  setSelectedRunId(null);
-  setRunStatus('running');
-  const res = await api.canvasStartWorkflowRun({
-    slug,
-    repo_path: repoPath,
-    issue_id: issueId ?? '',
-    workflow_id: '',
-    project_id: '',
-    board_id: '',
-  });
-  if (res.isErr()) {
-    setRunStatus('failed');
-    setLoadError(res.error.message);
-    return { ok: false, runId: null, workflowTitle: slug, error: res.error.message };
-  }
-  const { run, workflow } = res.value;
-  setActiveSlug(workflow.slug);
-  setActiveWorkflow(workflow);
-  setDefinition(parseFlowDefinitionJson(workflow.definition_json));
-  setDirty(false);
-  setActiveRunId(run.id);
-  setSelectedRunId(run.id);
-  setRunStatus(run.status || 'running');
-  setLoadError(null);
-  void loadWorkflowRuns(workflow.id);
-  return {
-    ok: true,
-    runId: run.id,
-    workflowTitle: workflow.title || workflow.slug,
-    error: null,
-  };
-}
-
-export async function resumeRun(
-  runId: string,
-  humanChoice: 'approve' | 'review' | 'stop',
-): Promise<void> {
-  setRunStatus('running');
-  const res = await api.canvasResumeWorkflowRun(runId, humanChoice);
-  if (res.isErr()) {
-    setRunStatus('failed');
-    setLoadError(res.error.message);
-    return;
-  }
-  setLoadError(null);
-}
-
-export async function cancelRun(runId: string): Promise<void> {
-  const res = await api.canvasCancelWorkflowRun(runId);
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  setRunStatus('cancelled');
+  await loadWorkflows(projectId, true);
   setLoadError(null);
 }
 
@@ -459,7 +418,21 @@ export function moveNode(id: string, position: FlowNodePosition): void {
 
 export function updateNode(
   id: string,
-  patch: Partial<Pick<FlowNode, 'title' | 'description' | 'provider' | 'skills' | 'config'>>,
+  patch: Partial<
+    Pick<
+      FlowNode,
+      | 'title'
+      | 'description'
+      | 'provider'
+      | 'skills'
+      | 'config'
+      | 'if'
+      | 'env'
+      | 'working_directory'
+      | 'timeout_sec'
+      | 'continue_on_error'
+    >
+  >,
 ): void {
   updateDefinition((d) => updateFlowDefinitionNode(d, id, patch));
 }

@@ -9,6 +9,7 @@ import type { DismissedDoneMap } from './done-candidates';
 import { loadGraphPrefs, type GraphPrefs } from './graph-background';
 import type { LivePhaseMap, LiveTokenMap } from './graph-build-links';
 import { createGraphBoardMachine } from './graph-board-machine';
+import type { CanvasInteractionMode } from './graph-selection';
 import { createNodeGeometryStore, type WorldPos } from './node-geometry-store';
 
 export interface UseGraphBoardStateOptions {
@@ -53,6 +54,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
   );
   const [filters, setFilters] = createSignal<ReadonlySet<string>>(new Set());
   const [isolate, setIsolate] = createSignal(false);
+  const [interactionMode, setInteractionMode] = createSignal<CanvasInteractionMode>('pan');
   const [prefs, setPrefs] = createSignal<GraphPrefs>(loadGraphPrefs());
   const [rootOpen, setRootOpen] = createSignal(false);
   const [newRootPos, setNewRootPos] = createSignal<WorldPos | null>(null);
@@ -72,7 +74,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     onBoardResolved: (resolvedBoardId) => {
       setBoardId(resolvedBoardId);
       opts.onRestoreTabsForBoard(resolvedBoardId);
-      void refreshBoard(resolvedBoardId);
+      void loadBoard(resolvedBoardId);
     },
     onBoardMissing: () => {
       setBoardId('');
@@ -99,20 +101,25 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     onBoardError: (message) => toast.error(`Board refresh failed: ${message}`),
   });
 
+  const loadBoard = (board: string, silent?: boolean): Promise<void> =>
+    boardMachine.loadBoard(board, silent);
+
   const refreshBoard = (board: string, silent = false): Promise<void> =>
     boardMachine.refreshBoard(board, silent);
 
   const resolveBoard = async (): Promise<void> => {
+    const propRepo = (opts.repoPathProp() ?? '').trim();
+    if (propRepo !== '') {
+      setRepoPath(propRepo);
+    }
     const propBoard = opts.boardIdProp();
     if (propBoard !== undefined && propBoard !== '') {
       setBoardId(propBoard);
       opts.onRestoreTabsForBoard(propBoard);
-      await refreshBoard(propBoard);
+      await loadBoard(propBoard);
       return;
     }
-    const propRepo = opts.repoPathProp();
-    if (propRepo !== undefined && propRepo !== '') {
-      setRepoPath(propRepo);
+    if (propRepo !== '') {
       await boardMachine.resolveForRepo(propRepo);
       return;
     }
@@ -159,6 +166,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     boardId,
     setBoardId,
     repoPath,
+    setRepoPath,
     thoughts,
     setThoughts,
     edges,
@@ -201,6 +209,8 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     setFilters,
     isolate,
     setIsolate,
+    interactionMode,
+    setInteractionMode,
     prefs,
     setPrefs,
     rootOpen,
@@ -222,6 +232,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     activeBoard,
     effectiveRepoPath,
     boardMachine,
+    loadBoard,
     refreshBoard,
     resolveBoard,
     resetBoardTransientState,

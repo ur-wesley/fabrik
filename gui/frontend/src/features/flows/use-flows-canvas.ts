@@ -1,4 +1,4 @@
-import { createEffect, createSignal, type Accessor } from 'solid-js';
+import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js';
 import { addEdge } from '../../stores/flow-store';
 import type { FlowDefinition, FlowNodePosition } from '../../types/flow';
 import type { DraftWire } from './flow-edge-layer';
@@ -113,6 +113,9 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
     setZoom(z1);
   };
 
+  let activePanCleanup: (() => void) | undefined;
+  let activeWireStartCleanup: (() => void) | undefined;
+
   const handleCanvasPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.button !== 1) {
       return;
@@ -121,6 +124,7 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
     if (target?.closest('[data-node-id]') || target?.closest('[data-flow-controls]')) {
       return;
     }
+    activePanCleanup?.();
     const startX = e.clientX;
     const startY = e.clientY;
     const origPan = pan();
@@ -135,12 +139,20 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
       panned = true;
       setPan({ x: origPan.x + dx, y: origPan.y + dy });
     };
-    const onPointerUp = (): void => {
+    const cleanupPan = (): void => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', cleanupPan);
+      window.removeEventListener('pointercancel', cleanupPan);
+      window.removeEventListener('blur', cleanupPan);
+      if (activePanCleanup === cleanupPan) {
+        activePanCleanup = undefined;
+      }
     };
+    activePanCleanup = cleanupPan;
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', cleanupPan);
+    window.addEventListener('pointercancel', cleanupPan);
+    window.addEventListener('blur', cleanupPan);
   };
 
   const handleCanvasWheel = (e: WheelEvent): void => {
@@ -175,6 +187,7 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
   let activeWireKey: ((ev: KeyboardEvent) => void) | undefined;
 
   const cancelDraftWire = (): void => {
+    activeWireStartCleanup?.();
     if (activeWireMove) {
       window.removeEventListener('pointermove', activeWireMove);
       activeWireMove = undefined;
@@ -200,13 +213,21 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
         prev ? { ...prev, toPos: canvasPointFromClient(ev.clientX, ev.clientY) } : null,
       );
     };
-    const onPointerUp = (): void => {
+    const cleanupStartWire = (): void => {
       setDraftWire(null);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', cleanupStartWire);
+      window.removeEventListener('pointercancel', cleanupStartWire);
+      window.removeEventListener('blur', cleanupStartWire);
+      if (activeWireStartCleanup === cleanupStartWire) {
+        activeWireStartCleanup = undefined;
+      }
     };
+    activeWireStartCleanup = cleanupStartWire;
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', cleanupStartWire);
+    window.addEventListener('pointercancel', cleanupStartWire);
+    window.addEventListener('blur', cleanupStartWire);
   };
 
   const handleBeginClickWire = (fromNodeId: string, fromPort: string): void => {
@@ -240,6 +261,12 @@ export function useFlowsCanvas(def: Accessor<FlowDefinition | null>) {
     }
     cancelDraftWire();
   };
+
+  onCleanup(() => {
+    activePanCleanup?.();
+    activeWireStartCleanup?.();
+    cancelDraftWire();
+  });
 
   return {
     draftWire,

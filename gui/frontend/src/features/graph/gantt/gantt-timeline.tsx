@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
+import { Badge } from '../../../components/ui/badge';
 import { FastTip, TruncateTooltip } from '../../../components/ui/action-tooltip';
 import { IconButton } from '../../../components/ui/icon-button';
 import { RowButton } from '../../../components/ui/row-button';
@@ -159,9 +160,9 @@ export function GanttTimeline(props: GanttTimelineProps): JSX.Element {
                     </FastTip>
                   </Show>
                   <Show when={lane.archived}>
-                    <span class="shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-dense text-muted">
+                    <Badge variant="neutral" class="shrink-0">
                       arch
-                    </span>
+                    </Badge>
                   </Show>
                   <Show when={lane.issueId !== ''}>
                     <FastTip label={`Open issue ${lane.issueId}`}>

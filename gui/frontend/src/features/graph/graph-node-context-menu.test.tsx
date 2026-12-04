@@ -2,9 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { installNativeContextMenuSuppression } from '../../lib/native-context-menu';
 import type { CanvasEdge, CanvasThought } from '../../types/canvas';
+import { DEFAULT_GRAPH_PREFS } from './graph-background';
 import { GraphCard } from './graph-card';
 import { getGraphNodeMenuItems } from './graph-node-context-menu';
 import { collectSubtreeIds } from './graph-tree-ops';
+import { createNodeGeometryStore } from './node-geometry-store';
+import { useGraphViewport } from './use-graph-viewport';
 
 function makeThought(kind: string): CanvasThought {
   return {
@@ -304,6 +307,76 @@ describe('GraphCard node context menu', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  test('activating a context menu item inside a viewport-drag-wrapped card does not open node details', async () => {
+    const selections: Array<string | null> = [];
+    const toggles: string[] = [];
+    const selectedIdCalls: Array<string | null> = [];
+    const formedFeatures: string[] = [];
+    const thought = makeThought('note');
+    let cleanupViewport: (() => void) | undefined;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => {
+      const nodeGeo = createNodeGeometryStore();
+      const viewport = useGraphViewport({
+        prefs: () => DEFAULT_GRAPH_PREFS,
+        nodeGeo,
+        visibleThoughtIds: () => new Set([thought.id]),
+        nodePosFor: () => ({ x: 100, y: 100 }),
+        setSelectedId: (id) => selectedIdCalls.push(id),
+        selectSingle: (id) => selections.push(id),
+        toggleSelect: (id) => toggles.push(id),
+        setNewRootPos: () => {},
+        setRootOpen: () => {},
+      });
+      cleanupViewport = viewport.cleanupViewport;
+      return (
+        <div
+          onPointerDown={(event: PointerEvent) => {
+            if (event.button === 2) {
+              return;
+            }
+            viewport.startNodeDrag(thought.id, event);
+          }}
+        >
+          <GraphCard
+            thought={thought}
+            onSelect={(id) => selections.push(id)}
+            onToggleSelect={(id) => toggles.push(id)}
+            onMakeFeature={(id) => formedFeatures.push(id)}
+          />
+        </div>
+      );
+    }, host);
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      const card = host.querySelector(`[data-thought-id="${thought.id}"]`) as HTMLElement;
+      expect(card).not.toBeNull();
+
+      fireContextMenu(card);
+      await waitForMenuItem();
+
+      const item = menuItemByLabel('Form Feature');
+      item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(formedFeatures).toEqual([thought.id]);
+      expect(selections).toEqual([]);
+      expect(toggles).toEqual([]);
+      expect(selectedIdCalls).toEqual([]);
+
+      // Normal left-click directly on the card still selects it and opens details.
+      card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      card.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      expect(selections).toEqual([thought.id]);
+    } finally {
+      cleanupViewport?.();
+      cleanup(host, dispose, uninstallSuppression);
     }
   });
 });

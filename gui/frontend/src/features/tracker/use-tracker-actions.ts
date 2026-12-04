@@ -9,7 +9,11 @@ import type {
 import type { useQueueStore } from '../../stores/queue-store';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { EnqueueKind } from './tracker-controls-bar';
-import { compareStandaloneJobs, type groupSequentialRuns } from './tracker-model';
+import {
+  compareRunBatchJobs,
+  compareStandaloneJobs,
+  type groupSequentialRuns,
+} from './tracker-model';
 import {
   applyStandaloneReorderAction,
   cancelQueueJobAction,
@@ -59,19 +63,25 @@ export interface TrackerActionsDeps {
 }
 
 export function createTrackerActions(deps: TrackerActionsDeps) {
+  const resolveQueuedPeers = (jobId: string): readonly CanvasQueueJob[] => {
+    const grouped = deps.groupedSequential();
+    const batch = grouped.runs.find((r) => r.jobs.some((j) => j.id === jobId));
+    if (batch !== undefined) {
+      return batch.jobs.filter((j) => j.status === 'queued').toSorted(compareRunBatchJobs);
+    }
+    return grouped.standalone.filter((j) => j.status === 'queued').toSorted(compareStandaloneJobs);
+  };
+
   const handleMoveStandalone = (id: string, delta: -1 | 1): void => {
-    const queuedStandalone = deps
-      .groupedSequential()
-      .standalone.filter((job) => job.status === 'queued')
-      .toSorted(compareStandaloneJobs);
-    const index = queuedStandalone.findIndex((job) => job.id === id);
+    const queuedPeers = resolveQueuedPeers(id);
+    const index = queuedPeers.findIndex((job) => job.id === id);
     const target = index + delta;
-    if (index >= 0 && target >= 0 && target < queuedStandalone.length) {
+    if (index >= 0 && target >= 0 && target < queuedPeers.length) {
       void applyStandaloneReorderAction({
         boardId: deps.boardId(),
         sourceId: id,
         targetQueuedIndex: target,
-        queuedStandalone,
+        queuedStandalone: queuedPeers,
         jobsById: deps.jobsById(),
         queueStore: deps.queueStore,
         refresh: deps.refresh,
@@ -80,17 +90,15 @@ export function createTrackerActions(deps: TrackerActionsDeps) {
   };
 
   const handleDropStandalone = (sourceId: string, targetId: string): void => {
-    const queuedStandalone = deps
-      .groupedSequential()
-      .standalone.filter((job) => job.status === 'queued')
-      .toSorted(compareStandaloneJobs);
-    const targetIndex = queuedStandalone.findIndex((job) => job.id === targetId);
-    if (targetIndex >= 0) {
+    const queuedPeers = resolveQueuedPeers(targetId);
+    const sourceIndex = queuedPeers.findIndex((job) => job.id === sourceId);
+    const targetIndex = queuedPeers.findIndex((job) => job.id === targetId);
+    if (sourceIndex >= 0 && targetIndex >= 0) {
       void applyStandaloneReorderAction({
         boardId: deps.boardId(),
         sourceId,
         targetQueuedIndex: targetIndex,
-        queuedStandalone,
+        queuedStandalone: queuedPeers,
         jobsById: deps.jobsById(),
         queueStore: deps.queueStore,
         refresh: deps.refresh,

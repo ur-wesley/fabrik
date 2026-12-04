@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { isClosedIssueStatus, taskLaneOf } from './task-model';
+import {
+  isClosedIssueStatus,
+  loadTasksViewMode,
+  saveTasksViewMode,
+  taskLaneOf,
+} from './task-model';
 
 describe('isClosedIssueStatus', () => {
   test('treats done, closed, verified, and cancelled as closed', () => {
@@ -34,5 +39,14 @@ describe('taskLaneOf', () => {
     expect(taskLaneOf('done', undefined, false, false)).toBe('done');
     expect(taskLaneOf('closed', undefined, false, false)).toBe('done');
     expect(taskLaneOf('cancelled', undefined, false, false)).toBe('done');
+  });
+
+  test('persists and restores tasks view mode', () => {
+    localStorage.clear();
+    expect(loadTasksViewMode()).toBe('table');
+    saveTasksViewMode('board');
+    expect(loadTasksViewMode()).toBe('board');
+    saveTasksViewMode('table');
+    expect(loadTasksViewMode()).toBe('table');
   });
 });

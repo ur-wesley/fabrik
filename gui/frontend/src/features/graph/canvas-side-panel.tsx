@@ -40,7 +40,11 @@ export interface CanvasSidePanelProps {
   readonly onNewBoardChat: () => void;
   readonly onOpenChatForThought: (
     thoughtId: string,
-    opts?: { readonly sessionId?: string | null; readonly agent?: CanvasChatAgentId },
+    opts?: {
+      readonly sessionId?: string | null;
+      readonly agent?: CanvasChatAgentId;
+      readonly seedPrompt?: string;
+    },
   ) => void;
   readonly onSessionCreated: (tabId: string, boardId: string, session: CanvasACPSession) => void;
   readonly onAutoTitle: (sessionId: string, title: string) => void;
@@ -372,6 +376,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
                 scopeThoughtIds={activeChatTab()?.scopeThoughtIds ?? []}
                 scopedThoughtsSummary={activeScopedSummaries()}
                 initialAgent={activeChatTab()?.initialAgent}
+                initialPrompt={activeChatTab()?.seedPrompt}
                 sessionId={activeChatTab()?.sessionId ?? null}
                 sessionTitle={activeChatTab()?.title ?? ''}
                 onSessionCreated={(bid, session) => {

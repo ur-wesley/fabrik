@@ -104,6 +104,7 @@ export interface UseGraphEventsOptions {
   readonly rollupId: Accessor<string | null>;
   readonly setRollupTranscript: Setter<readonly RollupTranscriptEntry[]>;
   readonly resolveBoard: () => Promise<void>;
+  readonly loadBoard?: (board: string, silent?: boolean) => Promise<void>;
   readonly refreshBoard: (board: string, silent?: boolean) => Promise<void>;
   readonly resetBoardTransientState: (opts?: { readonly keepSelection?: string | null }) => void;
   readonly cancelBoardMachine: () => void;
@@ -223,7 +224,7 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       opts.resetBoardTransientState({ keepSelection: initial });
       opts.setBoardId(targetBoard);
       opts.restoreTabsForBoard(targetBoard);
-      void opts.refreshBoard(targetBoard);
+      void (opts.loadBoard ?? opts.refreshBoard)(targetBoard);
     }
   });
 

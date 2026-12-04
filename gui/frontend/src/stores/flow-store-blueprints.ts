@@ -99,7 +99,20 @@ export function updateFlowDefinitionNode(
   d: FlowDefinition,
   id: string,
   patch: Partial<
-    Pick<FlowNode, 'title' | 'description' | 'provider' | 'skills' | 'config' | 'position'>
+    Pick<
+      FlowNode,
+      | 'title'
+      | 'description'
+      | 'provider'
+      | 'skills'
+      | 'config'
+      | 'position'
+      | 'if'
+      | 'env'
+      | 'working_directory'
+      | 'timeout_sec'
+      | 'continue_on_error'
+    >
   >,
 ): FlowDefinition {
   return {

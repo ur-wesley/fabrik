@@ -4,7 +4,7 @@
  * unsorted drop thoughts + AI triage — with 1-click actions + Undo toasts.
  */
 
-import { Show, type JSX } from 'solid-js';
+import { Show, splitProps, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
@@ -13,13 +13,21 @@ import { Button } from '../../components/ui/button';
 import { TriageList } from './triage-list';
 import { NextPreview } from './next-preview';
 import { useNextController } from './use-next-controller';
+import { splitPaneKey } from '../../core/constants';
 import { Kbd } from '../../components/ui/kbd';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { Spinner } from '../../components/ui/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
 
-export function NextView(): JSX.Element {
-  const ctrl = useNextController();
+export interface NextViewProps {
+  readonly projectId?: string;
+  readonly boardId?: string;
+  readonly repoPath?: string;
+}
+
+export function NextView(props: NextViewProps): JSX.Element {
+  const [local] = splitProps(props, ['projectId', 'boardId', 'repoPath']);
+  const ctrl = useNextController(local);
 
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-base">
@@ -98,7 +106,7 @@ export function NextView(): JSX.Element {
         }
       >
         <Show
-          when={!ctrl.loading()}
+          when={!ctrl.loading() || ctrl.rows().length > 0}
           fallback={
             <div
               class="flex flex-1 gap-2 overflow-hidden p-2"
@@ -117,7 +125,12 @@ export function NextView(): JSX.Element {
             </div>
           }
         >
-          <ResizableSplitPane direction="horizontal" defaultSizes={[45, 55]} minSize={240}>
+          <ResizableSplitPane
+            direction="horizontal"
+            defaultSizes={[45, 55]}
+            minSize={240}
+            storageKey={splitPaneKey('next')}
+          >
             <div class="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sunken">
               <TriageList
                 rows={ctrl.rows()}
@@ -138,7 +151,8 @@ export function NextView(): JSX.Element {
                 suggestion={ctrl.selectedSuggestion()}
                 busy={ctrl.previewBusy()}
                 actions={{
-                  onRollupOutcome: (outcome) => void ctrl.handleRollupOutcome(outcome),
+                  onRollupOutcome: (outcome, saveToMemory) =>
+                    void ctrl.handleRollupOutcome(outcome, saveToMemory),
                   onClassifyDecision: (id) => void ctrl.handleClassifyDecision(id),
                   onOpenDecisionInGraph: ctrl.handleOpenDecisionInGraph,
                   onApplySuggestion: (s) => void ctrl.handleApplySuggestion(s),
@@ -146,6 +160,11 @@ export function NextView(): JSX.Element {
                   onOpenIssueAsRoot: (id) => void ctrl.openIssueAsRoot(id),
                   onClaimIssue: (id) => void ctrl.handleClaimIssue(id),
                   onEnqueueIssue: (id) => void ctrl.handleEnqueueIssue(id),
+                  onRunVerify: (job) => void ctrl.handleRunVerify(job),
+                  onInspectDiff: (job) => ctrl.handleInspectDiff(job),
+                  onAdoptImprove: (item, createIssue) =>
+                    void ctrl.handleAdoptImprove(item, createIssue),
+                  onOpenImprove: () => ctrl.handleOpenImprove(),
                   onDismiss: ctrl.handleDismiss,
                   onCopyLogs: (job) => ctrl.handleCopyLogs(job),
                   onOpenTracker: () => ctrl.handleOpenTracker(),

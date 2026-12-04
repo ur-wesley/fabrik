@@ -2,6 +2,7 @@ import { For, Show, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { cn } from '../../lib/utils';
 import type { CanvasChatAgentId, CanvasEdge, CanvasThought } from '../../types/canvas';
 import type { DoneCandidate } from './done-candidates';
@@ -13,6 +14,9 @@ import type {
   ThoughtBuildSummary,
 } from './graph-build-links';
 import { GraphCard } from './graph-card';
+import type { GraphNodeMenuMove } from './graph-node-context-menu';
+import type { SelectionCapabilities, CanvasInteractionMode, WorldRect } from './graph-selection';
+import { GraphSelectionBar } from './graph-selection-bar';
 import { GraphEdgeLayer } from './graph-edge-layer';
 import { GraphMinimap, type MinimapEdge, type MinimapNode } from './graph-minimap';
 import { hasActiveChildren } from './graph-tree-ops';
@@ -34,7 +38,11 @@ export interface GraphCanvasStageProps {
     readonly height: number;
   };
   readonly isPanning: boolean;
+  readonly spacePanning: boolean;
+  readonly interactionMode: CanvasInteractionMode;
+  readonly marqueeScreen: WorldRect | null;
   readonly draggingId: string | null;
+  readonly draggingIds: ReadonlySet<string>;
   readonly layouting: boolean;
   readonly thoughts: readonly CanvasThought[];
   readonly edges: readonly CanvasEdge[];
@@ -58,6 +66,8 @@ export interface GraphCanvasStageProps {
   readonly connectFromId: string | null;
   readonly connectHint: string | null;
   readonly selectionCount: number;
+  readonly selectionCapabilities: SelectionCapabilities;
+  readonly selectionMoveMenu?: GraphNodeMenuMove;
   readonly minimapNodes: readonly MinimapNode[];
   readonly minimapEdges: readonly MinimapEdge[];
   readonly chatCountFor: (thoughtId: string) => number;
@@ -80,6 +90,7 @@ export interface GraphCanvasStageProps {
   readonly onSelectSingle: (id: string | null) => void;
   readonly onToggleSelect: (id: string) => void;
   readonly onSelectSubtree: (ids: readonly string[]) => void;
+  readonly moveMenu?: (id: string) => GraphNodeMenuMove | undefined;
   readonly onDeleteThought: (id: string) => void;
   readonly onOpenChat: (
     thoughtIds: readonly string[],
@@ -108,12 +119,34 @@ export interface GraphCanvasStageProps {
   readonly onOpenIssue: (issueId: string) => void;
   readonly onOpenGantt: (thoughtId: string) => void;
   readonly onToggleConnectMode: () => void;
-  readonly onArchiveSelected: () => void;
-  readonly onDeleteSelected: () => void;
+  readonly onArchiveSelected: (
+    ids: readonly string[],
+    opts?: { readonly ship?: boolean; readonly includeSubtree?: boolean },
+  ) => void;
+  readonly onConvertSelectedKind: (ids: readonly string[], nextKind: string) => void;
+  readonly onMaterializeSelected: (ids: readonly string[]) => void;
+  readonly onBuildSelected: (ids: readonly string[]) => void;
+  readonly onVerifySelected: (ids: readonly string[]) => void;
+  readonly onFoldSelected: (ids: readonly string[], fold: boolean) => void;
+  readonly onDeleteSelected: (ids?: readonly string[]) => void;
   readonly onClearSelection: () => void;
   readonly onAutoLayout: () => void;
   readonly onFitToContent: (nodes: readonly PlacedNode[]) => void;
   readonly onSetPan: (pos: WorldPos) => void;
+}
+
+function viewportCursorClass(
+  isPanning: boolean,
+  spacePanning: boolean,
+  mode: CanvasInteractionMode,
+): string {
+  if (isPanning) {
+    return 'cursor-grabbing';
+  }
+  if (mode === 'select' && !spacePanning) {
+    return 'cursor-crosshair';
+  }
+  return 'cursor-grab active:cursor-grabbing';
 }
 
 /**
@@ -142,7 +175,10 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
           onPointerUp={() => props.onViewportPointerUp()}
           onPointerCancel={() => props.onViewportPointerCancel()}
           onWheel={(event) => props.onViewportWheel(event)}
-          class="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+          class={cn(
+            'relative min-h-0 flex-1 touch-none overflow-hidden',
+            viewportCursorClass(props.isPanning, props.spacePanning, props.interactionMode),
+          )}
         >
           <GraphBackground
             pattern={props.prefs.background}
@@ -181,7 +217,8 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                     ref={(el) => props.bindCardMeasure(thought.id, el)}
                     class={cn(
                       'absolute left-0 top-0 z-10',
-                      props.draggingId === thought.id && 'will-change-transform',
+                      (props.draggingId === thought.id || props.draggingIds.has(thought.id)) &&
+                        'will-change-transform',
                     )}
                     style={{
                       transform: `translate3d(${String(pos().x)}px, ${String(pos().y)}px, 0)`,
@@ -203,7 +240,9 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       selected={props.selectedId === thought.id}
                       multiSelected={props.selectedIds.has(thought.id)}
                       connectArmed={props.connectFromId === thought.id}
-                      dragging={props.draggingId === thought.id}
+                      dragging={
+                        props.draggingId === thought.id || props.draggingIds.has(thought.id)
+                      }
                       running={activity()?.running === true}
                       livePhase={activity()?.livePhase ?? ''}
                       hasChildren={hasActiveChildren(thought.id, props.thoughts, props.edges)}
@@ -217,9 +256,30 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       onSelect={props.onSelectSingle}
                       onToggleSelect={props.onToggleSelect}
                       onSelectSubtree={props.onSelectSubtree}
+                      moveMenu={props.moveMenu}
+                      multiMenu={
+                        props.selectionCount > 1 && props.selectedIds.has(thought.id)
+                          ? {
+                              selectedIds: props.selectedIds,
+                              capabilities: props.selectionCapabilities,
+                              move: props.moveMenu?.(thought.id),
+                              onOpenChat: (ids) => props.onOpenChat(ids),
+                              onConvertKind: props.onConvertSelectedKind,
+                              onMaterialize: props.onMaterializeSelected,
+                              onBuild: props.onBuildSelected,
+                              onVerify: props.onVerifySelected,
+                              onFold: props.onFoldSelected,
+                              onShip: (ids) => props.onArchiveSelected(ids, { ship: true }),
+                              onArchive: (ids) => props.onArchiveSelected(ids),
+                              onDelete: props.onDeleteSelected,
+                              onClearSelection: props.onClearSelection,
+                            }
+                          : undefined
+                      }
                       onDelete={props.onDeleteThought}
                       onOpenChat={(id) => props.onOpenChat([id])}
                       onDiscuss={(id) => props.onSpawnChild(id, 'discuss')}
+                      onAddTask={(id) => props.onSpawnChild(id, 'task')}
                       onMakeFeature={(id) => void props.onConvertKind(id, 'feature')}
                       onSplit={props.onSplit}
                       onRollup={props.onRollup}
@@ -253,8 +313,22 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
               }}
             </For>
           </div>
+          <Show when={props.marqueeScreen}>
+            {(rect) => (
+              <div
+                data-testid="canvas-marquee"
+                class="pointer-events-none absolute z-20 rounded-control border border-accent bg-accent/12"
+                style={{
+                  left: `${String(rect().x)}px`,
+                  top: `${String(rect().y)}px`,
+                  width: `${String(rect().width)}px`,
+                  height: `${String(rect().height)}px`,
+                }}
+              />
+            )}
+          </Show>
           <Show when={props.connectHint !== null}>
-            <div class="surface-toolbar pointer-events-auto absolute left-1/2 top-14 z-20 flex -translate-x-1/2 items-center gap-2 rounded-card border border-accent px-3 py-1.5 text-body-strong text-accent-text">
+            <GlassSurface class="pointer-events-auto absolute left-1/2 top-14 z-20 flex -translate-x-1/2 items-center gap-2 border-accent px-3 py-1.5 text-body-strong text-accent-text">
               <span class="i-mdi-link-variant size-4" aria-hidden="true" />
               {props.connectHint}
               <FastTip label="Exit connect mode">
@@ -268,42 +342,24 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                   <span class="i-mdi-close size-3.5" aria-hidden="true" />
                 </Button>
               </FastTip>
-            </div>
+            </GlassSurface>
           </Show>
           <Show when={props.selectionCount > 1}>
-            <div class="surface-toolbar pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-card border border-line px-3 py-1.5 text-body">
-              <span class="font-medium text-fg">{String(props.selectionCount)} selected</span>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => props.onOpenChat([...props.selectedIds])}
-                class="h-7 gap-1 px-2.5"
-              >
-                <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
-                Chat with selected
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onArchiveSelected}
-                class="h-7 gap-1 px-2"
-              >
-                <span class="i-mdi-archive-outline size-3.5" aria-hidden="true" />
-                Archive selected
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={props.onDeleteSelected}
-                class="h-7 gap-1 px-2"
-              >
-                <span class="i-mdi-trash-can-outline size-3.5" aria-hidden="true" />
-                Delete selected
-              </Button>
-              <Button variant="outline" size="sm" onClick={props.onClearSelection} class="h-7 px-2">
-                Clear selection
-              </Button>
-            </div>
+            <GraphSelectionBar
+              selectedIds={props.selectedIds}
+              capabilities={props.selectionCapabilities}
+              moveMenu={props.selectionMoveMenu}
+              onOpenChat={(ids) => props.onOpenChat(ids)}
+              onConvertKind={props.onConvertSelectedKind}
+              onMaterialize={props.onMaterializeSelected}
+              onBuild={props.onBuildSelected}
+              onVerify={props.onVerifySelected}
+              onFold={props.onFoldSelected}
+              onShip={(ids) => props.onArchiveSelected(ids, { ship: true })}
+              onArchive={(ids) => props.onArchiveSelected(ids)}
+              onDelete={props.onDeleteSelected}
+              onClear={props.onClearSelection}
+            />
           </Show>
           <Show when={props.prefs.showMinimap}>
             <div class="absolute bottom-3 right-3 z-10">

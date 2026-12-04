@@ -51,7 +51,11 @@ export interface GraphSideOverlaysProps {
   readonly onReopenTab?: () => void;
   readonly onOpenChatForThoughts: (
     thoughtIds: readonly string[],
-    opts?: { readonly sessionId?: string | null; readonly agent?: CanvasChatAgentId },
+    opts?: {
+      readonly sessionId?: string | null;
+      readonly agent?: CanvasChatAgentId;
+      readonly seedPrompt?: string;
+    },
   ) => void;
   readonly onOpenBoardChat: () => void;
   readonly onSessionCreated: (tabId: string, board: string, session: CanvasACPSession) => void;

@@ -75,6 +75,7 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
       readonly sessionId?: string | null;
       readonly agent?: CanvasChatAgentId;
       readonly title?: string;
+      readonly seedPrompt?: string;
     },
   ): void => {
     const board = opts.activeBoard();
@@ -112,6 +113,7 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
       title: fallbackTitle,
       scopeThoughtIds: cleanIds,
       initialAgent: chatOpts?.agent ?? 'canvas',
+      seedPrompt: chatOpts?.seedPrompt,
     });
     setOpenChatTabs(result.tabs);
     setActivePanelTab(result.activeTabId);

@@ -19,6 +19,7 @@ import type {
 } from '../../types/canvas';
 import { normalizeCardType } from '../../types/canvas';
 import { DecisionGatePanel } from './decision-gate-panel';
+import { ContextFileRefsEditor } from './context-file-refs-editor';
 import { InspectorHeaderActions } from './inspector-header-actions';
 import { InspectorPostBuildCard } from './inspector-post-build-card';
 import { InspectorRelatedSections } from './inspector-sections';
@@ -45,7 +46,11 @@ export interface NodeInspectorBodyProps {
   readonly onSplitOpenChange?: (open: boolean) => void;
   readonly onOpenChat?: (
     thoughtId: string,
-    opts?: { readonly sessionId?: string | null; readonly agent?: CanvasChatAgentId },
+    opts?: {
+      readonly sessionId?: string | null;
+      readonly agent?: CanvasChatAgentId;
+      readonly seedPrompt?: string;
+    },
   ) => void;
   readonly onSpinDiscuss?: (thoughtId: string) => void;
   readonly onConvertKind?: (thoughtId: string, nextKind: string) => void | Promise<void>;
@@ -217,9 +222,17 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
                   await local.onAfterTaskSplit?.();
                 })();
               }}
-              onRefineInChat={(thoughtId) => {
-                local.onOpenChat?.(thoughtId, { agent: 'architect' });
+              onRefineInChat={(thoughtId, seedPrompt) => {
+                local.onOpenChat?.(thoughtId, { agent: 'architect', seedPrompt });
               }}
+            />
+          </Show>
+
+          <Show when={vm.kind() === 'context'}>
+            <ContextFileRefsEditor
+              thought={thought()}
+              repoPath={local.repoPath}
+              onBoardMutated={local.onBoardMutated}
             />
           </Show>
 

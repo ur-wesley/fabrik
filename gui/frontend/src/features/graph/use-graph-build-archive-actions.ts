@@ -388,38 +388,6 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
     })();
   };
 
-  const archiveSelectedNodes = (): void => {
-    const ids = [...opts.selectedIds()];
-    const board = opts.activeBoard();
-    if (board === '' || ids.length === 0) {
-      return;
-    }
-    void (async () => {
-      let closedCount = 0;
-      for (const id of ids) {
-        const res = await api.canvasArchiveThought({
-          thought_id: id,
-          include_subtree: false,
-          archived: true,
-          close_issues: true,
-          archive_chats: true,
-          issue_reason: 'Archived on canvas',
-        });
-        if (res.isOk()) {
-          closedCount += (res.value.closed_issues ?? []).length;
-        }
-      }
-      opts.clearSelection();
-      await opts.refreshBoard(board, true);
-      emitGraphChanged();
-      if (closedCount > 0) {
-        notifyIssuesChanged((opts.currentRepo() ?? '').trim());
-      }
-      const suffix = closedCount > 0 ? ` · ${String(closedCount)} issue(s) closed` : '';
-      toast.success(`Archived ${String(ids.length)} selected node(s)${suffix}`);
-    })();
-  };
-
   const debugFailedInChat = (thoughtId: string): void => {
     const target = opts.thoughtsById().get(thoughtId);
     opts.openChatForThoughts([thoughtId], {
@@ -441,7 +409,6 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
     archiveDoneBatch,
     focusDoneThought,
     deleteArchivedPermanent,
-    archiveSelectedNodes,
     debugFailedInChat,
   };
 }

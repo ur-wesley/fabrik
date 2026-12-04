@@ -2,8 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import type { Issue } from '../types/issue';
 import {
   buildFlowIssueOptions,
+  buildWorkflowSavePayload,
+  extractManualInputs,
   flowUsesIssueContext,
   parseFlowDefinitionJson,
+  validateFlowDefinition,
 } from './flow-store-helpers';
 
 describe('parseFlowDefinitionJson', () => {
@@ -82,5 +85,68 @@ describe('parseFlowDefinitionJson', () => {
     expect(opts.map((o) => o.value)).toEqual(['', 'fab-ready', 'fab-open']);
     expect(opts[0]?.label).toContain('Auto');
     expect(opts[1]?.label).toContain('[ready] fab-ready');
+  });
+
+  test('round-trips enabled, env, concurrency, if, and extracts manual inputs', () => {
+    const raw = JSON.stringify({
+      id: 'flow-actions',
+      slug: 'actions',
+      title: 'Actions',
+      description: 'Test',
+      enabled: true,
+      timeout_sec: 600,
+      env: { CI: 'true' },
+      concurrency: { group: 'ci-main', mode: 'cancel' },
+      nodes: [
+        {
+          id: 't1',
+          kind: 'trigger.manual',
+          title: 'Dispatch',
+          position: { x: 0, y: 0 },
+          config: {
+            inputs: [
+              {
+                name: 'profile',
+                label: 'Profile',
+                type: 'choice',
+                options: ['fast', 'full'],
+                default: 'fast',
+              },
+            ],
+          },
+        },
+        {
+          id: 'n1',
+          kind: 'connector.app_cli',
+          title: 'Run',
+          position: { x: 200, y: 0 },
+          if: 'always()',
+          working_directory: 'cli',
+          timeout_sec: 120,
+          continue_on_error: true,
+          env: { FOO: 'bar' },
+          config: { command: 'go test ./...' },
+        },
+      ],
+      edges: [{ id: 'e1', from: 't1', from_port: 'out', to: 'n1', to_port: 'in' }],
+    });
+    const parsed = parseFlowDefinitionJson(raw);
+    expect(parsed.enabled).toBe(true);
+    expect(parsed.timeout_sec).toBe(600);
+    expect(parsed.env).toEqual({ CI: 'true' });
+    expect(parsed.concurrency).toEqual({ group: 'ci-main', mode: 'cancel' });
+    expect(parsed.nodes[1]?.if).toBe('always()');
+    expect(parsed.nodes[1]?.continue_on_error).toBe(true);
+
+    const inputs = extractManualInputs(parsed);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.name).toBe('profile');
+
+    const payload = buildWorkflowSavePayload(parsed, parsed.slug, parsed.title);
+    expect(payload.enabled).toBe(true);
+    expect(payload.concurrency).toEqual({ group: 'ci-main', mode: 'cancel' });
+
+    const rep = validateFlowDefinition(parsed);
+    expect(rep.valid).toBe(true);
   });
 });

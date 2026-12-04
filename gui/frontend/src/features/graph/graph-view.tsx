@@ -40,6 +40,8 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onFit={() => ctrl.viewport.fitToContent(ctrl.derivations.placedSnapshot())}
               isolate={ctrl.state.isolate()}
               onToggleIsolate={() => ctrl.state.setIsolate((prev) => !prev)}
+              interactionMode={ctrl.state.interactionMode()}
+              onInteractionModeChange={ctrl.state.setInteractionMode}
               layouting={ctrl.state.layouting()}
               onAutoLayout={ctrl.buildArchive.runAutoLayout}
               onNewRoot={() => {
@@ -79,7 +81,11 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               viewportPixels={ctrl.viewport.viewportPixels()}
               viewportWorld={ctrl.viewport.viewportWorld()}
               isPanning={ctrl.viewport.isPanning()}
+              spacePanning={ctrl.viewport.spacePanning()}
+              interactionMode={ctrl.state.interactionMode()}
+              marqueeScreen={ctrl.viewport.marqueeScreen()}
               draggingId={ctrl.viewport.draggingId()}
+              draggingIds={ctrl.viewport.draggingIds()}
               layouting={ctrl.state.layouting()}
               thoughts={ctrl.state.thoughts()}
               edges={ctrl.state.edges()}
@@ -103,6 +109,8 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               connectFromId={ctrl.state.connectFromId()}
               connectHint={ctrl.connectHint()}
               selectionCount={ctrl.state.selectedIds().size}
+              selectionCapabilities={ctrl.derivations.selectionCapabilities()}
+              selectionMoveMenu={ctrl.move.menuForSelection()}
               minimapNodes={ctrl.derivations.minimapNodes()}
               minimapEdges={ctrl.derivations.minimapEdges()}
               chatCountFor={(id) => ctrl.derivations.sessionsForThought(id).length}
@@ -125,6 +133,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onSelectSingle={ctrl.crud.selectSingle}
               onToggleSelect={ctrl.crud.toggleSelect}
               onSelectSubtree={ctrl.crud.selectSubtree}
+              moveMenu={ctrl.move.menuFor}
               onDeleteThought={ctrl.crud.deleteThoughtUndo}
               onOpenChat={ctrl.chatTabs.openChatForThoughts}
               onSpawnChild={ctrl.intake.spawnChild}
@@ -144,7 +153,12 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               }
               onOpenGantt={ctrl.chatTabs.openGanttForThought}
               onToggleConnectMode={ctrl.toggleConnectMode}
-              onArchiveSelected={ctrl.buildArchive.archiveSelectedNodes}
+              onArchiveSelected={ctrl.bulk.archiveSelectedNodes}
+              onConvertSelectedKind={ctrl.bulk.convertSelectedKind}
+              onMaterializeSelected={ctrl.bulk.materializeSelected}
+              onBuildSelected={ctrl.bulk.buildSelected}
+              onVerifySelected={ctrl.bulk.verifySelected}
+              onFoldSelected={ctrl.bulk.foldSelected}
               onDeleteSelected={ctrl.crud.deleteSelectedNodes}
               onClearSelection={ctrl.crud.clearSelection}
               onAutoLayout={ctrl.buildArchive.runAutoLayout}
@@ -154,7 +168,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
           </div>
           <GraphSideOverlays
             boardId={ctrl.state.activeBoard()}
-            repoPath={ctrl.state.repoPath()}
+            repoPath={ctrl.state.effectiveRepoPath()}
             selectedThought={ctrl.derivations.selectedThought()}
             thoughtsById={ctrl.derivations.thoughtsById()}
             edges={ctrl.state.edges()}

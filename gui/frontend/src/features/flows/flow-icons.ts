@@ -7,13 +7,18 @@
 export const FLOW_ICON_BY_KIND: Readonly<Record<string, string>> = {
   // Triggers
   'trigger.manual': 'i-mdi-play-circle-outline',
+  'trigger.git_hook': 'i-mdi-source-branch-check',
+  'trigger.file_watch': 'i-mdi-file-eye-outline',
+  'trigger.schedule': 'i-mdi-clock-outline',
+  'trigger.webhook_event': 'i-mdi-webhook',
+  'trigger.fabrik_event': 'i-mdi-lightning-bolt-outline',
   'trigger.issue_ready': 'i-mdi-checkbox-marked-circle-outline',
   'trigger.canvas_thought': 'i-mdi-graph-outline',
   'trigger.git_diff': 'i-mdi-source-commit',
-  'trigger.webhook_event': 'i-mdi-webhook',
 
   // Fabrik native tools
   'fabrik.graph_explore': 'i-mdi-molecule',
+  'fabrik.wiki_ops': 'i-mdi-book-open-page-variant-outline',
   'fabrik.issue_ops': 'i-mdi-clipboard-list-outline',
   'fabrik.memory_ops': 'i-mdi-brain',
   'fabrik.git_worktree': 'i-mdi-source-branch-plus',

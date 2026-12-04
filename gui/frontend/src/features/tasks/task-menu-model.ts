@@ -1,4 +1,5 @@
 import { toast } from 'solid-sonner';
+import { writeClipboardText } from '../../lib/clipboard';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { CanvasThought } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
@@ -60,7 +61,7 @@ export type TaskMenuEntry =
       readonly id: string;
     };
 
-const STATUS_MOVE_OPTIONS: readonly {
+export const STATUS_MOVE_OPTIONS: readonly {
   readonly status: string;
   readonly label: string;
   readonly iconClass: string;
@@ -88,8 +89,7 @@ export function isCurrentIssueStatus(issueStatus: string, targetStatus: string):
 }
 
 export function copyIssueIdToClipboard(id: string): void {
-  void navigator.clipboard
-    .writeText(id)
+  void writeClipboardText(id)
     .then(() => {
       toast.success('Issue ID copied');
     })

@@ -7,13 +7,14 @@ import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import type {
   CanvasDecision,
   CanvasDropItem,
+  CanvasImproveItem,
   CanvasOutcome,
   CanvasQueueJob,
   CanvasThought,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { Issue } from '../../types/issue';
 
-export type TriageKind = 'outcome' | 'decision' | 'queue' | 'issue' | 'drop';
+export type TriageKind = 'outcome' | 'decision' | 'queue' | 'issue' | 'improve' | 'drop';
 
 export interface TriageDecisionEntry {
   readonly thought: CanvasThought;
@@ -29,6 +30,7 @@ export type TriageSelection =
     }
   | { readonly kind: 'queue'; readonly job: CanvasQueueJob }
   | { readonly kind: 'issue'; readonly issue: Issue }
+  | { readonly kind: 'improve'; readonly item: CanvasImproveItem }
   | { readonly kind: 'drop'; readonly drop: CanvasDropItem };
 
 export interface TriageRow {
@@ -45,6 +47,7 @@ export interface TriageSource {
   readonly jobs: readonly CanvasQueueJob[];
   readonly issues: readonly Issue[];
   readonly readyIds: ReadonlySet<string>;
+  readonly improveItems?: readonly CanvasImproveItem[];
   readonly drops: readonly CanvasDropItem[];
   readonly dismissedIssueIds: ReadonlySet<string>;
   readonly dismissedDecisionIds?: ReadonlySet<string>;
@@ -113,6 +116,24 @@ function issueRow(issue: Issue): TriageRow {
   };
 }
 
+function improveLocation(item: CanvasImproveItem): string {
+  const file = item.file_path.trim();
+  if (file === '') {
+    return 'workspace';
+  }
+  return item.line_start > 0 ? `${file}:${item.line_start}` : file;
+}
+
+function improveRow(item: CanvasImproveItem): TriageRow {
+  return {
+    id: triageRowId('improve', item.id),
+    kind: 'improve',
+    title: firstLine(item.title, `Improve ${item.id}`),
+    detail: `${item.category || 'tech-debt'} · ${improveLocation(item)}`,
+    selection: { kind: 'improve', item },
+  };
+}
+
 function dropRow(drop: CanvasDropItem): TriageRow {
   return {
     id: triageRowId('drop', drop.id),
@@ -124,30 +145,59 @@ function dropRow(drop: CanvasDropItem): TriageRow {
 }
 
 function isReviewJob(job: CanvasQueueJob): boolean {
-  const active = job.status === 'queued' || job.status === 'running';
-  return active && (job.kind === 'build' || job.kind === 'verify');
+  if (job.kind === 'build') {
+    return job.status === 'done';
+  }
+  if (job.kind === 'verify') {
+    return job.status === 'queued' || job.status === 'running';
+  }
+  return false;
 }
 
-function rankOf(kind: TriageKind): number {
-  switch (kind) {
-    case 'outcome':
-      return 0;
-    case 'decision':
-      return 1;
-    case 'queue':
-      return 2;
-    case 'issue':
-      return 3;
-    case 'drop':
-      return 4;
-    default:
-      return 5;
+const KIND_RANK: Record<TriageKind, number> = {
+  outcome: 0,
+  decision: 1,
+  queue: 2,
+  issue: 3,
+  improve: 4,
+  drop: 5,
+};
+
+const IMPROVE_CATEGORY_RANK: Readonly<Record<string, number>> = {
+  security: 0,
+  performance: 1,
+  'tech-debt': 2,
+  tests: 3,
+};
+
+function improveRank(category: string): number {
+  return IMPROVE_CATEGORY_RANK[category.toLowerCase()] ?? 4;
+}
+
+function compareTriageRows(a: TriageRow, b: TriageRow): number {
+  const rankDiff = KIND_RANK[a.kind] - KIND_RANK[b.kind];
+  if (rankDiff !== 0) {
+    return rankDiff;
   }
+  if (a.selection.kind === 'issue' && b.selection.kind === 'issue') {
+    const prioDiff = a.selection.issue.priority - b.selection.issue.priority;
+    if (prioDiff !== 0) {
+      return prioDiff;
+    }
+  }
+  if (a.selection.kind === 'improve' && b.selection.kind === 'improve') {
+    const catDiff = improveRank(a.selection.item.category) - improveRank(b.selection.item.category);
+    if (catDiff !== 0) {
+      return catDiff;
+    }
+  }
+  return a.title.localeCompare(b.title);
 }
 
 /**
  * Prioritized flat triage list: pending roll-up outcomes, uncommitted
- * decisions, verify/build gates, ready Fabrik issues, unsorted drop thoughts.
+ * decisions, verify/build gates, ready Fabrik issues, open improve items,
+ * and unsorted drop thoughts.
  */
 export function buildTriageEntries(source: TriageSource): readonly TriageRow[] {
   const rows: TriageRow[] = [];
@@ -176,17 +226,21 @@ export function buildTriageEntries(source: TriageSource): readonly TriageRow[] {
   }
   const ready = source.issues
     .filter((issue) => source.readyIds.has(issue.id))
-    .filter((issue) => !source.dismissedIssueIds.has(issue.id))
-    .toSorted((a, b) => a.priority - b.priority || a.title.localeCompare(b.title));
+    .filter((issue) => !source.dismissedIssueIds.has(issue.id));
   for (const issue of ready) {
     rows.push(issueRow(issue));
+  }
+  for (const item of source.improveItems ?? []) {
+    if (item.status === 'open') {
+      rows.push(improveRow(item));
+    }
   }
   for (const drop of source.drops) {
     if (drop.status === 'unsorted') {
       rows.push(dropRow(drop));
     }
   }
-  return rows.toSorted((a, b) => rankOf(a.kind) - rankOf(b.kind) || a.title.localeCompare(b.title));
+  return rows.toSorted(compareTriageRows);
 }
 
 /**

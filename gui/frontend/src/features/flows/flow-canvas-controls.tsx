@@ -1,6 +1,7 @@
 import { splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 
 export interface FlowCanvasControlsProps {
   readonly zoom: number;
@@ -14,9 +15,9 @@ export function FlowCanvasControls(props: FlowCanvasControlsProps): JSX.Element 
   const [local] = splitProps(props, ['zoom', 'onZoomOut', 'onZoomIn', 'onFit', 'onAutoLayout']);
 
   return (
-    <div
+    <GlassSurface
       data-flow-controls="true"
-      class="surface-toolbar absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-card border border-line px-1.5 py-1"
+      class="absolute bottom-3 right-3 z-20 flex items-center gap-1 px-1.5 py-1"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <FastTip label="Zoom out">
@@ -42,6 +43,6 @@ export function FlowCanvasControls(props: FlowCanvasControlsProps): JSX.Element 
           Layout
         </Button>
       </FastTip>
-    </div>
+    </GlassSurface>
   );
 }

@@ -175,22 +175,9 @@ export function useGraphBranchRollup(opts: UseGraphBranchRollupOptions) {
   const openRollup = (id: string): void => {
     opts.setRollupId(id);
     opts.setRollupText('');
-    const sid = findSessionFor(opts.sessions(), id);
-    if (sid === null) {
+    if (findSessionFor(opts.sessions(), id) === null) {
       opts.setRollupTranscript([]);
-      return;
     }
-    void (async () => {
-      const res = await api.canvasChatHistory(sid, 100);
-      if (res.isOk()) {
-        opts.setRollupTranscript(
-          res.value.map((message, index) => ({
-            role: `${message.role}-${String(index)}`,
-            body: message.body,
-          })),
-        );
-      }
-    })();
   };
 
   const submitRollup = async (): Promise<void> => {
@@ -208,13 +195,15 @@ export function useGraphBranchRollup(opts: UseGraphBranchRollupOptions) {
       toast.error('Roll-up needs a parent thought as target');
       return;
     }
-    const fallbackTitle = opts.selectedThought()?.title ?? opts.thoughts()[0]?.title ?? 'Outcome';
+    const targetThought = opts.thoughts().find((thought) => thought.id === rollupId);
+    const fallbackTitle = targetThought?.title ?? opts.selectedThought()?.title ?? 'Outcome';
+    const sessionID = findSessionFor(opts.sessions(), rollupId) ?? '';
     const res = await api.canvasSchedulerRollup({
       boardID: opts.activeBoard(),
       discussThoughtID: rollupId,
       targetThoughtID: targetId,
       summary: opts.rollupText().trim(),
-      sessionID: '',
+      sessionID,
       persistMemory: opts.rollupMemory(),
       memoryTitle: fallbackTitle,
     });

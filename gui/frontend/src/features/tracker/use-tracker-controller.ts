@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import type { SelectFieldOption } from '../../components/ui/select';
@@ -6,8 +6,10 @@ import { useAppContext } from '../../context/app-context';
 import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import { createBuildOrchestrationSelection } from '../../lib/build-orchestration';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
+import { repoPathKey } from '../../lib/repo';
 import { createACPModelSelection } from '../../lib/use-acp-model-selection';
 import { useQueueStore } from '../../stores/queue-store';
+import { fetchQueueJobs } from '../../lib/queries';
 import { useWorkbenchStore } from '../../stores/workbench-prefs';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import {
@@ -171,21 +173,39 @@ export function createTrackerController(local: TrackerControllerInput) {
     const bid = boardId();
     if (bid === null || bid === '') return;
     try {
-      await queueStore.actions.refresh(bid);
+      await queueStore.actions.refresh(bid, untrack(repo));
     } catch (err) {
       toast.error(`Queue load failed: ${String(err)}`);
     }
   };
 
-  const boardResolveMachine = createAsyncDecisionPreset<string, string | null>({
+  const ensureBoardQueueLoaded = async (bid: string): Promise<void> => {
+    if (bid === '') return;
+    const sameBoard = queueStore.state.boardId() === bid;
+    if (sameBoard && queueStore.state.jobs().length > 0) {
+      // Reuse already-hydrated shell jobs; refresh only if TanStack Query cache is stale.
+      void fetchQueueJobs(bid).catch(() => undefined);
+      return;
+    }
+    await refresh();
+  };
+
+  const boardResolveMachine = createAsyncDecisionPreset<
+    string,
+    { readonly repo: string; readonly boardId: string | null }
+  >({
     id: 'tracker:resolve-board',
     run: async (targetRepo) => {
       const resolved = await ensureProjectBoardForRepo(targetRepo, null);
-      return resolved?.boardId ?? null;
+      return { repo: targetRepo, boardId: resolved?.boardId ?? null };
     },
     onTransition: (entry, snap) => {
       if (entry.eventType === '$OK') {
-        const bid = snap.context.data;
+        const resolved = snap.context.data;
+        if (resolved == null || repoPathKey(resolved.repo) !== repoPathKey(repo())) {
+          return;
+        }
+        const bid = resolved.boardId;
         if (bid === null || bid === '') {
           setAutoBoardId(null);
           queueStore.actions.setBoardId(null);
@@ -212,12 +232,30 @@ export function createTrackerController(local: TrackerControllerInput) {
   };
 
   onMount(() => {
-    void resolveBoard().then(() => refresh());
+    void resolveBoard();
+  });
+
+  let lastRepoKey: string | null = null;
+  createEffect(() => {
+    const currentRepo = repo();
+    const explicit = (local.boardId ?? state.canvas.boardId ?? '').trim();
+    const nextRepoKey = repoPathKey(currentRepo);
+    if (lastRepoKey !== null && nextRepoKey !== lastRepoKey) {
+      setSelectedId(null);
+      queueStore.actions.clearLiveForBoardSwitch();
+      workbenchStore.setLiveJobContext(null);
+      if (explicit === '') {
+        setAutoBoardId(null);
+        queueStore.actions.setBoardId(null);
+        queueStore.actions.setJobs([]);
+        void resolveBoard();
+      }
+    }
+    lastRepoKey = nextRepoKey;
   });
 
   createEffect(() => {
     const bid = boardId();
-    void repo();
     const prev = lastResolvedBoardId;
     lastResolvedBoardId = bid;
     if (prev !== null && prev !== '' && bid !== prev) {
@@ -226,8 +264,11 @@ export function createTrackerController(local: TrackerControllerInput) {
       workbenchStore.setLiveJobContext(null);
     }
     if (bid !== null && bid !== '') {
-      queueStore.actions.setBoardId(bid);
-      void refresh();
+      const sameBoard = queueStore.state.boardId() === bid;
+      if (!sameBoard) {
+        queueStore.actions.setBoardId(bid);
+      }
+      void ensureBoardQueueLoaded(bid);
     }
   });
 

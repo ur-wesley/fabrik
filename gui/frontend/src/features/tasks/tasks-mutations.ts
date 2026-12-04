@@ -6,8 +6,6 @@ import { queryClient } from '../../lib/query-client';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { CanvasThought } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
-import { isClosedIssueStatus } from './task-model';
-import type { StatusFilter } from './tasks-toolbar';
 
 export function jobRank(status: string): number {
   if (status === 'running') return 3;
@@ -93,18 +91,6 @@ export function makeBuildJobInput(
   };
 }
 
-export function matchesStatus(issue: Issue, filter: StatusFilter, ready: boolean): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'ready') return ready;
-  const s = issue.status.toLowerCase();
-  if (filter === 'backlog') return s === 'backlog' || (s === 'open' && !ready);
-  if (filter === 'progress') return s === 'in_progress' || s === 'active' || s === 'wip';
-  if (filter === 'review') return s === 'in_review';
-  if (filter === 'testing') return s === 'needs_testing';
-  if (filter === 'blocked') return s === 'blocked';
-  return isClosedIssueStatus(s);
-}
-
 export function matchesQuery(issue: Issue, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === '') return true;
@@ -123,56 +109,63 @@ export function extractEventBoardId(payloadData: unknown): string {
   return '';
 }
 
+export interface IssueClaimMutationArgs {
+  readonly id: string;
+  readonly by?: string;
+  readonly force?: boolean;
+}
+
 export function createTaskClaimMutations(
   repo: () => string | null,
   refreshDetail: (id: string) => Promise<void>,
 ) {
   const claimMutation = createMutation(() => ({
-    mutationFn: async (id: string) => {
+    mutationFn: async (args: IssueClaimMutationArgs) => {
       const current = repo();
       if (current === null || current === '') throw new Error('No repo selected');
-      const res = await api.claimIssue(current, id);
+      const res = await api.claimIssue(current, args.id, args.by ?? '', args.force ?? false);
       if (!res.isOk()) throw res.error;
     },
-    onMutate: async (id: string) => {
+    onMutate: async (args: IssueClaimMutationArgs) => {
       const current = repo();
       if (current === null || current === '') return undefined;
       const key = fabrikKeys.issues(current);
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<readonly Issue[]>(key);
       if (previous !== undefined) {
+        const assignee = args.by !== undefined && args.by.trim() !== '' ? args.by.trim() : 'fabrik';
         queryClient.setQueryData<readonly Issue[]>(
           key,
           previous.map((issue) =>
-            issue.id === id ? { ...issue, assignee: 'fabrik', status: 'active' } : issue,
+            issue.id === args.id ? { ...issue, assignee, status: 'active' } : issue,
           ),
         );
       }
       return { previous, repo: current };
     },
-    onError: (err, _id, context) => {
+    onError: (err, _args, context) => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(fabrikKeys.issues(context.repo), context.previous);
       }
       const message = err instanceof Error ? err.message : String(err);
       toast.error('Claim failed: '.concat(message));
     },
-    onSuccess: (_data, id) => {
-      toast.success(id.concat(' claimed'));
+    onSuccess: (_data, args) => {
+      toast.success(args.id.concat(' claimed'));
       const current = repo();
       if (current !== null && current !== '') invalidateIssueQueries(current);
-      void refreshDetail(id);
+      void refreshDetail(args.id);
     },
   }));
 
   const unclaimMutation = createMutation(() => ({
-    mutationFn: async (id: string) => {
+    mutationFn: async (args: IssueClaimMutationArgs) => {
       const current = repo();
       if (current === null || current === '') throw new Error('No repo selected');
-      const res = await api.unclaimIssue(current, id);
+      const res = await api.unclaimIssue(current, args.id, args.by ?? '', args.force ?? false);
       if (!res.isOk()) throw res.error;
     },
-    onMutate: async (id: string) => {
+    onMutate: async (args: IssueClaimMutationArgs) => {
       const current = repo();
       if (current === null || current === '') return undefined;
       const key = fabrikKeys.issues(current);
@@ -182,24 +175,24 @@ export function createTaskClaimMutations(
         queryClient.setQueryData<readonly Issue[]>(
           key,
           previous.map((issue) =>
-            issue.id === id ? { ...issue, assignee: undefined, status: 'open' } : issue,
+            issue.id === args.id ? { ...issue, assignee: undefined, status: 'open' } : issue,
           ),
         );
       }
       return { previous, repo: current };
     },
-    onError: (err, _id, context) => {
+    onError: (err, _args, context) => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(fabrikKeys.issues(context.repo), context.previous);
       }
       const message = err instanceof Error ? err.message : String(err);
       toast.error('Unclaim failed: '.concat(message));
     },
-    onSuccess: (_data, id) => {
-      toast.success(id.concat(' released'));
+    onSuccess: (_data, args) => {
+      toast.success(args.id.concat(' released'));
       const current = repo();
       if (current !== null && current !== '') invalidateIssueQueries(current);
-      void refreshDetail(id);
+      void refreshDetail(args.id);
     },
   }));
 

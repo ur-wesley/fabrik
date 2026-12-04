@@ -4,7 +4,7 @@ import { installNativeContextMenuSuppression } from '../../lib/native-context-me
 import type { Issue } from '../../types/issue';
 import { TaskBoard } from './task-board';
 import type { TaskTableActions } from './task-menu-model';
-import { TaskTable } from './task-table';
+import { TaskList } from './task-list';
 
 const SAMPLE_ISSUES: readonly Issue[] = [
   {
@@ -123,7 +123,7 @@ describe('Tasks context & dropdown actions', () => {
     }
   });
 
-  test('TaskTable opens context menu on right-click of a valid tr row without selecting', async () => {
+  test('TaskList opens context menu on right-click of a task row without selecting', async () => {
     const selected: string[] = [];
     const highlighted: string[] = [];
     const enqueued: string[] = [];
@@ -140,9 +140,10 @@ describe('Tasks context & dropdown actions', () => {
     document.body.appendChild(host);
     const dispose = render(
       () => (
-        <TaskTable
+        <TaskList
           issues={SAMPLE_ISSUES}
-          readyIds={new Set(['f-100'])}
+          laneOf={() => 'ready'}
+          onSetPriority={() => {}}
           hasBoard={true}
           selectedId={null}
           onSelect={(id) => selected.push(id)}
@@ -155,7 +156,7 @@ describe('Tasks context & dropdown actions', () => {
     const uninstallSuppression = installNativeContextMenuSuppression();
 
     try {
-      const row = host.querySelector('tbody > tr#task-row-f-100');
+      const row = host.querySelector('#task-row-f-100');
       expect(row).not.toBeNull();
 
       const event = new MouseEvent('contextmenu', {
@@ -180,6 +181,53 @@ describe('Tasks context & dropdown actions', () => {
       host.remove();
       cleanupMenuPortals();
       uninstallSuppression();
+    }
+  });
+
+  test('TaskBoard supports J/K highlight movement and Enter selection', () => {
+    const selected: string[] = [];
+    const highlighted: string[] = [];
+    const issues: readonly Issue[] = [
+      ...SAMPLE_ISSUES,
+      { id: 'f-101', title: 'Second task', status: 'open', priority: 2, kind: 'task' },
+    ];
+    const actions: TaskTableActions = {
+      onClaim: () => {},
+      onUnclaim: () => {},
+      onEnqueue: () => {},
+      onOpenRoot: () => {},
+      onTransition: () => {},
+      onClose: () => {},
+    };
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <TaskBoard
+          issues={issues}
+          readyIds={new Set(['f-100', 'f-101'])}
+          queuedIds={new Set()}
+          hasBoard={true}
+          selectedId="f-100"
+          onSelect={(id) => selected.push(id)}
+          onHighlight={(id) => highlighted.push(id)}
+          actions={actions}
+        />
+      ),
+      host,
+    );
+
+    try {
+      const boardContainer = host.firstElementChild as HTMLElement | null;
+      expect(boardContainer).not.toBeNull();
+      boardContainer?.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }));
+      boardContainer?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(highlighted).toEqual(['f-101']);
+      expect(selected).toEqual(['f-100']);
+    } finally {
+      dispose();
+      host.remove();
     }
   });
 });

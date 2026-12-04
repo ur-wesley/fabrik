@@ -4,32 +4,37 @@
  * tonal status board — backed 1:1 by `.fabrik/issues.db`.
  */
 
-import { Show, type JSX } from 'solid-js';
+import { Show, splitProps, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
-import { IssueDetailPanel } from '../board/issue-detail-modal';
-import { CreateIssuePanel } from '../board/create-issue-modal';
-import { TaskTable } from './task-table';
+import { IssueDetailPanel } from '../../components/issues/issue-detail-modal';
+import { CreateIssuePanel } from '../../components/issues/create-issue-modal';
+import { TaskList } from './task-list';
 import { TaskBoard } from './task-board';
 import { TasksToolbar } from './tasks-toolbar';
 import { useTasksController } from './use-tasks-controller';
 import { Kbd } from '../../components/ui/kbd';
 
-export function TasksView(): JSX.Element {
-  const ctrl = useTasksController();
+export interface TasksViewProps {
+  readonly projectId?: string;
+  readonly boardId?: string;
+}
+
+export function TasksView(props: TasksViewProps): JSX.Element {
+  const [local] = splitProps(props, ['projectId', 'boardId']);
+  const ctrl = useTasksController(local);
 
   return (
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-base">
       <TasksToolbar
         count={ctrl.filtered().length}
-        statusFilter={ctrl.statusFilter()}
-        tierFilter={ctrl.tierFilter()}
+        filters={ctrl.filters()}
+        allLabels={ctrl.allLabels()}
         searchQuery={ctrl.searchQuery()}
         view={ctrl.view()}
         hasBoard={ctrl.boardCtx() !== null}
         loading={ctrl.loading()}
-        onStatusChange={ctrl.setStatusFilter}
-        onTierChange={ctrl.setTierFilter}
+        onFiltersChange={ctrl.setFilters}
         onSearchChange={(q) => ctrl.actions.setSearchQuery(q)}
         onRefresh={() => void ctrl.fetchAll(true)}
         onViewChange={ctrl.setView}
@@ -94,9 +99,11 @@ export function TasksView(): JSX.Element {
             />
           }
         >
-          <TaskTable
+          <TaskList
             issues={ctrl.filtered()}
-            readyIds={ctrl.readyIds()}
+            laneOf={ctrl.laneOf}
+            onSetPriority={ctrl.handleSetPriority}
+            onQuickCreate={ctrl.handleQuickCreate}
             hasBoard={ctrl.boardCtx() !== null}
             latestJobByIssueId={ctrl.latestJobByIssueId()}
             thoughtsByIssueId={ctrl.thoughtsByIssueId()}

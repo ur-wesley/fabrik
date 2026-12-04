@@ -1,4 +1,4 @@
-import { For, Show, splitProps, type JSX } from 'solid-js';
+import { For, onCleanup, Show, splitProps, type JSX } from 'solid-js';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
@@ -10,6 +10,7 @@ import {
   type FlowNodePosition,
   type WorkflowStepStatus,
 } from '../../types/flow';
+import { FlowIcon } from './flow-icon';
 import { FlowNodeContextMenu } from './flow-node-context-menu';
 
 export interface FlowCardProps {
@@ -25,6 +26,7 @@ export interface FlowCardProps {
   readonly tokenLabel?: string;
   readonly onSelect?: (id: string) => void;
   readonly onInspect?: (id: string) => void;
+  readonly onTestFire?: (id: string) => void;
   readonly onDuplicate?: (id: string) => void;
   readonly onDisconnect?: (id: string) => void;
   readonly onCopyId?: (id: string) => void;
@@ -60,6 +62,46 @@ function portDotClass(port: string): string {
 
 function summarizeNodeConfig(node: FlowNode): string {
   const cfg = node.config;
+  if (node.kind === 'trigger.manual') {
+    const inputs = Array.isArray(cfg?.inputs) ? cfg.inputs.length : 0;
+    return inputs > 0 ? `Manual dispatch · ${inputs} input(s)` : 'Manual dispatch';
+  }
+  if (node.kind === 'trigger.git_hook' || node.kind === 'trigger.git_diff') {
+    const evs = Array.isArray(cfg?.events)
+      ? cfg.events.filter((x): x is string => typeof x === 'string')
+      : [];
+    const branches = Array.isArray(cfg?.branches)
+      ? cfg.branches.filter((x): x is string => typeof x === 'string')
+      : [];
+    const parts: string[] = [evs.length > 0 ? evs.join(', ') : 'git hook'];
+    if (branches.length > 0) parts.push(branches.join(', '));
+    if (cfg?.blocking === true) parts.push('blocking');
+    return parts.join(' · ');
+  }
+  if (node.kind === 'trigger.file_watch') {
+    const paths = Array.isArray(cfg?.paths)
+      ? cfg.paths.filter((x): x is string => typeof x === 'string')
+      : [];
+    const ms = typeof cfg?.debounce_ms === 'number' ? cfg.debounce_ms : 1500;
+    return `watch: ${paths.length > 0 ? paths.join(', ') : '**'} · ${ms}ms`;
+  }
+  if (node.kind === 'trigger.schedule') {
+    const cron = typeof cfg?.cron === 'string' && cfg.cron ? cfg.cron : '* * * * *';
+    return `cron: ${cron}`;
+  }
+  if (node.kind === 'trigger.webhook_event') {
+    const path = typeof cfg?.path === 'string' && cfg.path ? cfg.path : '/hooks/…';
+    const methods = Array.isArray(cfg?.methods)
+      ? cfg.methods.filter((x): x is string => typeof x === 'string')
+      : ['POST'];
+    return `${methods.join('/')} ${path}`;
+  }
+  if (node.kind === 'trigger.fabrik_event') {
+    const evs = Array.isArray(cfg?.events)
+      ? cfg.events.filter((x): x is string => typeof x === 'string')
+      : [];
+    return evs.length > 0 ? evs.join(', ') : 'Fabrik event';
+  }
   if (!cfg) return '';
   if (node.kind === 'control.quality_gate') {
     if (cfg.mode === 'git_hygiene') return 'Git diff & secret hygiene scan';
@@ -84,6 +126,14 @@ function summarizeNodeConfig(node: FlowNode): string {
   return '';
 }
 
+function executionBadges(node: FlowNode): readonly string[] {
+  const out: string[] = [];
+  if (node.if?.trim()) out.push(`if: ${node.if.trim()}`);
+  if (node.continue_on_error) out.push('continue-on-error');
+  if (node.timeout_sec && node.timeout_sec > 0) out.push(`${node.timeout_sec}s`);
+  return out;
+}
+
 export function FlowCard(props: FlowCardProps): JSX.Element {
   const [local] = splitProps(props, [
     'node',
@@ -98,6 +148,7 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
     'tokenLabel',
     'onSelect',
     'onInspect',
+    'onTestFire',
     'onDuplicate',
     'onDisconnect',
     'onCopyId',
@@ -108,13 +159,21 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
     'onCompleteWire',
   ]);
   const ports = () => portsForKind(local.node.kind);
+  const isTrigger = () => local.node.kind.startsWith('trigger.');
+  const execChips = () => executionBadges(local.node);
   const summaryText = (): string => {
-    const explicit = local.node.description?.trim();
-    if (explicit) return explicit;
     const cfgSummary = summarizeNodeConfig(local.node);
+    const explicit = local.node.description?.trim();
+    if (isTrigger() && cfgSummary) return cfgSummary;
+    if (explicit) return explicit;
     if (cfgSummary) return cfgSummary;
     return local.fallbackDescription?.trim() ?? '';
   };
+
+  let cleanupCardDrag: (() => void) | undefined;
+  onCleanup(() => {
+    cleanupCardDrag?.();
+  });
 
   function handlePointerDown(e: PointerEvent): void {
     if (e.button !== 0) {
@@ -129,6 +188,7 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
     if (!local.onMove) {
       return;
     }
+    cleanupCardDrag?.();
     const startX = e.clientX;
     const startY = e.clientY;
     const origX = local.node.position.x;
@@ -146,13 +206,21 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
       local.onMove?.(local.node.id, { x: snap(origX + dx), y: snap(origY + dy) });
     };
 
-    const onPointerUp = (): void => {
+    const stopDrag = (): void => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
+      window.removeEventListener('blur', stopDrag);
+      if (cleanupCardDrag === stopDrag) {
+        cleanupCardDrag = undefined;
+      }
     };
+    cleanupCardDrag = stopDrag;
 
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
   }
 
   return (
@@ -165,6 +233,7 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
         aria-label={local.node.title || local.node.id}
         class={cn(
           'group absolute w-56 cursor-grab select-none rounded-card border border-card-line bg-card p-3 text-left shadow-xs transition-shadow active:cursor-grabbing',
+          isTrigger() ? 'border-l-2 border-l-accent' : undefined,
           local.selected ? 'ring-2 ring-accent' : undefined,
           local.status ? statusRing[local.status] : undefined,
         )}
@@ -207,7 +276,9 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1 text-meta font-medium">
               <Show when={local.icon}>
-                {(ic) => <span class={cn(ic(), 'size-3.5 shrink-0')} aria-hidden="true" />}
+                {(ic) => (
+                  <FlowIcon kind={local.node.kind} iconClass={ic()} class="size-3.5 shrink-0" />
+                )}
               </Show>
               <span class="truncate">{local.node.kind}</span>
             </div>
@@ -282,6 +353,18 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
           </div>
         </Show>
 
+        <Show when={execChips().length > 0}>
+          <div class="mt-1.5 flex flex-wrap gap-1">
+            <For each={execChips()}>
+              {(chip) => (
+                <span class="rounded-pill border border-line bg-panel px-1.5 text-code text-muted">
+                  {chip}
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+
         <Show when={local.tokenLabel}>
           <div class="mt-1 text-meta tabular-nums tnum">{local.tokenLabel}</div>
         </Show>
@@ -319,9 +402,11 @@ export function FlowCard(props: FlowCardProps): JSX.Element {
       </ContextMenuTrigger>
       <FlowNodeContextMenu
         nodeId={local.node.id}
+        isTrigger={isTrigger()}
         outputs={ports().outputs}
         connectedEdgeCount={local.connectedEdgeCount ?? 0}
         onInspect={local.onInspect}
+        onTestFire={local.onTestFire}
         onDuplicate={local.onDuplicate}
         onBeginClickWire={local.onBeginClickWire}
         onDisconnect={local.onDisconnect}

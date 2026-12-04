@@ -3,6 +3,7 @@ import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
+import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
 import { Button } from '../../components/ui/button';
 import { runStatusTone, toneDotClass } from '../../lib/status-tone';
@@ -13,6 +14,7 @@ import {
   resolveQueueJobTitle,
   shortModelLabel,
 } from './queue-progress';
+import { TrackerBatchContextMenu, TrackerJobContextMenu } from './tracker-context-menu';
 import { resolveJobDependencyState, type TrackerRunGroup } from './tracker-model';
 import { EmptyState } from '../../components/ui/empty-state';
 
@@ -127,161 +129,178 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
     };
 
     return (
-      <li>
-        <div
-          role="button"
-          tabindex={0}
-          aria-label={`Select ${title()}`}
-          draggable={allowReorder && job.status === 'queued'}
-          onClick={() => local.onSelect(job.id)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              local.onSelect(job.id);
-            }
-          }}
-          onDragStart={(event) => {
-            if (!allowReorder || job.status !== 'queued') {
-              return;
-            }
-            setDragId(job.id);
-            event.dataTransfer?.setData('text/plain', job.id);
-          }}
-          onDragOver={(event) => {
-            if (allowReorder && dragId() !== null && job.status === 'queued') {
-              event.preventDefault();
-            }
-          }}
-          onDrop={() => {
-            const source = dragId();
-            setDragId(null);
-            if (allowReorder && source !== null && source !== job.id) {
-              local.onDropStandalone(source, job.id);
-            }
-          }}
-          class={cn(
-            'flex cursor-pointer items-center gap-2 border-l-2 px-2.5 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
-            rowStateClass(job),
-          )}
-        >
-          <span
-            class={cn('size-2 shrink-0 rounded-pill', statusDot(job.status))}
-            aria-hidden="true"
-          />
-          <span class="min-w-0 flex-1">
-            <span class="flex items-center gap-1.5">
+      <ContextMenuRoot>
+        <ContextMenuTrigger as="li">
+          <div
+            role="button"
+            tabindex={0}
+            aria-label={`Select ${title()}`}
+            draggable={allowReorder && job.status === 'queued'}
+            onClick={() => local.onSelect(job.id)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                local.onSelect(job.id);
+              }
+            }}
+            onDragStart={(event) => {
+              if (!allowReorder || job.status !== 'queued') {
+                return;
+              }
+              setDragId(job.id);
+              event.dataTransfer?.setData('text/plain', job.id);
+            }}
+            onDragOver={(event) => {
+              if (allowReorder && dragId() !== null && job.status === 'queued') {
+                event.preventDefault();
+              }
+            }}
+            onDrop={() => {
+              const source = dragId();
+              setDragId(null);
+              if (allowReorder && source !== null && source !== job.id) {
+                local.onDropStandalone(source, job.id);
+              }
+            }}
+            class={cn(
+              'flex cursor-pointer items-center gap-2 border-l-2 px-2.5 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+              rowStateClass(job),
+            )}
+          >
+            <span
+              class={cn('size-2 shrink-0 rounded-pill', statusDot(job.status))}
+              aria-hidden="true"
+            />
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center gap-1.5">
+                <TruncateTooltip
+                  title={title()}
+                  triggerClass="min-w-0 flex-1 truncate text-body-strong text-fg"
+                >
+                  {title()}
+                </TruncateTooltip>
+                <Show when={(job.isolation ?? '') === 'worktree'}>
+                  <span class="shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
+                    wt
+                  </span>
+                </Show>
+                <Show when={(job.run_id ?? '') !== ''}>
+                  <span class="tnum shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
+                    W{job.wave ?? 0}
+                  </span>
+                </Show>
+                <Show when={phase() !== ''}>
+                  <span class="shrink-0 rounded-pill border border-accent/30 bg-accent-bg px-1.5 py-px text-dense text-accent-text">
+                    {phase()}
+                  </span>
+                </Show>
+              </span>
               <TruncateTooltip
-                title={title()}
-                triggerClass="min-w-0 flex-1 truncate text-body-strong text-fg"
+                title={`${job.kind} · ${job.provider || 'opencode'} · ${shortModelLabel(job.model)} · ${formatTokenCount(liveTotalTokens(job))} tok${elapsed() !== '' ? ` · ${elapsed()}` : ''}`}
+                triggerClass="tnum block truncate text-code text-muted"
               >
-                {title()}
+                {job.kind} · {job.provider || 'opencode'} · {shortModelLabel(job.model)} ·{' '}
+                {formatTokenCount(liveTotalTokens(job))} tok
+                <Show when={elapsed() !== ''}>
+                  <span> · {elapsed()}</span>
+                </Show>
               </TruncateTooltip>
-              <Show when={(job.isolation ?? '') === 'worktree'}>
-                <span class="shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
-                  wt
-                </span>
-              </Show>
-              <Show when={(job.run_id ?? '') !== ''}>
-                <span class="tnum shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
-                  W{job.wave ?? 0}
-                </span>
-              </Show>
-              <Show when={phase() !== ''}>
-                <span class="shrink-0 rounded-pill border border-accent/30 bg-accent-bg px-1.5 py-px text-dense text-accent-text">
-                  {phase()}
-                </span>
+              <Show when={blockerSummary() !== ''}>
+                <TruncateTooltip
+                  title={blockerSummary()}
+                  triggerClass={cn(
+                    'block truncate text-body',
+                    depState().isBlockedFailure ? 'text-danger' : 'text-warning',
+                  )}
+                >
+                  ↳ {blockerSummary()}
+                </TruncateTooltip>
               </Show>
             </span>
-            <TruncateTooltip
-              title={`${job.kind} · ${job.provider || 'opencode'} · ${shortModelLabel(job.model)} · ${formatTokenCount(liveTotalTokens(job))} tok${elapsed() !== '' ? ` · ${elapsed()}` : ''}`}
-              triggerClass="tnum block truncate text-code text-muted"
-            >
-              {job.kind} · {job.provider || 'opencode'} · {shortModelLabel(job.model)} ·{' '}
-              {formatTokenCount(liveTotalTokens(job))} tok
-              <Show when={elapsed() !== ''}>
-                <span> · {elapsed()}</span>
+            <span class="flex shrink-0 items-center">
+              <Show when={allowReorder}>
+                <IconButton
+                  icon="i-mdi-chevron-up"
+                  label={`Move ${job.id} up`}
+                  disabled={job.status !== 'queued' || local.busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onMoveStandalone(job.id, -1);
+                  }}
+                />
+                <IconButton
+                  icon="i-mdi-chevron-down"
+                  label={`Move ${job.id} down`}
+                  disabled={job.status !== 'queued' || local.busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onMoveStandalone(job.id, 1);
+                  }}
+                />
               </Show>
-            </TruncateTooltip>
-            <Show when={blockerSummary() !== ''}>
-              <TruncateTooltip
-                title={blockerSummary()}
-                triggerClass={cn(
-                  'block truncate text-body',
-                  depState().isBlockedFailure ? 'text-danger' : 'text-warning',
-                )}
+              <Show when={(job.thought_id ?? '') !== ''}>
+                <IconButton
+                  icon="i-mdi-chat-outline"
+                  label={`Open chat for ${job.id}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onOpenChat?.(job);
+                  }}
+                />
+              </Show>
+              <Show when={job.status === 'running' || job.status === 'queued'}>
+                <IconButton
+                  icon="i-mdi-close"
+                  label={`Cancel ${job.id}`}
+                  variant="danger"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onCancel(job.id);
+                  }}
+                />
+              </Show>
+              <Show
+                when={
+                  job.status === 'failed' || job.status === 'cancelled' || job.status === 'done'
+                }
               >
-                ↳ {blockerSummary()}
-              </TruncateTooltip>
-            </Show>
-          </span>
-          <span class="flex shrink-0 items-center">
-            <Show when={allowReorder}>
-              <IconButton
-                icon="i-mdi-chevron-up"
-                label={`Move ${job.id} up`}
-                disabled={job.status !== 'queued' || local.busy}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onMoveStandalone(job.id, -1);
-                }}
-              />
-              <IconButton
-                icon="i-mdi-chevron-down"
-                label={`Move ${job.id} down`}
-                disabled={job.status !== 'queued' || local.busy}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onMoveStandalone(job.id, 1);
-                }}
-              />
-            </Show>
-            <Show when={(job.thought_id ?? '') !== ''}>
-              <IconButton
-                icon="i-mdi-chat-outline"
-                label={`Open chat for ${job.id}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onOpenChat?.(job);
-                }}
-              />
-            </Show>
-            <Show when={job.status === 'running' || job.status === 'queued'}>
-              <IconButton
-                icon="i-mdi-close"
-                label={`Cancel ${job.id}`}
-                variant="danger"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onCancel(job.id);
-                }}
-              />
-            </Show>
-            <Show
-              when={job.status === 'failed' || job.status === 'cancelled' || job.status === 'done'}
-            >
-              <IconButton
-                icon="i-mdi-refresh"
-                label={job.status === 'done' ? 'Re-run job' : 'Retry from this step'}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onRetryJob(job);
-                }}
-              />
-            </Show>
-            <Show when={job.status !== 'running' && job.status !== 'queued'}>
-              <IconButton
-                icon="i-mdi-trash-can-outline"
-                label={`Remove ${job.id}`}
-                variant="danger"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  local.onDelete(job.id);
-                }}
-              />
-            </Show>
-          </span>
-        </div>
-      </li>
+                <IconButton
+                  icon="i-mdi-refresh"
+                  label={job.status === 'done' ? 'Re-run job' : 'Retry from this step'}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onRetryJob(job);
+                  }}
+                />
+              </Show>
+              <Show when={job.status !== 'running' && job.status !== 'queued'}>
+                <IconButton
+                  icon="i-mdi-trash-can-outline"
+                  label={`Remove ${job.id}`}
+                  variant="danger"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    local.onDelete(job.id);
+                  }}
+                />
+              </Show>
+            </span>
+          </div>
+        </ContextMenuTrigger>
+        <TrackerJobContextMenu
+          status={job.status}
+          allowReorder={allowReorder}
+          busy={local.busy}
+          hasThoughtChat={(job.thought_id ?? '') !== '' && local.onOpenChat !== undefined}
+          onOpen={() => local.onSelect(job.id)}
+          onOpenChat={() => local.onOpenChat?.(job)}
+          onMoveUp={() => local.onMoveStandalone(job.id, -1)}
+          onMoveDown={() => local.onMoveStandalone(job.id, 1)}
+          onCancel={() => local.onCancel(job.id)}
+          onRetry={() => local.onRetryJob(job)}
+          onRemove={() => local.onDelete(job.id)}
+        />
+      </ContextMenuRoot>
     );
   };
 
@@ -297,50 +316,64 @@ export function SequentialQueuePane(props: SequentialQueuePaneProps): JSX.Elemen
               const collapsed = () => collapsedRuns().has(batch.runId);
               return (
                 <section aria-label={`Batch ${batch.runId}`} class="flex flex-col">
-                  <div class="flex items-center gap-1.5 bg-panel/30 px-2.5 py-1.5">
-                    <RowButton
-                      onClick={() => toggleRun(batch.runId)}
-                      aria-label={`Toggle batch ${batch.runId}`}
-                      class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                  <ContextMenuRoot>
+                    <ContextMenuTrigger
+                      as="div"
+                      class="flex items-center gap-1.5 bg-panel/30 px-2.5 py-1.5"
                     >
-                      <span
-                        class={cn(
-                          'size-3.5 shrink-0 text-muted',
-                          collapsed() ? 'i-mdi-chevron-right' : 'i-mdi-chevron-down',
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span class="truncate text-code font-medium text-fg">{batch.runId}</span>
-                      <span class="tnum shrink-0 text-code text-muted">
-                        {batch.doneCount}/{batch.jobs.length}
-                      </span>
-                    </RowButton>
-                    <FastTip label={batch.superseded ? 'Batch retried' : `Batch ${batch.status}`}>
-                      <Badge
-                        variant={batch.superseded ? 'neutral' : runStatusVariant(batch.status)}
-                        class="shrink-0"
+                      <RowButton
+                        onClick={() => toggleRun(batch.runId)}
+                        aria-label={`Toggle batch ${batch.runId}`}
+                        class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                       >
-                        {batch.superseded ? 'retried' : batch.status}
-                      </Badge>
-                    </FastTip>
-                    <Show when={batch.hasRetryable}>
-                      <FastTip label="Retry failed steps in batch" disabled={local.busy}>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={local.busy}
-                          onClick={() => local.onRetryRun(batch.runId)}
-                          class="h-6 px-1.5 text-body"
+                        <span
+                          class={cn(
+                            'size-3.5 shrink-0 text-muted',
+                            collapsed() ? 'i-mdi-chevron-right' : 'i-mdi-chevron-down',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span class="truncate text-code font-medium text-fg">{batch.runId}</span>
+                        <span class="tnum shrink-0 text-code text-muted">
+                          {batch.doneCount}/{batch.jobs.length}
+                        </span>
+                      </RowButton>
+                      <FastTip label={batch.superseded ? 'Batch retried' : `Batch ${batch.status}`}>
+                        <Badge
+                          variant={batch.superseded ? 'neutral' : runStatusVariant(batch.status)}
+                          class="shrink-0"
                         >
-                          <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-                          <span>Retry</span>
-                        </Button>
+                          {batch.superseded ? 'retried' : batch.status}
+                        </Badge>
                       </FastTip>
-                    </Show>
-                  </div>
+                      <Show when={batch.hasRetryable}>
+                        <FastTip label="Retry failed steps in batch" disabled={local.busy}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={local.busy}
+                            onClick={() => local.onRetryRun(batch.runId)}
+                            class="h-6 px-1.5 text-body"
+                          >
+                            <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
+                            <span>Retry</span>
+                          </Button>
+                        </FastTip>
+                      </Show>
+                    </ContextMenuTrigger>
+                    <TrackerBatchContextMenu
+                      collapsed={collapsed()}
+                      hasRetryable={batch.hasRetryable}
+                      busy={local.busy}
+                      onToggleCollapse={() => toggleRun(batch.runId)}
+                      onRetryFailed={() => local.onRetryRun(batch.runId)}
+                    />
+                  </ContextMenuRoot>
                   <Show when={!collapsed()}>
                     <ul class="flex flex-col divide-y divide-card-line/60 border-t border-card-line/60">
-                      <For each={batch.jobs}>{(job) => renderJobRow(job, false)}</For>
+                      <For each={batch.jobs}>
+                        {(job) => renderJobRow(job, batch.queuedCount > 1)}
+                      </For>
                     </ul>
                   </Show>
                 </section>
