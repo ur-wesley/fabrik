@@ -24,6 +24,8 @@ services:
       TS_STATE_DIR: /var/lib/tailscale
       TS_USERSPACE: "false"
       TS_AUTH_ONCE: "true"
+      # Keep MagicDNS from overriding Docker's embedded 127.0.0.11 resolver.
+      TS_ACCEPT_DNS: ${TS_ACCEPT_DNS:-false}
     volumes:
       - tailscale-state:/var/lib/tailscale
     devices:
@@ -46,7 +48,11 @@ services:
         ALLOW_PARTIAL_PROVIDERS: ${ALLOW_PARTIAL_PROVIDERS:-0}
     restart: unless-stopped
     depends_on:
-      - tailscale
+      tailscale:
+        condition: service_started
+        # Restart fabrik-sandbox into the fresh network namespace whenever the
+        # Tailscale sidecar restarts, so it cannot stay on a dead netns.
+        restart: true
     network_mode: "service:tailscale"
     environment:
       FABRIK_SANDBOX: "1"
@@ -68,7 +74,9 @@ services:
       - fabrik-home:/home/fabrik
       - fabrik-workspace:/workspace
     healthcheck:
-      test: ["CMD", "fabrik-server", "status"]
+      # Healthy only when the engine is really running (not "not running") AND a
+      # non-loopback interface exists, which fails on a dead Tailscale netns.
+      test: ["CMD-SHELL", "fabrik-server status | grep -q 'Engine: *running' && ip -4 -o addr show | awk '$$2 != \"lo\" { found=1 } END { exit(found ? 0 : 1) }'"]
       interval: 30s
       timeout: 10s
       retries: 5

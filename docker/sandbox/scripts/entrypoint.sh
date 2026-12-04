@@ -32,16 +32,24 @@ ensure_dirs() {
 	done
 }
 
-# Seed provider binaries only when missing, so a binary the user upgraded inside
-# the persistent volume is never overwritten by the image copy.
+# Seed provider binaries as symlinks only when missing, so startup is instant, the
+# persistent volume never duplicates the image's ~1 GB of binaries, and a binary the
+# user upgraded inside the volume is never overwritten by the image copy. Symlinks
+# also keep realpath intact for wrappers like cursor-agent.
 seed_providers() {
 	[ -d "${PROVIDERS_BIN}" ] || return 0
 	for bin in claude opencode cursor-agent agy; do
 		src="${PROVIDERS_BIN}/${bin}"
 		dst="${LOCAL_BIN}/${bin}"
-		if [ -x "${src}" ] && [ ! -e "${dst}" ]; then
-			cp -f "${src}" "${dst}" 2>/dev/null || true
-			chmod 0755 "${dst}" 2>/dev/null || true
+		[ -x "${src}" ] || continue
+		if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+			ln -s "${src}" "${dst}" 2>/dev/null || true
+		elif [ -f "${dst}" ] && [ ! -L "${dst}" ] && [ "${bin}" = "cursor-agent" ]; then
+			# Self-heal a volume seeded by an older image that copied only the
+			# cursor-agent wrapper without its node/index.js companions.
+			if ! "${dst}" --version >/dev/null 2>&1; then
+				ln -sf "${src}" "${dst}" 2>/dev/null || true
+			fi
 		fi
 	done
 }

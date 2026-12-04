@@ -733,15 +733,26 @@ func detectAutoAddr(ctx context.Context) (string, error) {
 	return detectAutoListenIP()
 }
 
-// detectPrimaryPrivateIPv4 returns the first allowed non-loopback IPv4 address of an up interface,
-// falling back to loopback when nothing else is bound. This is container-safe: a bridge network's
-// RFC1918 address is chosen there.
+// tailscaleCGNATNet is Tailscale's IPv4 CGNAT range. --addr auto prefers it over RFC1918
+// addresses because a Tailscale sidecar shares this network namespace but ships no tailscale
+// CLI, and its tailscale0 interface may be listed after the Docker bridge.
+var tailscaleCGNATNet = func() *net.IPNet {
+	_, n, err := net.ParseCIDR("100.64.0.0/10")
+	if err != nil {
+		panic(err)
+	}
+	return n
+}()
+
+// detectPrimaryPrivateIPv4 collects the IPv4 addresses of every up interface and ranks them with
+// pickPrimaryPrivateIPv4. This is container-safe: a Tailscale CGNAT address wins over a Docker
+// bridge's RFC1918 address even when the bridge interface comes first.
 func detectPrimaryPrivateIPv4() (string, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return "", fmt.Errorf("list interfaces: %w", err)
 	}
-	loopback := ""
+	var ips []net.IP
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 {
 			continue
@@ -751,27 +762,43 @@ func detectPrimaryPrivateIPv4() (string, error) {
 			continue
 		}
 		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok {
-				continue
+			if ipNet, ok := a.(*net.IPNet); ok {
+				ips = append(ips, ipNet.IP)
 			}
-			ip4 := ipNet.IP.To4()
-			if ip4 == nil || !remoteserver.AllowedIP(ip4) {
-				continue
-			}
-			if ip4.IsLoopback() {
-				if loopback == "" {
-					loopback = ip4.String()
-				}
-				continue
-			}
-			return ip4.String(), nil
 		}
 	}
-	if loopback != "" {
-		return loopback, nil
+	return pickPrimaryPrivateIPv4(ips)
+}
+
+// pickPrimaryPrivateIPv4 ranks allowed IPv4 addresses for --addr auto: a Tailscale CGNAT address
+// first, then any other non-loopback private IPv4, then loopback as the last resort. The ranking is
+// independent of slice order.
+func pickPrimaryPrivateIPv4(ips []net.IP) (string, error) {
+	var other, loopback string
+	for _, ip := range ips {
+		ip4 := ip.To4()
+		if ip4 == nil || !remoteserver.AllowedIP(ip4) {
+			continue
+		}
+		switch {
+		case ip4.IsLoopback():
+			if loopback == "" {
+				loopback = ip4.String()
+			}
+		case tailscaleCGNATNet.Contains(ip4):
+			return ip4.String(), nil
+		case other == "":
+			other = ip4.String()
+		}
 	}
-	return "", errors.New("no private IPv4 address found")
+	switch {
+	case other != "":
+		return other, nil
+	case loopback != "":
+		return loopback, nil
+	default:
+		return "", errors.New("no private IPv4 address found")
+	}
 }
 
 // cmdProviders runs the provider management subcommands.

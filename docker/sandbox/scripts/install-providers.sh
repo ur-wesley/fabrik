@@ -51,11 +51,23 @@ run_installer() {
 		bash -c "curl -fsSL '${url}' | bash" >/dev/null 2>&1; then
 		found="$(find_bin "${bin}" "${home}")"
 		if [ -n "${found}" ]; then
-			cp -Lf "${found}" "${PROVIDERS_BIN}/${bin}"
-			chmod 0755 "${PROVIDERS_BIN}/${bin}"
-			version="$("${PROVIDERS_BIN}/${bin}" --version 2>/dev/null | head -n 1 || true)"
-			[ -n "${version}" ] || version="installed"
-			printf 'ok       %s (%s)\n' "${PROVIDERS_BIN}/${bin}" "${version}"
+			real="$(realpath "${found}")"
+			real_dir="$(dirname "${real}")"
+			# A provider like cursor-agent is a shell wrapper that runs
+			# "$SCRIPT_DIR/node" "$SCRIPT_DIR/index.js". Copying only the wrapper
+			# breaks it, so stage the whole package directory and symlink the bin.
+			if [ -f "${real_dir}/index.js" ] || [ -x "${real_dir}/node" ] || is_script "${real}"; then
+				pkg="${PROVIDERS_ROOT}/pkg/${name}"
+				rm -rf "${pkg}" "${PROVIDERS_BIN}/${bin}"
+				mkdir -p "${PROVIDERS_ROOT}/pkg"
+				cp -a "${real_dir}" "${pkg}"
+				ln -s "../pkg/${name}/$(basename "${real}")" "${PROVIDERS_BIN}/${bin}"
+				printf 'ok       %s -> %s (package)\n' "${PROVIDERS_BIN}/${bin}" "${pkg}"
+			else
+				cp -Lf "${real}" "${PROVIDERS_BIN}/${bin}"
+				chmod 0755 "${PROVIDERS_BIN}/${bin}"
+				printf 'ok       %s (binary)\n' "${PROVIDERS_BIN}/${bin}"
+			fi
 			return 0
 		fi
 		printf 'failed   installer succeeded but %s was not found under %s\n' "${bin}" "${home}"
@@ -66,14 +78,34 @@ run_installer() {
 	return 1
 }
 
+is_script() {
+	# is_script PATH: true when PATH starts with a #! interpreter line.
+	[ -f "$1" ] || return 1
+	head -c 2 "$1" 2>/dev/null | grep -q '#!'
+}
+
 printf '%-12s %-8s %s\n' "PROVIDER" "STATUS" "BINARY"
 run_installer "opencode" "https://opencode.ai/v2/install" "opencode" || true
 run_installer "claude" "https://claude.ai/install.sh" "claude" || true
 run_installer "cursor" "https://cursor.com/install" "cursor-agent" || true
 run_installer "antigravity" "https://antigravity.google/cli/install.sh" "agy" || true
 
-# Drop empty staging homes; the binaries live in PROVIDERS_BIN.
+# Drop the staging homes BEFORE verification: a provider that still needs files from
+# its install home (like cursor-agent needing its node/index.js companions) must fail
+# here so a broken image never ships as healthy.
 rm -rf "${PROVIDERS_ROOT}/home"
+
+printf '%-12s %-8s %s\n' "PROVIDER" "VERIFY" "BINARY"
+for bin in claude opencode cursor-agent agy; do
+	[ -e "${PROVIDERS_BIN}/${bin}" ] || [ -L "${PROVIDERS_BIN}/${bin}" ] || continue
+	if "${PROVIDERS_BIN}/${bin}" --version >/dev/null 2>&1; then
+		version="$("${PROVIDERS_BIN}/${bin}" --version 2>/dev/null | head -n 1 || true)"
+		printf '%-12s %-8s %s\n' "${bin}" "ok" "${version:-installed}"
+	else
+		printf '%-12s %-8s %s\n' "${bin}" "failed" "--version exited non-zero after staging homes were removed" >&2
+		failures=$((failures + 1))
+	fi
+done
 
 if [ "${failures}" -ne 0 ]; then
 	if [ "${ALLOW_PARTIAL_PROVIDERS}" = "1" ]; then

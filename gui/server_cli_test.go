@@ -896,3 +896,51 @@ func freeTCPPort(t *testing.T) int {
 	_ = ln.Close()
 	return port
 }
+
+func TestPickPrimaryPrivateIPv4PrefersTailscaleRegardlessOfOrder(t *testing.T) {
+	tailscale := net.ParseIP("100.101.42.7")
+	bridge := net.ParseIP("172.22.0.2")
+	for name, ips := range map[string][]net.IP{
+		"bridge first":    {bridge, tailscale},
+		"tailscale first": {tailscale, bridge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := pickPrimaryPrivateIPv4(ips)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tailscale.String() {
+				t.Fatalf("pickPrimaryPrivateIPv4(%v) = %q, want Tailscale %q", ips, got, tailscale)
+			}
+		})
+	}
+}
+
+func TestPickPrimaryPrivateIPv4PrefersRFC1918OverLoopback(t *testing.T) {
+	got, err := pickPrimaryPrivateIPv4([]net.IP{
+		net.ParseIP("127.0.0.1"),
+		net.ParseIP("192.168.1.20"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "192.168.1.20" {
+		t.Fatalf("got %q, want 192.168.1.20", got)
+	}
+}
+
+func TestPickPrimaryPrivateIPv4FallsBackToLoopback(t *testing.T) {
+	got, err := pickPrimaryPrivateIPv4([]net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("8.8.8.8")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "127.0.0.1" {
+		t.Fatalf("got %q, want loopback 127.0.0.1", got)
+	}
+}
+
+func TestPickPrimaryPrivateIPv4ErrorsWithoutAllowedAddress(t *testing.T) {
+	if _, err := pickPrimaryPrivateIPv4([]net.IP{net.ParseIP("8.8.8.8"), nil}); err == nil {
+		t.Fatal("expected an error when no allowed IPv4 address is present")
+	}
+}
