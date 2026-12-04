@@ -1,10 +1,18 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { Events } from '@wailsio/runtime';
 import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { render } from 'solid-js/web';
+import type {
+  RepoBinaryContent,
+  RepoFileContent,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
 import { emptyNavTarget } from '../../lib/nav-history';
 import { emptyCanvasLink } from '../../types/canvas';
+import { api } from '../../lib/api';
+import { CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED } from '../../types/canvas';
 import { FileViewerDialog } from './file-viewer-dialog';
 import { VirtualizedCodeViewer } from './virtualized-code-viewer';
 
@@ -33,6 +41,7 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     dropDrawerOpen: false,
     commandPaletteOpen: false,
     fileViewerRef: null,
+    artifactViewerTarget: null,
     newRootTrigger: 0,
     navTarget: emptyNavTarget(),
     canGoBack: false,
@@ -74,6 +83,8 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     openEntity: noopAsync,
     openFileViewer: noop,
     closeFileViewer: noop,
+    openArtifactViewer: noop,
+    closeArtifactViewer: noop,
     openFileInExternalEditor: noopAsync,
     revealFileInExplorer: noopAsync,
     goBack: noop,
@@ -352,6 +363,163 @@ describe('VirtualizedCodeViewer', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+});
+
+function mockArtifactContent(): RepoFileContent {
+  return {
+    path: '/tmp/demo-plan.md',
+    abs_path: '/tmp/demo-plan.md',
+    exists: true,
+    is_dir: false,
+    size_bytes: 64,
+    language: 'Markdown',
+    mime_type: 'text/markdown',
+    preview_kind: 'markdown',
+    focus_line: 0,
+    focus_col: 0,
+    line_count: 5,
+    content: '# Demo Plan\n\nAgent workbench GUI.\n\n## Highlights\n',
+    binary: false,
+    truncated: false,
+  };
+}
+
+describe('FileViewerDialog artifact mode', () => {
+  test('opens an external artifact without a repo, badges it, and hides local actions', async () => {
+    const read = spyOn(api, 'canvasChatReadArtifact').mockImplementation(() =>
+      okAsync<RepoFileContent, Error>(mockArtifactContent()),
+    );
+    const readBinary = spyOn(api, 'canvasChatReadArtifactBinary').mockImplementation(() =>
+      okAsync<RepoBinaryContent, Error>({
+        path: '/tmp/demo-plan.md',
+        abs_path: '/tmp/demo-plan.md',
+        exists: true,
+        is_dir: false,
+        size_bytes: 0,
+        mime_type: 'text/markdown',
+        preview_kind: 'markdown',
+        data_base64: '',
+        too_large: false,
+      }),
+    );
+    const handlers = new Map<string, (payload: { data?: unknown }) => void>();
+    const onSpy = spyOn(Events, 'On').mockImplementation((name: string, cb: unknown) => {
+      handlers.set(name, cb as (payload: { data?: unknown }) => void);
+      return () => undefined;
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={createMockAppContext()}>
+          <FileViewerDialog
+            fileRef={null}
+            artifactTarget={{
+              sessionId: 'cas-art-1',
+              artifactId: 'cca-1',
+              title: 'Demo Plan',
+              path: '/tmp/demo-plan.md',
+              kind: 'plan',
+              scope: 'external',
+              revision: 2,
+            }}
+            repoPath={null}
+            onClose={() => undefined}
+            onRevealInExplorer={() => undefined}
+            onOpenInEditor={() => undefined}
+          />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    try {
+      const panel = await waitForSelector(document.body, '[data-testid="file-viewer-panel"]');
+      expect(panel).not.toBeNull();
+      // No repository is needed: the artifact loads through the session allowlist.
+      expect(read.mock.calls[0]).toEqual(['cas-art-1', 'cca-1']);
+      expect(readBinary.mock.calls.length).toBe(0);
+      await waitForSelector(panel, '.canvas-chat-prose');
+      expect(panel?.textContent).toContain('Demo Plan');
+      expect(panel?.textContent).toContain('Plan · v2');
+      expect(panel?.textContent).toContain('Highlights');
+      expect(panel?.querySelector('[data-testid="file-viewer-explorer-btn"]')).toBeNull();
+      expect(panel?.querySelector('[data-testid="file-viewer-editor-btn"]')).toBeNull();
+
+      // A matching session event reloads the open artifact; other sessions do not.
+      handlers.get(CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED)?.({ data: { session_id: 'cas-art-1' } });
+      await waitForSelector(panel, '.canvas-chat-prose');
+      const reload = async (): Promise<boolean> =>
+        read.mock.calls.length > 1 ? true : Promise.resolve(false);
+      let settled = false;
+      const deadline = Date.now() + 1500;
+      while (!settled && Date.now() < deadline) {
+        settled = await reload();
+        if (!settled) {
+          await flushUi(15);
+        }
+      }
+      expect(read.mock.calls.length).toBe(2);
+      handlers.get(CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED)?.({ data: { session_id: 'cas-other' } });
+      await flushUi(60);
+      expect(read.mock.calls.length).toBe(2);
+    } finally {
+      dispose();
+      await flushUi(20);
+      host.remove();
+      read.mockRestore();
+      readBinary.mockRestore();
+      onSpy.mockRestore();
+    }
+  });
+
+  test('shows Explorer and Code Editor for a repo-scope artifact', async () => {
+    const read = spyOn(api, 'canvasChatReadArtifact').mockImplementation(() =>
+      okAsync<RepoFileContent, Error>(mockArtifactContent()),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={createMockAppContext()}>
+          <FileViewerDialog
+            fileRef={null}
+            artifactTarget={{
+              sessionId: 'cas-art-1',
+              artifactId: 'cca-1',
+              title: '',
+              path: '.fabrik/specs/demo-plan.md',
+              kind: 'plan',
+              scope: 'repo',
+              revision: 1,
+            }}
+            repoPath="c:/Arbeit/fabrik"
+            onClose={() => undefined}
+            onRevealInExplorer={() => undefined}
+            onOpenInEditor={() => undefined}
+          />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    try {
+      const panel = await waitForSelector(document.body, '[data-testid="file-viewer-panel"]');
+      expect(panel).not.toBeNull();
+      await waitForSelector(panel, '.canvas-chat-prose');
+      expect(panel?.textContent).toContain('Plan');
+      expect(panel?.textContent).not.toContain('Plan · v1');
+      expect(panel?.querySelector('[data-testid="file-viewer-explorer-btn"]')).not.toBeNull();
+      expect(panel?.querySelector('[data-testid="file-viewer-editor-btn"]')).not.toBeNull();
+    } finally {
+      dispose();
+      await flushUi(20);
+      host.remove();
+      read.mockRestore();
     }
   });
 });

@@ -37,6 +37,7 @@ export type {
   CanvasArchiveThoughtResult,
   CanvasBoard,
   CanvasBranch,
+  CanvasChatArtifact,
   CanvasChatMessage,
   CanvasChatSend,
   CanvasDecision,
@@ -78,6 +79,7 @@ export type {
 };
 
 export type {
+  ArtifactEvent as CanvasArtifactEvent,
   PermissionRequest as CanvasPermissionRequest,
   QuestionField as CanvasQuestionField,
   QuestionOption as CanvasQuestionOption,

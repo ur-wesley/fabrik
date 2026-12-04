@@ -108,6 +108,14 @@ export function ListActiveSessions(): $CancellablePromise<$models.ActiveChatSess
     return $Call.ByID(1453562476);
 }
 
+/**
+ * ListArtifacts returns a session's recorded chat artifacts, most recently
+ * updated first.
+ */
+export function ListArtifacts(sessionID: string): $CancellablePromise<$models.CanvasChatArtifact[] | null> {
+    return $Call.ByID(1828119698, sessionID);
+}
+
 export function ListModels(provider: string): $CancellablePromise<$models.CanvasModel[] | null> {
     return $Call.ByID(1421602273, provider);
 }
@@ -121,6 +129,24 @@ export function ListQueue(sessionID: string): $CancellablePromise<$models.Canvas
 
 export function ListSessions(boardID: string): $CancellablePromise<$models.CanvasACPSession[] | null> {
     return $Call.ByID(2959228114, boardID);
+}
+
+/**
+ * ReadArtifact reads one session artifact via the session-scoped allowlist:
+ * only the exact canonical path recorded in canvas_chat_artifacts for this
+ * session can be opened, so artifact ids can never be used for path
+ * traversal.
+ */
+export function ReadArtifact(sessionID: string, artifactID: string): $CancellablePromise<$models.RepoFileContent | null> {
+    return $Call.ByID(941428569, sessionID, artifactID);
+}
+
+/**
+ * ReadArtifactBinary reads one binary session artifact (images, PDFs) via
+ * the same session-scoped allowlist as ReadArtifact.
+ */
+export function ReadArtifactBinary(sessionID: string, artifactID: string): $CancellablePromise<$models.RepoBinaryContent | null> {
+    return $Call.ByID(3017514296, sessionID, artifactID);
 }
 
 /**

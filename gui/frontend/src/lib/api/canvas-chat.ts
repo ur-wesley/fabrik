@@ -18,6 +18,7 @@ import type { FlowVerdict } from '../../../bindings/github.com/ur-wesley/fabrik/
 import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/flow-gates';
 import { canvasChatQueueApi } from './canvas-chat-queue';
 import { canvasChatTurnsApi } from './canvas-chat-turns';
+import { canvasChatArtifactsApi } from './canvas-chat-artifacts';
 import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
 import { callResult, requireNonNull, voidMock } from './runtime';
 
@@ -75,6 +76,7 @@ function toGateVerdict(raw: FlowVerdict): GateVerdict {
 export const canvasChatApi = {
   ...canvasChatQueueApi,
   ...canvasChatTurnsApi,
+  ...canvasChatArtifactsApi,
   canvasACPDiscovery(): ResultAsync<readonly CanvasACPDiscovery[], Error> {
     return callResult<readonly CanvasACPDiscovery[]>(
       async () => (await ChatService.ACPDiscovery()) ?? [],

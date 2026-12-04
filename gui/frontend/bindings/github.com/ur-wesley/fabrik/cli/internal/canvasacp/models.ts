@@ -6,6 +6,26 @@
 import * as json$0 from "../../../../../../encoding/json/models.js";
 
 /**
+ * ArtifactEvent describes a file artifact created or updated by a tool call.
+ * It is attached to completed tool events so the GUI can surface plans,
+ * specs, walkthroughs, docs, media, and data files without re-parsing
+ * provider-specific tool inputs.
+ */
+export interface ArtifactEvent {
+    "path": string;
+    "kind"?: string;
+    "title"?: string;
+    "summary"?: string;
+
+    /**
+     * "create" | "update"
+     */
+    "operation"?: string;
+    "user_facing"?: boolean;
+    "request_feedback"?: boolean;
+}
+
+/**
  * ModelInfo describes one model offered by a provider. Label is the
  * human-readable name shown in the model picker.
  */
@@ -35,6 +55,7 @@ export interface ModelInfo {
 export interface PatchEvent {
     "question"?: QuestionRequest | null;
     "permission"?: PermissionRequest | null;
+    "artifact"?: ArtifactEvent | null;
     "kind"?: string;
     "task_id"?: string;
     "agent"?: string;

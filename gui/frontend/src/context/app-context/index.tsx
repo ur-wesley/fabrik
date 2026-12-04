@@ -169,6 +169,9 @@ export function AppProvider(props: ParentProps): JSX.Element {
     get fileViewerRef() {
       return nav.fileViewerRef();
     },
+    get artifactViewerTarget() {
+      return nav.artifactViewerTarget();
+    },
     get diffReview() {
       return nav.diffReview();
     },
@@ -232,6 +235,8 @@ export function AppProvider(props: ParentProps): JSX.Element {
     openEntity: nav.openEntity,
     openFileViewer: nav.openFileViewer,
     closeFileViewer: nav.closeFileViewer,
+    openArtifactViewer: nav.openArtifactViewer,
+    closeArtifactViewer: nav.closeArtifactViewer,
     openDiffReview: nav.openDiffReview,
     closeDiffReview: nav.closeDiffReview,
     openFileInExternalEditor: nav.openFileInExternalEditor,

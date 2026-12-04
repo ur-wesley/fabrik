@@ -3,9 +3,12 @@ import { Events } from '@wailsio/runtime';
 import { api } from '../../../lib/api';
 import { fetchCanvasChatHistory } from '../../../lib/queries';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
+import { isPlainRecord, recordString } from '../../../lib/record-utils';
 import {
+  CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED,
   CANVAS_EVENT_CHAT_BOARD_CHANGED,
   type CanvasACPSession,
+  type CanvasChatArtifact,
   type CanvasChatMessage,
   type CanvasThought,
 } from '../../../types/canvas';
@@ -35,8 +38,23 @@ export function useChatContextData(input: {
     run: ({ sid }) => fetchCanvasChatHistory(sid, 150),
   });
 
+  const artifactsMachine = createAsyncDecisionPreset<
+    { readonly sid: string; readonly countKey: number },
+    readonly CanvasChatArtifact[]
+  >({
+    id: 'chat-context-sidebar:chat-artifacts',
+    run: async ({ sid }) => {
+      const res = await api.canvasChatListArtifacts(sid);
+      if (!res.isOk()) {
+        throw new Error(res.error.message);
+      }
+      return res.value;
+    },
+  });
+
   const thoughts = (): readonly CanvasThought[] => boardDataMachine.context().data ?? [];
   const messages = (): readonly CanvasChatMessage[] => messagesMachine.context().data ?? [];
+  const artifacts = (): readonly CanvasChatArtifact[] => artifactsMachine.context().data ?? [];
   const loading = (): boolean =>
     boardDataMachine.status() === 'loading' || boardDataMachine.status() === 'revalidating';
   const loadError = (): string | null => boardDataMachine.context().error;
@@ -65,6 +83,18 @@ export function useChatContextData(input: {
     messagesMachine.send({ type: 'LOAD', input: { sid, countKey }, force });
   };
 
+  const fetchArtifacts = (sid: string, countKey: number, force = false): void => {
+    const cur = artifactsMachine.context().input;
+    const active =
+      artifactsMachine.status() === 'loading' ||
+      artifactsMachine.status() === 'revalidating' ||
+      artifactsMachine.status() === 'ready';
+    if (!force && cur !== null && cur.sid === sid && cur.countKey === countKey && active) {
+      return;
+    }
+    artifactsMachine.send({ type: 'LOAD', input: { sid, countKey }, force });
+  };
+
   const refreshBoard = (): void => {
     const bid = input.boardId();
     if (!input.collapsed() && bid !== null && bid !== '') {
@@ -72,11 +102,36 @@ export function useChatContextData(input: {
     }
   };
 
+  const refreshArtifactsForEvent = (ev: { readonly data?: unknown }): void => {
+    if (input.collapsed()) {
+      return;
+    }
+    const sid = input.sessionId();
+    if (sid === null || sid === '') {
+      return;
+    }
+    const raw = isPlainRecord(ev.data) ? recordString(ev.data, 'session_id') : '';
+    if (raw !== '' && raw !== sid) {
+      return;
+    }
+    const countKey = input.session()?.message_count ?? 0;
+    fetchArtifacts(sid, countKey, true);
+  };
+
   onMount(() => {
     window.addEventListener('fabrik:graph-changed', refreshBoard);
     let offBoardChanged: (() => void) | undefined;
+    let offArtifactsChanged: (() => void) | undefined;
     try {
       offBoardChanged = Events.On(CANVAS_EVENT_CHAT_BOARD_CHANGED, refreshBoard);
+    } catch {
+      /* vite dev / tests */
+    }
+    try {
+      offArtifactsChanged = Events.On(
+        CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED,
+        refreshArtifactsForEvent,
+      );
     } catch {
       /* vite dev / tests */
     }
@@ -87,6 +142,11 @@ export function useChatContextData(input: {
       } catch {
         /* ignore */
       }
+      try {
+        offArtifactsChanged?.();
+      } catch {
+        /* ignore */
+      }
     });
   });
 
@@ -94,6 +154,7 @@ export function useChatContextData(input: {
     if (input.collapsed()) {
       boardDataMachine.send({ type: 'CANCEL' });
       messagesMachine.send({ type: 'CANCEL' });
+      artifactsMachine.send({ type: 'CANCEL' });
       return;
     }
     const bid = input.boardId();
@@ -106,17 +167,21 @@ export function useChatContextData(input: {
     const msgCount = input.session()?.message_count ?? 0;
     if (sid === null || sid === '') {
       messagesMachine.send({ type: 'RESET' });
+      artifactsMachine.send({ type: 'RESET' });
     } else {
       fetchMessages(sid, msgCount);
+      fetchArtifacts(sid, msgCount);
     }
   });
 
   return {
     thoughts,
     messages,
+    artifacts,
     loading,
     loadError,
     fetchBoardData,
     fetchMessages,
+    fetchArtifacts,
   };
 }

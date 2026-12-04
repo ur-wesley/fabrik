@@ -17,27 +17,28 @@ import (
 
 // Event name constants shared across backend emitters and tests.
 const (
-	CanvasEventChatPatch          = "canvas-chat-patch"
-	CanvasEventChatDone           = "canvas-chat-done"
-	CanvasEventChatError          = "canvas-chat-error"
-	CanvasEventChatBoardChanged   = "canvas-board-changed"
-	CanvasEventChatSessionCreated = "canvas-chat-session-created"
-	CanvasEventChatQueue          = "canvas-chat-queue"
-	CanvasEventDropUpdated        = "canvas-drop-updated"
-	CanvasEventQueueUpdated       = "canvas-queue-updated"
-	CanvasEventQueueStream        = "canvas-queue-stream"
-	CanvasEventImproveUpdated     = "canvas-improve-updated"
-	CanvasEventOutcomeReady       = "canvas-outcome-ready"
-	CanvasEventWorkflowUpdated    = "canvas-workflow-updated"
-	CanvasEventWorkflowStep       = "canvas-workflow-step-stream"
-	CanvasEventWorkflowSandbox    = "canvas-workflow-sandbox-exec"
-	CanvasEventFlowNotify         = "flow-notify"
-	WikiEventBuildProgress        = "wiki-build-progress"
-	HomeEventChanged              = "home-changed"
-	EventNameNotificationClicked  = desktop.EventNotificationClicked
-	EventNameWindowFocusChanged   = "desktop:window-focus-changed"
-	TerminalEventOutput           = terminal.EventOutput
-	TerminalEventState            = terminal.EventState
+	CanvasEventChatPatch            = "canvas-chat-patch"
+	CanvasEventChatDone             = "canvas-chat-done"
+	CanvasEventChatError            = "canvas-chat-error"
+	CanvasEventChatBoardChanged     = "canvas-board-changed"
+	CanvasEventChatArtifactsChanged = "canvas-chat-artifacts-changed"
+	CanvasEventChatSessionCreated   = "canvas-chat-session-created"
+	CanvasEventChatQueue            = "canvas-chat-queue"
+	CanvasEventDropUpdated          = "canvas-drop-updated"
+	CanvasEventQueueUpdated         = "canvas-queue-updated"
+	CanvasEventQueueStream          = "canvas-queue-stream"
+	CanvasEventImproveUpdated       = "canvas-improve-updated"
+	CanvasEventOutcomeReady         = "canvas-outcome-ready"
+	CanvasEventWorkflowUpdated      = "canvas-workflow-updated"
+	CanvasEventWorkflowStep         = "canvas-workflow-step-stream"
+	CanvasEventWorkflowSandbox      = "canvas-workflow-sandbox-exec"
+	CanvasEventFlowNotify           = "flow-notify"
+	WikiEventBuildProgress          = "wiki-build-progress"
+	HomeEventChanged                = "home-changed"
+	EventNameNotificationClicked    = desktop.EventNotificationClicked
+	EventNameWindowFocusChanged     = "desktop:window-focus-changed"
+	TerminalEventOutput             = terminal.EventOutput
+	TerminalEventState              = terminal.EventState
 )
 
 // Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -150,6 +151,7 @@ type (
 	CanvasDecision             = canvasapi.DecisionRecord
 	CanvasDecisionInput        = canvasapi.DecisionInput
 	CanvasACPSession           = canvasapi.ACPSession
+	CanvasChatArtifact         = canvasapi.ChatArtifact
 	CanvasChatQueueItem        = canvasapi.ChatQueueItem
 	CanvasChatMessage          = canvasapi.ChatMessage
 	CanvasModel                = canvasapi.ModelInfo

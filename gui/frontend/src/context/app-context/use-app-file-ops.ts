@@ -2,10 +2,12 @@ import { createSignal, type Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
 import { getEditorPrefsStore } from '../../stores/editor-prefs';
-import type { DiffReviewRequest } from './types';
+import type { ArtifactViewerTarget, DiffReviewRequest } from './types';
 
 export function useAppFileOps(getCurrentRepo: Accessor<string | null>) {
   const [fileViewerRef, setFileViewerRefSignal] = createSignal<string | null>(null);
+  const [artifactViewerTarget, setArtifactViewerTargetSignal] =
+    createSignal<ArtifactViewerTarget | null>(null);
   const [diffReview, setDiffReviewSignal] = createSignal<DiffReviewRequest | null>(null);
 
   const requireRepo = (): string | null => {
@@ -26,15 +28,29 @@ export function useAppFileOps(getCurrentRepo: Accessor<string | null>) {
       return;
     }
     setDiffReviewSignal(null);
+    setArtifactViewerTargetSignal(null);
     setFileViewerRefSignal(trimmed);
+  };
+
+  const openArtifactViewer = (target: ArtifactViewerTarget): void => {
+    setDiffReviewSignal(null);
+    setFileViewerRefSignal(null);
+    setArtifactViewerTargetSignal(target);
   };
 
   const closeFileViewer = (): void => {
     setFileViewerRefSignal(null);
+    setArtifactViewerTargetSignal(null);
+  };
+
+  const closeArtifactViewer = (): void => {
+    setFileViewerRefSignal(null);
+    setArtifactViewerTargetSignal(null);
   };
 
   const openDiffReview = (request: DiffReviewRequest): void => {
     setFileViewerRefSignal(null);
+    setArtifactViewerTargetSignal(null);
     setDiffReviewSignal(request);
   };
 
@@ -68,9 +84,13 @@ export function useAppFileOps(getCurrentRepo: Accessor<string | null>) {
   return {
     fileViewerRef,
     setFileViewerRefSignal,
+    artifactViewerTarget,
+    setArtifactViewerTargetSignal,
     diffReview,
     openFileViewer,
     closeFileViewer,
+    openArtifactViewer,
+    closeArtifactViewer,
     openDiffReview,
     closeDiffReview,
     openFileInExternalEditor,

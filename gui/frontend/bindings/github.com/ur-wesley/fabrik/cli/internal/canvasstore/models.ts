@@ -129,6 +129,28 @@ export interface CanvasConfigPublic {
 }
 
 /**
+ * ChatArtifact is one file produced or edited by a chat turn, upserted per
+ * (session_id, path). Re-upserting the same path bumps Revision and refreshes
+ * UpdatedAt without blanking fields the caller omitted.
+ */
+export interface ChatArtifact {
+    "id": string;
+    "session_id": string;
+    "message_id": string;
+    "kind": string;
+    "title": string;
+    "summary": string;
+    "path": string;
+    "abs_path": string;
+    "scope": string;
+    "mime_type": string;
+    "request_feedback": boolean;
+    "revision": number;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
  * ChatMessage is one message inside an ACP session.
  */
 export interface ChatMessage {

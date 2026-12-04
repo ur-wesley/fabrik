@@ -215,7 +215,7 @@ func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.Ra
 		return truncateRunes(s, 200)
 	}
 	desc := getJSONString(input, "description")
-	path := getJSONString(input, "path", "filePath", "file", "filename", "filepath", "target", "uri", "notebook")
+	path := getJSONString(input, "path", "filePath", "file_path", "Path", "file", "filename", "filepath", "TargetFile", "target_file", "target", "destination", "uri", "notebook")
 	pattern := getJSONString(input, "pattern", "query", "search", "term")
 	command := getJSONString(input, "command", "cmd", "script")
 	prompt := getJSONString(input, "prompt", "task", "goal", "objective")
@@ -264,7 +264,7 @@ func inputSummaryForDetail(input map[string]json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
 	}
-	if p := getJSONString(input, "path", "filePath", "file", "filename", "filepath", "target", "uri"); p != "" {
+	if p := getJSONString(input, "path", "filePath", "file_path", "Path", "file", "filename", "filepath", "TargetFile", "target_file", "target", "destination", "uri"); p != "" {
 		if d := getJSONString(input, "description"); d != "" {
 			return truncateRunes(p+" · "+truncateRunes(d, 120), 300)
 		}
@@ -298,6 +298,97 @@ func inputSummaryForDetail(input map[string]json.RawMessage) string {
 		return truncateRunes(strings.Join(pairs, " "), 300)
 	}
 	return ""
+}
+
+// normalizeArtifactToolName lowercases/trims a tool name and strips common
+// provider/MCP prefixes (mcp__fabrik__write_file -> write_file,
+// tools.fabrik.canvas_patch -> canvas_patch) so write/edit matching is uniform.
+func normalizeArtifactToolName(tool string) string {
+	n := strings.ToLower(strings.TrimSpace(tool))
+	if n == "" {
+		return ""
+	}
+	if i := strings.LastIndex(n, "__"); i >= 0 {
+		n = n[i+2:]
+	}
+	if i := strings.LastIndex(n, "."); i >= 0 {
+		n = n[i+1:]
+	}
+	return strings.TrimSpace(n)
+}
+
+// extractToolWriteArtifact returns an ArtifactEvent for file write/edit tool
+// calls, or nil when the tool is not a file-writing tool or carries no path.
+// Title is left empty unless explicitly provided via Antigravity
+// ArtifactMetadata; canvasapi derives display titles from Markdown headings.
+func extractToolWriteArtifact(tool string, input map[string]json.RawMessage) *ArtifactEvent {
+	n := normalizeArtifactToolName(tool)
+	if n == "" {
+		return nil
+	}
+	var operation string
+	switch n {
+	case "write", "write_file", "write_to_file", "create_file":
+		operation = "create"
+	case "edit", "edit_file", "multi_edit", "replace_file_content",
+		"multi_replace_file_content", "str_replace_editor", "strreplace",
+		"apply_patch", "notebook_edit":
+		operation = "update"
+	default:
+		return nil
+	}
+	path := getJSONString(input,
+		"Path", "file_path", "filePath", "TargetFile", "target_file",
+		"path", "file", "filename", "filepath", "destination", "notebook")
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	ev := &ArtifactEvent{
+		Path:      strings.TrimSpace(path),
+		Operation: operation,
+	}
+	metaRaw, ok := input["ArtifactMetadata"]
+	if !ok {
+		metaRaw, ok = input["artifact_metadata"]
+	}
+	if ok && len(metaRaw) > 0 {
+		var meta map[string]json.RawMessage
+		if err := json.Unmarshal(metaRaw, &meta); err == nil && len(meta) > 0 {
+			if s := getJSONString(meta, "Summary", "summary"); s != "" {
+				ev.Summary = s
+			}
+			if t := getJSONString(meta, "Title", "title"); t != "" {
+				ev.Title = t
+			}
+			for _, k := range []string{"UserFacing", "user_facing"} {
+				if raw, ok := meta[k]; ok {
+					var b bool
+					if err := json.Unmarshal(raw, &b); err == nil && b {
+						ev.UserFacing = true
+						break
+					}
+					if s := strings.ToLower(strings.TrimSpace(string(raw))); s == `"true"` || s == "true" {
+						ev.UserFacing = true
+						break
+					}
+				}
+			}
+			for _, k := range []string{"RequestFeedback", "request_feedback"} {
+				if raw, ok := meta[k]; ok {
+					var b bool
+					if err := json.Unmarshal(raw, &b); err == nil && b {
+						ev.RequestFeedback = true
+						break
+					}
+					if s := strings.ToLower(strings.TrimSpace(string(raw))); s == `"true"` || s == "true" {
+						ev.RequestFeedback = true
+						break
+					}
+				}
+			}
+		}
+	}
+	return ev
 }
 
 // outputSnippetString truncates output text to ~1000 chars and strips

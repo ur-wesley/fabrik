@@ -10,6 +10,7 @@ export type {
     BuildOrchestrationConfig,
     CanvasConfig,
     CanvasConfigPublic,
+    ChatArtifact,
     ChatMessage,
     ChatQueueItem,
     CompressionConfig,

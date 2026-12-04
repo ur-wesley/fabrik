@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Chat context sidebar owns tab badges, outline, artifacts and plan wiring; splitting would scatter one tightly coupled lifecycle. */
 import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
@@ -25,6 +26,9 @@ import { toStreamEvents } from '../canvas-chat-text';
 import { CHAT_CONTEXT_PANE_ID } from '../chat-sidebars';
 import { type ChatThreadItem, chatSessionTitle } from '../chats-types';
 import { useThreadBuildFlow } from '../build-flow/use-thread-build-flow';
+import { buildContextArtifacts, selectPlanArtifacts } from './chat-artifacts-model';
+import type { ContextArtifactItem } from './chat-artifacts-model';
+import { ChatContextArtifacts } from './chat-context-artifacts';
 import { ChatContextBuilds } from './chat-context-builds';
 import { ChatContextDiff } from './chat-context-diff';
 import { ChatContextFiles } from './chat-context-files';
@@ -141,13 +145,21 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const collapsed = (): boolean => local.collapsed === true;
   const session = (): CanvasACPSession | null => local.thread?.session ?? null;
 
-  const { thoughts, messages, loading, loadError, fetchBoardData, fetchMessages } =
-    useChatContextData({
-      boardId,
-      sessionId,
-      session,
-      collapsed,
-    });
+  const {
+    thoughts,
+    messages,
+    artifacts,
+    loading,
+    loadError,
+    fetchBoardData,
+    fetchMessages,
+    fetchArtifacts,
+  } = useChatContextData({
+    boardId,
+    sessionId,
+    session,
+    collapsed,
+  });
 
   const buildFlow = useThreadBuildFlow({
     boardId: () => local.boardId,
@@ -191,6 +203,35 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const toolEventsCount = createMemo(
     () => outlineEvents().filter((ev) => ev.kind === 'tool_start' || ev.kind === 'tool_end').length,
   );
+
+  const contextArtifacts = createMemo(() =>
+    buildContextArtifacts({ persisted: artifacts(), events: outlineEvents() }),
+  );
+
+  const planArtifacts = createMemo(() => selectPlanArtifacts(contextArtifacts()));
+
+  const handleOpenArtifact = (item: ContextArtifactItem): void => {
+    if (item.source === 'persisted') {
+      actions.openArtifactViewer({
+        sessionId: item.artifact.session_id,
+        artifactId: item.artifact.id,
+        title: item.artifact.title,
+        path: item.artifact.path,
+        kind: item.artifact.kind,
+        scope: item.artifact.scope,
+        revision: item.artifact.revision,
+      });
+      return;
+    }
+    if (item.source === 'live') {
+      const repo = local.repoPath;
+      if (repo !== null && repo !== undefined && repo !== '') {
+        actions.openFileViewer(item.path);
+      }
+      return;
+    }
+    local.onJumpToOutline?.(item.anchorId);
+  };
 
   const seedQuery = createMemo(() => {
     const first = scopedThoughts()[0];
@@ -318,6 +359,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             }
             if (sid !== null && sid !== '') {
               fetchMessages(sid, session()?.message_count ?? 0, true);
+              fetchArtifacts(sid, session()?.message_count ?? 0, true);
             }
             setToolsRecheckNonce((n) => n + 1);
           }}
@@ -365,10 +407,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                   return unifiedFiles().length;
                 }
                 if (entry.id === 'context') {
-                  return scopedThoughts().length + constraints().length;
+                  return scopedThoughts().length + constraints().length + contextArtifacts().length;
                 }
                 if (entry.id === 'plan') {
-                  return buildState().taskCount;
+                  return buildState().taskCount + planArtifacts().length;
                 }
                 if (entry.id === 'builds') {
                   return buildState().activeCount;
@@ -413,6 +455,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
               activeMCPCount={toolsSummary().activeMCP}
               estimatedPromptTokens={estimatedPromptTokens()}
               messageCount={messages().length || session()?.message_count || 0}
+            />
+            <ChatContextArtifacts
+              artifacts={contextArtifacts()}
+              onOpenArtifact={handleOpenArtifact}
             />
             <ChatContextTools
               sessionId={sessionId()}
@@ -463,6 +509,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             state={buildState()}
             onOpenThought={handleOpenThought}
             onOpenGantt={handleOpenGantt}
+            planArtifacts={planArtifacts()}
+            onOpenArtifact={handleOpenArtifact}
           />
         </Show>
 

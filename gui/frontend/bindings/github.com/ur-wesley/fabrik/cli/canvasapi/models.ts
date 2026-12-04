@@ -30,6 +30,9 @@ import * as canvasthink$0 from "../internal/canvasthink/models.js";
 import * as connectors$0 from "../internal/connectors/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as export$0 from "../internal/export/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as flowcatalog$0 from "../internal/flowcatalog/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -40,6 +43,9 @@ import * as rtk$0 from "../internal/rtk/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as scheduler$0 from "../internal/scheduler/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as store$0 from "../internal/store/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as trimproxy$0 from "../internal/trimproxy/models.js";
@@ -160,6 +166,13 @@ export type CanvasWorkflowRun = canvasstore$0.WorkflowRun;
 export type CanvasWorkflowStepRun = canvasstore$0.WorkflowStepRun;
 
 /**
+ * ChatArtifact is one file a chat turn produced, upserted per
+ * (session_id, path). Identical JSON shape to the store struct so Wails
+ * bindings stay stable.
+ */
+export type ChatArtifact = canvasstore$0.ChatArtifact;
+
+/**
  * ChatMCPStatus describes one discovered MCP server and its effective session state.
  */
 export interface ChatMCPStatus {
@@ -195,6 +208,7 @@ export interface ChatSendOut {
     "events": PatchEvent[] | null;
     "replies": string[] | null;
     "session": ACPSession;
+    "artifacts_changed"?: boolean;
 }
 
 /**
@@ -344,6 +358,16 @@ export type FlowVerdict = canvasflow$0.Verdict;
 
 export type GitHooksStatus = flowtrigger$0.GitHooksStatus;
 
+/**
+ * GlobalSyncResult re-exports one Tier 2 pull/push/sync outcome.
+ */
+export type GlobalSyncResult = export$0.GlobalSyncResult;
+
+/**
+ * GlobalSyncStatusView re-exports Tier 2 global sync status.
+ */
+export type GlobalSyncStatusView = export$0.GlobalSyncStatusInfo;
+
 export type HandoffCompileOut = canvashandoff$0.CompileOut;
 
 export type HandoffExecuteResult = canvashandoff$0.ExecuteResult;
@@ -430,6 +454,11 @@ export type Position = canvasstore$0.Position;
  * Wails bindings without importing internal packages.
  */
 export type Project = canvasstore$0.Project;
+
+/**
+ * ProjectConfig re-exports .fabrik/config.toml for the GUI.
+ */
+export type ProjectConfig = store$0.ProjectConfig;
 
 /**
  * ProjectFile represents one project-scope file available for @mentioning in Canvas Chat.
@@ -626,6 +655,26 @@ export type RTKGainSummary = rtk$0.GainSummary;
  * RTKStatus re-exports rtk binary health and configuration state for Wails/CLI.
  */
 export type RTKStatus = rtk$0.Status;
+
+/**
+ * RepoExportResult re-exports one enabled-store export.
+ */
+export type RepoExportResult = export$0.RepoExportResult;
+
+/**
+ * RepoImportResult re-exports one hash-gated repo import.
+ */
+export type RepoImportResult = export$0.RepoImportResult;
+
+/**
+ * RepoSyncResult re-exports one repo pull/push/sync outcome.
+ */
+export type RepoSyncResult = export$0.RepoSyncResult;
+
+/**
+ * RepoSyncStatus re-exports repo sync status.
+ */
+export type RepoSyncStatus = export$0.RepoSyncStatus;
 
 export type SandboxExecResult = scheduler$0.SandboxExecResult;
 

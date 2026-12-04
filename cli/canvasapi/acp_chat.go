@@ -16,9 +16,10 @@ import (
 // ChatSendOut is the result of one chat send: the persisted session, the
 // streamed events and the reply texts.
 type ChatSendOut struct {
-	Events  []PatchEvent `json:"events"`
-	Replies []string     `json:"replies"`
-	Session ACPSession   `json:"session"`
+	Events           []PatchEvent `json:"events"`
+	Replies          []string     `json:"replies"`
+	Session          ACPSession   `json:"session"`
+	ArtifactsChanged bool         `json:"artifacts_changed,omitempty"`
 }
 
 // ActiveChatTurn describes an in-flight turn for a chat session and its

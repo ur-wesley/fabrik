@@ -133,6 +133,11 @@ export interface CanvasChangedFile {
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type CanvasChatArtifact = canvasapi$0.ChatArtifact;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type CanvasChatMessage = canvasapi$0.ChatMessage;
 
 /**

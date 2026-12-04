@@ -66,13 +66,18 @@ type completedToolSpec struct {
 
 func finalizeCompletedToolEvent(spec completedToolSpec, withSession func(PatchEvent) PatchEvent) []PatchEvent {
 	ev := PatchEvent{
-		Kind:   EventKindToolEnd,
-		Tool:   spec.tool,
-		Title:  spec.title,
-		Status: "done",
-		TaskID: spec.taskID,
-		Agent:  spec.agent,
-		Detail: spec.detail,
+		Kind:     EventKindToolEnd,
+		Tool:     spec.tool,
+		Title:    spec.title,
+		Status:   "done",
+		TaskID:   spec.taskID,
+		Agent:    spec.agent,
+		Detail:   spec.detail,
+		Artifact: extractToolWriteArtifact(spec.tool, parseInputMap(spec.inputRaw)),
+	}
+	if ev.Artifact == nil && strings.TrimSpace(spec.rawName) != "" &&
+		!strings.EqualFold(strings.TrimSpace(spec.rawName), spec.tool) {
+		ev.Artifact = extractToolWriteArtifact(spec.rawName, parseInputMap(spec.inputRaw))
 	}
 	out := []PatchEvent{withSession(ev)}
 	in := spec.inputSummary
@@ -126,6 +131,7 @@ func decodeOpenCodeToolUse(raw []byte, withSession func(PatchEvent) PatchEvent) 
 			agent:        agent,
 			detail:       detail,
 			inputSummary: inputSummary,
+			inputRaw:     wire.Part.State.Input,
 		}, withSession)
 	case "error", "failed", "failure":
 		errDetail := strings.TrimSpace(wire.Part.State.Error)

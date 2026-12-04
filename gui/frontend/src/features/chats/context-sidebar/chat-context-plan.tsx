@@ -1,18 +1,38 @@
 import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { runStatusTone, type Tone } from '../../../lib/status-tone';
+import { TruncateTooltip } from '../../../components/ui/action-tooltip';
+import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { RowButton } from '../../../components/ui/row-button';
+import { SectionLabel } from '../../../components/ui/section-label';
 import { StatusDot } from '../../../components/ui/status-dot';
 import { cn } from '../../../lib/utils';
 import type { CanvasThought } from '../../../types/canvas';
 import type { ThreadBuildState } from '../build-flow/build-flow-model';
 import { thoughtKindIcon } from '../chats-types';
+import type { ContextArtifactItem } from './chat-artifacts-model';
 
 export interface ChatContextPlanProps {
   readonly state: ThreadBuildState;
   readonly onOpenThought: (thoughtId: string) => void;
   readonly onOpenGantt: () => void;
+  readonly planArtifacts?: readonly ContextArtifactItem[];
+  readonly onOpenArtifact?: (item: ContextArtifactItem) => void;
+}
+
+function planDocRevision(item: ContextArtifactItem): string | null {
+  if (item.source === 'persisted' && item.revision > 1) {
+    return `v${item.revision}`;
+  }
+  return null;
+}
+
+function planDocNeedsReview(item: ContextArtifactItem): boolean {
+  if (item.source === 'persisted' || item.source === 'live') {
+    return item.requestFeedback;
+  }
+  return false;
 }
 
 // Latest job status per thought id, picked by greatest created_at.
@@ -42,7 +62,16 @@ function planDotTone(status: string | undefined): Tone | null {
 }
 
 export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
-  const [local] = splitProps(props, ['state', 'onOpenThought', 'onOpenGantt']);
+  const [local] = splitProps(props, [
+    'state',
+    'onOpenThought',
+    'onOpenGantt',
+    'planArtifacts',
+    'onOpenArtifact',
+  ]);
+
+  const planDocs = (): readonly ContextArtifactItem[] => local.planArtifacts ?? [];
+  const hasPlanDocs = (): boolean => planDocs().length > 0;
 
   const statuses = createMemo(() => latestStatusByThought(local.state.jobs));
   const hasRoot = (): boolean => local.state.rootId !== null;
@@ -81,12 +110,61 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
         </Button>
       </div>
 
+      <Show when={hasPlanDocs()}>
+        <section aria-label="Plan documents" class="flex flex-col gap-1.5">
+          <SectionLabel as="h4">Plan documents</SectionLabel>
+          <ul aria-label="Plan documents" class="flex flex-col gap-1">
+            <For each={planDocs()}>
+              {(item) => (
+                <li>
+                  <RowButton
+                    onClick={() => local.onOpenArtifact?.(item)}
+                    aria-label={`Open plan document ${item.title}`}
+                    class={cn(
+                      'gap-2 rounded-card border border-card-line bg-card px-2 py-1.5 hover:bg-panel',
+                    )}
+                  >
+                    <span
+                      class={cn('i-mdi-file-document-edit-outline size-4 shrink-0 text-muted')}
+                      aria-hidden="true"
+                    />
+                    <span class="flex min-w-0 flex-1 flex-col">
+                      <TruncateTooltip
+                        title={item.title}
+                        triggerClass="truncate text-body-strong text-fg"
+                      >
+                        {item.title}
+                      </TruncateTooltip>
+                      <Show when={item.subtitle.trim() !== ''}>
+                        <span class="truncate text-code text-muted">{item.subtitle}</span>
+                      </Show>
+                    </span>
+                    <Show when={planDocRevision(item) !== null}>
+                      <Badge variant="neutral" class="shrink-0">
+                        {planDocRevision(item) ?? ''}
+                      </Badge>
+                    </Show>
+                    <Show when={planDocNeedsReview(item)}>
+                      <Badge variant="warning" class="shrink-0">
+                        Review
+                      </Badge>
+                    </Show>
+                  </RowButton>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+
       <Show
         when={local.state.subtree.length > 0}
         fallback={
-          <p class="px-1 text-meta text-muted">
-            No plan yet. Type /plan or ask the agent to draft one.
-          </p>
+          <Show when={!hasPlanDocs()} fallback={<span class="hidden" aria-hidden="true" />}>
+            <p class="px-1 text-meta text-muted">
+              No plan yet. Type /plan or ask the agent to draft one.
+            </p>
+          </Show>
         }
       >
         <ul aria-label="Plan nodes" class="flex flex-col gap-0.5">

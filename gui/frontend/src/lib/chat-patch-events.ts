@@ -163,7 +163,22 @@ export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentSt
       status: event.status,
     };
   }
-  if (kind === 'tool_start' || kind === 'tool_end' || kind === 'error') {
+  if (kind === 'tool_start' || kind === 'tool_end') {
+    return {
+      id,
+      kind,
+      label: toolRowLabel(event),
+      body: event.detail ?? '',
+      tool: event.tool,
+      taskId: event.task_id,
+      agent: event.agent,
+      status: defaultToolStatus(kind, event.status),
+      ...(event.artifact !== undefined && event.artifact !== null
+        ? { artifact: event.artifact }
+        : {}),
+    };
+  }
+  if (kind === 'error') {
     return {
       id,
       kind,

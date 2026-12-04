@@ -1,9 +1,15 @@
-import { Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  splitProps,
+  type JSX,
+} from 'solid-js';
+import { Events } from '@wailsio/runtime';
 import { toast } from 'solid-sonner';
-import type {
-  RepoBinaryContent,
-  RepoFileContent,
-} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { RepoFileContent } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { resolveFileIconClass } from '../../lib/file-icons';
@@ -16,7 +22,16 @@ import {
   stripFileRefLineSuffix,
   type PreviewKind,
 } from '../../lib/file-preview-kind';
+import { isPlainRecord, recordString } from '../../lib/record-utils';
 import { cn } from '../../lib/utils';
+import type { ArtifactViewerTarget } from '../../context/app-context/types';
+import { CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED } from '../../types/canvas';
+import {
+  artifactAllowsLocalActions,
+  artifactBadgeLabel,
+  createArtifactViewerLoader,
+  type LoadedViewerFile,
+} from './artifact-viewer-loader';
 import { editorDisplayLabel, getEditorPrefsStore } from '../../stores/editor-prefs';
 import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
@@ -37,6 +52,7 @@ import { Spinner } from '../ui/spinner';
 export interface FileViewerPanelProps {
   readonly fileRef: string | null;
   readonly repoPath: string | null;
+  readonly artifactTarget?: ArtifactViewerTarget | null;
   readonly onClose: () => void;
   // Omitted on a remote environment, where the OS explorer and editor belong to another machine.
   readonly onRevealInExplorer?: (fileRef: string) => void | Promise<void>;
@@ -46,12 +62,6 @@ export interface FileViewerPanelProps {
 export type FileViewerDialogProps = FileViewerPanelProps;
 
 type ViewerMode = 'code' | 'preview';
-
-interface LoadedViewerFile {
-  readonly file: RepoFileContent;
-  readonly binary: RepoBinaryContent | null;
-  readonly binaryError: string | null;
-}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) {
@@ -71,6 +81,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
   const [local] = splitProps(props, [
     'fileRef',
     'repoPath',
+    'artifactTarget',
     'onClose',
     'onRevealInExplorer',
     'onOpenInEditor',
@@ -108,13 +119,32 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
     },
   });
 
-  const open = (): boolean => local.fileRef !== null && local.fileRef.trim() !== '';
+  const artifactMachine = createArtifactViewerLoader();
+
+  const artifactTarget = (): ArtifactViewerTarget | null => local.artifactTarget ?? null;
+  const isArtifactMode = (): boolean => artifactTarget() !== null;
+  const open = (): boolean =>
+    isArtifactMode() || (local.fileRef !== null && local.fileRef.trim() !== '');
+  const canShow = (): boolean => isArtifactMode() || repo() !== '';
   const repo = (): string => (local.repoPath ?? '').trim();
 
   createEffect(() => {
+    const target = artifactTarget();
     const ref = local.fileRef;
     const r = repo();
     setCopied(false);
+    if (target !== null) {
+      fileMachine.send({ type: 'RESET' });
+      setInitialFocusLine(0);
+      setSelectedLine(0);
+      setViewMode(defaultViewModeForRef(resolveFilePreviewKind(target.path), 0));
+      artifactMachine.send({
+        type: 'LOAD',
+        input: { sessionId: target.sessionId, artifactId: target.artifactId },
+      });
+      return;
+    }
+    artifactMachine.send({ type: 'RESET' });
     const cleanRef = stripFileRefLineSuffix(ref ?? '');
     const lineMatch = /:(\d+)(?::\d+)?$/u.exec((ref ?? '').trim());
     const refLine = lineMatch !== null ? Number.parseInt(lineMatch[1] ?? '0', 10) : 0;
@@ -131,11 +161,39 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
     fileMachine.send({ type: 'LOAD', input: { repo: r, ref } });
   });
 
-  const loadedState = (): LoadedViewerFile | null => fileMachine.context().data;
+  // While an artifact is open, reload it when the same session records new artifacts.
+  createEffect(() => {
+    const target = artifactTarget();
+    if (target === null) {
+      return;
+    }
+    const sessionId = target.sessionId;
+    const artifactId = target.artifactId;
+    let off: (() => void) | undefined;
+    try {
+      off = Events.On(CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED, (ev: { data?: unknown }) => {
+        const sid = isPlainRecord(ev.data) ? recordString(ev.data, 'session_id') : '';
+        if (sid !== '' && sid === sessionId) {
+          artifactMachine.send({ type: 'LOAD', input: { sessionId, artifactId } });
+        }
+      });
+    } catch {
+      // Outside the Wails runtime there is no event bridge to subscribe to.
+    }
+    onCleanup(() => {
+      off?.();
+    });
+  });
+
+  const loadedState = (): LoadedViewerFile | null =>
+    isArtifactMode() ? artifactMachine.context().data : fileMachine.context().data;
   const file = (): RepoFileContent | null => loadedState()?.file ?? null;
-  const loading = (): boolean =>
-    fileMachine.status() === 'loading' || fileMachine.status() === 'revalidating';
-  const loadError = (): string | null => fileMachine.context().error;
+  const loading = (): boolean => {
+    const status = isArtifactMode() ? artifactMachine.status() : fileMachine.status();
+    return status === 'loading' || status === 'revalidating';
+  };
+  const loadError = (): string | null =>
+    isArtifactMode() ? artifactMachine.context().error : fileMachine.context().error;
 
   createEffect(() => {
     const f = file();
@@ -146,12 +204,34 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
   });
 
   const displayPath = (): string => {
+    const target = artifactTarget();
+    if (target !== null) {
+      return formatCurrentDisplayPath(target.path);
+    }
     const f = file();
     if (f !== null && f.path !== '') {
       return formatCurrentDisplayPath(f.path);
     }
     return formatCurrentDisplayPath(stripFileRefLineSuffix(local.fileRef ?? ''));
   };
+
+  const headerTitle = (): string => {
+    const target = artifactTarget();
+    if (target !== null) {
+      const title = target.title.trim();
+      return title !== '' ? title : displayPath() || 'File Viewer';
+    }
+    return displayPath() || 'File Viewer';
+  };
+
+  const artifactBadgeText = (): string => {
+    const target = artifactTarget();
+    return target === null ? '' : artifactBadgeLabel(target);
+  };
+
+  // Explorer and Code Editor act on repo files on this machine: hide them for
+  // external artifacts, where the path lives outside any open repository.
+  const showLocalFileActions = (): boolean => artifactAllowsLocalActions(artifactTarget(), repo());
 
   const effectiveFocusLine = (): number => {
     const sel = selectedLine();
@@ -211,7 +291,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
       open={open()}
       onClose={local.onClose}
       variant="peek"
-      ariaLabel={displayPath() || 'File Viewer'}
+      ariaLabel={headerTitle()}
       defaultSize={DEFAULT_SPLIT_WIDTHS['file-viewer'] ?? 680}
       minSize={SPLIT_MIN_WIDTH}
       maxSize={SPLIT_WIDE_MAX_WIDTH}
@@ -230,9 +310,14 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
             )}
             aria-hidden="true"
           />
+          <Show when={isArtifactMode()}>
+            <Badge variant="info" class="shrink-0">
+              {artifactBadgeText()}
+            </Badge>
+          </Show>
           <DockedPanelTitle class="min-w-0 flex-1 truncate font-mono">
-            <TruncateTooltip title={displayPath() || 'File Viewer'} triggerClass="truncate">
-              {displayPath() || 'File Viewer'}
+            <TruncateTooltip title={displayPath()} triggerClass="truncate">
+              {headerTitle()}
             </TruncateTooltip>
           </DockedPanelTitle>
 
@@ -301,7 +386,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
               <span class="hidden sm:inline">{copied() ? 'Copied' : 'Copy'}</span>
             </IconButton>
 
-            <Show when={local.onRevealInExplorer !== undefined}>
+            <Show when={local.onRevealInExplorer !== undefined && showLocalFileActions()}>
               <FastTip label="Reveal in OS Explorer" triggerClass="inline-flex shrink-0">
                 <Button
                   variant="ghost"
@@ -318,7 +403,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
               </FastTip>
             </Show>
 
-            <Show when={local.onOpenInEditor !== undefined}>
+            <Show when={local.onOpenInEditor !== undefined && showLocalFileActions()}>
               <FastTip
                 label={`Open in ${currentEditorLabel()}`}
                 triggerClass="inline-flex shrink-0"
@@ -340,28 +425,28 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
       </DockedPanelHeader>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <Show when={repo() === ''}>
+        <Show when={!canShow()}>
           <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body text-muted">
             <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
             <p>Open a repository to preview files.</p>
           </div>
         </Show>
 
-        <Show when={repo() !== '' && loading()}>
+        <Show when={canShow() && loading()}>
           <div class="flex flex-1 items-center justify-center gap-2 p-6 text-body text-muted">
             <Spinner size="md" />
             <span>Loading file…</span>
           </div>
         </Show>
 
-        <Show when={repo() !== '' && !loading() && loadError() !== null}>
+        <Show when={canShow() && !loading() && loadError() !== null}>
           <div class="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
             <span class="i-mdi-alert-circle-outline size-6 text-danger" aria-hidden="true" />
             <p class="text-body text-danger">{loadError()}</p>
           </div>
         </Show>
 
-        <Show when={repo() !== '' && !loading() && loadError() === null && file()}>
+        <Show when={canShow() && !loading() && loadError() === null && file()}>
           {(f) => (
             <>
               <Show when={f().truncated}>
@@ -389,7 +474,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                     <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-body text-muted">
                       <span class="i-mdi-folder-outline size-7" aria-hidden="true" />
                       <p>Directory: {f().path}</p>
-                      <Show when={local.onRevealInExplorer !== undefined}>
+                      <Show when={local.onRevealInExplorer !== undefined && showLocalFileActions()}>
                         <Button
                           variant="secondary"
                           size="sm"
@@ -420,7 +505,7 @@ export function FileViewerPanel(props: FileViewerPanelProps): JSX.Element {
                     showMinimap={true}
                     onSelectLine={(line) => setSelectedLine(line)}
                     onRevealInExplorer={
-                      local.onRevealInExplorer === undefined
+                      local.onRevealInExplorer === undefined || !showLocalFileActions()
                         ? undefined
                         : () =>
                             void local.onRevealInExplorer?.(displayPath() || (local.fileRef ?? ''))

@@ -96,8 +96,19 @@ func StreamChatWithAttachments(
 		}
 	}()
 
+	// seenArtifactPaths tracks store paths already upserted this turn so a path
+	// revised twice in one turn bumps revision exactly once. artifactsChanged
+	// marks the turn for the gui's canvas-chat-artifacts-changed event.
+	seenArtifactPaths := map[string]struct{}{}
+	var artifactsChanged bool
+	var turnRepo string
+	var userMsg canvasstore.ChatMessage
+
 	recordAndEmit := func(ev PatchEvent, index int) {
 		defaultActiveTurns.appendEvent(sid, activeTurn, ev, index)
+		if ev.Artifact != nil {
+			noteTurnArtifact(ctx, sid, userMsg.ID, turnRepo, seenArtifactPaths, ev.Artifact, &artifactsChanged)
+		}
 		if emit != nil {
 			emit(ev, index, activeTurn.turnID)
 		}
@@ -133,7 +144,7 @@ func StreamChatWithAttachments(
 	entry.handle.ScopeContext = buildScopedContext(turnCtx, sess.BoardID, scopeList(sess.ScopeJSON))
 	// Checkpoints are best-effort and never fail or alter the turn. They use ctx rather than turnCtx so a cancelled
 	// turn still records its after snapshot. The defer runs on success, error and cancel.
-	turnRepo := strings.TrimSpace(entry.handle.RepoPath)
+	turnRepo = strings.TrimSpace(entry.handle.RepoPath)
 	beginTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
 	defer endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
 	// A rewind, fork or provider switch reset the provider session, so the provider-bound message carries the stored
@@ -184,13 +195,19 @@ func StreamChatWithAttachments(
 			return ChatSendOut{}, err
 		}
 	}
+	// Checkpoint fallback: providers that wrote plan/doc/media files via
+	// shell (never emitting ev.Artifact) still land as artifacts. The
+	// finalize runs here so the turn's after snapshot exists before the
+	// diff is read; the deferred endTurnCheckpoint re-runs harmlessly.
+	endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
+	backfillTurnArtifacts(ctx, sid, userMsg.ID, turnRepo, seenArtifactPaths, &artifactsChanged)
 	turnUsage := computeChatTurnUsage(message, body, events)
 	if turnUsage.TokensIn > 0 || turnUsage.TokensOut > 0 || turnUsage.CostUSD > 0 {
 		if updatedSess, tokErr := canvasstore.RecordACPSessionUsage(ctx, sid, turnUsage); tokErr == nil {
 			sess = updatedSess
 		}
 	}
-	res := ChatSendOut{Session: sess, Events: events, Replies: replies}
+	res := ChatSendOut{Session: sess, Events: events, Replies: replies, ArtifactsChanged: artifactsChanged}
 	if streamErr != nil {
 		return res, streamErr
 	}

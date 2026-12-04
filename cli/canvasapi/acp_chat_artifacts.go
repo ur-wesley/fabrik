@@ -1,0 +1,528 @@
+// Chat artifact capture: classification, path resolution, and durable upsert
+// of files a chat turn produced (plans, specs, walkthroughs, docs, media,
+// data). Source-code edits stay in Diff/TurnChangesCard and are never
+// promoted to artifacts.
+package canvasapi
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/checkpoint"
+)
+
+// ChatArtifact is one file a chat turn produced, upserted per
+// (session_id, path). Identical JSON shape to the store struct so Wails
+// bindings stay stable.
+type ChatArtifact = canvasstore.ChatArtifact
+
+//nolint:gochecknoglobals // read-only classifier tables shared by every turn.
+var (
+	planDirRe       = regexp.MustCompile(`(^|/)plans?/.*\.md$`)
+	planNameRe      = regexp.MustCompile(`.*(plan|spec|rfc|adr)[^/]*\.md$`)
+	walkthroughRe   = regexp.MustCompile(`.*walkthrough[^/]*\.md$`)
+	docDirRe        = regexp.MustCompile(`(^|/)docs?/.*\.md$`)
+	reportNameRe    = regexp.MustCompile(`.*(report|audit|review)[^/]*\.md$`)
+	artifactDataDir = map[string]bool{
+		"artifact": true, "artifacts": true,
+		"report": true, "reports": true,
+		"output": true, "outputs": true,
+		"scratch": true,
+		"export":  true, "exports": true,
+	}
+	artifactConfigBase = map[string]bool{
+		"package.json": true, "package-lock.json": true,
+		"jsconfig.json": true,
+		"go.mod":        true, "go.sum": true,
+		"cargo.toml": true, "cargo.lock": true,
+		"pyproject.toml": true, "setup.cfg": true,
+		"gemfile": true, "gemfile.lock": true,
+		"composer.json": true, "composer.lock": true,
+		"pom.xml": true, "build.gradle": true, "build.gradle.kts": true,
+	}
+)
+
+// ClassifyArtifactPath returns the artifact kind for rawPath (plan,
+// walkthrough, doc, media, data, file) or "" when the path is not an
+// artifact. Source files (.go, .ts, .tsx, .js, .css, .rs, ...) return ""
+// unless meta marks the write user-facing, keeping routine edits in Diff.
+func ClassifyArtifactPath(rawPath string, meta *canvasacp.ArtifactEvent) string {
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"))
+	if norm == "" {
+		return ""
+	}
+	base := norm
+	if i := strings.LastIndex(norm, "/"); i >= 0 {
+		base = norm[i+1:]
+	}
+	ext := ""
+	if i := strings.LastIndex(base, "."); i >= 0 {
+		ext = base[i:]
+	}
+	isMD := ext == ".md" || ext == ".mdx"
+
+	// Plan first: explicit plan/spec locations and names, plus any write the
+	// provider flagged for feedback (Antigravity RequestFeedback).
+	if isMD && (strings.Contains(norm, ".fabrik/specs/") ||
+		planDirRe.MatchString(norm) ||
+		planNameRe.MatchString(base) ||
+		(strings.Contains(norm, "/.claude/plans/")) ||
+		(strings.Contains(norm, "/.cursor/plans/"))) {
+		return "plan"
+	}
+	if meta != nil && meta.RequestFeedback {
+		return "plan"
+	}
+
+	// Walkthrough: explicit walkthrough names, or a user-facing summary doc.
+	if isMD && walkthroughRe.MatchString(base) {
+		return "walkthrough"
+	}
+	if meta != nil && meta.UserFacing && isMD && strings.Contains(base, "summary") {
+		return "walkthrough"
+	}
+
+	// Media by extension, independent of markdown rules.
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".pdf":
+		return "media"
+	}
+
+	// Data only for explicit exports (never stray config files): inside an
+	// artifact/report/output/scratch/export directory, or user-facing.
+	switch ext {
+	case ".csv", ".tsv", ".json", ".jsonl":
+		if isArtifactConfigBase(base) {
+			return ""
+		}
+		if meta != nil && meta.UserFacing {
+			return "data"
+		}
+		segs := strings.Split(norm, "/")
+		for _, seg := range segs[:len(segs)-1] {
+			if artifactDataDir[seg] {
+				return "data"
+			}
+		}
+		return ""
+	}
+
+	// Doc: known doc locations and names, or any markdown the provider
+	// marked user-facing.
+	if isMD && (strings.Contains(norm, ".fabrik/docs/") ||
+		strings.Contains(norm, ".fabrik/wiki/") ||
+		docDirRe.MatchString(norm) ||
+		isArtifactDocBase(base) ||
+		reportNameRe.MatchString(base)) {
+		return "doc"
+	}
+	if meta != nil && meta.UserFacing && isMD {
+		return "doc"
+	}
+
+	// Anything else is a routine source/config file unless the provider
+	// marked it user-facing, in which case it surfaces as a generic file.
+	if meta != nil && meta.UserFacing {
+		if isArtifactConfigBase(base) {
+			return ""
+		}
+		return "file"
+	}
+	return ""
+}
+
+// isArtifactConfigBase reports well-known project config basenames that must
+// never be promoted to artifacts, even from data directories.
+func isArtifactConfigBase(base string) bool {
+	if artifactConfigBase[base] {
+		return true
+	}
+	if strings.HasPrefix(base, "tsconfig.") && strings.HasSuffix(base, ".json") {
+		return true
+	}
+	if strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, ".lockb") {
+		return true
+	}
+	return false
+}
+
+// isArtifactDocBase reports well-known doc basenames (README, DESIGN, ...).
+func isArtifactDocBase(base string) bool {
+	switch base {
+	case "readme.md", "design.md", "changelog.md", "changes.md",
+		"prd.md", "idea.md", "stack.md", "brand.md":
+		return true
+	default:
+		return false
+	}
+}
+
+// artifactLocation is the resolved storage location of an artifact path.
+type artifactLocation struct {
+	storePath string
+	absPath   string
+	scope     string
+}
+
+// resolveArtifactLocation resolves rawPath against repoPath: relative paths
+// resolve under repoPath, a leading ~ expands to the home dir, and paths
+// whose canonical location sits inside repoPath store repo-relative with
+// scope "repo". Everything else stores the canonical absolute path with
+// scope "external". Symlinks resolve safely: a missing file falls back to
+// the cleaned absolute path.
+func resolveArtifactLocation(rawPath, repoPath string) artifactLocation {
+	raw := strings.TrimSpace(rawPath)
+	if strings.HasPrefix(raw, "~") && (len(raw) == 1 || raw[1] == '/' || raw[1] == '\\') {
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			raw = filepath.Join(home, raw[1:])
+		}
+	}
+	var abs string
+	if filepath.IsAbs(raw) {
+		abs, _ = filepath.Abs(raw)
+	} else {
+		repo := strings.TrimSpace(repoPath)
+		if repo == "" {
+			if cwd, err := os.Getwd(); err == nil {
+				repo = cwd
+			}
+		}
+		abs = filepath.Join(repo, raw)
+	}
+	abs = filepath.Clean(abs)
+	canonical := abs
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && strings.TrimSpace(resolved) != "" {
+		canonical = filepath.Clean(resolved)
+	} else if dir := filepath.Dir(abs); dir != "" {
+		// The file may not exist yet: resolve the parent so a symlinked
+		// repo still compares canonically.
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && strings.TrimSpace(resolvedDir) != "" {
+			canonical = filepath.Join(filepath.Clean(resolvedDir), filepath.Base(abs))
+		}
+	}
+	if repo := strings.TrimSpace(repoPath); repo != "" {
+		repoAbs, _ := filepath.Abs(repo)
+		repoAbs = filepath.Clean(repoAbs)
+		repoCanon := repoAbs
+		if resolved, err := filepath.EvalSymlinks(repoAbs); err == nil && strings.TrimSpace(resolved) != "" {
+			repoCanon = filepath.Clean(resolved)
+		}
+		if canonical == repoCanon || strings.HasPrefix(canonical, repoCanon+string(filepath.Separator)) {
+			if rel, err := filepath.Rel(repoCanon, canonical); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				return artifactLocation{
+					storePath: filepath.ToSlash(rel),
+					absPath:   canonical,
+					scope:     "repo",
+				}
+			}
+			if rel, err := filepath.Rel(repoCanon, canonical); err == nil && rel == "." {
+				return artifactLocation{
+					storePath: ".",
+					absPath:   canonical,
+					scope:     "repo",
+				}
+			}
+		}
+	}
+	return artifactLocation{
+		storePath: filepath.ToSlash(canonical),
+		absPath:   canonical,
+		scope:     "external",
+	}
+}
+
+// deriveArtifactTitle prefers an explicit event title, then the first
+// Markdown "# Heading" of an existing .md/.mdx file (bounded 4 KiB read,
+// YAML frontmatter skipped), then a humanized filename.
+func deriveArtifactTitle(absPath string, meta *canvasacp.ArtifactEvent) string {
+	if meta != nil && strings.TrimSpace(meta.Title) != "" {
+		return strings.TrimSpace(meta.Title)
+	}
+	lower := strings.ToLower(absPath)
+	if (strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdx")) && absPath != "" {
+		if data, err := os.ReadFile(absPath); err == nil && len(data) > 0 { //nolint:gosec // absPath is the recorded artifact location
+			capped := data
+			if len(capped) > 4096 {
+				capped = capped[:4096]
+			}
+			if title := firstMarkdownHeading(capped); title != "" {
+				return title
+			}
+		}
+	}
+	return humanizeArtifactName(filepath.Base(absPath))
+}
+
+// firstMarkdownHeading returns the first "# ..." heading text, skipping a
+// leading YAML frontmatter block (--- ... ---).
+func firstMarkdownHeading(data []byte) string {
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		end := -1
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" || strings.TrimSpace(lines[i]) == "..." {
+				end = i
+				break
+			}
+		}
+		if end >= 0 {
+			lines = lines[end+1:]
+		} else {
+			lines = lines[1:]
+		}
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			title := strings.TrimLeft(trimmed, "#")
+			title = strings.TrimSpace(title)
+			if title != "" {
+				return title
+			}
+		}
+	}
+	return ""
+}
+
+// humanizeArtifactName turns "implementation_plan.md" into
+// "Implementation Plan" and "chat-artifacts.md" into "Chat Artifacts".
+func humanizeArtifactName(base string) string {
+	name := strings.TrimSpace(base)
+	if i := strings.LastIndex(name, "."); i > 0 {
+		name = name[:i]
+	}
+	name = strings.ReplaceAll(name, "_", " ")
+	name = strings.ReplaceAll(name, "-", " ")
+	name = strings.ReplaceAll(name, ".", " ")
+	words := strings.Fields(name)
+	for i, w := range words {
+		if w == "" {
+			continue
+		}
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	if len(words) == 0 {
+		return strings.TrimSpace(base)
+	}
+	return strings.Join(words, " ")
+}
+
+// artifactMimeType infers a viewer mime type from the file extension.
+func artifactMimeType(storePath string) string {
+	switch strings.ToLower(filepath.Ext(storePath)) {
+	case ".md", ".mdx", ".markdown":
+		return "text/markdown"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".svg":
+		return "image/svg+xml"
+	case ".pdf":
+		return "application/pdf"
+	case ".json", ".jsonc":
+		return "application/json"
+	case ".jsonl", ".ndjson":
+		return "application/x-ndjson"
+	case ".csv":
+		return "text/csv"
+	case ".tsv":
+		return "text/tab-separated-values"
+	case ".html", ".htm":
+		return "text/html"
+	case ".txt":
+		return "text/plain"
+	default:
+		return ""
+	}
+}
+
+// RecordChatArtifactFromEvent classifies ev, resolves its storage location,
+// title and mime type, and upserts it for sessionID. It returns ok=false
+// (with no error) when the path is not an artifact. messageID links the row
+// to the turn that wrote it: pass the turn's user message id so artifacts
+// line up 1:1 with TurnChangesCard.
+func RecordChatArtifactFromEvent(
+	ctx context.Context,
+	sessionID, messageID, repoPath string,
+	ev *canvasacp.ArtifactEvent,
+) (ChatArtifact, bool, error) {
+	if ev == nil || strings.TrimSpace(ev.Path) == "" {
+		return ChatArtifact{}, false, nil
+	}
+	kind := ClassifyArtifactPath(ev.Path, ev)
+	if kind == "" {
+		return ChatArtifact{}, false, nil
+	}
+	if ctx == nil {
+		ctx = background()
+	}
+	loc := resolveArtifactLocation(ev.Path, repoPath)
+	title := deriveArtifactTitle(loc.absPath, ev)
+	summary := ""
+	requestFeedback := false
+	if ev != nil {
+		summary = strings.TrimSpace(ev.Summary)
+		requestFeedback = ev.RequestFeedback
+	}
+	art, err := canvasstore.UpsertChatArtifact(ctx, canvasstore.UpsertChatArtifactInput{
+		SessionID:       strings.TrimSpace(sessionID),
+		MessageID:       strings.TrimSpace(messageID),
+		Kind:            kind,
+		Title:           title,
+		Summary:         summary,
+		Path:            loc.storePath,
+		AbsPath:         loc.absPath,
+		Scope:           loc.scope,
+		MimeType:        artifactMimeType(loc.storePath),
+		RequestFeedback: requestFeedback,
+	})
+	if err != nil {
+		return ChatArtifact{}, false, err
+	}
+	return art, true, nil
+}
+
+// noteTurnArtifact records one streamed artifact event best-effort during a
+// turn. messageID is the turn's user message id (known at turn start, matching
+// TurnChangesCard), and seen holds store paths already upserted this turn so
+// a path revised twice in one turn bumps revision exactly once. A record
+// failure never fails the turn.
+func noteTurnArtifact(
+	ctx context.Context,
+	sessionID, messageID, repoPath string,
+	seen map[string]struct{},
+	ev *canvasacp.ArtifactEvent,
+	changed *bool,
+) {
+	if ev == nil || changed == nil || strings.TrimSpace(ev.Path) == "" {
+		return
+	}
+	if ClassifyArtifactPath(ev.Path, ev) == "" {
+		return
+	}
+	loc := resolveArtifactLocation(ev.Path, repoPath)
+	if seen != nil {
+		if _, dup := seen[loc.storePath]; dup {
+			return
+		}
+	}
+	art, ok, err := RecordChatArtifactFromEvent(context.WithoutCancel(ctx), sessionID, messageID, repoPath, ev)
+	if err != nil || !ok {
+		return
+	}
+	if seen != nil {
+		seen[art.Path] = struct{}{}
+	}
+	*changed = true
+}
+
+// backfillTurnArtifacts records plan/spec/walkthrough/doc/media files the
+// turn changed that never arrived as ev.Artifact (e.g. written via a shell
+// script instead of a write tool). It runs after the turn's after snapshot
+// exists and is best-effort like the checkpoint itself.
+func backfillTurnArtifacts(
+	ctx context.Context,
+	sessionID, messageID, repoPath string,
+	seen map[string]struct{},
+	changed *bool,
+) {
+	if changed == nil {
+		return
+	}
+	baseCtx := context.WithoutCancel(ctx)
+	cp, ok, err := canvasstore.GetChatCheckpoint(baseCtx, strings.TrimSpace(sessionID), strings.TrimSpace(messageID))
+	if err != nil || !ok {
+		return
+	}
+	beforeSHA := strings.TrimSpace(cp.BeforeSHA)
+	afterSHA := strings.TrimSpace(cp.AfterSHA)
+	if beforeSHA == "" || afterSHA == "" || beforeSHA == afterSHA {
+		return
+	}
+	repo := strings.TrimSpace(cp.RepoPath)
+	if repo == "" {
+		repo = strings.TrimSpace(repoPath)
+	}
+	if repo == "" {
+		return
+	}
+	gctx, cancel := checkpointGitCtx(baseCtx)
+	defer cancel()
+	files, cerr := checkpoint.Changes(gctx, repo, beforeSHA, afterSHA)
+	if cerr != nil || len(files) == 0 {
+		return
+	}
+	resolveRepo := repo
+	if root, rerr := checkpoint.Root(gctx, repo); rerr == nil && strings.TrimSpace(root) != "" {
+		resolveRepo = strings.TrimSpace(root)
+	}
+	for _, f := range files {
+		raw := strings.TrimSpace(f.Path)
+		if raw == "" || strings.EqualFold(strings.TrimSpace(f.Status), "D") {
+			continue
+		}
+		if ClassifyArtifactPath(raw, nil) == "" {
+			continue
+		}
+		loc := resolveArtifactLocation(raw, resolveRepo)
+		if seen != nil {
+			if _, dup := seen[loc.storePath]; dup {
+				continue
+			}
+		}
+		art, ok, rerr := RecordChatArtifactFromEvent(
+			context.WithoutCancel(ctx), sessionID, messageID, resolveRepo,
+			&canvasacp.ArtifactEvent{Path: raw},
+		)
+		if rerr != nil || !ok {
+			continue
+		}
+		if seen != nil {
+			seen[art.Path] = struct{}{}
+		}
+		*changed = true
+	}
+}
+
+// ListChatArtifacts returns a session's artifacts, most recently updated
+// first. It never returns nil so bindings always encode a list.
+func ListChatArtifacts(sessionID string) ([]ChatArtifact, error) {
+	arts, err := canvasstore.ListChatArtifacts(background(), sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if arts == nil {
+		return []ChatArtifact{}, nil
+	}
+	return arts, nil
+}
+
+// GetChatArtifact returns one artifact strictly scoped to its session.
+func GetChatArtifact(sessionID, artifactID string) (ChatArtifact, error) {
+	art, ok, err := canvasstore.GetChatArtifact(background(), sessionID, artifactID)
+	if err != nil {
+		return ChatArtifact{}, err
+	}
+	if !ok {
+		return ChatArtifact{}, fmt.Errorf(
+			"fabrik: chat artifact %q not found in session %q",
+			strings.TrimSpace(artifactID), strings.TrimSpace(sessionID),
+		)
+	}
+	return art, nil
+}

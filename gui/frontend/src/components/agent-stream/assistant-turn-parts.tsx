@@ -11,6 +11,7 @@ import { isStepGroup, type AssistantTurn, type StreamDisplayItem } from './strea
 import { copyTextBody, isStreamWorkPart } from './stream-console-helpers';
 import { StreamStepGroupView } from './stream-step-group';
 import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
+import { TurnArtifactsCard } from './turn-artifacts-card';
 import { TurnChangesCard } from './turn-changes-card';
 import type { TurnActions } from './turn-actions';
 import { formatElapsedBetween, formatWorkedDuration } from './work-summary';
@@ -408,6 +409,16 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
     return { sessionId, userMessageId };
   };
 
+  // An artifact card pops in as soon as the turn records one, even mid-turn while live.
+  const artifactsCard = (): TurnCardTarget | undefined => {
+    const sessionId = props.sessionId;
+    const userMessageId = props.turn.userMessageId;
+    if (sessionId === undefined || userMessageId === undefined) {
+      return undefined;
+    }
+    return { sessionId, userMessageId };
+  };
+
   return (
     <>
       <Show
@@ -460,6 +471,11 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
           </CollapsibleRoot>
           <AssistantTurnPartRows parts={replyParts()} {...rowProps()} />
         </div>
+      </Show>
+      <Show when={artifactsCard()}>
+        {(card) => (
+          <TurnArtifactsCard sessionId={card().sessionId} userMessageId={card().userMessageId} />
+        )}
       </Show>
       <Show when={changesCard()}>
         {(card) => (

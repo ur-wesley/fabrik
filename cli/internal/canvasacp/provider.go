@@ -219,6 +219,7 @@ type SuggestedAction struct {
 type PatchEvent struct {
 	Question          *QuestionRequest   `json:"question,omitempty"`
 	Permission        *PermissionRequest `json:"permission,omitempty"`
+	Artifact          *ArtifactEvent     `json:"artifact,omitempty"`
 	Kind              string             `json:"kind,omitempty"`
 	TaskID            string             `json:"task_id,omitempty"`
 	Agent             string             `json:"agent,omitempty"`
@@ -240,6 +241,20 @@ type PatchEvent struct {
 	CostUSD           float64            `json:"cost_usd,omitempty"`
 	Confirm           bool               `json:"confirm,omitempty"`
 	BoardDirty        bool               `json:"board_dirty,omitempty"`
+}
+
+// ArtifactEvent describes a file artifact created or updated by a tool call.
+// It is attached to completed tool events so the GUI can surface plans,
+// specs, walkthroughs, docs, media, and data files without re-parsing
+// provider-specific tool inputs.
+type ArtifactEvent struct {
+	Path            string `json:"path"`
+	Kind            string `json:"kind,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Summary         string `json:"summary,omitempty"`
+	Operation       string `json:"operation,omitempty"` // "create" | "update"
+	UserFacing      bool   `json:"user_facing,omitempty"`
+	RequestFeedback bool   `json:"request_feedback,omitempty"`
 }
 
 func validActivityKind(kind string) bool {

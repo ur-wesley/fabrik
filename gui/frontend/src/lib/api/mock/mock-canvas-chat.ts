@@ -1,4 +1,5 @@
 import { boolArg, rawStrArg, strArg } from './helpers';
+import { buildMockRepoBinaryContent, buildMockRepoFileContent } from './mock-workspace-files';
 import { CANVAS_CHAT_QUEUE_MOCK_HANDLERS } from './mock-canvas-chat-queue';
 import { CANVAS_CHAT_TURNS_MOCK_HANDLERS } from './mock-canvas-chat-turns';
 import {
@@ -411,6 +412,11 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
       tools_config_json: strArg(args, 2, '{}'),
     }),
   CanvasChatWarmup: () => undefined,
+  CanvasChatListArtifacts: () => [],
+  CanvasChatReadArtifact: (args: readonly unknown[]) =>
+    buildMockRepoFileContent(rawStrArg(args, 1, 'artifact.md')),
+  CanvasChatReadArtifactBinary: (args: readonly unknown[]) =>
+    buildMockRepoBinaryContent(rawStrArg(args, 1, 'artifact.png')),
   CanvasChatSend: mockChatSend,
   CanvasChatSendStream: mockChatSend,
   CanvasChatActiveTurn: () => ({

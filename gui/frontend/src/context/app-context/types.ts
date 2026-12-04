@@ -15,6 +15,16 @@ export interface DiffReviewRequest {
   readonly hasJob?: boolean;
 }
 
+export interface ArtifactViewerTarget {
+  readonly sessionId: string;
+  readonly artifactId: string;
+  readonly title: string;
+  readonly path: string;
+  readonly kind: string;
+  readonly scope: string;
+  readonly revision: number;
+}
+
 export type { NavEntityTarget };
 
 // Mirrors gui/src/workspace.rs PersistedState: recents capped at 12,
@@ -46,6 +56,7 @@ export interface AppState {
   readonly dropDrawerOpen: boolean;
   readonly commandPaletteOpen: boolean;
   readonly fileViewerRef: string | null;
+  readonly artifactViewerTarget: ArtifactViewerTarget | null;
   readonly diffReview?: DiffReviewRequest | null;
   readonly newRootTrigger: number;
   readonly navTarget: NavEntityTarget;
@@ -95,6 +106,8 @@ export interface AppActions {
   readonly openEntity: (ref: AppEntityRef) => Promise<void>;
   readonly openFileViewer: (fileRef: string) => void;
   readonly closeFileViewer: () => void;
+  readonly openArtifactViewer: (target: ArtifactViewerTarget) => void;
+  readonly closeArtifactViewer: () => void;
   readonly openDiffReview?: (request: DiffReviewRequest) => void;
   readonly closeDiffReview?: () => void;
   readonly openFileInExternalEditor: (fileRef: string) => Promise<void>;

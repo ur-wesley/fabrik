@@ -200,12 +200,22 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	if !dirty && outStr != "" {
 		dirty = canvasBoardDirtyToolCall(name, outStr)
 	}
+	inputMap := parseInputMap(json.RawMessage(in))
+	artifact := extractToolWriteArtifact(strings.ToLower(strings.TrimSpace(name)), inputMap)
+	var detail string
+	if len(inputMap) > 0 || strings.TrimSpace(outStr) != "" {
+		inputSummary := inputSummaryForDetail(inputMap)
+		outputStr := outputSnippetString(rawToDisplayString(d.Output))
+		detail = combineToolDetail(inputSummary, "", outputStr)
+	}
 	return ctx.emit(PatchEvent{
 		Kind:       EventKindToolEnd,
 		TaskID:     d.ID,
 		Tool:       name,
 		Title:      name,
 		Status:     "completed",
+		Detail:     detail,
+		Artifact:   artifact,
 		BoardDirty: dirty,
 	})
 }
