@@ -1,0 +1,221 @@
+import { createEffect, createSignal, on, onCleanup } from 'solid-js';
+import { Events } from '@wailsio/runtime';
+import { toast } from 'solid-sonner';
+import type {
+  CanvasChatQueueEvent,
+  CanvasChatQueueItem,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { api } from '../../lib/api';
+import type { CanvasChatQueueState } from '../../lib/api/canvas-chat';
+import { CANVAS_EVENT_CHAT_QUEUE } from '../../types/canvas';
+import type { ChatAttachment } from './chat-attachments';
+import { subscribeEnvResync } from './chat-resync';
+
+export type { CanvasChatQueueState };
+
+export interface ChatQueueView {
+  readonly items: () => readonly CanvasChatQueueItem[];
+  readonly paused: () => boolean;
+  readonly enqueue: (text: string, attachments: readonly ChatAttachment[]) => Promise<boolean>;
+  readonly edit: (queueID: string, text: string) => Promise<void>;
+  readonly remove: (queueID: string) => Promise<void>;
+  readonly steer: (queueID: string) => Promise<void>;
+  readonly resume: () => Promise<void>;
+}
+
+export interface UseChatQueueOptions {
+  readonly sessionId: () => string | null;
+  readonly onStarted: (sessionId: string) => void;
+}
+
+const EMPTY_QUEUE: CanvasChatQueueState = { items: [], paused: false };
+
+function isQueueEvent(raw: unknown): raw is CanvasChatQueueEvent {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'session_id' in raw &&
+    'paused' in raw &&
+    'items' in raw
+  );
+}
+
+/**
+ * Folds one queue event into the current state. Events for another session, or events that arrive while no session is
+ * selected, leave the state untouched so a window never shows another thread's queue.
+ */
+export function applyQueueEvent(
+  prev: CanvasChatQueueState,
+  ev: CanvasChatQueueEvent,
+  sessionId: string | null,
+): CanvasChatQueueState {
+  if (sessionId === null || ev.session_id !== sessionId) {
+    return prev;
+  }
+  return { items: ev.items ?? [], paused: ev.paused };
+}
+
+/** The item a drain just popped and sent, when the event belongs to the selected session. */
+export function queueEventStartedId(
+  ev: CanvasChatQueueEvent,
+  sessionId: string | null,
+): string | null {
+  if (sessionId === null || ev.session_id !== sessionId) {
+    return null;
+  }
+  const startedId = ev.started_id ?? '';
+  return startedId === '' ? null : startedId;
+}
+
+const attachmentsJSON = (attachments: readonly ChatAttachment[]): string =>
+  attachments.length === 0 ? '' : JSON.stringify(attachments);
+
+/**
+ * Owns one session's pending messages: loads them on session change, follows `canvas-chat-queue` events, re-reads after
+ * an env resync, and exposes the mutations the chips need.
+ */
+export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
+  const [state, setState] = createSignal<CanvasChatQueueState>(EMPTY_QUEUE);
+
+  const selectedSessionId = (): string | null => {
+    const id = opts.sessionId();
+    return id === null || id.trim() === '' ? null : id;
+  };
+
+  const refresh = (): void => {
+    const id = selectedSessionId();
+    if (id === null) {
+      setState(EMPTY_QUEUE);
+      return;
+    }
+    void api.canvasChatListQueue(id).then((res) => {
+      if (opts.sessionId() !== id) {
+        return;
+      }
+      if (!res.isOk()) {
+        return;
+      }
+      setState({ items: res.value.items ?? [], paused: res.value.paused });
+    });
+  };
+
+  createEffect(
+    on(
+      () => opts.sessionId(),
+      () => {
+        setState(EMPTY_QUEUE);
+        refresh();
+      },
+    ),
+  );
+
+  const offs: Array<() => void> = [];
+  try {
+    offs.push(
+      Events.On(CANVAS_EVENT_CHAT_QUEUE, (raw) => {
+        const data: unknown = raw.data;
+        if (!isQueueEvent(data)) {
+          return;
+        }
+        const sessionId = selectedSessionId();
+        setState((prev) => applyQueueEvent(prev, data, sessionId));
+        if (queueEventStartedId(data, sessionId) !== null) {
+          opts.onStarted(data.session_id);
+        }
+      }),
+    );
+  } catch {
+    /* vite dev: no Wails event bus */
+  }
+  offs.push(subscribeEnvResync(refresh));
+
+  onCleanup(() => {
+    for (const off of offs) {
+      try {
+        off();
+      } catch {
+        /* already unsubscribed */
+      }
+    }
+  });
+
+  const enqueue = async (
+    text: string,
+    attachments: readonly ChatAttachment[],
+  ): Promise<boolean> => {
+    const id = selectedSessionId();
+    if (id === null) {
+      return false;
+    }
+    const res = await api.canvasChatEnqueue(id, text, attachmentsJSON(attachments));
+    if (!res.isOk()) {
+      toast.error(`Queue failed: ${res.error.message}`);
+      return false;
+    }
+    // Queue events own the list: every backend mutation emits the full queue. Upserting the response here would
+    // resurrect an item the drain already started, because that event can arrive before this response does.
+    return true;
+  };
+
+  const edit = async (queueID: string, text: string): Promise<void> => {
+    const id = selectedSessionId();
+    if (id === null) {
+      return;
+    }
+    const res = await api.canvasChatEditQueued(id, queueID, text);
+    if (!res.isOk()) {
+      toast.error(`Edit queued message failed: ${res.error.message}`);
+    }
+    // The queue event the edit emits carries the new body; a local upsert could add back an item already sent.
+  };
+
+  const remove = async (queueID: string): Promise<void> => {
+    const id = selectedSessionId();
+    if (id === null) {
+      return;
+    }
+    const res = await api.canvasChatRemoveQueued(id, queueID);
+    if (!res.isOk()) {
+      toast.error(`Remove queued message failed: ${res.error.message}`);
+      return;
+    }
+    setState((prev) => ({
+      items: (prev.items ?? []).filter((entry) => entry.id !== queueID),
+      paused: prev.paused,
+    }));
+  };
+
+  const steer = async (queueID: string): Promise<void> => {
+    const id = selectedSessionId();
+    if (id === null) {
+      return;
+    }
+    const res = await api.canvasChatSteer(id, queueID);
+    if (!res.isOk()) {
+      toast.error(`Send now failed: ${res.error.message}`);
+    }
+  };
+
+  const resume = async (): Promise<void> => {
+    const id = selectedSessionId();
+    if (id === null) {
+      return;
+    }
+    const res = await api.canvasChatResumeQueue(id);
+    if (!res.isOk()) {
+      toast.error(`Resume queue failed: ${res.error.message}`);
+      return;
+    }
+    setState((prev) => ({ items: prev.items ?? [], paused: false }));
+  };
+
+  return {
+    items: () => state().items ?? [],
+    paused: () => state().paused,
+    enqueue,
+    edit,
+    remove,
+    steer,
+    resume,
+  };
+}

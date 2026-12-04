@@ -1,7 +1,14 @@
-import { createEffect } from 'solid-js';
+import { createEffect, onCleanup, onMount } from 'solid-js';
+import { Events } from '@wailsio/runtime';
 import { api } from '../../../lib/api';
+import { fetchCanvasChatHistory } from '../../../lib/queries';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
-import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
+import {
+  CANVAS_EVENT_CHAT_BOARD_CHANGED,
+  type CanvasACPSession,
+  type CanvasChatMessage,
+  type CanvasThought,
+} from '../../../types/canvas';
 
 export function useChatContextData(input: {
   readonly boardId: () => string | null;
@@ -25,13 +32,7 @@ export function useChatContextData(input: {
     readonly CanvasChatMessage[]
   >({
     id: 'chat-context-sidebar:chat-messages',
-    run: async ({ sid }) => {
-      const res = await api.canvasChatHistory(sid, -1);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
+    run: ({ sid }) => fetchCanvasChatHistory(sid, 150),
   });
 
   const thoughts = (): readonly CanvasThought[] => boardDataMachine.context().data ?? [];
@@ -63,6 +64,31 @@ export function useChatContextData(input: {
     }
     messagesMachine.send({ type: 'LOAD', input: { sid, countKey }, force });
   };
+
+  const refreshBoard = (): void => {
+    const bid = input.boardId();
+    if (!input.collapsed() && bid !== null && bid !== '') {
+      fetchBoardData(bid, true);
+    }
+  };
+
+  onMount(() => {
+    window.addEventListener('fabrik:graph-changed', refreshBoard);
+    let offBoardChanged: (() => void) | undefined;
+    try {
+      offBoardChanged = Events.On(CANVAS_EVENT_CHAT_BOARD_CHANGED, refreshBoard);
+    } catch {
+      /* vite dev / tests */
+    }
+    onCleanup(() => {
+      window.removeEventListener('fabrik:graph-changed', refreshBoard);
+      try {
+        offBoardChanged?.();
+      } catch {
+        /* ignore */
+      }
+    });
+  });
 
   createEffect(() => {
     if (input.collapsed()) {

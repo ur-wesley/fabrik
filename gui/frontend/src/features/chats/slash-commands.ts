@@ -10,6 +10,7 @@ export interface SlashCommand {
 
 /** Ordered like the workflow: idea → discuss/visualize → plan → build → ship, then utilities. */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
+  { id: 'general', hint: '/general [question]', desc: 'General partner & auto-routing · General' },
   { id: 'idea', hint: '/idea [text]', desc: 'Capture an idea · Canvas' },
   { id: 'discuss', hint: '/discuss [topic]', desc: 'Explore trade-offs · Discuss' },
   { id: 'visualize', hint: '/visualize [what]', desc: 'Diagram the idea or plan · Canvas' },
@@ -47,6 +48,7 @@ export const SLASH_BUILD_FLOW: Readonly<Record<string, BuildFlowActionName>> = {
 
 /** The primary agent each command hands the thread to. */
 export const SLASH_AGENT: Readonly<Record<string, CanvasChatAgentId>> = {
+  general: 'general',
   idea: 'canvas',
   discuss: 'discuss',
   visualize: 'canvas',

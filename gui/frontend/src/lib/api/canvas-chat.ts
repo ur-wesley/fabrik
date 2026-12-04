@@ -16,8 +16,12 @@ import type {
 } from '../../types/canvas';
 import type { FlowVerdict } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/flow-gates';
+import { canvasChatQueueApi } from './canvas-chat-queue';
+import { canvasChatTurnsApi } from './canvas-chat-turns';
 import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
 import { callResult, requireNonNull, voidMock } from './runtime';
+
+export type { CanvasChatQueueState } from './canvas-chat-queue';
 
 export interface StartChatWithOptionsInput {
   readonly boardID: string;
@@ -69,6 +73,8 @@ function toGateVerdict(raw: FlowVerdict): GateVerdict {
 }
 
 export const canvasChatApi = {
+  ...canvasChatQueueApi,
+  ...canvasChatTurnsApi,
   canvasACPDiscovery(): ResultAsync<readonly CanvasACPDiscovery[], Error> {
     return callResult<readonly CanvasACPDiscovery[]>(
       async () => (await ChatService.ACPDiscovery()) ?? [],

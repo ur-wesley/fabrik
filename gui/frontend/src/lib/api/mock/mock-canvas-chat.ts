@@ -1,4 +1,6 @@
 import { boolArg, rawStrArg, strArg } from './helpers';
+import { CANVAS_CHAT_QUEUE_MOCK_HANDLERS } from './mock-canvas-chat-queue';
+import { CANVAS_CHAT_TURNS_MOCK_HANDLERS } from './mock-canvas-chat-turns';
 import {
   MOCK_PROVIDER_VERSIONS_STATE,
   mockSessionToolsResponse,
@@ -183,6 +185,8 @@ function mockSessionFields(overrides: {
     created_at: now,
     last_message_at: now,
     message_count: 0,
+    queue_paused: false,
+    replay_pending: false,
   };
 }
 
@@ -197,6 +201,8 @@ const mockChatSend = (args: readonly unknown[]) => {
 };
 
 export const CANVAS_CHAT_MOCK_HANDLERS = {
+  ...CANVAS_CHAT_QUEUE_MOCK_HANDLERS,
+  ...CANVAS_CHAT_TURNS_MOCK_HANDLERS,
   CanvasChatSetThinking: (args: readonly unknown[]) => {
     const level = rawStrArg(args, 1);
     return mockSessionFields({

@@ -39,6 +39,8 @@ describe('AgentPickerPopover', () => {
       trigger.click();
       const list = await waitFor(() => document.body.querySelector('[cmdk-root]'));
       expect(list.querySelector('[role="listbox"]')).not.toBeNull();
+      expect(host.querySelector('[data-agent-glyph="canvas"]')).not.toBeNull();
+      expect(list.querySelector('[data-agent-glyph="discuss"]')).not.toBeNull();
       const items = list.querySelectorAll<HTMLElement>('[cmdk-item]');
       expect(items.length).toBeGreaterThan(1);
       const discuss = await waitFor(() =>

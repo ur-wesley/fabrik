@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
-import type { CanvasChatAgentId, CanvasProjectFile } from '../../types/canvas';
+import type { CanvasChatAgentId, CanvasChatMCPStatus, CanvasProjectFile } from '../../types/canvas';
 import { cycleCanvasAgent } from './agent-picker-popover';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import {
@@ -49,6 +49,9 @@ export {
 export interface UseComposerControllerOptions {
   readonly boardId: () => string | null | undefined;
   readonly repoPath: () => string | null | undefined;
+  readonly sessionId?: () => string | null | undefined;
+  readonly mcpServers?: () => readonly CanvasChatMCPStatus[] | undefined;
+  readonly onEnableMCPServer?: (serverName: string) => void;
   readonly projectFiles: () => readonly CanvasProjectFile[] | undefined;
   readonly draft: () => string;
   readonly onDraftChange: (value: string) => void;
@@ -58,7 +61,7 @@ export interface UseComposerControllerOptions {
   readonly canSend: () => boolean;
   readonly onSend: () => void;
   readonly onCancel: () => void;
-  readonly onSpinDiscuss: () => void;
+  readonly onSpinDiscuss: (topic?: string) => void;
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
@@ -70,6 +73,18 @@ export interface UseComposerControllerOptions {
   readonly focusInput: () => void;
 }
 
+function toMCPServerMention(server: CanvasChatMCPStatus): MCPServerMention {
+  return {
+    name: server.name,
+    source: server.source,
+    transport: server.transport,
+    enabled: server.enabled,
+    available: server.available,
+    repoLocal: server.repo_local,
+    probeState: server.probe_state,
+  };
+}
+
 /**
  * Slash/mention menus, file/MCP search, paste/drop attachments, and keyboard navigation for ChatComposer.
  */
@@ -79,7 +94,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   const [menuIndex, setMenuIndex] = createSignal(0);
   const [pasteCounter, setPasteCounter] = createSignal(0);
   const [pickedFilePaths, setPickedFilePaths] = createSignal<readonly string[]>([]);
-  const [mcpServers, setMcpServers] = createSignal<readonly MCPServerMention[]>([]);
+  const [fetchedMcpServers, setFetchedMcpServers] = createSignal<readonly MCPServerMention[]>([]);
   let loadedMcpKey: string | null = null;
 
   const fileSearch = createDebouncedSearchPreset<
@@ -157,21 +172,46 @@ export function useComposerController(opts: UseComposerControllerOptions) {
 
   createEffect(() => {
     const bid = (opts.boardId() ?? '').trim();
+    const sid = (opts.sessionId?.() ?? '').trim();
     const repo = (opts.repoPath() ?? '').trim();
     const query = activeMentionQuery(opts.draft());
     const open = forceMention() || query !== null;
-    if (open && loadedMcpKey !== repo) {
-      loadedMcpKey = repo;
-      void api.canvasDiscoverMCPConnectors(repo).then((res) => {
-        if (res.isOk()) {
-          setMcpServers(res.value);
+    const hasMentionedMCP = extractMentionedMCPServers(opts.draft()).length > 0;
+    const mcpKey = `${sid}::${repo}`;
+    const parentMCPs = opts.mcpServers?.();
+    if (
+      (open || hasMentionedMCP) &&
+      (parentMCPs === undefined || parentMCPs.length === 0) &&
+      loadedMcpKey !== mcpKey
+    ) {
+      loadedMcpKey = mcpKey;
+      void api.canvasChatGetSessionTools(sid, repo).then((res) => {
+        if (loadedMcpKey !== mcpKey) {
+          return;
         }
+        if (res.isOk()) {
+          setFetchedMcpServers((res.value.mcp ?? []).map(toMCPServerMention));
+          return;
+        }
+        void api.canvasDiscoverMCPConnectors(repo).then((discRes) => {
+          if (loadedMcpKey === mcpKey && discRes.isOk()) {
+            setFetchedMcpServers(discRes.value);
+          }
+        });
       });
     }
     if (opts.projectFiles() !== undefined || !open || (bid === '' && repo === '')) {
       return;
     }
     fileSearch.search({ boardId: bid, repoPath: repo, searchText: query ?? '' });
+  });
+
+  const activeMcpServers = createMemo<readonly MCPServerMention[]>(() => {
+    const parent = opts.mcpServers?.();
+    if (parent !== undefined && parent.length > 0) {
+      return parent.map(toMCPServerMention);
+    }
+    return fetchedMcpServers();
   });
 
   const availableFiles = createMemo<readonly CanvasProjectFile[]>(
@@ -194,11 +234,10 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (!forceMention() && query === null) {
       return [];
     }
-    return filterMentionOptions(query ?? '', availableFiles(), mcpServers());
+    return filterMentionOptions(query ?? '', availableFiles(), activeMcpServers());
   });
 
   const mentionedAgents = createMemo(() => extractMentionedAgents(opts.draft()));
-  const mentionedMCPs = createMemo(() => extractMentionedMCPServers(opts.draft()));
   const mentionedFiles = createMemo(() => extractMentionedFiles(opts.draft(), knownFilePathSet()));
 
   const closeMenus = (): void => {
@@ -225,7 +264,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       opts.onBuildFlow?.(flow);
       opts.onDraftChange('');
     } else if (id === 'tangent') {
-      opts.onSpinDiscuss();
+      opts.onSpinDiscuss(arg);
     } else if (id === 'rename' && arg !== '') {
       opts.onCommitRename(arg);
     } else if (id === 'copy') {
@@ -273,6 +312,37 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       return;
     }
     if (opts.canSend()) {
+      const mentioned = extractMentionedMCPServers(draft);
+      if (mentioned.length > 0) {
+        const known = activeMcpServers();
+        for (const name of mentioned) {
+          const match = known.find(
+            (srv) => srv.name.trim().toLowerCase() === name.trim().toLowerCase(),
+          );
+          if (match === undefined) {
+            continue;
+          }
+          if (match.repoLocal === true && match.probeState === 'untrusted') {
+            toast.warning(
+              `@mcp:${match.name} is repo-local and untrusted — trust & connect it in the Context sidebar before use.`,
+            );
+          } else if (match.available === false) {
+            toast.warning(`@mcp:${match.name} is currently unavailable.`);
+          } else if (!match.enabled) {
+            toast.warning(
+              `@mcp:${match.name} is disabled for this session.`,
+              opts.onEnableMCPServer !== undefined
+                ? {
+                    action: {
+                      label: 'Enable',
+                      onClick: () => opts.onEnableMCPServer?.(match.name),
+                    },
+                  }
+                : undefined,
+            );
+          }
+        }
+      }
       opts.onSend();
     }
   };
@@ -310,11 +380,6 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   const removeFileMention = (filePath: string): void => {
     const escaped = filePath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     removePattern(new RegExp(`\\s*@${escaped}(?=\\s|$|[.,;:])`, 'giu'));
-  };
-
-  const removeMCPMention = (serverName: string): void => {
-    const escaped = serverName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    removePattern(new RegExp(`\\s*@mcp:${escaped}(?=\\s|$|[.,;:])`, 'giu'));
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent): void => {
@@ -390,7 +455,6 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     filteredSlash,
     filteredMentions,
     mentionedAgents,
-    mentionedMCPs,
     mentionedFiles,
     runSlash,
     acceptSlash,
@@ -398,7 +462,6 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     insertMention,
     removeMention,
     removeFileMention,
-    removeMCPMention,
     handleComposerKeyDown,
   };
 }

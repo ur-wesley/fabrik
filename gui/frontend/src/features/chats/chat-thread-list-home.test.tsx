@@ -16,6 +16,8 @@ function session(id: string, title: string, boardId: string): CanvasACPSession {
     access_mode: 'full',
     title,
     message_count: 0,
+    queue_paused: false,
+    replay_pending: false,
     tokens_in: 0,
     tokens_out: 0,
     reasoning_tokens: 0,
@@ -155,13 +157,43 @@ describe('ChatThreadList Home section', () => {
     }
   });
 
-  test('shows the regular empty state when Home chats exist but no project threads do', () => {
+  test('shows the scoped empty Project section instead of "No active threads" when Home chats exist', () => {
     const { host, dispose } = mount(listProps({ threads: [homeThread] }));
     try {
+      const project = host.querySelector<HTMLElement>('section[aria-label="Project"]');
       expect(homeSection(host)?.textContent).toContain('Home Thread Alpha');
-      expect(host.textContent).toContain('No active threads');
+      expect(project).not.toBeNull();
+      expect(project?.textContent).toContain('No project threads yet');
+      expect(host.querySelector('button[aria-label="New project thread"]')).not.toBeNull();
+      expect(host.textContent).not.toContain('No active threads');
     } finally {
       dispose();
+    }
+  });
+
+  test('shows "No active threads" when neither project nor Home threads exist', () => {
+    const { host, dispose } = mount(listProps({ threads: [] }));
+    try {
+      expect(host.textContent).toContain('No active threads');
+      expect(homeSection(host)?.textContent).toContain('No Home chats yet');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows matching/archived empty Project text when Home chats match', () => {
+    const filtered = mount(listProps({ threads: [homeThread], searchQuery: 'Alpha' }));
+    try {
+      expect(filtered.host.textContent).toContain('No matching project threads');
+    } finally {
+      filtered.dispose();
+    }
+
+    const archived = mount(listProps({ threads: [homeThread], viewFilter: 'archived' }));
+    try {
+      expect(archived.host.textContent).toContain('No archived project threads');
+    } finally {
+      archived.dispose();
     }
   });
 

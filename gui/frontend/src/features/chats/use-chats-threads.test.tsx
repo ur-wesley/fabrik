@@ -4,6 +4,8 @@ import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
 import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import { isSessionWorking } from '../../stores/chat-activity';
 import {
   mountChatActivityCoordinator,
@@ -30,6 +32,7 @@ afterEach(() => {
     spy.mockRestore();
   }
   useChatActivityStore().resetForTests();
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
 });
 
 // The loader reads the project, its boards, and each board's sessions from the server. The tests change

@@ -35,6 +35,8 @@ function makeThread(
       created_at: '2026-11-22T14:00:00Z',
       last_message_at: '',
       message_count: 0,
+      queue_paused: false,
+      replay_pending: false,
       tokens_in: 0,
       tokens_out: 0,
       reasoning_tokens: 0,

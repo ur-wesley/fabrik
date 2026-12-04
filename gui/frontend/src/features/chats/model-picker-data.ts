@@ -59,7 +59,7 @@ const VENDOR_DISPLAY: Readonly<Record<string, string>> = {
   google: 'Google',
   xai: 'xAI',
   deepseek: 'DeepSeek',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
 };
 
 const THINKING_SHORT_LABELS: Readonly<Record<string, string>> = {

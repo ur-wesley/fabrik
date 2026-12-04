@@ -330,3 +330,69 @@ describe('coalesceStreamItems streaming thinking state', () => {
     }
   });
 });
+
+describe('groupAssistantTurns user message ids', () => {
+  it('tags the assistant turn with the preceding user messageId', () => {
+    const items = coalesceStreamItems([
+      {
+        id: 'u1',
+        kind: 'text',
+        label: 'You',
+        role: 'user',
+        body: 'Restore the queue',
+        messageId: 'm1',
+      },
+      { id: 'a1', kind: 'text', label: 'Assistant', role: 'assistant', body: 'Working on it.' },
+    ]);
+    const turns = groupAssistantTurns(items);
+    expect(turns).toHaveLength(2);
+    const assistant = turns[1];
+    expect(assistant !== undefined && isAssistantTurn(assistant)).toBe(true);
+    if (assistant !== undefined && isAssistantTurn(assistant)) {
+      expect(assistant.userMessageId).toBe('m1');
+    }
+  });
+
+  it('leaves userMessageId undefined for a live user event without messageId', () => {
+    const items = coalesceStreamItems([
+      { id: 'u1', kind: 'text', label: 'You', role: 'user', body: 'live prompt' },
+      { id: 'a1', kind: 'text', label: 'Assistant', role: 'assistant', body: 'Streaming.' },
+    ]);
+    const turns = groupAssistantTurns(items);
+    const assistant = turns[1];
+    expect(assistant !== undefined && isAssistantTurn(assistant)).toBe(true);
+    if (assistant !== undefined && isAssistantTurn(assistant)) {
+      expect(assistant.userMessageId).toBeUndefined();
+    }
+  });
+
+  it('uses the most recent preceding user messageId for later turns', () => {
+    const items = coalesceStreamItems([
+      {
+        id: 'u1',
+        kind: 'text',
+        label: 'You',
+        role: 'user',
+        body: 'first',
+        messageId: 'm1',
+      },
+      { id: 'a1', kind: 'text', label: 'Assistant', role: 'assistant', body: 'one' },
+      {
+        id: 'u2',
+        kind: 'text',
+        label: 'You',
+        role: 'user',
+        body: 'second',
+        messageId: 'm2',
+      },
+      { id: 'a2', kind: 'text', label: 'Assistant', role: 'assistant', body: 'two' },
+    ]);
+    const turns = groupAssistantTurns(items);
+    const assistantTurns = turns.filter(
+      (t): t is Extract<(typeof turns)[number], { kind: 'assistant_turn' }> => isAssistantTurn(t),
+    );
+    expect(assistantTurns).toHaveLength(2);
+    expect(assistantTurns[0]?.userMessageId).toBe('m1');
+    expect(assistantTurns[1]?.userMessageId).toBe('m2');
+  });
+});

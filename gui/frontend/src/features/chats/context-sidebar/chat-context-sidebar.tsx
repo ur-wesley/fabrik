@@ -18,7 +18,7 @@ import {
 } from '../../../lib/tab-hotkeys';
 import { loadZodPersistedOrLegacy, saveZodPersisted } from '../../../lib/decision-machine';
 import { useHotkeyPrefs } from '../../../stores/hotkey-prefs';
-import type { CanvasACPSession } from '../../../types/canvas';
+import type { CanvasACPSession, CanvasChatMCPStatus } from '../../../types/canvas';
 import { IconButton } from '../../../components/ui/icon-button';
 import { ChatSidebar, ChatSidebarToggle } from '../chat-sidebar-shell';
 import { toStreamEvents } from '../canvas-chat-text';
@@ -63,6 +63,7 @@ export interface ChatContextSidebarProps {
   readonly liveUsage?: ChatLiveUsageSnapshot | null;
   readonly draftToolsConfigJSON?: string;
   readonly onDraftToolsConfigChange?: (nextJSON: string) => void;
+  readonly onMcpServersChange?: (servers: readonly CanvasChatMCPStatus[]) => void;
   readonly activeOutlineAnchorId?: string | null;
   readonly onJumpToOutline?: (anchorId: string) => void;
   readonly compact?: boolean;
@@ -83,6 +84,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'liveUsage',
     'draftToolsConfigJSON',
     'onDraftToolsConfigChange',
+    'onMcpServersChange',
     'activeOutlineAnchorId',
     'onJumpToOutline',
     'compact',
@@ -91,7 +93,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'onSessionUpdated',
   ]);
   const [, actions] = useAppContext();
-  const [toolsRefreshNonce, setToolsRefreshNonce] = createSignal(0);
+  const [toolsRefreshNonce] = createSignal(0);
+  const [toolsRecheckNonce, setToolsRecheckNonce] = createSignal(0);
   const [toolsSummary, setToolsSummary] = createSignal({
     activeSkills: 0,
     activeMCP: 0,
@@ -316,7 +319,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             if (sid !== null && sid !== '') {
               fetchMessages(sid, session()?.message_count ?? 0, true);
             }
-            setToolsRefreshNonce((n) => n + 1);
+            setToolsRecheckNonce((n) => n + 1);
           }}
           class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
         >
@@ -420,8 +423,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                   : (local.draftToolsConfigJSON ?? '{}')
               }
               refreshNonce={toolsRefreshNonce()}
+              recheckNonce={toolsRecheckNonce()}
               onDraftToolsConfigChange={local.onDraftToolsConfigChange}
               onSessionUpdated={local.onSessionUpdated}
+              onMcpServersChange={local.onMcpServersChange}
               onSummaryChange={setToolsSummary}
             />
             <ChatContextScope

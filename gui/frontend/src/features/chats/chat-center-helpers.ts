@@ -1,5 +1,8 @@
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
-import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
+import {
+  parseToolsConfigJSON,
+  type ChatLiveUsageSnapshot,
+} from './context-sidebar/chat-context-helpers';
 import type { ChatCenterModel } from './use-chat-center-state';
 import {
   ACP_THINKING_OPTIONS,
@@ -8,6 +11,7 @@ import {
   type CanvasACPProvider,
   type CanvasACPSession,
   type CanvasChatAgentId,
+  type CanvasChatMCPStatus,
   type ThinkingLevel,
 } from '../../types/canvas';
 
@@ -30,6 +34,7 @@ export interface ChatCenterPaneProps {
   readonly scopeThoughtIds?: readonly string[];
   readonly scopedThoughtsSummary?: readonly ScopedThoughtSummary[];
   readonly initialAgent?: CanvasChatAgentId;
+  readonly initialPrompt?: string;
   readonly onArchive?: (sessionId: string, archived: boolean) => void;
   readonly onDelete?: (sessionId: string) => void;
   readonly onRename?: (sessionId: string, title: string) => void | Promise<void>;
@@ -37,6 +42,10 @@ export interface ChatCenterPaneProps {
   readonly onBoardMutated?: () => void;
   readonly onOpenThought?: (thoughtId: string) => void;
   readonly draftToolsConfigJSON?: string;
+  readonly sessionToolsConfigJSON?: string;
+  readonly disabledMcpServers?: ReadonlySet<string>;
+  readonly mcpServers?: readonly CanvasChatMCPStatus[];
+  readonly onEnableMCPServer?: (serverName: string) => void;
   readonly onClearDraftTools?: () => void;
   readonly onSessionCreated: (boardId: string, session: CanvasACPSession) => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
@@ -88,7 +97,9 @@ export function providerLabel(value: CanvasACPProvider): string {
 }
 
 export function focusComposerInput(): void {
-  const element = document.getElementById('chats-composer-input');
+  const element =
+    document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="true"]') ??
+    document.getElementById('chats-composer-input');
   if (element instanceof HTMLTextAreaElement) {
     element.focus();
   }
@@ -122,4 +133,26 @@ export function buildStarterPrompts(scoped: readonly ScopedThoughtSummary[]): re
     'Draft a spec for the selected thread',
     'Find risks before we build this',
   ];
+}
+
+export function computeDisabledMcpServers(
+  disabledSet: ReadonlySet<string> | undefined,
+  sessionId: string | null,
+  sessionToolsJSON: string | undefined,
+  draftToolsJSON: string | undefined,
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (disabledSet !== undefined) {
+    for (const name of disabledSet) {
+      out.add(name.trim().toLowerCase());
+    }
+  }
+  const rawTools = sessionId !== null && sessionId !== '' ? sessionToolsJSON : draftToolsJSON;
+  const parsed = parseToolsConfigJSON(rawTools);
+  for (const [name, enabled] of Object.entries(parsed.mcp)) {
+    if (!enabled) {
+      out.add(name.trim().toLowerCase());
+    }
+  }
+  return out;
 }

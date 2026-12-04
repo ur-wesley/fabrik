@@ -1,5 +1,14 @@
 import { api } from '../../lib/api';
 import { findProjectForRepo } from '../../lib/canvas-project';
+import {
+  cachedFetchQuery,
+  fabrikKeys,
+  fetchCanvasACPSessions,
+  fetchCanvasBoards,
+  fetchCanvasProjects,
+  fetchCanvasThoughts,
+} from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import { canvasBoardLabel, canvasProjectLabel, type CanvasProject } from '../../types/canvas';
 import { pickScratchProject } from './chat-board-bootstrap';
 import type { ChatViewFilter } from './chat-thread-list';
@@ -60,8 +69,10 @@ export function nextSelectionAfterLoad(input: {
   ) {
     return current;
   }
-  // Auto-selection prefers a project thread, so a newer Home thread does not steal the view.
-  const first = result.rows.find((row) => !row.isHome) ?? result.rows[0];
+  // Auto-selection prefers an active project thread, so archived or newer Home threads do not
+  // steal the view.
+  const activeRows = result.rows.filter((row) => !isChatArchived(row.session));
+  const first = activeRows.find((row) => !row.isHome) ?? activeRows[0];
   if (first !== undefined) {
     return { boardId: first.boardId, sessionId: first.session.id };
   }
@@ -105,20 +116,17 @@ export function filterThreads(
 export async function loadProjectChatThreads(
   target: ThreadsLoadTarget,
   signal: AbortSignal,
+  fresh = false,
 ): Promise<ThreadsLoadResult> {
-  const projectsRes = await api.canvasListProjects();
+  const fetchOpts = fresh ? { fresh: true } : undefined;
+  const projects = await fetchCanvasProjects(fetchOpts);
   if (signal.aborted) {
     throw new Error('Cancelled');
   }
-  if (!projectsRes.isOk()) {
-    throw new Error(projectsRes.error.message);
-  }
   let activeProject =
-    target.wantProject !== ''
-      ? projectsRes.value.find((p) => p.id === target.wantProject)
-      : undefined;
+    target.wantProject !== '' ? projects.find((p) => p.id === target.wantProject) : undefined;
   if (activeProject === undefined && target.wantRepo !== '') {
-    activeProject = findProjectForRepo(projectsRes.value, target.wantRepo);
+    activeProject = findProjectForRepo(projects, target.wantRepo);
   }
   if (activeProject === undefined && target.wantBoard !== '') {
     const boardRes = await api.canvasGetBoard(target.wantBoard);
@@ -126,34 +134,41 @@ export async function loadProjectChatThreads(
       throw new Error('Cancelled');
     }
     if (boardRes.isOk()) {
-      activeProject = projectsRes.value.find((p) => p.id === boardRes.value.project_id);
+      activeProject = projects.find((p) => p.id === boardRes.value.project_id);
     }
   }
   // The Scratch project is Home: its threads show alongside the active project's, flagged isHome.
-  const scratch = pickScratchProject(projectsRes.value);
+  const scratch = pickScratchProject(projects);
   const sections: ProjectRowsLoad[] = [];
-  let activeLoad: ProjectRowsLoad | null = null;
-  if (activeProject !== undefined) {
-    activeLoad = await loadRowsForProject(activeProject, activeProject.id === scratch?.id, signal);
-    sections.push(activeLoad);
-  }
   let homeBoardIds: readonly string[] = [];
-  if (scratch !== undefined) {
-    if (scratch.id === activeProject?.id) {
-      homeBoardIds = activeLoad?.boardIds ?? [];
-    } else {
-      try {
-        const homeLoad = await loadRowsForProject(scratch, true, signal);
-        sections.push(homeLoad);
-        homeBoardIds = homeLoad.boardIds;
-      } catch (error) {
-        if (signal.aborted) {
-          throw error;
-        }
-        // Home is secondary: a failed Scratch load must not hide the active project's threads.
-      }
+
+  const activePromise =
+    activeProject !== undefined
+      ? loadRowsForProject(activeProject, activeProject.id === scratch?.id, signal, fresh)
+      : Promise.resolve<ProjectRowsLoad | null>(null);
+  const scratchPromise =
+    scratch !== undefined && scratch.id !== activeProject?.id
+      ? loadRowsForProject(scratch, true, signal, fresh).catch((error: unknown): null => {
+          if (signal.aborted) {
+            throw error;
+          }
+          // Home is secondary: a failed Scratch load must not hide the active project's threads.
+          return null;
+        })
+      : Promise.resolve<ProjectRowsLoad | null>(null);
+
+  const [activeLoad, homeLoad] = await Promise.all([activePromise, scratchPromise]);
+  if (activeLoad !== null) {
+    sections.push(activeLoad);
+    if (scratch !== undefined && scratch.id === activeProject?.id) {
+      homeBoardIds = activeLoad.boardIds;
     }
   }
+  if (homeLoad !== null) {
+    sections.push(homeLoad);
+    homeBoardIds = homeLoad.boardIds;
+  }
+
   const rows = sections.flatMap((section) => section.rows).toSorted(compareChatThreadsDesc);
   const boardMetaById = sections.reduce<Record<string, ChatBoardMeta>>(
     (merged, section) => ({ ...merged, ...section.boardMetaById }),
@@ -172,6 +187,32 @@ export async function loadProjectChatThreads(
   };
 }
 
+export function getCachedChatThreads(target: ThreadsLoadTarget): ThreadsLoadResult | undefined {
+  return queryClient.getQueryData<ThreadsLoadResult>(
+    fabrikKeys.canvas.chatThreads(target.wantProject, target.wantBoard, target.wantRepo),
+  );
+}
+
+export function setCachedChatThreads(target: ThreadsLoadTarget, result: ThreadsLoadResult): void {
+  queryClient.setQueryData(
+    fabrikKeys.canvas.chatThreads(target.wantProject, target.wantBoard, target.wantRepo),
+    result,
+  );
+}
+
+export async function fetchChatThreadsCached(
+  target: ThreadsLoadTarget,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<ThreadsLoadResult> {
+  const key = fabrikKeys.canvas.chatThreads(target.wantProject, target.wantBoard, target.wantRepo);
+  const load = () => loadProjectChatThreads(target, signal ?? new AbortController().signal, fresh);
+  if (fresh) {
+    return queryClient.fetchQuery({ queryKey: key, queryFn: load, staleTime: 0 });
+  }
+  return cachedFetchQuery(key, load);
+}
+
 interface ProjectRowsLoad {
   readonly rows: readonly ChatThreadItem[];
   readonly boardIds: readonly string[];
@@ -183,60 +224,64 @@ async function loadRowsForProject(
   project: CanvasProject,
   isHome: boolean,
   signal: AbortSignal,
+  fresh = false,
 ): Promise<ProjectRowsLoad> {
-  const boardsRes = await api.canvasListBoards(project.id);
+  const fetchOpts = fresh ? { fresh: true } : undefined;
+  const boards = await fetchCanvasBoards(project.id, fetchOpts);
   if (signal.aborted) {
     throw new Error('Cancelled');
   }
-  if (!boardsRes.isOk()) {
-    throw new Error(boardsRes.error.message);
-  }
-  const rows: ChatThreadItem[] = [];
   const boardMetaById: Record<string, ChatBoardMeta> = {};
-  let firstBoardId: string | null = null;
-  for (const board of boardsRes.value) {
-    if (signal.aborted) {
-      throw new Error('Cancelled');
-    }
-    if (firstBoardId === null) {
-      firstBoardId = board.id;
-    }
-    const boardTitle = canvasBoardLabel(board);
-    const projectTitle = canvasProjectLabel(project);
-    boardMetaById[board.id] = { boardTitle, projectId: project.id, projectTitle };
-    const [sessionsRes, thoughtsRes] = await Promise.all([
-      api.canvasListACPSessions(board.id),
-      api.canvasListThoughts(board.id),
-    ]);
-    if (signal.aborted) {
-      throw new Error('Cancelled');
-    }
-    if (!sessionsRes.isOk()) {
-      continue;
-    }
-    const thoughtById = new Map(
-      (thoughtsRes.isOk() ? thoughtsRes.value : []).map((thought) => [thought.id, thought]),
-    );
-    for (const session of sessionsRes.value) {
-      const scopeIds = parseScopeIds(session.scope_json);
-      const firstScope = scopeIds[0] ?? null;
-      const linked = firstScope !== null ? (thoughtById.get(firstScope) ?? null) : null;
-      rows.push({
-        session,
-        boardId: board.id,
-        boardTitle,
-        projectId: project.id,
-        projectTitle,
-        thoughtId: linked?.id ?? null,
-        thoughtTitle: linked?.title ?? '',
-        thoughtKind: linked?.kind ?? 'thread',
-        isHome,
-      });
-    }
+  const firstBoardId = boards[0]?.id ?? null;
+  const projectTitle = canvasProjectLabel(project);
+  for (const board of boards) {
+    boardMetaById[board.id] = {
+      boardTitle: canvasBoardLabel(board),
+      projectId: project.id,
+      projectTitle,
+    };
   }
+
+  const perBoardRows = await Promise.all(
+    boards.map(async (board): Promise<readonly ChatThreadItem[]> => {
+      const boardTitle = canvasBoardLabel(board);
+      try {
+        const [sessions, thoughts] = await Promise.all([
+          fetchCanvasACPSessions(board.id, fetchOpts),
+          fetchCanvasThoughts(board.id, fetchOpts).catch(() => []),
+        ]);
+        if (signal.aborted) {
+          throw new Error('Cancelled');
+        }
+        const thoughtById = new Map(thoughts.map((thought) => [thought.id, thought]));
+        return sessions.map((session) => {
+          const scopeIds = parseScopeIds(session.scope_json);
+          const firstScope = scopeIds[0] ?? null;
+          const linked = firstScope !== null ? (thoughtById.get(firstScope) ?? null) : null;
+          return {
+            session,
+            boardId: board.id,
+            boardTitle,
+            projectId: project.id,
+            projectTitle,
+            thoughtId: linked?.id ?? null,
+            thoughtTitle: linked?.title ?? '',
+            thoughtKind: linked?.kind ?? 'thread',
+            isHome,
+          };
+        });
+      } catch (error: unknown) {
+        if (signal.aborted) {
+          throw error;
+        }
+        return [];
+      }
+    }),
+  );
+
   return {
-    rows,
-    boardIds: boardsRes.value.map((board) => board.id),
+    rows: perBoardRows.flat(),
+    boardIds: boards.map((board) => board.id),
     boardMetaById,
     firstBoardId,
   };

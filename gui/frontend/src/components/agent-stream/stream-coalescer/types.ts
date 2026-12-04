@@ -53,6 +53,7 @@ export interface AssistantTurn {
   readonly kind: 'assistant_turn';
   readonly id: string;
   readonly parts: readonly StreamDisplayItem[];
+  readonly userMessageId?: string;
   readonly timestamp?: string;
   readonly startedAt?: string;
   readonly endedAt?: string;

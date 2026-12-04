@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { toast } from 'solid-sonner';
 import { z } from 'zod';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { ResizableSplitPane } from '../../components/layout';
@@ -8,6 +9,7 @@ import {
   STORAGE_CHAT_SIDEBARS_KEY,
   splitPaneKey,
 } from '../../core/constants';
+import { api } from '../../lib/api';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -15,9 +17,13 @@ import {
 } from '../../lib/decision-machine';
 import { createAppHotkey } from '../../lib/hotkeys';
 import { cn } from '../../lib/utils';
+import type { CanvasChatMCPStatus } from '../../types/canvas';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
-import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
+import {
+  applyToolsConfigOverride,
+  type ChatLiveUsageSnapshot,
+} from './context-sidebar/chat-context-helpers';
 import type { ChatCenterModel } from './use-chat-center-state';
 import {
   CHAT_CONTEXT_PANE_ID,
@@ -51,7 +57,7 @@ const CHAT_SIDEBARS_CONFIG: PersistenceConfig<'ready', ChatSidebarsState> = {
  * Full-screen Chats workbench: thread list, ACP chat center pane, and mini-context sidebar.
  */
 export function ChatsView(props: ChatsViewProps): JSX.Element {
-  const [state] = useAppContext();
+  const [state, appActions] = useAppContext();
   const [local] = splitProps(props, [
     'projectId',
     'boardId',
@@ -80,8 +86,21 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   const [activeLiveUsageSessionId, setActiveLiveUsageSessionId] = createSignal<string | null>(null);
   const [activeModels, setActiveModels] = createSignal<readonly ChatCenterModel[]>([]);
   const [draftToolsConfigJSON, setDraftToolsConfigJSON] = createSignal('{}');
+  const [sessionMcpServers, setSessionMcpServers] = createSignal<readonly CanvasChatMCPStatus[]>(
+    [],
+  );
   const [activeOutlineAnchorId, setActiveOutlineAnchorId] = createSignal<string | null>(null);
   let jumpToChatAnchor: ((anchorId: string) => void) | null = null;
+
+  const disabledMcpServers = createMemo((): ReadonlySet<string> => {
+    const out = new Set<string>();
+    for (const server of sessionMcpServers()) {
+      if (!server.enabled) {
+        out.add(server.name.trim().toLowerCase());
+      }
+    }
+    return out;
+  });
 
   createEffect(() => {
     saveZodPersisted(CHAT_SIDEBARS_CONFIG, {
@@ -104,6 +123,13 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     initialSessionId: () => local.initialSessionId,
     screen: () => state.screen,
     canvasSessionId: () => state.canvas.sessionId,
+    onSessionSelected: (boardId, sessionId) => {
+      if (state.canvas.sessionId !== sessionId) {
+        appActions.navigateCanvas(
+          sessionId === null ? { sessionId: null } : { boardId: boardId ?? undefined, sessionId },
+        );
+      }
+    },
     onToggleLeftCollapsed: handleToggleLeftCollapsed,
     onToggleRightCollapsed: handleToggleRightCollapsed,
   });
@@ -137,6 +163,43 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     }
     return indices;
   });
+
+  createEffect(() => {
+    vm.selectedSessionId();
+    setSessionMcpServers([]);
+  });
+
+  const handleEnableMCPServer = (serverName: string): void => {
+    const target = serverName.trim().toLowerCase();
+    const matched = sessionMcpServers().find((s) => s.name.trim().toLowerCase() === target);
+    const key = matched?.name ?? serverName.trim();
+    const sid = vm.selectedSessionId();
+    const currentRaw =
+      sid !== null && sid !== ''
+        ? (vm.selectedThread()?.session.tools_config_json ?? '{}')
+        : draftToolsConfigJSON();
+    const nextJSON = applyToolsConfigOverride({
+      raw: currentRaw,
+      kind: 'mcp',
+      key,
+      nextEnabled: true,
+      defaultEnabled: matched?.default_enabled ?? true,
+    });
+    if (sid === null || sid === '') {
+      setDraftToolsConfigJSON(nextJSON);
+      toast.success(`Enabled @mcp:${key} for next chat`);
+      return;
+    }
+    const activeRepo = vm.isHomeSelected() ? '' : vm.resolvedRepoPath() || (local.repoPath ?? '');
+    void api.canvasChatSetSessionTools(sid, activeRepo, nextJSON).then((res) => {
+      if (res.isErr()) {
+        toast.error(res.error.message || `Failed to enable @mcp:${key}`);
+        return;
+      }
+      vm.handleSessionUpdated(res.value);
+      toast.success(`Enabled @mcp:${key} for this session`);
+    });
+  };
 
   return (
     <div class={cn('flex h-full min-h-0 w-full flex-col overflow-hidden bg-base', local.class)}>
@@ -177,6 +240,10 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onNewThread={vm.handleNewThread}
             onNewHomeThread={() => void vm.handleNewHomeThread()}
             onRefresh={() => void vm.fetchThreads()}
+            onOpenInGraph={(boardId, thoughtId) => {
+              appActions.navigateCanvas({ sub: 'viewport', boardId, thoughtId });
+              appActions.setScreen('graph');
+            }}
           />
         </div>
         <div class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card border border-line-subtle surface-workspace">
@@ -195,6 +262,10 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onRename={vm.handleRename}
             onAutoTitle={vm.handleAutoTitle}
             draftToolsConfigJSON={draftToolsConfigJSON()}
+            sessionToolsConfigJSON={vm.selectedThread()?.session.tools_config_json}
+            disabledMcpServers={disabledMcpServers()}
+            mcpServers={sessionMcpServers()}
+            onEnableMCPServer={handleEnableMCPServer}
             onClearDraftTools={() => setDraftToolsConfigJSON('{}')}
             onSessionCreated={vm.handleSessionCreated}
             onSessionUpdated={vm.handleSessionUpdated}
@@ -234,6 +305,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             }
             draftToolsConfigJSON={draftToolsConfigJSON()}
             onDraftToolsConfigChange={setDraftToolsConfigJSON}
+            onMcpServersChange={setSessionMcpServers}
             activeOutlineAnchorId={activeOutlineAnchorId()}
             onJumpToOutline={(anchorId) => jumpToChatAnchor?.(anchorId)}
             collapsed={rightCollapsed()}

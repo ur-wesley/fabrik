@@ -5,6 +5,9 @@ import { extractCreatedEntitiesFromText } from '../../lib/entity-links';
 import { cn, trackSignals } from '../../lib/utils';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { RichMarkdown } from '../markdown';
+import { extractMCPAppResourceRef } from '../markdown/mcp-app-protocol';
+import { McpAppResourceBlock } from '../markdown/mcp-app-resource-block';
+import { useAppContext } from '../../context/app-context';
 import { createSmoothScrollController } from './smooth-auto-scroll';
 import type { StreamStepGroup, StreamWorkStep } from './stream-coalescer';
 import { isBarePlaceholderStep } from './stream-coalescer/group-summary';
@@ -12,10 +15,12 @@ import {
   LivePulseDot,
   SplitStepLabel,
   StepRow,
-  stepBadgeClass,
+  stepBadgeVariant,
   stepHasExpandableBody,
 } from './stream-step-rows';
 import { SubagentRosterCard } from './subagent-roster-card';
+import { Badge } from '../ui/badge';
+import { AgentGlyph, agentGlyphName } from '../ui/agent-glyph';
 import { partitionSubagentSteps, subagentProviderIcon, type StepListItem } from './subagent-roster';
 import { summaryKindIconClass, toolGroupSummaryKind, workStepIconClass } from './work-summary';
 
@@ -28,6 +33,8 @@ export interface StreamStepGroupViewProps {
   readonly forceOpen?: boolean;
   readonly containInParentScroll?: boolean;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
@@ -107,6 +114,7 @@ function groupContentScrollClass(isInline: boolean, containInParentScroll: boole
 }
 
 export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Element {
+  const [appState] = useAppContext();
   const [manual, setManual] = createSignal<boolean | null>(null);
 
   const renderStepListItem = (item: StepListItem): JSX.Element => {
@@ -117,6 +125,8 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
           provider={props.provider}
           streaming={props.streaming}
           actionsDisabled={props.actionsDisabled}
+          chatActionsDisabled={props.chatActionsDisabled}
+          disabledMcpServers={props.disabledMcpServers}
           onWidgetChatAction={props.onWidgetChatAction}
         />
       );
@@ -126,6 +136,8 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
         step={item.step}
         streaming={props.streaming}
         actionsDisabled={props.actionsDisabled}
+        chatActionsDisabled={props.chatActionsDisabled}
+        disabledMcpServers={props.disabledMcpServers}
         onWidgetChatAction={props.onWidgetChatAction}
       />
     );
@@ -282,14 +294,9 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
               </span>
             </Show>
             <Show when={props.group.hasError}>
-              <span
-                class={cn(
-                  'inline-flex shrink-0 items-center rounded-pill border px-1.5 py-px text-meta',
-                  stepBadgeClass(groupBadgeStatus(props.group)),
-                )}
-              >
+              <Badge variant={stepBadgeVariant(groupBadgeStatus(props.group))} class="shrink-0">
                 {statusLabel()}
-              </span>
+              </Badge>
             </Show>
           </div>
         }
@@ -325,18 +332,21 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
               </TruncateTooltip>
               <For each={props.group.subagents}>
                 {(name) => (
-                  <span
-                    class={cn(
-                      'inline-flex shrink-0 items-center gap-1 rounded-pill border border-purple/30 bg-purple-bg px-1.5 py-px text-code text-purple',
-                    )}
-                  >
+                  <Badge variant="purple" class="shrink-0">
                     <Show
                       when={isAgentActive(name)}
                       fallback={
-                        <span
-                          class={cn(subagentProviderIcon(props.provider), 'size-3 shrink-0')}
-                          aria-hidden="true"
-                        />
+                        <Show
+                          when={agentGlyphName(name)}
+                          fallback={
+                            <span
+                              class={cn(subagentProviderIcon(props.provider), 'size-3 shrink-0')}
+                              aria-hidden="true"
+                            />
+                          }
+                        >
+                          {(glyph) => <AgentGlyph name={glyph()} class="size-3 text-current" />}
+                        </Show>
                       }
                     >
                       <span
@@ -345,7 +355,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                       />
                     </Show>
                     <span>@{name}</span>
-                  </span>
+                  </Badge>
                 )}
               </For>
               <Show when={hasTokens()}>
@@ -362,14 +372,9 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                 </span>
               </Show>
               <Show when={props.group.hasError}>
-                <span
-                  class={cn(
-                    'inline-flex shrink-0 items-center rounded-pill border px-1.5 py-px text-meta',
-                    stepBadgeClass(groupBadgeStatus(props.group)),
-                  )}
-                >
+                <Badge variant={stepBadgeVariant(groupBadgeStatus(props.group))} class="shrink-0">
                   {statusLabel()}
-                </span>
+                </Badge>
               </Show>
               <span
                 class={cn(
@@ -419,6 +424,8 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                         source={firstStepBody(props.group)}
                         streaming={props.streaming}
                         actionsDisabled={props.actionsDisabled}
+                        chatActionsDisabled={props.chatActionsDisabled}
+                        disabledMcpServers={props.disabledMcpServers}
                         onWidgetChatAction={props.onWidgetChatAction}
                       />
                     </div>
@@ -447,6 +454,23 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                         >
                           {only().outputBody !== '' ? only().outputBody : only().body}
                         </pre>
+                        <Show when={extractMCPAppResourceRef(only())}>
+                          {(appRef) => (
+                            <div class="mt-1.5">
+                              <McpAppResourceBlock
+                                server={appRef().server}
+                                uri={appRef().uri}
+                                repoPath={appState.currentRepo}
+                                initialToolInput={appRef().toolInput}
+                                initialToolResult={appRef().toolResult}
+                                actionsDisabled={props.actionsDisabled}
+                                chatActionsDisabled={props.chatActionsDisabled}
+                                disabledMcpServers={props.disabledMcpServers}
+                                onChatAction={props.onWidgetChatAction}
+                              />
+                            </div>
+                          )}
+                        </Show>
                         <CreatedEntitiesStrip
                           entities={extractCreatedEntitiesFromText(
                             only().tool ?? only().label,

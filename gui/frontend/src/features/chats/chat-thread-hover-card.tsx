@@ -1,11 +1,14 @@
 import { Show, type JSX } from 'solid-js';
+import { AgentGlyph } from '../../components/ui/agent-glyph';
 import { Badge } from '../../components/ui/badge';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { cn } from '../../lib/utils';
 import {
   CANVAS_ACCESS_MODES,
   CANVAS_CHAT_AGENTS,
   normalizeCanvasAccessMode,
   normalizeCanvasChatAgent,
+  type CanvasChatAgentId,
 } from '../../types/canvas';
 import { chatActivityFor, chatActivityLabel } from './chat-activity';
 import type { ChatActivityState } from './chat-activity';
@@ -31,8 +34,12 @@ export interface ChatThreadHoverCardProps {
   readonly style?: JSX.CSSProperties;
 }
 
+function agentIdFor(raw: unknown): CanvasChatAgentId {
+  return normalizeCanvasChatAgent(typeof raw === 'string' ? raw : '');
+}
+
 function agentLabelFor(raw: unknown): string {
-  const id = normalizeCanvasChatAgent(typeof raw === 'string' ? raw : '');
+  const id = agentIdFor(raw);
   for (const entry of CANVAS_CHAT_AGENTS) {
     if (entry.id === id) {
       return entry.label;
@@ -79,13 +86,11 @@ export function ChatThreadHoverCard(props: ChatThreadHoverCardProps): JSX.Elemen
   };
 
   return (
-    <div
+    <GlassSurface
       data-thread-hover-card={session().id}
       aria-hidden="true"
       style={props.style}
-      class={cn(
-        'surface-floating pointer-events-none fixed z-50 w-72 rounded-floating p-3 text-pop-fg',
-      )}
+      class="pointer-events-none fixed z-50 w-72 p-3 text-pop-fg"
     >
       <p class="break-words text-title leading-snug text-fg">{chatSessionTitle(props.item)}</p>
       <p class="mt-0.5 truncate text-meta">
@@ -98,7 +103,10 @@ export function ChatThreadHoverCard(props: ChatThreadHoverCardProps): JSX.Elemen
         <Show when={model() !== ''}>
           <Badge variant="neutral">{shortModelLabel(model())}</Badge>
         </Show>
-        <Badge variant="neutral">{agentLabelFor(agentRaw())}</Badge>
+        <Badge variant="neutral">
+          <AgentGlyph name={agentIdFor(agentRaw())} class="size-3 text-current" />
+          {agentLabelFor(agentRaw())}
+        </Badge>
         <Badge variant={accessToneFor(accessRaw())}>{accessLabelFor(accessRaw())}</Badge>
         <Show when={props.pinned}>
           <Badge variant="info">Pinned</Badge>
@@ -145,6 +153,6 @@ export function ChatThreadHoverCard(props: ChatThreadHoverCardProps): JSX.Elemen
           </div>
         </Show>
       </dl>
-    </div>
+    </GlassSurface>
   );
 }

@@ -12,19 +12,21 @@ import {
 } from './canvas';
 
 describe('canvas chat agents and access modes', () => {
-  it('defaults initial chat agent to non-code canvas orchestrator and maps legacy ids', () => {
+  it('defaults initial chat agent to non-code general router and maps legacy ids', () => {
     expect(CANVAS_CHAT_AGENTS.map((entry) => entry.id)).toEqual([
+      'general',
       'canvas',
       'discuss',
       'architect',
       'dispatch',
     ]);
-    expect(CANVAS_CHAT_AGENTS[0]?.id).toBe('canvas');
-    expect(CANVAS_CHAT_AGENTS[0]?.label).toBe('Canvas');
-    expect(normalizeCanvasChatAgent(undefined)).toBe('canvas');
-    expect(normalizeCanvasChatAgent('')).toBe('canvas');
-    expect(normalizeCanvasChatAgent('unknown')).toBe('canvas');
-    expect(normalizeCanvasChatAgent('agent')).toBe('canvas');
+    expect(CANVAS_CHAT_AGENTS[0]?.id).toBe('general');
+    expect(CANVAS_CHAT_AGENTS[0]?.label).toBe('General');
+    expect(normalizeCanvasChatAgent(undefined)).toBe('general');
+    expect(normalizeCanvasChatAgent('')).toBe('general');
+    expect(normalizeCanvasChatAgent('unknown')).toBe('general');
+    expect(normalizeCanvasChatAgent('agent')).toBe('general');
+    expect(normalizeCanvasChatAgent('general')).toBe('general');
     expect(normalizeCanvasChatAgent('plan')).toBe('architect');
     expect(normalizeCanvasChatAgent('build')).toBe('dispatch');
     expect(normalizeCanvasChatAgent('explore')).toBe('discuss');

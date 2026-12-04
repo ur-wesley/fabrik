@@ -632,4 +632,106 @@ describe('AgentStreamConsole live working view', () => {
       host.remove();
     }
   });
+
+  test('virtualizes long event lists above threshold with spacer elements', () => {
+    const manyEvents: AgentStreamEvent[] = [];
+    for (let i = 0; i < 160; i += 1) {
+      manyEvents.push({
+        id: `evt-${i}`,
+        kind: 'text',
+        label: i % 2 === 0 ? 'You' : 'Agent',
+        body: `Message ${i}`,
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        timestamp: '2026-11-24T16:20:00Z',
+      });
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={manyEvents} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const renderedTurns = host.querySelectorAll('[data-turn-anchor]');
+      expect(renderedTurns.length).toBeGreaterThan(0);
+      expect(renderedTurns.length).toBeLessThan(manyEvents.length / 2);
+      expect(host.querySelector('[data-virtual-spacer="top"]')).not.toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders inline Starting row below trailing user bubble while streaming has zero assistant events', async () => {
+    const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>([
+      {
+        id: 'u-pending',
+        kind: 'text',
+        label: 'You',
+        body: 'Start checking the repo',
+        role: 'user',
+        timestamp: '2026-12-01T19:00:00Z',
+      },
+    ]);
+    const [streaming, setStreaming] = createSignal(true);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events()}
+            streaming={streaming()}
+            centeredLayout={true}
+            modelLabel="composer-2.5"
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const startingRow = host.querySelector('[data-testid="turn-starting-row"]');
+      expect(startingRow).not.toBeNull();
+      expect(startingRow?.textContent).toContain('Starting');
+      expect(startingRow?.textContent).toContain('composer-2.5');
+
+      // Once an assistant event arrives, the real assistant turn replaces the pending Starting row.
+      setEvents((prev) => [
+        ...prev,
+        {
+          id: 'live-start-1',
+          kind: 'activity',
+          label: 'Starting agent',
+          status: 'running',
+          body: '',
+          role: 'assistant',
+          timestamp: '2026-12-01T19:00:01Z',
+        },
+      ]);
+      await Promise.resolve();
+      expect(host.querySelector('[data-testid="turn-starting-row"]')).toBeNull();
+
+      // If streaming stops with no assistant events, the Starting row disappears as well.
+      setEvents([
+        {
+          id: 'u-pending',
+          kind: 'text',
+          label: 'You',
+          body: 'Start checking the repo',
+          role: 'user',
+          timestamp: '2026-12-01T19:00:00Z',
+        },
+      ]);
+      setStreaming(false);
+      await Promise.resolve();
+      expect(host.querySelector('[data-testid="turn-starting-row"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

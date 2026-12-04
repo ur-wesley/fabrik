@@ -267,6 +267,7 @@ export function groupAssistantTurns(
   const out: TurnDisplayItem[] = [];
   let bucket: StreamDisplayItem[] = [];
   let lastUserPromptAt: string | undefined;
+  let lastUserMessageId: string | undefined;
 
   const flushAssistant = (isTrailing = false): void => {
     if (bucket.length === 0) {
@@ -311,6 +312,7 @@ export function groupAssistantTurns(
       kind: 'assistant_turn',
       id,
       parts: bucket,
+      ...(lastUserMessageId !== undefined ? { userMessageId: lastUserMessageId } : {}),
       timestamp,
       startedAt,
       endedAt,
@@ -326,6 +328,8 @@ export function groupAssistantTurns(
       if (item.timestamp !== undefined && item.timestamp.trim() !== '') {
         lastUserPromptAt = item.timestamp;
       }
+      const messageId = trimmed(item.messageId);
+      lastUserMessageId = messageId !== '' ? messageId : undefined;
       out.push(item);
       continue;
     }

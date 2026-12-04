@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession, CanvasBoard, CanvasProject } from '../../types/canvas';
 import {
   loadProjectChatThreads,
@@ -31,7 +33,7 @@ function board(id: string, projectId: string): CanvasBoard {
   };
 }
 
-function session(id: string, boardId: string): CanvasACPSession {
+function session(id: string, boardId: string, archivedAt = ''): CanvasACPSession {
   return {
     id,
     board_id: boardId,
@@ -45,7 +47,7 @@ function session(id: string, boardId: string): CanvasACPSession {
     message_count: 0,
     tokens_in: 0,
     tokens_out: 0,
-    archived_at: '',
+    archived_at: archivedAt,
     created_at: '2026-11-29T10:00:00Z',
     last_message_at: '2026-11-29T10:00:00Z',
   } as CanvasACPSession;
@@ -82,6 +84,7 @@ afterEach(() => {
   for (const spy of spies.splice(0)) {
     spy.mockRestore();
   }
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
 });
 
 describe('loadProjectChatThreads Home rows', () => {
@@ -179,19 +182,18 @@ describe('nextSelectionAfterLoad', () => {
   const repoRow = {
     ...session('s-repo', 'b-repo'),
   };
-  const rows = [
-    {
-      session: repoRow,
-      boardId: 'b-repo',
-      boardTitle: 'Main',
-      projectId: 'p-repo',
-      projectTitle: 'Fabrik',
-      thoughtId: null,
-      thoughtTitle: '',
-      thoughtKind: 'thread',
-      isHome: false,
-    },
-  ];
+  const baseRepoRow: ChatThreadItem = {
+    session: repoRow,
+    boardId: 'b-repo',
+    boardTitle: 'Main',
+    projectId: 'p-repo',
+    projectTitle: 'Fabrik',
+    thoughtId: null,
+    thoughtTitle: '',
+    thoughtKind: 'thread',
+    isHome: false,
+  };
+  const rows = [baseRepoRow];
   const boardMetaById = {
     'b-repo': { boardTitle: 'Main', projectId: 'p-repo', projectTitle: 'Fabrik' },
     'b-scratch': { boardTitle: 'Main', projectId: 'p-scratch', projectTitle: 'Scratch' },
@@ -257,6 +259,57 @@ describe('nextSelectionAfterLoad', () => {
       fallbackBoardId: 'b-repo',
     });
     expect(next).toEqual({ boardId: 'b-repo', sessionId: null });
+  });
+
+  it('skips an archived project thread in favor of an active project or Home thread', () => {
+    const archivedRepoRow: ChatThreadItem = {
+      ...baseRepoRow,
+      session: session('s-archived', 'b-repo', '2026-11-29T11:00:00Z'),
+    };
+    const homeRow = homeRowItem();
+    const next = nextSelectionAfterLoad({
+      current: { boardId: null, sessionId: null },
+      result: { ...result, rows: [archivedRepoRow, homeRow] },
+      fallbackBoardId: 'b-repo',
+    });
+    expect(next).toEqual({ boardId: 'b-scratch', sessionId: 's-home' });
+
+    const nextActiveProject = nextSelectionAfterLoad({
+      current: { boardId: null, sessionId: null },
+      result: { ...result, rows: [archivedRepoRow, baseRepoRow, homeRow] },
+      fallbackBoardId: 'b-repo',
+    });
+    expect(nextActiveProject).toEqual({ boardId: 'b-repo', sessionId: 's-repo' });
+  });
+
+  it('falls back to board-only selection when all threads are archived and nothing is selected', () => {
+    const archivedRepoRow: ChatThreadItem = {
+      ...baseRepoRow,
+      session: session('s-archived', 'b-repo', '2026-11-29T11:00:00Z'),
+    };
+    const archivedHomeRow: ChatThreadItem = {
+      ...homeRowItem(),
+      session: session('s-home-archived', 'b-scratch', '2026-11-29T11:05:00Z'),
+    };
+    const next = nextSelectionAfterLoad({
+      current: { boardId: null, sessionId: null },
+      result: { ...result, rows: [archivedRepoRow, archivedHomeRow] },
+      fallbackBoardId: 'b-repo',
+    });
+    expect(next).toEqual({ boardId: 'b-repo', sessionId: null });
+  });
+
+  it('preserves an explicitly selected archived thread across a refresh', () => {
+    const archivedRepoRow: ChatThreadItem = {
+      ...baseRepoRow,
+      session: session('s-archived', 'b-repo', '2026-11-29T11:00:00Z'),
+    };
+    const next = nextSelectionAfterLoad({
+      current: { boardId: 'b-repo', sessionId: 's-archived' },
+      result: { ...result, rows: [archivedRepoRow] },
+      fallbackBoardId: 'b-repo',
+    });
+    expect(next).toEqual({ boardId: 'b-repo', sessionId: 's-archived' });
   });
 });
 

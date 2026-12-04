@@ -1,17 +1,17 @@
 import { createEffect, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { subscribeCanvasChatSession } from '../../ai/client';
-import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { api } from '../../lib/api';
+import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
+import { fetchCanvasChatHistoryResult, invalidateChatHistoryQueries } from '../../lib/queries';
 import { onPaletteCommand } from '../../lib/palette-events';
-import {
-  CANVAS_ACP_CONFIG_CHANGED_EVENT,
-  type CanvasACPDiscovery,
-  type CanvasACPSession,
-  type CanvasAccessMode,
-  type CanvasChatAgentId,
-} from '../../types/canvas';
+import { CANVAS_ACP_CONFIG_CHANGED_EVENT, type CanvasACPDiscovery } from '../../types/canvas';
 import { subscribeEnvResync } from './chat-resync';
+import {
+  createBusySendQueueing,
+  createComposerQueueing,
+  reportSendFailure,
+} from './chat-busy-send';
 import { thinkingForCard } from './chat-center-helpers';
 import {
   acceptBufferedPatches,
@@ -28,36 +28,10 @@ import {
 import { deriveChatTitle } from './chats-types';
 import { createChatAcpCatalog } from './use-chat-acp-catalog';
 import { createTurnGuard } from './chat-turn-guard';
-import type { ChatCenterModel, ChatCenterStateStore } from './use-chat-center-state';
 import { createLiveStreamIngestor } from './use-chat-live-stream';
-import type { ChatLiveUsageSnapshot } from './context-sidebar/chat-context-helpers';
+import type { UseChatStreamOptions } from './use-chat-stream-options';
 
-export interface UseChatStreamOptions {
-  readonly state: ChatCenterStateStore;
-  readonly boardId: () => string | null;
-  readonly repoPath: () => string | null | undefined;
-  readonly thoughtId: () => string | null | undefined;
-  readonly sessionId: () => string | null;
-  readonly sessionTitle: () => string | null | undefined;
-  readonly scopeThoughtIds: () => readonly string[] | undefined;
-  readonly initialAgent: () => CanvasChatAgentId | undefined;
-  readonly draftToolsConfigJSON?: () => string;
-  readonly onClearDraftTools?: () => void;
-  readonly onSessionCreated: (boardId: string, session: CanvasACPSession) => void;
-  readonly onSessionUpdated?: () => ((session: CanvasACPSession) => void) | undefined;
-  readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
-  readonly onBoardMutated: () => (() => void) | undefined;
-  readonly onEventsSnapshot: () =>
-    | ((sessionId: string | null, events: readonly AgentStreamEvent[], streaming: boolean) => void)
-    | undefined;
-  readonly onLiveUsageSnapshot?: () =>
-    | ((sessionId: string | null, usage: ChatLiveUsageSnapshot | null) => void)
-    | undefined;
-  readonly onModelsSnapshot?: () => ((models: readonly ChatCenterModel[]) => void) | undefined;
-  readonly onThinkingChange: (next: string) => Promise<void>;
-  readonly onAgentChange: (next: CanvasChatAgentId) => Promise<void>;
-  readonly onAccessModeChange?: (next: CanvasAccessMode) => Promise<void>;
-}
+export type { UseChatStreamOptions };
 
 /**
  * Orchestrates ACP session startup, message streaming, history loading, and Wails subscriptions.
@@ -70,25 +44,31 @@ export function useChatStream(opts: UseChatStreamOptions) {
   const guard = createTurnGuard();
   let loadingHistoryForSessionId: string | null = null;
   let pendingLoadLiveBuffer: BufferedLivePatch[] = [];
+  // Queues a message typed while a turn runs; it owns the double-Enter guard and the composer bookkeeping.
+  const queueWhileTurnRuns = createComposerQueueing(state, opts.onQueueWhileSending);
 
   const loadHistory = async (id: string): Promise<void> => {
+    // Never touch the shared load state for a session the user is not looking at.
+    if (opts.sessionId() !== id) {
+      return;
+    }
     state.setLoadError(null);
     loadingHistoryForSessionId = id;
     pendingLoadLiveBuffer = [];
     try {
-      const [res, turnRes] = await Promise.all([
-        api.canvasChatHistory(id, -1),
+      const [messages, turnRes] = await Promise.all([
+        fetchCanvasChatHistoryResult(id, 150, { fresh: true }),
         api.canvasChatActiveTurn(id),
       ]);
       if (opts.sessionId() !== id) {
         return;
       }
-      if (!res.isOk()) {
-        state.setLoadError(res.error.message);
+      if (!messages.ok) {
+        state.setLoadError(messages.message);
         state.setEvents([]);
         return;
       }
-      state.setEvents(historyStreamEvents(res.value));
+      state.setEvents(historyStreamEvents(messages.value));
       if (!turnRes.isOk()) {
         return;
       }
@@ -99,6 +79,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
         lastIndex: turn.last_index,
       });
       state.setSendingForSession(id, turn.active);
+      const onBoardMutated = (): void => opts.onBoardMutated()?.();
       if (turn.active) {
         replayAndDrainActiveTurn({
           sessionId: id,
@@ -106,17 +87,15 @@ export function useChatStream(opts: UseChatStreamOptions) {
           buffered: [],
           ingestPatch: (raw) => live.ingestPatch(raw),
           flushPendingDeltas: () => live.flushPendingDeltas(),
-          onBoardMutated: () => opts.onBoardMutated()?.(),
+          onBoardMutated,
         });
       }
       // Patches that arrived while history loaded: those already in the snapshot are dropped by the guard.
-      const buffered = pendingLoadLiveBuffer;
-      pendingLoadLiveBuffer = [];
       acceptBufferedPatches({
-        buffered,
+        buffered: pendingLoadLiveBuffer.splice(0),
         accept: (turnId, index) => guard.accept(turnId, index),
         ingestPatch: (ev) => live.ingestPatch(ev),
-        onBoardMutated: () => opts.onBoardMutated()?.(),
+        onBoardMutated,
       });
       live.flushPendingDeltas();
     } finally {
@@ -171,10 +150,17 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
   };
 
+  const queueRejectedBusySend = createBusySendQueueing(state, opts.onQueueWhileSending);
+
   const sendMessage = async (overrideText?: string): Promise<void> => {
     const text = (overrideText ?? state.draft()).trim();
     const pendingAttachments = overrideText === undefined ? state.attachments() : [];
-    if ((text === '' && pendingAttachments.length === 0) || state.sending()) {
+    if (text === '' && pendingAttachments.length === 0) {
+      return;
+    }
+    // A turn is already running: queue the message for after it instead of sending.
+    if (state.sending()) {
+      await queueWhileTurnRuns(text, pendingAttachments, overrideText !== undefined);
       return;
     }
     const target = await ensureSession();
@@ -199,10 +185,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
     state.setSendingForSession(target, true);
     loadingHistoryForSessionId = null;
     pendingLoadLiveBuffer = [];
+    const userEventId = `user-${Date.now()}`;
     state.setEvents((prev) => [
       ...prev,
       {
-        id: `user-${Date.now()}`,
+        id: userEventId,
         kind: 'text',
         label: 'You',
         body: text,
@@ -223,10 +210,17 @@ export function useChatStream(opts: UseChatStreamOptions) {
           : await api.canvasChatSendStream(target, text);
       state.flags.inFlightSendSessionId = null;
       if (!res.isOk()) {
-        toast.error(`Send failed: ${res.error.message}`);
-        if (opts.sessionId() === target && !hasErrorSinceLastUser(state.events())) {
-          state.setEvents((prev) => [...prev, makeInlineErrorEvent(res.error.message)]);
+        if (
+          await queueRejectedBusySend({
+            text,
+            attachments: pendingAttachments,
+            userEventId,
+            message: res.error.message,
+          })
+        ) {
+          return;
         }
+        reportSendFailure(state, opts.sessionId(), target, res.error.message);
         return;
       }
       const streamed = res.value.events ?? [];
@@ -241,15 +235,23 @@ export function useChatStream(opts: UseChatStreamOptions) {
       }
       opts.onSessionUpdated?.()?.(res.value.session);
       state.setSendingForSession(target, false);
+      invalidateChatHistoryQueries(target);
       if (opts.sessionId() === target) {
         await loadHistory(target);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      toast.error(`Send failed: ${msg}`);
-      if (opts.sessionId() === target && !hasErrorSinceLastUser(state.events())) {
-        state.setEvents((prev) => [...prev, makeInlineErrorEvent(msg)]);
+      if (
+        await queueRejectedBusySend({
+          text,
+          attachments: pendingAttachments,
+          userEventId,
+          message: msg,
+        })
+      ) {
+        return;
       }
+      reportSendFailure(state, opts.sessionId(), target, msg);
     } finally {
       if (state.flags.inFlightSendSessionId === target) {
         state.flags.inFlightSendSessionId = null;
@@ -389,6 +391,9 @@ export function useChatStream(opts: UseChatStreamOptions) {
         state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: opts.sessionId() });
         if (state.sending()) {
           state.setSendingForSession(data.session_id, false);
+          invalidateChatHistoryQueries(data.session_id);
+          // The finished turn just wrote its checkpoint: every changes card of it is stale.
+          invalidateTurnChanges(data.session_id);
           if (state.flags.inFlightSendSessionId !== data.session_id) {
             void loadHistory(data.session_id);
             void api.canvasGetACPSession(data.session_id).then((sessRes) => {
@@ -517,5 +522,6 @@ export function useChatStream(opts: UseChatStreamOptions) {
     sendMessage,
     handleCancel,
     handleSpinDiscuss,
+    loadHistory,
   };
 }

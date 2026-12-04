@@ -122,6 +122,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const perms = useRemotePermissions();
   const chatAllowed = (): boolean => perms.can(Capability.CapChat);
   const sendAllowed = (): boolean => props.canSend && chatAllowed();
+  /** While a turn runs, a non-empty draft is queued instead of sent. */
+  const queueable = (): boolean =>
+    props.sending && (props.draft.trim() !== '' || props.attachments.length > 0);
+  const submitAllowed = (): boolean => sendAllowed() || (queueable() && chatAllowed());
 
   const focusInput = (): void => {
     textareaRef?.focus();
@@ -139,7 +143,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     agent: () => props.agent,
     onAgentChange: (v) => props.onAgentChange(v),
     sending: () => props.sending,
-    canSend: () => sendAllowed(),
+    canSend: () => submitAllowed(),
     onSend: () => props.onSend(),
     onCancel: () => props.onCancel(),
     onSpinDiscuss: (topic) => props.onSpinDiscuss(topic),
@@ -395,6 +399,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   />
                 }
               >
+                <IconButton
+                  type="submit"
+                  icon="i-mdi-send-clock-outline"
+                  label="Queue message (Enter)"
+                  aria-label="Queue message"
+                  disabled={!submitAllowed()}
+                  title={perms.deniedTitle(Capability.CapChat)}
+                  class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
+                />
                 <IconButton
                   label="Cancel streaming (Esc)"
                   aria-label="Cancel streaming"

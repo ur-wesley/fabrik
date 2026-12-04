@@ -1,16 +1,6 @@
-import type { CanvasACPSession, CanvasPatchEvent } from '../../types/canvas';
-import {
-  CANVAS_PATCH_KIND_ACTIVITY,
-  CANVAS_PATCH_KIND_BOARD_DIRTY,
-  CANVAS_PATCH_KIND_CONFIRM,
-  CANVAS_PATCH_KIND_ERROR,
-  CANVAS_PATCH_KIND_PATCH,
-  CANVAS_PATCH_KIND_SUGGESTED_ACTIONS,
-  CANVAS_PATCH_KIND_TEXT,
-  CANVAS_PATCH_KIND_THINKING,
-  CANVAS_PATCH_KIND_TOOL_END,
-  CANVAS_PATCH_KIND_TOOL_START,
-} from '../../types/canvas';
+import type { CanvasACPSession } from '../../types/canvas';
+
+export { canvasPatchKindOf, isPatchReplyChunk } from '../../lib/chat-patch-events';
 
 export interface ChatThreadItem {
   readonly session: CanvasACPSession;
@@ -339,53 +329,6 @@ export function thoughtKindIcon(kind: string): string {
     return 'i-mdi-note-text-outline';
   }
   return 'i-mdi-forum-outline';
-}
-
-export function canvasPatchKindOf(event: CanvasPatchEvent): string {
-  const kind = typeof event.kind === 'string' ? event.kind.trim() : '';
-  if (kind !== '') {
-    return kind;
-  }
-  if (event.board_dirty === true) {
-    return CANVAS_PATCH_KIND_BOARD_DIRTY;
-  }
-  if (event.confirm === true) {
-    return CANVAS_PATCH_KIND_CONFIRM;
-  }
-  if (typeof event.op === 'string' && event.op.length > 0) {
-    return CANVAS_PATCH_KIND_PATCH;
-  }
-  if (
-    'suggested_actions' in event &&
-    Array.isArray(event.suggested_actions) &&
-    event.suggested_actions.length > 0
-  ) {
-    return CANVAS_PATCH_KIND_SUGGESTED_ACTIONS;
-  }
-  if (typeof event.reply === 'string' && event.reply.trim() !== '') {
-    return CANVAS_PATCH_KIND_TEXT;
-  }
-  return '';
-}
-
-export function isPatchReplyChunk(event: CanvasPatchEvent): boolean {
-  const kind = canvasPatchKindOf(event);
-  if (
-    kind === CANVAS_PATCH_KIND_THINKING ||
-    kind === CANVAS_PATCH_KIND_TOOL_START ||
-    kind === CANVAS_PATCH_KIND_TOOL_END ||
-    kind === CANVAS_PATCH_KIND_ACTIVITY ||
-    kind === CANVAS_PATCH_KIND_BOARD_DIRTY ||
-    kind === CANVAS_PATCH_KIND_ERROR ||
-    kind === CANVAS_PATCH_KIND_CONFIRM ||
-    kind === CANVAS_PATCH_KIND_SUGGESTED_ACTIONS
-  ) {
-    return false;
-  }
-  if (kind === CANVAS_PATCH_KIND_PATCH) {
-    return false;
-  }
-  return typeof event.reply === 'string' && event.reply !== '';
 }
 
 export {

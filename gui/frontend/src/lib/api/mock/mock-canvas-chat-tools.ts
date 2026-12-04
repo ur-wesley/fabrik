@@ -156,3 +156,71 @@ export function mockSessionToolsResponse(sessionID: string) {
     has_overrides: false,
   };
 }
+
+export const mcpMockHandlers = {
+  CanvasDiscoverMCPConnectors() {
+    return [
+      {
+        name: 'fabrik',
+        transport: 'stdio',
+        source: 'fabrik',
+        command: ['fabrik', 'mcp'],
+        enabled: true,
+      },
+      {
+        name: 'dokploy-mcp',
+        transport: 'http',
+        source: 'antigravity',
+        url: 'https://dokploy.example/mcp',
+        enabled: true,
+      },
+    ];
+  },
+  CanvasListMCPTools(_repoPath: string, serverName: string) {
+    if (serverName === 'dokploy-mcp') {
+      return [
+        {
+          name: 'application-readLogs',
+          title: 'Read Application Logs',
+          description: 'Fetch recent runtime logs for an application',
+          input_schema: { type: 'object', properties: { applicationId: { type: 'string' } } },
+          resource_uri: 'ui://dokploy/logs.html',
+          read_only: true,
+          destructive: false,
+        },
+        {
+          name: 'application-redeploy',
+          title: 'Redeploy Application',
+          description: 'Trigger a production deployment',
+          input_schema: { type: 'object', properties: { applicationId: { type: 'string' } } },
+          read_only: false,
+          destructive: true,
+        },
+      ];
+    }
+    return [
+      {
+        name: 'issue_ready',
+        title: 'Ready Issues',
+        description: 'List unblocked issues in the repo store',
+        input_schema: { type: 'object', properties: {} },
+        read_only: true,
+        destructive: false,
+      },
+    ];
+  },
+  CanvasCallMCPTool(_repoPath: string, serverName: string, toolName: string) {
+    return {
+      is_error: false,
+      content: [{ type: 'text', text: `Mock result for ${serverName}/${toolName}` }],
+      structured_content: { ok: true, server: serverName, tool: toolName },
+    };
+  },
+  CanvasReadMCPResource(_repoPath: string, _serverName: string, uri: string) {
+    return {
+      uri,
+      mime_type: 'text/html;profile=mcp-app',
+      text: '<div>Mock MCP App resource preview</div>',
+    };
+  },
+};

@@ -1,6 +1,6 @@
 import { type JSX } from 'solid-js';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
-import type { CanvasACPSession } from '../../types/canvas';
+import type { CanvasACPSession, CanvasChatMCPStatus } from '../../types/canvas';
 import type { ChatThreadItem } from './chats-types';
 import type {
   ChatLiveUsageSnapshot,
@@ -19,6 +19,7 @@ export interface ChatMiniContextProps {
   readonly liveUsage?: ChatLiveUsageSnapshot | null;
   readonly draftToolsConfigJSON?: string;
   readonly onDraftToolsConfigChange?: (nextJSON: string) => void;
+  readonly onMcpServersChange?: (servers: readonly CanvasChatMCPStatus[]) => void;
   readonly activeOutlineAnchorId?: string | null;
   readonly onJumpToOutline?: (anchorId: string) => void;
   readonly collapsed?: boolean;

@@ -1,4 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
+import { Badge } from '../../components/ui/badge';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { IconButton } from '../../components/ui/icon-button';
 import { RowButton } from '../../components/ui/row-button';
 import { TruncateTip } from '../../components/ui/action-tooltip';
@@ -47,12 +49,12 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
   return (
     <>
       <Show when={props.filteredSlash.length > 0}>
-        <div
+        <GlassSurface
           id={props.listboxId}
           // guard-allow no-role-widgets: textarea-driven combobox popup; arrow/Enter handled in use-composer-controller via aria-activedescendant, Kobalte Listbox focus management would steal it
           role="listbox"
           aria-label="Slash commands"
-          class="surface-floating absolute bottom-full left-0 right-0 z-30 mb-1.5 overflow-hidden rounded-floating p-1 text-fg"
+          class="absolute bottom-full left-0 right-0 z-30 mb-1.5 overflow-hidden p-1 text-fg"
         >
           <For each={props.filteredSlash}>
             {(cmd, position) => (
@@ -76,16 +78,16 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
               </RowButton>
             )}
           </For>
-        </div>
+        </GlassSurface>
       </Show>
 
       <Show when={props.filteredMentions.length > 0}>
-        <div
+        <GlassSurface
           id={props.listboxId}
           // guard-allow no-role-widgets: textarea-driven combobox popup; arrow/Enter handled in use-composer-controller via aria-activedescendant, Kobalte Listbox focus management would steal it
           role="listbox"
           aria-label="Subagent and project file mentions"
-          class="surface-floating absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-64 overflow-y-auto rounded-floating p-1 text-fg"
+          class="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-64 overflow-y-auto p-1 text-fg"
         >
           <For each={props.filteredMentions}>
             {(item, position) => (
@@ -138,6 +140,27 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
                       <span class="min-w-0 flex-1 truncate text-meta text-fg">
                         {item.kind === 'mcp' ? `${item.server.source} MCP server` : ''}
                       </span>
+                      <Show
+                        when={
+                          item.kind === 'mcp' &&
+                          item.server.repoLocal === true &&
+                          item.server.probeState === 'untrusted'
+                        }
+                        fallback={
+                          <Show
+                            when={item.kind === 'mcp' && item.server.available === false}
+                            fallback={
+                              <Show when={item.kind === 'mcp' && !item.server.enabled}>
+                                <Badge variant="neutral">off</Badge>
+                              </Show>
+                            }
+                          >
+                            <Badge variant="danger">unavailable</Badge>
+                          </Show>
+                        }
+                      >
+                        <Badge variant="warning">repo-local</Badge>
+                      </Show>
                       <span class="hidden shrink-0 text-code text-muted sm:inline">
                         {item.kind === 'mcp' ? item.server.transport : ''}
                       </span>
@@ -161,7 +184,7 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
               </RowButton>
             )}
           </For>
-        </div>
+        </GlassSurface>
       </Show>
     </>
   );

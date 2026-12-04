@@ -1,20 +1,11 @@
+import {
+  BUILD_FLOW_ACTION_NAMES,
+  isBuildFlowActionName,
+  type BuildFlowActionName,
+} from '../../../lib/build-flow-actions';
 import type { CanvasSuggestedAction } from '../../../types/canvas';
 
-// Names must stay free of component imports so suggested-actions.ts can depend on them.
-export const BUILD_FLOW_ACTION_NAMES = [
-  'open_canvas',
-  'open_tracker',
-  'open_gantt',
-  'accept_plan',
-  'build_subtree',
-  'verify',
-  'retry_run',
-  'archive_tree',
-  'split_tasks',
-  'draft_plan',
-] as const;
-
-export type BuildFlowActionName = (typeof BUILD_FLOW_ACTION_NAMES)[number];
+export { BUILD_FLOW_ACTION_NAMES, isBuildFlowActionName, type BuildFlowActionName };
 
 export interface BuildFlowAction {
   readonly name: BuildFlowActionName;
@@ -43,10 +34,6 @@ export const SPLIT_TASKS_PROMPT =
 
 export const DRAFT_PLAN_PROMPT =
   'Turn this conversation into a plan on the Canvas board: one feature card plus buildable task cards (kind "task"), each linked from the feature with a leads_to edge, ordered with blocks edges, and with acceptance criteria. Reply with the feature card id.';
-
-export function isBuildFlowActionName(raw: string): raw is BuildFlowActionName {
-  return (BUILD_FLOW_ACTION_NAMES as readonly string[]).includes(raw);
-}
 
 export function buildFlowActionFromSuggested(
   action: CanvasSuggestedAction,

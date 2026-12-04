@@ -32,6 +32,8 @@ function makeSession(overrides: Partial<CanvasACPSession> = {}): CanvasACPSessio
     created_at: '2026-11-30T10:00:00Z',
     last_message_at: '2026-11-30T10:05:00Z',
     message_count: 2,
+    queue_paused: false,
+    replay_pending: false,
     ...overrides,
   };
 }

@@ -12,6 +12,9 @@ export interface MCPServerMention {
   readonly source: string;
   readonly transport: string;
   readonly enabled: boolean;
+  readonly available?: boolean;
+  readonly repoLocal?: boolean;
+  readonly probeState?: string;
 }
 
 export type ComposerMentionOption =
@@ -147,7 +150,7 @@ export function filterMentionOptions(
   ).map((agent) => ({ kind: 'agent', agent }));
 
   const matchingMCPs: ComposerMentionOption[] = mcpServers
-    .filter((server) => server.enabled)
+    .filter((server) => server.available !== undefined || server.enabled)
     .filter((server) => {
       if (q === '') {
         return true;

@@ -6,6 +6,7 @@ import { parseEntityId } from '../../lib/entity-links';
 import {
   normalizeCanvasAccessMode,
   type CanvasAccessMode,
+  type CanvasACPSession,
   type CanvasChatAgentId,
   type CanvasSuggestedAction,
 } from '../../types/canvas';
@@ -23,6 +24,8 @@ import {
   pickPlanRoot,
 } from './build-flow/pending-patches';
 import type { ChatCenterStateStore } from './use-chat-center-state';
+import { createRewindActions } from './chat-rewind-actions';
+import { createProviderSwitchActions } from './chat-provider-switch';
 
 type ApplyOutcome =
   | { readonly ok: true; readonly createdId: string }
@@ -37,10 +40,15 @@ export interface UseChatPaneActionsOptions {
   readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
   readonly onBoardMutated: () => (() => void) | undefined;
   readonly sendMessage: (overrideText?: string) => Promise<void>;
-  readonly handleSpinDiscuss: () => Promise<void>;
+  readonly handleSpinDiscuss: (topic?: string) => Promise<void>;
   readonly runBuildFlow?: (action: BuildFlowAction) => void;
   /** Routes a slash prompt (`/plan x`, `/discuss`) through the agent handoff; true when handled. */
   readonly runSlashText?: (text: string) => boolean;
+  /** Reload a thread after a rewind, the way a finished turn reloads it. */
+  readonly reloadHistory?: (sessionId: string) => void;
+  /** Select the thread a fork created. */
+  readonly onForkSelected?: (session: CanvasACPSession) => void;
+  readonly onSessionUpdated?: (session: CanvasACPSession) => void;
 }
 
 /**
@@ -347,6 +355,21 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     toast.success('Transcript copied');
   };
 
+  const rewind = createRewindActions({
+    state,
+    sessionId: opts.sessionId,
+    sendMessage: opts.sendMessage,
+    reloadHistory: opts.reloadHistory,
+    onForkSelected: opts.onForkSelected,
+    onSessionUpdated: opts.onSessionUpdated,
+  });
+  const providerSwitch = createProviderSwitchActions({
+    state,
+    sessionId: opts.sessionId,
+    reloadHistory: opts.reloadHistory,
+    onSessionUpdated: opts.onSessionUpdated,
+  });
+
   return {
     startRename,
     cancelRename,
@@ -364,5 +387,10 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     handleRejectQuestion,
     handleReplyPermission,
     handleCopyTranscript,
+    ...rewind,
+    RewindHost: rewind.Host,
+    // A provider switch rewrites the whole thread: the chat stays locked while it runs.
+    handleProviderChange: (value: string): Promise<CanvasACPSession | null> =>
+      rewind.track(() => providerSwitch.handleProviderChange(value)),
   };
 }

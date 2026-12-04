@@ -1,4 +1,5 @@
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
+import { Badge, type BadgeVariant } from '../ui/badge';
 import { For, Show, type JSX } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
 import { CreatedEntitiesStrip } from '../entity-links';
@@ -7,14 +8,18 @@ import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { FastTip, TruncateTip, TruncateTooltip } from '../ui/action-tooltip';
 import { RichMarkdown } from '../markdown';
+import { extractMCPAppResourceRef } from '../markdown/mcp-app-protocol';
+import { McpAppResourceBlock } from '../markdown/mcp-app-resource-block';
 import { isRunningStatus, type StreamWorkStep } from './stream-coalescer';
 import { extractToolStepPath } from './stream-step-path';
-import { workStepDisplayLabel, workStepIconClass } from './work-summary';
+import { parseMCPToolIdentity, workStepDisplayLabel, workStepIconClass } from './work-summary';
 
 export interface StepViewProps {
   readonly step: StreamWorkStep;
   readonly streaming?: boolean;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
@@ -35,17 +40,17 @@ export function stepStatusText(status: string | undefined, stepKind: string): st
   return 'running';
 }
 
-export function stepBadgeClass(statusText: string): string {
+export function stepBadgeVariant(statusText: string): BadgeVariant {
   if (statusText === 'error') {
-    return 'border-danger/30 bg-danger-bg text-danger';
+    return 'danger';
   }
   if (statusText === 'cancelled') {
-    return 'border-line bg-panel text-muted';
+    return 'neutral';
   }
   if (statusText === 'done') {
-    return 'border-success/30 bg-success-bg text-success';
+    return 'success';
   }
-  return 'border-accent/30 bg-accent-bg text-accent-text';
+  return 'info';
 }
 
 function stepIconClass(step: StreamWorkStep, status: string): string {
@@ -119,6 +124,8 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
   const hasBody = (): boolean => stepHasExpandableBody(props.step);
   const displayLabel = (): string => workStepDisplayLabel(props.step);
   const stepPath = () => extractToolStepPath(props.step);
+  const mcpId = () =>
+    props.step.stepKind === 'tool' ? parseMCPToolIdentity(props.step.tool, props.step.label) : null;
   const canDragStep = (): boolean => stepPath() !== null && (state.currentRepo ?? '').trim() !== '';
   const stepDragAttrs = () => {
     const ref = stepPath();
@@ -160,6 +167,13 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                 />
               </TruncateTip>
             </span>
+            <Show when={mcpId()}>
+              {(id) => (
+                <Badge variant="info" class="shrink-0">
+                  {id().server}
+                </Badge>
+              )}
+            </Show>
             <Show when={props.step.duration !== undefined}>
               <span class={cn('shrink-0 text-code tabular-nums text-muted/80')}>
                 {props.step.duration}
@@ -194,11 +208,30 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                   source={props.step.body}
                   streaming={props.streaming}
                   actionsDisabled={props.actionsDisabled}
+                  chatActionsDisabled={props.chatActionsDisabled}
+                  disabledMcpServers={props.disabledMcpServers}
                   onWidgetChatAction={props.onWidgetChatAction}
                 />
               </div>
             </Show>
             <Show when={props.step.stepKind === 'tool'}>
+              <Show when={extractMCPAppResourceRef(props.step)}>
+                {(appRef) => (
+                  <div class="mt-1.5">
+                    <McpAppResourceBlock
+                      server={appRef().server}
+                      uri={appRef().uri}
+                      repoPath={state.currentRepo}
+                      initialToolInput={appRef().toolInput}
+                      initialToolResult={appRef().toolResult}
+                      actionsDisabled={props.actionsDisabled}
+                      chatActionsDisabled={props.chatActionsDisabled}
+                      disabledMcpServers={props.disabledMcpServers}
+                      onChatAction={props.onWidgetChatAction}
+                    />
+                  </div>
+                )}
+              </Show>
               <CreatedEntitiesStrip
                 entities={extractCreatedEntitiesFromText(
                   props.step.tool ?? props.step.label,
@@ -218,7 +251,16 @@ function SubagentChildren(props: StepViewProps): JSX.Element {
     <Show when={props.step.children.length > 0}>
       <div class={cn('mt-1.5 flex flex-col gap-1.5 border-l border-purple/30 pl-2.5')}>
         <For each={props.step.children}>
-          {(child) => <StepRow step={child} streaming={props.streaming} />}
+          {(child) => (
+            <StepRow
+              step={child}
+              streaming={props.streaming}
+              actionsDisabled={props.actionsDisabled}
+              chatActionsDisabled={props.chatActionsDisabled}
+              disabledMcpServers={props.disabledMcpServers}
+              onWidgetChatAction={props.onWidgetChatAction}
+            />
+          )}
         </For>
       </div>
     </Show>
@@ -239,43 +281,30 @@ function SubagentStepView(props: StepViewProps): JSX.Element {
     <div class={cn('rounded-card border border-purple/30 bg-purple-bg/30 px-2.5 py-2')}>
       <div class={cn('flex flex-wrap items-center gap-2')}>
         <span class={cn('i-mdi-robot-outline size-4 shrink-0 text-purple')} aria-hidden="true" />
-        <span
-          class={cn(
-            'inline-flex shrink-0 items-center rounded-pill border border-purple/30 bg-purple-bg px-2 py-px text-code font-medium text-purple',
-          )}
-        >
+        <Badge variant="purple" class="shrink-0">
           @{agentBadge()}
-        </span>
+        </Badge>
         <span class={cn('min-w-0 flex-1 truncate text-body-strong text-fg')}>
           <TruncateTip title={props.step.label} triggerClass="block truncate">
             {props.step.label}
           </TruncateTip>
         </span>
         <Show when={props.step.children.length > 0}>
-          <span
-            class={cn(
-              'shrink-0 rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted',
-            )}
-          >
+          <Badge variant="neutral" class="shrink-0">
             {props.step.children.length} {props.step.children.length === 1 ? 'op' : 'ops'}
-          </span>
+          </Badge>
         </Show>
         <Show when={props.step.duration !== undefined}>
           <span class={cn('shrink-0 text-code tabular-nums text-muted')}>
             {props.step.duration}
           </span>
         </Show>
-        <span
-          class={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-pill border px-1.5 py-px text-meta',
-            stepBadgeClass(status()),
-          )}
-        >
+        <Badge variant={stepBadgeVariant(status())} class="shrink-0">
           <Show when={status() === 'running'}>
             <span class="size-1.5 animate-pulse rounded-pill bg-purple" aria-hidden="true" />
           </Show>
           <span>{status()}</span>
-        </span>
+        </Badge>
       </div>
       <Show when={props.step.inputSummary !== ''}>
         <p class={cn('mt-1 line-clamp-2 text-code text-muted')}>
@@ -288,6 +317,8 @@ function SubagentStepView(props: StepViewProps): JSX.Element {
         step={props.step}
         streaming={props.streaming}
         actionsDisabled={props.actionsDisabled}
+        chatActionsDisabled={props.chatActionsDisabled}
+        disabledMcpServers={props.disabledMcpServers}
         onWidgetChatAction={props.onWidgetChatAction}
       />
     </div>
@@ -362,13 +393,9 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
               aria-hidden="true"
             />
             <Show when={agentName() !== ''}>
-              <span
-                class={cn(
-                  'shrink-0 rounded-pill border border-purple/30 bg-purple-bg px-1.5 py-px text-code text-purple',
-                )}
-              >
+              <Badge variant="purple" class="shrink-0">
                 @{agentName()}
-              </span>
+              </Badge>
             </Show>
             <TruncateTooltip
               title={props.step.label}
@@ -381,13 +408,9 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
                 {props.step.duration}
               </span>
             </Show>
-            <span
-              class={cn(
-                'inline-flex shrink-0 items-center rounded-pill border border-danger/30 bg-danger-bg px-1.5 py-px text-meta text-danger',
-              )}
-            >
+            <Badge variant="danger" class="shrink-0">
               error
-            </span>
+            </Badge>
             <Show when={hasBody()}>
               <span
                 class={cn(
@@ -422,6 +445,8 @@ export function StepRow(props: StepViewProps): JSX.Element {
           step={props.step}
           streaming={props.streaming}
           actionsDisabled={props.actionsDisabled}
+          chatActionsDisabled={props.chatActionsDisabled}
+          disabledMcpServers={props.disabledMcpServers}
           onWidgetChatAction={props.onWidgetChatAction}
         />
       </Show>
@@ -436,6 +461,8 @@ export function StepRow(props: StepViewProps): JSX.Element {
           step={props.step}
           streaming={props.streaming}
           actionsDisabled={props.actionsDisabled}
+          chatActionsDisabled={props.chatActionsDisabled}
+          disabledMcpServers={props.disabledMcpServers}
           onWidgetChatAction={props.onWidgetChatAction}
         />
       </Show>

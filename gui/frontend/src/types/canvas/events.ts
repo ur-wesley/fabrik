@@ -7,6 +7,7 @@ export const CANVAS_EVENT_CHAT_ERROR = 'canvas-chat-error';
 export const CANVAS_EVENT_CHAT_BOARD_CHANGED = 'canvas-board-changed';
 // Emitted whenever any window (or a paired remote device) creates a chat session.
 export const CANVAS_EVENT_CHAT_SESSION_CREATED = 'canvas-chat-session-created';
+export const CANVAS_EVENT_CHAT_QUEUE = 'canvas-chat-queue';
 export const CANVAS_EVENT_QUEUE_UPDATED = 'canvas-queue-updated';
 export const CANVAS_EVENT_QUEUE_STREAM = 'canvas-queue-stream';
 

@@ -3,8 +3,10 @@ import type { StreamWorkStep } from './stream-coalescer';
 import {
   classifyWorkStep,
   formatWorkedDuration,
+  parseMCPToolIdentity,
   summarizeWorkSteps,
   workStepDisplayLabel,
+  workStepIconClass,
 } from './work-summary';
 
 function toolStep(tool: string, inputSummary: string, id = 't1', label?: string): StreamWorkStep {
@@ -27,6 +29,22 @@ describe('classifyWorkStep', () => {
     expect(classifyWorkStep(toolStep('read', 'cli/foo.go'))).toBe('read');
     expect(classifyWorkStep(toolStep('grep', 'pattern'))).toBe('code-search');
     expect(classifyWorkStep(toolStep('shell', 'git status'))).toBe('command');
+  });
+
+  it('classifies qualified MCP tools separately from file reads and formats clean labels', () => {
+    const step = toolStep('mcp__dokploy-mcp__application-readLogs', 'app=web');
+    expect(parseMCPToolIdentity(step.tool, step.label)).toEqual({
+      server: 'dokploy-mcp',
+      tool: 'application-readLogs',
+    });
+    expect(classifyWorkStep(step)).toBe('mcp');
+    expect(workStepIconClass(step)).toContain('i-mdi-puzzle-outline');
+    expect(workStepDisplayLabel(step)).toBe('dokploy-mcp · application-readLogs · app=web');
+    expect(summarizeWorkSteps([step, toolStep('mcp_list_tools', 'dokploy-mcp')])).toBe(
+      'Used MCP 2 times',
+    );
+    // Bare tool='mcp', label='Execute' keeps legacy 'other' behavior.
+    expect(classifyWorkStep(toolStep('mcp', '', 'legacy', 'Execute'))).toBe('other');
   });
 });
 

@@ -1,5 +1,5 @@
 import type { CanvasSuggestedAction } from '../../types/canvas';
-import type { ChatAttachment } from '../../features/chats/chat-attachments';
+import type { ChatAttachment } from '../../lib/chat-attachments';
 import type { ConversationTurn } from './chat-turn-rail';
 import {
   isAssistantTurn,
@@ -26,6 +26,7 @@ export interface AgentStreamEvent {
   readonly label?: string;
   readonly body: string;
   readonly role?: 'user' | 'assistant';
+  readonly messageId?: string;
   readonly timestamp?: string;
   readonly taskId?: string;
   readonly agent?: string;
@@ -117,6 +118,37 @@ export function formatTimeLabel(raw: string | undefined): string {
 
 export function eventTimeLabel(event: AgentStreamEvent): string {
   return formatTimeLabel(event.timestamp);
+}
+
+const MS_MINUTE = 60_000;
+const MS_HOUR = 60 * MS_MINUTE;
+const MS_DAY = 24 * MS_HOUR;
+const DAYS_IN_WEEK = 7;
+
+/** "just now", "5m ago", "2h ago", "3d ago"; older than a week shows the date. */
+export function formatSentAgo(raw: string | undefined, nowMs: number): string {
+  if (raw === undefined || raw.trim() === '') {
+    return '--';
+  }
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) {
+    return '--';
+  }
+  const diff = Math.max(0, nowMs - parsed);
+  if (diff < MS_MINUTE) {
+    return 'just now';
+  }
+  if (diff < MS_HOUR) {
+    return `${Math.floor(diff / MS_MINUTE)}m ago`;
+  }
+  if (diff < MS_DAY) {
+    return `${Math.floor(diff / MS_HOUR)}h ago`;
+  }
+  const days = Math.floor(diff / MS_DAY);
+  if (days < DAYS_IN_WEEK) {
+    return `${days}d ago`;
+  }
+  return new Date(parsed).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function cleanSnippet(raw: string, max: number): string {

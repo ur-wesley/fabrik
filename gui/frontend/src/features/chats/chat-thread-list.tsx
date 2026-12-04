@@ -146,6 +146,16 @@ function homeEmptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string
     : 'No Home chats yet';
 }
 
+function projectEmptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string {
+  if (searchQuery !== '') {
+    return 'No matching project threads';
+  }
+  if (viewFilter === 'archived') {
+    return 'No archived project threads';
+  }
+  return 'No project threads yet';
+}
+
 export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
   const perms = useRemotePermissions();
   const [local] = splitProps(props, [
@@ -339,7 +349,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
         >
           <div class="flex flex-col gap-3">
             <Show
-              when={nonHomeItems().length > 0}
+              when={local.threads.length > 0}
               fallback={
                 <div class="rounded-card border border-card-line bg-card px-3 py-6 text-center">
                   <EmptyState
@@ -368,46 +378,65 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
                 </div>
               }
             >
-              <div class="flex min-w-0 items-center gap-1 pb-0.5 pl-2 pr-1 pt-1 text-meta">
-                <span class="i-mdi-folder-outline size-3 shrink-0" aria-hidden="true" />
-                <span class="min-w-0 flex-1 truncate">{projectTitle()}</span>
-                <span class="font-mono tabular-nums">{nonHomeItems().length}</span>
-              </div>
-              <Show when={pinnedItems().length > 0}>
-                <section aria-label="Pinned threads" class="flex flex-col gap-0.5">
-                  <p class="flex items-center gap-1 truncate px-2 pb-0.5 pt-1 text-meta">
-                    <span class="i-mdi-pin size-3 shrink-0" aria-hidden="true" />
-                    <span>Pinned</span>
-                    <span class="font-mono tabular-nums">{pinnedItems().length}</span>
-                  </p>
-                  <ul aria-label="Pinned threads" class="flex flex-col gap-0.5">
-                    <For each={pinnedItems()}>{(item) => renderThreadRow(item)}</For>
-                  </ul>
-                </section>
-              </Show>
-              <For each={groups()}>
-                {(group) => (
-                  <section aria-label={group.boardTitle} class="flex flex-col gap-0.5">
-                    <Show when={groups().length > 1}>
-                      <p class="min-w-0 px-2 pb-0.5 pt-1 text-meta">
-                        <TruncateTip
-                          title={`${group.boardTitle} · ${group.projectTitle}`}
-                          triggerClass="block truncate"
-                        >
-                          <>
-                            <span>{group.boardTitle}</span>
-                            <span aria-hidden="true"> · </span>
-                            <span>{group.projectTitle}</span>
-                          </>
-                        </TruncateTip>
+              <section aria-label={projectTitle()} class="flex flex-col gap-0.5">
+                <div class="flex min-w-0 items-center gap-1 pb-0.5 pl-2 pr-1 pt-1 text-meta">
+                  <span class="i-mdi-folder-outline size-3 shrink-0" aria-hidden="true" />
+                  <span class="min-w-0 flex-1 truncate">{projectTitle()}</span>
+                  <span class="font-mono tabular-nums">{nonHomeItems().length}</span>
+                  <IconButton
+                    size="sm"
+                    icon="i-mdi-plus"
+                    label="New project thread"
+                    disabled={!perms.can(Capability.CapChat)}
+                    title={perms.deniedTitle(Capability.CapChat)}
+                    onClick={() => local.onNewThread()}
+                  />
+                </div>
+                <Show
+                  when={nonHomeItems().length > 0}
+                  fallback={
+                    <p class="px-2 py-1 text-meta text-muted">
+                      {projectEmptyTitle(local.searchQuery, local.viewFilter)}
+                    </p>
+                  }
+                >
+                  <Show when={pinnedItems().length > 0}>
+                    <section aria-label="Pinned threads" class="flex flex-col gap-0.5">
+                      <p class="flex items-center gap-1 truncate px-2 pb-0.5 pt-1 text-meta">
+                        <span class="i-mdi-pin size-3 shrink-0" aria-hidden="true" />
+                        <span>Pinned</span>
+                        <span class="font-mono tabular-nums">{pinnedItems().length}</span>
                       </p>
-                    </Show>
-                    <ul aria-label="Chat threads" class="flex flex-col gap-0.5">
-                      <For each={group.items}>{(item) => renderThreadRow(item)}</For>
-                    </ul>
-                  </section>
-                )}
-              </For>
+                      <ul aria-label="Pinned threads" class="flex flex-col gap-0.5">
+                        <For each={pinnedItems()}>{(item) => renderThreadRow(item)}</For>
+                      </ul>
+                    </section>
+                  </Show>
+                  <For each={groups()}>
+                    {(group) => (
+                      <section aria-label={group.boardTitle} class="flex flex-col gap-0.5">
+                        <Show when={groups().length > 1}>
+                          <p class="min-w-0 px-2 pb-0.5 pt-1 text-meta">
+                            <TruncateTip
+                              title={`${group.boardTitle} · ${group.projectTitle}`}
+                              triggerClass="block truncate"
+                            >
+                              <>
+                                <span>{group.boardTitle}</span>
+                                <span aria-hidden="true"> · </span>
+                                <span>{group.projectTitle}</span>
+                              </>
+                            </TruncateTip>
+                          </p>
+                        </Show>
+                        <ul aria-label="Chat threads" class="flex flex-col gap-0.5">
+                          <For each={group.items}>{(item) => renderThreadRow(item)}</For>
+                        </ul>
+                      </section>
+                    )}
+                  </For>
+                </Show>
+              </section>
             </Show>
             <section aria-label="Home" class="flex flex-col gap-0.5 border-t border-line pt-2">
               <div class="flex min-w-0 items-center gap-1 pb-0.5 pl-2 pr-1 pt-1 text-meta">

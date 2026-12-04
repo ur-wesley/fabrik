@@ -1,10 +1,21 @@
-import { isBuildFlowActionName } from '../../features/chats/build-flow/build-flow-actions';
+import { isBuildFlowActionName } from '../../lib/build-flow-actions';
 import { isPlainRecord, isUnknownArray } from '../../lib/record-utils';
-import type { CanvasSuggestedAction, SuggestedActionKind } from '../../types/canvas';
+import {
+  isCanvasChatAgentId,
+  type CanvasChatAgentId,
+  type CanvasSuggestedAction,
+  type SuggestedActionKind,
+} from '../../types/canvas';
 import type { AgentStreamEvent } from './agent-stream-console';
+
+export interface AgentHandoffDirective {
+  readonly agent: CanvasChatAgentId;
+  readonly reason?: string;
+}
 
 export interface MarkdownSuggestedActionsResult {
   readonly actions: readonly CanvasSuggestedAction[];
+  readonly handoff?: AgentHandoffDirective | null;
   readonly cleanedMarkdown: string;
 }
 
@@ -13,6 +24,7 @@ const MAX_LABEL_CHARS = 56;
 const MAX_PROSE_ITEM_CHARS = 180;
 
 const FENCED_ACTIONS_RE = /```(?:actions|suggestions)\s*\r?\n([\s\S]*?)```/giu;
+const FENCED_HANDOFF_RE = /```handoff\s*\r?\n([\s\S]*?)```/giu;
 const FENCED_JSON_ACTIONS_RE = /```(?:json|text)?\s*\r?\n(\s*\[[\s\S]*?\])\s*\r?\n```/giu;
 const NEXT_SECTION_HEADER_RE =
   /^(?:(?:#{1,4}\s*|\*{1,2})?(?:next(?:\s+actions|\s+steps)?|suggested(?:\s+actions|\s+steps)?)(?:\*{1,2})?\s*:\s*(.*)|#{1,4}\s*(?:next(?:\s+actions|\s+steps)?|suggested(?:\s+actions|\s+steps)?)\s*)$/iu;
@@ -300,14 +312,62 @@ function deduplicateActions(
   return out;
 }
 
+function parseHandoffBlock(raw: string): AgentHandoffDirective | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!isPlainRecord(parsed)) {
+      return null;
+    }
+    const agentRaw = parsed['agent'];
+    if (typeof agentRaw !== 'string') {
+      return null;
+    }
+    const agent = agentRaw.trim().toLowerCase();
+    if (!isCanvasChatAgentId(agent)) {
+      return null;
+    }
+    const reason = optionalTrimmedString(parsed['reason']);
+    return reason !== undefined ? { agent, reason } : { agent };
+  } catch {
+    return null;
+  }
+}
+
+export function extractAgentHandoffFromMarkdown(source: string): AgentHandoffDirective | null {
+  if (source.trim() === '') {
+    return null;
+  }
+  let last: AgentHandoffDirective | null = null;
+  for (const match of source.matchAll(FENCED_HANDOFF_RE)) {
+    const parsed = parseHandoffBlock(match[1] ?? '');
+    if (parsed !== null) {
+      last = parsed;
+    }
+  }
+  return last;
+}
+
 export function extractSuggestedActionsFromMarkdown(
   source: string,
 ): MarkdownSuggestedActionsResult {
   if (source.trim() === '') {
-    return { actions: [], cleanedMarkdown: source };
+    return { actions: [], handoff: null, cleanedMarkdown: source };
   }
+  let handoff: AgentHandoffDirective | null = null;
+  let stripped = source.replace(FENCED_HANDOFF_RE, (full, inner: string) => {
+    const parsed = parseHandoffBlock(inner);
+    if (parsed === null) {
+      return full;
+    }
+    handoff = parsed;
+    return '';
+  });
   const fencedActions: CanvasSuggestedAction[] = [];
-  let stripped = source.replace(FENCED_ACTIONS_RE, (_full, inner: string) => {
+  stripped = stripped.replace(FENCED_ACTIONS_RE, (_full, inner: string) => {
     const parsed = parseFencedBlock(inner, fencedActions.length);
     fencedActions.push(...parsed);
     return parsed.length > 0 ? '' : _full;
@@ -325,14 +385,16 @@ export function extractSuggestedActionsFromMarkdown(
   if (fencedActions.length > 0) {
     return {
       actions: deduplicateActions(fencedActions),
+      handoff,
       cleanedMarkdown: stripped,
     };
   }
 
-  const nextActions = parseNextSectionActions(source, 0);
+  const nextActions = parseNextSectionActions(stripped, 0);
   return {
     actions: deduplicateActions(nextActions),
-    cleanedMarkdown: source,
+    handoff,
+    cleanedMarkdown: stripped,
   };
 }
 

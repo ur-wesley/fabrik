@@ -8,7 +8,33 @@ export type ToolGroupAction =
   | 'browser'
   | 'search'
   | 'code-search'
+  | 'mcp'
   | 'other';
+
+export interface MCPToolIdentity {
+  readonly server: string;
+  readonly tool: string;
+}
+
+export function parseMCPToolIdentity(tool?: string, label?: string): MCPToolIdentity | null {
+  for (const raw of [trimmed(tool), trimmed(label)]) {
+    if (raw === '') {
+      continue;
+    }
+    const dbl = raw.match(/^mcp__([^_]+(?:-[^_]+)*)__(.+)$/iu);
+    if (dbl?.[1] && dbl[2]) {
+      return { server: dbl[1], tool: dbl[2] };
+    }
+    const colon = raw.match(/^mcp:([^:\s]+)[:/](.+)$/iu);
+    if (colon?.[1] && colon[2]) {
+      return { server: colon[1], tool: colon[2] };
+    }
+    if (/^mcp_(discover|list_tools|call_tool)$/iu.test(raw)) {
+      return { server: 'fabrik', tool: raw };
+    }
+  }
+  return null;
+}
 
 export type ToolGroupSummaryKind = ToolGroupAction | 'mixed' | 'reasoning';
 
@@ -31,6 +57,9 @@ export function classifyWorkStep(
   }
   if (step.stepKind === 'error' || step.stepKind === 'activity') {
     return 'skip';
+  }
+  if (parseMCPToolIdentity(step.tool, step.label) !== null) {
+    return 'mcp';
   }
   const source = haystack(step);
   if (/\b(read|file_read|file-read)\b/u.test(source) || source.startsWith('read')) {
@@ -62,6 +91,7 @@ function actionPriority(action: ToolGroupAction): number {
     case 'read':
     case 'code-search':
     case 'search':
+    case 'mcp':
       return 1;
     case 'browser':
     case 'other':
@@ -100,6 +130,8 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
       return `Searched the web ${count} ${count === 1 ? 'time' : 'times'}`;
     case 'code-search':
       return `Searched code ${count} ${count === 1 ? 'time' : 'times'}`;
+    case 'mcp':
+      return `Used MCP ${count} ${count === 1 ? 'time' : 'times'}`;
     case 'other':
       return `Performed ${count} other ${count === 1 ? 'action' : 'actions'}`;
     case 'browser':
@@ -217,6 +249,13 @@ export function workStepDisplayLabel(step: StreamWorkStep): string {
     const path = step.inputSummary.trim() || step.label.trim();
     return path !== '' ? `Edited ${path}` : 'Edited file';
   }
+  if (action === 'mcp') {
+    const id = parseMCPToolIdentity(step.tool, step.label);
+    if (id !== null) {
+      const input = step.inputSummary.trim();
+      return input !== '' ? `${id.server} · ${id.tool} · ${input}` : `${id.server} · ${id.tool}`;
+    }
+  }
   const label = step.label.trim();
   const toolLower = trimmed(step.tool).toLowerCase();
   if (label !== '' && label.toLowerCase() !== toolLower) {
@@ -247,6 +286,8 @@ export function workStepIconClass(step: StreamWorkStep): string {
       return 'i-mdi-magnify text-muted';
     case 'reasoning':
       return 'i-mdi-brain text-purple';
+    case 'mcp':
+      return 'i-mdi-puzzle-outline text-accent';
     default:
       return 'i-mdi-wrench-outline text-muted';
   }
@@ -285,6 +326,8 @@ export function summaryKindIconClass(kind: ToolGroupSummaryKind): string {
       return 'i-mdi-magnify text-muted';
     case 'reasoning':
       return 'i-mdi-brain text-purple';
+    case 'mcp':
+      return 'i-mdi-puzzle-outline text-accent';
     case 'mixed':
     case 'other':
       return 'i-mdi-hammer-wrench text-muted';

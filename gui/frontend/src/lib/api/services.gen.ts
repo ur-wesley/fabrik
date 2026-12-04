@@ -163,10 +163,13 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.CheckProviderVersions,
   ),
   Close: routed('ChatService.Close', () => Bindings.ChatService.Close),
+  EditQueued: routed('ChatService.EditQueued', () => Bindings.ChatService.EditQueued),
+  Enqueue: routed('ChatService.Enqueue', () => Bindings.ChatService.Enqueue),
   FlowEvaluateGate: routed(
     'ChatService.FlowEvaluateGate',
     () => Bindings.ChatService.FlowEvaluateGate,
   ),
+  Fork: routed('ChatService.Fork', () => Bindings.ChatService.Fork),
   GenerateTitle: routed('ChatService.GenerateTitle', () => Bindings.ChatService.GenerateTitle),
   GetFlow: routed('ChatService.GetFlow', () => Bindings.ChatService.GetFlow),
   GetSession: routed('ChatService.GetSession', () => Bindings.ChatService.GetSession),
@@ -185,6 +188,7 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.ListActiveSessions,
   ),
   ListModels: routed('ChatService.ListModels', () => Bindings.ChatService.ListModels),
+  ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
   RecheckSessionMCP: routed(
     'ChatService.RecheckSessionMCP',
@@ -195,12 +199,15 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.RecommendQuestion,
   ),
   RejectQuestion: routed('ChatService.RejectQuestion', () => Bindings.ChatService.RejectQuestion),
+  RemoveQueued: routed('ChatService.RemoveQueued', () => Bindings.ChatService.RemoveQueued),
   Rename: routed('ChatService.Rename', () => Bindings.ChatService.Rename),
   ReplyPermission: routed(
     'ChatService.ReplyPermission',
     () => Bindings.ChatService.ReplyPermission,
   ),
   ReplyQuestion: routed('ChatService.ReplyQuestion', () => Bindings.ChatService.ReplyQuestion),
+  ResumeQueue: routed('ChatService.ResumeQueue', () => Bindings.ChatService.ResumeQueue),
+  Rewind: routed('ChatService.Rewind', () => Bindings.ChatService.Rewind),
   Send: routed('ChatService.Send', () => Bindings.ChatService.Send),
   SendStream: routed('ChatService.SendStream', () => Bindings.ChatService.SendStream),
   SendStreamWithAttachments: routed(
@@ -210,6 +217,7 @@ export const ChatService: typeof Bindings.ChatService = {
   SetAccessMode: routed('ChatService.SetAccessMode', () => Bindings.ChatService.SetAccessMode),
   SetAgent: routed('ChatService.SetAgent', () => Bindings.ChatService.SetAgent),
   SetFlow: routed('ChatService.SetFlow', () => Bindings.ChatService.SetFlow),
+  SetProvider: routed('ChatService.SetProvider', () => Bindings.ChatService.SetProvider),
   SetScope: routed('ChatService.SetScope', () => Bindings.ChatService.SetScope),
   SetSessionTools: routed(
     'ChatService.SetSessionTools',
@@ -225,6 +233,9 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.StartWithToolsOptions',
     () => Bindings.ChatService.StartWithToolsOptions,
   ),
+  Steer: routed('ChatService.Steer', () => Bindings.ChatService.Steer),
+  TurnChanges: routed('ChatService.TurnChanges', () => Bindings.ChatService.TurnChanges),
+  UndoTurn: routed('ChatService.UndoTurn', () => Bindings.ChatService.UndoTurn),
   UpdateAllProviders: routed(
     'ChatService.UpdateAllProviders',
     () => Bindings.ChatService.UpdateAllProviders,

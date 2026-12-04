@@ -1,0 +1,85 @@
+import { toast } from 'solid-sonner';
+import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
+import { api } from '../../lib/api';
+import { invalidateChatHistoryQueries } from '../../lib/queries';
+import {
+  isCanvasACPProvider,
+  type CanvasACPDiscovery,
+  type CanvasACPSession,
+} from '../../types/canvas';
+import { resolveModelForProvider } from './resolve-provider-model';
+import type { ChatCenterStateStore } from './use-chat-center-state';
+
+export interface ProviderSwitchOptions {
+  readonly state: ChatCenterStateStore;
+  readonly sessionId: () => string | null;
+  readonly reloadHistory?: (sessionId: string) => void;
+  readonly onSessionUpdated?: (session: CanvasACPSession) => void;
+}
+
+export interface ProviderSwitchActions {
+  /** Picking a provider in the composer: a draft only changes, an idle thread is switched. */
+  readonly handleProviderChange: (value: string) => Promise<CanvasACPSession | null>;
+}
+
+/**
+ * Point an existing idle thread at another ACP provider. The backend replays the transcript
+ * into the new provider, so the history is reloaded right after and every turn's changes memo
+ * is dropped. While a turn runs the picker is locked and this is a no-op.
+ *
+ * The picker already shows the new provider optimistically; every failure path puts the previous
+ * provider and model back, so the picker never claims a switch the session did not take.
+ */
+export async function switchChatProvider(
+  opts: ProviderSwitchOptions,
+  value: string,
+): Promise<CanvasACPSession | null> {
+  if (!isCanvasACPProvider(value)) {
+    return null;
+  }
+  const { state } = opts;
+  if (state.sending()) {
+    return null;
+  }
+  const previousProvider = state.provider();
+  const previousModel = state.model();
+  state.setProvider(value);
+  const sessionId = opts.sessionId();
+  if (sessionId === null) {
+    return null;
+  }
+  const restore = (): void => {
+    state.setProvider(previousProvider);
+    state.setModel(previousModel);
+  };
+  const card = state.discovery().find((entry: CanvasACPDiscovery) => entry.provider === value);
+  const models = await api.canvasListModels(value);
+  const model = models.isOk()
+    ? resolveModelForProvider(models.value, previousModel, card?.default_model ?? '')
+    : null;
+  if (model === null) {
+    restore();
+    toast.error(`No enabled models for ${value} — enable one in Settings`);
+    return null;
+  }
+  const res = await api.canvasChatSetProvider(sessionId, value, model);
+  if (!res.isOk()) {
+    restore();
+    toast.error(`Provider switch failed: ${res.error.message}`);
+    return null;
+  }
+  invalidateTurnChanges(sessionId);
+  invalidateChatHistoryQueries(sessionId);
+  opts.onSessionUpdated?.(res.value);
+  opts.reloadHistory?.(sessionId);
+  toast.success(`Switched this thread to ${value}`);
+  return res.value;
+}
+
+/** Wire the provider picker of one chat pane to the session switch. */
+export function createProviderSwitchActions(opts: ProviderSwitchOptions): ProviderSwitchActions {
+  return {
+    handleProviderChange: (value: string): Promise<CanvasACPSession | null> =>
+      switchChatProvider(opts, value),
+  };
+}

@@ -13,8 +13,9 @@ import { consumeNewHomeChatRequest, startNewHomeChat } from './home-chat-intent'
 import { interruptOrRecoverIdleSession } from './chat-stream-helpers';
 import type { ChatViewFilter } from './chat-thread-list';
 import {
+  fetchChatThreadsCached,
   filterThreads,
-  loadProjectChatThreads,
+  getCachedChatThreads,
   nextSelectionAfterLoad,
   type ChatBoardMeta,
   type ThreadsLoadResult,
@@ -105,33 +106,37 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     effectiveBoardId,
   });
 
-  const threadsMachine = createAsyncDecisionPreset<ThreadsLoadTarget, ThreadsLoadResult>({
+  const applyLoadedThreads = (result: ThreadsLoadResult): void => {
+    home.setHomeBoardIds(result.homeBoardIds);
+    if (result.clearSelection) {
+      setThreads([]);
+      setSelectedBoardId(null);
+      setSelectedSessionId(null);
+      clearRouteSession();
+      return;
+    }
+    if (result.resolvedRepoPath !== null) setResolvedRepoPath(result.resolvedRepoPath);
+    setBoardMetaById(result.boardMetaById);
+    setThreads(result.rows);
+    const next = nextSelectionAfterLoad({
+      current: { boardId: selectedBoardId(), sessionId: selectedSessionId() },
+      result,
+      fallbackBoardId: opts.boardId() ?? result.firstBoardId,
+    });
+    setSelectedBoardId(next.boardId);
+    setSelectedSessionId(next.sessionId);
+  };
+
+  const threadsMachine = createAsyncDecisionPreset<
+    ThreadsLoadTarget & { readonly fresh?: boolean },
+    ThreadsLoadResult
+  >({
     id: 'chats-view:threads',
-    run: loadProjectChatThreads,
+    run: (target, signal) => fetchChatThreadsCached(target, signal, target.fresh),
     onTransition: (entry, snap) => {
       if (entry.eventType === '$OK' && snap.context.data !== null) {
-        const result = snap.context.data;
-        home.setHomeBoardIds(result.homeBoardIds);
-        if (result.clearSelection) {
-          setThreads([]);
-          setSelectedBoardId(null);
-          setSelectedSessionId(null);
-          clearRouteSession();
-          return;
-        }
-        if (result.resolvedRepoPath !== null) {
-          setResolvedRepoPath(result.resolvedRepoPath);
-        }
-        setBoardMetaById(result.boardMetaById);
-        setThreads(result.rows);
-        const next = nextSelectionAfterLoad({
-          current: { boardId: selectedBoardId(), sessionId: selectedSessionId() },
-          result,
-          fallbackBoardId: opts.boardId() ?? result.firstBoardId,
-        });
-        setSelectedBoardId(next.boardId);
-        setSelectedSessionId(next.sessionId);
-      } else if (entry.eventType === '$ERR') {
+        applyLoadedThreads(snap.context.data);
+      } else if (entry.eventType === '$ERR' && threads().length === 0) {
         setThreads([]);
       }
     },
@@ -139,11 +144,11 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
 
   const loading = (): boolean =>
     awaitingProject() ||
-    threadsMachine.status() === 'loading' ||
-    threadsMachine.status() === 'revalidating';
+    ((threadsMachine.status() === 'loading' || threadsMachine.status() === 'revalidating') &&
+      threads().length === 0);
   const loadError = (): string | null => threadsMachine.context().error;
 
-  const fetchThreads = async (): Promise<void> => {
+  const fetchThreads = async (fresh = true): Promise<void> => {
     const wantProject = opts.projectId() ?? '';
     const wantRepo = opts.repoPath() ?? '';
     const wantBoard = opts.boardId() ?? selectedBoardId() ?? '';
@@ -155,7 +160,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setAwaitingProject(false);
     threadsMachine.send({
       type: 'LOAD',
-      input: { wantProject, wantRepo, wantBoard },
+      input: { wantProject, wantRepo, wantBoard, fresh },
       force: true,
     });
     await threadsMachine.tryWaitFor(
@@ -318,7 +323,9 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       return;
     }
     setAwaitingProject(false);
-    untrack(() => void fetchThreads());
+    const cached = getCachedChatThreads({ wantProject: pid, wantRepo: repo, wantBoard: bid });
+    if (cached !== undefined) untrack(() => applyLoadedThreads(cached));
+    untrack(() => void fetchThreads(false));
   });
 
   createEffect(() => {

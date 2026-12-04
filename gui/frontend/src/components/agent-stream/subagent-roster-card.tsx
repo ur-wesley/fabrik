@@ -2,10 +2,12 @@ import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/c
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
 import { runStatusTone } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
+import { AgentGlyph, agentGlyphName, type AgentGlyphName } from '../ui/agent-glyph';
 import { StatusDot } from '../ui/status-dot';
 import { TruncateTooltip } from '../ui/action-tooltip';
 import type { StreamWorkStep } from './stream-coalescer';
-import { stepBadgeClass, SubagentStepDetails } from './stream-step-rows';
+import { stepBadgeVariant, SubagentStepDetails } from './stream-step-rows';
+import { Badge } from '../ui/badge';
 import {
   formatElapsed,
   rosterAgentName,
@@ -26,6 +28,8 @@ export interface SubagentRosterCardProps {
   readonly provider?: string;
   readonly streaming?: boolean;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
@@ -59,22 +63,34 @@ function longestDuration(steps: readonly StreamWorkStep[]): string | undefined {
 
 function SubagentAvatar(props: {
   readonly provider?: string;
+  /** Subagent name; a known build/canvas agent shows its own glyph instead of the provider icon. */
+  readonly agent?: string;
   readonly class?: string;
 }): JSX.Element {
   const label = (): string => subagentProviderLabel(props.provider);
+  const glyph = (): AgentGlyphName | null => agentGlyphName(props.agent);
   return (
     <span
       title={label()}
+      role={glyph() === null ? undefined : 'img'}
+      aria-label={glyph() === null ? undefined : `${label()}: ${glyph()}`}
       class={cn(
         'flex size-7 shrink-0 items-center justify-center rounded-pill border-2 border-card bg-purple-bg',
         props.class,
       )}
     >
-      <span
-        class={cn(subagentProviderIcon(props.provider), 'size-4 text-purple')}
-        role="img"
-        aria-label={label()}
-      />
+      <Show
+        when={glyph()}
+        fallback={
+          <span
+            class={cn(subagentProviderIcon(props.provider), 'size-4 text-purple')}
+            role="img"
+            aria-label={label()}
+          />
+        }
+      >
+        {(name) => <AgentGlyph name={name()} class="size-4 text-purple" />}
+      </Show>
     </span>
   );
 }
@@ -85,6 +101,8 @@ interface SubagentRosterRowProps {
   readonly now: () => number;
   readonly streaming?: boolean;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
@@ -113,7 +131,11 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
         )}
       >
         <span class={cn('relative mt-px shrink-0')}>
-          <SubagentAvatar provider={props.provider} class="border border-purple/30" />
+          <SubagentAvatar
+            provider={props.provider}
+            agent={rosterAgentName(props.step)}
+            class="border border-purple/30"
+          />
           <StatusDot
             tone={runStatusTone(status())}
             pulse={status() === 'running'}
@@ -153,14 +175,7 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
             </span>
           </Show>
           <Show when={status() === 'error'}>
-            <span
-              class={cn(
-                'inline-flex items-center rounded-pill border px-1.5 py-px text-meta',
-                stepBadgeClass('error'),
-              )}
-            >
-              error
-            </span>
+            <Badge variant={stepBadgeVariant('error')}>error</Badge>
           </Show>
           <Show when={hasDetails()}>
             <span
@@ -178,6 +193,8 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
             step={props.step}
             streaming={props.streaming}
             actionsDisabled={props.actionsDisabled}
+            chatActionsDisabled={props.chatActionsDisabled}
+            disabledMcpServers={props.disabledMcpServers}
             onWidgetChatAction={props.onWidgetChatAction}
           />
         </CollapsibleContent>
@@ -237,7 +254,9 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
           )}
         >
           <span class={cn('flex shrink-0 -space-x-2')}>
-            <For each={visibleSteps()}>{() => <SubagentAvatar provider={props.provider} />}</For>
+            <For each={visibleSteps()}>
+              {(step) => <SubagentAvatar provider={props.provider} agent={rosterAgentName(step)} />}
+            </For>
             <Show when={overflow() > 0}>
               <span
                 class={cn(
@@ -285,6 +304,8 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
                   now={now}
                   streaming={props.streaming}
                   actionsDisabled={props.actionsDisabled}
+                  chatActionsDisabled={props.chatActionsDisabled}
+                  disabledMcpServers={props.disabledMcpServers}
                   onWidgetChatAction={props.onWidgetChatAction}
                 />
               )}

@@ -5,9 +5,10 @@
  */
 
 import { z } from 'zod';
+import type { FlowMode } from '../../../types/flow';
 import type { ThreadBuildState } from './build-flow-model';
 
-export type FlowMode = 'manual' | 'guided' | 'autopilot';
+export type { FlowMode };
 export type GateId = 'shape' | 'plan' | 'approve' | 'build' | 'verify' | 'ship';
 export type GatePolicy = 'auto' | 'ask' | 'skip';
 

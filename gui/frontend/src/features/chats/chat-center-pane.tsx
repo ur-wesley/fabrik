@@ -1,5 +1,3 @@
-import { RowButton } from '../../components/ui/row-button';
-import { Button } from '../../components/ui/button';
 import { createEffect, createMemo, For, Show, splitProps, untrack, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { AgentStreamConsole } from '../../components/agent-stream/agent-stream-console';
@@ -7,18 +5,21 @@ import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import {
   CANVAS_CHAT_AGENTS,
-  isCanvasACPProvider,
-  normalizeCanvasACPProvider,
   type CanvasAccessMode,
   type CanvasChatAgentId,
 } from '../../types/canvas';
 import {
   buildStarterPrompts,
+  computeDisabledMcpServers,
   focusComposerInput,
   type ChatCenterPaneProps,
   type ScopedThoughtSummary,
 } from './chat-center-helpers';
+import { ChatCenterEmptyState } from './chat-center-empty-state';
 import { ChatCenterHeader } from './chat-center-header';
+import { ChatOfflineBanner } from './chat-offline-banner';
+import { ChatQueueStrip } from './chat-queue-chips';
+import { useChatStreamWithQueue } from './chat-queue-stream';
 import { HOME_STARTER_PROMPTS } from '../home/home-prompts';
 import { ChatComposer } from './chat-composer';
 import { ChangeSetCard } from '../home/change-set-card';
@@ -27,8 +28,9 @@ import { clampThinkingLevelForModel } from './model-picker-data';
 import { appliedEventIds, collectLatestPendingPatches } from './build-flow/pending-patches';
 import { useChatFlow } from './build-flow/use-chat-flow';
 import { ChatFlowBars } from './build-flow/chat-flow-bars';
-import { BUILD_STAGE_LABEL, type BuildStage } from './build-flow/build-flow-model';
+import { BUILD_STAGE_LABEL } from './build-flow/build-flow-model';
 import { STAGE_PLACEHOLDER, turnEnded, useStageAgent } from './build-flow/stage-agent';
+import { useAgentHandoff } from './build-flow/agent-handoff';
 import { threadWroteCanvas, useAutoAnchor } from './build-flow/auto-anchor';
 import {
   buildFlowForSlashId,
@@ -37,18 +39,16 @@ import {
 } from './slash-commands';
 import { useChatCenterState } from './use-chat-center-state';
 import { useChatPaneActions } from './use-chat-pane-actions';
-import { useChatStream } from './use-chat-stream';
+import { createChatTurnReviewHost } from './chat-turn-review-host';
 
 export type { ChatCenterPaneProps, ScopedThoughtSummary };
 
 const NOOP_THINKING = async (_next: string): Promise<void> => {};
-function agentLabel(id: CanvasChatAgentId): string {
-  return CANVAS_CHAT_AGENTS.find((entry) => entry.id === id)?.label ?? id;
-}
-
 const NOOP_AGENT = async (_next: CanvasChatAgentId): Promise<void> => {};
 const NOOP_ACCESS = async (_next: CanvasAccessMode): Promise<void> => {};
 const NOOP_ACCEPT_PLAN = async (): Promise<void> => {};
+const agentLabel = (id: CanvasChatAgentId): string =>
+  CANVAS_CHAT_AGENTS.find((entry) => entry.id === id)?.label ?? id;
 
 export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -63,6 +63,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     'scopeThoughtIds',
     'scopedThoughtsSummary',
     'initialAgent',
+    'initialPrompt',
     'onArchive',
     'onDelete',
     'onRename',
@@ -70,6 +71,10 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     'onBoardMutated',
     'onOpenThought',
     'draftToolsConfigJSON',
+    'sessionToolsConfigJSON',
+    'disabledMcpServers',
+    'mcpServers',
+    'onEnableMCPServer',
     'onClearDraftTools',
     'onSessionCreated',
     'onSessionUpdated',
@@ -85,9 +90,16 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   const state = useChatCenterState({
     sessionId: () => local.sessionId,
     sessionTitle: () => local.sessionTitle,
+    repoPath: () => local.repoPath,
+    homeMode: () => local.homeMode,
     onDelete: () => local.onDelete,
     onAutoTitle: () => local.onAutoTitle,
     onStreamingChange: () => local.onStreamingChange,
+  });
+
+  const turnReview = createChatTurnReviewHost({
+    sessionId: () => local.sessionId,
+    repoPath: () => local.repoPath,
   });
 
   let handleThinkingChangeFn: (next: string) => Promise<void> = NOOP_THINKING;
@@ -95,7 +107,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   let handleAccessModeChangeFn: (next: CanvasAccessMode) => Promise<void> = NOOP_ACCESS;
   let handleAcceptPlanFn: () => Promise<void> = NOOP_ACCEPT_PLAN;
 
-  const stream = useChatStream({
+  const stream = useChatStreamWithQueue({
     state,
     boardId: () => local.boardId,
     repoPath: () => local.repoPath,
@@ -121,6 +133,15 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   // Applied patch event ids, resolved by id or content key, so history reloads keep patch cards marked.
   const appliedPatchEventIds = createMemo(() =>
     appliedEventIds(state.events(), state.appliedPatchIds()),
+  );
+
+  const disabledMcpServers = createMemo((): ReadonlySet<string> =>
+    computeDisabledMcpServers(
+      local.disabledMcpServers,
+      local.sessionId,
+      local.sessionToolsConfigJSON,
+      local.draftToolsConfigJSON,
+    ),
   );
 
   const chatFlow = useChatFlow({
@@ -158,6 +179,9 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     sendMessage: stream.sendMessage,
     handleSpinDiscuss: stream.handleSpinDiscuss,
     runBuildFlow: runStep,
+    reloadHistory: (sessionId) => void stream.loadHistory(sessionId),
+    onForkSelected: (session) => local.onSessionCreated(session.board_id, session),
+    onSessionUpdated: (session) => local.onSessionUpdated?.(session),
     runSlashText: (text) => {
       const decision = slashSubmitDecision(text);
       if (decision.kind !== 'flow' && decision.kind !== 'agent') {
@@ -173,6 +197,13 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   handleAccessModeChangeFn = actions.handleAccessModeChange;
   handleAcceptPlanFn = actions.handleAcceptPlan;
 
+  createEffect(() => {
+    const prompt = (local.initialPrompt ?? '').trim();
+    if (prompt !== '' && untrack(() => state.draft().trim()) === '') {
+      state.setDraft(prompt);
+    }
+  });
+
   /** User-initiated handoff (slash command): same as picking the agent in the picker. */
   const switchAgent = async (next: CanvasChatAgentId): Promise<void> => {
     if (state.agent() === next) {
@@ -184,20 +215,14 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     });
   };
 
-  /** Automatic handoff when the thread's stage changes; does not count as a manual pick. */
-  const autoHandoff = async (next: CanvasChatAgentId, stage: BuildStage): Promise<void> => {
+  /** Automatic handoff on stage change or agent directive; does not count as a manual pick. */
+  const autoHandoff = async (next: CanvasChatAgentId, description: string): Promise<void> => {
     state.setAgent(next);
-    toast.message(`${agentLabel(next)} agent takes over`, {
-      description: `${BUILD_STAGE_LABEL[stage]} stage`,
-    });
+    toast.message(`${agentLabel(next)} agent takes over`, { description });
     const sid = local.sessionId;
-    if (sid === null) {
-      return;
-    }
+    if (sid === null) return;
     const res = await api.canvasChatSetAgent(sid, next);
-    if (!res.isOk()) {
-      toast.error(`Agent update failed: ${res.error.message}`);
-    }
+    if (!res.isOk()) toast.error(`Agent update failed: ${res.error.message}`);
   };
 
   async function runSlashDecision(decision: SlashSubmitDecision, text: string): Promise<void> {
@@ -247,7 +272,15 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     loading: () => flow.loading(),
     sending: () => state.sending(),
     agent: () => state.agent(),
-    handoff: (next, stage) => void autoHandoff(next, stage),
+    handoff: (next, stage) => void autoHandoff(next, `${BUILD_STAGE_LABEL[stage]} stage`),
+  });
+
+  useAgentHandoff({
+    sessionId: () => local.sessionId,
+    sending: () => state.sending(),
+    events: () => state.events(),
+    agent: () => state.agent(),
+    handoff: (next, reason) => void autoHandoff(next, reason ?? 'Direction set automatically'),
   });
 
   // Re-read the build flow when an agent turn ends, so board changes show even if an event was missed.
@@ -304,6 +337,8 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
         onToggleFlowBar={chatFlow.toggleBar}
       />
       <ChatFlowBars chatFlow={chatFlow} busy={state.sending() || actions.acceptingPlan()} />
+      <turnReview.Host />
+      {actions.RewindHost()}
       <Show when={state.loadError() !== null}>
         <p
           role="alert"
@@ -325,6 +360,8 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
         <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <AgentStreamConsole
             scrollKey={local.sessionId ?? undefined}
+            sessionId={local.sessionId ?? undefined}
+            onReviewTurn={turnReview.openReview}
             events={state.events()}
             streaming={state.sending()}
             modelLabel={state.model()}
@@ -341,37 +378,29 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
             }
             onApplyPatch={actions.handleApplyPatch}
             onRefinePatch={actions.handleRefinePatch}
+            turnActions={actions.turnActions()}
             appliedPatchIds={appliedPatchEventIds()}
             onJumpAnchorReady={local.onJumpAnchorReady}
             onActiveOutlineChange={local.onActiveOutlineChange}
-            actionsDisabled={
+            actionsDisabled={false}
+            chatActionsDisabled={
               state.sending() ||
+              actions.busy() ||
               state.starting() ||
               state.allProvidersDisabled() ||
               state.models().length === 0
             }
+            disabledMcpServers={disabledMcpServers()}
             emptyState={
-              <div class="mx-auto flex w-full max-w-3xl flex-col items-center px-4 py-10 text-center">
-                <span class="surface-toolbar inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-code text-muted">
-                  {state.provider()} · {state.model() === '' ? 'pick a model' : state.model()}
-                </span>
-                <h2 class="mt-3 text-heading text-fg">What do you want to build or explore?</h2>
-                <div class="mt-4 flex w-full flex-col gap-2">
-                  <For each={starterPrompts()}>
-                    {(prompt) => (
-                      <RowButton
-                        onClick={() => {
-                          state.setDraft(prompt);
-                          focusComposerInput();
-                        }}
-                        class="w-full cursor-pointer rounded-floating border border-card-line bg-card px-3 py-2 text-left text-body text-card-fg transition-colors hover:border-accent/40 hover:bg-accent/5"
-                      >
-                        {prompt}
-                      </RowButton>
-                    )}
-                  </For>
-                </div>
-              </div>
+              <ChatCenterEmptyState
+                provider={state.provider()}
+                model={state.model()}
+                prompts={starterPrompts()}
+                onPickPrompt={(prompt) => {
+                  state.setDraft(prompt);
+                  focusComposerInput();
+                }}
+              />
             }
           />
           <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col bg-gradient-to-t from-surface via-surface/85 to-transparent pt-6">
@@ -423,9 +452,13 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
             <Show when={local.homeMode === true}>
               <ChangeSetCard />
             </Show>
+            <ChatQueueStrip queue={stream.queue} running={state.sending()} />
             <ChatComposer
               boardId={local.boardId}
               repoPath={local.repoPath ?? null}
+              sessionId={local.sessionId}
+              mcpServers={local.mcpServers}
+              onEnableMCPServer={local.onEnableMCPServer}
               draft={state.draft()}
               onDraftChange={state.setDraft}
               agent={state.agent()}
@@ -434,12 +467,10 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               onAccessModeChange={(value) => void actions.handleAccessModeChange(value)}
               provider={state.provider()}
               onProviderChange={(value) => {
-                if (isCanvasACPProvider(value)) {
-                  state.setProvider(value);
-                }
+                void actions.handleProviderChange(value);
               }}
               providerOptions={state.providerOptions()}
-              providerLocked={local.sessionId !== null}
+              providerLocked={state.sending()}
               model={state.model()}
               onModelChange={(value) => {
                 state.setModel(value);
@@ -458,7 +489,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               onThinkingChange={(value) => void actions.handleThinkingChange(value)}
               thinkingOptions={state.thinkingOptions()}
               sending={state.sending()}
-              canSend={state.canSend()}
+              canSend={state.canSend() && !actions.busy()}
               allProvidersDisabled={state.allProvidersDisabled()}
               noModels={state.models().length === 0}
               turnCount={state.turnCount()}
@@ -469,9 +500,9 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
                 state.allProvidersDisabled() ||
                 state.models().length === 0
               }
-              onSend={() => void stream.sendMessage()}
+              onSend={() => void actions.sendMessage()}
               onCancel={() => void stream.handleCancel()}
-              onSpinDiscuss={() => void stream.handleSpinDiscuss()}
+              onSpinDiscuss={(topic) => void stream.handleSpinDiscuss(topic)}
               onCopyTranscript={() => void actions.handleCopyTranscript()}
               onCommitRename={(title) => actions.commitRename(title)}
               onBuildFlow={(name) => runStep({ name, target: null })}
@@ -484,24 +515,10 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
                 state.setAttachments((prev) => prev.filter((item) => item.id !== id))
               }
             />
-            <For each={state.discovery().filter((entry) => entry.fallback)}>
-              {(entry) => (
-                <p class="pointer-events-auto mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-1 text-meta">
-                  <span>
-                    {normalizeCanvasACPProvider(entry.provider)} provider offline — fallback models
-                    only.
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => appActions.openSettings('provider')}
-                    class="h-auto gap-1 px-1 py-0.5 font-medium text-accent-text underline-offset-2 hover:underline"
-                  >
-                    Install in Settings
-                  </Button>
-                </p>
-              )}
-            </For>
+            <ChatOfflineBanner
+              discovery={state.discovery()}
+              onOpenProviderSettings={() => appActions.openSettings('provider')}
+            />
           </div>
         </div>
       </Show>

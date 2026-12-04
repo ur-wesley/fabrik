@@ -45,10 +45,21 @@ describe('parseAttachmentsJSON', () => {
     expect(parseAttachmentsJSON(null)).toEqual([]);
     expect(parseAttachmentsJSON('bad-json')).toEqual([]);
     const parsed = parseAttachmentsJSON(
-      JSON.stringify([{ name: 'shot.png', mime_type: 'image/png', size: 120, kind: 'image' }]),
+      JSON.stringify([
+        { name: 'shot.png', mime_type: 'image/png', size: 120, kind: 'image' },
+        {
+          name: 'snippet.txt',
+          mime_type: 'text/plain',
+          size: 11,
+          kind: 'pasted',
+          text_content: 'hello world',
+        },
+      ]),
     );
-    expect(parsed).toHaveLength(1);
+    expect(parsed).toHaveLength(2);
     expect(parsed[0]?.name).toBe('shot.png');
     expect(parsed[0]?.kind).toBe('image');
+    expect(parsed[1]?.kind).toBe('pasted');
+    expect(parsed[1]?.text_content).toBe('hello world');
   });
 });

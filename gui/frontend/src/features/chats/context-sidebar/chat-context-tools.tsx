@@ -1,4 +1,13 @@
-import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  splitProps,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import { Badge, type BadgeVariant } from '../../../components/ui/badge';
 import {
@@ -24,14 +33,17 @@ import type {
   CanvasChatSkillStatus,
 } from '../../../types/canvas';
 import { applyToolsConfigOverride, parseToolsConfigJSON } from './chat-context-helpers';
+import { ChatContextMCPRow } from './chat-context-mcp-row';
 
 export interface ChatContextToolsProps {
   readonly sessionId: string | null;
   readonly repoPath: string | null;
   readonly toolsConfigJSON: string;
   readonly refreshNonce?: number;
+  readonly recheckNonce?: number;
   readonly onDraftToolsConfigChange?: (nextJSON: string) => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
+  readonly onMcpServersChange?: (servers: readonly CanvasChatMCPStatus[]) => void;
   readonly onSummaryChange?: (summary: {
     readonly activeSkills: number;
     readonly activeMCP: number;
@@ -85,8 +97,10 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     'repoPath',
     'toolsConfigJSON',
     'refreshNonce',
+    'recheckNonce',
     'onDraftToolsConfigChange',
     'onSessionUpdated',
+    'onMcpServersChange',
     'onSummaryChange',
   ]);
 
@@ -94,7 +108,11 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   const [query, setQuery] = createSignal('');
   const [filter, setFilter] = createSignal<ToolsFilter>('all');
   const [optimisticConfig, setOptimisticConfig] = createSignal<string | null>(null);
+  const [recheckedState, setRecheckedState] = createSignal<CanvasChatSessionToolsState | null>(
+    null,
+  );
   const [saving, setSaving] = createSignal(false);
+  const [retryingMCP, setRetryingMCP] = createSignal<string | null>(null);
 
   const toolsMachine = createAsyncDecisionPreset<
     { readonly sessionId: string; readonly repoPath: string; readonly nonce: number },
@@ -115,6 +133,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     const repo = (local.repoPath ?? '').trim();
     const nonce = local.refreshNonce ?? 0;
     setOptimisticConfig(null);
+    setRecheckedState(null);
     toolsMachine.send({
       type: 'LOAD',
       input: { sessionId: sid, repoPath: repo, nonce },
@@ -125,7 +144,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   const effectiveConfigJSON = (): string => optimisticConfig() ?? local.toolsConfigJSON;
 
   const resolvedState = createMemo<CanvasChatSessionToolsState | null>(() => {
-    const raw = toolsMachine.context().data;
+    const raw = recheckedState() ?? toolsMachine.context().data;
     if (raw === null) {
       return null;
     }
@@ -134,6 +153,9 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
 
   const skills = createMemo<readonly CanvasChatSkillStatus[]>(() => resolvedState()?.skills ?? []);
   const mcpServers = createMemo<readonly CanvasChatMCPStatus[]>(() => resolvedState()?.mcp ?? []);
+  const discoveryWarnings = createMemo<readonly string[]>(
+    () => resolvedState()?.discovery_warnings ?? [],
+  );
 
   const activeSkillsCount = createMemo(() => skills().filter((s) => s.enabled).length);
   const activeMCPCount = createMemo(() => mcpServers().filter((m) => m.enabled).length);
@@ -158,6 +180,12 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
       activeMCP: activeMCPCount(),
       overrideCount: overrideCount(),
     });
+  });
+
+  createEffect(() => {
+    if (resolvedState() !== null) {
+      local.onMcpServersChange?.(mcpServers());
+    }
   });
 
   const filteredMCP = createMemo(() => {
@@ -232,6 +260,45 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     void commitConfig(nextJSON);
   };
 
+  const handleRetryMCP = async (item: CanvasChatMCPStatus | null): Promise<void> => {
+    const sid = (local.sessionId ?? '').trim();
+    const repo = (local.repoPath ?? '').trim();
+    const targetName = item?.name ?? '';
+    setRetryingMCP(targetName === '' ? '*' : targetName);
+    const res = await api.canvasChatRecheckSessionMCP(sid, repo, targetName);
+    setRetryingMCP(null);
+    if (!res.isOk()) {
+      toast.error(`Retry failed: ${res.error.message}`);
+      return;
+    }
+    setRecheckedState(res.value);
+    if (item === null) {
+      toast.success('MCP servers rechecked');
+      return;
+    }
+    const recheckedItem = res.value.mcp?.find((m) => m.name === item.name);
+    if (recheckedItem?.available === true) {
+      toast.success(`${item.name} connected`);
+      return;
+    }
+    const reason = recheckedItem?.error ?? '';
+    toast.error(`${item.name} still unavailable`, {
+      description: reason !== '' ? reason : undefined,
+    });
+  };
+
+  createEffect(
+    on(
+      () => local.recheckNonce ?? 0,
+      (nonce) => {
+        if (nonce > 0) {
+          void handleRetryMCP(null);
+        }
+      },
+      { defer: true },
+    ),
+  );
+
   const handleToggleSkill = (item: CanvasChatSkillStatus, nextEnabled: boolean): void => {
     const nextJSON = applyToolsConfigOverride({
       raw: effectiveConfigJSON(),
@@ -292,6 +359,17 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
               </p>
             </Show>
 
+            <Show when={discoveryWarnings().length > 0}>
+              <div
+                role="status"
+                class="flex flex-col gap-0.5 rounded-control border border-warning/30 bg-warning-bg px-2 py-1 text-dense text-warning"
+              >
+                <For each={discoveryWarnings()}>
+                  {(warning) => <span class="truncate">{warning}</span>}
+                </For>
+              </div>
+            </Show>
+
             <Show when={totalItems() > 6}>
               <div class="flex flex-col gap-1.5">
                 <Input
@@ -333,11 +411,26 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
 
             <Show when={filter() !== 'skills'}>
               <div class="flex flex-col gap-1">
-                <div class="flex items-center justify-between text-dense text-muted">
+                <div class="flex items-center justify-between gap-1 text-dense text-muted">
                   <span class="font-semibold tracking-wider uppercase">MCP Servers</span>
-                  <span class="font-mono tabular-nums">
-                    {activeMCPCount()} / {mcpServers().length} on
-                  </span>
+                  <div class="flex items-center gap-1">
+                    <span class="font-mono tabular-nums">
+                      {activeMCPCount()} / {mcpServers().length} on
+                    </span>
+                    <IconButton
+                      icon={retryingMCP() === '*' ? undefined : 'i-mdi-refresh'}
+                      label="Recheck all MCP servers"
+                      tooltip={false}
+                      title="Recheck all MCP servers"
+                      size="sm"
+                      disabled={retryingMCP() !== null}
+                      onClick={() => void handleRetryMCP(null)}
+                    >
+                      <Show when={retryingMCP() === '*'}>
+                        <Spinner size="sm" class="text-muted" />
+                      </Show>
+                    </IconButton>
+                  </div>
                 </div>
                 <Show
                   when={filteredMCP().length > 0}
@@ -346,60 +439,15 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
                   <ul class="divide-y divide-line-subtle" aria-label="Session MCP servers">
                     <For each={filteredMCP()}>
                       {(item) => (
-                        <li class="flex items-center justify-between gap-2 py-1.5">
-                          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <div class="flex items-center gap-1.5">
-                              <Show when={item.overridden}>
-                                <span
-                                  class="size-1.5 shrink-0 rounded-pill bg-accent"
-                                  aria-hidden="true"
-                                />
-                              </Show>
-                              <TruncateTip
-                                title={`${item.name} (${item.source} · ${item.transport})`}
-                                triggerClass={cn(
-                                  'min-w-0 truncate text-body',
-                                  item.available ? 'text-fg' : 'text-muted',
-                                )}
-                              >
-                                {item.name}
-                              </TruncateTip>
-                            </div>
-                            <div class="flex flex-wrap items-center gap-1">
-                              <Badge variant={item.overridden ? 'info' : 'neutral'}>
-                                {item.source}
-                              </Badge>
-                              <span class="text-code text-muted">{item.transport}</span>
-                              <Show when={!item.available}>
-                                <Badge variant="danger">unavailable</Badge>
-                              </Show>
-                            </div>
-                            <Show when={!item.available && (item.error ?? '') !== ''}>
-                              <TruncateTip
-                                title={item.error ?? ''}
-                                triggerClass="truncate text-dense text-danger"
-                              >
-                                {item.error ?? ''}
-                              </TruncateTip>
-                            </Show>
-                          </div>
-                          <span
-                            class="inline-flex shrink-0"
-                            title={
-                              !item.available
-                                ? item.error || 'MCP server did not pass health check'
-                                : undefined
-                            }
-                          >
-                            <Switch
-                              size="sm"
-                              checked={item.enabled && item.available}
-                              disabled={saving() || !item.available}
-                              aria-label={`Toggle MCP server ${item.name}`}
-                              onChange={(next) => handleToggleMCP(item, next)}
-                            />
-                          </span>
-                        </li>
+                        <ChatContextMCPRow
+                          item={item}
+                          repoPath={(local.repoPath ?? '').trim()}
+                          saving={saving()}
+                          retrying={retryingMCP() === item.name}
+                          anyRetrying={retryingMCP() !== null}
+                          onToggle={handleToggleMCP}
+                          onRetry={(target) => void handleRetryMCP(target)}
+                        />
                       )}
                     </For>
                   </ul>

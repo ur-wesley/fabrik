@@ -55,6 +55,8 @@ export interface ChatPaneMutableFlags {
 export interface UseChatCenterStateOptions {
   readonly sessionId: () => string | null;
   readonly sessionTitle: () => string | null | undefined;
+  readonly repoPath?: () => string | null | undefined;
+  readonly homeMode?: () => boolean | undefined;
   readonly onDelete: () => ((sessionId: string) => void) | undefined;
   readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
   readonly onStreamingChange: () => ((sessionId: string, active: boolean) => void) | undefined;
@@ -71,9 +73,9 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   const [discovery, setDiscovery] = createSignal<readonly CanvasACPDiscovery[]>([]);
   const [models, setModels] = createSignal<readonly ChatCenterModel[]>([]);
   const [model, setModel] = createSignal('');
-  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('canvas');
+  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('general');
   const [defaultAccessMode, setDefaultAccessMode] = createSignal<CanvasAccessMode>('full');
-  const [agent, setAgent] = createSignal<CanvasChatAgentId>('canvas');
+  const [agent, setAgent] = createSignal<CanvasChatAgentId>('general');
   const [accessMode, setAccessMode] = createSignal<CanvasAccessMode>('full');
   const [thinkingLevel, setThinkingLevel] = createSignal<ThinkingLevel>('auto');
   const [streamingId, setStreamingId] = createSignal<string | null>(null);
@@ -137,15 +139,23 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     return isSessionWorking(chatActivity.activity(), current) || streamingId() === current;
   };
 
+  createEffect(() => {
+    const sid = streamingId();
+    if (sid !== null && !isSessionWorking(chatActivity.activity(), sid)) {
+      setStreamingId(null);
+    }
+  });
+
   const setSendingForSession = (target: string, active: boolean): void => {
     const wasStreaming = streamingId() === target;
+    const targetRepo = opts.homeMode?.() === true ? '' : opts.repoPath?.();
+    chatActivity.markWorking(target, active, targetRepo);
     if (active) {
       setStreamingId(target);
     } else if (wasStreaming) {
       setStreamingId(null);
       void providerUsage.refresh(true);
     }
-    chatActivity.markWorking(target, active);
     opts.onStreamingChange()?.(target, active);
   };
 

@@ -9,6 +9,7 @@ import {
   type CanvasChatAgentId,
 } from '../../types/canvas';
 import { thinkingForCard } from './chat-center-helpers';
+import { resolveModelForProvider } from './resolve-provider-model';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 
 /**
@@ -97,10 +98,9 @@ export function createChatAcpCatalog(
       })),
     );
     const current = state.model();
-    if (!res.value.some((entry) => entry.id === current)) {
-      const def = card?.default_model ?? '';
-      const hasDefault = def !== '' && res.value.some((entry) => entry.id === def);
-      state.setModel(hasDefault ? def : (res.value[0]?.id ?? ''));
+    const resolved = resolveModelForProvider(res.value, current, card?.default_model ?? '');
+    if (resolved !== current) {
+      state.setModel(resolved ?? '');
     }
   };
 

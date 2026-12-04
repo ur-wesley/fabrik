@@ -340,4 +340,173 @@ describe('ChatContextTools component', () => {
       host.remove();
     }
   });
+
+  test('retries an unavailable MCP server through the recheck API', async () => {
+    const brokenState: CanvasChatSessionToolsState = {
+      session_id: 'cas-retry',
+      has_overrides: false,
+      skills: [],
+      mcp: [
+        {
+          name: 'broken-mcp',
+          transport: 'stdio',
+          source: 'cursor',
+          available: false,
+          error: 'command not found: broken-mcp',
+          default_enabled: false,
+          enabled: false,
+          overridden: false,
+        },
+      ],
+    };
+
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() => okAsync(brokenState)),
+    );
+    const recheckSpy = spyOn(api, 'canvasChatRecheckSessionMCP').mockImplementation(() =>
+      okAsync(brokenState),
+    );
+    spies.push(recheckSpy);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-retry" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    try {
+      await flushTicks();
+      const retryButton = host.querySelector(
+        'button[aria-label="Retry MCP server broken-mcp"]',
+      ) as HTMLButtonElement | null;
+      expect(retryButton).not.toBeNull();
+
+      retryButton?.click();
+      await flushTicks();
+
+      expect(recheckSpy).toHaveBeenCalledWith('cas-retry', '/repo', 'broken-mcp');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('avoids double RPC on retry, supports Trust & Connect, Recheck All, warnings, and lazy tool preview', async () => {
+    const initialState: CanvasChatSessionToolsState = {
+      session_id: 'cas-t8',
+      has_overrides: false,
+      discovery_warnings: ['opencode.json: unexpected token'],
+      skills: [],
+      mcp: [
+        {
+          name: 'dokploy-mcp',
+          transport: 'http',
+          source: 'antigravity',
+          probe_state: 'ready',
+          available: true,
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+        {
+          name: 'repo-mcp',
+          transport: 'stdio',
+          source: 'claude',
+          repo_local: true,
+          probe_state: 'untrusted',
+          available: false,
+          error: 'Repo-local MCP server — click Trust & Connect to verify',
+          default_enabled: false,
+          enabled: false,
+          overridden: false,
+        },
+      ],
+    };
+    const firstMcp = initialState.mcp?.[0];
+    const secondMcp = initialState.mcp?.[1];
+    if (!firstMcp || !secondMcp) {
+      throw new Error('expected initialState.mcp entries');
+    }
+    const trustedState: CanvasChatSessionToolsState = {
+      ...initialState,
+      mcp: [
+        firstMcp,
+        {
+          ...secondMcp,
+          probe_state: 'ready',
+          available: true,
+          error: '',
+        },
+      ],
+    };
+
+    const getSpy = spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() =>
+      okAsync(initialState),
+    );
+    const recheckSpy = spyOn(api, 'canvasChatRecheckSessionMCP').mockImplementation(() =>
+      okAsync(trustedState),
+    );
+    const listToolsSpy = spyOn(api, 'canvasListMCPTools').mockImplementation(() =>
+      okAsync([
+        {
+          name: 'application-readLogs',
+          description: 'Read logs',
+          input_schema: null,
+          resource_uri: 'ui://dokploy/logs.html',
+          read_only: true,
+          destructive: false,
+        },
+      ]),
+    );
+    spies.push(getSpy, recheckSpy, listToolsSpy);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-t8" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    try {
+      await flushTicks();
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toContain('opencode.json: unexpected token');
+      expect(host.textContent).toContain('repo-local');
+
+      // Trust & Connect triggers recheck once without a second GetSessionTools call.
+      const trustBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Trust & Connect'),
+      );
+      expect(trustBtn).toBeDefined();
+      trustBtn?.click();
+      await flushTicks();
+      expect(recheckSpy).toHaveBeenCalledWith('cas-t8', '/repo', 'repo-mcp');
+      expect(getSpy).toHaveBeenCalledTimes(1);
+
+      // Recheck all button evicts cache across all servers.
+      const recheckAllBtn = host.querySelector(
+        'button[aria-label="Recheck all MCP servers"]',
+      ) as HTMLButtonElement | null;
+      expect(recheckAllBtn).not.toBeNull();
+      recheckAllBtn?.click();
+      await flushTicks();
+      expect(recheckSpy).toHaveBeenCalledWith('cas-t8', '/repo', '');
+
+      // Lazy tool preview fetches tools only on click and renders UI badge.
+      expect(listToolsSpy).toHaveBeenCalledTimes(0);
+      const inspectBtn = host.querySelector(
+        'button[aria-label="Inspect tools for dokploy-mcp"]',
+      ) as HTMLButtonElement | null;
+      expect(inspectBtn).not.toBeNull();
+      inspectBtn?.click();
+      await flushTicks();
+      expect(listToolsSpy).toHaveBeenCalledWith('/repo', 'dokploy-mcp');
+      expect(host.textContent).toContain('application-readLogs');
+      expect(host.textContent).toContain('UI');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

@@ -5,13 +5,13 @@ import type { BuildStage } from './build-flow-model';
 
 /** The primary agent that owns each stage of a thread. */
 export const STAGE_AGENT: Readonly<Record<BuildStage, CanvasChatAgentId>> = {
-  shape: 'canvas',
+  shape: 'general',
   plan: 'architect',
   approve: 'architect',
   build: 'dispatch',
   verify: 'dispatch',
   ship: 'dispatch',
-  done: 'canvas',
+  done: 'general',
 };
 
 /** The agent that should own the thread when a build-flow step runs (navigation steps keep the agent). */
@@ -26,7 +26,7 @@ export const FLOW_AGENT: Readonly<Partial<Record<BuildFlowActionName, CanvasChat
 
 /** Composer hint per stage: what to type next, with the commands that move the thread on. */
 export const STAGE_PLACEHOLDER: Readonly<Record<BuildStage, string>> = {
-  shape: 'Describe an idea… (/discuss, /visualize, /plan)',
+  shape: 'Ask anything, explore an idea, or type /plan…',
   plan: 'Shape the plan… (/plan, /visualize)',
   approve: 'Review the proposal… (/accept, or ask for changes)',
   build: 'Ask about the build… (/status)',

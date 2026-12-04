@@ -10,8 +10,9 @@ import {
   CANVAS_EVENT_CHAT_ERROR,
   CANVAS_EVENT_CHAT_PATCH,
 } from '../../types/canvas';
+import type { ChatAttachment } from './chat-attachments';
 import { useChatCenterState } from './use-chat-center-state';
-import { useChatStream } from './use-chat-stream';
+import { useChatStream, type UseChatStreamOptions } from './use-chat-stream';
 
 const activeSpies: { mockRestore: () => void }[] = [];
 const activeDisposers: (() => void)[] = [];
@@ -25,7 +26,9 @@ afterEach(() => {
   }
 });
 
-function mountHarness(initialSessionId: string | null) {
+type QueueSend = Pick<UseChatStreamOptions, 'onQueueWhileSending'>;
+
+function mountHarness(initialSessionId: string | null, extra: QueueSend = {}) {
   const [sessionId, setSessionId] = createSignal<string | null>(initialSessionId);
   let stateRef!: ReturnType<typeof useChatCenterState>;
   let streamRef!: ReturnType<typeof useChatStream>;
@@ -53,6 +56,7 @@ function mountHarness(initialSessionId: string | null) {
       onEventsSnapshot: () => undefined,
       onThinkingChange: async () => undefined,
       onAgentChange: async () => undefined,
+      ...extra,
     });
     stateRef = state;
     streamRef = stream;
@@ -372,5 +376,216 @@ describe('useChatStream errors and the running turn', () => {
 
     expect(live.h.state.sending()).toBe(false);
     expect(live.bodies()).not.toContain('late-x');
+  });
+});
+
+describe('useChatStream a send that loses the turn to the drain', () => {
+  it('queues instead when the backend reports an active turn', async () => {
+    const busy = 'fabrik: session already has an active turn: session "cas-busy-gap"';
+    activeSpies.push(
+      spyOn(api, 'canvasChatSendStream').mockImplementation(() => errAsync(new Error(busy))),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const queued: string[] = [];
+    const h = mountHarness('cas-busy-gap', {
+      onQueueWhileSending: async (queuedText) => {
+        queued.push(queuedText);
+        return true;
+      },
+    });
+    await flushMicrotasks();
+
+    // The drain of the previous turn started a queued item between the user pressing Enter and the send reaching the
+    // backend, so the direct send is refused. The text belongs in the queue, not in an error toast.
+    await h.stream.sendMessage('typed in the gap');
+    await flushMicrotasks();
+
+    expect(queued).toEqual(['typed in the gap']);
+    expect(h.state.events().some((ev) => ev.role === 'user')).toBe(false);
+    expect(h.state.events().some((ev) => ev.kind === 'error')).toBe(false);
+  });
+});
+
+describe('useChatStream send while a turn is running', () => {
+  it('queues the draft and pending attachments instead of sending, then clears them', async () => {
+    const sendSpy = spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+      errAsync(new Error('must not send')),
+    );
+    activeSpies.push(
+      sendSpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const queued: { text: string; attachments: readonly ChatAttachment[] }[] = [];
+    const attachment: ChatAttachment = {
+      id: 'att-1',
+      name: 'notes.txt',
+      mime_type: 'text/plain',
+      size: 12,
+      kind: 'pasted',
+      text_content: 'note body',
+    };
+    const h = mountHarness('cas-queue-1', {
+      onQueueWhileSending: async (queuedText, queuedAttachments) => {
+        queued.push({ text: queuedText, attachments: queuedAttachments });
+        return true;
+      },
+    });
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-queue-1', true);
+    h.state.setDraft('  next message  ');
+    h.state.setAttachments([attachment]);
+    await h.stream.sendMessage();
+
+    expect(queued.map((entry) => entry.text)).toEqual(['next message']);
+    expect(queued[0]?.attachments.map((entry) => entry.id)).toEqual(['att-1']);
+    expect(h.state.draft()).toBe('');
+    expect(h.state.attachments()).toEqual([]);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not wipe text typed while queueing', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+        errAsync(new Error('must not send')),
+      ),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const queued: string[] = [];
+    const h = mountHarness('cas-queue-late-text', {
+      onQueueWhileSending: async (queuedText) => {
+        queued.push(queuedText);
+        return promise;
+      },
+    });
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-queue-late-text', true);
+    h.state.setDraft('first message');
+    const sending = h.stream.sendMessage();
+    // The user keeps typing while the enqueue is still in flight.
+    h.state.setDraft('second message');
+    resolve(true);
+    await sending;
+    await flushMicrotasks();
+
+    expect(queued).toEqual(['first message']);
+    expect(h.state.draft()).toBe('second message');
+  });
+
+  it('ignores a second Enter while an enqueue is pending', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+        errAsync(new Error('must not send')),
+      ),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const queued: string[] = [];
+    const h = mountHarness('cas-queue-twice', {
+      onQueueWhileSending: async (queuedText) => {
+        queued.push(queuedText);
+        return promise;
+      },
+    });
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-queue-twice', true);
+    h.state.setDraft('only once');
+    const first = h.stream.sendMessage();
+    const second = h.stream.sendMessage();
+    resolve(true);
+    await Promise.all([first, second]);
+    await flushMicrotasks();
+
+    expect(queued).toEqual(['only once']);
+  });
+
+  it('keeps the draft and attachments when queueing fails', async () => {
+    const sendSpy = spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+      errAsync(new Error('must not send')),
+    );
+    activeSpies.push(
+      sendSpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const queued: { text: string; attachments: readonly ChatAttachment[] }[] = [];
+    const attachment: ChatAttachment = {
+      id: 'att-2',
+      name: 'kept.txt',
+      mime_type: 'text/plain',
+      size: 12,
+      kind: 'pasted',
+      text_content: 'kept body',
+    };
+    const h = mountHarness('cas-queue-fail', {
+      onQueueWhileSending: async (queuedText, queuedAttachments) => {
+        queued.push({ text: queuedText, attachments: queuedAttachments });
+        return false;
+      },
+    });
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-queue-fail', true);
+    h.state.setDraft('  keeps me  ');
+    h.state.setAttachments([attachment]);
+    await h.stream.sendMessage();
+
+    expect(queued.map((entry) => entry.text)).toEqual(['keeps me']);
+    expect(queued[0]?.attachments.map((entry) => entry.id)).toEqual(['att-2']);
+    expect(h.state.draft()).toBe('  keeps me  ');
+    expect(h.state.attachments().map((entry) => entry.id)).toEqual(['att-2']);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not reload history for a session that is not selected', async () => {
+    const historySpy = spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([]));
+    activeSpies.push(
+      historySpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-selected');
+    await flushMicrotasks();
+    historySpy.mockClear();
+
+    h.state.setLoadError('boom');
+    await h.stream.loadHistory('cas-other');
+    await flushMicrotasks();
+
+    expect(h.state.loadError()).toBe('boom');
+    expect(historySpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft and sends nothing when no queue callback is wired', async () => {
+    const sendSpy = spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+      errAsync(new Error('must not send')),
+    );
+    activeSpies.push(
+      sendSpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-queue-2');
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-queue-2', true);
+    h.state.setDraft('still here');
+    await h.stream.sendMessage();
+
+    expect(h.state.draft()).toBe('still here');
+    expect(sendSpy).not.toHaveBeenCalled();
   });
 });

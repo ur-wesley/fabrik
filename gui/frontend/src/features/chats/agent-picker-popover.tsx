@@ -7,6 +7,7 @@ import {
   type CanvasChatAgentOption,
 } from '../../types/canvas';
 import { Kbd } from '../../components/ui/kbd';
+import { AgentGlyph } from '../../components/ui/agent-glyph';
 import { Command, CommandItem, CommandList } from '../../components/ui/command';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 
@@ -15,13 +16,6 @@ export interface AgentPickerPopoverProps {
   readonly onAgentChange: (value: CanvasChatAgentId) => void;
   readonly disabled?: boolean;
   readonly onCloseFocusInput?: () => void;
-}
-
-function agentIconToneClass(tone: CanvasChatAgentOption['tone']): string {
-  if (tone === 'purple') return 'text-purple';
-  if (tone === 'success') return 'text-success';
-  if (tone === 'accent') return 'text-accent-text';
-  return 'text-fg';
 }
 
 function scopeBadgeClass(tone: CanvasChatAgentOption['tone']): string {
@@ -40,7 +34,7 @@ function scopeBadgeClass(tone: CanvasChatAgentOption['tone']): string {
 export function cycleCanvasAgent(current: CanvasChatAgentId): CanvasChatAgentId {
   const idx = CANVAS_CHAT_AGENTS.findIndex((entry) => entry.id === current);
   const next = CANVAS_CHAT_AGENTS[(idx + 1) % CANVAS_CHAT_AGENTS.length];
-  return next !== undefined ? next.id : 'canvas';
+  return next !== undefined ? next.id : 'general';
 }
 
 export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element {
@@ -57,11 +51,10 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
     const first = CANVAS_CHAT_AGENTS[0];
     if (first !== undefined) return first;
     return {
-      id: 'canvas',
-      label: 'Canvas',
-      scope: 'workspace',
+      id: 'general',
+      label: 'General',
+      scope: 'auto-route',
       tone: 'accent',
-      icon: 'i-mdi-vector-polyline',
       desc: '',
     };
   };
@@ -105,14 +98,7 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
               open() && 'bg-panel text-fg',
             )}
           >
-            <span
-              class={cn(
-                currentOption().icon,
-                'size-3.5 shrink-0',
-                agentIconToneClass(currentOption().tone),
-              )}
-              aria-hidden="true"
-            />
+            <AgentGlyph name={currentOption().id} class="size-3.5 shrink-0" />
             <span class="hidden @md/composer:inline">{currentOption().label}</span>
             <span class="i-mdi-chevron-down size-3 shrink-0 opacity-60" aria-hidden="true" />
           </PopoverTrigger>
@@ -166,10 +152,7 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
                         entry.id === props.agent && 'bg-panel/80',
                       )}
                     >
-                      <span
-                        class={cn(entry.icon, 'mt-0.5 size-4 shrink-0 text-fg')}
-                        aria-hidden="true"
-                      />
+                      <AgentGlyph name={entry.id} class="mt-0.5 size-4 shrink-0" />
                       <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
                           <span class="text-meta font-semibold text-fg">{entry.label}</span>

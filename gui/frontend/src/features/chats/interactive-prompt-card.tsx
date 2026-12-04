@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createMemo, untrack, type JSX } from 'solid-js';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { TruncateTip } from '../../components/ui/action-tooltip';
@@ -134,22 +136,23 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
   };
 
   return (
-    <form
+    <GlassSurface
+      tag="form"
       onSubmit={handleSubmit}
-      class="surface-floating pointer-events-auto mx-auto mb-2 w-full max-w-3xl rounded-floating p-3"
+      class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3"
     >
       <div class="flex items-start justify-between gap-2">
         <div class="flex min-w-0 items-center gap-2">
           <p class="text-title text-fg">{props.question.title}</p>
           <Show when={visibleFields().length > 1}>
-            <span class="shrink-0 rounded-pill border border-line bg-field px-2 py-0.5 text-code text-muted">
+            <Badge variant="neutral" class="shrink-0">
               {clampedStep() + 1} / {visibleFields().length}
-            </span>
+            </Badge>
           </Show>
           <Show when={props.recommending}>
-            <span class="shrink-0 rounded-pill border border-line bg-field px-2 py-0.5 text-meta">
+            <Badge variant="neutral" class="shrink-0">
               Asking Jev…
-            </span>
+            </Badge>
           </Show>
         </div>
         <Button
@@ -271,9 +274,9 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                           <div class="flex items-center justify-between gap-2">
                             <span class="font-medium">{opt.label}</span>
                             <Show when={recommended()}>
-                              <span class="shrink-0 rounded-pill border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-code text-accent-text">
+                              <Badge variant="info" class="shrink-0">
                                 {recConfidenceLabel(opt.value)}
-                              </span>
+                              </Badge>
                             </Show>
                           </div>
                           <Show when={opt.description}>
@@ -369,14 +372,14 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
           </Show>
         </div>
       </div>
-    </form>
+    </GlassSurface>
   );
 }
 
 export function InteractivePermissionCard(props: InteractivePermissionCardProps): JSX.Element {
   const resources = () => props.permission.resources ?? [];
   return (
-    <div class="surface-floating pointer-events-auto mx-auto mb-2 w-full max-w-3xl rounded-floating p-3">
+    <GlassSurface class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
           <p class="text-title text-fg">Permission required · {props.permission.action}</p>
@@ -429,6 +432,6 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
           Allow once
         </Button>
       </div>
-    </div>
+    </GlassSurface>
   );
 }

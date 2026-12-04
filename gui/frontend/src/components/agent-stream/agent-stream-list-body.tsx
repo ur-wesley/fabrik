@@ -1,26 +1,37 @@
-import { For, Show, splitProps, type JSX } from 'solid-js';
+import { createEffect, createMemo, For, on, Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
 import type { CanvasSuggestedAction } from '../../types/canvas';
+import { createStreamVirtualizer } from './agent-stream-virtual';
 import { isAssistantTurn, type StreamDisplayItem, type TurnDisplayItem } from './stream-coalescer';
 import {
   CenteredAssistantTurnView,
   CenteredUserTurnBubble,
   TerminalStreamItemRow,
 } from './stream-display-rows';
+import { TruncateTooltip } from '../ui/action-tooltip';
+import { Badge } from '../ui/badge';
 import { EmptyState } from '../ui/empty-state';
+import type { TurnActions } from './turn-actions';
 
 export interface AgentStreamListBodyProps {
   readonly displayItems: readonly StreamDisplayItem[];
   readonly turnItems: readonly TurnDisplayItem[];
   readonly centered: boolean;
   readonly listClass: string;
+  readonly resetKey?: string;
   readonly emptyState?: JSX.Element;
   readonly streaming?: boolean;
   readonly terminalMode: boolean;
   readonly modelLabel?: string;
+  readonly sessionId?: string;
   readonly provider?: string;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
+  readonly scrollTop?: number;
+  readonly viewportHeight?: number;
+  readonly pinnedToBottom?: boolean;
   readonly latestAssistantActionState: {
     readonly eventId: string | null;
     readonly actions: readonly CanvasSuggestedAction[];
@@ -29,6 +40,9 @@ export interface AgentStreamListBodyProps {
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
+  readonly onReviewTurn?: (userMessageId: string) => void;
+  /** Edit / rewind / retry / fork offered by the pane for this thread. */
+  readonly turnActions?: TurnActions;
 }
 
 export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Element {
@@ -37,19 +51,67 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
     'turnItems',
     'centered',
     'listClass',
+    'resetKey',
     'emptyState',
     'streaming',
     'terminalMode',
     'modelLabel',
+    'sessionId',
     'provider',
     'appliedPatchIds',
     'actionsDisabled',
+    'chatActionsDisabled',
+    'disabledMcpServers',
+    'scrollTop',
+    'viewportHeight',
+    'pinnedToBottom',
     'latestAssistantActionState',
     'onSuggestedAction',
     'onWidgetChatAction',
     'onApplyPatch',
     'onRefinePatch',
+    'onReviewTurn',
+    'turnActions',
   ]);
+  const virtualizer = createStreamVirtualizer();
+  createEffect(
+    on(
+      () => local.resetKey,
+      () => {
+        virtualizer.reset();
+      },
+      { defer: true },
+    ),
+  );
+  const virtualDisplay = createMemo(() =>
+    virtualizer.computeSlice(local.displayItems, {
+      scrollTop: local.scrollTop ?? 0,
+      viewportHeight: local.viewportHeight ?? 0,
+      pinnedToBottom: local.pinnedToBottom ?? true,
+      gapPx: local.terminalMode ? 8 : 4,
+    }),
+  );
+  const virtualTurns = createMemo(() =>
+    virtualizer.computeSlice(local.turnItems, {
+      scrollTop: local.scrollTop ?? 0,
+      viewportHeight: local.viewportHeight ?? 0,
+      pinnedToBottom: local.pinnedToBottom ?? true,
+      gapPx: 16,
+    }),
+  );
+  const measureRow = (id: string, el: HTMLElement): void => {
+    const height = el.getBoundingClientRect().height;
+    if (height > 0) {
+      virtualizer.measure(id, height);
+    }
+  };
+  const showPendingStartingRow = createMemo(() => {
+    if (!local.centered || local.streaming !== true || local.turnItems.length === 0) {
+      return false;
+    }
+    const lastTurn = local.turnItems[local.turnItems.length - 1];
+    return lastTurn !== undefined && !isAssistantTurn(lastTurn);
+  });
 
   return (
     <Show
@@ -64,52 +126,132 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
         <Show
           when={local.centered}
           fallback={
-            <For each={local.displayItems}>
-              {(item) => (
-                <TerminalStreamItemRow
-                  item={item}
-                  provider={local.provider}
-                  streaming={local.streaming}
-                  terminalMode={local.terminalMode}
-                  appliedPatchIds={local.appliedPatchIds}
-                  actionsDisabled={local.actionsDisabled}
-                  onApplyPatch={local.onApplyPatch}
-                  onRefinePatch={local.onRefinePatch}
+            <>
+              <Show when={virtualDisplay().topSpacerPx > 0}>
+                <li
+                  aria-hidden="true"
+                  data-virtual-spacer="top"
+                  class="shrink-0 list-none"
+                  style={{ height: `${virtualDisplay().topSpacerPx}px` }}
                 />
-              )}
-            </For>
+              </Show>
+              <For each={virtualDisplay().items}>
+                {(item) => (
+                  <TerminalStreamItemRow
+                    item={item}
+                    provider={local.provider}
+                    streaming={local.streaming}
+                    terminalMode={local.terminalMode}
+                    appliedPatchIds={local.appliedPatchIds}
+                    actionsDisabled={local.actionsDisabled}
+                    onApplyPatch={local.onApplyPatch}
+                    onRefinePatch={local.onRefinePatch}
+                  />
+                )}
+              </For>
+              <Show when={virtualDisplay().bottomSpacerPx > 0}>
+                <li
+                  aria-hidden="true"
+                  data-virtual-spacer="bottom"
+                  class="shrink-0 list-none"
+                  style={{ height: `${virtualDisplay().bottomSpacerPx}px` }}
+                />
+              </Show>
+            </>
           }
         >
-          <For each={local.turnItems}>
-            {(item) => (
-              <li data-turn-anchor={item.id} class="flex scroll-mt-20 flex-col">
-                <Show
-                  when={isAssistantTurn(item) ? item : undefined}
-                  fallback={
-                    <CenteredUserTurnBubble
-                      event={isAssistantTurn(item) ? { id: item.id, kind: 'text', body: '' } : item}
-                    />
-                  }
+          <>
+            <Show when={virtualTurns().topSpacerPx > 0}>
+              <li
+                aria-hidden="true"
+                data-virtual-spacer="top"
+                class="shrink-0 list-none"
+                style={{ height: `${virtualTurns().topSpacerPx}px` }}
+              />
+            </Show>
+            <For each={virtualTurns().items}>
+              {(item) => (
+                <li
+                  ref={(el) => measureRow(item.id, el)}
+                  data-turn-anchor={item.id}
+                  class="flex scroll-mt-20 flex-col"
                 >
-                  {(turn) => (
-                    <CenteredAssistantTurnView
-                      turn={turn()}
-                      modelLabel={local.modelLabel}
-                      provider={local.provider}
-                      streaming={local.streaming}
-                      appliedPatchIds={local.appliedPatchIds}
-                      actionsDisabled={local.actionsDisabled}
-                      latestAssistantActionState={local.latestAssistantActionState}
-                      onSuggestedAction={local.onSuggestedAction}
-                      onWidgetChatAction={local.onWidgetChatAction}
-                      onApplyPatch={local.onApplyPatch}
-                      onRefinePatch={local.onRefinePatch}
+                  <Show
+                    when={isAssistantTurn(item) ? item : undefined}
+                    fallback={
+                      <CenteredUserTurnBubble
+                        event={
+                          isAssistantTurn(item) ? { id: item.id, kind: 'text', body: '' } : item
+                        }
+                        actionsDisabled={local.chatActionsDisabled}
+                        turnActions={local.turnActions}
+                      />
+                    }
+                  >
+                    {(turn) => (
+                      <CenteredAssistantTurnView
+                        turn={turn()}
+                        sessionId={local.sessionId}
+                        modelLabel={local.modelLabel}
+                        provider={local.provider}
+                        streaming={local.streaming}
+                        appliedPatchIds={local.appliedPatchIds}
+                        actionsDisabled={local.actionsDisabled}
+                        chatActionsDisabled={local.chatActionsDisabled}
+                        disabledMcpServers={local.disabledMcpServers}
+                        latestAssistantActionState={local.latestAssistantActionState}
+                        onSuggestedAction={local.onSuggestedAction}
+                        onWidgetChatAction={local.onWidgetChatAction}
+                        onApplyPatch={local.onApplyPatch}
+                        onRefinePatch={local.onRefinePatch}
+                        onReviewTurn={local.onReviewTurn}
+                        turnActions={local.turnActions}
+                      />
+                    )}
+                  </Show>
+                </li>
+              )}
+            </For>
+            <Show when={showPendingStartingRow()}>
+              <li
+                data-testid="turn-starting-row"
+                aria-live="polite"
+                class="flex scroll-mt-20 flex-col py-1 text-fg"
+              >
+                <div class="flex items-center gap-1.5 text-meta">
+                  <span
+                    class="i-mdi-robot-happy-outline size-3.5 shrink-0 text-accent"
+                    aria-hidden="true"
+                  />
+                  <span class="font-semibold text-fg">Assistant</span>
+                  <Show when={(local.modelLabel ?? '').trim() !== ''}>
+                    <span>·</span>
+                    <TruncateTooltip
+                      title={local.modelLabel ?? ''}
+                      triggerClass="max-w-48 truncate font-mono"
+                    >
+                      {local.modelLabel}
+                    </TruncateTooltip>
+                  </Show>
+                  <Badge variant="info" class="ml-1 gap-1.5" data-testid="turn-starting-badge">
+                    <span
+                      class="size-1.5 animate-pulse rounded-pill bg-accent"
+                      aria-hidden="true"
                     />
-                  )}
-                </Show>
+                    <span>Starting</span>
+                  </Badge>
+                </div>
               </li>
-            )}
-          </For>
+            </Show>
+            <Show when={virtualTurns().bottomSpacerPx > 0}>
+              <li
+                aria-hidden="true"
+                data-virtual-spacer="bottom"
+                class="shrink-0 list-none"
+                style={{ height: `${virtualTurns().bottomSpacerPx}px` }}
+              />
+            </Show>
+          </>
         </Show>
       </ul>
     </Show>

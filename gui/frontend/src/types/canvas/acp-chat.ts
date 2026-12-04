@@ -91,24 +91,29 @@ export const ACP_THINKING_OPTIONS: readonly {
   { value: 'max', label: 'Max' },
 ] as const;
 
-export type CanvasChatAgentId = 'canvas' | 'discuss' | 'architect' | 'dispatch';
+export type CanvasChatAgentId = 'general' | 'canvas' | 'discuss' | 'architect' | 'dispatch';
 
 export interface CanvasChatAgentOption {
   readonly id: CanvasChatAgentId;
   readonly label: string;
   readonly desc: string;
   readonly scope: string;
-  readonly icon: string;
   readonly tone: 'accent' | 'purple' | 'success' | 'neutral';
 }
 
 export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
   {
+    id: 'general',
+    label: 'General',
+    desc: 'Default partner — answers directly, shapes ideas & routes automatically',
+    scope: 'auto-route',
+    tone: 'accent',
+  },
+  {
     id: 'canvas',
     label: 'Canvas',
-    desc: 'Default planning & ideation partner — coordinates Canvas subagents',
+    desc: 'Board planning & ideation partner — coordinates Canvas subagents',
     scope: 'orchestrator',
-    icon: 'i-mdi-vector-polyline',
     tone: 'accent',
   },
   {
@@ -116,7 +121,6 @@ export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
     label: 'Discuss',
     desc: 'Explore architecture tangents & distill roll-up outcomes',
     scope: 'tangent',
-    icon: 'i-mdi-call-split',
     tone: 'purple',
   },
   {
@@ -124,7 +128,6 @@ export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
     label: 'Architect',
     desc: 'Draft Blueprint specs, constraints & Task cards with file refs',
     scope: 'spec & tasks',
-    icon: 'i-mdi-compass-outline',
     tone: 'neutral',
   },
   {
@@ -132,7 +135,6 @@ export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
     label: 'Dispatch',
     desc: 'Promote Task cards to Fabrik issues & enqueue sequential builds',
     scope: 'issues & queue',
-    icon: 'i-mdi-rocket-launch-outline',
     tone: 'success',
   },
 ] as const;
@@ -147,7 +149,7 @@ export function normalizeCanvasChatAgent(value: string | null | undefined): Canv
     return clean;
   }
   if (clean === 'agent') {
-    return 'canvas';
+    return 'general';
   }
   if (clean === 'plan') {
     return 'architect';
@@ -158,7 +160,7 @@ export function normalizeCanvasChatAgent(value: string | null | undefined): Canv
   if (clean === 'explore' || clean === 'reviewer' || clean === 'researcher') {
     return 'discuss';
   }
-  return 'canvas';
+  return 'general';
 }
 
 export type CanvasAccessMode = 'full' | 'auto' | 'ask' | 'read-only';

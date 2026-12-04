@@ -11,6 +11,8 @@ import { isStepGroup, type AssistantTurn, type StreamDisplayItem } from './strea
 import { copyTextBody, isStreamWorkPart } from './stream-console-helpers';
 import { StreamStepGroupView } from './stream-step-group';
 import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
+import { TurnChangesCard } from './turn-changes-card';
+import type { TurnActions } from './turn-actions';
 import { formatElapsedBetween, formatWorkedDuration } from './work-summary';
 
 export function CopyMessageButton(props: {
@@ -111,6 +113,94 @@ export function CopyTurnFooterButton(props: { readonly body: string }): JSX.Elem
   );
 }
 
+/** Edit / rewind / fork under a user bubble, next to its copy button. */
+export function UserTurnActions(props: {
+  readonly turnActions?: TurnActions;
+  readonly messageId: string;
+  readonly body: string;
+  readonly disabled?: boolean;
+}): JSX.Element {
+  return (
+    <Show when={props.turnActions !== undefined && props.messageId !== ''}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Edit message"
+        disabled={props.disabled === true}
+        onClick={() => props.turnActions?.onEdit(props.messageId, props.body)}
+        class="h-auto gap-1 px-1.5 py-0.5 text-code"
+      >
+        <span class="i-mdi-pencil-outline size-3.5" aria-hidden="true" />
+        <span>Edit</span>
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Rewind to here"
+        disabled={props.disabled === true}
+        onClick={() => props.turnActions?.onRewind(props.messageId, props.body)}
+        class="h-auto gap-1 px-1.5 py-0.5 text-code"
+      >
+        <span class="i-mdi-history size-3.5" aria-hidden="true" />
+        <span>Rewind</span>
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Fork from here"
+        disabled={props.disabled === true}
+        onClick={() => props.turnActions?.onFork(props.messageId)}
+        class="h-auto gap-1 px-1.5 py-0.5 text-code"
+      >
+        <span class="i-mdi-source-branch size-3.5" aria-hidden="true" />
+        <span>Fork</span>
+      </Button>
+    </Show>
+  );
+}
+
+/** Retry / fork for a finished turn, next to its copy button. */
+export function TurnFooterActions(props: {
+  readonly onRetry?: () => void;
+  readonly onFork?: () => void;
+  readonly disabled?: boolean;
+}): JSX.Element {
+  return (
+    <>
+      <Show when={props.onRetry !== undefined}>
+        <FastTip label="Ask this turn again">
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Retry turn"
+            disabled={props.disabled === true}
+            onClick={() => props.onRetry?.()}
+            class="h-auto gap-1.5 px-1.5 py-1 text-meta"
+          >
+            <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </FastTip>
+      </Show>
+      <Show when={props.onFork !== undefined}>
+        <FastTip label="Branch a new thread from here">
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Fork from here"
+            disabled={props.disabled === true}
+            onClick={() => props.onFork?.()}
+            class="h-auto gap-1.5 px-1.5 py-1 text-meta"
+          >
+            <span class="i-mdi-source-branch size-3.5" aria-hidden="true" />
+            <span>Fork</span>
+          </Button>
+        </FastTip>
+      </Show>
+    </>
+  );
+}
+
 interface AssistantTurnPartRowsProps {
   readonly parts: readonly StreamDisplayItem[];
   readonly provider?: string;
@@ -119,6 +209,8 @@ interface AssistantTurnPartRowsProps {
   readonly containInParentScroll?: boolean;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
@@ -145,6 +237,8 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                   forceOpen={props.forceOpenGroups === true}
                   containInParentScroll={props.containInParentScroll === true}
                   actionsDisabled={props.actionsDisabled}
+                  chatActionsDisabled={props.chatActionsDisabled}
+                  disabledMcpServers={props.disabledMcpServers}
                   onWidgetChatAction={props.onWidgetChatAction}
                 />
               )}
@@ -159,6 +253,8 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                 streaming={props.streaming}
                 outlineScopeId={isStepGroup(part) ? undefined : part.id}
                 actionsDisabled={props.actionsDisabled}
+                chatActionsDisabled={props.chatActionsDisabled}
+                disabledMcpServers={props.disabledMcpServers}
                 onWidgetChatAction={props.onWidgetChatAction}
               />
             </Show>
@@ -225,15 +321,25 @@ export function AssistantTurnLiveDuration(props: { readonly startedAt?: string }
   return <span class="tabular-nums">{label()}</span>;
 }
 
+/** The turn a changes card belongs to: a finished turn whose session is on screen. */
+interface TurnCardTarget {
+  readonly sessionId: string;
+  readonly userMessageId: string;
+}
+
 export interface AssistantTurnPartsProps {
   readonly turn: AssistantTurn;
+  readonly sessionId?: string;
   readonly provider?: string;
   readonly streaming?: boolean;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onReviewTurn?: (userMessageId: string) => void;
 }
 
 export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element {
@@ -285,62 +391,85 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
     streaming: props.streaming,
     appliedPatchIds: props.appliedPatchIds,
     actionsDisabled: props.actionsDisabled,
+    chatActionsDisabled: props.chatActionsDisabled,
+    disabledMcpServers: props.disabledMcpServers,
     onApplyPatch: props.onApplyPatch,
     onRefinePatch: props.onRefinePatch,
     onWidgetChatAction: props.onWidgetChatAction,
   });
 
+  // A finished turn shows what its checkpoint changed, as long as that is still on disk.
+  const changesCard = (): TurnCardTarget | undefined => {
+    const sessionId = props.sessionId;
+    const userMessageId = props.turn.userMessageId;
+    if (props.turn.isLive || sessionId === undefined || userMessageId === undefined) {
+      return undefined;
+    }
+    return { sessionId, userMessageId };
+  };
+
   return (
-    <Show
-      when={useWorkFold()}
-      fallback={<AssistantTurnPartRows parts={props.turn.parts} {...rowProps()} />}
-    >
-      <div class="flex flex-col gap-2">
-        <CollapsibleRoot
-          defaultOpen={false}
-          open={workOpen()}
-          onOpenChange={(next: boolean) => {
-            userToggled = true;
-            if (autoCloseRaf !== 0) {
-              window.cancelAnimationFrame(autoCloseRaf);
-              autoCloseRaf = 0;
-            }
-            setWorkOpen(next);
-          }}
-        >
-          <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-            <CollapsibleTrigger
-              class={cn(
-                'group flex w-full cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-1 text-left text-meta outline-none transition-colors hover:bg-panel/60 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent',
-              )}
-            >
-              <span
+    <>
+      <Show
+        when={useWorkFold()}
+        fallback={<AssistantTurnPartRows parts={props.turn.parts} {...rowProps()} />}
+      >
+        <div class="flex flex-col gap-2">
+          <CollapsibleRoot
+            defaultOpen={false}
+            open={workOpen()}
+            onOpenChange={(next: boolean) => {
+              userToggled = true;
+              if (autoCloseRaf !== 0) {
+                window.cancelAnimationFrame(autoCloseRaf);
+                autoCloseRaf = 0;
+              }
+              setWorkOpen(next);
+            }}
+          >
+            <FastTip label="Expand details" triggerClass="block w-full min-w-0">
+              <CollapsibleTrigger
                 class={cn(
-                  'i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180',
+                  'group flex w-full cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-1 text-left text-meta outline-none transition-colors hover:bg-panel/60 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent',
                 )}
-                aria-hidden="true"
-              />
-              <TruncateTooltip
-                title={workFoldLabel()}
-                triggerClass="min-w-0 flex-1 truncate font-medium text-muted group-hover:text-fg"
               >
-                {workFoldLabel()}
-              </TruncateTooltip>
-            </CollapsibleTrigger>
-          </FastTip>
-          <CollapsibleContent class="stream-collapsible-content">
-            <div class="max-h-80 overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
-              <AssistantTurnPartRows
-                parts={workParts()}
-                forceOpenGroups={workOpen()}
-                containInParentScroll={true}
-                {...rowProps()}
-              />
-            </div>
-          </CollapsibleContent>
-        </CollapsibleRoot>
-        <AssistantTurnPartRows parts={replyParts()} {...rowProps()} />
-      </div>
-    </Show>
+                <span
+                  class={cn(
+                    'i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180',
+                  )}
+                  aria-hidden="true"
+                />
+                <TruncateTooltip
+                  title={workFoldLabel()}
+                  triggerClass="min-w-0 flex-1 truncate font-medium text-muted group-hover:text-fg"
+                >
+                  {workFoldLabel()}
+                </TruncateTooltip>
+              </CollapsibleTrigger>
+            </FastTip>
+            <CollapsibleContent class="stream-collapsible-content">
+              <div class="max-h-80 overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
+                <AssistantTurnPartRows
+                  parts={workParts()}
+                  forceOpenGroups={workOpen()}
+                  containInParentScroll={true}
+                  {...rowProps()}
+                />
+              </div>
+            </CollapsibleContent>
+          </CollapsibleRoot>
+          <AssistantTurnPartRows parts={replyParts()} {...rowProps()} />
+        </div>
+      </Show>
+      <Show when={changesCard()}>
+        {(card) => (
+          <TurnChangesCard
+            sessionId={card().sessionId}
+            userMessageId={card().userMessageId}
+            onReview={(userMessageId) => props.onReviewTurn?.(userMessageId)}
+          />
+        )}
+      </Show>
+    </>
   );
 }

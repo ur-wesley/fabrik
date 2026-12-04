@@ -25,7 +25,7 @@ describe('stageAgentHandoff', () => {
     expect(stageAgentHandoff('shape', 'approve', 'canvas')).toBe('architect');
     expect(stageAgentHandoff('approve', 'build', 'architect')).toBe('dispatch');
     expect(stageAgentHandoff('build', 'verify', 'dispatch')).toBeNull();
-    expect(stageAgentHandoff('ship', 'done', 'dispatch')).toBe('canvas');
+    expect(stageAgentHandoff('ship', 'done', 'dispatch')).toBe('general');
   });
 
   it('never switches without a real transition', () => {

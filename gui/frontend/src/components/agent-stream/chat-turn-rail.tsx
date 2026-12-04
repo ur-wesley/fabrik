@@ -1,6 +1,7 @@
 import { For, Show, createSignal, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
-import { FastTip, TruncateTip } from '../ui/action-tooltip';
+import { TruncateTip } from '../ui/action-tooltip';
+import { GlassSurface } from '../ui/glass-surface';
 import { cn } from '../../lib/utils';
 
 export interface ConversationTurn {
@@ -32,9 +33,9 @@ function lineClass(isCurrent: boolean, isVisible: boolean): string {
 function TurnPreviewCard(props: { readonly turn: ConversationTurn }): JSX.Element {
   const turn = (): ConversationTurn => props.turn;
   return (
-    <div
+    <GlassSurface
       data-turn-preview="true"
-      class="surface-floating pointer-events-none absolute left-8 top-1/2 z-30 w-72 -translate-y-1/2 rounded-floating p-3 text-fg"
+      class="pointer-events-none absolute left-8 top-1/2 z-30 w-72 -translate-y-1/2 p-3 text-fg"
     >
       <p class="line-clamp-2 text-title leading-snug text-fg">
         <TruncateTip title={turn().prompt} triggerClass="block">
@@ -54,7 +55,7 @@ function TurnPreviewCard(props: { readonly turn: ConversationTurn }): JSX.Elemen
         </span>
         <span>{turn().timeLabel}</span>
       </p>
-    </div>
+    </GlassSurface>
   );
 }
 
@@ -82,37 +83,35 @@ export function ChatTurnRail(props: ChatTurnRailProps): JSX.Element {
       >
         <For each={props.turns}>
           {(turn) => (
-            <FastTip label={`Jump to turn ${turn.index} of ${turn.total}`}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Jump to turn ${turn.index} of ${turn.total}`}
-                aria-current={isCurrentTurn(turn.index) ? true : undefined}
-                data-turn-dot={turn.index}
-                data-turn-line={turn.index}
-                onClick={() => {
-                  props.onJumpToTurn(turn.anchorId);
-                }}
-                onMouseEnter={() => {
-                  setHovered(turn.index);
-                }}
-                onMouseLeave={() => {
-                  setHovered(null);
-                }}
-                onFocus={() => {
-                  setHovered(turn.index);
-                }}
-                onBlur={() => {
-                  setHovered(null);
-                }}
-                class="group flex h-[14px] w-6 items-center justify-center rounded-control"
-              >
-                <span
-                  class={cn(lineClass(isCurrentTurn(turn.index), isVisibleTurn(turn.index)))}
-                  aria-hidden="true"
-                />
-              </Button>
-            </FastTip>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Jump to turn ${turn.index} of ${turn.total}`}
+              aria-current={isCurrentTurn(turn.index) ? true : undefined}
+              data-turn-dot={turn.index}
+              data-turn-line={turn.index}
+              onClick={() => {
+                props.onJumpToTurn(turn.anchorId);
+              }}
+              onMouseEnter={() => {
+                setHovered(turn.index);
+              }}
+              onMouseLeave={() => {
+                setHovered(null);
+              }}
+              onFocus={() => {
+                setHovered(turn.index);
+              }}
+              onBlur={() => {
+                setHovered(null);
+              }}
+              class="group flex h-[14px] w-6 items-center justify-center rounded-control"
+            >
+              <span
+                class={cn(lineClass(isCurrentTurn(turn.index), isVisibleTurn(turn.index)))}
+                aria-hidden="true"
+              />
+            </Button>
           )}
         </For>
       </nav>

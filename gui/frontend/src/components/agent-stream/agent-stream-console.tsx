@@ -13,6 +13,8 @@ import type { JSX } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { cn } from '../../lib/utils';
 import type { CanvasSuggestedAction } from '../../types/canvas';
+import { EntityHoverPortal } from '../entity-links';
+import { GlassSurface } from '../ui/glass-surface';
 import { AgentStreamListBody } from './agent-stream-list-body';
 import { ChatTurnRail, type ConversationTurn } from './chat-turn-rail';
 import { createSmoothScrollController } from './smooth-auto-scroll';
@@ -31,6 +33,7 @@ import {
   type AgentStreamKind,
 } from './stream-console-helpers';
 import { JumpToBottomButton } from './stream-display-rows';
+import type { TurnActions } from './turn-actions';
 import {
   createOutlineIntersectionObserver,
   createTurnIntersectionObserver,
@@ -53,13 +56,19 @@ export interface AgentStreamConsoleProps {
   readonly centeredLayout?: boolean;
   readonly emptyState?: JSX.Element;
   readonly modelLabel?: string;
+  readonly sessionId?: string;
   readonly provider?: string;
   readonly onSuggestedAction?: (action: CanvasSuggestedAction, mode: 'send' | 'draft') => void;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
+  readonly onReviewTurn?: (userMessageId: string) => void;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
+  /** Edit / rewind / retry / fork offered for the messages in this stream. */
+  readonly turnActions?: TurnActions;
   readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
   readonly onActiveOutlineChange?: (anchorId: string | null) => void;
 }
@@ -81,12 +90,17 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     'emptyState',
     'modelLabel',
     'provider',
+    'sessionId',
     'onSuggestedAction',
     'onWidgetChatAction',
     'onApplyPatch',
     'onRefinePatch',
+    'onReviewTurn',
     'appliedPatchIds',
     'actionsDisabled',
+    'chatActionsDisabled',
+    'disabledMcpServers',
+    'turnActions',
     'onJumpAnchorReady',
     'onActiveOutlineChange',
   ]);
@@ -96,6 +110,13 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   const [jumpBelowPending, setJumpBelowPending] = createSignal(false);
   const [activeTurn, setActiveTurn] = createSignal(1);
   const [visibleIndices, setVisibleIndices] = createSignal<ReadonlySet<number>>(new Set([1]));
+  const [virtualScrollTop, setVirtualScrollTop] = createSignal(0);
+  const [virtualViewportHeight, setVirtualViewportHeight] = createSignal(0);
+  const syncVirtualMetrics = (): void => {
+    if (scrollRef === undefined) return;
+    setVirtualScrollTop(scrollRef.scrollTop);
+    if (scrollRef.clientHeight > 0) setVirtualViewportHeight(scrollRef.clientHeight);
+  };
   let prevFirstId: string | null = null;
   let prevScrollKey: string | undefined = untrack(() => local.scrollKey);
 
@@ -289,6 +310,25 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     });
   };
 
+  let observerRebuildTimer = 0;
+  const scheduleObserverRebuild = (): void => {
+    if (typeof window === 'undefined') {
+      setupTurnObserver();
+      setupOutlineObserver();
+      scheduleViewportIndicatorSync();
+      return;
+    }
+    if (observerRebuildTimer !== 0) {
+      return;
+    }
+    observerRebuildTimer = window.setTimeout(() => {
+      observerRebuildTimer = 0;
+      setupTurnObserver();
+      setupOutlineObserver();
+      scheduleViewportIndicatorSync();
+    }, 200);
+  };
+
   createEffect(() => {
     local.onJumpAnchorReady?.(jumpToOutlineAnchor);
   });
@@ -296,6 +336,10 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   createEffect(() => {
     turns();
     displayItems();
+    if (local.streaming === true) {
+      scheduleObserverRebuild();
+      return;
+    }
     setupTurnObserver();
     setupOutlineObserver();
     scheduleViewportIndicatorSync();
@@ -310,8 +354,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
       return;
     }
     outlineMutationObserver = new MutationObserver(() => {
-      setupOutlineObserver();
-      scheduleViewportIndicatorSync();
+      scheduleObserverRebuild();
     });
     outlineMutationObserver.observe(host, { childList: true, subtree: true });
     onCleanup(() => {
@@ -321,6 +364,10 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   });
 
   onCleanup(() => {
+    if (observerRebuildTimer !== 0 && typeof window !== 'undefined') {
+      window.clearTimeout(observerRebuildTimer);
+      observerRebuildTimer = 0;
+    }
     if (viewportSyncRaf !== 0 && typeof window !== 'undefined') {
       window.cancelAnimationFrame(viewportSyncRaf);
       viewportSyncRaf = 0;
@@ -341,6 +388,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     }
     const ro = new ResizeObserver(() => {
       scrollController.smoothFollowToBottom();
+      syncVirtualMetrics();
       scheduleViewportIndicatorSync();
     });
     ro.observe(host);
@@ -402,6 +450,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
         aria-live="polite"
         onScroll={() => {
           scrollController.handleScroll();
+          syncVirtualMetrics();
           scheduleViewportIndicatorSync();
         }}
         onWheel={(event) => {
@@ -428,24 +477,35 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
           }}
           class="min-w-0"
         >
-          <AgentStreamListBody
-            displayItems={displayStore.items}
-            turnItems={turnStore.items}
-            centered={centered()}
-            listClass={listClass()}
-            emptyState={local.emptyState}
-            streaming={local.streaming}
-            terminalMode={terminalMode()}
-            modelLabel={local.modelLabel}
-            provider={local.provider}
-            appliedPatchIds={local.appliedPatchIds}
-            actionsDisabled={local.actionsDisabled}
-            latestAssistantActionState={latestAssistantActionState()}
-            onSuggestedAction={local.onSuggestedAction}
-            onWidgetChatAction={local.onWidgetChatAction}
-            onApplyPatch={local.onApplyPatch}
-            onRefinePatch={local.onRefinePatch}
-          />
+          <EntityHoverPortal getContainer={() => contentHostRef}>
+            <AgentStreamListBody
+              displayItems={displayStore.items}
+              turnItems={turnStore.items}
+              centered={centered()}
+              listClass={listClass()}
+              resetKey={local.scrollKey}
+              emptyState={local.emptyState}
+              streaming={local.streaming}
+              terminalMode={terminalMode()}
+              modelLabel={local.modelLabel}
+              sessionId={local.sessionId}
+              provider={local.provider}
+              appliedPatchIds={local.appliedPatchIds}
+              actionsDisabled={local.actionsDisabled}
+              chatActionsDisabled={local.chatActionsDisabled}
+              disabledMcpServers={local.disabledMcpServers}
+              scrollTop={virtualScrollTop()}
+              viewportHeight={virtualViewportHeight()}
+              pinnedToBottom={followTail()}
+              latestAssistantActionState={latestAssistantActionState()}
+              onSuggestedAction={local.onSuggestedAction}
+              onWidgetChatAction={local.onWidgetChatAction}
+              onApplyPatch={local.onApplyPatch}
+              onRefinePatch={local.onRefinePatch}
+              onReviewTurn={local.onReviewTurn}
+              turnActions={local.turnActions}
+            />
+          </EntityHoverPortal>
         </div>
       </div>
       <Show when={showRail()}>
@@ -457,9 +517,13 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
         />
       </Show>
       <Show when={showRail()}>
-        <p class="surface-toolbar absolute right-3 top-2 z-20 rounded-pill px-2 py-0.5 text-code tabular-nums text-muted">
+        <GlassSurface
+          tag="p"
+          radius="pill"
+          class="absolute right-3 top-2 z-20 px-2 py-0.5 text-code tabular-nums text-muted"
+        >
           {activeTurn()} of {turns().length} turns
-        </p>
+        </GlassSurface>
       </Show>
       <Show when={!followTail() && jumpBelowPending() && displayStore.items.length > 0}>
         <JumpToBottomButton
