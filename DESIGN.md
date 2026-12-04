@@ -320,6 +320,7 @@ Primitives live in `gui/frontend/src/components/ui/`. Multi-export modules are f
 | `Command` | `command/` | Command palette and project picker (`cmdk-solid`): `CommandDialog`, `CommandInput`, `CommandList`, `CommandGroup`, `CommandItem`, `CommandEmpty`. |
 | `SectionLabel` | `section-label.tsx` | Uppercase section title (`text-label`). Renders as `h2` to `h5` or `p` via `as`. |
 | `Card` | `card/` | Flat card (`surface-card`): `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`. |
+| `GlassSurface` | `glass-surface.tsx` | Single base component (`floating` or `dialog`) for all frosted-glass popups, tooltips, menus, popovers, dialogs, drawers, and floating overlays (`glassSurfaceClass` for string-only portals). |
 | `GlassSheet*` | `glass-sheet/` | Floating glass hint and form parts: `GlassSheetHeader`, `GlassSheetPurpose`, `GlassSheetCommand`, `GlassSheetFields`, `GlassSheetField`, `GlassSheetFooter`, `GlassSheetBody`, `GlassHint`. |
 | `AppIcon` | `app-icon.tsx` | App icon image. |
 
@@ -364,6 +365,7 @@ Rules with an `allowPaths` scope (listed below) are skipped under those path pre
 | `no-raw-kbd` | error | `<kbd`, and hard-coded `Ctrl+` / `Cmd+` strings | `<Kbd combo\|hotkey>` | `components/ui/kbd/`, `lib/hotkey*` |
 | `no-transition-all` | error | `transition-all` | `transition-fast`, `transition-base`, or named properties (`transition-[width]`) | |
 | `no-legacy-surface` | error | `glass-popover`, `glass-dialog`, `chrome-card`, `chrome-toolbar` | `surface-floating`, `surface-dialog`, `surface-toolbar`, `surface-banner`, `surface-card` | `index.css`, `components/ui/glass-sheet` |
+| `no-raw-glass-surface` | error | `surface-floating`, `surface-dialog` | `<GlassSurface>` / `glassSurfaceClass` (`components/ui/glass-surface.tsx`) | `index.css`, `components/ui/glass-surface.tsx`, `features/gallery/gallery-surfaces.tsx` |
 | `no-puppertino` | error | `--p-[a-z]…` custom properties, `puppertino` | the semantic `@theme` tokens | |
 | `no-input-checkbox` | error | `<input type="checkbox">` | `Checkbox` (multi-select) or `Switch` (on/off) | `components/ui/` |
 | `no-role-widgets` | warn | `role="tab"`, `tablist`, `listbox`, `switch` | `Tabs`, `Listbox`, `Switch` | `components/ui/` |

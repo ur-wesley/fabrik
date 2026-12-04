@@ -1,0 +1,66 @@
+id: flow-auto-wiki
+slug: auto-wiki-custom
+title: Auto-Wiki & GitBook Sync (Custom)
+description: Refreshes the code graph, builds incremental wiki/GitBook-style pages, llms.txt, and fuzzy search index, and notifies on completion.
+category: Documentation
+nodes:
+    - id: n_graph
+      kind: fabrik.graph_explore
+      title: Refresh Graph Context
+      description: Checks architecture and entrypoint context from .fabrik/graph.db.
+      position:
+        x: 368
+        "y": 192
+      config:
+        budget: 4000
+        query: architecture entrypoints
+    - id: n_wiki
+      kind: fabrik.wiki_ops
+      title: Build Wiki & GitBook Site
+      description: Generates incremental markdown pages, llms.txt, manifest.json, fuzzy FTS wiki.db, and static GitBook site.
+      position:
+        x: 672
+        "y": 192
+      config:
+        mode: deterministic
+        op: build
+        site: true
+    - id: n_notify
+      kind: connector.notify
+      title: Notify Wiki Updated
+      description: Sends a desktop notification summarizing updated wiki pages and provenance.
+      position:
+        x: 976
+        "y": 192
+      config:
+        level: info
+        message: Repository wiki, llms.txt, fuzzy index, and GitBook site refreshed.
+        title: Auto-Wiki Updated
+    - id: n_mx4x943t_5
+      kind: trigger.git_hook
+      title: Git Hook
+      description: Fires on git pre-commit, post-commit, pre-push, post-checkout, or post-merge with branch/path filters
+      position:
+        x: 96
+        "y": 208
+      config:
+        branches:
+            - main
+        events:
+            - pre-push
+edges:
+    - id: e2
+      from: n_graph
+      from_port: out
+      to: n_wiki
+      to_port: in
+    - id: e3
+      from: n_wiki
+      from_port: out
+      to: n_notify
+      to_port: in
+    - id: e_mx4x99b4_3
+      from: n_mx4x943t_5
+      from_port: out
+      to: n_graph
+      to_port: in

@@ -1,146 +1,160 @@
 {
-  "schema_version": 2,
-  "repo_name": "fabrik",
-  "repo_summary": "Fabrik is a pure-Go CLI plus Wails v3 SolidJS desktop app providing SQLite-backed issue tracking, persistent memory, code graph, thinking canvas, and generated wikis with MCP tools for AI agents.",
   "provenance": {
-    "generated_at": "2026-11-27T17:51:48Z",
-    "version": "v2.1.0",
+    "generated_at": "2026-12-01T16:40:55Z",
+    "version": "v3.0.0",
     "git_branch": "main",
-    "git_commit": "5e3fb5406fe0c8ae31d5114973dcc0efb458a739",
-    "git_short_commit": "5e3fb54",
-    "git_dirty": true,
-    "git_describe": "v2.1.0-5-g5e3fb54-dirty",
+    "git_commit": "4d519e68a17c3065946e8e7c1c46aa51127f524d",
+    "git_short_commit": "4d519e6",
+    "git_describe": "v3.0.0-dirty",
     "git_remote": "https://github.com/ur-wesley/fabrik",
-    "fabrik_version": "2.1.0",
-    "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor"
+    "fabrik_version": "3.0.0",
+    "generator": "deterministic",
+    "git_dirty": true
   },
+  "repo_name": "fabrik",
+  "repo_summary": "One cross-platform AI workflow for **Cursor**, **OpenCode**, **Pi**, **Antigravity**, **Gemini**, and **DeepSeek Harness** — with built-in SQLite stores for **issues**, **persistent memory**, **code graph**, **thinking canvas**, and **workflow blueprints** (`Flows`), all insid...",
+  "site_dir": "site",
   "pages": [
     {
+      "source_hashes": {
+        ".fabrik/config.yaml": "977952b68d63526b27b474cd49df36a21a46320a020223418fd2fce33d2590c3",
+        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
+        "README.md": "da010d4526108b88dd06233f21520f387a18efa48875af36f7f893f11bf24e4a"
+      },
       "slug": "index",
       "title": "Overview",
       "kind": "index",
       "path": "index.md",
       "summary": "Learn what Fabrik does, who it serves, and how its CLI, stores, and desktop app fit together.",
-      "order": 0,
+      "body_hash": "b346d95370bee5ef2733b65159011d2dde60f33ed94479b6ccd7f2cfa538a836",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "README.md",
         "AGENTS.md",
         ".fabrik/config.yaml"
       ],
-      "source_hashes": {
-        ".fabrik/config.yaml": "977952b68d63526b27b474cd49df36a21a46320a020223418fd2fce33d2590c3",
-        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
-        "README.md": "4a20a4fbee8722cb1353e0461a4ac5c5859654970fc7aedd2ec6fd77d174157d"
-      },
       "focus_questions": [
         "What does the system do?",
         "What are the main entry points for users and agents?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview-2"
+          "anchor": "overview-2",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Stores and entry points",
-          "anchor": "stores-and-entry-points"
+          "anchor": "stores-and-entry-points",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration and lifecycle controls",
-          "anchor": "configuration-and-lifecycle-controls"
+          "anchor": "configuration-and-lifecycle-controls",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Edge cases and operational notes",
-          "anchor": "edge-cases-and-operational-notes"
+          "anchor": "edge-cases-and-operational-notes",
+          "level": 2
         }
       ],
-      "tokens_est": 4506
+      "stale_reasons": [
+        "sources changed; AI page only re-anchored"
+      ],
+      "order": 0,
+      "tokens_est": 4484,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "README.md": "4a20a4fbee8722cb1353e0461a4ac5c5859654970fc7aedd2ec6fd77d174157d",
+        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3",
+        "cli/cmd/fabrik/setup_init.go": "779bc4d5cb31833d186f8f8d46d66607c56f6d9aa7c426a039bca80418aa5464"
+      },
       "slug": "getting-started",
       "parent_slug": "index",
       "title": "Getting Started",
       "kind": "getting-started",
       "path": "getting-started.md",
       "summary": "Install the CLI, initialize stores, and run your first issue, memory, and graph commands.",
-      "order": 1,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "README.md",
         "cli/cmd/fabrik/setup_init.go",
         "cli/cmd/fabrik/root.go"
       ],
-      "source_hashes": {
-        "README.md": "4a20a4fbee8722cb1353e0461a4ac5c5859654970fc7aedd2ec6fd77d174157d",
-        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3",
-        "cli/cmd/fabrik/setup_init.go": "779bc4d5cb31833d186f8f8d46d66607c56f6d9aa7c426a039bca80418aa5464"
-      },
       "focus_questions": [
         "How do I install and set up Fabrik in a repo?",
         "What commands verify the setup works?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Getting Started",
-          "anchor": "getting-started"
+          "anchor": "getting-started",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Installing the binary",
-          "anchor": "installing-the-binary"
+          "anchor": "installing-the-binary",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Initializing a repository",
-          "anchor": "initializing-a-repository"
+          "anchor": "initializing-a-repository",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Verifying setup with first issue, memory, and graph commands",
-          "anchor": "verifying-setup-with-first-issue-memory-and-graph-commands"
+          "anchor": "verifying-setup-with-first-issue-memory-and-graph-commands",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration, automation, and edge cases",
-          "anchor": "configuration-automation-and-edge-cases"
+          "anchor": "configuration-automation-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 4233
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 1,
+      "tokens_est": 4233,
+      "stale": true
     },
     {
+      "source_hashes": {
+        ".fabrik/config.yaml": "977952b68d63526b27b474cd49df36a21a46320a020223418fd2fce33d2590c3",
+        "DESIGN.md": "6aeb01b61e764aa7feb5d262b242bb40e9f918db6311dbe695b4a96ffae99e10",
+        "PLAYBOOK.md": "b4f77337c27abcca216157b17ae670b330193770de096175404440a92e83900e",
+        "README.md": "4a20a4fbee8722cb1353e0461a4ac5c5859654970fc7aedd2ec6fd77d174157d"
+      },
       "slug": "core-concepts",
       "parent_slug": "index",
       "title": "Core Concepts",
       "kind": "topic",
       "path": "core-concepts.md",
       "summary": "Understand issues, memory, graphs, canvas boards, flows, and wikis as one workflow.",
-      "order": 2,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "README.md",
@@ -148,57 +162,61 @@
         "PLAYBOOK.md",
         ".fabrik/config.yaml"
       ],
-      "source_hashes": {
-        ".fabrik/config.yaml": "977952b68d63526b27b474cd49df36a21a46320a020223418fd2fce33d2590c3",
-        "DESIGN.md": "6aeb01b61e764aa7feb5d262b242bb40e9f918db6311dbe695b4a96ffae99e10",
-        "PLAYBOOK.md": "b4f77337c27abcca216157b17ae670b330193770de096175404440a92e83900e",
-        "README.md": "4a20a4fbee8722cb1353e0461a4ac5c5859654970fc7aedd2ec6fd77d174157d"
-      },
       "focus_questions": [
         "What are the core objects and how do they relate?",
         "When should I use canvas versus issues versus memory?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Core Concepts",
-          "anchor": "core-concepts"
+          "anchor": "core-concepts",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Issues, memory, and canvas: when to use what",
-          "anchor": "issues-memory-and-canvas-when-to-use-what"
+          "anchor": "issues-memory-and-canvas-when-to-use-what",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Graphs, flows, and wikis: grounding and repeating work",
-          "anchor": "graphs-flows-and-wikis-grounding-and-repeating-work"
+          "anchor": "graphs-flows-and-wikis-grounding-and-repeating-work",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration, scopes, and edge cases",
-          "anchor": "configuration-scopes-and-edge-cases"
+          "anchor": "configuration-scopes-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 4358
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 2,
+      "tokens_est": 4358,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "DESIGN.md": "6aeb01b61e764aa7feb5d262b242bb40e9f918db6311dbe695b4a96ffae99e10",
+        "cli/cmd/fabrik/mcp.go": "a4cb695661d556563745cf79fa0de98a9a64437bb12de4fb8cba4bc66a92612c",
+        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3",
+        "cli/internal/mcpserver/server.go": "0f2ebc5495bdc42055b911aef03b5f068a87576c68fa6b0438a917bdd0e8d74f"
+      },
       "slug": "architecture",
       "title": "System Architecture",
       "kind": "architecture",
       "path": "architecture.md",
       "summary": "See how the Go CLI, SQLite stores, MCP server, and SolidJS GUI compose into one system.",
-      "order": 3,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "DESIGN.md",
@@ -206,58 +224,62 @@
         "cli/cmd/fabrik/mcp.go",
         "cli/internal/mcpserver/server.go"
       ],
-      "source_hashes": {
-        "DESIGN.md": "6aeb01b61e764aa7feb5d262b242bb40e9f918db6311dbe695b4a96ffae99e10",
-        "cli/cmd/fabrik/mcp.go": "a4cb695661d556563745cf79fa0de98a9a64437bb12de4fb8cba4bc66a92612c",
-        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3",
-        "cli/internal/mcpserver/server.go": "0f2ebc5495bdc42055b911aef03b5f068a87576c68fa6b0438a917bdd0e8d74f"
-      },
       "focus_questions": [
         "How are CLI, MCP, stores, and GUI layered?",
         "Where does state live for repo versus global data?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "System Architecture",
-          "anchor": "system-architecture"
+          "anchor": "system-architecture",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Layering: CLI, MCP server, stores, and GUI",
-          "anchor": "layering-cli-mcp-server-stores-and-gui"
+          "anchor": "layering-cli-mcp-server-stores-and-gui",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "State placement: repo-local versus machine-global",
-          "anchor": "state-placement-repo-local-versus-machine-global"
+          "anchor": "state-placement-repo-local-versus-machine-global",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration and operational edge cases",
-          "anchor": "configuration-and-operational-edge-cases"
+          "anchor": "configuration-and-operational-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5106
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 3,
+      "tokens_est": 5106,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/canvasstore/boards.go": "5b258212a2924172c4762dd24b57a5f3cc98240e290588963754d56a3da6ec92",
+        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
+        "cli/internal/issuestore/open.go": "2d41b749e1f368a7a8e3e70905137818e9ea58c4eab55675573086a44fe1bcf3",
+        "cli/internal/memory/open.go": "70719b663c4949a0745733b9eaf7b42bb6bfef331c72bbc2c1b55889974c0074"
+      },
       "slug": "store-landscape",
       "parent_slug": "architecture",
       "title": "Store Landscape",
       "kind": "subsystem",
       "path": "store-landscape.md",
       "summary": "Compare the issue, memory, graph, canvas, and wiki stores and their sync boundaries.",
-      "order": 4,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/issuestore/open.go",
@@ -265,58 +287,62 @@
         "cli/internal/graph/build.go",
         "cli/internal/canvasstore/boards.go"
       ],
-      "source_hashes": {
-        "cli/internal/canvasstore/boards.go": "5b258212a2924172c4762dd24b57a5f3cc98240e290588963754d56a3da6ec92",
-        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
-        "cli/internal/issuestore/open.go": "2d41b749e1f368a7a8e3e70905137818e9ea58c4eab55675573086a44fe1bcf3",
-        "cli/internal/memory/open.go": "70719b663c4949a0745733b9eaf7b42bb6bfef331c72bbc2c1b55889974c0074"
-      },
       "focus_questions": [
         "Which stores are repo-local versus global?",
         "How do stores handle versioning and sync?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Store Landscape",
-          "anchor": "store-landscape"
+          "anchor": "store-landscape",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Repo-local stores: issues, graph, and wiki",
-          "anchor": "repo-local-stores-issues-graph-and-wiki"
+          "anchor": "repo-local-stores-issues-graph-and-wiki",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Global stores: memory and canvas",
-          "anchor": "global-stores-memory-and-canvas"
+          "anchor": "global-stores-memory-and-canvas",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Versioning, staleness, and sync boundaries",
-          "anchor": "versioning-staleness-and-sync-boundaries"
+          "anchor": "versioning-staleness-and-sync-boundaries",
+          "level": 2
         }
       ],
-      "tokens_est": 4157
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 4,
+      "tokens_est": 4157,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/mcp.go": "a4cb695661d556563745cf79fa0de98a9a64437bb12de4fb8cba4bc66a92612c",
+        "cli/internal/mcpserver/canvas_state.go": "eb7f11720b02a58e779a9f6eda9bd2889b2d4728750bf10b663d29fedb35fe23",
+        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8",
+        "cli/internal/mcpserver/server.go": "0f2ebc5495bdc42055b911aef03b5f068a87576c68fa6b0438a917bdd0e8d74f"
+      },
       "slug": "mcp-server",
       "parent_slug": "architecture",
       "title": "MCP Server Tools",
       "kind": "subsystem",
       "path": "mcp-server.md",
       "summary": "Browse the MCP tool surface that exposes canvas, issues, memory, graph, and wiki to agents.",
-      "order": 5,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/mcpserver/server.go",
@@ -324,58 +350,62 @@
         "cli/internal/mcpserver/canvas_state.go",
         "cli/cmd/fabrik/mcp.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/mcp.go": "a4cb695661d556563745cf79fa0de98a9a64437bb12de4fb8cba4bc66a92612c",
-        "cli/internal/mcpserver/canvas_state.go": "eb7f11720b02a58e779a9f6eda9bd2889b2d4728750bf10b663d29fedb35fe23",
-        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8",
-        "cli/internal/mcpserver/server.go": "0f2ebc5495bdc42055b911aef03b5f068a87576c68fa6b0438a917bdd0e8d74f"
-      },
       "focus_questions": [
         "What tools does fabrik mcp expose?",
         "How do CLI commands map to MCP handlers?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "MCP Server Tools",
-          "anchor": "mcp-server-tools"
+          "anchor": "mcp-server-tools",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Issue tools",
-          "anchor": "issue-tools"
+          "anchor": "issue-tools",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Canvas state",
-          "anchor": "canvas-state"
+          "anchor": "canvas-state",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Tool catalog, configuration, and edge cases",
-          "anchor": "tool-catalog-configuration-and-edge-cases"
+          "anchor": "tool-catalog-configuration-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 4507
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 5,
+      "tokens_est": 4507,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/canvas.go": "9314098e5c21e61edf3837bb2e0a30078a104bfb622767e6da70de210cd2d397",
+        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
+        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
+        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3"
+      },
       "slug": "cli-entry",
       "parent_slug": "architecture",
       "title": "CLI Command Surface",
       "kind": "subsystem",
       "path": "cli-entry.md",
       "summary": "Navigate the fabrik command tree from root through issue, graph, canvas, and wiki commands.",
-      "order": 6,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/cmd/fabrik/root.go",
@@ -383,68 +413,77 @@
         "cli/cmd/fabrik/graph.go",
         "cli/cmd/fabrik/canvas.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/canvas.go": "9314098e5c21e61edf3837bb2e0a30078a104bfb622767e6da70de210cd2d397",
-        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
-        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
-        "cli/cmd/fabrik/root.go": "7cab1a3b2d86ae928e3a77571b8526b16f727a934cc1cc4891b874dee10f16c3"
-      },
       "focus_questions": [
         "How are commands organized and dispatched?",
         "Where do I add a new command?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "CLI Command Surface",
-          "anchor": "cli-command-surface"
+          "anchor": "cli-command-surface",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Issue commands",
-          "anchor": "issue-commands"
+          "anchor": "issue-commands",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Graph commands",
-          "anchor": "graph-commands"
+          "anchor": "graph-commands",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Canvas commands",
-          "anchor": "canvas-commands"
+          "anchor": "canvas-commands",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Wiki commands and shared services",
-          "anchor": "wiki-commands-and-shared-services"
+          "anchor": "wiki-commands-and-shared-services",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Adding a new command",
-          "anchor": "adding-a-new-command"
+          "anchor": "adding-a-new-command",
+          "level": 2
         }
       ],
-      "tokens_est": 5171
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 6,
+      "tokens_est": 5171,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/scheduler/build_links.go": "9d9d3b94c07dff37524102e6bf6264b89004570d4a909811168fece684966c29",
+        "cli/internal/scheduler/coordinator.go": "6f22b6a0ddc5bddb382ab339e974c4fcb6a07039d0963478f29d31583cbb8364",
+        "cli/internal/scheduler/gantt_bars.go": "cb66a77a98cadadd2ec11b5b78af4c84b9845693563fa21f09221813f5033559",
+        "cli/internal/scheduler/gantt_build.go": "2c76eb037d3261f552ccbe68065da473e0fac93447f42251c29827d069229ca9",
+        "cli/internal/scheduler/gantt_critical.go": "383f62a3fd2d46151ad92f9de3288904e2da8c508a2dbe8cde2d94ca4c4a2c98",
+        "cli/internal/scheduler/gantt_tree.go": "7a46c7e361e242abf256aee6734cea044f1f086af43298ada8816aa5fd3735ba",
+        "cli/internal/scheduler/gantt_types.go": "78a2003ded1ace5ecf6e277489c0e2f1cd0fc7ab5ba9dd3f052d32f50f7099b1",
+        "cli/internal/scheduler/improve.go": "74a35be0665db35bfc9a75477d0299ce6163a4fa4cf3637f7a2321dd79555647"
+      },
       "slug": "build-scheduling-engine",
       "parent_slug": "architecture",
       "title": "Build Scheduling Engine",
       "kind": "subsystem",
       "path": "build-scheduling-engine.md",
       "summary": "Reader learns how the CLI scheduler coordinates builds, critical paths and improvement passes.",
-      "order": 7,
+      "body_hash": "130cd58395f9ca59f30b44b60cd381ce6c1ee92441d1f72bbd909c2265ec75f3",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/scheduler/build_links.go",
@@ -456,17 +495,6 @@
         "cli/internal/scheduler/gantt_types.go",
         "cli/internal/scheduler/improve.go"
       ],
-      "source_hashes": {
-        "cli/internal/scheduler/build_links.go": "9d9d3b94c07dff37524102e6bf6264b89004570d4a909811168fece684966c29",
-        "cli/internal/scheduler/coordinator.go": "6f22b6a0ddc5bddb382ab339e974c4fcb6a07039d0963478f29d31583cbb8364",
-        "cli/internal/scheduler/gantt_bars.go": "cb66a77a98cadadd2ec11b5b78af4c84b9845693563fa21f09221813f5033559",
-        "cli/internal/scheduler/gantt_build.go": "2c76eb037d3261f552ccbe68065da473e0fac93447f42251c29827d069229ca9",
-        "cli/internal/scheduler/gantt_critical.go": "383f62a3fd2d46151ad92f9de3288904e2da8c508a2dbe8cde2d94ca4c4a2c98",
-        "cli/internal/scheduler/gantt_tree.go": "7a46c7e361e242abf256aee6734cea044f1f086af43298ada8816aa5fd3735ba",
-        "cli/internal/scheduler/gantt_types.go": "78a2003ded1ace5ecf6e277489c0e2f1cd0fc7ab5ba9dd3f052d32f50f7099b1",
-        "cli/internal/scheduler/improve.go": "74a35be0665db35bfc9a75477d0299ce6163a4fa4cf3637f7a2321dd79555647"
-      },
-      "body_hash": "130cd58395f9ca59f30b44b60cd381ce6c1ee92441d1f72bbd909c2265ec75f3",
       "focus_questions": [
         "How are build links and coordination sequenced?",
         "How are Gantt bars, trees and critical paths computed?",
@@ -474,51 +502,67 @@
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Build Scheduling Engine",
-          "anchor": "build-scheduling-engine"
+          "anchor": "build-scheduling-engine",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Build links and coordination sequencing",
-          "anchor": "build-links-and-coordination-sequencing"
+          "anchor": "build-links-and-coordination-sequencing",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Gantt bars, trees and critical paths",
-          "anchor": "gantt-bars-trees-and-critical-paths"
+          "anchor": "gantt-bars-trees-and-critical-paths",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Improve pass",
-          "anchor": "improve-pass"
+          "anchor": "improve-pass",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration, pause semantics and edge cases",
-          "anchor": "configuration-pause-semantics-and-edge-cases"
+          "anchor": "configuration-pause-semantics-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5182
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 7,
+      "tokens_est": 5182,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "gui/frontend/src/stores/chat-activity-store.ts": "4f0aa86861c0b1735f2d4e0a84628a865059422408b3f9f8cb1bedbe9e3c3a8d",
+        "gui/frontend/src/stores/cli-status-store.ts": "2423e5704a3521051298960c9ac0678400dfa90e679f7e8c394975c4766c0887",
+        "gui/frontend/src/stores/diff-prefs.ts": "a61c5101032364dcc913442009aa35ce88ab7683b1327a36b7db54df0633d837",
+        "gui/frontend/src/stores/drop-store.ts": "725ce233d3432adceba02bdba35f26ffa54485b5da8f0e954a88197cac56e0ef",
+        "gui/frontend/src/stores/editor-prefs.ts": "078c74790c056cc52936116263385c36aaec37ef71229cdb6bfd0328143b3672",
+        "gui/frontend/src/stores/flow-store-blueprints.ts": "a585d139286420907838e1f6ccf8d1ed9d5db6d53393f3d0758d4e8ef22ffde7",
+        "gui/frontend/src/stores/flow-store-helpers.ts": "0a6e3f9278ae9c421ff3f8537f1bf76b224e20507266ff044df5bc1120ee083b",
+        "gui/frontend/src/stores/flow-store.ts": "1d186b2e0ab7d03d4a3f9d8066b04fcdfb5f108ecd0a788f62c5a7ff3decd5c1"
+      },
       "slug": "frontend-state-stores",
       "parent_slug": "architecture",
       "title": "Frontend State Stores",
       "kind": "subsystem",
       "path": "frontend-state-stores.md",
       "summary": "Reader learns how SolidJS stores hold chat activity, CLI status, flow blueprints and editor preferences.",
-      "order": 8,
+      "body_hash": "d0468b2cc17f3fbff33ee4bd8cd592b547b385e5f15074612997e3912426f63e",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/stores/chat-activity-store.ts",
@@ -530,17 +574,6 @@
         "gui/frontend/src/stores/flow-store-helpers.ts",
         "gui/frontend/src/stores/flow-store.ts"
       ],
-      "source_hashes": {
-        "gui/frontend/src/stores/chat-activity-store.ts": "4f0aa86861c0b1735f2d4e0a84628a865059422408b3f9f8cb1bedbe9e3c3a8d",
-        "gui/frontend/src/stores/cli-status-store.ts": "2423e5704a3521051298960c9ac0678400dfa90e679f7e8c394975c4766c0887",
-        "gui/frontend/src/stores/diff-prefs.ts": "a61c5101032364dcc913442009aa35ce88ab7683b1327a36b7db54df0633d837",
-        "gui/frontend/src/stores/drop-store.ts": "725ce233d3432adceba02bdba35f26ffa54485b5da8f0e954a88197cac56e0ef",
-        "gui/frontend/src/stores/editor-prefs.ts": "078c74790c056cc52936116263385c36aaec37ef71229cdb6bfd0328143b3672",
-        "gui/frontend/src/stores/flow-store-blueprints.ts": "a585d139286420907838e1f6ccf8d1ed9d5db6d53393f3d0758d4e8ef22ffde7",
-        "gui/frontend/src/stores/flow-store-helpers.ts": "0a6e3f9278ae9c421ff3f8537f1bf76b224e20507266ff044df5bc1120ee083b",
-        "gui/frontend/src/stores/flow-store.ts": "1d186b2e0ab7d03d4a3f9d8066b04fcdfb5f108ecd0a788f62c5a7ff3decd5c1"
-      },
-      "body_hash": "d0468b2cc17f3fbff33ee4bd8cd592b547b385e5f15074612997e3912426f63e",
       "focus_questions": [
         "Which store owns flow versus chat versus CLI state?",
         "How are preferences persisted and shared?",
@@ -548,46 +581,62 @@
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Frontend State Stores",
-          "anchor": "frontend-state-stores"
+          "anchor": "frontend-state-stores",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Flow blueprints and run state",
-          "anchor": "flow-blueprints-and-run-state"
+          "anchor": "flow-blueprints-and-run-state",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Chat activity, drop scratchpad, and CLI status",
-          "anchor": "chat-activity-drop-scratchpad-and-cli-status"
+          "anchor": "chat-activity-drop-scratchpad-and-cli-status",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Preferences: persistence, normalization, and sharing",
-          "anchor": "preferences-persistence-normalization-and-sharing"
+          "anchor": "preferences-persistence-normalization-and-sharing",
+          "level": 2
         }
       ],
-      "tokens_est": 4928
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 8,
+      "tokens_est": 4928,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "gui/frontend/src/lib/decision-machine/create-decision-machine.ts": "af3773f995cbf7a576d181a1a20f85a25babb518752ff862e1cfcffaaea6b66b",
+        "gui/frontend/src/lib/decision-machine/effects.ts": "281ad48db04b19e784fe2b55ecee85b4f0a9790618c67dac493625f03ecc68c0",
+        "gui/frontend/src/lib/decision-machine/index.ts": "0997c041b236280a8014f6ea824110435a1a143448414aa1bc0f5cd0d39a99fd",
+        "gui/frontend/src/lib/decision-machine/machine-runtime-helpers.ts": "148a9deee9848dc7b2552f837698f712faa01393bc9881587d6be2509075a064",
+        "gui/frontend/src/lib/decision-machine/persistence.ts": "ae460575bca0e0473db17f0e0f4782c58e25ffd58959dbba2bf3db71aba4dbac",
+        "gui/frontend/src/lib/decision-machine/preset-async.ts": "76dd4a2580c77da2fbc1189f5c3d122d41f1b1ed1ead1edb32f545381a893e43",
+        "gui/frontend/src/lib/decision-machine/preset-confirm-gate.ts": "68e27472aa02324b324d54afd850abd23eff7028be0bf3c42f833c2f5f3f2f2f",
+        "gui/frontend/src/lib/decision-machine/preset-confirm-undo.ts": "2a5ba532b6bb9370d351a8491202cc3f555d8f98161ecc9d35489cb940d3ec53"
+      },
       "slug": "async-decision-machines",
       "parent_slug": "architecture",
       "title": "Async Decision Machines",
       "kind": "topic",
       "path": "async-decision-machines.md",
       "summary": "Reader learns how declarative state machines model async tasks, confirm gates and undo windows.",
-      "order": 9,
+      "body_hash": "577b8f45b9775ef2eddf49ea05de32551187e0c3549858094656b5b8d121733f",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/lib/decision-machine/create-decision-machine.ts",
@@ -599,17 +648,6 @@
         "gui/frontend/src/lib/decision-machine/preset-confirm-gate.ts",
         "gui/frontend/src/lib/decision-machine/preset-confirm-undo.ts"
       ],
-      "source_hashes": {
-        "gui/frontend/src/lib/decision-machine/create-decision-machine.ts": "af3773f995cbf7a576d181a1a20f85a25babb518752ff862e1cfcffaaea6b66b",
-        "gui/frontend/src/lib/decision-machine/effects.ts": "281ad48db04b19e784fe2b55ecee85b4f0a9790618c67dac493625f03ecc68c0",
-        "gui/frontend/src/lib/decision-machine/index.ts": "0997c041b236280a8014f6ea824110435a1a143448414aa1bc0f5cd0d39a99fd",
-        "gui/frontend/src/lib/decision-machine/machine-runtime-helpers.ts": "148a9deee9848dc7b2552f837698f712faa01393bc9881587d6be2509075a064",
-        "gui/frontend/src/lib/decision-machine/persistence.ts": "ae460575bca0e0473db17f0e0f4782c58e25ffd58959dbba2bf3db71aba4dbac",
-        "gui/frontend/src/lib/decision-machine/preset-async.ts": "76dd4a2580c77da2fbc1189f5c3d122d41f1b1ed1ead1edb32f545381a893e43",
-        "gui/frontend/src/lib/decision-machine/preset-confirm-gate.ts": "68e27472aa02324b324d54afd850abd23eff7028be0bf3c42f833c2f5f3f2f2f",
-        "gui/frontend/src/lib/decision-machine/preset-confirm-undo.ts": "2a5ba532b6bb9370d351a8491202cc3f555d8f98161ecc9d35489cb940d3ec53"
-      },
-      "body_hash": "577b8f45b9775ef2eddf49ea05de32551187e0c3549858094656b5b8d121733f",
       "focus_questions": [
         "How to model an async operation with presets?",
         "How do confirm-gate and confirm-undo differ?",
@@ -617,102 +655,113 @@
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Async Decision Machines",
-          "anchor": "async-decision-machines"
+          "anchor": "async-decision-machines",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Modeling an async operation with presets",
-          "anchor": "modeling-an-async-operation-with-presets"
+          "anchor": "modeling-an-async-operation-with-presets",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Confirm-gate versus confirm-undo",
-          "anchor": "confirm-gate-versus-confirm-undo"
+          "anchor": "confirm-gate-versus-confirm-undo",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Persistence, configuration and edge cases",
-          "anchor": "persistence-configuration-and-edge-cases"
+          "anchor": "persistence-configuration-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5608
+      "order": 9,
+      "tokens_est": 5608,
+      "edited": true
     },
     {
+      "source_hashes": {
+        "cli/canvasapi/autolink.go": "23af1d025a2f4da91b99b6e339b517f0ee3565c501242d6b6d64a170b6f47053",
+        "cli/cmd/fabrik/canvas.go": "9314098e5c21e61edf3837bb2e0a30078a104bfb622767e6da70de210cd2d397",
+        "cli/internal/canvasstore/boards.go": "5b258212a2924172c4762dd24b57a5f3cc98240e290588963754d56a3da6ec92"
+      },
       "slug": "thinking-canvas",
       "title": "Thinking Canvas",
       "kind": "section",
       "path": "thinking-canvas.md",
       "summary": "Plan with global canvas boards, thoughts, decisions, and agent chats backed by SQLite.",
-      "order": 10,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/canvasapi/autolink.go",
         "cli/internal/canvasstore/boards.go",
         "cli/cmd/fabrik/canvas.go"
       ],
-      "source_hashes": {
-        "cli/canvasapi/autolink.go": "23af1d025a2f4da91b99b6e339b517f0ee3565c501242d6b6d64a170b6f47053",
-        "cli/cmd/fabrik/canvas.go": "9314098e5c21e61edf3837bb2e0a30078a104bfb622767e6da70de210cd2d397",
-        "cli/internal/canvasstore/boards.go": "5b258212a2924172c4762dd24b57a5f3cc98240e290588963754d56a3da6ec92"
-      },
       "focus_questions": [
         "What is a thinking canvas board?",
         "How does canvas state persist globally?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Thinking Canvas",
-          "anchor": "thinking-canvas"
+          "anchor": "thinking-canvas",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Projects, Boards, and Defaults",
-          "anchor": "projects-boards-and-defaults"
+          "anchor": "projects-boards-and-defaults",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Global Persistence and CLI Contract",
-          "anchor": "global-persistence-and-cli-contract"
+          "anchor": "global-persistence-and-cli-contract",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Layout Helpers and Auto-Link",
-          "anchor": "layout-helpers-and-auto-link"
+          "anchor": "layout-helpers-and-auto-link",
+          "level": 2
         }
       ],
-      "tokens_est": 4493
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 10,
+      "tokens_est": 4493,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/canvas_decide.go": "5ebb1a9ca7a8ac55a8fbe384409a02963a75b64a527c1a85de9a3080c5f54ac9",
+        "cli/cmd/fabrik/canvas_thoughts.go": "85792deed5f47db95e84eef395435e2c1a44e5b52c34b66e0ddd58b5da10d411",
+        "gui/frontend/src/features/graph/canvas-side-panel.tsx": "e1c082c518c2fac1d451e63f587cd7ad03a5290981c78ddf2477292ee8479aeb",
+        "gui/frontend/src/lib/api/canvas-board.ts": "79ddf1d075771935a3f40c1eda604c64dd460d269b70ccc4069d8092f50e4c1a"
+      },
       "slug": "using-thinking-canvas",
       "parent_slug": "thinking-canvas",
       "title": "Using Thinking Canvas",
       "kind": "topic",
       "path": "using-thinking-canvas.md",
       "summary": "Create boards, capture thoughts, run decisions, and promote tasks from GUI or CLI end to end.",
-      "order": 11,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/cmd/fabrik/canvas_thoughts.go",
@@ -720,130 +769,139 @@
         "gui/frontend/src/features/graph/canvas-side-panel.tsx",
         "gui/frontend/src/lib/api/canvas-board.ts"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/canvas_decide.go": "5ebb1a9ca7a8ac55a8fbe384409a02963a75b64a527c1a85de9a3080c5f54ac9",
-        "cli/cmd/fabrik/canvas_thoughts.go": "85792deed5f47db95e84eef395435e2c1a44e5b52c34b66e0ddd58b5da10d411",
-        "gui/frontend/src/features/graph/canvas-side-panel.tsx": "e1c082c518c2fac1d451e63f587cd7ad03a5290981c78ddf2477292ee8479aeb",
-        "gui/frontend/src/lib/api/canvas-board.ts": "79ddf1d075771935a3f40c1eda604c64dd460d269b70ccc4069d8092f50e4c1a"
-      },
       "focus_questions": [
         "How do I create boards and thoughts?",
         "How are decisions recorded and promoted to issues?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Using Thinking Canvas",
-          "anchor": "using-thinking-canvas"
+          "anchor": "using-thinking-canvas",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Creating boards and thoughts",
-          "anchor": "creating-boards-and-thoughts"
+          "anchor": "creating-boards-and-thoughts",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Recording and committing decisions",
-          "anchor": "recording-and-committing-decisions"
+          "anchor": "recording-and-committing-decisions",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Working from the side panel",
-          "anchor": "working-from-the-side-panel"
+          "anchor": "working-from-the-side-panel",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration, placement, and edge cases",
-          "anchor": "configuration-placement-and-edge-cases"
+          "anchor": "configuration-placement-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 6005
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 11,
+      "tokens_est": 6005,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/mcpserver/canvas_patch.go": "57d0670c818c177fc493e95e9a31867a0a8582e5dd9d0d077ec6fb28bc8834c9",
+        "cli/internal/mcpserver/canvas_patch_apply.go": "3f166aff8c01e556817d7a605ab6bceda9d1c870458d330201866b81c673a113",
+        "gui/frontend/src/components/agent-stream/canvas-patch-proposal-card.tsx": "2c2c55d8be4b9e34d4206486facf6276d17ae98d07c772def4c348e89731a738"
+      },
       "slug": "canvas-patch-protocol",
       "parent_slug": "thinking-canvas",
       "title": "Patch Protocol",
       "kind": "subsystem",
       "path": "canvas-patch-protocol.md",
       "summary": "Learn how canvas patches are proposed, validated, placed, and applied without overlap.",
-      "order": 12,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/mcpserver/canvas_patch.go",
         "cli/internal/mcpserver/canvas_patch_apply.go",
         "gui/frontend/src/components/agent-stream/canvas-patch-proposal-card.tsx"
       ],
-      "source_hashes": {
-        "cli/internal/mcpserver/canvas_patch.go": "57d0670c818c177fc493e95e9a31867a0a8582e5dd9d0d077ec6fb28bc8834c9",
-        "cli/internal/mcpserver/canvas_patch_apply.go": "3f166aff8c01e556817d7a605ab6bceda9d1c870458d330201866b81c673a113",
-        "gui/frontend/src/components/agent-stream/canvas-patch-proposal-card.tsx": "2c2c55d8be4b9e34d4206486facf6276d17ae98d07c772def4c348e89731a738"
-      },
       "focus_questions": [
         "How are patches applied?",
         "How is node placement kept collision-free?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Patch Protocol",
-          "anchor": "patch-protocol"
+          "anchor": "patch-protocol",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Validation before anything is written",
-          "anchor": "validation-before-anything-is-written"
+          "anchor": "validation-before-anything-is-written",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Idempotent replay with client event IDs",
-          "anchor": "idempotent-replay-with-client-event-ids"
+          "anchor": "idempotent-replay-with-client-event-ids",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Collision-free placement",
-          "anchor": "collision-free-placement"
+          "anchor": "collision-free-placement",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Proposal card and human approval",
-          "anchor": "proposal-card-and-human-approval"
+          "anchor": "proposal-card-and-human-approval",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Edge cases and failure modes",
-          "anchor": "edge-cases-and-failure-modes"
+          "anchor": "edge-cases-and-failure-modes",
+          "level": 2
         }
       ],
-      "tokens_est": 4948
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 12,
+      "tokens_est": 4948,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/canvasapi/acp_discovery.go": "7d646544f0bfd422001ca547328a84b33db35ac463307a7db069b0c73cd87d2a",
+        "cli/internal/canvasacp/antigravity.go": "6e2e98bb0f102b04be32265f659498b23e4fd8810b709cb1451b2e146ac84b76",
+        "cli/internal/canvasacp/claude.go": "eb5f1dc2ef59a110d2063b84c761af910122c83bbeead378e64f49c4fb664c31",
+        "cli/internal/canvasacp/cursor.go": "96a4806ebf28f5b4010cde85067fc3b20a00f83323855d4a73703e4bfc95dbf9",
+        "gui/frontend/src/features/settings/provider-card.tsx": "213a2af175a257591f4e22ec201f387ff3bd04406e92b1e44d18608ce01c4c1b"
+      },
       "slug": "configuring-providers",
       "parent_slug": "thinking-canvas",
       "title": "Configuring Providers",
       "kind": "topic",
       "path": "configuring-providers.md",
       "summary": "Configure ACP providers like Claude, Cursor, and Antigravity and switch models per chat.",
-      "order": 13,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/canvasacp/claude.go",
@@ -852,59 +910,63 @@
         "cli/canvasapi/acp_discovery.go",
         "gui/frontend/src/features/settings/provider-card.tsx"
       ],
-      "source_hashes": {
-        "cli/canvasapi/acp_discovery.go": "7d646544f0bfd422001ca547328a84b33db35ac463307a7db069b0c73cd87d2a",
-        "cli/internal/canvasacp/antigravity.go": "6e2e98bb0f102b04be32265f659498b23e4fd8810b709cb1451b2e146ac84b76",
-        "cli/internal/canvasacp/claude.go": "eb5f1dc2ef59a110d2063b84c761af910122c83bbeead378e64f49c4fb664c31",
-        "cli/internal/canvasacp/cursor.go": "96a4806ebf28f5b4010cde85067fc3b20a00f83323855d4a73703e4bfc95dbf9",
-        "gui/frontend/src/features/settings/provider-card.tsx": "213a2af175a257591f4e22ec201f387ff3bd04406e92b1e44d18608ce01c4c1b"
-      },
       "focus_questions": [
         "Which providers are supported and how are they launched?",
         "Where are provider credentials and model picks stored?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Configuring Providers",
-          "anchor": "configuring-providers"
+          "anchor": "configuring-providers",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Discovery payload and health states",
-          "anchor": "discovery-payload-and-health-states"
+          "anchor": "discovery-payload-and-health-states",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Models, defaults, and per-chat switching",
-          "anchor": "models-defaults-and-per-chat-switching"
+          "anchor": "models-defaults-and-per-chat-switching",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Binaries, credentials, thinking, and edge cases",
-          "anchor": "binaries-credentials-thinking-and-edge-cases"
+          "anchor": "binaries-credentials-thinking-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 4651
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 13,
+      "tokens_est": 4651,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/canvasapi/acp_chat.go": "f43fa57cc0a425bd913586aee7e2c4495cf59ee0a3f3d858f8dab5a83eae0f2a",
+        "cli/canvasapi/acp_chat_stream.go": "255ef2f1e95fee773bced09728d37a05ac2120bdd603e3abb4132060059bce0a",
+        "cli/internal/canvasstore/acpsessions.go": "ce40a9c51ccc22ecac8649b51d0c7627e2cf39f5ab90fade2238d247fa950180",
+        "cli/internal/canvasstore/chat.go": "ddcb370ce36fdd21e40f9111f98f1ed157a136881456f764e8b618fe4a99a444",
+        "gui/frontend/src/lib/api/canvas-chat.ts": "3dbcca83822833c25c6bde222dcb3340675d7273ba39f778ee723a207d56414b"
+      },
       "slug": "chat-streaming-sessions",
       "parent_slug": "thinking-canvas",
       "title": "Chat Streaming Sessions",
       "kind": "subsystem",
       "path": "chat-streaming-sessions.md",
       "summary": "Trace ACP chat sessions from start and streaming to token accounting and transcripts.",
-      "order": 14,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/canvasapi/acp_chat.go",
@@ -913,120 +975,127 @@
         "cli/internal/canvasstore/acpsessions.go",
         "gui/frontend/src/lib/api/canvas-chat.ts"
       ],
-      "source_hashes": {
-        "cli/canvasapi/acp_chat.go": "f43fa57cc0a425bd913586aee7e2c4495cf59ee0a3f3d858f8dab5a83eae0f2a",
-        "cli/canvasapi/acp_chat_stream.go": "255ef2f1e95fee773bced09728d37a05ac2120bdd603e3abb4132060059bce0a",
-        "cli/internal/canvasstore/acpsessions.go": "ce40a9c51ccc22ecac8649b51d0c7627e2cf39f5ab90fade2238d247fa950180",
-        "cli/internal/canvasstore/chat.go": "ddcb370ce36fdd21e40f9111f98f1ed157a136881456f764e8b618fe4a99a444",
-        "gui/frontend/src/lib/api/canvas-chat.ts": "3dbcca83822833c25c6bde222dcb3340675d7273ba39f778ee723a207d56414b"
-      },
       "focus_questions": [
         "How do chat sessions stream agent output?",
         "How are transcripts and tokens stored?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Chat Streaming Sessions",
-          "anchor": "chat-streaming-sessions"
+          "anchor": "chat-streaming-sessions",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Starting, resuming, and closing sessions",
-          "anchor": "starting-resuming-and-closing-sessions"
+          "anchor": "starting-resuming-and-closing-sessions",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Streaming a turn end to end",
-          "anchor": "streaming-a-turn-end-to-end"
+          "anchor": "streaming-a-turn-end-to-end",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Transcripts, titles, and token accounting",
-          "anchor": "transcripts-titles-and-token-accounting"
+          "anchor": "transcripts-titles-and-token-accounting",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Frontend wiring and edge cases",
-          "anchor": "frontend-wiring-and-edge-cases"
+          "anchor": "frontend-wiring-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5664
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 14,
+      "tokens_est": 5664,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
+        "cli/internal/issuestore/store.go": "968baab400f6de44af6a40f33d37a3db14db5b865fd376f1ed3c90a80a884d2c",
+        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8"
+      },
       "slug": "issue-tracking",
       "title": "Issue Tracking",
       "kind": "section",
       "path": "issue-tracking.md",
       "summary": "Track work with SQLite issues, dependencies, claims, history, and git snapshot sync.",
-      "order": 15,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/issuestore/store.go",
         "cli/cmd/fabrik/issue.go",
         "cli/internal/mcpserver/handlers_issue.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
-        "cli/internal/issuestore/store.go": "968baab400f6de44af6a40f33d37a3db14db5b865fd376f1ed3c90a80a884d2c",
-        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8"
-      },
       "focus_questions": [
         "How are issues stored and versioned?",
         "How do dependencies and claims coordinate work?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Issue Tracking",
-          "anchor": "issue-tracking"
+          "anchor": "issue-tracking",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Lifecycle, statuses, and claims",
-          "anchor": "lifecycle-statuses-and-claims"
+          "anchor": "lifecycle-statuses-and-claims",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Dependencies, parents, and readiness",
-          "anchor": "dependencies-parents-and-readiness"
+          "anchor": "dependencies-parents-and-readiness",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Storage, history, filtering, and counts",
-          "anchor": "storage-history-filtering-and-counts"
+          "anchor": "storage-history-filtering-and-counts",
+          "level": 2
         }
       ],
-      "tokens_est": 4883
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 15,
+      "tokens_est": 4883,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
+        "cli/internal/issuestore/store_claim.go": "ddaab245f8c98c497b3ba70f92589229049bb3bb04db6795428fdcbf8526f8b6",
+        "cli/internal/issuestore/store_update.go": "d87d5ce7e71f8646351a9f3f48286b4ff5a741de605eeec689f92be5070aa1dc",
+        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8"
+      },
       "slug": "managing-issues",
       "parent_slug": "issue-tracking",
       "title": "Managing Issues",
       "kind": "topic",
       "path": "managing-issues.md",
       "summary": "Create, claim, note, close, and query ready work from CLI, MCP, or board UI.",
-      "order": 16,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/cmd/fabrik/issue.go",
@@ -1034,63 +1103,67 @@
         "cli/internal/issuestore/store_update.go",
         "cli/internal/mcpserver/handlers_issue.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/issue.go": "e2f6d9a92da88afb0af48378b5fc70ee5efd6c4953c3eb228d1ee3ff91c2fb3a",
-        "cli/internal/issuestore/store_claim.go": "ddaab245f8c98c497b3ba70f92589229049bb3bb04db6795428fdcbf8526f8b6",
-        "cli/internal/issuestore/store_update.go": "d87d5ce7e71f8646351a9f3f48286b4ff5a741de605eeec689f92be5070aa1dc",
-        "cli/internal/mcpserver/handlers_issue.go": "bc679b0891ff25e52a50a77799f331298b8f3018df6503c454bf87ba745db4b8"
-      },
       "focus_questions": [
         "What is the issue lifecycle?",
         "How do I find ready unblocked work?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Managing Issues",
-          "anchor": "managing-issues"
+          "anchor": "managing-issues",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Finding ready work",
-          "anchor": "finding-ready-work"
+          "anchor": "finding-ready-work",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Claiming, releasing, and reclaiming stale work",
-          "anchor": "claiming-releasing-and-reclaiming-stale-work"
+          "anchor": "claiming-releasing-and-reclaiming-stale-work",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Moving, editing, and closing",
-          "anchor": "moving-editing-and-closing"
+          "anchor": "moving-editing-and-closing",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Creating, noting, and linking",
-          "anchor": "creating-noting-and-linking"
+          "anchor": "creating-noting-and-linking",
+          "level": 2
         }
       ],
-      "tokens_est": 4757
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 16,
+      "tokens_est": 4757,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/sync_cmd.go": "3e2a15ce4b0fccbda23e2602325027a7900e638a85a6fa59c583dd6ec1d11359",
+        "cli/internal/issuestore/git_sync.go": "070ecd17d82ba5d3abf89f996439f9c5bbfacb30411f84b270237e8ffb411627",
+        "cli/internal/issuestore/snapshot.go": "0727dabf63b50df55035194cef02fd92ad6d36cc65eac56b13a13ec2225e4305",
+        "cli/internal/issuestore/sync.go": "7119ccdc5b24c5409e1d2115967868d2224c457d859e9739808e8fb5c7faac6b"
+      },
       "slug": "git-issue-sync",
       "parent_slug": "issue-tracking",
       "title": "Git Issue Sync",
       "kind": "subsystem",
       "path": "git-issue-sync.md",
       "summary": "Sync issue snapshots through git for cross-machine collaboration and history replay.",
-      "order": 17,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/issuestore/git_sync.go",
@@ -1098,58 +1171,62 @@
         "cli/internal/issuestore/snapshot.go",
         "cli/cmd/fabrik/sync_cmd.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/sync_cmd.go": "3e2a15ce4b0fccbda23e2602325027a7900e638a85a6fa59c583dd6ec1d11359",
-        "cli/internal/issuestore/git_sync.go": "070ecd17d82ba5d3abf89f996439f9c5bbfacb30411f84b270237e8ffb411627",
-        "cli/internal/issuestore/snapshot.go": "0727dabf63b50df55035194cef02fd92ad6d36cc65eac56b13a13ec2225e4305",
-        "cli/internal/issuestore/sync.go": "7119ccdc5b24c5409e1d2115967868d2224c457d859e9739808e8fb5c7faac6b"
-      },
       "focus_questions": [
         "How does fabrik sync issues via git?",
         "How are snapshots exported and merged?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Git Issue Sync",
-          "anchor": "git-issue-sync"
+          "anchor": "git-issue-sync",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Snapshot export and import",
-          "anchor": "snapshot-export-and-import"
+          "anchor": "snapshot-export-and-import",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Push, pull, and full sync",
-          "anchor": "push-pull-and-full-sync"
+          "anchor": "push-pull-and-full-sync",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Remotes, conflicts, and edge cases",
-          "anchor": "remotes-conflicts-and-edge-cases"
+          "anchor": "remotes-conflicts-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 4534
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 17,
+      "tokens_est": 4534,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/issuestore/format.go": "c23ef403823bcea92bdddc3b14dcc4f0237d04dd4d26a56877ec7e99d03c6492",
+        "gui/frontend/src/features/board/board-model.tsx": "9dd93d86bdd50a2f5929a83a64a165a41dc6807832e0376c626afb66d4a793a9",
+        "gui/frontend/src/features/tasks/task-board.tsx": "d487d114c4d0162b943d744c699eda4498f49a07a462c915121abbe953d140ae",
+        "gui/frontend/src/lib/api/issues-memory.ts": "9b25570a3c865acbd65567f9dda804807a1e6260daee884dceb293a96a7c28ea"
+      },
       "slug": "board-task-interface",
       "parent_slug": "issue-tracking",
       "title": "Board Task Interface",
       "kind": "topic",
       "path": "board-task-interface.md",
       "summary": "Work issues from the Kanban board, task tables, dependencies, and build queue previews.",
-      "order": 18,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/features/board/board-model.tsx",
@@ -1157,129 +1234,137 @@
         "gui/frontend/src/lib/api/issues-memory.ts",
         "cli/internal/issuestore/format.go"
       ],
-      "source_hashes": {
-        "cli/internal/issuestore/format.go": "c23ef403823bcea92bdddc3b14dcc4f0237d04dd4d26a56877ec7e99d03c6492",
-        "gui/frontend/src/features/board/board-model.tsx": "9dd93d86bdd50a2f5929a83a64a165a41dc6807832e0376c626afb66d4a793a9",
-        "gui/frontend/src/features/tasks/task-board.tsx": "d487d114c4d0162b943d744c699eda4498f49a07a462c915121abbe953d140ae",
-        "gui/frontend/src/lib/api/issues-memory.ts": "9b25570a3c865acbd65567f9dda804807a1e6260daee884dceb293a96a7c28ea"
-      },
       "focus_questions": [
         "How do board and task views mutate issues?",
         "How are dependencies visualized and edited?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Board Task Interface",
-          "anchor": "board-task-interface"
+          "anchor": "board-task-interface",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Board lanes, filters, and classification",
-          "anchor": "board-lanes-filters-and-classification"
+          "anchor": "board-lanes-filters-and-classification",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How board and task views mutate issues",
-          "anchor": "how-board-and-task-views-mutate-issues"
+          "anchor": "how-board-and-task-views-mutate-issues",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Dependencies and hierarchy",
-          "anchor": "dependencies-and-hierarchy"
+          "anchor": "dependencies-and-hierarchy",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Build queue previews",
-          "anchor": "build-queue-previews"
+          "anchor": "build-queue-previews",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration and edge cases",
-          "anchor": "configuration-and-edge-cases"
+          "anchor": "configuration-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5744
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 18,
+      "tokens_est": 5744,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/mem.go": "98a535659b024bbeea11ede16c6e4f5496f1ccf41222d8404cf252524c1483f5",
+        "cli/internal/memory/context.go": "966792d15fbe6bca224aa6e31e0960399b0750298003d31152c4d368b0e33d8f",
+        "cli/internal/memory/project.go": "6a6ab4ece9bf22bb20f75c26eb695cdd2bff00d03764685275c7c2cfd04d74ad"
+      },
       "slug": "persistent-memory",
       "title": "Persistent Memory",
       "kind": "section",
       "path": "persistent-memory.md",
       "summary": "Save observations, sessions, and project context with full-text search across machines.",
-      "order": 19,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/memory/context.go",
         "cli/internal/memory/project.go",
         "cli/cmd/fabrik/mem.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/mem.go": "98a535659b024bbeea11ede16c6e4f5496f1ccf41222d8404cf252524c1483f5",
-        "cli/internal/memory/context.go": "966792d15fbe6bca224aa6e31e0960399b0750298003d31152c4d368b0e33d8f",
-        "cli/internal/memory/project.go": "6a6ab4ece9bf22bb20f75c26eb695cdd2bff00d03764685275c7c2cfd04d74ad"
-      },
       "focus_questions": [
         "What is stored in memory versus issues?",
         "How is memory scoped per project?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Persistent Memory",
-          "anchor": "persistent-memory"
+          "anchor": "persistent-memory",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Project scoping and identity",
-          "anchor": "project-scoping-and-identity"
+          "anchor": "project-scoping-and-identity",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Sessions, observations, and search lifecycle",
-          "anchor": "sessions-observations-and-search-lifecycle"
+          "anchor": "sessions-observations-and-search-lifecycle",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Command surface and output modes",
-          "anchor": "command-surface-and-output-modes"
+          "anchor": "command-surface-and-output-modes",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Edge cases and operational limits",
-          "anchor": "edge-cases-and-operational-limits"
+          "anchor": "edge-cases-and-operational-limits",
+          "level": 2
         }
       ],
-      "tokens_est": 4612
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 19,
+      "tokens_est": 4612,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/mem_session.go": "fe3b8db305678907b989dfb2ca43a5f38a1c38f2ce423419329707bf6ca22177",
+        "cli/internal/mcpserver/handlers_mem.go": "240e277f57317909665fa7c71ed8b7680c6eda144f0f33cc6f22f1df9d207bc1",
+        "cli/internal/memory/get.go": "682a5eac65badb950393f9745ccaf6565d87eb3d6116bab2b354339c0684e755",
+        "cli/internal/memory/save.go": "b23657455e60b87ec8185c380cbb14343d77f5ec1f1d2042fe6a2ce72090dbf4"
+      },
       "slug": "saving-recalling-memories",
       "parent_slug": "persistent-memory",
       "title": "Saving Recalling Memories",
       "kind": "topic",
       "path": "saving-recalling-memories.md",
       "summary": "Save decisions, recall context, and carry session handoffs forward with mem commands.",
-      "order": 20,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/memory/save.go",
@@ -1287,58 +1372,62 @@
         "cli/cmd/fabrik/mem_session.go",
         "cli/internal/mcpserver/handlers_mem.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/mem_session.go": "fe3b8db305678907b989dfb2ca43a5f38a1c38f2ce423419329707bf6ca22177",
-        "cli/internal/mcpserver/handlers_mem.go": "240e277f57317909665fa7c71ed8b7680c6eda144f0f33cc6f22f1df9d207bc1",
-        "cli/internal/memory/get.go": "682a5eac65badb950393f9745ccaf6565d87eb3d6116bab2b354339c0684e755",
-        "cli/internal/memory/save.go": "b23657455e60b87ec8185c380cbb14343d77f5ec1f1d2042fe6a2ce72090dbf4"
-      },
       "focus_questions": [
         "How do I save and retrieve memories?",
         "How do session summaries preserve handoffs?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Saving Recalling Memories",
-          "anchor": "saving-recalling-memories"
+          "anchor": "saving-recalling-memories",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Saving observations: kinds, limits, and options",
-          "anchor": "saving-observations-kinds-limits-and-options"
+          "anchor": "saving-observations-kinds-limits-and-options",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Recalling one memory, updating it, and looking around it",
-          "anchor": "recalling-one-memory-updating-it-and-looking-around-it"
+          "anchor": "recalling-one-memory-updating-it-and-looking-around-it",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Session summaries: preserving handoffs across sessions",
-          "anchor": "session-summaries-preserving-handoffs-across-sessions"
+          "anchor": "session-summaries-preserving-handoffs-across-sessions",
+          "level": 2
         }
       ],
-      "tokens_est": 4494
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 20,
+      "tokens_est": 4494,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/memory/context.go": "966792d15fbe6bca224aa6e31e0960399b0750298003d31152c4d368b0e33d8f",
+        "cli/internal/memory/fts.go": "c4faa1f2bdf21577739bb3ffd407fb58441b9f37fd63ab2b609fb893a907b83f",
+        "cli/internal/memory/search.go": "2e5cffc4a3adc91c67252bcbc7d2911a60787458e3b2f11a997910b153bbabc4",
+        "gui/frontend/src/lib/api/issues-memory.ts": "9b25570a3c865acbd65567f9dda804807a1e6260daee884dceb293a96a7c28ea"
+      },
       "slug": "memory-search-context",
       "parent_slug": "persistent-memory",
       "title": "Memory Search Context",
       "kind": "subsystem",
       "path": "memory-search-context.md",
       "summary": "Rank memories with FTS, topics, timelines, and assembled context prompts for agents.",
-      "order": 21,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/memory/search.go",
@@ -1346,114 +1435,122 @@
         "cli/internal/memory/context.go",
         "gui/frontend/src/lib/api/issues-memory.ts"
       ],
-      "source_hashes": {
-        "cli/internal/memory/context.go": "966792d15fbe6bca224aa6e31e0960399b0750298003d31152c4d368b0e33d8f",
-        "cli/internal/memory/fts.go": "c4faa1f2bdf21577739bb3ffd407fb58441b9f37fd63ab2b609fb893a907b83f",
-        "cli/internal/memory/search.go": "2e5cffc4a3adc91c67252bcbc7d2911a60787458e3b2f11a997910b153bbabc4",
-        "gui/frontend/src/lib/api/issues-memory.ts": "9b25570a3c865acbd65567f9dda804807a1e6260daee884dceb293a96a7c28ea"
-      },
       "focus_questions": [
         "How does full-text search rank observations?",
         "How is context assembled for prompts?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Memory Search Context",
-          "anchor": "memory-search-context"
+          "anchor": "memory-search-context",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Full-Text Search and Ranking",
-          "anchor": "full-text-search-and-ranking"
+          "anchor": "full-text-search-and-ranking",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Context Assembly for Agents and Prompts",
-          "anchor": "context-assembly-for-agents-and-prompts"
+          "anchor": "context-assembly-for-agents-and-prompts",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Limits, Validation, and Empty States",
-          "anchor": "limits-validation-and-empty-states"
+          "anchor": "limits-validation-and-empty-states",
+          "level": 2
         }
       ],
-      "tokens_est": 4279
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 21,
+      "tokens_est": 4279,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
+        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
+        "cli/internal/graph/cypher.go": "07b4f2329d6dceb6a4cbdd6425d0d8d26557dc286c4e7579962b818c9cd9ef83"
+      },
       "slug": "code-graph",
       "title": "Code Graph",
       "kind": "section",
       "path": "code-graph.md",
       "summary": "Index symbols, dependencies, and communities to answer architecture questions quickly.",
-      "order": 22,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/graph/build.go",
         "cli/internal/graph/cypher.go",
         "cli/cmd/fabrik/graph.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
-        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
-        "cli/internal/graph/cypher.go": "07b4f2329d6dceb6a4cbdd6425d0d8d26557dc286c4e7579962b818c9cd9ef83"
-      },
       "focus_questions": [
         "What nodes and edges does the graph store?",
         "How do I query the graph from CLI or MCP?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Code Graph",
-          "anchor": "code-graph"
+          "anchor": "code-graph",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "What the graph stores",
-          "anchor": "what-the-graph-stores"
+          "anchor": "what-the-graph-stores",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Querying the graph",
-          "anchor": "querying-the-graph"
+          "anchor": "querying-the-graph",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Build, staleness, and repair",
-          "anchor": "build-staleness-and-repair"
+          "anchor": "build-staleness-and-repair",
+          "level": 2
         }
       ],
-      "tokens_est": 4733
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 22,
+      "tokens_est": 4733,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/graph/context360.go": "43272178f47e0c9a87fc0f901a8f029874c5bbd963936e5a2cf0707db9d1f53b",
+        "cli/internal/mcpserver/handlers_graph.go": "a2520a9a4b35cc3d84206d40bb3f3b91278afcbc2319d945ba1f8a02aec2d55f",
+        "gui/frontend/src/features/lookup/graph-canvas.tsx": "e8a5ac89a9145d74d6bd1b174b4e10695358426dc5eb1a11b94ca8c18f3b88ad",
+        "gui/frontend/src/features/lookup/lookup-columns.tsx": "b400dcb57846cfe1707f57da35838a47faee3fdd4063986ce65641310fe15287"
+      },
       "slug": "exploring-code-graph",
       "parent_slug": "code-graph",
       "title": "Exploring Code Graph",
       "kind": "topic",
       "path": "exploring-code-graph.md",
       "summary": "Browse symbols, lookup tables, and sigma canvases to navigate large codebases visually.",
-      "order": 23,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/features/lookup/graph-canvas.tsx",
@@ -1461,63 +1558,67 @@
         "cli/internal/graph/context360.go",
         "cli/internal/mcpserver/handlers_graph.go"
       ],
-      "source_hashes": {
-        "cli/internal/graph/context360.go": "43272178f47e0c9a87fc0f901a8f029874c5bbd963936e5a2cf0707db9d1f53b",
-        "cli/internal/mcpserver/handlers_graph.go": "a2520a9a4b35cc3d84206d40bb3f3b91278afcbc2319d945ba1f8a02aec2d55f",
-        "gui/frontend/src/features/lookup/graph-canvas.tsx": "e8a5ac89a9145d74d6bd1b174b4e10695358426dc5eb1a11b94ca8c18f3b88ad",
-        "gui/frontend/src/features/lookup/lookup-columns.tsx": "b400dcb57846cfe1707f57da35838a47faee3fdd4063986ce65641310fe15287"
-      },
       "focus_questions": [
         "How do I explore symbols and dependencies?",
         "Which GUI views render graph results?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Exploring Code Graph",
-          "anchor": "exploring-code-graph"
+          "anchor": "exploring-code-graph",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Symbol lookup tables and dependency columns",
-          "anchor": "symbol-lookup-tables-and-dependency-columns"
+          "anchor": "symbol-lookup-tables-and-dependency-columns",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Budgets, trimming, snippets, and query controls",
-          "anchor": "budgets-trimming-snippets-and-query-controls"
+          "anchor": "budgets-trimming-snippets-and-query-controls",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "GUI canvas views and interaction states",
-          "anchor": "gui-canvas-views-and-interaction-states"
+          "anchor": "gui-canvas-views-and-interaction-states",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Empty graphs, stale indexes, and large results",
-          "anchor": "empty-graphs-stale-indexes-and-large-results"
+          "anchor": "empty-graphs-stale-indexes-and-large-results",
+          "level": 2
         }
       ],
-      "tokens_est": 5261
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 23,
+      "tokens_est": 5261,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
+        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
+        "cli/internal/graph/build_index.go": "5efc3c28938782771e73353a161aeb599c9264775cb07fe0473ef7e1fba0e6de",
+        "cli/internal/graph/build_persist.go": "8462c76467006bea1145c4c0b681b8eb507780cca72a46741cd6272ca44d7753"
+      },
       "slug": "graph-build-index",
       "parent_slug": "code-graph",
       "title": "Graph Build Index",
       "kind": "subsystem",
       "path": "graph-build-index.md",
       "summary": "Build, persist, and incrementally update the code graph index from source files.",
-      "order": 24,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/graph/build.go",
@@ -1525,172 +1626,186 @@
         "cli/internal/graph/build_persist.go",
         "cli/cmd/fabrik/graph.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/graph.go": "c344e395910796824c446958900e6a79f9e91c49b5b589e1a8d960e794eb410b",
-        "cli/internal/graph/build.go": "af6d96d17739aec24f8eefbb29cc36341758560a9f2a6914ffa2c51245a2d455",
-        "cli/internal/graph/build_index.go": "5efc3c28938782771e73353a161aeb599c9264775cb07fe0473ef7e1fba0e6de",
-        "cli/internal/graph/build_persist.go": "8462c76467006bea1145c4c0b681b8eb507780cca72a46741cd6272ca44d7753"
-      },
       "focus_questions": [
         "How is the graph built and persisted?",
         "How are incremental rebuilds detected?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Graph Build Index",
-          "anchor": "graph-build-index"
+          "anchor": "graph-build-index",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Incremental rebuild detection",
-          "anchor": "incremental-rebuild-detection"
+          "anchor": "incremental-rebuild-detection",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Persistence details and search index",
-          "anchor": "persistence-details-and-search-index"
+          "anchor": "persistence-details-and-search-index",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Commands, options and maintenance",
-          "anchor": "commands-options-and-maintenance"
+          "anchor": "commands-options-and-maintenance",
+          "level": 2
         }
       ],
-      "tokens_est": 5014
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 24,
+      "tokens_est": 5014,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/graph/community.go": "185a63043fa4db7675493478400070917ca5669fe7ccc69728df05be4f247b6c",
+        "cli/internal/graph/context360.go": "43272178f47e0c9a87fc0f901a8f029874c5bbd963936e5a2cf0707db9d1f53b",
+        "cli/internal/graph/cypher.go": "07b4f2329d6dceb6a4cbdd6425d0d8d26557dc286c4e7579962b818c9cd9ef83"
+      },
       "slug": "context-impact-analysis",
       "parent_slug": "code-graph",
       "title": "Context Impact Analysis",
       "kind": "subsystem",
       "path": "context-impact-analysis.md",
       "summary": "Use context360, communities, and Cypher queries to assess blast radius before changes.",
-      "order": 25,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/graph/context360.go",
         "cli/internal/graph/community.go",
         "cli/internal/graph/cypher.go"
       ],
-      "source_hashes": {
-        "cli/internal/graph/community.go": "185a63043fa4db7675493478400070917ca5669fe7ccc69728df05be4f247b6c",
-        "cli/internal/graph/context360.go": "43272178f47e0c9a87fc0f901a8f029874c5bbd963936e5a2cf0707db9d1f53b",
-        "cli/internal/graph/cypher.go": "07b4f2329d6dceb6a4cbdd6425d0d8d26557dc286c4e7579962b818c9cd9ef83"
-      },
       "focus_questions": [
         "How does context360 assemble relevant code?",
         "How do communities and Cypher reveal impact?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Context Impact Analysis",
-          "anchor": "context-impact-analysis"
+          "anchor": "context-impact-analysis",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Communities: precomputed blast-radius neighbourhoods",
-          "anchor": "communities-precomputed-blast-radius-neighbourhoods"
+          "anchor": "communities-precomputed-blast-radius-neighbourhoods",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Cypher-lite: targeted impact queries",
-          "anchor": "cypher-lite-targeted-impact-queries"
+          "anchor": "cypher-lite-targeted-impact-queries",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Trimming, ranking, and edge cases",
-          "anchor": "trimming-ranking-and-edge-cases"
+          "anchor": "trimming-ranking-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5040
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 25,
+      "tokens_est": 5040,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/wiki.go": "94c5a6ede8f2db04dffb73a9117adab18fad2a0ba4925bf7f04adaea2cdea9a1",
+        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
+        "cli/internal/wiki/config.go": "b69c23eeeaaa670ec4d9ae58a7d30a4e43a2c41a36b0ecf83ef1655887510fbc"
+      },
       "slug": "generated-wiki",
       "title": "Generated Wiki",
       "kind": "section",
       "path": "generated-wiki.md",
       "summary": "Generate numbered topic trees, static sites, and searchable docs from repo facts.",
-      "order": 26,
+      "body_hash": "90d7c7303b87565dbb8f6b561d755478aa2903d815b52e9c5d96ce92109921bd",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/wiki/build.go",
         "cli/internal/wiki/config.go",
         "cli/cmd/fabrik/wiki.go"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/wiki.go": "94c5a6ede8f2db04dffb73a9117adab18fad2a0ba4925bf7f04adaea2cdea9a1",
-        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
-        "cli/internal/wiki/config.go": "b69c23eeeaaa670ec4d9ae58a7d30a4e43a2c41a36b0ecf83ef1655887510fbc"
-      },
-      "body_hash": "90d7c7303b87565dbb8f6b561d755478aa2903d815b52e9c5d96ce92109921bd",
       "focus_questions": [
         "What does a generated wiki contain?",
         "How are outlines derived from repo facts?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Generated Wiki",
-          "anchor": "generated-wiki"
+          "anchor": "generated-wiki",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "What a generated wiki contains",
-          "anchor": "what-a-generated-wiki-contains"
+          "anchor": "what-a-generated-wiki-contains",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration and incremental builds",
-          "anchor": "configuration-and-incremental-builds"
+          "anchor": "configuration-and-incremental-builds",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Reading, listing, searching and serving",
-          "anchor": "reading-listing-searching-and-serving"
+          "anchor": "reading-listing-searching-and-serving",
+          "level": 2
         }
       ],
-      "tokens_est": 5571
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 26,
+      "tokens_est": 5571,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/cmd/fabrik/wiki.go": "94c5a6ede8f2db04dffb73a9117adab18fad2a0ba4925bf7f04adaea2cdea9a1",
+        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
+        "cli/internal/wiki/outline.go": "7a76c33dce9c7b58f2a9ae82c6ab69a89d7deef4eff2d2fd88478011d9cf2363",
+        "gui/frontend/src/features/overview/overview-hero.tsx": "962d4d359587ae5c846cadd4a618cb062501340d2f2428c39dabcdd7d8aeb3a9"
+      },
       "slug": "generating-a-wiki",
       "parent_slug": "generated-wiki",
       "title": "Generating a Wiki",
       "kind": "topic",
       "path": "generating-a-wiki.md",
       "summary": "Run wiki builds, preview the overview site, and publish docs from CLI or GUI.",
-      "order": 27,
+      "body_hash": "af27597675e62d1633c32975f1bc62336024decb830f8d0e5aa2c406358406d3",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/cmd/fabrik/wiki.go",
@@ -1698,59 +1813,64 @@
         "cli/internal/wiki/outline.go",
         "gui/frontend/src/features/overview/overview-hero.tsx"
       ],
-      "source_hashes": {
-        "cli/cmd/fabrik/wiki.go": "94c5a6ede8f2db04dffb73a9117adab18fad2a0ba4925bf7f04adaea2cdea9a1",
-        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
-        "cli/internal/wiki/outline.go": "7a76c33dce9c7b58f2a9ae82c6ab69a89d7deef4eff2d2fd88478011d9cf2363",
-        "gui/frontend/src/features/overview/overview-hero.tsx": "962d4d359587ae5c846cadd4a618cb062501340d2f2428c39dabcdd7d8aeb3a9"
-      },
-      "body_hash": "af27597675e62d1633c32975f1bc62336024decb830f8d0e5aa2c406358406d3",
       "focus_questions": [
         "How do I generate and preview a wiki?",
         "How do I customize the outline and config?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Generating a Wiki",
-          "anchor": "generating-a-wiki"
+          "anchor": "generating-a-wiki",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Generating and previewing the wiki",
-          "anchor": "generating-and-previewing-the-wiki"
+          "anchor": "generating-and-previewing-the-wiki",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Customizing the outline and configuration",
-          "anchor": "customizing-the-outline-and-configuration"
+          "anchor": "customizing-the-outline-and-configuration",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Incremental rebuilds and failure handling",
-          "anchor": "incremental-rebuilds-and-failure-handling"
+          "anchor": "incremental-rebuilds-and-failure-handling",
+          "level": 2
         }
       ],
-      "tokens_est": 5980
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 27,
+      "tokens_est": 5980,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
+        "cli/internal/wiki/facts.go": "f32272a726d9f7652ca78798465e3778cf94185ee84709427a95dae545193a23",
+        "cli/internal/wiki/render.go": "f317bc81c298f5522a457167b78e76a379a6c3509d229dcb1542c76d8a046a48",
+        "cli/internal/wiki/synthesis.go": "30446c5001e4ae581a93c724e954d6373656093c2c31324860bcc3a65cc23850"
+      },
       "slug": "wiki-build-pipeline",
       "parent_slug": "generated-wiki",
       "title": "Wiki Build Pipeline",
       "kind": "subsystem",
       "path": "wiki-build-pipeline.md",
       "summary": "Turn facts, subsystems, and synthesis into validated markdown pages with provenance.",
-      "order": 28,
+      "body_hash": "d2abd8fecea925c20714ab470984fd2d443147c25135280ca9f1dba1deabf4fd",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/wiki/build.go",
@@ -1758,59 +1878,63 @@
         "cli/internal/wiki/synthesis.go",
         "cli/internal/wiki/render.go"
       ],
-      "source_hashes": {
-        "cli/internal/wiki/build.go": "d3a69d1f25645a129eedd1609180b5cbcc2ab160c86781e635f98d86b0d20171",
-        "cli/internal/wiki/facts.go": "f32272a726d9f7652ca78798465e3778cf94185ee84709427a95dae545193a23",
-        "cli/internal/wiki/render.go": "f317bc81c298f5522a457167b78e76a379a6c3509d229dcb1542c76d8a046a48",
-        "cli/internal/wiki/synthesis.go": "30446c5001e4ae581a93c724e954d6373656093c2c31324860bcc3a65cc23850"
-      },
-      "body_hash": "d2abd8fecea925c20714ab470984fd2d443147c25135280ca9f1dba1deabf4fd",
       "focus_questions": [
         "How are facts and subsystems synthesized?",
         "How is provenance tracked for pages?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Wiki Build Pipeline",
-          "anchor": "wiki-build-pipeline"
+          "anchor": "wiki-build-pipeline",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Fact extraction and synthesis",
-          "anchor": "fact-extraction-and-synthesis"
+          "anchor": "fact-extraction-and-synthesis",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Provenance, caching, and incremental rebuilds",
-          "anchor": "provenance-caching-and-incremental-rebuilds"
+          "anchor": "provenance-caching-and-incremental-rebuilds",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Configuration, outputs, and edge cases",
-          "anchor": "configuration-outputs-and-edge-cases"
+          "anchor": "configuration-outputs-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 6371
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 28,
+      "tokens_est": 6371,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "cli/internal/mcpserver/handlers_wiki.go": "4b97f18eb534e85922ad12af92c8fe33d14e1f7f2f965d9b319728c3af64e2a9",
+        "cli/internal/wiki/ask.go": "1b6bc540cb576b845d86a56b89be34c9a6781d15a664f4bc32ff5e86c85cf60a",
+        "cli/internal/wiki/search.go": "bd301bc31b3412bef3617ab348e558f4a74e35b9852b9838dadcc790200cfc3a",
+        "cli/internal/wiki/site.go": "de34279cf761af6a15bb6d8534601e043df4086a9f72d92da1de4047f6093876"
+      },
       "slug": "wiki-site-search",
       "parent_slug": "generated-wiki",
       "title": "Wiki Site Search",
       "kind": "subsystem",
       "path": "wiki-site-search.md",
       "summary": "Serve static wiki sites, search pages, and answer questions with grounded citations.",
-      "order": 29,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "cli/internal/wiki/search.go",
@@ -1818,62 +1942,66 @@
         "cli/internal/wiki/ask.go",
         "cli/internal/mcpserver/handlers_wiki.go"
       ],
-      "source_hashes": {
-        "cli/internal/mcpserver/handlers_wiki.go": "4b97f18eb534e85922ad12af92c8fe33d14e1f7f2f965d9b319728c3af64e2a9",
-        "cli/internal/wiki/ask.go": "1b6bc540cb576b845d86a56b89be34c9a6781d15a664f4bc32ff5e86c85cf60a",
-        "cli/internal/wiki/search.go": "bd301bc31b3412bef3617ab348e558f4a74e35b9852b9838dadcc790200cfc3a",
-        "cli/internal/wiki/site.go": "de34279cf761af6a15bb6d8534601e043df4086a9f72d92da1de4047f6093876"
-      },
       "focus_questions": [
         "How is the static site rendered and served?",
         "How do search and ask return cited answers?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Wiki Site Search",
-          "anchor": "wiki-site-search"
+          "anchor": "wiki-site-search",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Static site rendering and serving",
-          "anchor": "static-site-rendering-and-serving"
+          "anchor": "static-site-rendering-and-serving",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Search: index and hybrid ranking",
-          "anchor": "search-index-and-hybrid-ranking"
+          "anchor": "search-index-and-hybrid-ranking",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Ask: grounded answers with citations",
-          "anchor": "ask-grounded-answers-with-citations"
+          "anchor": "ask-grounded-answers-with-citations",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Interfaces, options and edge cases",
-          "anchor": "interfaces-options-and-edge-cases"
+          "anchor": "interfaces-options-and-edge-cases",
+          "level": 2
         }
       ],
-      "tokens_est": 5038
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 29,
+      "tokens_est": 5038,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
+        "CLAUDE.md": "a5b6de3fb3e74d40e0df2f104735822873a21a76ed360dfee7fb149a7214df6c",
+        "mise.toml": "772df10ddaaca731590fe93cfb1136d1e7c09db58bcdefbb887c957bcbd9645e",
+        "package.json": "1713c5bc13b1741270ca05248d4a19c0a8851e419ccbaed7c30a504c5d22b333"
+      },
       "slug": "development",
       "title": "Development Guide",
       "kind": "development",
       "path": "development.md",
       "summary": "Contribute to Fabrik with mise tasks, Go checks, lint gates, and release versioning.",
-      "order": 30,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "AGENTS.md",
@@ -1881,58 +2009,62 @@
         "mise.toml",
         "package.json"
       ],
-      "source_hashes": {
-        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
-        "CLAUDE.md": "a5b6de3fb3e74d40e0df2f104735822873a21a76ed360dfee7fb149a7214df6c",
-        "mise.toml": "772df10ddaaca731590fe93cfb1136d1e7c09db58bcdefbb887c957bcbd9645e",
-        "package.json": "1713c5bc13b1741270ca05248d4a19c0a8851e419ccbaed7c30a504c5d22b333"
-      },
       "focus_questions": [
         "How do I run tests, vet, and lint?",
         "What workflow governs specs and issues?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Development Guide",
-          "anchor": "development-guide"
+          "anchor": "development-guide",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Running tests, vet, and lint",
-          "anchor": "running-tests-vet-and-lint"
+          "anchor": "running-tests-vet-and-lint",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Spec and issue workflow",
-          "anchor": "spec-and-issue-workflow"
+          "anchor": "spec-and-issue-workflow",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Versioning and release gates",
-          "anchor": "versioning-and-release-gates"
+          "anchor": "versioning-and-release-gates",
+          "level": 2
         }
       ],
-      "tokens_est": 4216
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 30,
+      "tokens_est": 4216,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
+        "cli/cmd/fabrik/check_updatedeps_version.go": "4ba001bd03cb327a61d85f2d56fbd0daad88f8f0a8009b78c105ea8a774719d6",
+        "mise.toml": "772df10ddaaca731590fe93cfb1136d1e7c09db58bcdefbb887c957bcbd9645e",
+        "package.json": "1713c5bc13b1741270ca05248d4a19c0a8851e419ccbaed7c30a504c5d22b333"
+      },
       "slug": "building-testing-releases",
       "parent_slug": "development",
       "title": "Building Testing Releases",
       "kind": "development",
       "path": "building-testing-releases.md",
       "summary": "Build binaries, run Go and frontend checks, and sync versions for releases.",
-      "order": 31,
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "AGENTS.md",
@@ -1940,58 +2072,64 @@
         "package.json",
         "cli/cmd/fabrik/check_updatedeps_version.go"
       ],
-      "source_hashes": {
-        "AGENTS.md": "36bd1144d0cea658c5c2cfacb727140b64726c9d13ae640ef47771126dfe6caa",
-        "cli/cmd/fabrik/check_updatedeps_version.go": "4ba001bd03cb327a61d85f2d56fbd0daad88f8f0a8009b78c105ea8a774719d6",
-        "mise.toml": "772df10ddaaca731590fe93cfb1136d1e7c09db58bcdefbb887c957bcbd9645e",
-        "package.json": "1713c5bc13b1741270ca05248d4a19c0a8851e419ccbaed7c30a504c5d22b333"
-      },
       "focus_questions": [
         "How do I build CLI and GUI artifacts?",
         "How are versions checked and published?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Building Testing Releases",
-          "anchor": "building-testing-releases"
+          "anchor": "building-testing-releases",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Building CLI and GUI artifacts",
-          "anchor": "building-cli-and-gui-artifacts"
+          "anchor": "building-cli-and-gui-artifacts",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Testing and quality gates",
-          "anchor": "testing-and-quality-gates"
+          "anchor": "testing-and-quality-gates",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Versions and release checks",
-          "anchor": "versions-and-release-checks"
+          "anchor": "versions-and-release-checks",
+          "level": 2
         }
       ],
-      "tokens_est": 3791
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 31,
+      "tokens_est": 3791,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "gui/app.go": "0ef9e341334b935e0ad355656bbea090ad693acdd5fd955a589ad2a1d6610bdd",
+        "gui/frontend/src/App.tsx": "5df85b4e27815de8a38cfaf837abc65565b103677c35bf116d5b43249aa04c77",
+        "gui/frontend/src/router.tsx": "5e05d708397764f2d5d72270dc702b1580ea746d6e53151017ad47211bd04683",
+        "gui/main.go": "38a5e52facb035e777069c424d81b9f912fac9c9de830134c46847036d27f7f5",
+        "gui/rpc_chat.go": "8eb71d73345c5df5af1e051870904307a1a372533d9715c5a4cc741c23f71a62"
+      },
       "slug": "desktop-gui-shell",
       "parent_slug": "development",
       "title": "Desktop GUI Shell",
       "kind": "subsystem",
       "path": "desktop-gui-shell.md",
       "summary": "Bridge Wails RPC, terminal sessions, schedulers, and SolidJS screens in the desktop app.",
-      "order": 32,
+      "body_hash": "c234f025276fc46f9ae767d495f4825e1b6f914b6e21bdc13c4f51b99cf48fa3",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/app.go",
@@ -2000,60 +2138,68 @@
         "gui/frontend/src/App.tsx",
         "gui/frontend/src/router.tsx"
       ],
-      "source_hashes": {
-        "gui/app.go": "0ef9e341334b935e0ad355656bbea090ad693acdd5fd955a589ad2a1d6610bdd",
-        "gui/frontend/src/App.tsx": "5df85b4e27815de8a38cfaf837abc65565b103677c35bf116d5b43249aa04c77",
-        "gui/frontend/src/router.tsx": "5e05d708397764f2d5d72270dc702b1580ea746d6e53151017ad47211bd04683",
-        "gui/main.go": "38a5e52facb035e777069c424d81b9f912fac9c9de830134c46847036d27f7f5",
-        "gui/rpc_chat.go": "8eb71d73345c5df5af1e051870904307a1a372533d9715c5a4cc741c23f71a62"
-      },
-      "body_hash": "c234f025276fc46f9ae767d495f4825e1b6f914b6e21bdc13c4f51b99cf48fa3",
       "focus_questions": [
         "How does the GUI call into Go via RPC?",
         "How are scheduler and terminal sessions hosted?"
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Desktop GUI Shell",
-          "anchor": "desktop-gui-shell"
+          "anchor": "desktop-gui-shell",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Chat RPC bridge",
-          "anchor": "chat-rpc-bridge"
+          "anchor": "chat-rpc-bridge",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Scheduler, terminal, and desktop runtime hosting",
-          "anchor": "scheduler-terminal-and-desktop-runtime-hosting"
+          "anchor": "scheduler-terminal-and-desktop-runtime-hosting",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Routing and screens",
-          "anchor": "routing-and-screens"
+          "anchor": "routing-and-screens",
+          "level": 2
         }
       ],
-      "tokens_est": 4128
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 32,
+      "tokens_est": 4128,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "gui/frontend/src/components/ui/action-tooltip/action-tip-button.tsx": "48b234ecf5da87440462b62e02761a3fbf7d1fb73a218978145a74b7a35fa94a",
+        "gui/frontend/src/components/ui/action-tooltip/fast-tip.tsx": "859eb2bb9cd9c94f4bc7e3b882ffaba0e7563980ef5d882c452cb1482722c759",
+        "gui/frontend/src/components/ui/action-tooltip/index.ts": "6c63d9884ce9769b9eb27794be0a05ca0eb05e38aa5ec8475150850b226cad4f",
+        "gui/frontend/src/components/ui/action-tooltip/truncate-tip.tsx": "d2af37f6b350ba17153a75072e7792557376844fca84bf0c3e30c33d184d0bff",
+        "gui/frontend/src/components/ui/action-tooltip/truncate-tooltip.tsx": "b0fbd281b4fbc2157ea2917d3fbb5f17ddd47db457c48541e0561b6423a9a7ee",
+        "gui/frontend/src/components/ui/app-icon.tsx": "51d09faee6dd079927430b00d2c3bc4ebc801d9a26c589f44f924f3f9f1242b9",
+        "gui/frontend/src/components/ui/badge.tsx": "acf3e055e602524d9cb405eb01156f5717b64c1fbcf0fbc661217a7b14bd6db7",
+        "gui/frontend/src/components/ui/button.tsx": "b7f3c8fcebc29f18f5fb08354d92eeea6198bbec758f58abcba719129a9d95c0"
+      },
       "slug": "reusable-ui-kit",
       "parent_slug": "desktop-gui-shell",
       "title": "Reusable UI Kit",
       "kind": "section",
       "path": "reusable-ui-kit.md",
       "summary": "Reader learns the shared primitives for buttons, badges, tooltips and app icons.",
-      "order": 33,
+      "body_hash": "cc4bb6eecfd560ba9b1ea537ce53f1041f373efeae9f44707d00b0cbc92d866e",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/components/ui/action-tooltip/action-tip-button.tsx",
@@ -2065,17 +2211,6 @@
         "gui/frontend/src/components/ui/badge.tsx",
         "gui/frontend/src/components/ui/button.tsx"
       ],
-      "source_hashes": {
-        "gui/frontend/src/components/ui/action-tooltip/action-tip-button.tsx": "48b234ecf5da87440462b62e02761a3fbf7d1fb73a218978145a74b7a35fa94a",
-        "gui/frontend/src/components/ui/action-tooltip/fast-tip.tsx": "859eb2bb9cd9c94f4bc7e3b882ffaba0e7563980ef5d882c452cb1482722c759",
-        "gui/frontend/src/components/ui/action-tooltip/index.ts": "6c63d9884ce9769b9eb27794be0a05ca0eb05e38aa5ec8475150850b226cad4f",
-        "gui/frontend/src/components/ui/action-tooltip/truncate-tip.tsx": "d2af37f6b350ba17153a75072e7792557376844fca84bf0c3e30c33d184d0bff",
-        "gui/frontend/src/components/ui/action-tooltip/truncate-tooltip.tsx": "b0fbd281b4fbc2157ea2917d3fbb5f17ddd47db457c48541e0561b6423a9a7ee",
-        "gui/frontend/src/components/ui/app-icon.tsx": "51d09faee6dd079927430b00d2c3bc4ebc801d9a26c589f44f924f3f9f1242b9",
-        "gui/frontend/src/components/ui/badge.tsx": "acf3e055e602524d9cb405eb01156f5717b64c1fbcf0fbc661217a7b14bd6db7",
-        "gui/frontend/src/components/ui/button.tsx": "b7f3c8fcebc29f18f5fb08354d92eeea6198bbec758f58abcba719129a9d95c0"
-      },
-      "body_hash": "cc4bb6eecfd560ba9b1ea537ce53f1041f373efeae9f44707d00b0cbc92d866e",
       "focus_questions": [
         "When to use fast-tip versus truncate-tip?",
         "How are button and badge variants composed?",
@@ -2083,56 +2218,72 @@
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Reusable UI Kit",
-          "anchor": "reusable-ui-kit"
+          "anchor": "reusable-ui-kit",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Button variants and layout handling",
-          "anchor": "button-variants-and-layout-handling"
+          "anchor": "button-variants-and-layout-handling",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Badge variants and dot affordance",
-          "anchor": "badge-variants-and-dot-affordance"
+          "anchor": "badge-variants-and-dot-affordance",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Tooltip choice: FastTip versus TruncateTip versus gated tooltips",
-          "anchor": "tooltip-choice-fasttip-versus-truncatetip-versus-gated-tooltips"
+          "anchor": "tooltip-choice-fasttip-versus-truncatetip-versus-gated-tooltips",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "App icon theming",
-          "anchor": "app-icon-theming"
+          "anchor": "app-icon-theming",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Edge cases and accessibility",
-          "anchor": "edge-cases-and-accessibility"
+          "anchor": "edge-cases-and-accessibility",
+          "level": 2
         }
       ],
-      "tokens_est": 4986
+      "stale_reasons": [
+        "needs AI update"
+      ],
+      "order": 33,
+      "tokens_est": 4986,
+      "edited": true,
+      "stale": true
     },
     {
+      "source_hashes": {
+        "gui/frontend/src/components/lattice/index.ts": "e49d3b785976b20dfc11d2a5ab8e7e03f6ef3bab4a66afc30b01b42f78a71936",
+        "gui/frontend/src/components/lattice/lattice-builders.ts": "dd1210f3b77870a6a91702b8f503a849586f8c7040e38f8de5eb3fdd9e544a02",
+        "gui/frontend/src/components/lattice/lattice-camera-controller.ts": "11de5f6b89627347288c0677b06bae91922eee29010099557e48a28e51f96236",
+        "gui/frontend/src/components/lattice/lattice-camera.ts": "1a37715d039111845d7438eb248d7e1cd01950a38051082e99c033fdaa8e122d",
+        "gui/frontend/src/components/lattice/lattice-context.tsx": "0ad14e62af9b96a428a177429f933f7102a0101c5c54734e428fa9b54f8e1587",
+        "gui/frontend/src/components/lattice/lattice-dnd.ts": "114e754846df35a024339cdb6855100f6ee2faa893b3af142528a96ee8d4e147",
+        "gui/frontend/src/components/lattice/lattice-drop-ops.ts": "505e7e77edec455edcaf76e59a1073fedea93d5ce5db86cab6ca5670fe5fb67a",
+        "gui/frontend/src/components/lattice/lattice-drop-overlay.tsx": "abfbe84d09241c4f6e42c5009bee848aae2e443efee76244562095dc9478d7e5"
+      },
       "slug": "lattice-layout-system",
       "parent_slug": "desktop-gui-shell",
       "title": "Lattice Layout System",
       "kind": "subsystem",
       "path": "lattice-layout-system.md",
       "summary": "Reader learns how the lattice camera, context, drag-drop and builders render the workspace grid.",
-      "order": 34,
+      "body_hash": "a7b391e65573f9d0162c07f4b34eebf228c04c264f375dea738a94787148b5aa",
       "generator": "acp:opencode/commandcode/meta/muse-spark-1.3-contributor",
       "source_files": [
         "gui/frontend/src/components/lattice/index.ts",
@@ -2144,17 +2295,6 @@
         "gui/frontend/src/components/lattice/lattice-drop-ops.ts",
         "gui/frontend/src/components/lattice/lattice-drop-overlay.tsx"
       ],
-      "source_hashes": {
-        "gui/frontend/src/components/lattice/index.ts": "e49d3b785976b20dfc11d2a5ab8e7e03f6ef3bab4a66afc30b01b42f78a71936",
-        "gui/frontend/src/components/lattice/lattice-builders.ts": "dd1210f3b77870a6a91702b8f503a849586f8c7040e38f8de5eb3fdd9e544a02",
-        "gui/frontend/src/components/lattice/lattice-camera-controller.ts": "11de5f6b89627347288c0677b06bae91922eee29010099557e48a28e51f96236",
-        "gui/frontend/src/components/lattice/lattice-camera.ts": "1a37715d039111845d7438eb248d7e1cd01950a38051082e99c033fdaa8e122d",
-        "gui/frontend/src/components/lattice/lattice-context.tsx": "0ad14e62af9b96a428a177429f933f7102a0101c5c54734e428fa9b54f8e1587",
-        "gui/frontend/src/components/lattice/lattice-dnd.ts": "114e754846df35a024339cdb6855100f6ee2faa893b3af142528a96ee8d4e147",
-        "gui/frontend/src/components/lattice/lattice-drop-ops.ts": "505e7e77edec455edcaf76e59a1073fedea93d5ce5db86cab6ca5670fe5fb67a",
-        "gui/frontend/src/components/lattice/lattice-drop-overlay.tsx": "abfbe84d09241c4f6e42c5009bee848aae2e443efee76244562095dc9478d7e5"
-      },
-      "body_hash": "a7b391e65573f9d0162c07f4b34eebf228c04c264f375dea738a94787148b5aa",
       "focus_questions": [
         "How does the camera controller manage zoom and pan?",
         "How are drops constructed and previewed?",
@@ -2162,37 +2302,39 @@
       ],
       "headings": [
         {
-          "level": 1,
           "title": "Lattice Layout System",
-          "anchor": "lattice-layout-system"
+          "anchor": "lattice-layout-system",
+          "level": 1
         },
         {
-          "level": 2,
           "title": "Overview",
-          "anchor": "overview"
+          "anchor": "overview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "How it works",
-          "anchor": "how-it-works"
+          "anchor": "how-it-works",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Camera, Zoom, and Pan",
-          "anchor": "camera-zoom-and-pan"
+          "anchor": "camera-zoom-and-pan",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Drag-and-Drop, Targets, and Preview",
-          "anchor": "drag-and-drop-targets-and-preview"
+          "anchor": "drag-and-drop-targets-and-preview",
+          "level": 2
         },
         {
-          "level": 2,
           "title": "Builders, Workspace State, and Configuration",
-          "anchor": "builders-workspace-state-and-configuration"
+          "anchor": "builders-workspace-state-and-configuration",
+          "level": 2
         }
       ],
-      "tokens_est": 4853
+      "order": 34,
+      "tokens_est": 4853,
+      "edited": true
     }
   ],
   "capabilities": [
@@ -2309,6 +2451,13 @@
       "source_ref": "gui/frontend/package.json"
     },
     {
+      "name": "Script: typecheck",
+      "category": "task",
+      "description": "tsc --noEmit -p tsconfig.json",
+      "how": "cd gui/frontend \u0026\u0026 bun run typecheck (or npm run typecheck)",
+      "source_ref": "gui/frontend/package.json"
+    },
+    {
       "name": "Go test \u0026 vet (cli)",
       "category": "task",
       "description": "Run Go unit tests and static analysis",
@@ -2379,95 +2528,109 @@
       "source_ref": "mise.toml:51"
     },
     {
+      "name": "Mise task: \"gui:typecheck\"",
+      "category": "task",
+      "description": "mise.toml task",
+      "how": "mise run \"gui:typecheck\"",
+      "source_ref": "mise.toml:56"
+    },
+    {
       "name": "Mise task: \"gui:lint\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:lint\"",
-      "source_ref": "mise.toml:56"
+      "source_ref": "mise.toml:61"
     },
     {
       "name": "Mise task: \"gui:test:frontend\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:test:frontend\"",
-      "source_ref": "mise.toml:61"
+      "source_ref": "mise.toml:66"
     },
     {
       "name": "Mise task: \"gui:vet\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:vet\"",
-      "source_ref": "mise.toml:66"
+      "source_ref": "mise.toml:71"
     },
     {
       "name": "Mise task: \"gui:test:backend\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:test:backend\"",
-      "source_ref": "mise.toml:71"
+      "source_ref": "mise.toml:76"
     },
     {
       "name": "Mise task: \"gui:test\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:test\"",
-      "source_ref": "mise.toml:76"
+      "source_ref": "mise.toml:81"
     },
     {
       "name": "Mise task: \"gui:check\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:check\"",
-      "source_ref": "mise.toml:80"
+      "source_ref": "mise.toml:85"
     },
     {
       "name": "Mise task: \"gui:build\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:build\"",
-      "source_ref": "mise.toml:84"
+      "source_ref": "mise.toml:89"
     },
     {
       "name": "Mise task: \"gui:package\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:package\"",
-      "source_ref": "mise.toml:89"
+      "source_ref": "mise.toml:94"
     },
     {
       "name": "Mise task: \"gui:dev\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"gui:dev\"",
-      "source_ref": "mise.toml:94"
+      "source_ref": "mise.toml:99"
     },
     {
       "name": "Mise task: \"versions:check\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"versions:check\"",
-      "source_ref": "mise.toml:101"
+      "source_ref": "mise.toml:106"
     },
     {
       "name": "Mise task: \"versions:sync\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"versions:sync\"",
-      "source_ref": "mise.toml:105"
+      "source_ref": "mise.toml:110"
     },
     {
       "name": "Mise task: check",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run check",
-      "source_ref": "mise.toml:109"
+      "source_ref": "mise.toml:114"
     },
     {
       "name": "Mise task: \"release:check\"",
       "category": "task",
       "description": "mise.toml task",
       "how": "mise run \"release:check\"",
-      "source_ref": "mise.toml:113"
+      "source_ref": "mise.toml:118"
+    },
+    {
+      "name": "Flow: Auto-Wiki \u0026 GitBook Sync (Custom)",
+      "category": "flow",
+      "description": "Refreshes the code graph, builds incremental wiki/GitBook-style pages, llms.txt, and fuzzy search index, and notifies on completion.",
+      "how": "fabrik flow run auto-wiki-custom",
+      "source_ref": ".fabrik/flows/auto-wiki-custom.yaml"
     },
     {
       "name": "Flow: Fabrik Full Quality Gate",
@@ -2493,79 +2656,79 @@
     {
       "name": "Entry Flow: cluster",
       "category": "entry",
-      "description": "cli-command entry flow (23 steps)",
+      "description": "cli-command entry flow (24 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:board",
-      "source_ref": "cli/cmd/fabrik/canvas.go:290"
+      "source_ref": "cli/cmd/fabrik/canvas.go:289"
     },
     {
       "name": "Entry Flow: link",
       "category": "entry",
-      "description": "cli-command entry flow (15 steps)",
+      "description": "cli-command entry flow (16 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:id",
-      "source_ref": "cli/cmd/fabrik/canvas.go:170"
+      "source_ref": "cli/cmd/fabrik/canvas.go:169"
     },
     {
       "name": "Entry Flow: board",
       "category": "entry",
       "description": "cli-command entry flow (5 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasBoardCmd",
-      "source_ref": "cli/cmd/fabrik/canvas.go:222"
+      "source_ref": "cli/cmd/fabrik/canvas.go:221"
     },
     {
       "name": "Entry Flow: canvas",
       "category": "entry",
-      "description": "cli-command entry flow (52 steps)",
+      "description": "cli-command entry flow (53 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasCmd",
-      "source_ref": "cli/cmd/fabrik/canvas.go:21"
+      "source_ref": "cli/cmd/fabrik/canvas.go:20"
     },
     {
       "name": "Entry Flow: project",
       "category": "entry",
-      "description": "cli-command entry flow (18 steps)",
-      "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasProjectCmd",
-      "source_ref": "cli/cmd/fabrik/canvas.go:108"
-    },
-    {
-      "name": "Entry Flow: list",
-      "category": "entry",
-      "description": "cli-command entry flow (14 steps)",
-      "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasProjectListCmd",
-      "source_ref": "cli/cmd/fabrik/canvas.go:119"
-    },
-    {
-      "name": "Entry Flow: list",
-      "category": "entry",
       "description": "cli-command entry flow (19 steps)",
+      "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasProjectCmd",
+      "source_ref": "cli/cmd/fabrik/canvas.go:107"
+    },
+    {
+      "name": "Entry Flow: list",
+      "category": "entry",
+      "description": "cli-command entry flow (15 steps)",
+      "how": "Starts at sym:cli/cmd/fabrik/canvas.go:newCanvasProjectListCmd",
+      "source_ref": "cli/cmd/fabrik/canvas.go:118"
+    },
+    {
+      "name": "Entry Flow: list",
+      "category": "entry",
+      "description": "cli-command entry flow (20 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:project",
-      "source_ref": "cli/cmd/fabrik/canvas.go:234"
+      "source_ref": "cli/cmd/fabrik/canvas.go:233"
     },
     {
       "name": "Entry Flow: create",
       "category": "entry",
-      "description": "cli-command entry flow (14 steps)",
+      "description": "cli-command entry flow (15 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas.go:title",
-      "source_ref": "cli/cmd/fabrik/canvas.go:145"
+      "source_ref": "cli/cmd/fabrik/canvas.go:144"
     },
     {
       "name": "Entry Flow: compare",
       "category": "entry",
-      "description": "cli-command entry flow (21 steps)",
+      "description": "cli-command entry flow (22 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas_decide.go:a",
       "source_ref": "cli/cmd/fabrik/canvas_decide.go:83"
     },
     {
       "name": "Entry Flow: list",
       "category": "entry",
-      "description": "cli-command entry flow (17 steps)",
+      "description": "cli-command entry flow (34 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas_decide.go:board",
       "source_ref": "cli/cmd/fabrik/canvas_decide.go:31"
     },
     {
       "name": "Entry Flow: upsert",
       "category": "entry",
-      "description": "cli-command entry flow (8 steps)",
+      "description": "cli-command entry flow (10 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas_decide.go:confidence",
-      "source_ref": "cli/cmd/fabrik/canvas_decide.go:271"
+      "source_ref": "cli/cmd/fabrik/canvas_decide.go:276"
     },
     {
       "name": "Entry Flow: branch",
@@ -2591,10 +2754,10 @@
     {
       "name": "Entry Flow: merge",
       "category": "entry",
-      "description": "cli-command entry flow (25 steps)",
+      "description": "cli-command entry flow (26 steps)",
       "how": "Starts at sym:cli/cmd/fabrik/canvas_decide.go:winner",
       "source_ref": "cli/cmd/fabrik/canvas_decide.go:108"
     }
   ],
-  "site_dir": "site"
+  "schema_version": 2
 }

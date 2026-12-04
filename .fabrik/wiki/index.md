@@ -1,22 +1,22 @@
 ---
-wiki_schema: 2
 slug: index
 title: Overview
 kind: index
-generated_at: "2026-11-27T16:31:15Z"
-version: v2.1.0
+generated_at: "2026-12-01T16:40:55Z"
+version: v3.0.0
 git_branch: main
-git_commit: 5e3fb5406fe0c8ae31d5114973dcc0efb458a739
-git_dirty: true
-fabrik_version: 2.1.0
-generator: acp:opencode/commandcode/meta/muse-spark-1.3-contributor
+git_commit: 4d519e68a17c3065946e8e7c1c46aa51127f524d
+fabrik_version: 3.0.0
+generator: deterministic
 source_files:
     - README.md
     - AGENTS.md
     - .fabrik/config.yaml
+wiki_schema: 2
+git_dirty: true
 ---
 
-> **Fabrik Wiki** · Version `v2.1.0` · Git `main@5e3fb54 (dirty)` · Generated `2026-11-27T16:31:15Z` · Generator `acp:opencode/commandcode/meta/muse-spark-1.3-contributor` · [llms.txt](llms.txt)
+> **Fabrik Wiki** · Version `v3.0.0` · Git `main@4d519e6 (dirty)` · Generated `2026-12-01T16:40:55Z` · Generator `deterministic` · [llms.txt](llms.txt)
 
 # Overview
 
@@ -148,3 +148,4 @@ Concurrency and scale favor small, claim-based steps. `issue ready` is the only 
 Non-interactive use requires discipline. File operations in automation use forced non-interactive flags so copy, move, and remove never prompt, remote operations use batch mode so they fail fast instead of hanging, and programmatic callers pass `--json` to every read and mutation. Orchestration reflects the same caution: `fabrik run --auto -p "goals"` performs grill, plan, and build without interaction for unattended operation, `fabrik loop plan` runs only the planning wave for review before building, and `fabrik loop build --max 5` caps build iterations so a misconfigured dependency chain cannot loop indefinitely.
 
 Sources: [README.md:L87-L87](README.md#L87-L87), [README.md:L154-L160](README.md#L154-L160), [AGENTS.md:L20-L36](AGENTS.md#L20-L36), [AGENTS.md:L95-L120](AGENTS.md#L95-L120)
+

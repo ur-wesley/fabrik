@@ -1,6 +1,6 @@
 # fabrik — Full Machine Documentation
 
-Version: v2.1.0 | Git: main@5e3fb54 | Generated: 2026-11-27T17:51:48Z
+Version: v3.0.0 | Git: main@4d519e6 | Generated: 2026-12-01T16:40:55Z
 
 ================================================================================
 FILE: index.md
@@ -136,6 +136,7 @@ Concurrency and scale favor small, claim-based steps. `issue ready` is the only 
 Non-interactive use requires discipline. File operations in automation use forced non-interactive flags so copy, move, and remove never prompt, remote operations use batch mode so they fail fast instead of hanging, and programmatic callers pass `--json` to every read and mutation. Orchestration reflects the same caution: `fabrik run --auto -p "goals"` performs grill, plan, and build without interaction for unattended operation, `fabrik loop plan` runs only the planning wave for review before building, and `fabrik loop build --max 5` caps build iterations so a misconfigured dependency chain cannot loop indefinitely.
 
 Sources: [README.md:L87-L87](README.md#L87-L87), [README.md:L154-L160](README.md#L154-L160), [AGENTS.md:L20-L36](AGENTS.md#L20-L36), [AGENTS.md:L95-L120](AGENTS.md#L95-L120)
+
 
 
 ================================================================================

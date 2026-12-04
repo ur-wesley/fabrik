@@ -1,12 +1,12 @@
 # fabrik
 
-> Fabrik is a pure-Go CLI plus Wails v3 SolidJS desktop app providing SQLite-backed issue tracking, persistent memory, code graph, thinking canvas, and generated wikis with MCP tools for AI agents.
+> One cross-platform AI workflow for **Cursor**, **OpenCode**, **Pi**, **Antigravity**, **Gemini**, and **DeepSeek Harness** — with built-in SQLite stores for **issues**, **persistent memory**, **code graph**, **thinking canvas**, and **workflow blueprints** (`Flows`), all insid...
 >
-> Version: `v2.1.0` | Git: `main@5e3fb54` | Generated: `2026-11-27T17:51:48Z` | Generator: `acp:opencode/commandcode/meta/muse-spark-1.3-contributor`
+> Version: `v3.0.0` | Git: `main@4d519e6` | Generated: `2026-12-01T16:40:55Z` | Generator: `deterministic`
 
 ## Wiki Pages
 
-- [Overview](index.md) (~4506 tokens): Learn what Fabrik does, who it serves, and how its CLI, stores, and desktop app fit together.
+- [Overview](index.md) (~4484 tokens): Learn what Fabrik does, who it serves, and how its CLI, stores, and desktop app fit together.
 - [Getting Started](getting-started.md) (~4233 tokens): Install the CLI, initialize stores, and run your first issue, memory, and graph commands.
 - [Core Concepts](core-concepts.md) (~4358 tokens): Understand issues, memory, graphs, canvas boards, flows, and wikis as one workflow.
 - [System Architecture](architecture.md) (~5106 tokens): See how the Go CLI, SQLite stores, MCP server, and SolidJS GUI compose into one system.
@@ -60,6 +60,7 @@
 - **Script: lint** (`task`): `cd gui/frontend && bun run lint (or npm run lint)` — gui/frontend/package.json
 - **Script: lint:fix** (`task`): `cd gui/frontend && bun run lint:fix (or npm run lint:fix)` — gui/frontend/package.json
 - **Script: preview** (`task`): `cd gui/frontend && bun run preview (or npm run preview)` — gui/frontend/package.json
+- **Script: typecheck** (`task`): `cd gui/frontend && bun run typecheck (or npm run typecheck)` — gui/frontend/package.json
 - **Go test & vet (cli)** (`task`): `cd cli && go test ./... && go vet ./...` — cli/go.mod
 - **Go test & vet (gui)** (`task`): `cd gui && go test ./... && go vet ./...` — gui/go.mod
 - **Mise task: "cli:test"** (`task`): `mise run "cli:test"` — mise.toml:6
@@ -70,10 +71,9 @@
 - **Mise task: "cli:e2e"** (`task`): `mise run "cli:e2e"` — mise.toml:37
 - **Mise task: "cli:check"** (`task`): `mise run "cli:check"` — mise.toml:45
 - **Mise task: "gui:guard"** (`task`): `mise run "gui:guard"` — mise.toml:51
-- **Mise task: "gui:lint"** (`task`): `mise run "gui:lint"` — mise.toml:56
-- **Mise task: "gui:test:frontend"** (`task`): `mise run "gui:test:frontend"` — mise.toml:61
-- **Mise task: "gui:vet"** (`task`): `mise run "gui:vet"` — mise.toml:66
-- **Mise task: "gui:test:backend"** (`task`): `mise run "gui:test:backend"` — mise.toml:71
+- **Mise task: "gui:typecheck"** (`task`): `mise run "gui:typecheck"` — mise.toml:56
+- **Mise task: "gui:lint"** (`task`): `mise run "gui:lint"` — mise.toml:61
+- **Mise task: "gui:test:frontend"** (`task`): `mise run "gui:test:frontend"` — mise.toml:66
 
 ## Machine Artifacts
 
