@@ -152,7 +152,7 @@ export function summarizeQuotaLeftByProvider(
         const used = 100 - pctLeft;
         summaries.push({
           id: 'cursor',
-          name: 'Cursor',
+          name: 'Grok Build',
           supported: true,
           percentLeft: Math.round(pctLeft),
           level: quotaAlertLevel(used),

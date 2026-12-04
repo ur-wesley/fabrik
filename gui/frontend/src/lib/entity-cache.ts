@@ -20,6 +20,8 @@ interface CacheEntry {
 
 const TTL_MS = 60_000;
 const FILE_EXIST_TTL_MS = 30_000;
+const MAX_ENTITY_CACHE_ENTRIES = 250;
+const MAX_FILE_EXISTENCE_ENTRIES = 250;
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<EntityPreview | null>>();
 const fileExistenceCache = new Map<
@@ -28,8 +30,33 @@ const fileExistenceCache = new Map<
 >();
 const fileExistenceInflight = new Map<string, Promise<FileRefsExistenceResult>>();
 
+function lruGet<V>(map: Map<string, V>, key: string): V | undefined {
+  const val = map.get(key);
+  if (val !== undefined) {
+    map.delete(key);
+    map.set(key, val);
+  }
+  return val;
+}
+
+function lruSet<V>(map: Map<string, V>, key: string, val: V, max: number): void {
+  map.delete(key);
+  map.set(key, val);
+  while (map.size > max) {
+    const oldest = map.keys().next();
+    if (oldest.done === true) {
+      break;
+    }
+    map.delete(oldest.value);
+  }
+}
+
 function stale(entry: CacheEntry): boolean {
   return Date.now() - entry.at > TTL_MS;
+}
+
+export function entityCacheSize(): number {
+  return cache.size;
 }
 
 export function invalidateEntityCache(): void {
@@ -54,7 +81,7 @@ export async function filterExistingFileRefs(
   }
   const unique = [...new Set(refs.filter((ref) => ref.trim() !== ''))].toSorted();
   const batchKey = `${repo}\0${unique.join('\n')}`;
-  const hit = fileExistenceCache.get(batchKey);
+  const hit = lruGet(fileExistenceCache, batchKey);
   if (hit !== undefined && Date.now() - hit.at <= FILE_EXIST_TTL_MS) {
     return { existing: hit.existing, verified: true };
   }
@@ -68,7 +95,7 @@ export async function filterExistingFileRefs(
       return { existing: new Set(unique), verified: false };
     }
     const existing = new Set(res.value);
-    fileExistenceCache.set(batchKey, { at: Date.now(), existing });
+    lruSet(fileExistenceCache, batchKey, { at: Date.now(), existing }, MAX_FILE_EXISTENCE_ENTRIES);
     return { existing, verified: true };
   })();
   fileExistenceInflight.set(batchKey, job);
@@ -89,7 +116,7 @@ export async function loadEntityPreview(
   repoPath: string | null,
 ): Promise<EntityPreview | null> {
   const key = previewCacheKey(ref, repoPath);
-  const hit = cache.get(key);
+  const hit = lruGet(cache, key);
   if (hit !== undefined && !stale(hit)) {
     return hit.preview;
   }
@@ -195,7 +222,7 @@ export async function loadEntityPreview(
   const result = await job;
   inflight.delete(key);
   if (result !== null) {
-    cache.set(key, { at: Date.now(), preview: result });
+    lruSet(cache, key, { at: Date.now(), preview: result }, MAX_ENTITY_CACHE_ENTRIES);
   }
   return result;
 }

@@ -202,6 +202,7 @@ export function DiffInspector(props: DiffInspectorProps): JSX.Element {
                 focusedPath={vm.focusedPath()}
                 onSelectFile={vm.scrollToFile}
                 onToggleFocusFile={vm.setFocusedPath}
+                onOpenExternal={local.onOpenInEditor ?? local.onOpenFile}
                 class="w-full border-r-0"
               />
             </Sidebar>

@@ -8,6 +8,7 @@ import type {
 } from '../types/quick-reach';
 
 const SKIP_KINDS = new Set(['url', 'stack', 'delay']);
+const MAX_ICON_CACHE_ENTRIES = 100;
 
 export function shouldLookupNativeIcon(kind: string, target: string): boolean {
   const cleanTarget = target.trim();
@@ -50,9 +51,20 @@ export function createQuickReachIconCache() {
       return;
     }
     setIconDataUrls((prev) => {
-      const next = { ...prev };
+      const next: Record<string, string> = { ...prev };
       for (const [k, v] of entries) {
         next[k] = v;
+      }
+      const keys = Object.keys(next);
+      if (keys.length > MAX_ICON_CACHE_ENTRIES) {
+        const dropCount = keys.length - MAX_ICON_CACHE_ENTRIES;
+        for (let i = 0; i < dropCount; i += 1) {
+          const dropKey = keys[i];
+          if (dropKey !== undefined) {
+            delete next[dropKey];
+            attempted.delete(dropKey);
+          }
+        }
       }
       return next;
     });

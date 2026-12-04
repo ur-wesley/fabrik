@@ -15,6 +15,7 @@ import type {
 } from '../../types/quick-reach';
 import { ExposedPortPills } from '../quick-reach/exposed-port-pills';
 import { QuickReachIcon } from '../quick-reach/quick-reach-icon';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { EmptyState } from '../ui/empty-state';
 import { Input } from '../ui/input';
@@ -267,17 +268,16 @@ export function WorkspaceLauncherLogsTab(props: WorkspaceLauncherLogsTabProps): 
                 <Show
                   when={entry().proc}
                   fallback={
-                    <span class="shrink-0 rounded-pill border border-line bg-panel px-2 py-0.5 text-meta">
+                    <Badge variant="neutral" class="shrink-0">
                       Idle
-                    </span>
+                    </Badge>
                   }
                 >
                   {(p) => (
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="inline-flex shrink-0 items-center gap-1 rounded-pill bg-success-bg px-2 py-0.5 text-code text-success tnum">
-                        <span class="size-1.5 rounded-pill bg-success" aria-hidden="true" />
+                      <Badge variant="success" dot class="shrink-0">
                         PID {p().pid}
-                      </span>
+                      </Badge>
                       <ExposedPortPills ports={p().ports} maxVisible={6} />
                     </div>
                   )}

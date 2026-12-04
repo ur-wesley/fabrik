@@ -14,7 +14,7 @@ import { providerConfigOf, type ProviderId } from './provider-card';
 
 export const PROVIDERS: readonly { readonly id: ProviderId; readonly title: string }[] = [
   { id: 'opencode', title: 'OpenCode' },
-  { id: 'cursor', title: 'Cursor' },
+  { id: 'cursor', title: 'Grok Build' },
   { id: 'antigravity', title: 'Antigravity' },
   { id: 'claude', title: 'Claude Code' },
 ] as const;
@@ -40,7 +40,7 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
   return {
     acp: {
       default_provider: 'opencode',
-      default_agent: 'canvas',
+      default_agent: 'general',
       default_access_mode: 'full',
       timeout_seconds: 120,
       providers: {

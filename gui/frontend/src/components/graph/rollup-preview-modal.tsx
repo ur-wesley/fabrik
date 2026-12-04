@@ -81,7 +81,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
 
   return (
     <form
-      class="flex min-h-0 flex-1 flex-col overflow-hidden bg-base text-fg"
+      class="flex min-h-0 flex-1 flex-col overflow-hidden text-fg"
       onSubmit={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -94,7 +94,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
       >
         <DockedPanelTitle>Roll up Discuss outcome</DockedPanelTitle>
         <DockedPanelDescription>
-          Prüfe die Diskussion und editiere das komprimierte Outcome vor dem Inject.
+          Review the discussion and edit the compressed outcome before injecting.
         </DockedPanelDescription>
       </DockedPanelHeader>
 
@@ -111,7 +111,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
                 when={local.transcript.length > 0}
                 fallback={
                   <li class="rounded-card border border-card-line bg-card px-2.5 py-2 text-body text-muted">
-                    Keine Nachrichten.
+                    No messages yet.
                   </li>
                 }
               >
@@ -156,7 +156,7 @@ export function RollupPreviewContent(props: RollupPreviewPanelProps): JSX.Elemen
                       aria-label="Editable outcome summary"
                       rows={10}
                       class="min-h-40 flex-1"
-                      placeholder="Komprimierte Zusammenfassung…"
+                      placeholder="Compressed summary…"
                     />
                   )}
                 </FormField>

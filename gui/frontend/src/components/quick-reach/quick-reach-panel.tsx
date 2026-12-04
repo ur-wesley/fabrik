@@ -12,6 +12,7 @@ import {
 import { toast } from 'solid-sonner';
 import { createPointerDropBinder, launchQuickReachTarget } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
+import { GlassSurface } from '../ui/glass-surface';
 import {
   FABRIK_FOCUS_QUICK_REACH,
   filterByScope,
@@ -352,10 +353,10 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
       >
         <div ref={setScrollContainerEl} class="relative min-h-0 flex-1 overflow-y-auto p-2">
           <Show when={dropZone.dragActive()}>
-            <div class="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-center gap-1.5 rounded-card border border-dashed border-accent bg-base/95 px-2.5 py-1.5 text-body font-medium text-accent-text shadow-sm">
+            <GlassSurface class="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-center gap-1.5 border-dashed border-accent px-2.5 py-1.5 text-body font-medium text-accent-text">
               <span class="i-mdi-tray-arrow-down size-4 shrink-0" aria-hidden="true" />
               <span>Drop files, .exe apps, folders, or URLs to add</span>
-            </div>
+            </GlassSurface>
           </Show>
           <Show
             when={prefs().panel_tab === 'shortcuts'}

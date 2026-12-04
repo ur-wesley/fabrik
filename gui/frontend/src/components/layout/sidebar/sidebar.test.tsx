@@ -124,6 +124,7 @@ describe('Sidebar unified component', () => {
       );
       expect(sheet).not.toBeNull();
       expect(backdrop).not.toBeNull();
+      expect(sheet?.className).toContain('surface-floating');
       expect(sheet?.className).toContain('transition-[transform,opacity]');
       expect(sheet?.className).toContain('translate-x-0');
 

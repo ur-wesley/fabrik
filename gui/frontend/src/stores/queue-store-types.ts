@@ -11,6 +11,7 @@ export interface QueueStoreState {
   readonly boardId: () => string | null;
   readonly paused: () => boolean;
   readonly jobs: () => readonly CanvasQueueJob[];
+  readonly runningByRepo: () => Readonly<Record<string, number>>;
   readonly loading: () => boolean;
   readonly error: () => string | null;
   readonly activeJob: () => CanvasQueueJob | null;
@@ -29,7 +30,7 @@ export interface QueueStoreState {
 
 export interface QueueStoreActions {
   readonly setBoardId: (boardID: string | null) => void;
-  readonly refresh: (boardID: string) => Promise<void>;
+  readonly refresh: (boardID: string, repoPath?: string | null) => Promise<void>;
   readonly scheduleRefresh: (boardID: string) => void;
   readonly clearLiveForBoardSwitch: () => void;
   readonly enqueue: (boardID: string, input: Partial<CanvasQueueJobInput>) => Promise<boolean>;

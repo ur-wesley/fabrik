@@ -1,8 +1,15 @@
-import { describe, expect, test } from 'bun:test';
+import { QueryClientProvider } from '@tanstack/solid-query';
+import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import type { CanvasImproveItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { AppProvider } from '../../context/app-context';
+import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import { ImproveDetailPane } from './improve-detail-pane';
 import { ImproveList } from './improve-list';
+import { ImproveView } from './improve-view';
 
 function sampleItem(overrides: Partial<CanvasImproveItem> = {}): CanvasImproveItem {
   return {
@@ -191,6 +198,114 @@ describe('ImproveDetailPane', () => {
       expect(host.textContent).not.toContain('Adopt as root node');
     } finally {
       dispose();
+    }
+  });
+
+  test('clicking file:line opens target file location via onOpenFile', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let openedFile = '';
+    const dispose = render(
+      () => (
+        <ImproveDetailPane
+          selected={sampleItem({ file_path: 'src/a.ts', line_start: 10, line_end: 12 })}
+          actingId={null}
+          onImport={() => undefined}
+          onDismiss={() => undefined}
+          onDelete={() => undefined}
+          onUndoDismiss={() => undefined}
+          onOpenInGraph={() => undefined}
+          onOpenWorkbenchFiles={() => undefined}
+          onOpenFile={(fileRef) => {
+            openedFile = fileRef;
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const linkBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('src/a.ts:10-12'),
+      );
+      expect(linkBtn).toBeDefined();
+      linkBtn?.click();
+      expect(openedFile).toBe('src/a.ts:10');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});
+
+describe('ImproveView', () => {
+  test('maintains an unbroken flex min-h-0 overflow chain from root to scrollable list', async () => {
+    const spy = spyOn(api, 'canvasListImproveItems').mockImplementation(() =>
+      okAsync([sampleItem()]),
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={queryClient}>
+          <AppProvider>
+            <ImproveView boardId="cb-1" repoPath="/repo" />
+          </AppProvider>
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      const splitPane = host.querySelector('[data-testid="resizable-split-pane"]');
+      expect(splitPane).not.toBeNull();
+
+      const splitWrapper = splitPane?.parentElement ?? null;
+      expect(splitWrapper).not.toBeNull();
+      const splitWrapperClasses = splitWrapper?.className.split(/\s+/) ?? [];
+      expect(splitWrapperClasses).toContain('flex');
+      expect(splitWrapperClasses).toContain('flex-col');
+      expect(splitWrapperClasses).toContain('min-h-0');
+      expect(splitWrapperClasses).toContain('flex-1');
+      expect(splitWrapperClasses).toContain('overflow-hidden');
+
+      const listEl = host.querySelector('ul[aria-label="Improve suggestions"]');
+      expect(listEl).not.toBeNull();
+      const scrollBox = listEl?.parentElement ?? null;
+      expect(scrollBox).not.toBeNull();
+      const scrollBoxClasses = scrollBox?.className.split(/\s+/) ?? [];
+      expect(scrollBoxClasses).toContain('overflow-y-auto');
+      expect(scrollBoxClasses).toContain('min-h-0');
+      expect(scrollBoxClasses).toContain('flex-1');
+
+      const rootEl = host.firstElementChild;
+      expect(rootEl).not.toBeNull();
+
+      let cursor: Element | null = scrollBox;
+      while (cursor !== null) {
+        const classes = cursor.className.split(/\s+/);
+        if (cursor !== scrollBox) {
+          expect(classes).toContain('flex');
+          expect(classes).toContain('min-h-0');
+        }
+        if (cursor === rootEl) break;
+        cursor = cursor.parentElement;
+      }
+      expect(cursor).toBe(rootEl);
+
+      const detailPane = host.querySelector('section[aria-label="Improve detail"]');
+      expect(detailPane).not.toBeNull();
+      const detailClasses = detailPane?.className.split(/\s+/) ?? [];
+      expect(detailClasses).toContain('flex');
+      expect(detailClasses).toContain('flex-col');
+      expect(detailClasses).toContain('min-h-0');
+      expect(detailClasses).toContain('flex-1');
+      expect(detailClasses).toContain('overflow-hidden');
+    } finally {
+      dispose();
+      host.remove();
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.canvas.improve('cb-1') });
     }
   });
 });

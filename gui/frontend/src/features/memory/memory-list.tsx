@@ -3,6 +3,7 @@ import { createInfiniteScroll } from './memory-infinite-scroll';
 import { MemoryObservationTable } from './memory-observation-table';
 import { Button } from '../../components/ui/button';
 import { api } from '../../lib/api';
+import { fetchMemoryPage } from '../../lib/queries';
 import type { MemKindCount, Observation } from '../../types/memory';
 import { toast } from 'solid-sonner';
 import { EmptyState } from '../../components/ui/empty-state';
@@ -95,6 +96,26 @@ export function MemoryList(props: MemoryListProps): JSX.Element {
         }
         return [...res.value];
       }
+      if (page === 0) {
+        try {
+          const data = await fetchMemoryPage(props.repo, {
+            limit: PAGE,
+            offset: 0,
+            project: props.project,
+            kind,
+          });
+          props.onPageMeta({
+            total: data.total,
+            sessionCount: data.session_count,
+            kinds: data.kinds,
+          });
+          return [...data.observations];
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          toast.error('Memory load failed: '.concat(message));
+          throw err instanceof Error ? err : new Error(message);
+        }
+      }
       const res = await api.listMemory(props.repo, {
         limit: PAGE,
         offset: page * PAGE,
@@ -104,13 +125,6 @@ export function MemoryList(props: MemoryListProps): JSX.Element {
       if (res.isErr()) {
         toast.error('Memory load failed: '.concat(res.error.message));
         throw new Error(res.error.message);
-      }
-      if (page === 0) {
-        props.onPageMeta({
-          total: res.value.total,
-          sessionCount: res.value.session_count,
-          kinds: res.value.kinds,
-        });
       }
       return [...res.value.observations];
     },

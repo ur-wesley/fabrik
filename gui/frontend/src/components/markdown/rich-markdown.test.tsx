@@ -22,7 +22,6 @@ function makeAppContextStub(): AppContextValue {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: false,
     screen: 'graph',
     settingsSection: 'workspace',

@@ -47,7 +47,39 @@ export interface UnkernelRunnerAdapter {
   }) => Promise<UnkernelVmLike>;
 }
 
+const MAX_UNKERNEL_MEMORY_MIB = 1024;
+const MIN_UNKERNEL_MEMORY_MIB = 64;
+const UNKERNEL_EXEC_TIMEOUT_MS = 120_000;
+
 let listenerInstalled = false;
+let offSandboxExec: (() => void) | null = null;
+let unkernelQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueUnkernelTask<T>(fn: () => Promise<T>): Promise<T> {
+  const next = unkernelQueue.then(fn, fn);
+  unkernelQueue = next.catch(() => undefined);
+  return next;
+}
+
+export function clampUnkernelMemoryMiB(raw: unknown): number {
+  const num = Number(raw ?? 512);
+  if (!Number.isFinite(num) || num <= 0) {
+    return 512;
+  }
+  return Math.min(MAX_UNKERNEL_MEMORY_MIB, Math.max(MIN_UNKERNEL_MEMORY_MIB, Math.round(num)));
+}
+
+export function uninstallUnkernelSandboxListener(): void {
+  if (offSandboxExec !== null) {
+    try {
+      offSandboxExec();
+    } catch {
+      /* ignore */
+    }
+    offSandboxExec = null;
+  }
+  listenerInstalled = false;
+}
 
 async function loadDefaultUnkernelAdapter(): Promise<UnkernelRunnerAdapter> {
   const mod = await import('unkernel');
@@ -108,7 +140,7 @@ export function unwrapSandboxExecPayload(raw: unknown): SandboxExecPayload | nul
   return isSandboxExecPayload(candidate) ? candidate : null;
 }
 
-export async function runUnkernelStep(
+async function executeUnkernelStep(
   payload: SandboxExecPayload,
   loadAdapter: () => Promise<UnkernelRunnerAdapter> = loadDefaultUnkernelAdapter,
 ): Promise<SandboxExecResult> {
@@ -130,15 +162,26 @@ export async function runUnkernelStep(
         };
       }
     }
-    const rawMem = Number(payload.config?.memory_mib ?? 512);
-    const memoryMiB = Number.isFinite(rawMem) && rawMem > 0 ? rawMem : 512;
+    const memoryMiB = clampUnkernelMemoryMiB(payload.config?.memory_mib);
     const hasFiles = payload.files !== undefined && Object.keys(payload.files).length > 0;
     vm = await adapter.bootKernel({ memoryMiB, files: payload.files });
-    const execRes = await vm.exec(
+    const bootedVm = vm;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const execPromise = bootedVm.exec(
       'sh',
       ['-c', command],
       hasFiles ? { cwd: '/workspace' } : undefined,
     );
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeoutId = globalThis.setTimeout(() => {
+        reject(new Error(`unkernel step timed out after ${UNKERNEL_EXEC_TIMEOUT_MS}ms`));
+      }, UNKERNEL_EXEC_TIMEOUT_MS);
+    });
+    const execRes = await Promise.race([execPromise, timeoutPromise]).finally(() => {
+      if (timeoutId !== undefined) {
+        globalThis.clearTimeout(timeoutId);
+      }
+    });
     return {
       run_id: payload.run_id,
       step_id: payload.step_id,
@@ -167,23 +210,29 @@ export async function runUnkernelStep(
   }
 }
 
+export function runUnkernelStep(
+  payload: SandboxExecPayload,
+  loadAdapter: () => Promise<UnkernelRunnerAdapter> = loadDefaultUnkernelAdapter,
+): Promise<SandboxExecResult> {
+  return enqueueUnkernelTask(() => executeUnkernelStep(payload, loadAdapter));
+}
+
 export function installUnkernelSandboxListener(): void {
   if (listenerInstalled) {
     return;
   }
   try {
-    void Events.On(FLOW_EVENT_SANDBOX_EXEC, (event) => {
+    offSandboxExec = Events.On(FLOW_EVENT_SANDBOX_EXEC, (event) => {
       const payload = unwrapSandboxExecPayload(event.data);
       if (payload === null) {
         return;
       }
-      void (async () => {
-        const result = await runUnkernelStep(payload);
+      void runUnkernelStep(payload).then(async (result) => {
         const res = await api.canvasCompleteSandboxStep(result);
         if (res.isErr()) {
           // backend may be unavailable in dev without Wails
         }
-      })();
+      });
     });
     listenerInstalled = true;
   } catch {

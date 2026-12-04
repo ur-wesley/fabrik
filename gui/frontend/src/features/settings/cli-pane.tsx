@@ -40,7 +40,7 @@ const INSTALL_SNIPPETS: readonly {
   },
   {
     label: 'MCP stdio config (mcpServers)',
-    hint: 'For Cursor / Claude / Antigravity / Gemini / Pi',
+    hint: 'For Grok Build (Cursor) / Claude / Antigravity / Gemini / Pi',
     cmd: MCP_CONFIG_SNIPPET,
   },
   {

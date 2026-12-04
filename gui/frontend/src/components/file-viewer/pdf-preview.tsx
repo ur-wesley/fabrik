@@ -82,14 +82,24 @@ function PdfPageTile(props: {
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisible(true);
+        const isIntersecting = entries.some((e) => e.isIntersecting);
+        setVisible(isIntersecting);
+        if (!isIntersecting && canvasEl !== undefined) {
+          // Release WebView2 2D canvas backing texture when off-screen.
+          canvasEl.width = 0;
+          canvasEl.height = 0;
         }
       },
-      { root: props.scrollRoot ?? null, rootMargin: '360px 0px' },
+      { root: props.scrollRoot ?? null, rootMargin: '800px 0px' },
     );
     observer.observe(hostEl);
-    onCleanup(() => observer.disconnect());
+    onCleanup(() => {
+      observer.disconnect();
+      if (canvasEl !== undefined) {
+        canvasEl.width = 0;
+        canvasEl.height = 0;
+      }
+    });
   });
 
   createEffect(() => {
@@ -187,7 +197,7 @@ function PdfPageTile(props: {
           class="block rounded-control"
         />
       </Show>
-      <span class="tnum pointer-events-none absolute right-2 bottom-1.5 rounded-control bg-panel/85 px-1.5 py-0.5 text-code text-muted">
+      <span class="tnum pointer-events-none absolute right-2 bottom-1.5 rounded-control border border-line bg-panel px-1.5 py-0.5 text-code text-muted">
         {props.pageNumber}
       </span>
     </div>

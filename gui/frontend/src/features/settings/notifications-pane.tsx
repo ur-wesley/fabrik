@@ -1,11 +1,12 @@
-import { For, type JSX } from 'solid-js';
+import { For, Show, createResource, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { SelectField, type SelectFieldOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
-import { api } from '../../lib/api';
+import { api, type DesktopOSNotificationStatus } from '../../lib/api';
 import { CALM_SOUND_PRESETS, isCalmSoundId, playCalmSound } from '../../lib/calm-sounds';
 import {
   ALERT_EVENT_META,
@@ -21,9 +22,40 @@ const PRESET_OPTIONS: readonly SelectFieldOption[] = CALM_SOUND_PRESETS.map((pre
 
 const PRESET_KEYWORDS = CALM_SOUND_PRESETS.map((preset) => preset.label).join(' ');
 
+function statusBadgeMeta(status: DesktopOSNotificationStatus | null | undefined): {
+  readonly variant: BadgeVariant;
+  readonly label: string;
+} {
+  if (status === null || status === undefined) {
+    return { variant: 'neutral', label: 'Checking…' };
+  }
+  if (!status.available) {
+    return { variant: 'neutral', label: 'Preview mode' };
+  }
+  if (status.muted_by_os) {
+    return { variant: 'warning', label: 'Muted in OS' };
+  }
+  if (!status.authorized) {
+    return { variant: 'warning', label: 'Permission needed' };
+  }
+  return { variant: 'success', label: 'Ready' };
+}
+
+function handleOpenOSSettings(): void {
+  void api.openOSNotificationSettings().then((res) => {
+    if (res.isErr()) {
+      toast.error(`Could not open OS settings: ${res.error.message}`);
+    }
+  });
+}
+
 export function NotificationsPane(): JSX.Element {
   const store = useNotificationPrefs();
   const prefs = (): ReturnType<typeof store.prefs> => store.prefs();
+  const [osStatus, { refetch: refetchOSStatus }] = createResource(async () => {
+    const res = await api.getOSNotificationStatus();
+    return res.isOk() ? res.value : null;
+  });
 
   const handleVolumeInput = (raw: string): void => {
     const pct = Number(raw);
@@ -41,6 +73,21 @@ export function NotificationsPane(): JSX.Element {
     playCalmSound(preset, prefs().volume);
   };
 
+  const handleRequestPermission = (): void => {
+    void api.requestOSNotificationPermission().then((res) => {
+      void refetchOSStatus();
+      if (res.isErr()) {
+        toast.error(`Permission check failed: ${res.error.message}`);
+        return;
+      }
+      if (res.value.authorized) {
+        toast.success('OS notification permission granted');
+      } else {
+        toast.message(res.value.detail || 'Permission not granted yet');
+      }
+    });
+  };
+
   const testDesktopNotification = (): void => {
     void api
       .notifyOS({
@@ -48,15 +95,24 @@ export function NotificationsPane(): JSX.Element {
         title: 'Fabrik alerts ready',
         subtitle: 'Sounds & Alerts',
         body: 'Desktop notifications will appear when Fabrik is in the background.',
+        source: 'chat',
         screen: 'chats',
         silent: prefs().soundsEnabled,
       })
-      .then((res) => {
+      .then(async (res) => {
+        const refreshed = await refetchOSStatus();
+        const latestStatus = refreshed ?? osStatus();
         if (res.isOk() && res.value) {
           if (prefs().soundsEnabled) {
             playCalmSound('soft-chime', prefs().volume);
           }
-          toast.success('Test notification sent');
+          if (latestStatus?.muted_by_os === true) {
+            toast.warning(
+              'Test sent, but Windows notifications are muted for Fabrik — open OS settings to enable banners.',
+            );
+          } else {
+            toast.success('Test notification sent');
+          }
         } else if (res.isOk()) {
           toast.message('Desktop notifications require the live Wails runtime');
         } else {
@@ -64,6 +120,9 @@ export function NotificationsPane(): JSX.Element {
         }
       });
   };
+
+  const badgeInfo = (): { readonly variant: BadgeVariant; readonly label: string } =>
+    statusBadgeMeta(osStatus());
 
   return (
     <section data-testid="settings-notifications">
@@ -156,6 +215,36 @@ export function NotificationsPane(): JSX.Element {
               onChange={(next) => store.setOsNotificationsEnabled(next)}
               aria-label="Toggle desktop notifications"
             />
+          </div>
+        </SettingRow>
+
+        <SettingRow
+          label="System status"
+          hint={
+            osStatus()?.detail ||
+            'Native OS toast readiness, permissions, and Focus/Action Center status'
+          }
+          searchKeywords="os permission system status action center windows macos linux"
+        >
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <Show when={osStatus()?.can_request_auth === true && osStatus()?.authorized === false}>
+              <Button type="button" variant="outline" size="sm" onClick={handleRequestPermission}>
+                Request permission
+              </Button>
+            </Show>
+            <Show
+              when={
+                osStatus()?.available === true &&
+                (osStatus()?.platform === 'windows' || osStatus()?.platform === 'darwin')
+              }
+            >
+              <Button type="button" variant="outline" size="sm" onClick={handleOpenOSSettings}>
+                OS settings
+              </Button>
+            </Show>
+            <Badge variant={badgeInfo().variant} dot data-testid="os-notification-status-badge">
+              {badgeInfo().label}
+            </Badge>
           </div>
         </SettingRow>
 

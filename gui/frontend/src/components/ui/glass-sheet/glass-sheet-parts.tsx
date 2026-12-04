@@ -1,12 +1,15 @@
 import { type JSX, Show, splitProps } from 'solid-js';
 import { cn } from '../../../lib/utils';
 import { FormField } from '../form-field';
+import { glassSurfaceClass } from '../glass-surface';
 
-export const glassSheetPopoverClass =
-  'surface-floating z-50 w-80 max-w-[min(20rem,92vw)] rounded-floating border border-line p-3 text-fg shadow-lg outline-hidden';
+export const glassSheetPopoverClass = glassSurfaceClass({
+  class: 'z-50 w-80 max-w-[min(20rem,92vw)] p-3 text-fg outline-hidden',
+});
 
-export const glassSheetHintClass =
-  'surface-floating z-50 w-72 max-w-[min(18rem,92vw)] rounded-floating border border-line p-2.5 text-fg shadow-lg';
+export const glassSheetHintClass = glassSurfaceClass({
+  class: 'z-50 w-72 max-w-[min(18rem,92vw)] p-2.5 text-fg',
+});
 
 export interface GlassSheetMetaProps {
   readonly iconClass?: string;

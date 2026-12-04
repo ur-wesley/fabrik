@@ -183,6 +183,11 @@ export interface ChatMCPStatus {
 export type ChatMessage = canvasstore$0.ChatMessage;
 
 /**
+ * ChatQueueItem is one not-yet-sent message queued for a chat session.
+ */
+export type ChatQueueItem = canvasstore$0.ChatQueueItem;
+
+/**
  * ChatSendOut is the result of one chat send: the persisted session, the
  * streamed events and the reply texts.
  */

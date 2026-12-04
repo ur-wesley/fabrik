@@ -205,6 +205,8 @@ export interface CommandPaletteProps {
   readonly onToggleTerminal?: () => void;
   readonly onNewTerminalTab?: () => void;
   readonly onSplitTerminal?: () => void;
+  readonly onSplitTerminalDown?: () => void;
+  readonly onCloseTerminalPane?: () => void;
   readonly onMaximizeTerminal?: () => void;
   readonly onToggleRightSidebar?: () => void;
   readonly onOpenRightTab?: (tab: WorkbenchTab) => void;

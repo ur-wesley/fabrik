@@ -116,8 +116,8 @@ export function useLookupController() {
   const repo = () => state.currentRepo ?? '';
   const query = () => state.searchQuery.trim();
 
-  const fetchStatus = async (r: string): Promise<void> => {
-    machines.statusMachine.send({ type: 'LOAD', input: r });
+  const fetchStatus = async (r: string, fresh = true): Promise<void> => {
+    machines.statusMachine.send({ type: 'LOAD', input: { repoPath: r, fresh } });
     await machines.statusMachine.tryWaitFor(
       (snap) => snap.status !== 'loading' && snap.status !== 'revalidating',
     );
@@ -180,7 +180,7 @@ export function useLookupController() {
     ops.clearInspect();
     setCheckInfo(null);
     if (r !== '') {
-      void fetchStatus(r);
+      void fetchStatus(r, false);
     }
   });
 

@@ -2,6 +2,7 @@ import { type JSX, Show } from 'solid-js';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { SectionLabel } from '../../components/ui/section-label';
 
 export type CanvasViewMode = 'clusters' | 'cluster' | 'full';
@@ -96,7 +97,7 @@ export function GraphCanvasOverlays(props: {
 }): JSX.Element {
   return (
     <>
-      <div class="surface-floating pointer-events-auto absolute top-2 right-2 flex items-center gap-0.5 rounded-floating px-1 py-1">
+      <GlassSurface class="pointer-events-auto absolute top-2 right-2 flex items-center gap-0.5 px-1 py-1">
         <FastTip label="Zoom in">
           <Button
             variant="ghost"
@@ -143,8 +144,8 @@ export function GraphCanvasOverlays(props: {
             <span class="i-mdi-fit-to-screen-outline size-4" aria-hidden="true" />
           </Button>
         </FastTip>
-      </div>
-      <div class="surface-floating pointer-events-none absolute bottom-2 left-2 flex max-w-[75%] items-center gap-1.5 rounded-floating px-2 py-1 text-body">
+      </GlassSurface>
+      <GlassSurface class="pointer-events-none absolute bottom-2 left-2 flex max-w-[75%] items-center gap-1.5 px-2 py-1 text-body">
         <Show
           when={props.hoveredInfo}
           fallback={
@@ -165,7 +166,7 @@ export function GraphCanvasOverlays(props: {
             </>
           )}
         </Show>
-      </div>
+      </GlassSurface>
     </>
   );
 }

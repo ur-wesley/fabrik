@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { GitDiffSnapshot } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { api } from '../../lib/api';
+import { writeClipboardText } from '../../lib/clipboard';
 import { trackSignals } from '../../lib/utils';
 import {
   createAsyncDecisionPreset,
@@ -32,7 +33,7 @@ export async function copyClipboard(text: string, label: string): Promise<void> 
     return;
   }
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboardText(text);
     toast.success(`${label} copied`);
   } catch {
     toast.error('Copy failed');
@@ -246,7 +247,20 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
       oldContent: res.value.old_content,
       newContent: res.value.new_content,
     };
-    setLoadedPairs((prev) => ({ ...prev, [path]: pair }));
+    setLoadedPairs((prev) => {
+      const next: Record<string, LoadedFilePair> = { ...prev, [path]: pair };
+      const keys = Object.keys(next);
+      if (keys.length > 20) {
+        const dropCount = keys.length - 20;
+        for (let i = 0; i < dropCount; i += 1) {
+          const dropKey = keys[i];
+          if (dropKey !== undefined && dropKey !== path) {
+            delete next[dropKey];
+          }
+        }
+      }
+      return next;
+    });
     return pair;
   };
 

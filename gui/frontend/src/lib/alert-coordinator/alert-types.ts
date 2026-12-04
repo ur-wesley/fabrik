@@ -9,7 +9,9 @@ import type { AlertEventKind, NotificationPrefs } from '../../stores/notificatio
 import type { QueueUpdatedPayload } from '../../stores/queue-live-events';
 
 export const EVENT_QUEUE_UPDATED = 'canvas-queue-updated';
+export const EVENT_FLOW_NOTIFY = 'flow-notify';
 export const EVENT_NOTIFICATION_CLICKED = 'fabrik-notification-clicked';
+export const EVENT_WINDOW_FOCUS_CHANGED = 'desktop:window-focus-changed';
 
 export type CanvasQueueUpdatedPayload = QueueUpdatedPayload & {
   readonly board_id: string;
@@ -29,10 +31,32 @@ export interface FlowUpdatedAlertPayload {
   readonly node_id?: string;
 }
 
+export interface FlowNotifyAlertPayload {
+  readonly run_id: string;
+  readonly node_id: string;
+  readonly title: string;
+  readonly message: string;
+  readonly level?: string;
+  readonly repo_path?: string;
+}
+
+export interface WindowFocusPayload {
+  readonly focused: boolean;
+}
+
 export interface NotificationClickPayload {
   readonly id?: string;
   readonly screen?: string;
   readonly thread_id?: string;
+  readonly source?: string;
+  readonly repo_path?: string;
+  readonly board_id?: string;
+  readonly session_id?: string;
+  readonly job_id?: string;
+  readonly run_id?: string;
+  readonly flow_slug?: string;
+  readonly terminal_session_id?: string;
+  readonly dedupe_key?: string;
 }
 
 export interface AlertDescriptor {

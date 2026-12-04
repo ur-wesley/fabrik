@@ -30,15 +30,17 @@ describe('createSerializedSaveMachine', () => {
       expect(order).toEqual(['start-1']);
 
       releaseFirst();
-      await Promise.all([p1, p2]);
+      const results = await Promise.all([p1, p2]);
 
+      expect(results).toEqual([true, true]);
       expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
       expect(queue.saving()).toBe(false);
       expect(queue.error()).toBeNull();
 
-      await queue.enqueue(async () => {
+      const failedOk = await queue.enqueue(async () => {
         throw new Error('save rejected');
       });
+      expect(failedOk).toBe(false);
       expect(queue.error()).toBe('save rejected');
       expect(queue.saving()).toBe(false);
       dispose();

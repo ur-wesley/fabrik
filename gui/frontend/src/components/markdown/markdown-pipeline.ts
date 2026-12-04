@@ -10,7 +10,11 @@ import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 import { default as remend } from 'remend';
 import { rehypeFabrikEntityLinks } from './markdown-entity-links';
-import { buildSanitizeSchema, rehypeBlockPlaceholders } from './markdown-sanitize';
+import {
+  buildSanitizeSchema,
+  rehypeBlockPlaceholders,
+  rehypeSanitizeStyles,
+} from './markdown-sanitize';
 import {
   escapeMarkdownFallback,
   splitMarkdownSegments,
@@ -46,6 +50,7 @@ function createBasePipeline() {
     .use(remarkRehype)
     .use(rehypeBlockPlaceholders)
     .use(rehypeSanitize, buildSanitizeSchema())
+    .use(rehypeSanitizeStyles)
     .use(rehypeFabrikEntityLinks)
     .use(rehypeKatex);
 }

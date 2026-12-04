@@ -2,6 +2,7 @@ import { Combobox as ComboboxPrimitive } from '@kobalte/core/combobox';
 import { type JSX, Show, createSignal, splitProps } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { FastTip, TruncateTooltip } from './action-tooltip';
+import { GlassSurface } from './glass-surface';
 import { IconButton } from './icon-button';
 import {
   FIELD_DISABLED_CLASS,
@@ -172,7 +173,7 @@ export function ComboboxField(props: ComboboxFieldProps): JSX.Element {
         </FastTip>
       </ComboboxPrimitive.Control>
       <ComboboxPrimitive.Portal>
-        <ComboboxPrimitive.Content class={LISTBOX_CONTENT_CLASS}>
+        <ComboboxPrimitive.Content as={GlassSurface} class={LISTBOX_CONTENT_CLASS}>
           <ComboboxPrimitive.Listbox class="max-h-60 overflow-y-auto p-1" />
           <Show when={!hasMatches()}>
             <div class="px-2.5 py-1.5 text-xs text-muted">No matches</div>

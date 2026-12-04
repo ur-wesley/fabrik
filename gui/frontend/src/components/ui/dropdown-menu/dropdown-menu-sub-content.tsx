@@ -1,6 +1,7 @@
 import { DropdownMenu as DropdownMenuPrimitive } from '@kobalte/core/dropdown-menu';
 import { type JSX, splitProps, type ValidComponent } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../glass-surface';
 import { MENU_CONTENT_CLASS } from '../menu-classes';
 
 export interface DropdownMenuSubContentProps {
@@ -14,7 +15,15 @@ export function DropdownMenuSubContent(props: DropdownMenuSubContentProps): JSX.
   const [local] = splitProps(props, ['as', 'class', 'children']);
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.SubContent as={local.as} class={cn(MENU_CONTENT_CLASS, local.class)}>
+      <DropdownMenuPrimitive.SubContent
+        as={GlassSurface}
+        tag={local.as}
+        class={cn(MENU_CONTENT_CLASS, local.class)}
+        onPointerDown={(event: PointerEvent) => event.stopPropagation()}
+        onPointerUp={(event: PointerEvent) => event.stopPropagation()}
+        onClick={(event: MouseEvent) => event.stopPropagation()}
+        onDblClick={(event: MouseEvent) => event.stopPropagation()}
+      >
         {local.children}
       </DropdownMenuPrimitive.SubContent>
     </DropdownMenuPrimitive.Portal>

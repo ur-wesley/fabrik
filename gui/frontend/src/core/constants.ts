@@ -19,8 +19,6 @@ export const STORAGE_VIEW_FILTERS_KEY = 'fabrik.viewfilters.v1' as const;
 
 export const STORAGE_BOARD_VIEW_MODE_KEY = 'fabrik.board.viewMode.v1' as const;
 
-export const STORAGE_BOARD_COLLAPSED_KEY = 'fabrik.board.collapsed.v1' as const;
-
 export const STORAGE_CANVAS_RAIL_WIDTH_KEY = 'canvas-rail-width' as const;
 
 export const STORAGE_ACP_CANCELLED_KEY = 'canvas_acp_cancelled_ids' as const;

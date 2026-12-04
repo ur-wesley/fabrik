@@ -3,6 +3,7 @@ import { type JSX, splitProps } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { useActionBarContext } from './action-bar/action-bar-context';
 import { FastTip } from './action-tooltip';
+import { GlassSurface } from './glass-surface';
 import { LISTBOX_CONTENT_CLASS, LISTBOX_ITEM_CLASS } from './menu-classes';
 import {
   FIELD_DISABLED_CLASS,
@@ -130,7 +131,7 @@ export function SelectField(props: SelectFieldProps): JSX.Element {
         </SelectPrimitive.Trigger>
       </FastTip>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content class={LISTBOX_CONTENT_CLASS}>
+        <SelectPrimitive.Content as={GlassSurface} class={LISTBOX_CONTENT_CLASS}>
           <SelectPrimitive.Listbox class="max-h-60 overflow-y-auto p-1" />
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>

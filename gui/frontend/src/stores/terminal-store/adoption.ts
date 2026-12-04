@@ -1,4 +1,5 @@
 import type { TerminalSessionInfo, TerminalTab } from '../../types/terminal';
+import { createLeafNode } from '../../lib/terminal-split-tree';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
 
 export type TabsByRepo = Readonly<Record<string, readonly TerminalTab[]>>;
@@ -37,6 +38,7 @@ export function buildAdoptedTab(session: TerminalSessionInfo, tabId: string): Te
     panes: [session.id],
     splitDirection: 'horizontal',
     focusedSessionId: session.id,
+    layout: createLeafNode(session.id),
     unread: false,
     adopted: true,
   };

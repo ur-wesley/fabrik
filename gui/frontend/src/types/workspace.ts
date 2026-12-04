@@ -320,3 +320,13 @@ export interface RTKGainSummary {
   readonly project_only: boolean;
   readonly error?: string;
 }
+
+export interface MCPHostRegistration {
+  readonly app: string;
+  readonly label: string;
+  readonly config_path: string;
+  readonly registered: boolean;
+  readonly command?: string;
+  readonly scope: string;
+  readonly error?: string;
+}

@@ -237,27 +237,6 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     { preventDefault: false, allowInEditable: false },
   );
 
-  for (const key of ['ArrowDown', 'ArrowUp', 'Enter'] as const) {
-    createShortcut(
-      [key],
-      (e) => {
-        if (isHotkeyRecording() || isHotkeyEventConsumed(e)) {
-          return;
-        }
-        const rawTarget = e === null ? null : e.target;
-        const target = rawTarget instanceof HTMLElement ? rawTarget : null;
-        const onBody = target === null || target === document.body;
-        if (onBody && opts.screen() === 'tasks') {
-          if (e !== null) {
-            e.preventDefault();
-          }
-          window.dispatchEvent(new CustomEvent<string>('fabrik:board-nav', { detail: key }));
-        }
-      },
-      { preventDefault: false },
-    );
-  }
-
   createNavigationHotkeys(
     (s) => {
       opts.setScreen(s);

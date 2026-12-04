@@ -20,6 +20,7 @@ export type {
     CanvasWorkflowStepRun,
     ChatMCPStatus,
     ChatMessage,
+    ChatQueueItem,
     ChatSendOut,
     ChatSessionToolsState,
     ChatSkillStatus,

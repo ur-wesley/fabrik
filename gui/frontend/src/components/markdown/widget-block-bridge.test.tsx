@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
 import { api } from '../../lib/api';
+import { setThemePref } from '../../lib/theme';
 import { WidgetBlock } from './widget-block';
 
 function extractBridgeIdentity(srcdoc: string): { id: string; token: string } {
@@ -250,5 +251,155 @@ describe('WidgetBlock interactive MCP bridge', () => {
     expect(listSpy).toHaveBeenCalledTimes(0);
     expect(callSpy).toHaveBeenCalledTimes(0);
     expect(host.textContent).not.toContain('Confirm MCP action');
+    expect(host.textContent).toContain('Read-only');
+  });
+
+  test('fails closed when ListTools fails, enforces disabledMcpServers, decouples chatActionsDisabled, and preserves srcdoc across theme switches', async () => {
+    const listSpy = spyOn(api, 'canvasListMCPTools').mockImplementation(() =>
+      errAsync(new Error('server offline')),
+    );
+    const callSpy = spyOn(api, 'canvasCallMCPTool').mockImplementation((_repo, _srv, tool) =>
+      okAsync({ content: [{ type: 'text', text: `ok:${tool}` }], is_error: false }),
+    );
+    cleanups.push(() => {
+      listSpy.mockRestore();
+      callSpy.mockRestore();
+      setThemePref('system');
+    });
+
+    setThemePref('light');
+    const chatActions: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <WidgetBlock
+          html='<meta name="fabrik-mcp-server" content="dokploy-mcp"><div>panel</div>'
+          repoPath="c:/Arbeit/fabrik"
+          actionsDisabled={false}
+          chatActionsDisabled={true}
+          disabledMcpServers={new Set(['blocked-srv'])}
+          onChatAction={(prompt) => chatActions.push(prompt)}
+        />
+      ),
+      host,
+    );
+    cleanups.push(() => {
+      dispose();
+      host.remove();
+    });
+
+    const iframe = host.querySelector('iframe');
+    expect(iframe).not.toBeNull();
+    const initialSrcdoc = iframe?.getAttribute('srcdoc');
+    const { id, token } = extractBridgeIdentity(initialSrcdoc ?? '');
+    const sourceWin = iframe?.contentWindow ?? window;
+
+    // 1. Theme switch must NOT reload srcdoc.
+    setThemePref('dark');
+    await flushMicrotasks();
+    expect(iframe?.getAttribute('srcdoc')).toBe(initialSrcdoc);
+
+    // 2. Chat actions are blocked when chatActionsDisabled is true, while MCP calls remain active.
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-chat-action',
+          id,
+          token,
+          prompt: 'Send while streaming',
+          mode: 'send',
+        },
+      }),
+    );
+    expect(chatActions).toEqual([]);
+    expect(host.textContent).not.toContain('Confirm chat send');
+
+    // 3. Disabled session MCP server is blocked before prompting.
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-blocked',
+          server: 'blocked-srv',
+          tool: 'getStatus',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(callSpy).toHaveBeenCalledTimes(0);
+    expect(host.textContent).not.toContain('Confirm MCP action');
+
+    // 4. First call on declared server confirms; second call when ListTools fails must STILL fail closed and confirm.
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-first',
+          server: 'dokploy-mcp',
+          tool: 'application-readLogs',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    const confirmFirst = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm & Run'),
+    );
+    expect(confirmFirst).toBeDefined();
+    confirmFirst?.click();
+    await flushMicrotasks();
+    expect(callSpy).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-failclosed',
+          server: 'dokploy-mcp',
+          tool: 'application-readLogs',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(callSpy).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('Confirm MCP action');
+
+    // Cancel pending and send a call to a mismatched server -> shows Server mismatch warning.
+    const cancelBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Cancel'),
+    );
+    cancelBtn?.click();
+    await flushMicrotasks();
+
+    window.dispatchEvent(
+      new window.MessageEvent('message', {
+        source: sourceWin,
+        data: {
+          type: 'fabrik-mcp-call',
+          id,
+          token,
+          requestId: 'req-mismatch',
+          server: 'other-mcp',
+          tool: 'getInfo',
+          args: {},
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(host.textContent).toContain('Server mismatch');
   });
 });

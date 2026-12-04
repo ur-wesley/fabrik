@@ -21,7 +21,7 @@ import { isScreen, normalizeOverviewSubroute } from './types/workspace';
 
 const rootRoute = createRootRoute({
   validateSearch: parseRootSearch,
-  component: lazyRouteComponent(() => import('./App'), 'App'),
+  component: lazyRouteComponent(() => import('./app'), 'App'),
 });
 
 const indexRoute = createRoute({

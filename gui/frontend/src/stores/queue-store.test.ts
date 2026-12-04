@@ -136,4 +136,98 @@ describe('queue-store hardening', () => {
       dispose();
     });
   });
+
+  test('tracks runningByRepo across boards without leaking to active tab', async () => {
+    await createRoot(async (dispose) => {
+      const store = createIsolatedQueueStore({
+        loadJobs: async () => [],
+        loadBoardState: async () => ({ paused: false }),
+      });
+      await store.actions.refresh('cb-alpha', 'C:\\Arbeit\\Alpha');
+
+      // Event for another board (cb-beta) does not match cb-alpha, yet tracks beta's running count.
+      const matched = store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-beta',
+          repo_path: 'C:\\Arbeit\\Beta',
+          job_id: 'cq-beta-1',
+          event: 'running',
+          status: 'running',
+        },
+        'cb-alpha',
+      );
+      expect(matched).toBe(false);
+      expect(store.state.runningByRepo()).toEqual({ 'c:\\arbeit\\beta': 1 });
+
+      // Switching away / clearing active board keeps background runningByRepo intact.
+      await store.actions.refresh('');
+      expect(store.state.runningByRepo()).toEqual({ 'c:\\arbeit\\beta': 1 });
+
+      // Terminal event on cb-beta clears its running count.
+      store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-beta',
+          repo_path: 'C:\\Arbeit\\Beta',
+          job_id: 'cq-beta-1',
+          event: 'done',
+          status: 'done',
+        },
+        null,
+      );
+      expect(store.state.runningByRepo()).toEqual({});
+      dispose();
+    });
+  });
+
+  test('caps liveStreams at 500 events per job and evicts buffers on terminal job status', () => {
+    createRoot((dispose) => {
+      const store = createIsolatedQueueStore();
+      store.actions.setBoardId('cb-1');
+
+      for (let i = 0; i < 560; i += 1) {
+        store.actions.handleQueueStreamEvent(
+          {
+            board_id: 'cb-1',
+            job_id: 'cq-cap',
+            index: i,
+            phase: 'build',
+            event: { kind: 'tool_start', tool: 'read', title: `step-${i}` },
+          },
+          'cb-1',
+        );
+      }
+
+      const stream = store.state.liveStreams()['cq-cap'];
+      expect(stream).toBeDefined();
+      expect(stream?.length).toBe(500);
+      expect(stream?.[0]?.id).toBe('cq-cap-stream-60');
+      expect(stream?.[499]?.id).toBe('cq-cap-stream-559');
+
+      store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-1',
+          job_id: 'cq-cap',
+          event: 'diff',
+          message: '+added line',
+        },
+        'cb-1',
+      );
+      expect(store.state.liveDiffs()['cq-cap']).toBe('+added line');
+      expect(store.state.livePhases()['cq-cap']).toBe('build');
+
+      store.actions.handleQueueUpdatedEvent(
+        {
+          board_id: 'cb-1',
+          job_id: 'cq-cap',
+          event: 'done',
+          status: 'done',
+        },
+        'cb-1',
+      );
+      expect(store.state.liveStreams()['cq-cap']).toBeUndefined();
+      expect(store.state.liveDiffs()['cq-cap']).toBeUndefined();
+      expect(store.state.livePhases()['cq-cap']).toBeUndefined();
+      dispose();
+    });
+  });
 });

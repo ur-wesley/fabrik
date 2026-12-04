@@ -12,18 +12,26 @@ import {
   type PersistenceConfig,
 } from '../lib/decision-machine';
 import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from '../lib/terminal-theme';
+import {
+  collectLeafSessionIds,
+  findParentSplitDirection,
+  normalizeTerminalLayout,
+  resolveTerminalLayout,
+} from '../lib/terminal-split-tree';
 import type {
   TerminalCursorStyle,
   TerminalDockLayout,
   TerminalPrefs,
   TerminalSessionInfo,
+  TerminalSplitNode,
   TerminalTab,
 } from '../types/terminal';
 
 export const DEFAULT_DOCK_HEIGHT = 320;
 export const MIN_DOCK_HEIGHT = 160;
 export const MAX_DOCK_HEIGHT = 680;
-export const DEFAULT_SCROLLBACK = 10000;
+export const DEFAULT_SCROLLBACK = 5000;
+export const MAX_SCROLLBACK = 15000;
 
 export function maxDockHeightPx(): number {
   if (typeof window === 'undefined' || !Number.isFinite(window.innerHeight)) {
@@ -158,7 +166,7 @@ function normalizeTerminalPrefs(raw: {
 }): TerminalPrefs {
   const scrollback =
     typeof raw.scrollback === 'number' && Number.isFinite(raw.scrollback)
-      ? Math.min(50000, Math.max(1000, Math.round(raw.scrollback)))
+      ? Math.min(MAX_SCROLLBACK, Math.max(1000, Math.round(raw.scrollback)))
       : DEFAULT_SCROLLBACK;
   return {
     fontSize: clampTerminalFontSize(
@@ -197,6 +205,7 @@ export interface PersistedTerminalTab {
   readonly panes: readonly string[];
   readonly splitDirection: 'horizontal' | 'vertical';
   readonly focusedSessionId: string;
+  readonly layout?: TerminalSplitNode;
   readonly adopted?: boolean;
 }
 
@@ -212,6 +221,23 @@ export interface PersistedTerminalTabsState {
   readonly sessionMarks: TerminalSessionMarks;
 }
 
+export const TerminalSplitNodeSchema: z.ZodType<TerminalSplitNode> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('leaf'),
+      sessionId: z.string().min(1),
+    }),
+    z.object({
+      kind: z.literal('split'),
+      id: z.string().min(1),
+      direction: z.enum(['horizontal', 'vertical']),
+      ratio: z.number().finite(),
+      first: TerminalSplitNodeSchema,
+      second: TerminalSplitNodeSchema,
+    }),
+  ]),
+);
+
 const PersistedTerminalTabSchema = z.object({
   id: z.string().min(1),
   repoPath: z.string(),
@@ -221,6 +247,7 @@ const PersistedTerminalTabSchema = z.object({
   panes: z.array(z.string().min(1)).min(1),
   splitDirection: z.enum(['horizontal', 'vertical']),
   focusedSessionId: z.string(),
+  layout: TerminalSplitNodeSchema.optional(),
   adopted: z.boolean().optional(),
 });
 
@@ -261,13 +288,21 @@ export function loadTerminalTabsState(): PersistedTerminalTabsState {
     if (key === '' || tabs.length === 0) {
       continue;
     }
-    const normalizedTabs = tabs.map((tab) => ({
-      ...tab,
-      repoPath: key,
-      focusedSessionId: tab.panes.includes(tab.focusedSessionId)
+    const normalizedTabs = tabs.map((tab) => {
+      const layout = normalizeTerminalLayout(tab.layout, tab.panes, tab.splitDirection);
+      const panes = collectLeafSessionIds(layout);
+      const focusedSessionId = panes.includes(tab.focusedSessionId)
         ? tab.focusedSessionId
-        : (tab.panes[0] ?? ''),
-    }));
+        : (panes[0] ?? '');
+      return {
+        ...tab,
+        repoPath: key,
+        layout,
+        panes,
+        focusedSessionId,
+        splitDirection: findParentSplitDirection(layout, focusedSessionId, tab.splitDirection),
+      };
+    });
     const existing = cleanByRepo[key];
     if (existing === undefined) {
       cleanByRepo[key] = normalizedTabs;
@@ -319,6 +354,7 @@ export function saveTerminalTabsState(
         panes: [...t.panes],
         splitDirection: t.splitDirection,
         focusedSessionId: t.focusedSessionId,
+        layout: resolveTerminalLayout(t),
         adopted: t.adopted === true,
       }));
   }

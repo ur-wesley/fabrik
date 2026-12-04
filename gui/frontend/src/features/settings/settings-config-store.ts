@@ -49,12 +49,12 @@ export interface SettingsConfigStore {
   readonly refreshDiscovery: () => Promise<void>;
   readonly persistAcp: (
     mutate: (acp: SaveRequestShape['config']['acp']) => SaveRequestShape['config']['acp'],
-  ) => Promise<void>;
-  readonly persistBuild: (patch: BuildOrchestrationSavePatch) => Promise<void>;
-  readonly persistDecision: (patch: DecisionModelSavePatch) => Promise<void>;
-  readonly persistCompression: (patch: CompressionSavePatch) => Promise<void>;
-  readonly persistRtk: (patch: RtkSavePatch) => Promise<void>;
-  readonly resetDefaults: () => Promise<void>;
+  ) => Promise<boolean>;
+  readonly persistBuild: (patch: BuildOrchestrationSavePatch) => Promise<boolean>;
+  readonly persistDecision: (patch: DecisionModelSavePatch) => Promise<boolean>;
+  readonly persistCompression: (patch: CompressionSavePatch) => Promise<boolean>;
+  readonly persistRtk: (patch: RtkSavePatch) => Promise<boolean>;
+  readonly resetDefaults: () => Promise<boolean>;
 }
 
 function createSettingsConfigStore(): SettingsConfigStore {
@@ -286,7 +286,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
       dispatchCanvasACPConfigChanged();
     });
 
-  const resetDefaults = (): Promise<void> =>
+  const resetDefaults = (): Promise<boolean> =>
     saveMachine.enqueue(async () => {
       const res = await api.canvasResetConfig();
       if (res.isErr()) {

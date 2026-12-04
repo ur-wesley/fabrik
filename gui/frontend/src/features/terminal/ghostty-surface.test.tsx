@@ -38,4 +38,43 @@ describe('GhosttySurface', () => {
       setThemePref('system');
     }
   });
+
+  test('renders split pane header and invokes onClosePane when close button is clicked', () => {
+    let closedCount = 0;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <GhosttySurface
+          sessionId="term-split-close-test"
+          repoPath="/repo"
+          active
+          focused
+          isSplit
+          onFocusPane={() => {}}
+          onRestart={() => {}}
+          onClosePane={() => {
+            closedCount += 1;
+          }}
+        />
+      ),
+      host,
+    );
+
+    try {
+      const header = host.querySelector<HTMLElement>(
+        '[data-testid="terminal-pane-header-term-split-close-test"]',
+      );
+      expect(header).not.toBeNull();
+      const closeBtn = host.querySelector<HTMLButtonElement>(
+        '[data-testid="terminal-pane-close-term-split-close-test"]',
+      );
+      expect(closeBtn).not.toBeNull();
+      closeBtn?.click();
+      expect(closedCount).toBe(1);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

@@ -2,14 +2,12 @@ import { cn } from '../../lib/utils';
 
 export type MenuItemVariant = 'default' | 'destructive';
 
-export const MENU_CONTENT_CLASS =
-  'surface-floating rounded-floating z-50 min-w-48 overflow-hidden p-1.5 text-pop-fg outline-hidden';
+export const MENU_CONTENT_CLASS = 'z-50 min-w-48 overflow-hidden p-1.5 text-pop-fg outline-hidden';
 
 export const MENU_SEPARATOR_CLASS = 'mx-1.5 my-1.5 h-px border-0 bg-fg/10';
 
-/** Floating popover surface shared by Select and Combobox listboxes. surface-floating draws the border. */
-export const LISTBOX_CONTENT_CLASS =
-  'surface-floating rounded-floating z-50 overflow-hidden text-pop-fg';
+/** Floating popover surface layout shared by Select and Combobox listboxes (glass comes from GlassSurface). */
+export const LISTBOX_CONTENT_CLASS = 'z-50 overflow-hidden text-pop-fg';
 
 /** Shared option row for Select and Combobox listboxes. */
 export const LISTBOX_ITEM_CLASS =

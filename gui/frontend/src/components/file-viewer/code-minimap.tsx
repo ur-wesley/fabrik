@@ -9,6 +9,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { GlassSurface } from '../ui/glass-surface';
 import { createResolvedDark } from '../diff-inspector/diff-worker-pool';
 
 export interface CodeMinimapProps {
@@ -286,12 +287,13 @@ export function CodeMinimap(props: CodeMinimapProps): JSX.Element {
       </Show>
 
       <Show when={hoverLine() !== null}>
-        <div
+        <GlassSurface
+          radius="control"
           style={{ top: `${hoverY()}px` }}
-          class="pointer-events-none absolute right-1 rounded-control surface-floating px-1 py-px text-code leading-none text-pop-fg shadow-xs"
+          class="pointer-events-none absolute right-1 px-1 py-px text-code leading-none text-pop-fg"
         >
           L{hoverLine()}
-        </div>
+        </GlassSurface>
       </Show>
     </div>
   );

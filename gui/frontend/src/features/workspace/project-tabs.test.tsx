@@ -1,10 +1,14 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { createStore } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
+import { api } from '../../lib/api';
 import { resetMockNotifications } from '../../lib/api/mock/mock-notifications';
+import { installNativeContextMenuSuppression } from '../../lib/native-context-menu';
 import { emptyNavTarget } from '../../lib/nav-history';
 import { useNotificationCenter } from '../../stores/notification-center-store';
+import { useTerminalStore } from '../../stores/terminal-store';
 import { emptyCanvasLink } from '../../types/canvas';
 import { ProjectTabs } from './project-tabs';
 
@@ -66,7 +70,6 @@ function createMockAppState(overrides: Partial<AppState> = {}): AppState {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: true,
     screen: 'tasks',
     settingsSection: 'workspace',
@@ -107,6 +110,29 @@ function createMockAppActions(
     closeTab: (path) => {
       setState({ openTabs: getState().openTabs.filter((t) => t !== path) });
     },
+    closeOtherTabs: (path) => {
+      const tabs = getState().openTabs;
+      if (!tabs.includes(path)) {
+        return;
+      }
+      setState({ openTabs: [path], currentRepo: path });
+    },
+    closeTabsToRight: (path) => {
+      const tabs = getState().openTabs;
+      const idx = tabs.indexOf(path);
+      if (idx < 0) {
+        return;
+      }
+      const next = tabs.slice(0, idx + 1);
+      const current = getState().currentRepo;
+      setState({
+        openTabs: next,
+        currentRepo: current !== null && next.includes(current) ? current : path,
+      });
+    },
+    closeAllTabs: () => {
+      setState({ openTabs: [], currentRepo: null });
+    },
     reorderTab: (fromIndex, toIndex) => {
       const tabs = getState().openTabs;
       if (
@@ -134,8 +160,6 @@ function createMockAppActions(
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,
@@ -659,5 +683,283 @@ describe('ProjectTabs sortable tabs', () => {
       host.remove();
       center.resetForTests();
     }
+  });
+
+  test('renders active task indicators only on matching repo tabs across mixed-case Windows keys', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [state, setState] = createStore<AppState>(createMockAppState({ currentRepo: ALPHA }));
+    const actions = createMockAppActions(
+      () => state,
+      (patch) => setState(patch),
+    );
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={[state, actions]}>
+          <ProjectTabs
+            activeQueueByRepo={{ 'c:\\arbeit\\beta': 1 }}
+            activeFlowsByRepo={{ 'c:\\arbeit\\beta': 1 }}
+            activeChatsByRepo={{ 'c:\\arbeit\\gamma': 2 }}
+          />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    const findActiveTasks = (tab: string): Element | undefined =>
+      Array.from(host.querySelectorAll('[data-testid^="project-active-tasks-"]')).find(
+        (el) => el.getAttribute('data-testid') === `project-active-tasks-${tab}`,
+      );
+
+    try {
+      expect(findActiveTasks(ALPHA)).toBeUndefined();
+      const betaTasks = findActiveTasks(BETA);
+      expect(betaTasks).toBeDefined();
+      expect(betaTasks?.textContent).toContain('2');
+      expect(betaTasks?.getAttribute('aria-label')).toContain('1 build, 1 flow');
+
+      const gammaTasks = findActiveTasks(GAMMA);
+      expect(gammaTasks).toBeDefined();
+      expect(gammaTasks?.textContent).toContain('2');
+      expect(gammaTasks?.getAttribute('aria-label')).toContain('2 chats');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});
+
+async function waitForContextMenuItems(timeoutMs = 3000): Promise<Element[]> {
+  const started = Date.now();
+  for (;;) {
+    const items = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+    if (items.length > 0) {
+      return items;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('Timed out waiting for project tab context menu to open');
+    }
+    await flush(10);
+  }
+}
+
+function openTabContextMenu(tab: HTMLElement): MouseEvent {
+  const event = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 60,
+    clientY: 20,
+  });
+  tab.dispatchEvent(event);
+  return event;
+}
+
+function findMenuItem(items: readonly Element[], label: string): Element | undefined {
+  return items.find((item) => (item.textContent ?? '').includes(label));
+}
+
+function selectMenuItem(item: Element): void {
+  item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+}
+
+function cleanupMenuPortals(): void {
+  for (const menu of Array.from(document.body.querySelectorAll('[role="menu"]'))) {
+    menu.remove();
+  }
+}
+
+function okVoid() {
+  return fromPromise(Promise.resolve(undefined), (err) =>
+    err instanceof Error ? err : new Error(String(err)),
+  );
+}
+
+async function withTabContextMenu(
+  tabPath: string,
+  run: (ctx: {
+    readonly items: readonly Element[];
+    readonly menu: Element;
+    readonly state: AppState;
+  }) => Promise<void> | void,
+  options?: {
+    readonly state?: Partial<AppState>;
+    readonly actions?: Partial<AppActions>;
+  },
+): Promise<void> {
+  const mounted = mountTabs(options);
+  const uninstallSuppression = installNativeContextMenuSuppression();
+  try {
+    await flush(10);
+    const tab = findTab(mounted.host, tabPath);
+    expect(tab).not.toBeNull();
+    const event = openTabContextMenu(tab as HTMLElement);
+    expect(event.defaultPrevented).toBe(true);
+    const items = await waitForContextMenuItems();
+    const menu = items[0]?.closest('[role="menu"]');
+    expect(menu).not.toBeNull();
+    await run({ items, menu: menu as Element, state: mounted.state });
+  } finally {
+    mounted.unmount();
+    cleanupMenuPortals();
+    uninstallSuppression();
+  }
+}
+
+describe('ProjectTabs context menu', () => {
+  test('opens themed context menu on right-click with project header and Active badge', async () => {
+    await withTabContextMenu(ALPHA, ({ items, menu }) => {
+      expect(menu.className.split(/\s+/)).toContain('surface-floating');
+      expect(menu.textContent).toContain('alpha');
+      expect(menu.textContent).toContain('Active');
+      expect(findMenuItem(items, 'Copy Path')).toBeDefined();
+      expect(findMenuItem(items, 'Remove from Recents')).toBeDefined();
+    });
+  });
+
+  test('executes editor, explorer, copy path on inactive tab without switching currentRepo, and switches on Open Terminal', async () => {
+    const editorSpy = spyOn(api, 'openFileInEditor').mockImplementation(() => okVoid());
+    const explorerSpy = spyOn(api, 'revealInExplorer').mockImplementation(() => okVoid());
+    const terminalStore = useTerminalStore();
+    const dockSpy = spyOn(terminalStore, 'openDock').mockImplementation(async () => undefined);
+    const origClipboard = navigator.clipboard;
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          copied.push(text);
+        },
+        readText: async () => '',
+      },
+    });
+
+    try {
+      await withTabContextMenu(BETA, async ({ items, menu, state }) => {
+        const menuText = menu.textContent ?? '';
+        expect(menuText).toContain('beta');
+        expect(menuText).not.toContain('Active');
+        const editorItem = findMenuItem(items, 'Open in');
+        expect(editorItem).toBeDefined();
+        selectMenuItem(editorItem as Element);
+        await flush(20);
+        expect(editorSpy).toHaveBeenCalledTimes(1);
+        expect(editorSpy.mock.calls[0]?.[0]).toBe(BETA);
+        expect(editorSpy.mock.calls[0]?.[1]).toBe('.');
+        expect(state.currentRepo).toBe(ALPHA);
+      });
+
+      await withTabContextMenu(BETA, async ({ items, state }) => {
+        const explorerItem = findMenuItem(items, 'Reveal in Explorer');
+        expect(explorerItem).toBeDefined();
+        selectMenuItem(explorerItem as Element);
+        await flush(20);
+        expect(explorerSpy).toHaveBeenCalledWith(BETA);
+        expect(state.currentRepo).toBe(ALPHA);
+      });
+
+      await withTabContextMenu(BETA, async ({ items, state }) => {
+        const copyItem = findMenuItem(items, 'Copy Path');
+        expect(copyItem).toBeDefined();
+        selectMenuItem(copyItem as Element);
+        await flush(20);
+        expect(copied).toEqual(['C:/Arbeit/beta']);
+        expect(state.currentRepo).toBe(ALPHA);
+      });
+
+      await withTabContextMenu(BETA, async ({ items, state }) => {
+        const terminalItem = findMenuItem(items, 'Open Terminal');
+        expect(terminalItem).toBeDefined();
+        selectMenuItem(terminalItem as Element);
+        await flush(20);
+        expect(state.currentRepo).toBe(BETA);
+        expect(dockSpy).toHaveBeenCalledWith(BETA);
+      });
+    } finally {
+      editorSpy.mockRestore();
+      explorerSpy.mockRestore();
+      dockSpy.mockRestore();
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: origClipboard,
+      });
+    }
+  });
+
+  test('runs tab actions and respects disabled states for single tab, last tab, and reopen availability', async () => {
+    let reopenCount = 0;
+    const removedRecents: string[] = [];
+
+    await withTabContextMenu(
+      GAMMA,
+      ({ items }) => {
+        expect(findMenuItem(items, 'Close to the Right')?.hasAttribute('data-disabled')).toBe(true);
+        expect(findMenuItem(items, 'Reopen Closed Tab')?.hasAttribute('data-disabled')).toBe(true);
+        expect(findMenuItem(items, 'Close Others')?.hasAttribute('data-disabled')).toBe(false);
+      },
+      { state: { canReopenTab: false } },
+    );
+
+    await withTabContextMenu(
+      ALPHA,
+      async ({ items }) => {
+        expect(findMenuItem(items, 'Close Others')?.hasAttribute('data-disabled')).toBe(true);
+        expect(findMenuItem(items, 'Close to the Right')?.hasAttribute('data-disabled')).toBe(true);
+        selectMenuItem(findMenuItem(items, 'Remove from Recents') as Element);
+        await flush(20);
+        expect(removedRecents).toEqual([ALPHA]);
+      },
+      {
+        state: { openTabs: [ALPHA], currentRepo: ALPHA },
+        actions: {
+          removeRecentRepo: (path) => {
+            removedRecents.push(path);
+          },
+        },
+      },
+    );
+
+    await withTabContextMenu(GAMMA, async ({ items, state }) => {
+      selectMenuItem(findMenuItem(items, 'Close') as Element);
+      await flush(20);
+      expect(state.openTabs).toEqual([ALPHA, BETA]);
+    });
+
+    await withTabContextMenu(ALPHA, async ({ items, state }) => {
+      selectMenuItem(findMenuItem(items, 'Close to the Right') as Element);
+      await flush(20);
+      expect(state.openTabs).toEqual([ALPHA]);
+    });
+
+    await withTabContextMenu(BETA, async ({ items, state }) => {
+      selectMenuItem(findMenuItem(items, 'Close Others') as Element);
+      await flush(20);
+      expect(state.openTabs).toEqual([BETA]);
+      expect(state.currentRepo).toBe(BETA);
+    });
+
+    await withTabContextMenu(BETA, async ({ items, state }) => {
+      selectMenuItem(findMenuItem(items, 'Close All') as Element);
+      await flush(20);
+      expect(state.openTabs).toEqual([]);
+      expect(state.currentRepo).toBeNull();
+    });
+
+    await withTabContextMenu(
+      BETA,
+      async ({ items }) => {
+        expect(findMenuItem(items, 'Reopen Closed Tab')?.hasAttribute('data-disabled')).toBe(false);
+        selectMenuItem(findMenuItem(items, 'Reopen Closed Tab') as Element);
+        await flush(20);
+        expect(reopenCount).toBe(1);
+      },
+      {
+        state: { canReopenTab: true },
+        actions: {
+          reopenTab: () => {
+            reopenCount += 1;
+          },
+        },
+      },
+    );
   });
 });

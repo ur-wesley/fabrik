@@ -7,6 +7,7 @@ import type {
   QuickReachStackAction,
 } from '../../types/quick-reach';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { RowButton } from '../ui/row-button';
 import {
@@ -92,10 +93,9 @@ export function QuickReachStackRow(props: QuickReachStackRowProps): JSX.Element 
                 {local.stack.name}
               </TruncateTooltip>
               <Show when={runningCount() > 0}>
-                <span class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-pill bg-success-bg px-1.5 py-0.5 text-body font-medium text-success tnum">
-                  <span class="size-1.5 rounded-pill bg-success" aria-hidden="true" />
+                <Badge variant="success" dot class="shrink-0">
                   {runningCount()} running
-                </span>
+                </Badge>
               </Show>
             </div>
             <div class="mt-0.5 flex items-center gap-1.5 text-meta">

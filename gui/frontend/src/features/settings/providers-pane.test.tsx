@@ -24,7 +24,7 @@ function makeConfig(): CanvasConfigPublic {
   return {
     acp: {
       default_provider: 'opencode',
-      default_agent: 'canvas',
+      default_agent: 'general',
       default_access_mode: 'full',
       timeout_seconds: 120,
       providers: {},

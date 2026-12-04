@@ -6,6 +6,7 @@ import {
   classifyChatDoneAlert,
   classifyChatErrorAlert,
   classifyChatPatchAlert,
+  classifyFlowNotifyAlert,
   classifyFlowStepAlert,
   classifyFlowUpdatedAlert,
   classifyQueueUpdateAlert,
@@ -131,15 +132,54 @@ describe('dispatchAlert', () => {
     expect(osCalls.length).toBe(0);
   });
 
-  test('sends silent OS notification when unfocused and sound also played', () => {
+  test('sends silent OS notification when unfocused and sound also played, forwarding deep-link fields', () => {
     const { deps, sounds, osCalls } = makeDeps({}, false);
-    const alert = classifyChatDoneAlert({ session_id: 's-1', replies: ['Done'] });
+    const alert = classifyChatDoneAlert({
+      session_id: 's-1',
+      board_id: 'cb-1',
+      repo_path: 'C:\\Arbeit\\fabrik',
+      replies: ['Done'],
+    });
     const res = dispatchAlert(alert, deps);
 
     expect(res).toEqual({ soundPlayed: true, osSent: true });
     expect(sounds).toEqual(['soft-chime']);
     expect(osCalls[0]?.silent).toBe(true);
     expect(osCalls[0]?.screen).toBe('chats');
+    expect(osCalls[0]?.source).toBe('chat');
+    expect(osCalls[0]?.repo_path).toBe('C:\\Arbeit\\fabrik');
+    expect(osCalls[0]?.board_id).toBe('cb-1');
+    expect(osCalls[0]?.session_id).toBe('s-1');
+  });
+
+  test('classifies connector.notify flow-notify payloads for info and error levels', () => {
+    const okNotify = classifyFlowNotifyAlert({
+      run_id: 'run-77',
+      node_id: 'n_notify',
+      title: 'CI Passed',
+      message: 'All checks passed cleanly.',
+      level: 'info',
+      repo_path: 'C:\\Arbeit\\fabrik',
+    });
+    expect(okNotify?.alertKind).toBe('jobReady');
+    expect(okNotify?.inboxKind).toBe('taskDone');
+    expect(okNotify?.source).toBe('flow');
+    expect(okNotify?.screen).toBe('flows');
+    expect(okNotify?.dedupeKey).toBe('flow-notify:run-77:n_notify');
+
+    const errNotify = classifyFlowNotifyAlert(
+      {
+        run_id: 'run-78',
+        node_id: 'n_fail',
+        title: 'CI Failed',
+        message: 'Tests failed.',
+        level: 'error',
+      },
+      'C:\\Arbeit\\beta',
+    );
+    expect(errNotify?.alertKind).toBe('errorAlert');
+    expect(errNotify?.inboxKind).toBe('error');
+    expect(errNotify?.repoPath).toBe('C:\\Arbeit\\beta');
   });
 
   test('deduplicates repeated events sharing dedupeKey', () => {
@@ -177,12 +217,26 @@ describe('dispatchAlert', () => {
 
     const stepWait = classifyFlowStepAlert({
       run_id: 'run-1',
+      repo_path: 'C:\\Arbeit\\fabrik',
       node_id: 'gate-1',
       node_kind: 'human.cta',
       status: 'waiting_human',
       title: 'Approve build',
     });
     expect(stepWait?.dedupeKey).toBe('flow:run-1:waiting_human');
+    expect(stepWait?.repoPath).toBe('C:\\Arbeit\\fabrik');
+
+    const stepWaitFallback = classifyFlowStepAlert(
+      {
+        run_id: 'run-1',
+        node_id: 'gate-1',
+        node_kind: 'human.cta',
+        status: 'waiting_human',
+        title: 'Approve build',
+      },
+      'C:\\Arbeit\\beta',
+    );
+    expect(stepWaitFallback?.repoPath).toBe('C:\\Arbeit\\beta');
 
     const flowPassed = classifyFlowUpdatedAlert({ id: 'run-1', status: 'passed', title: 'Build' });
     expect(flowPassed?.inboxKind).toBe('taskDone');

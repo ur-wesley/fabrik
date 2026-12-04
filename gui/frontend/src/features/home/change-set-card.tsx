@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { IconButton } from '../../components/ui/icon-button';
 import type { HomeChange, HomeChangeSet, HomeRisk } from '../../types/home';
 import { useHomeChanges } from './use-home-changes';
@@ -40,9 +41,10 @@ function ChangeRows(props: { readonly changes: readonly HomeChange[] }): JSX.Ele
 export function ChangeSetCardView(props: ChangeSetCardViewProps): JSX.Element {
   return (
     <Show when={props.pending.length > 0 || props.recent.length > 0}>
-      <section
+      <GlassSurface
+        tag="section"
         data-testid="change-set-card"
-        class="surface-floating pointer-events-auto mx-auto mb-2 w-full max-w-3xl rounded-floating p-3"
+        class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3"
       >
         <For each={props.pending}>
           {(cs) => (
@@ -108,7 +110,7 @@ export function ChangeSetCardView(props: ChangeSetCardViewProps): JSX.Element {
             </div>
           )}
         </For>
-      </section>
+      </GlassSurface>
     </Show>
   );
 }

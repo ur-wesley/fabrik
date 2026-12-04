@@ -173,3 +173,213 @@ describe('useWorkspaceTabs.reorderTab', () => {
     }
   });
 });
+
+describe('useWorkspaceTabs bulk close and canReopenTab', () => {
+  it('closeOtherTabs keeps target tab, switches currentRepo when active was closed, and supports reopenTab', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Arbeit\\beta';
+    const gamma = 'C:\\Arbeit\\gamma';
+    let resets = 0;
+    const switched: Array<string | null> = [];
+
+    let dispose!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((d) => {
+      dispose = d;
+      tabs = useWorkspaceTabs({
+        initial: {
+          ...base,
+          openTabs: [alpha, beta, gamma],
+          recents: [alpha, beta, gamma],
+          selectedTab: alpha,
+        },
+        screen: () => 'tasks',
+        onRepoReset: () => {
+          resets += 1;
+        },
+        onRepoSwitched: (repo) => {
+          switched.push(repo);
+        },
+      });
+    });
+
+    try {
+      expect(tabs.canReopenTab()).toBe(false);
+      tabs.closeOtherTabs(beta);
+      expect(tabs.openTabs()).toEqual([beta]);
+      expect(tabs.currentRepo()).toBe(beta);
+      expect(resets).toBe(1);
+      expect(switched).toEqual([beta]);
+      expect(tabs.canReopenTab()).toBe(true);
+
+      // Closing others when target is already active & only tab is a no-op
+      tabs.closeOtherTabs(beta);
+      expect(tabs.openTabs()).toEqual([beta]);
+      expect(resets).toBe(1);
+
+      // Can reopen closed tabs
+      tabs.reopenTab();
+      expect(tabs.openTabs()).toEqual([beta, gamma]);
+      expect(tabs.currentRepo()).toBe(gamma);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('closeOtherTabs does not reset when target is already the active tab', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Arbeit\\beta';
+    let resets = 0;
+
+    let dispose!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((d) => {
+      dispose = d;
+      tabs = useWorkspaceTabs({
+        initial: {
+          ...base,
+          openTabs: [alpha, beta],
+          recents: [alpha, beta],
+          selectedTab: alpha,
+        },
+        screen: () => 'tasks',
+        onRepoReset: () => {
+          resets += 1;
+        },
+      });
+    });
+
+    try {
+      tabs.closeOtherTabs(alpha);
+      expect(tabs.openTabs()).toEqual([alpha]);
+      expect(tabs.currentRepo()).toBe(alpha);
+      expect(resets).toBe(0);
+      expect(tabs.canReopenTab()).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('closeTabsToRight closes only trailing tabs and falls back if active tab was closed', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Arbeit\\beta';
+    const gamma = 'C:\\Arbeit\\gamma';
+    let resets = 0;
+
+    let dispose!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((d) => {
+      dispose = d;
+      tabs = useWorkspaceTabs({
+        initial: {
+          ...base,
+          openTabs: [alpha, beta, gamma],
+          recents: [alpha, beta, gamma],
+          selectedTab: gamma,
+        },
+        screen: () => 'tasks',
+        onRepoReset: () => {
+          resets += 1;
+        },
+      });
+    });
+
+    try {
+      // No-op on last tab
+      tabs.closeTabsToRight(gamma);
+      expect(tabs.openTabs()).toEqual([alpha, beta, gamma]);
+      expect(tabs.canReopenTab()).toBe(false);
+
+      // Closing right of alpha removes beta & gamma and falls back to alpha
+      tabs.closeTabsToRight(alpha);
+      expect(tabs.openTabs()).toEqual([alpha]);
+      expect(tabs.currentRepo()).toBe(alpha);
+      expect(resets).toBe(1);
+      expect(tabs.canReopenTab()).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('closeTabsToRight preserves currentRepo when active tab stays open', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Arbeit\\beta';
+    const gamma = 'C:\\Arbeit\\gamma';
+    let resets = 0;
+
+    let dispose!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((d) => {
+      dispose = d;
+      tabs = useWorkspaceTabs({
+        initial: {
+          ...base,
+          openTabs: [alpha, beta, gamma],
+          recents: [alpha, beta, gamma],
+          selectedTab: alpha,
+        },
+        screen: () => 'tasks',
+        onRepoReset: () => {
+          resets += 1;
+        },
+      });
+    });
+
+    try {
+      tabs.closeTabsToRight(beta);
+      expect(tabs.openTabs()).toEqual([alpha, beta]);
+      expect(tabs.currentRepo()).toBe(alpha);
+      expect(resets).toBe(0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('closeAllTabs clears openTabs, sets currentRepo to null, and allows reopenTab', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Arbeit\\beta';
+    let resets = 0;
+    const switched: Array<string | null> = [];
+
+    let dispose!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((d) => {
+      dispose = d;
+      tabs = useWorkspaceTabs({
+        initial: {
+          ...base,
+          openTabs: [alpha, beta],
+          recents: [alpha, beta],
+          selectedTab: alpha,
+        },
+        screen: () => 'tasks',
+        onRepoReset: () => {
+          resets += 1;
+        },
+        onRepoSwitched: (repo) => {
+          switched.push(repo);
+        },
+      });
+    });
+
+    try {
+      tabs.closeAllTabs();
+      expect(tabs.openTabs()).toEqual([]);
+      expect(tabs.currentRepo()).toBeNull();
+      expect(resets).toBe(1);
+      expect(switched).toEqual([null]);
+      expect(tabs.canReopenTab()).toBe(true);
+
+      tabs.reopenTab();
+      expect(tabs.openTabs()).toEqual([beta]);
+      expect(tabs.currentRepo()).toBe(beta);
+    } finally {
+      dispose();
+    }
+  });
+});

@@ -13,6 +13,7 @@ import {
   type JSX,
   type ParentProps,
 } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import {
   LatticeWorkspace,
   findFirstTabsNode,
@@ -23,7 +24,7 @@ import {
 import { ScopedErrorBoundary } from './components/scoped-error-boundary';
 import { useAppContext } from './context/app-context';
 import { useMainLayoutProps } from './context/main-layout-props';
-import { ROUTE_SCREEN_LIST } from './features/workspace/route-lattice-presets';
+import { ROUTE_SCREEN_LIST } from './stores/route-lattice-presets';
 import { screenFromLocation } from './lib/canvas-route-search';
 import { useRouteLatticeStore } from './stores/route-lattice-store';
 import type { Screen } from './types/workspace';
@@ -43,43 +44,111 @@ const SCREEN_TITLES: Readonly<Record<Screen, string>> = {
   settings: 'Settings',
 };
 
-const loadChatsView = () => import('./features/chats/chats-view');
-const loadGraphView = () => import('./features/graph/graph-view');
-const loadImproveView = () => import('./features/improve/improve-view');
-const loadLookupView = () => import('./features/lookup/lookup-view');
-const loadMemoryView = () => import('./features/memory/memory-view');
-const loadNextView = () => import('./features/next/next-view');
-const loadOverviewView = () => import('./features/overview/overview-view');
-const loadSettingsView = () => import('./features/settings/settings-view');
-const loadTasksView = () => import('./features/tasks/tasks-view');
-const loadTrackerView = () => import('./features/tracker/tracker-view');
-const loadFlowsView = () => import('./features/flows/flows-view');
+interface PreloadableView<P extends object> {
+  readonly preload: () => Promise<void>;
+  readonly View: (props: P) => JSX.Element;
+}
 
-const PRELOADERS: readonly (readonly [Screen, () => Promise<unknown>])[] = [
-  ['overview', loadOverviewView],
-  ['graph', loadGraphView],
-  ['chats', loadChatsView],
-  ['tasks', loadTasksView],
-  ['tracker', loadTrackerView],
-  ['next', loadNextView],
-  ['improve', loadImproveView],
-  ['memory', loadMemoryView],
-  ['lookup', loadLookupView],
-  ['flows', loadFlowsView],
-  ['settings', loadSettingsView],
-];
+function createPreloadableView<T, P extends object>(
+  loader: () => Promise<T>,
+  pick: (mod: T) => (props: P) => JSX.Element,
+): PreloadableView<P> {
+  let resolved: ((props: P) => JSX.Element) | null = null;
+  let pending: Promise<{ readonly default: (props: P) => JSX.Element }> | null = null;
+  const load = (): Promise<{ readonly default: (props: P) => JSX.Element }> => {
+    if (resolved !== null) {
+      return Promise.resolve({ default: resolved });
+    }
+    if (pending === null) {
+      pending = loader().then((mod) => {
+        const comp = pick(mod);
+        resolved = comp;
+        return { default: comp };
+      });
+    }
+    return pending;
+  };
+  const Lazy = lazy(load);
+  return {
+    preload: (): Promise<void> => load().then(() => undefined),
+    View: (props: P): JSX.Element => <Dynamic component={resolved ?? Lazy} {...props} />,
+  };
+}
 
-const ChatsView = lazy(() => loadChatsView().then((m) => ({ default: m.ChatsView })));
-const GraphView = lazy(() => loadGraphView().then((m) => ({ default: m.GraphView })));
-const ImproveView = lazy(() => loadImproveView().then((m) => ({ default: m.ImproveView })));
-const LookupView = lazy(() => loadLookupView().then((m) => ({ default: m.LookupView })));
-const MemoryView = lazy(() => loadMemoryView().then((m) => ({ default: m.MemoryView })));
-const NextView = lazy(() => loadNextView().then((m) => ({ default: m.NextView })));
-const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
-const SettingsView = lazy(() => loadSettingsView().then((m) => ({ default: m.SettingsView })));
-const TasksView = lazy(() => loadTasksView().then((m) => ({ default: m.TasksView })));
-const TrackerView = lazy(() => loadTrackerView().then((m) => ({ default: m.TrackerView })));
-const FlowsView = lazy(() => loadFlowsView().then((m) => ({ default: m.FlowsView })));
+const chatsEntry = createPreloadableView(
+  () => import('./features/chats/chats-view'),
+  (m) => m.ChatsView,
+);
+const graphEntry = createPreloadableView(
+  () => import('./features/graph/graph-view'),
+  (m) => m.GraphView,
+);
+const improveEntry = createPreloadableView(
+  () => import('./features/improve/improve-view'),
+  (m) => m.ImproveView,
+);
+const lookupEntry = createPreloadableView(
+  () => import('./features/lookup/lookup-view'),
+  (m) => m.LookupView,
+);
+const memoryEntry = createPreloadableView(
+  () => import('./features/memory/memory-view'),
+  (m) => m.MemoryView,
+);
+const nextEntry = createPreloadableView(
+  () => import('./features/next/next-view'),
+  (m) => m.NextView,
+);
+const overviewEntry = createPreloadableView(
+  () => import('./features/overview/overview-view'),
+  (m) => m.OverviewView,
+);
+const settingsEntry = createPreloadableView(
+  () => import('./features/settings/settings-view'),
+  (m) => m.SettingsView,
+);
+const tasksEntry = createPreloadableView(
+  () => import('./features/tasks/tasks-view'),
+  (m) => m.TasksView,
+);
+const trackerEntry = createPreloadableView(
+  () => import('./features/tracker/tracker-view'),
+  (m) => m.TrackerView,
+);
+const flowsEntry = createPreloadableView(
+  () => import('./features/flows/flows-view'),
+  (m) => m.FlowsView,
+);
+
+const PRELOADER_BY_SCREEN: Readonly<Record<Screen, () => Promise<void>>> = {
+  overview: overviewEntry.preload,
+  graph: graphEntry.preload,
+  chats: chatsEntry.preload,
+  tasks: tasksEntry.preload,
+  tracker: trackerEntry.preload,
+  next: nextEntry.preload,
+  improve: improveEntry.preload,
+  memory: memoryEntry.preload,
+  lookup: lookupEntry.preload,
+  flows: flowsEntry.preload,
+  settings: settingsEntry.preload,
+};
+
+export function preloadScreenModule(screen: Screen): Promise<void> {
+  return PRELOADER_BY_SCREEN[screen]().catch(() => undefined);
+}
+
+const ChatsView = chatsEntry.View;
+const GraphView = graphEntry.View;
+const ImproveView = improveEntry.View;
+const LookupView = lookupEntry.View;
+const MemoryView = memoryEntry.View;
+const NextView = nextEntry.View;
+const OverviewView = overviewEntry.View;
+const SettingsView = settingsEntry.View;
+const TasksView = tasksEntry.View;
+const TrackerView = trackerEntry.View;
+const FlowsView = flowsEntry.View;
 
 interface ScreenPaneProps extends ParentProps {
   readonly screen: Screen;
@@ -123,9 +192,9 @@ function isTestEnvironment(): boolean {
 }
 
 function preloadRemainingScreens(active: Screen): void {
-  for (const [id, loader] of PRELOADERS) {
-    if (id !== active) {
-      void loader().catch(() => {});
+  for (const entry of ROUTE_SCREEN_LIST) {
+    if (entry.id !== active) {
+      void preloadScreenModule(entry.id);
     }
   }
 }
@@ -172,6 +241,46 @@ function findFocusedActiveScreen(state: LatticeWorkspaceState): Screen | null {
   return fallbackTab !== null && isScreen(fallbackTab) ? fallbackTab : null;
 }
 
+const HEAVY_UNMOUNT_SCREENS: ReadonlySet<Screen> = new Set(['lookup']);
+const MAX_WARM_HIDDEN_SCREENS = 6;
+
+export function updateMountedScreens(
+  current: Screen,
+  latticeEnabled: boolean,
+  latticeState: LatticeWorkspaceState,
+  warmHistory: readonly Screen[],
+): { readonly mounted: ReadonlySet<Screen>; readonly nextWarm: readonly Screen[] } {
+  const visible = new Set<Screen>([current]);
+  if (latticeEnabled) {
+    collectVisibleLayoutScreens(latticeState, visible);
+  }
+  let nextWarm = warmHistory.filter((s) => !HEAVY_UNMOUNT_SCREENS.has(s) && !visible.has(s));
+  if (!HEAVY_UNMOUNT_SCREENS.has(current)) {
+    nextWarm = [current, ...nextWarm];
+  }
+  const keptHidden = nextWarm.filter((s) => !visible.has(s)).slice(0, MAX_WARM_HIDDEN_SCREENS);
+  const mounted = new Set<Screen>(visible);
+  for (const s of keptHidden) {
+    mounted.add(s);
+  }
+  return {
+    mounted,
+    nextWarm: [...[...visible].filter((s) => !HEAVY_UNMOUNT_SCREENS.has(s)), ...keptHidden],
+  };
+}
+
+function setsEqual(a: ReadonlySet<Screen>, b: ReadonlySet<Screen>): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const item of a) {
+    if (!b.has(item)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function AppScreenOutlet(): JSX.Element {
   const location = useLocation();
   const params = useParams({ strict: false });
@@ -203,39 +312,27 @@ export function AppScreenOutlet(): JSX.Element {
     new Set([screen()]),
   );
 
+  let warmHistory: readonly Screen[] = [];
   let lastActivatedScreen: Screen | null = null;
   let wasLatticeEnabled = untrack(() => routeLattice.enabled());
 
   createComputed(() => {
     const current = screen();
     const enabled = routeLattice.enabled();
+    const currentLayout = enabled ? routeLattice.state() : untrack(() => routeLattice.state());
     if (enabled && (current !== lastActivatedScreen || !wasLatticeEnabled)) {
       lastActivatedScreen = current;
       routeLattice.activateScreen(current);
     }
     wasLatticeEnabled = enabled;
-    setMountedScreens((prev) => {
-      const next = new Set(prev);
-      const beforeSize = next.size;
-      next.add(current);
-      if (enabled) {
-        collectVisibleLayoutScreens(routeLattice.state(), next);
-      }
-      return next.size === beforeSize ? prev : next;
-    });
-  });
-
-  createComputed(() => {
-    if (!routeLattice.enabled()) {
-      return;
-    }
-    const currentLayout = routeLattice.state();
-    setMountedScreens((prev) => {
-      const next = new Set(prev);
-      const beforeSize = next.size;
-      collectVisibleLayoutScreens(currentLayout, next);
-      return next.size === beforeSize ? prev : next;
-    });
+    const { mounted, nextWarm } = updateMountedScreens(
+      current,
+      enabled,
+      currentLayout,
+      warmHistory,
+    );
+    warmHistory = nextWarm;
+    setMountedScreens((prev) => (setsEqual(prev, mounted) ? prev : mounted));
   });
 
   onMount(() => {
@@ -252,14 +349,14 @@ export function AppScreenOutlet(): JSX.Element {
     };
     if (typeof win.requestIdleCallback === 'function') {
       const idleId = win.requestIdleCallback(() => preloadRemainingScreens(active), {
-        timeout: 600,
+        timeout: 150,
       });
       onCleanup(() => {
         win.cancelIdleCallback?.(idleId);
       });
       return;
     }
-    const timer = window.setTimeout(() => preloadRemainingScreens(active), 150);
+    const timer = window.setTimeout(() => preloadRemainingScreens(active), 32);
     onCleanup(() => {
       window.clearTimeout(timer);
     });
@@ -274,9 +371,20 @@ export function AppScreenOutlet(): JSX.Element {
       case 'overview':
         return <OverviewView />;
       case 'next':
-        return <NextView />;
+        return (
+          <NextView
+            projectId={layout.activeProjectId() ?? undefined}
+            boardId={layout.activeBoardId() ?? undefined}
+            repoPath={repo() ?? undefined}
+          />
+        );
       case 'tasks':
-        return <TasksView />;
+        return (
+          <TasksView
+            projectId={layout.activeProjectId() ?? undefined}
+            boardId={layout.activeBoardId() ?? undefined}
+          />
+        );
       case 'chats':
         return (
           <ChatsView

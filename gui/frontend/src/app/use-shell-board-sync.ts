@@ -2,12 +2,14 @@ import { createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-j
 import { Events } from '@wailsio/runtime';
 import type { AppActions, AppState } from '../context/app-context';
 import { api, isWailsRuntime, onMockChange, onWailsRuntimeReady } from '../lib/api';
-import { defaultIsWindowFocused, mountAlertCoordinator } from '../lib/alert-coordinator';
+import { mountAlertCoordinator } from '../lib/alert-coordinator';
 import { ensureProjectBoardForRepo, normalizeRepoPath } from '../lib/canvas-project';
 import { invalidateEntityCache } from '../lib/entity-cache';
 import { FABRIK_ISSUES_CHANGED } from '../lib/issue-events';
+import { navigateToNotificationTarget } from '../lib/notification-navigation';
 import { repoPathKey } from '../lib/repo';
 import { FABRIK_REPO_INITIALIZED } from '../lib/repo-events';
+import { scheduleIdleRoutePrefetch } from '../lib/route-prefetch';
 import {
   fetchIssues as fetchCachedIssues,
   invalidateCanvasBoard,
@@ -19,9 +21,11 @@ import {
 import { installUnkernelSandboxListener } from '../lib/unkernel-runner';
 import { mountChatActivityCoordinator } from '../stores/chat-activity-store';
 import { type createDropStore, FABRIK_DROP_CHANGED } from '../stores/drop-store';
+import { subscribeFlowEvents } from '../stores/flow-store';
 import type { createGraphStore } from '../stores/graph-store';
 import { mountQueueCanvasListeners, type QueueStore } from '../stores/queue-store';
 import { useNotificationCenter } from '../stores/notification-center-store';
+import { loadWorkflowBySlug } from '../stores/flow-store';
 import { useTerminalStore } from '../stores/terminal-store';
 import type { useWorkbenchStore } from '../stores/workbench-prefs';
 import { CANVAS_EVENT_CHAT_BOARD_CHANGED } from '../types/canvas';
@@ -44,20 +48,42 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
   const [issues, setIssues] = createSignal<readonly Issue[]>([]);
   const [providers, setProviders] = createSignal<readonly string[]>([]);
   const [activeProvider, setActiveProvider] = createSignal<string>('opencode');
-  const [pausedBoardIds, setPausedBoardIds] = createSignal<ReadonlySet<string>>(new Set());
 
   const notificationCenter = useNotificationCenter();
   const terminalStore = useTerminalStore();
 
   let repoSwitchSeq = 0;
+  let cancelIdlePrefetch: (() => void) | null = null;
+
+  const stopIdlePrefetch = (): void => {
+    if (cancelIdlePrefetch !== null) {
+      cancelIdlePrefetch();
+      cancelIdlePrefetch = null;
+    }
+  };
+
+  const triggerIdlePrefetch = (): void => {
+    stopIdlePrefetch();
+    cancelIdlePrefetch = scheduleIdleRoutePrefetch(
+      untrack(() => state.screen),
+      () => ({
+        repo: untrack(() => state.currentRepo),
+        boardId: untrack(activeBoardId) ?? untrack(() => state.canvas.boardId) ?? null,
+        projectId: untrack(activeProjectId),
+        repoInitialized: untrack(() => state.repoInitialized),
+        memFilterProject: untrack(() => state.memFilterProject),
+      }),
+    );
+  };
 
   const queuePausedForBoard = (boardId: string | null): boolean =>
     boardId !== null &&
     boardId !== '' &&
-    ((boardId === queueStore.state.boardId() && queueStore.state.paused()) ||
-      pausedBoardIds().has(boardId));
+    boardId === queueStore.state.boardId() &&
+    queueStore.state.paused();
 
   const clearShellForRepoSwitch = (): void => {
+    stopIdlePrefetch();
     setActiveBoardId(null);
     setActiveProjectId(null);
     setIssues([]);
@@ -68,10 +94,14 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     void graphStore.actions.refresh('');
   };
 
-  const refreshBoardStores = async (projectId: string, boardId: string): Promise<void> => {
+  const refreshBoardStores = async (
+    projectId: string,
+    boardId: string,
+    repo?: string | null,
+  ): Promise<void> => {
     await Promise.all([
       dropStore.actions.refresh(projectId),
-      queueStore.actions.refresh(boardId),
+      queueStore.actions.refresh(boardId, repo),
       graphStore.actions.refresh(boardId),
     ]);
   };
@@ -96,7 +126,11 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     void api.canvasTouchProject(resolved.projectId);
     setActiveProjectId(resolved.projectId);
     setActiveBoardId(resolved.boardId);
-    await refreshBoardStores(resolved.projectId, resolved.boardId);
+    await refreshBoardStores(resolved.projectId, resolved.boardId, repo);
+    if (switchSeq !== repoSwitchSeq) {
+      return;
+    }
+    triggerIdlePrefetch();
   };
 
   const fetchIssues = async (repo: string | null, switchSeq: number): Promise<void> => {
@@ -220,9 +254,6 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     let offBoardChanged: (() => void) | undefined;
     void notificationCenter.hydrate();
     const isTerminalSessionFocused = (sessionId: string, repoPath: string): boolean => {
-      if (!defaultIsWindowFocused()) {
-        return false;
-      }
       if (normalizeRepoPath(repoPath) !== normalizeRepoPath(untrack(() => state.currentRepo))) {
         return false;
       }
@@ -251,12 +282,44 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
 
     const offAlerts = mountAlertCoordinator({
       onNavigateScreen: (screen) => actions.setScreen(screen),
+      onOpenNotificationTarget: (payload) => {
+        navigateToNotificationTarget(
+          {
+            id: payload.id,
+            dedupeKey: payload.dedupe_key,
+            source: payload.source,
+            screen: payload.screen,
+            repoPath: payload.repo_path,
+            boardId: payload.board_id,
+            sessionId: payload.session_id,
+            flowSlug: payload.flow_slug,
+            terminalSessionId: payload.terminal_session_id,
+          },
+          {
+            getCurrentRepo: () => untrack(() => state.currentRepo),
+            setCurrentRepo: (repoPath) => actions.setCurrentRepo(repoPath),
+            setScreen: (screen) => actions.setScreen(screen),
+            navigateCanvas: (patch) => actions.navigateCanvas(patch),
+            openTerminalDock: (repoPath) => terminalStore.openDock(repoPath),
+            selectTerminalTabBySession: (repoPath, sessionId) =>
+              terminalStore.selectTabBySession(repoPath, sessionId),
+            loadWorkflowBySlug: (slug) => loadWorkflowBySlug(slug),
+            markReadById: (id) => notificationCenter.markRead(id),
+            markSessionRead: (sessionId) => notificationCenter.markSessionRead(sessionId),
+            markTerminalSessionRead: (terminalSessionId) =>
+              notificationCenter.markTerminalSessionRead(terminalSessionId),
+            markSourceRead: (source, repoPath) =>
+              notificationCenter.markSourceRead(source, repoPath),
+          },
+        );
+      },
       getCurrentRepo: () => untrack(() => state.currentRepo),
       getCurrentScreen: () => untrack(() => state.screen),
       getActiveSessionId: () => untrack(() => state.canvas.sessionId),
       isTerminalSessionFocused,
     });
     const offChatActivity = mountChatActivityCoordinator();
+    const offFlows = subscribeFlowEvents();
     try {
       offDrop = Events.On('canvas-drop-updated', () => {
         const pid = untrack(activeProjectId);
@@ -297,8 +360,10 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
       /* vite dev: no Wails event bus */
     }
     onCleanup(() => {
+      stopIdlePrefetch();
       offAlerts();
       offChatActivity();
+      offFlows();
       window.removeEventListener('fabrik:graph-changed', handleGraphChanged);
       window.removeEventListener(FABRIK_ISSUES_CHANGED, handleIssuesChanged);
       window.removeEventListener(FABRIK_DROP_CHANGED, handleDropChanged);
@@ -349,8 +414,6 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     providers,
     activeProvider,
     setActiveProvider,
-    pausedBoardIds,
-    setPausedBoardIds,
     queuePausedForBoard,
     refreshProviders,
   };

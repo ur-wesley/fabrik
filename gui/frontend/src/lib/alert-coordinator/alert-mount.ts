@@ -1,3 +1,4 @@
+import { logger } from '@ur-wesley/ts-prelude/log';
 import { Events } from '@wailsio/runtime';
 import {
   CANVAS_EVENT_CHAT_DONE,
@@ -9,7 +10,7 @@ import { TERMINAL_EVENT_STATE, type TerminalSessionInfo } from '../../types/term
 import type { Screen } from '../../types/workspace';
 import { useNotificationCenter } from '../../stores/notification-center-store';
 import { useNotificationPrefs } from '../../stores/notification-prefs';
-import { api } from '../api';
+import { api, isWailsRuntime } from '../api';
 import { playCalmSound } from '../calm-sounds';
 import { normalizeRepoPath } from '../canvas-project';
 import {
@@ -19,6 +20,7 @@ import {
   resolveChatPatchResolveKey,
 } from './alert-classifiers-chat';
 import {
+  classifyFlowNotifyAlert,
   classifyFlowStepAlert,
   classifyFlowUpdatedAlert,
   classifyQueueUpdateAlert,
@@ -26,21 +28,28 @@ import {
 import { classifyTerminalTransitionAlert } from './alert-classifiers-terminal';
 import { defaultIsWindowFocused, dispatchAlert } from './alert-dispatch';
 import {
+  EVENT_FLOW_NOTIFY,
   EVENT_NOTIFICATION_CLICKED,
   EVENT_QUEUE_UPDATED,
+  EVENT_WINDOW_FOCUS_CHANGED,
   type AlertDescriptor,
   type AlertDispatchDeps,
+  type NotificationClickPayload,
 } from './alert-types';
 import {
   isDoneEnvelope,
   isErrorEnvelope,
+  isFlowNotifyPayload,
   isFlowStepPayload,
   isFlowUpdatedPayload,
   isNotificationClickPayload,
   isPatchEnvelope,
   isQueueUpdatedPayload,
   isTerminalStatePayload,
+  isWindowFocusPayload,
 } from './alert-envelope-guards';
+
+const alertLog = logger.withTag('alerts');
 
 export function isDescriptorViewed(
   descriptor: AlertDescriptor,
@@ -48,9 +57,10 @@ export function isDescriptorViewed(
     readonly screen?: Screen;
     readonly repo: string | null | undefined;
     readonly activeSessionId?: string | null;
+    readonly isFocused?: boolean;
   },
 ): boolean {
-  if (!defaultIsWindowFocused()) {
+  if (!(current.isFocused ?? defaultIsWindowFocused())) {
     return false;
   }
   const currentRepo = normalizeRepoPath(current.repo);
@@ -99,6 +109,7 @@ export function recordInbox(descriptor: AlertDescriptor, markRead: boolean): voi
 
 export function mountAlertCoordinator(options: {
   readonly onNavigateScreen: (screen: Screen) => void;
+  readonly onOpenNotificationTarget?: (payload: NotificationClickPayload) => void;
   readonly getCurrentRepo?: () => string | null;
   readonly getCurrentScreen?: () => Screen;
   readonly getActiveSessionId?: () => string | null;
@@ -108,20 +119,39 @@ export function mountAlertCoordinator(options: {
   const inbox = useNotificationCenter();
   const seenKeys = new Set<string>();
   const terminalPrevById = new Map<string, TerminalSessionInfo>();
+  const flowRepoByRunId = new Map<string, string>();
+  let nativeFocused: boolean | null = null;
+  let disposed = false;
+
+  const isWindowFocused = (): boolean =>
+    nativeFocused !== null ? nativeFocused : defaultIsWindowFocused();
+
+  if (isWailsRuntime()) {
+    void api.isWindowFocused().then((res) => {
+      if (!disposed && res.isOk()) {
+        nativeFocused = res.value;
+      }
+    });
+  }
 
   const viewed = (descriptor: AlertDescriptor): boolean =>
     isDescriptorViewed(descriptor, {
       screen: options.getCurrentScreen?.(),
       repo: options.getCurrentRepo?.(),
       activeSessionId: options.getActiveSessionId?.(),
+      isFocused: isWindowFocused(),
     });
 
   const deps: AlertDispatchDeps = {
     getPrefs: () => store.prefs(),
-    isWindowFocused: defaultIsWindowFocused,
+    isWindowFocused,
     playSound: playCalmSound,
     notifyOS: (payload) => {
-      void api.notifyOS(payload);
+      void api.notifyOS(payload).then((res) => {
+        if (res.isErr()) {
+          alertLog.warn('Desktop notification failed', res.error.message);
+        }
+      });
     },
     seenKeys,
     isDescriptorViewed: viewed,
@@ -130,6 +160,13 @@ export function mountAlertCoordinator(options: {
 
   const unsubs: (() => void)[] = [];
   try {
+    unsubs.push(
+      Events.On(EVENT_WINDOW_FOCUS_CHANGED, (payload) => {
+        if (isWindowFocusPayload(payload.data)) {
+          nativeFocused = payload.data.focused;
+        }
+      }),
+    );
     unsubs.push(
       Events.On(CANVAS_EVENT_CHAT_PATCH, (payload) => {
         if (!isPatchEnvelope(payload.data)) {
@@ -168,9 +205,17 @@ export function mountAlertCoordinator(options: {
         if (!isFlowUpdatedPayload(payload.data)) {
           return;
         }
+        const runId = payload.data.id.trim();
+        const repoPath = (payload.data.repo_path ?? '').trim();
+        if (runId !== '' && repoPath !== '') {
+          flowRepoByRunId.set(runId, repoPath);
+        }
         const st = payload.data.status.trim().toLowerCase();
         if (st === 'running' || st === 'passed' || st === 'failed' || st === 'cancelled') {
           inbox.resolveByDedupeKey(`flow:${payload.data.id}:waiting_human`);
+        }
+        if (runId !== '' && (st === 'passed' || st === 'failed' || st === 'cancelled')) {
+          flowRepoByRunId.delete(runId);
         }
         dispatchAlert(classifyFlowUpdatedAlert(payload.data), deps);
       }),
@@ -178,7 +223,22 @@ export function mountAlertCoordinator(options: {
     unsubs.push(
       Events.On(FLOW_EVENT_STEP_STREAM, (payload) => {
         if (isFlowStepPayload(payload.data)) {
-          dispatchAlert(classifyFlowStepAlert(payload.data), deps);
+          const runId = payload.data.run_id.trim();
+          const repoPath = (payload.data.repo_path ?? '').trim();
+          if (runId !== '' && repoPath !== '') {
+            flowRepoByRunId.set(runId, repoPath);
+          }
+          const fallbackRepo = runId !== '' ? (flowRepoByRunId.get(runId) ?? '') : '';
+          dispatchAlert(classifyFlowStepAlert(payload.data, fallbackRepo), deps);
+        }
+      }),
+    );
+    unsubs.push(
+      Events.On(EVENT_FLOW_NOTIFY, (payload) => {
+        if (isFlowNotifyPayload(payload.data)) {
+          const runId = payload.data.run_id.trim();
+          const fallbackRepo = runId !== '' ? (flowRepoByRunId.get(runId) ?? '') : '';
+          dispatchAlert(classifyFlowNotifyAlert(payload.data, fallbackRepo), deps);
         }
       }),
     );
@@ -194,7 +254,10 @@ export function mountAlertCoordinator(options: {
         if (alert === null) {
           return;
         }
-        if (options.isTerminalSessionFocused?.(next.id, next.repo_path) === true) {
+        if (
+          isWindowFocused() &&
+          options.isTerminalSessionFocused?.(next.id, next.repo_path) === true
+        ) {
           return;
         }
         dispatchAlert(alert, deps);
@@ -202,11 +265,17 @@ export function mountAlertCoordinator(options: {
     );
     unsubs.push(
       Events.On(EVENT_NOTIFICATION_CLICKED, (payload) => {
+        if (!isNotificationClickPayload(payload.data)) {
+          return;
+        }
+        if (options.onOpenNotificationTarget !== undefined) {
+          options.onOpenNotificationTarget(payload.data);
+          return;
+        }
         if (
-          isNotificationClickPayload(payload.data) &&
-          (payload.data.screen === 'chats' ||
-            payload.data.screen === 'tracker' ||
-            payload.data.screen === 'flows')
+          payload.data.screen === 'chats' ||
+          payload.data.screen === 'tracker' ||
+          payload.data.screen === 'flows'
         ) {
           options.onNavigateScreen(payload.data.screen);
         }
@@ -217,6 +286,7 @@ export function mountAlertCoordinator(options: {
   }
 
   return () => {
+    disposed = true;
     for (const off of unsubs) {
       try {
         off();

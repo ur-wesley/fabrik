@@ -7,6 +7,11 @@ import {
   invokeTask,
 } from '../../lib/decision-machine';
 import { api } from '../../lib/api';
+import {
+  fetchGraphSnapshot,
+  fetchGraphStatus,
+  invalidateCodegraphQueries,
+} from '../../lib/queries';
 import type { GraphStatus, SmartResult, SnapshotResult } from '../../types/graph';
 
 const SMART_DEBOUNCE_MS = 300;
@@ -135,15 +140,12 @@ export function createLookupMachines(options: {
 }) {
   const smartMachine = createSmartMachine();
 
-  const snapshotMachine = createAsyncDecisionPreset<string, SnapshotResult>({
+  const snapshotMachine = createAsyncDecisionPreset<
+    { readonly repoPath: string; readonly fresh?: boolean },
+    SnapshotResult
+  >({
     id: 'lookup:snapshot',
-    run: async (repoPath) => {
-      const res = await api.graphSnapshot(repoPath, false);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
+    run: ({ repoPath, fresh }) => fetchGraphSnapshot(repoPath, false, { fresh }),
     onTransition: (entry, snap) => {
       if (entry.eventType === '$ERR' && snap.context.error !== null) {
         options.onSnapshotError(snap.context.error);
@@ -151,19 +153,24 @@ export function createLookupMachines(options: {
     },
   });
 
-  const statusMachine = createAsyncDecisionPreset<string, GraphStatus>({
+  const statusMachine = createAsyncDecisionPreset<
+    { readonly repoPath: string; readonly fresh?: boolean },
+    GraphStatus
+  >({
     id: 'lookup:status',
-    run: async (repoPath) => {
-      const res = await api.getGraphStatus(repoPath);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
+    run: ({ repoPath, fresh }) => {
+      if (fresh === true) {
+        invalidateCodegraphQueries(repoPath);
       }
-      return res.value;
+      return fetchGraphStatus(repoPath, { fresh });
     },
     onTransition: (entry, snap) => {
       if (entry.eventType === '$OK' && snap.context.data !== null && snap.context.input !== null) {
         if (snap.context.data.indexed) {
-          snapshotMachine.send({ type: 'LOAD', input: snap.context.input });
+          snapshotMachine.send({
+            type: 'LOAD',
+            input: { repoPath: snap.context.input.repoPath, fresh: snap.context.input.fresh },
+          });
         } else {
           snapshotMachine.send({ type: 'RESET' });
         }

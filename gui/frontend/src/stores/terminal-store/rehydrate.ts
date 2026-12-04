@@ -7,6 +7,12 @@ import {
   type TerminalTab,
 } from '../../types/terminal';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
+import {
+  collectLeafSessionIds,
+  remapTreeLeaves,
+  removeLeafFromTree,
+  resolveTerminalLayout,
+} from '../../lib/terminal-split-tree';
 import { groupRehydratedSessions } from './queries';
 import type { TerminalSessionMarkSets } from './actions';
 
@@ -54,6 +60,16 @@ export async function rehydrateTerminalSessions(opts: {
         }
         const count = Math.max(1, Math.min(MAX_TERMINAL_PANES, tab.panes.length));
         const dormantPanes = Array.from({ length: count }, (_, idx) => `dormant:${tab.id}:${idx}`);
+        const layout = resolveTerminalLayout(tab);
+        const leafIds = collectLeafSessionIds(layout);
+        const mapping = new Map<string, string>();
+        leafIds.forEach((leafId, idx) => {
+          const dormantId = dormantPanes[idx];
+          if (dormantId !== undefined) {
+            mapping.set(leafId, dormantId);
+          }
+        });
+        const dormantLayout = remapTreeLeaves(layout, mapping);
         opts.dormantTabSpecs.set(tab.id, {
           repoPath: tab.repoPath,
           shellId: tab.shellId ?? '',
@@ -63,6 +79,7 @@ export async function rehydrateTerminalSessions(opts: {
           {
             ...tab,
             panes: dormantPanes,
+            layout: dormantLayout,
             focusedSessionId: dormantPanes[0] ?? '',
           },
         ];
@@ -168,6 +185,26 @@ export async function wakeDormantTerminalTab(opts: {
       }
       const nextPanes = spawned.map((s) => s.id);
       const firstSess = spawned[0];
+      const layout = resolveTerminalLayout(targetTab);
+      const dormantLeafIds = collectLeafSessionIds(layout);
+      const mapping = new Map<string, string>();
+      spawned.forEach((sess, idx) => {
+        const leafId = dormantLeafIds[idx];
+        if (leafId !== undefined) {
+          mapping.set(leafId, sess.id);
+        }
+      });
+      let nextLayout = remapTreeLeaves(layout, mapping);
+      for (let idx = spawned.length; idx < dormantLeafIds.length; idx += 1) {
+        const leftover = dormantLeafIds[idx];
+        if (leftover === undefined) {
+          continue;
+        }
+        const pruned = removeLeafFromTree(nextLayout, leftover);
+        if (pruned !== null) {
+          nextLayout = pruned;
+        }
+      }
       opts.setTabsByRepo((prev) => ({
         ...prev,
         [key]: (prev[key] ?? []).map((t) =>
@@ -177,6 +214,7 @@ export async function wakeDormantTerminalTab(opts: {
                 shellId: firstSess?.shell_id ?? t.shellId,
                 title: t.customTitle ? t.title : (firstSess?.title ?? t.title),
                 panes: nextPanes,
+                layout: nextLayout,
                 focusedSessionId: nextPanes[0] ?? '',
               }
             : t,

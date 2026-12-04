@@ -1,5 +1,6 @@
 import { For, Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { Badge } from '../ui/badge';
 import {
   type QuickReachGroupMode,
   type QuickReachPanelTab,
@@ -95,9 +96,7 @@ export function QuickReachControls(props: QuickReachControlsProps): JSX.Element 
           aria-hidden="true"
         />
         <p class="min-w-0 flex-1 truncate text-label">Quick Reach</p>
-        <span class="rounded-pill bg-fg/8 px-1.5 py-0.5 text-meta font-medium text-muted tnum">
-          {local.countBadge}
-        </span>
+        <Badge variant="neutral">{local.countBadge}</Badge>
 
         <DropdownMenuRoot>
           <FastTip label="Add to Quick Reach">
@@ -222,9 +221,7 @@ export function QuickReachControls(props: QuickReachControlsProps): JSX.Element 
                   <>
                     <span>Stacks</span>
                     <Show when={local.runningCount > 0}>
-                      <span class="rounded-pill bg-success-bg px-1 text-body text-success tnum">
-                        {local.runningCount}
-                      </span>
+                      <Badge variant="success">{local.runningCount}</Badge>
                     </Show>
                   </>
                 ),

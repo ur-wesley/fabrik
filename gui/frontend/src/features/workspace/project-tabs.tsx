@@ -14,12 +14,14 @@ import { isSortable, useSortable } from '@dnd-kit/solid/sortable';
 import { type JSX, createSignal, For, Show, onCleanup, splitProps } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
 import { DocTab, DocTabList } from '../../components/ui/tabs';
-import { toneTintClass } from '../../lib/status-tone';
+import { toneBadgeVariant } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
-import { type PathDisplayStyle, tabLabel } from '../../lib/repo';
+import { type PathDisplayStyle, repoPathKey, tabLabel } from '../../lib/repo';
 import {
   formatCurrentDisplayPath,
   getPathDisplayPrefsStore,
@@ -32,9 +34,12 @@ import {
   type TabAttention,
 } from '../../stores/notification-center-store';
 import { normalizeTerminalRepoKey, useTerminalStore } from '../../stores/terminal-store';
+import { ProjectTabContextMenu } from './project-tab-context-menu';
 
 export interface ProjectTabsProps {
   readonly activeQueueByRepo?: Readonly<Record<string, number>>;
+  readonly activeFlowsByRepo?: Readonly<Record<string, number>>;
+  readonly activeChatsByRepo?: Readonly<Record<string, number>>;
 }
 
 const tabDragPlugins: DragDropProviderProps['plugins'] = (defaults) => [
@@ -67,11 +72,18 @@ interface SortableProjectTabProps {
   readonly index: number;
   readonly openTabs: readonly string[];
   readonly active: boolean;
+  readonly canReopenTab?: boolean;
   readonly pathDisplayStyle: PathDisplayStyle;
   readonly running: ActiveTaskSummary;
   readonly attention: TabAttention;
   readonly onSelect: (tab: string) => void;
   readonly onClose: (tab: string) => void;
+  readonly onCloseOthers: (tab: string) => void;
+  readonly onCloseToRight: (tab: string) => void;
+  readonly onCloseAll: () => void;
+  readonly onReopenTab: () => void;
+  readonly onOpenTerminal: (tab: string) => void;
+  readonly onRemoveFromRecents: (tab: string) => void;
 }
 
 function SortableProjectTab(props: SortableProjectTabProps): JSX.Element {
@@ -80,11 +92,18 @@ function SortableProjectTab(props: SortableProjectTabProps): JSX.Element {
     'index',
     'openTabs',
     'active',
+    'canReopenTab',
     'pathDisplayStyle',
     'running',
     'attention',
     'onSelect',
     'onClose',
+    'onCloseOthers',
+    'onCloseToRight',
+    'onCloseAll',
+    'onReopenTab',
+    'onOpenTerminal',
+    'onRemoveFromRecents',
   ]);
 
   const sortable = useSortable({
@@ -111,86 +130,106 @@ function SortableProjectTab(props: SortableProjectTabProps): JSX.Element {
       : undefined;
 
   return (
-    <DocTab
-      ref={sortable.ref}
-      active={local.active}
-      data-project-tab={local.tab}
-      data-dragging={sortable.isDragging() ? 'true' : undefined}
-      data-ghost={isGhost() ? 'true' : undefined}
-      class={cn(ghostClass(), 'group max-w-60 select-none')}
-      onClick={() => local.onSelect(local.tab)}
-    >
-      <span class="i-mdi-source-branch size-3.5 shrink-0" aria-hidden="true" />
-      <TruncateTooltip
-        title={formatCurrentDisplayPath(local.tab)}
-        triggerClass="min-w-0 flex-1 truncate font-medium"
+    <ContextMenuRoot>
+      <ContextMenuTrigger
+        as={DocTab}
+        ref={sortable.ref}
+        active={local.active}
+        data-project-tab={local.tab}
+        data-dragging={sortable.isDragging() ? 'true' : undefined}
+        data-ghost={isGhost() ? 'true' : undefined}
+        class={cn(ghostClass(), 'group max-w-60 select-none')}
+        onClick={() => local.onSelect(local.tab)}
       >
-        <span>{tabLabel(local.openTabs, local.tab, local.pathDisplayStyle)}</span>
-      </TruncateTooltip>
-      <Show when={local.running.count > 0}>
-        <FastTip label={local.running.label}>
-          <span
-            data-testid={`project-active-tasks-${local.tab}`}
-            aria-label={local.running.label}
-            class="inline-flex shrink-0 items-center gap-1 rounded-pill border border-line bg-success-bg px-1.5 py-0.5 text-dense font-medium leading-none text-success"
-          >
-            <span class="relative flex size-1.5 shrink-0">
-              <span class="absolute inline-flex size-full animate-ping rounded-pill bg-success opacity-75" />
-              <span class="relative inline-flex size-1.5 rounded-pill bg-success" />
-            </span>
-            <span class="tabular-nums tnum">{local.running.count}</span>
-          </span>
-        </FastTip>
-      </Show>
-      <Show when={local.attention.kind}>
-        {(kind) => (
-          <FastTip label={local.attention.label}>
-            <span
-              data-testid={`project-tab-attention-${local.tab}`}
-              aria-label={local.attention.label}
-              class={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-pill border border-line px-1.5 py-0.5 text-dense font-medium leading-none',
-                toneTintClass(notificationKindTone(kind())),
-              )}
+        <span class="i-mdi-source-branch size-3.5 shrink-0" aria-hidden="true" />
+        <TruncateTooltip
+          title={formatCurrentDisplayPath(local.tab)}
+          triggerClass="min-w-0 flex-1 truncate font-medium"
+        >
+          <span>{tabLabel(local.openTabs, local.tab, local.pathDisplayStyle)}</span>
+        </TruncateTooltip>
+        <Show when={local.running.count > 0}>
+          <FastTip label={local.running.label}>
+            <Badge
+              data-testid={`project-active-tasks-${local.tab}`}
+              aria-label={local.running.label}
+              variant="success"
+              class="shrink-0"
             >
-              <span
-                class={cn(
-                  attentionIconClass(kind()),
-                  'size-3 shrink-0',
-                  kind() === 'inputRequired' && 'animate-pulse motion-reduce:animate-none',
-                )}
-                aria-hidden="true"
-              />
-              <Show when={local.attention.count > 1}>
-                <span class="tabular-nums tnum">{local.attention.count}</span>
-              </Show>
-            </span>
+              <span class="relative flex size-1.5 shrink-0">
+                <span class="absolute inline-flex size-full animate-ping rounded-pill bg-success opacity-75" />
+                <span class="relative inline-flex size-1.5 rounded-pill bg-success" />
+              </span>
+              <span class="tabular-nums tnum">{local.running.count}</span>
+            </Badge>
           </FastTip>
-        )}
-      </Show>
-      <IconButton
-        icon="i-mdi-close"
-        label={`Close ${local.tab}`}
-        size="sm"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          local.onClose(local.tab);
-        }}
-        data-active={local.active ? '' : undefined}
-        class={cn(
-          'transition-opacity',
-          local.active
-            ? 'opacity-80 hover:opacity-100'
-            : 'opacity-35 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
-        )}
+        </Show>
+        <Show when={local.attention.kind}>
+          {(kind) => (
+            <FastTip label={local.attention.label}>
+              <Badge
+                data-testid={`project-tab-attention-${local.tab}`}
+                aria-label={local.attention.label}
+                variant={toneBadgeVariant(notificationKindTone(kind()))}
+                class="shrink-0"
+              >
+                <span
+                  class={cn(
+                    attentionIconClass(kind()),
+                    'size-3 shrink-0',
+                    kind() === 'inputRequired' && 'animate-pulse motion-reduce:animate-none',
+                  )}
+                  aria-hidden="true"
+                />
+                <Show when={local.attention.count > 1}>
+                  <span class="tabular-nums tnum">{local.attention.count}</span>
+                </Show>
+              </Badge>
+            </FastTip>
+          )}
+        </Show>
+        <IconButton
+          icon="i-mdi-close"
+          label={`Close ${local.tab}`}
+          size="sm"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            local.onClose(local.tab);
+          }}
+          data-active={local.active ? '' : undefined}
+          class={cn(
+            'transition-opacity',
+            local.active
+              ? 'opacity-80 hover:opacity-100'
+              : 'opacity-35 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
+          )}
+        />
+      </ContextMenuTrigger>
+      <ProjectTabContextMenu
+        tab={local.tab}
+        index={local.index}
+        openTabs={local.openTabs}
+        active={local.active}
+        canReopenTab={local.canReopenTab}
+        onClose={local.onClose}
+        onCloseOthers={local.onCloseOthers}
+        onCloseToRight={local.onCloseToRight}
+        onCloseAll={local.onCloseAll}
+        onReopenTab={local.onReopenTab}
+        onOpenTerminal={local.onOpenTerminal}
+        onRemoveFromRecents={local.onRemoveFromRecents}
       />
-    </DocTab>
+    </ContextMenuRoot>
   );
 }
 
 function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
-  const [local] = splitProps(props, ['activeQueueByRepo']);
+  const [local] = splitProps(props, [
+    'activeQueueByRepo',
+    'activeFlowsByRepo',
+    'activeChatsByRepo',
+  ]);
   const [state, actions] = useAppContext();
   const terminalStore = useTerminalStore();
   const notificationCenter = useNotificationCenter();
@@ -235,7 +274,9 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
     const termTasks = terminalStore.runningTasksForRepo(tab);
     const key = normalizeTerminalRepoKey(tab);
     const queueCount = local.activeQueueByRepo?.[key] ?? 0;
-    const total = termTasks.length + queueCount;
+    const flowCount = local.activeFlowsByRepo?.[key] ?? 0;
+    const chatCount = local.activeChatsByRepo?.[key] ?? 0;
+    const total = termTasks.length + queueCount + flowCount + chatCount;
     if (total === 0) {
       return { count: 0, label: '' };
     }
@@ -246,6 +287,12 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
       .filter((s) => s !== '');
     if (queueCount > 0) {
       parts.push(`${queueCount} build${queueCount > 1 ? 's' : ''}`);
+    }
+    if (flowCount > 0) {
+      parts.push(`${flowCount} flow${flowCount > 1 ? 's' : ''}`);
+    }
+    if (chatCount > 0) {
+      parts.push(`${chatCount} chat${chatCount > 1 ? 's' : ''}`);
     }
     const detail = parts.length > 0 ? `: ${parts.join(', ')}` : '';
     return {
@@ -262,6 +309,13 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
       return;
     }
     actions.setCurrentRepo(tab);
+  };
+
+  const handleOpenTerminal = (tab: string): void => {
+    if (repoPathKey(state.currentRepo ?? '') !== repoPathKey(tab)) {
+      actions.setCurrentRepo(tab);
+    }
+    void terminalStore.openDock(tab);
   };
 
   const resolveSortableMove = (operation: {
@@ -378,11 +432,18 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
                 index={index()}
                 openTabs={state.openTabs}
                 active={state.currentRepo === tab}
+                canReopenTab={state.canReopenTab}
                 pathDisplayStyle={pathDisplayStore.prefs().style}
                 running={runningSummaryFor(tab)}
                 attention={attentionFor(tab)}
                 onSelect={handleSelectTab}
                 onClose={actions.closeTab}
+                onCloseOthers={(t) => actions.closeOtherTabs?.(t)}
+                onCloseToRight={(t) => actions.closeTabsToRight?.(t)}
+                onCloseAll={() => actions.closeAllTabs?.()}
+                onReopenTab={() => actions.reopenTab()}
+                onOpenTerminal={handleOpenTerminal}
+                onRemoveFromRecents={(t) => actions.removeRecentRepo(t)}
               />
             )}
           </For>
@@ -408,18 +469,15 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
                   {tabLabel(state.openTabs, tab, pathDisplayStore.prefs().style)}
                 </span>
                 <Show when={running().count > 0}>
-                  <span class="inline-flex shrink-0 items-center gap-1 rounded-pill border border-line bg-success-bg px-1.5 py-0.5 text-dense font-medium leading-none text-success">
-                    <span class="size-1.5 rounded-pill bg-success" aria-hidden="true" />
+                  <Badge variant="success" dot class="shrink-0">
                     <span class="tabular-nums tnum">{running().count}</span>
-                  </span>
+                  </Badge>
                 </Show>
                 <Show when={attention().kind}>
                   {(kind) => (
-                    <span
-                      class={cn(
-                        'inline-flex shrink-0 items-center gap-1 rounded-pill border border-line px-1.5 py-0.5 text-dense font-medium leading-none',
-                        toneTintClass(notificationKindTone(kind())),
-                      )}
+                    <Badge
+                      variant={toneBadgeVariant(notificationKindTone(kind()))}
+                      class="shrink-0"
                     >
                       <span
                         class={cn(attentionIconClass(kind()), 'size-3 shrink-0')}
@@ -428,7 +486,7 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
                       <Show when={attention().count > 1}>
                         <span class="tabular-nums tnum">{attention().count}</span>
                       </Show>
-                    </span>
+                    </Badge>
                   )}
                 </Show>
                 <span
@@ -453,7 +511,11 @@ export function ProjectTabs(props: ProjectTabsProps): JSX.Element {
         'flex h-8 shrink-0 items-center gap-0.5 overflow-hidden border-b border-line-subtle bg-base px-2',
       )}
     >
-      <RepoProjectTabs activeQueueByRepo={props.activeQueueByRepo} />
+      <RepoProjectTabs
+        activeQueueByRepo={props.activeQueueByRepo}
+        activeFlowsByRepo={props.activeFlowsByRepo}
+        activeChatsByRepo={props.activeChatsByRepo}
+      />
     </div>
   );
 }

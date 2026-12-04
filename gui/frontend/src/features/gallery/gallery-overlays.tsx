@@ -1,5 +1,6 @@
 import { createSignal, For, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import {
   Dialog,
   DialogBody,
@@ -134,7 +135,7 @@ function CommandDialogSample(): JSX.Element {
 
 function CommandPanel(): JSX.Element {
   return (
-    <div class="surface-floating w-80 max-w-full overflow-hidden rounded-floating text-pop-fg">
+    <GlassSurface class="w-80 max-w-full overflow-hidden text-pop-fg">
       <Command label="Inline command">
         <CommandInput placeholder="Type a command" aria-label="Inline command input" />
         <CommandList>
@@ -149,7 +150,7 @@ function CommandPanel(): JSX.Element {
           <CommandEmpty>Nothing found</CommandEmpty>
         </CommandList>
       </Command>
-    </div>
+    </GlassSurface>
   );
 }
 

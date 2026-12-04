@@ -1,4 +1,4 @@
-import type { Accessor, Setter } from 'solid-js';
+import type { Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { CanvasSaveConfigRequest } from '../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { AppActions, AppState } from '../context/app-context';
@@ -14,7 +14,6 @@ export interface UseShellActionsOptions {
   readonly activeBoardId: Accessor<string | null>;
   readonly graphStore: ReturnType<typeof createGraphStore>;
   readonly queueStore: QueueStore;
-  readonly setPausedBoardIds: Setter<ReadonlySet<string>>;
   readonly setActiveProvider: (provider: string) => void;
   readonly refreshProviders: () => Promise<void>;
 }
@@ -26,7 +25,6 @@ export function useShellActions(opts: UseShellActionsOptions) {
     activeBoardId,
     graphStore,
     queueStore,
-    setPausedBoardIds,
     setActiveProvider,
     refreshProviders,
   } = opts;
@@ -91,11 +89,6 @@ export function useShellActions(opts: UseShellActionsOptions) {
     if (queueStore.state.paused()) {
       void queueStore.actions.resumeBoard(bid).then((ok) => {
         if (ok) {
-          setPausedBoardIds((prev) => {
-            const next = new Set(prev);
-            next.delete(bid);
-            return next;
-          });
           toast.success('Queue resumed');
           void queueStore.actions.refresh(bid);
         } else {
@@ -106,7 +99,6 @@ export function useShellActions(opts: UseShellActionsOptions) {
     }
     void queueStore.actions.pauseBoard(bid, false).then((ok) => {
       if (ok) {
-        setPausedBoardIds((prev) => new Set(prev).add(bid));
         toast.success('Queue paused (active workers finish cleanly)');
         void queueStore.actions.refresh(bid);
       } else {

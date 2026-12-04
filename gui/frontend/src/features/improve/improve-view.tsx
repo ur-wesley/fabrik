@@ -15,6 +15,7 @@ import {
 import { SelectField, type SelectFieldOption } from '../../components/ui/select';
 import { Spinner } from '../../components/ui/spinner';
 import { cn } from '../../lib/utils';
+import { useAppContext } from '../../context/app-context';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { ImproveDetailPane } from './improve-detail-pane';
 import { ImproveList } from './improve-list';
@@ -39,6 +40,7 @@ export interface ImproveViewProps {
  * Right: code location + numbered snippet + rationale + context-aware actions.
  */
 export function ImproveView(props: ImproveViewProps): JSX.Element {
+  const [, appActions] = useAppContext();
   const ctrl = useImproveController(props);
   const hotkeys = useHotkeyPrefs();
   const toggleWorkbenchLabel = (): string => {
@@ -70,7 +72,7 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
   });
 
   return (
-    <div class="flex h-full min-h-0 w-full flex-col bg-base text-fg">
+    <div class="flex h-full min-h-0 w-full flex-col overflow-hidden bg-base text-fg">
       <PaneHeader divider="subtle">
         <span class="i-mdi-auto-fix size-4 shrink-0 text-muted" aria-hidden="true" />
         <SectionLabel as="h2" class="min-w-0 flex-1 truncate">
@@ -153,13 +155,13 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
           />
         }
       >
-        <div class="min-h-0 flex-1">
+        <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
           <ResizableSplitPane storageKey="improve-split" defaultSizes={[40, 60]} minSize={280}>
             <section
               aria-label="Improve suggestions"
-              class="flex h-full min-h-0 flex-col bg-sunken"
+              class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sunken"
             >
-              <div class="border-b border-line-subtle px-2.5 py-2">
+              <div class="shrink-0 border-b border-line-subtle px-2.5 py-2">
                 <SegmentedControl
                   size="sm"
                   fullWidth
@@ -171,7 +173,7 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
                   }}
                 />
               </div>
-              <div class="flex items-center gap-1.5 border-b border-line-subtle px-2.5 py-1.5">
+              <div class="flex shrink-0 items-center gap-1.5 border-b border-line-subtle px-2.5 py-1.5">
                 <div class="relative flex min-w-0 flex-1 items-center">
                   <span
                     class="i-mdi-magnify pointer-events-none absolute left-2 size-3.5 text-muted"
@@ -242,6 +244,7 @@ export function ImproveView(props: ImproveViewProps): JSX.Element {
               onUndoDismiss={(item) => void ctrl.handleUndoDismiss(item)}
               onOpenInGraph={ctrl.handleOpenInGraph}
               onOpenWorkbenchFiles={ctrl.handleOpenWorkbenchFiles}
+              onOpenFile={(fileRef) => appActions.openFileViewer(fileRef)}
             />
           </ResizableSplitPane>
         </div>

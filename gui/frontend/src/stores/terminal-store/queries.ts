@@ -1,4 +1,11 @@
 import type { TerminalSessionInfo, TerminalShellProfile, TerminalTab } from '../../types/terminal';
+import {
+  createLeafNode,
+  findParentSplitDirection,
+  resolveTerminalLayout,
+  toggleFocusedSplitDirection,
+  updateSplitRatio,
+} from '../../lib/terminal-split-tree';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
 
 export function pickDefaultShell(
@@ -128,10 +135,65 @@ export function groupRehydratedSessions(
       panes: [sess.id],
       splitDirection: 'horizontal',
       focusedSessionId: sess.id,
+      layout: createLeafNode(sess.id),
       unread: false,
       ...(owned ? {} : { adopted: true }),
     });
     grouped[key] = list;
   }
   return { nextSessions, grouped };
+}
+
+/** Returns the tab with `sessionId` focused and its splitDirection synced to that pane's parent split. */
+export function focusTabPane(tab: TerminalTab, sessionId: string): TerminalTab {
+  return {
+    ...tab,
+    focusedSessionId: sessionId,
+    unread: false,
+    splitDirection: findParentSplitDirection(
+      resolveTerminalLayout(tab),
+      sessionId,
+      tab.splitDirection,
+    ),
+  };
+}
+
+/** Applies a ratio to one split of one tab, returning the same list when nothing changed. */
+export function resizeSplitInTabs(
+  tabs: readonly TerminalTab[],
+  tabId: string,
+  splitId: string,
+  ratio: number,
+): readonly TerminalTab[] {
+  let changed = false;
+  const next = tabs.map((t) => {
+    if (t.id !== tabId) return t;
+    const currentLayout = resolveTerminalLayout(t);
+    const nextLayout = updateSplitRatio(currentLayout, splitId, ratio);
+    if (nextLayout === currentLayout) return t;
+    changed = true;
+    return { ...t, layout: nextLayout };
+  });
+  return changed ? next : tabs;
+}
+
+/** Flips only the focused pane's parent split, returning the same list when nothing changed. */
+export function toggleFocusedSplitInTabs(
+  tabs: readonly TerminalTab[],
+  tabId: string,
+): readonly TerminalTab[] {
+  let changed = false;
+  const next = tabs.map((t) => {
+    if (t.id !== tabId || t.panes.length <= 1) return t;
+    const currentLayout = resolveTerminalLayout(t);
+    const nextLayout = toggleFocusedSplitDirection(currentLayout, t.focusedSessionId);
+    if (nextLayout === currentLayout) return t;
+    changed = true;
+    return {
+      ...t,
+      layout: nextLayout,
+      splitDirection: findParentSplitDirection(nextLayout, t.focusedSessionId, t.splitDirection),
+    } satisfies TerminalTab;
+  });
+  return changed ? next : tabs;
 }

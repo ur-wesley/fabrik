@@ -204,3 +204,69 @@ export function rehypeBlockPlaceholders(): (tree: Root) => void {
     visitPlaceholders(tree.children);
   };
 }
+
+const SAFE_STYLE_PROPS: ReadonlySet<string> = new Set([
+  'color',
+  'background-color',
+  'font-weight',
+  'font-style',
+  'text-decoration',
+  'text-align',
+  'white-space',
+]);
+
+const UNSAFE_CSS_VALUE_RE =
+  /url\s*\(|expression\s*\(|javascript:|vbscript:|@import|behavior\s*:|-moz-binding|\/\*/iu;
+
+export function sanitizeInlineStyle(raw: string): string {
+  if (raw.trim() === '') {
+    return '';
+  }
+  const safeParts: string[] = [];
+  for (const chunk of raw.split(';')) {
+    const colon = chunk.indexOf(':');
+    if (colon <= 0) {
+      continue;
+    }
+    const prop = chunk.slice(0, colon).trim().toLowerCase();
+    const val = chunk.slice(colon + 1).trim();
+    if (
+      val !== '' &&
+      !UNSAFE_CSS_VALUE_RE.test(val) &&
+      (SAFE_STYLE_PROPS.has(prop) || prop.startsWith('--shiki-'))
+    ) {
+      safeParts.push(`${prop}: ${val}`);
+    }
+  }
+  return safeParts.join('; ');
+}
+
+function visitSanitizeStyles(children: (RootContent | ElementContent)[]): void {
+  for (const child of children) {
+    if (!isElementNode(child)) {
+      continue;
+    }
+    const rawStyle: unknown = child.properties['style'];
+    if (typeof rawStyle === 'string') {
+      const cleaned = sanitizeInlineStyle(rawStyle);
+      if (cleaned === '') {
+        delete child.properties['style'];
+      } else {
+        child.properties['style'] = cleaned;
+      }
+    } else if (rawStyle !== undefined) {
+      delete child.properties['style'];
+    }
+    visitSanitizeStyles(child.children);
+  }
+}
+
+/**
+ * Strips non-allowlisted or dangerous CSS properties from user inline `style` attributes
+ * immediately after `rehypeSanitize` and before trusted KaTeX/Shiki plugins add styles.
+ */
+export function rehypeSanitizeStyles(): (tree: Root) => void {
+  return (tree: Root): void => {
+    visitSanitizeStyles(tree.children);
+  };
+}

@@ -1,5 +1,5 @@
 import { Events } from '@wailsio/runtime';
-import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, onCleanup } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api, isWailsRuntime } from '../lib/api';
 import { isLocalEnv } from '../lib/api/env-runtime';
@@ -121,8 +121,9 @@ function createQuickReachStoreInner() {
     });
   };
 
+  const hasRunning = createMemo(() => running().length > 0);
   createEffect(() => {
-    if (running().length === 0 || !isLocalEnv()) {
+    if (!hasRunning() || !isLocalEnv()) {
       return;
     }
     const timer = setInterval(() => {

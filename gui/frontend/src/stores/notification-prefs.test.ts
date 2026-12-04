@@ -50,7 +50,7 @@ describe('notification-prefs', () => {
     store.updateEvent('errorAlert', { sound: true, preset: 'dewdrop' });
     expect(store.prefs().events.errorAlert).toEqual({
       sound: true,
-      os: false,
+      os: true,
       preset: 'dewdrop',
     });
 

@@ -54,6 +54,19 @@ function summaryBadgeVariant(item: ProviderQuotaLeftSummary): BadgeVariant {
   return 'success';
 }
 
+function summaryDotClass(item: ProviderQuotaLeftSummary): string {
+  if (!item.supported || item.percentLeft === null) {
+    return 'bg-muted';
+  }
+  if (item.level === 'over') {
+    return 'bg-danger';
+  }
+  if (item.level === 'warn') {
+    return 'bg-warning';
+  }
+  return 'bg-success';
+}
+
 function summaryBadgeText(item: ProviderQuotaLeftSummary): string {
   if (!item.supported) {
     return 'not supported';
@@ -214,7 +227,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
           >
             <div
               data-testid="footer-quota-popover-list"
-              class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+              class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
             >
               <For each={pillSummaries()}>
                 {(summary) => {
@@ -223,16 +236,22 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
                   return (
                     <div
                       data-testid={`quota-popover-provider-${summary.id}`}
-                      class="flex flex-col gap-1.5"
+                      class="flex flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
                     >
-                      <div class="flex items-center justify-between gap-2">
-                        <p class="text-body-strong text-fg">{summary.name}</p>
+                      <div class="flex items-center justify-between gap-2 border-b border-line-subtle bg-sunken px-3 py-1.5">
+                        <div class="flex min-w-0 items-center gap-2">
+                          <span
+                            class={cn('size-1.5 shrink-0 rounded-pill', summaryDotClass(summary))}
+                            aria-hidden="true"
+                          />
+                          <p class="text-body-strong text-fg">{summary.name}</p>
+                        </div>
                         <Badge variant={summaryBadgeVariant(summary)}>
                           {summaryBadgeText(summary)}
                         </Badge>
                       </div>
                       <Show when={windows().length > 0}>
-                        <div class="flex flex-col gap-1.5">
+                        <div class="flex flex-col gap-1.5 px-3 py-2">
                           <For each={windows()}>{(w) => <UsageQuotaBar window={w} />}</For>
                         </div>
                       </Show>

@@ -27,13 +27,13 @@ export interface AppState {
   readonly currentRepo: string | null;
   readonly recentRepos: readonly RecentRepo[];
   readonly openTabs: readonly string[];
+  readonly canReopenTab?: boolean;
   readonly pickerOpen: boolean;
   readonly pickerQuery: string;
   readonly pickerSelected: number;
   readonly repoInitialized: boolean;
   readonly repoIsGit: boolean;
   readonly initInProgress: boolean;
-  readonly collapsedLanes: readonly string[];
   readonly memFilterProject: boolean;
   readonly screen: Screen;
   readonly overviewSubroute?: OverviewSubroute;
@@ -67,6 +67,9 @@ export interface AppActions {
   readonly resetCanvas: () => void;
   readonly setCurrentRepo: (repo: string) => void;
   readonly closeTab: (path: string) => void;
+  readonly closeOtherTabs?: (path: string) => void;
+  readonly closeTabsToRight?: (path: string) => void;
+  readonly closeAllTabs?: () => void;
   readonly reorderTab?: (fromIndex: number, toIndex: number) => void;
   readonly stepTab: (delta: number) => void;
   readonly selectTabSlot: (slot: number) => void;
@@ -76,8 +79,6 @@ export interface AppActions {
   readonly movePicker: (delta: number) => void;
   readonly setSearchQuery: (query: string) => void;
   readonly setActiveLaneFilter: (filter: LaneKey | 'all') => void;
-  readonly setCollapsedLanes: (lanes: readonly string[]) => void;
-  readonly toggleCollapsedLane: (lane: string) => void;
   readonly setMemFilterProject: (value: boolean) => void;
   readonly toggleMemFilterProject: () => void;
   readonly removeRecentRepo: (path: string) => void;

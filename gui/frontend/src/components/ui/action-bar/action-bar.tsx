@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { glassSurfaceClass } from '../glass-surface';
 import { ActionBarButton } from './action-bar-button';
 import { ActionBarContext } from './action-bar-context';
 import { computeActionBarOverflow } from './action-bar-overflow';
@@ -46,7 +47,7 @@ const VARIANT_CLASSES: Record<ActionBarVariant, string> = {
   bar: 'border-b border-line bg-panel/30 px-3 py-1.5',
   footer: 'border-t border-line bg-panel/25 px-3 py-2',
   tray: 'rounded-control bg-fg/5 p-1',
-  floating: 'surface-toolbar rounded-card border border-line px-1.5 py-1',
+  floating: glassSurfaceClass({ class: 'px-1.5 py-1' }),
   attached: 'gap-0 rounded-control border border-line bg-panel/60 divide-x divide-line/65',
 };
 

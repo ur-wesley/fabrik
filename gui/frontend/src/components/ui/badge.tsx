@@ -19,13 +19,13 @@ export interface BadgeProps extends JSX.HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantStyles: Record<BadgeVariant, string> = {
-  default: 'bg-fg/5 text-fg border-line',
-  neutral: 'bg-fg/5 text-muted border-line',
-  success: 'bg-success-bg text-success border-success/25',
-  warning: 'bg-warning-bg text-warning border-warning/25',
-  danger: 'bg-danger-bg text-danger border-danger/25',
-  info: 'bg-accent/12 text-accent-text border-accent/25',
-  purple: 'bg-purple-bg text-purple border-purple/25',
+  default: 'bg-fg/[0.06] text-fg ring-1 ring-inset ring-fg/10',
+  neutral: 'bg-fg/[0.06] text-muted ring-1 ring-inset ring-fg/10',
+  success: 'bg-success/10 text-success ring-1 ring-inset ring-success/20',
+  warning: 'bg-warning/10 text-warning ring-1 ring-inset ring-warning/20',
+  danger: 'bg-danger/10 text-danger ring-1 ring-inset ring-danger/20',
+  info: 'bg-accent/10 text-accent-text ring-1 ring-inset ring-accent/20',
+  purple: 'bg-purple/10 text-purple ring-1 ring-inset ring-purple/20',
 };
 
 export function Badge(props: BadgeProps): JSX.Element {
@@ -34,7 +34,8 @@ export function Badge(props: BadgeProps): JSX.Element {
   return (
     <span
       class={cn(
-        'inline-flex h-5 items-center gap-1 px-2 rounded-pill border text-xs font-medium',
+        // guard-allow no-tiny-text: premium badge spec mandates 11px label text
+        'inline-flex h-5 items-center gap-1 px-1.5 rounded-control whitespace-nowrap select-none tabular-nums text-[11px] leading-none font-medium tracking-[0.01em]',
         variantStyles[local.variant ?? 'default'],
         local.class,
       )}

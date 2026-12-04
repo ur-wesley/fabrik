@@ -1,6 +1,8 @@
 import { DragOverlay, useDroppable } from '@dnd-kit/solid';
 import { Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { Badge } from '../ui/badge';
+import { GlassSurface } from '../ui/glass-surface';
 import { useLatticeRuntime } from './lattice-context';
 import { parseLatticeDragData } from './lattice-dnd';
 import type { LatticeDockEdge, LatticeDroppableData } from './lattice-types';
@@ -86,15 +88,13 @@ export function LatticeDropOverlay(): JSX.Element {
           const floatingHint = runtime.activeDrag()?.target?.kind === 'float-new';
 
           return (
-            <div class="surface-floating lattice-pop pointer-events-none flex scale-105 items-center gap-2 rounded-floating px-3 py-1.5 text-body-strong text-fg">
+            <GlassSurface class="lattice-pop pointer-events-none flex scale-105 items-center gap-2 px-3 py-1.5 text-body-strong text-fg">
               <span class={cn(icon, 'size-3.5 text-accent-text')} aria-hidden="true" />
               <span>{label}</span>
               <Show when={floatingHint}>
-                <span class="rounded-pill border border-accent/30 bg-accent/15 px-1.5 py-0.5 text-body text-accent-text">
-                  Float
-                </span>
+                <Badge variant="info">Float</Badge>
               </Show>
-            </div>
+            </GlassSurface>
           );
         }}
       </DragOverlay>

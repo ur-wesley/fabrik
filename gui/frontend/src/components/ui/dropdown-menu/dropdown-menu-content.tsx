@@ -1,6 +1,7 @@
 import { DropdownMenu as DropdownMenuPrimitive } from '@kobalte/core/dropdown-menu';
 import { type JSX, splitProps, type ValidComponent } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../glass-surface';
 import { MENU_CONTENT_CLASS } from '../menu-classes';
 
 export interface DropdownMenuContentProps {
@@ -9,12 +10,20 @@ export interface DropdownMenuContentProps {
   readonly children?: JSX.Element;
 }
 
-/** Themed floating panel for dropdown menus (`surface-floating`). */
+/** Themed floating panel for dropdown menus (`GlassSurface`). */
 export function DropdownMenuContent(props: DropdownMenuContentProps): JSX.Element {
   const [local] = splitProps(props, ['as', 'class', 'children']);
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content as={local.as} class={cn(MENU_CONTENT_CLASS, local.class)}>
+      <DropdownMenuPrimitive.Content
+        as={GlassSurface}
+        tag={local.as}
+        class={cn(MENU_CONTENT_CLASS, local.class)}
+        onPointerDown={(event: PointerEvent) => event.stopPropagation()}
+        onPointerUp={(event: PointerEvent) => event.stopPropagation()}
+        onClick={(event: MouseEvent) => event.stopPropagation()}
+        onDblClick={(event: MouseEvent) => event.stopPropagation()}
+      >
         {local.children}
       </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>

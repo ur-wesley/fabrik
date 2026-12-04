@@ -78,9 +78,30 @@ export function buildCliSearchRows(cliStatus: CLIStatus | null): SettingsEntryRo
     [
       'cli:install-mcp-config',
       'Standalone CLI + MCP Install',
-      'MCP stdio config',
-      'For Cursor / Claude / Antigravity / OpenCode',
+      'MCP stdio config (mcpServers)',
+      'For Grok Build (Cursor) / Claude / Antigravity / Gemini / Pi',
       ['mcpServers', 'fabrik'],
+    ],
+    [
+      'cli:install-mcp-opencode',
+      'Standalone CLI + MCP Install',
+      'MCP config (OpenCode)',
+      'For opencode.json',
+      ['mcp', 'opencode', 'local', 'fabrik'],
+    ],
+    [
+      'cli:mcp-servers',
+      'Discovered MCP Servers',
+      'Discovered MCP Servers',
+      'Configured stdio & HTTP connectors across hosts and repo configs',
+      ['mcp', 'tools', 'recheck', 'repo-local', 'probe', 'warnings'],
+    ],
+    [
+      'cli:mcp-hosts',
+      'IDE & Harness MCP Registration',
+      'IDE & Harness MCP Registration',
+      'Register fabrik mcp in Grok Build (Cursor), OpenCode, Pi, Antigravity, Gemini & DeepSeek',
+      ['cursor', 'opencode', 'pi', 'antigravity', 'gemini', 'deepseek', 'register'],
     ],
     [
       'cli:rtk-status',

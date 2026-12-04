@@ -1,4 +1,5 @@
 import {
+  createContext,
   createEffect,
   createSignal,
   onCleanup,
@@ -111,6 +112,8 @@ export function computeHoverPortalPosition(
   );
   return { top, left };
 }
+
+export const EntityPortalProvidedContext = createContext(false);
 
 export interface EntityHoverPortalProps extends ParentProps {
   readonly getContainer?: () => HTMLElement | undefined;
@@ -323,7 +326,7 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
   };
 
   return (
-    <>
+    <EntityPortalProvidedContext.Provider value={true}>
       {props.children}
       <Show when={anchor() !== null && ref() !== null}>
         <Show when={ref()}>
@@ -381,6 +384,6 @@ export function EntityHoverPortal(props: EntityHoverPortalProps): JSX.Element {
           )}
         </Show>
       </Show>
-    </>
+    </EntityPortalProvidedContext.Provider>
   );
 }

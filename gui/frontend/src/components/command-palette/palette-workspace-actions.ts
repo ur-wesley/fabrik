@@ -84,6 +84,32 @@ export function appendWorkspaceActions(out: ActionEntry[], input: BuildPaletteAc
       },
     });
   }
+  if (input.onSplitTerminalDown !== undefined) {
+    out.push({
+      id: 'split-terminal-down',
+      label: 'Split Terminal Down',
+      keywords: ['terminal', 'split', 'pane', 'console', 'vertical'],
+      icon: 'i-mdi-view-split-horizontal',
+      group: 'action',
+      run: () => {
+        input.onSplitTerminalDown?.();
+        input.commitPick('action:split-terminal-down');
+      },
+    });
+  }
+  if (input.onCloseTerminalPane !== undefined) {
+    out.push({
+      id: 'close-terminal-pane',
+      label: 'Close Terminal Pane',
+      keywords: ['terminal', 'close', 'split', 'pane', 'console'],
+      icon: 'i-mdi-close-box-outline',
+      group: 'action',
+      run: () => {
+        input.onCloseTerminalPane?.();
+        input.commitPick('action:close-terminal-pane');
+      },
+    });
+  }
   if (input.onMaximizeTerminal !== undefined) {
     out.push({
       id: 'maximize-terminal-dock',

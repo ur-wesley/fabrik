@@ -1,11 +1,15 @@
 export {
+  EVENT_FLOW_NOTIFY,
   EVENT_NOTIFICATION_CLICKED,
   EVENT_QUEUE_UPDATED,
+  EVENT_WINDOW_FOCUS_CHANGED,
   type AlertDescriptor,
   type AlertDispatchDeps,
   type CanvasQueueUpdatedPayload,
+  type FlowNotifyAlertPayload,
   type FlowUpdatedAlertPayload,
   type NotificationClickPayload,
+  type WindowFocusPayload,
 } from './alert-coordinator/alert-types';
 export {
   firstReplyPreview,
@@ -19,6 +23,7 @@ export {
   resolveChatPatchResolveKey,
 } from './alert-coordinator/alert-classifiers-chat';
 export {
+  classifyFlowNotifyAlert,
   classifyFlowStepAlert,
   classifyFlowUpdatedAlert,
   classifyQueueUpdateAlert,
@@ -32,6 +37,7 @@ export {
 export {
   isDoneEnvelope,
   isErrorEnvelope,
+  isFlowNotifyPayload,
   isFlowStepPayload,
   isFlowUpdatedPayload,
   isNotificationClickPayload,
@@ -39,6 +45,7 @@ export {
   isPatchEnvelope,
   isQueueUpdatedPayload,
   isTerminalStatePayload,
+  isWindowFocusPayload,
 } from './alert-coordinator/alert-envelope-guards';
 export {
   isDescriptorViewed,

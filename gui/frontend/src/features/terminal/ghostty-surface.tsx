@@ -261,9 +261,9 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
         });
         if (disposed) {
           attached();
-        } else {
-          unsubOutput = attached;
+          return;
         }
+        unsubOutput = attached;
 
         resizeObserver = new ResizeObserver(() => {
           scheduleFit();

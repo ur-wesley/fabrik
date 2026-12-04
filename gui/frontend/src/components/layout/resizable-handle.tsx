@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../ui/action-tooltip';
+import { GlassSurface } from '../ui/glass-surface';
 import { cn } from '../../lib/utils';
 
 export interface ResizableHandleProps {
@@ -174,10 +175,12 @@ export function ResizableHandle(props: ResizableHandleProps): JSX.Element {
               : 'bg-line-subtle/70 group-hover:bg-accent/70 group-focus-visible:bg-accent',
           )}
         />
-        <span
+        <GlassSurface
+          tag="span"
+          radius="pill"
           aria-hidden="true"
           class={cn(
-            'pointer-events-none absolute flex items-center justify-center rounded-pill border border-line bg-panel opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100',
+            'pointer-events-none absolute flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100',
             dragging() ? 'opacity-100' : '',
             vertical() ? 'px-0 py-1' : 'px-1 py-0',
           )}
@@ -189,7 +192,7 @@ export function ResizableHandle(props: ResizableHandleProps): JSX.Element {
               vertical() ? 'i-mdi-drag-vertical' : 'i-mdi-drag-horizontal',
             )}
           />
-        </span>
+        </GlassSurface>
       </div>
     </FastTip>
   );

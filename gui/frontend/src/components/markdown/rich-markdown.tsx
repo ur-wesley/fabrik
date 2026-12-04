@@ -7,6 +7,7 @@ import {
   onCleanup,
   Show,
   splitProps,
+  useContext,
 } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
@@ -19,6 +20,7 @@ import { ScopedErrorBoundary } from '../scoped-error-boundary';
 import { MermaidBlock } from './mermaid-block';
 import { WidgetBlock } from './widget-block';
 import { EntityHoverPortal } from '../entity-links';
+import { EntityPortalProvidedContext } from '../entity-links/entity-hover-portal';
 
 export interface RichMarkdownProps {
   readonly source: string;
@@ -27,6 +29,8 @@ export interface RichMarkdownProps {
   readonly outlineScopeId?: string;
   readonly repoPath?: string | null;
   readonly actionsDisabled?: boolean;
+  readonly chatActionsDisabled?: boolean;
+  readonly disabledMcpServers?: ReadonlySet<string>;
   readonly allowWidgetActions?: boolean;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
@@ -135,14 +139,17 @@ async function verifyFileEntityLinks(root: HTMLElement, repoPath: string | null)
 
 function MarkdownHtmlBlock(props: {
   readonly html: string;
+  readonly streaming?: boolean;
   readonly onHtmlApplied?: () => void;
 }): JSX.Element {
   const [state] = useAppContext();
+  const hasParentPortal = useContext(EntityPortalProvidedContext);
   let ref: HTMLDivElement | undefined;
   let mountedHtml = '';
   createEffect(() => {
     const html = props.html;
     const repo = state.currentRepo;
+    const isStreaming = props.streaming === true;
     const el = ref;
     if (el === undefined) {
       return;
@@ -154,17 +161,31 @@ function MarkdownHtmlBlock(props: {
       enhanceCodeBlocks(el);
     }
     props.onHtmlApplied?.();
-    void verifyFileEntityLinks(el, repo);
+    if (!isStreaming) {
+      void verifyFileEntityLinks(el, repo);
+    }
   });
   return (
-    <EntityHoverPortal getContainer={() => ref}>
-      <div
-        class={cn('canvas-chat-prose')}
-        ref={(el) => {
-          ref = el;
-        }}
-      />
-    </EntityHoverPortal>
+    <Show
+      when={!hasParentPortal}
+      fallback={
+        <div
+          class={cn('canvas-chat-prose')}
+          ref={(el) => {
+            ref = el;
+          }}
+        />
+      }
+    >
+      <EntityHoverPortal getContainer={() => ref}>
+        <div
+          class={cn('canvas-chat-prose')}
+          ref={(el) => {
+            ref = el;
+          }}
+        />
+      </EntityHoverPortal>
+    </Show>
   );
 }
 
@@ -212,6 +233,8 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
     'outlineScopeId',
     'repoPath',
     'actionsDisabled',
+    'chatActionsDisabled',
+    'disabledMcpServers',
     'allowWidgetActions',
     'onWidgetChatAction',
   ]);
@@ -258,14 +281,14 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
         if (version === clearVersion) {
           setHighlighted(list);
         }
-        // Coalesce high-frequency streaming re-highlights to ~30fps while keeping
+        // Coalesce high-frequency streaming re-highlights (~13fps) while keeping
         // the previous highlighted segments mounted (no unhighlighted flicker).
         if (next.streaming && queued !== null) {
           await new Promise<void>((resolve) => {
             streamDelayTimer = window.setTimeout(() => {
               streamDelayTimer = 0;
               resolve();
-            }, 32);
+            }, 75);
           });
         }
       }
@@ -325,6 +348,7 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
                   fallback={
                     <MarkdownHtmlBlock
                       onHtmlApplied={stampHeadings}
+                      streaming={local.streaming === true}
                       html={(() => {
                         const item = segment();
                         return item.kind === 'html' ? item.html : '';
@@ -349,6 +373,8 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
                         (local.allowWidgetActions !== true &&
                           local.onWidgetChatAction === undefined)
                       }
+                      chatActionsDisabled={local.chatActionsDisabled}
+                      disabledMcpServers={local.disabledMcpServers}
                       onChatAction={local.onWidgetChatAction}
                     />
                   </ScopedErrorBoundary>

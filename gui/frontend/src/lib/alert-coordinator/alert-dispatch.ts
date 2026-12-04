@@ -63,6 +63,15 @@ export function dispatchAlert(
       body: descriptor.body,
       thread_id: descriptor.threadId,
       screen: descriptor.screen,
+      source: descriptor.source,
+      repo_path: descriptor.repoPath,
+      board_id: descriptor.boardId,
+      session_id: descriptor.sessionId,
+      job_id: descriptor.jobId,
+      run_id: descriptor.runId,
+      flow_slug: descriptor.flowSlug,
+      terminal_session_id: descriptor.terminalSessionId,
+      dedupe_key: descriptor.dedupeKey,
       silent: soundPlayed,
     });
   }

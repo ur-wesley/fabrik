@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { GlassSurface } from '../ui/glass-surface';
 import { IconButton } from '../ui/icon-button';
 import { useLattice, useLatticeRuntime } from './lattice-context';
 import { LatticeNodeView } from './lattice-node-view';
@@ -159,13 +160,14 @@ function FloatingWindowCard(props: { readonly win: LatticeFloatingWindow }): JSX
   });
 
   return (
-    <section
+    <GlassSurface
+      tag="section"
       data-lattice-float={local.win.id}
       aria-label={titleText()}
       onPointerDown={() => lattice.actions.focusFloating(local.win.id)}
       style={windowStyle()}
       class={cn(
-        'surface-floating lattice-pop pointer-events-auto absolute flex flex-col overflow-hidden rounded-floating text-fg',
+        'lattice-pop pointer-events-auto absolute flex flex-col overflow-hidden text-fg',
         interacting()
           ? undefined
           : 'transition-[height,opacity,box-shadow] duration-200 ease-out motion-reduce:transition-none',
@@ -225,7 +227,7 @@ function FloatingWindowCard(props: { readonly win: LatticeFloatingWindow }): JSX
           )}
         </For>
       </Show>
-    </section>
+    </GlassSurface>
   );
 }
 

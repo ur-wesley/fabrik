@@ -4,7 +4,7 @@
  */
 
 import { createRoot, createSignal } from 'solid-js';
-import { computeElkLayout } from '../features/graph/elk-layout';
+import { computeElkLayout } from '../lib/elk-layout';
 import { api } from '../lib/api';
 import { createAsyncDecisionPreset } from '../lib/decision-machine';
 import {

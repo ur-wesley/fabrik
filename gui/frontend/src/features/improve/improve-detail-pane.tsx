@@ -10,6 +10,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { IconButton } from '../../components/ui/icon-button';
+import { RowButton } from '../../components/ui/row-button';
 import { SectionLabel } from '../../components/ui/section-label';
 import { improveCategoryTone, improveStatusTone, toneBadgeVariant } from '../../lib/status-tone';
 import type { CanvasImproveItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
@@ -24,6 +25,13 @@ export interface ImproveDetailPaneProps {
   readonly onUndoDismiss: (item: CanvasImproveItem) => void;
   readonly onOpenInGraph: (thoughtId: string) => void;
   readonly onOpenWorkbenchFiles: () => void;
+  readonly onOpenFile?: (fileRef: string) => void;
+}
+
+function fileTargetForItem(item: CanvasImproveItem): string {
+  const file = item.file_path.trim();
+  if (file === '') return '';
+  return item.line_start > 0 ? `${file}:${item.line_start}` : file;
 }
 
 function copyLocation(item: CanvasImproveItem): void {
@@ -42,7 +50,10 @@ function copyLocation(item: CanvasImproveItem): void {
 
 export function ImproveDetailPane(props: ImproveDetailPaneProps): JSX.Element {
   return (
-    <section aria-label="Improve detail" class="surface-workspace flex h-full min-h-0 flex-col">
+    <section
+      aria-label="Improve detail"
+      class="surface-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
       <Show
         when={props.selected}
         fallback={
@@ -84,9 +95,29 @@ export function ImproveDetailPane(props: ImproveDetailPaneProps): JSX.Element {
                     class="i-mdi-file-code-outline size-3.5 shrink-0 text-muted"
                     aria-hidden="true"
                   />
-                  <span class="tnum min-w-0 flex-1 truncate text-code text-muted">
-                    {rangeLabel(item())}
-                  </span>
+                  <Show
+                    when={item().file_path.trim() !== ''}
+                    fallback={
+                      <span class="tnum min-w-0 flex-1 truncate text-code text-muted">
+                        {rangeLabel(item())}
+                      </span>
+                    }
+                  >
+                    <RowButton
+                      onClick={() => {
+                        const target = fileTargetForItem(item());
+                        if (target !== '' && props.onOpenFile !== undefined) {
+                          props.onOpenFile(target);
+                        } else {
+                          props.onOpenWorkbenchFiles();
+                        }
+                      }}
+                      title={`Open ${rangeLabel(item())}`}
+                      class="tnum min-w-0 flex-1 truncate text-left text-code text-accent-text hover:underline"
+                    >
+                      {rangeLabel(item())}
+                    </RowButton>
+                  </Show>
                   <Show when={item().file_path.trim() !== ''}>
                     <IconButton
                       icon="i-mdi-content-copy"

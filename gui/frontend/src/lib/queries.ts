@@ -2,6 +2,8 @@ import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import type {
   CanvasBoard,
   CanvasBranch,
+  CanvasChatMessage,
+  CanvasDecision,
   CanvasDropItem,
   CanvasEdge,
   CanvasFeatureGanttSnap,
@@ -14,16 +16,38 @@ import type {
   CanvasThought,
 } from '../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { api } from './api';
+import type { ListMemoryOptions } from './api/issues-memory';
+import type { GraphStatus, SnapshotResult } from '../types/graph';
 import type { Issue, IssueDetail } from '../types/issue';
+import type { MemListPage } from '../types/memory';
 import { queryClient } from './query-client';
 
-const CANVAS_STALE_MS = 5_000;
+const CANVAS_STALE_MS = 30_000;
 
 export const fabrikKeys = {
   all: ['fabrik'] as const,
   issues: (repo: string) => [...fabrikKeys.all, 'issues', repo] as const,
   readyIssues: (repo: string) => [...fabrikKeys.all, 'readyIssues', repo] as const,
   issueDetail: (repo: string, id: string) => [...fabrikKeys.all, 'issue', repo, id] as const,
+  codegraph: {
+    all: ['codegraph'] as const,
+    status: (repo: string) => [...fabrikKeys.codegraph.all, 'status', repo] as const,
+    snapshot: (repo: string, includeExternal = false) =>
+      [...fabrikKeys.codegraph.all, 'snapshot', repo, includeExternal] as const,
+  },
+  memory: {
+    all: ['memory'] as const,
+    listPage: (repo: string, opts: ListMemoryOptions) =>
+      [
+        ...fabrikKeys.memory.all,
+        'listPage',
+        repo,
+        opts.project ?? '',
+        opts.kind ?? '',
+        opts.limit,
+        opts.offset,
+      ] as const,
+  },
   canvas: {
     all: ['canvas'] as const,
     projects: () => [...fabrikKeys.canvas.all, 'projects'] as const,
@@ -36,10 +60,15 @@ export const fabrikKeys = {
     outcomes: (boardId: string) => [...fabrikKeys.canvas.all, 'outcomes', boardId] as const,
     queue: (boardId: string) => [...fabrikKeys.canvas.all, 'queue', boardId] as const,
     improve: (boardId: string) => [...fabrikKeys.canvas.all, 'improve', boardId] as const,
+    decision: (thoughtId: string) => [...fabrikKeys.canvas.all, 'decision', thoughtId] as const,
     gantt: (boardId: string, rootThoughtId: string) =>
       [...fabrikKeys.canvas.all, 'gantt', boardId, rootThoughtId] as const,
     drops: (projectId: string) => [...fabrikKeys.canvas.all, 'drops', projectId] as const,
     acpDiscovery: () => [...fabrikKeys.canvas.all, 'acpDiscovery'] as const,
+    chatThreads: (projectId: string, boardId: string, repo: string) =>
+      [...fabrikKeys.canvas.all, 'chatThreads', projectId, boardId, repo] as const,
+    chatHistory: (sessionId: string, limit: number) =>
+      [...fabrikKeys.canvas.all, 'chatHistory', sessionId, limit] as const,
   },
 };
 
@@ -74,23 +103,33 @@ export async function fetchIssueDetail(repo: string, id: string): Promise<IssueD
 export async function cachedFetchQuery<T>(
   queryKey: readonly unknown[],
   queryFn: () => Promise<T>,
+  options?: { readonly fresh?: boolean },
 ): Promise<T> {
   return queryClient.fetchQuery({
     queryKey,
     queryFn,
-    staleTime: CANVAS_STALE_MS,
+    staleTime: options?.fresh === true ? 0 : CANVAS_STALE_MS,
   });
 }
 
-export async function fetchCanvasProjects(): Promise<readonly CanvasProject[]> {
-  return cachedFetchQuery(fabrikKeys.canvas.projects(), () =>
-    unwrapResult(api.canvasListProjects()),
+export async function fetchCanvasProjects(options?: {
+  readonly fresh?: boolean;
+}): Promise<readonly CanvasProject[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.projects(),
+    () => unwrapResult(api.canvasListProjects()),
+    options,
   );
 }
 
-export async function fetchCanvasBoards(projectId: string): Promise<readonly CanvasBoard[]> {
-  return cachedFetchQuery(fabrikKeys.canvas.boards(projectId), () =>
-    unwrapResult(api.canvasListBoards(projectId)),
+export async function fetchCanvasBoards(
+  projectId: string,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasBoard[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.boards(projectId),
+    () => unwrapResult(api.canvasListBoards(projectId)),
+    options,
   );
 }
 
@@ -147,9 +186,14 @@ export async function fetchFeatureGantt(
   return cachedFetchQuery(key, load);
 }
 
-export async function fetchCanvasThoughts(boardId: string): Promise<readonly CanvasThought[]> {
-  return cachedFetchQuery(fabrikKeys.canvas.thoughts(boardId), () =>
-    unwrapResult(api.canvasListThoughts(boardId)),
+export async function fetchCanvasThoughts(
+  boardId: string,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasThought[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.thoughts(boardId),
+    () => unwrapResult(api.canvasListThoughts(boardId)),
+    options,
   );
 }
 
@@ -179,10 +223,88 @@ export async function fetchCanvasOutcomes(boardId: string): Promise<readonly Can
 
 export async function fetchCanvasACPSessions(
   boardId: string,
+  options?: { readonly fresh?: boolean },
 ): Promise<readonly CanvasACPSession[]> {
-  return cachedFetchQuery(fabrikKeys.canvas.sessions(boardId), () =>
-    unwrapResult(api.canvasListACPSessions(boardId)),
+  return cachedFetchQuery(
+    fabrikKeys.canvas.sessions(boardId),
+    () => unwrapResult(api.canvasListACPSessions(boardId)),
+    options,
   );
+}
+
+export async function fetchCanvasDecision(thoughtId: string): Promise<CanvasDecision | null> {
+  return cachedFetchQuery(fabrikKeys.canvas.decision(thoughtId), () =>
+    unwrapResult(api.canvasGetDecision(thoughtId)),
+  );
+}
+
+export async function fetchGraphStatus(
+  repo: string,
+  options?: { readonly fresh?: boolean },
+): Promise<GraphStatus> {
+  const key = fabrikKeys.codegraph.status(repo);
+  const load = () => unwrapResult(api.getGraphStatus(repo));
+  if (options?.fresh === true) {
+    return queryClient.fetchQuery({ queryKey: key, queryFn: load, staleTime: 0 });
+  }
+  return cachedFetchQuery(key, load);
+}
+
+export async function fetchGraphSnapshot(
+  repo: string,
+  includeExternal = false,
+  options?: { readonly fresh?: boolean },
+): Promise<SnapshotResult> {
+  const key = fabrikKeys.codegraph.snapshot(repo, includeExternal);
+  const load = () => unwrapResult(api.graphSnapshot(repo, includeExternal));
+  if (options?.fresh === true) {
+    return queryClient.fetchQuery({ queryKey: key, queryFn: load, staleTime: 0 });
+  }
+  return cachedFetchQuery(key, load);
+}
+
+export async function fetchMemoryPage(repo: string, opts: ListMemoryOptions): Promise<MemListPage> {
+  return cachedFetchQuery(fabrikKeys.memory.listPage(repo, opts), () =>
+    unwrapResult(api.listMemory(repo, opts)),
+  );
+}
+
+export async function fetchCanvasChatHistory(
+  sessionId: string,
+  limit = 150,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasChatMessage[]> {
+  const key = fabrikKeys.canvas.chatHistory(sessionId, limit);
+  const load = () => unwrapResult(api.canvasChatHistory(sessionId, limit));
+  if (options?.fresh === true) {
+    return queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: load,
+      staleTime: 0,
+    });
+  }
+  return cachedFetchQuery(key, load);
+}
+
+export async function fetchCanvasChatHistoryResult(
+  sessionId: string,
+  limit = 150,
+  options?: { readonly fresh?: boolean },
+): Promise<
+  | { readonly ok: true; readonly value: readonly CanvasChatMessage[] }
+  | { readonly ok: false; readonly message: string }
+> {
+  try {
+    return { ok: true, value: await fetchCanvasChatHistory(sessionId, limit, options) };
+  } catch (err: unknown) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function invalidateChatHistoryQueries(sessionId?: string): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => canvasKeyMatches(query.queryKey, 'chatHistory', sessionId),
+  });
 }
 
 function canvasKeyMatches(
@@ -238,6 +360,9 @@ export function invalidateCanvasBoard(boardId: string): void {
   void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.layout(boardId) });
   void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.branches(boardId) });
   void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.sessions(boardId) });
+  void queryClient.invalidateQueries({
+    predicate: (query) => canvasKeyMatches(query.queryKey, 'chatThreads'),
+  });
   invalidateQueueQueries(boardId);
   invalidateImproveQueries(boardId);
   invalidateOutcomeQueries(boardId);
@@ -256,6 +381,28 @@ export function invalidateIssueQueries(repo?: string): void {
         (query.queryKey[1] === 'issues' || query.queryKey[1] === 'readyIssues') &&
         query.queryKey[2] === repo
       );
+    },
+  });
+}
+
+export function invalidateCodegraphQueries(repo?: string): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => {
+      if (query.queryKey[0] !== 'codegraph') {
+        return false;
+      }
+      return repo === undefined || query.queryKey[2] === repo;
+    },
+  });
+}
+
+export function invalidateMemoryQueries(repo?: string): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => {
+      if (query.queryKey[0] !== 'memory') {
+        return false;
+      }
+      return repo === undefined || query.queryKey[2] === repo;
     },
   });
 }

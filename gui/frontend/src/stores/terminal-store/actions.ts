@@ -16,6 +16,16 @@ import {
 } from '../../types/terminal';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
 import { ENV_RESYNC_EVENT } from '../../lib/env-events';
+import {
+  collectLeafSessionIds,
+  createLeafNode,
+  findParentSplitDirection,
+  removeLeafFromTree,
+  replaceLeafInTree,
+  resolveTerminalLayout,
+  splitLeafInTree,
+} from '../../lib/terminal-split-tree';
+import { resizeSplitInTabs, toggleFocusedSplitInTabs } from './queries';
 import type { CreateTerminalTabOptions, TerminalOutputListener } from './types';
 
 function parseOutputEvent(raw: unknown): TerminalOutputEvent | null {
@@ -159,6 +169,12 @@ export interface SessionActionCtx {
 }
 
 export function createTerminalSessionActions(ctx: SessionActionCtx) {
+  let splitSeq = 0;
+  const nextSplitId = (): string => {
+    splitSeq += 1;
+    return `tsplit-${Date.now()}-${splitSeq}`;
+  };
+
   const createTab = (
     repoPath: string,
     opts?: CreateTerminalTabOptions,
@@ -191,6 +207,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
         panes: [sess.id],
         splitDirection: 'horizontal',
         focusedSessionId: sess.id,
+        layout: createLeafNode(sess.id),
         unread: false,
       };
       ctx.setTabsByRepo((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), tab] }));
@@ -203,6 +220,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
     repoPath: string,
     tabId: string,
     direction: TerminalSplitDirection,
+    targetSessionId?: string,
   ): Promise<TerminalSessionInfo | null> =>
     ctx.runOwnCreate(async () => {
       await ctx.ensureInitialized();
@@ -211,11 +229,12 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       if (existing === undefined || existing.panes.length >= MAX_TERMINAL_PANES) {
         return null;
       }
-      const focusedShellId =
-        ctx.sessionsById()[existing.focusedSessionId]?.shell_id ?? ctx.prefs().defaultShellId;
+      const shellId =
+        ctx.sessionsById()[targetSessionId ?? existing.focusedSessionId]?.shell_id ??
+        ctx.prefs().defaultShellId;
       const res = await api.terminalCreate({
         repo_path: repoPath,
-        shell_id: focusedShellId,
+        shell_id: shellId,
         title: '',
         cols: 60,
         rows: 20,
@@ -234,14 +253,23 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
             return t;
           }
           committed = true;
-          const focusIdx = t.panes.indexOf(t.focusedSessionId);
-          const nextPanes =
-            focusIdx >= 0
-              ? [...t.panes.slice(0, focusIdx + 1), sess.id, ...t.panes.slice(focusIdx + 1)]
-              : [...t.panes, sess.id];
+          const splitTarget =
+            targetSessionId !== undefined && t.panes.includes(targetSessionId)
+              ? targetSessionId
+              : t.focusedSessionId;
+          const currentLayout = resolveTerminalLayout(t);
+          const nextLayout = splitLeafInTree(
+            currentLayout,
+            splitTarget,
+            sess.id,
+            direction,
+            nextSplitId(),
+          );
+          const nextPanes = collectLeafSessionIds(nextLayout);
           return {
             ...t,
             panes: nextPanes,
+            layout: nextLayout,
             splitDirection: direction,
             focusedSessionId: sess.id,
           };
@@ -258,6 +286,18 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       return sess;
     });
 
+  const resizeSplit = (repoPath: string, tabId: string, splitId: string, ratio: number): void => {
+    const key = normalizeTerminalRepoKey(repoPath);
+    ctx.setTabsByRepo((prev) => {
+      const list = prev[key];
+      if (list === undefined) {
+        return prev;
+      }
+      const nextList = resizeSplitInTabs(list, tabId, splitId, ratio);
+      return nextList === list ? prev : { ...prev, [key]: nextList };
+    });
+  };
+
   const toggleSplitDirection = (repoPath: string, tabId: string): void => {
     const key = normalizeTerminalRepoKey(repoPath);
     let changed = false;
@@ -266,17 +306,12 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       if (list === undefined) {
         return prev;
       }
-      const nextList = list.map((t) => {
-        if (t.id !== tabId || t.panes.length <= 1) {
-          return t;
-        }
-        changed = true;
-        return {
-          ...t,
-          splitDirection: t.splitDirection === 'horizontal' ? 'vertical' : 'horizontal',
-        } satisfies TerminalTab;
-      });
-      return changed ? { ...prev, [key]: nextList } : prev;
+      const nextList = toggleFocusedSplitInTabs(list, tabId);
+      if (nextList === list) {
+        return prev;
+      }
+      changed = true;
+      return { ...prev, [key]: nextList };
     });
     if (changed) {
       ctx.bumpFocus();
@@ -362,11 +397,16 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
     }
     const detach = shouldDetachPane(target, sessionId, false);
     const closedIndex = target.panes.indexOf(sessionId);
-    const nextPanes = target.panes.filter((id) => id !== sessionId);
+    const nextLayout = removeLeafFromTree(resolveTerminalLayout(target), sessionId);
+    const nextPanes = nextLayout === null ? [] : collectLeafSessionIds(nextLayout);
     const nextFocused =
       target.focusedSessionId !== sessionId && nextPanes.includes(target.focusedSessionId)
         ? target.focusedSessionId
         : (nextPanes[Math.min(closedIndex, nextPanes.length - 1)] ?? nextPanes[0] ?? '');
+    const nextSplitDirection =
+      nextLayout === null
+        ? target.splitDirection
+        : findParentSplitDirection(nextLayout, nextFocused, target.splitDirection);
     const nextSess = ctx.sessionsById()[nextFocused];
     const nextTitle =
       !target.customTitle && nextSess !== undefined
@@ -383,7 +423,14 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       ...prev,
       [key]: (prev[key] ?? []).map((t) =>
         t.id === tabId
-          ? { ...t, title: nextTitle, panes: nextPanes, focusedSessionId: nextFocused }
+          ? {
+              ...t,
+              title: nextTitle,
+              panes: nextPanes,
+              layout: nextLayout ?? undefined,
+              splitDirection: nextSplitDirection,
+              focusedSessionId: nextFocused,
+            }
           : t,
       ),
     }));
@@ -450,6 +497,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
           return {
             ...t,
             panes: t.panes.map((id) => (id === oldSessionId ? nextSess.id : id)),
+            layout: replaceLeafInTree(resolveTerminalLayout(t), oldSessionId, nextSess.id),
             focusedSessionId:
               t.focusedSessionId === oldSessionId ? nextSess.id : t.focusedSessionId,
           };
@@ -466,6 +514,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
   return {
     createTab,
     splitTab,
+    resizeSplit,
     toggleSplitDirection,
     closeTab,
     closePane,

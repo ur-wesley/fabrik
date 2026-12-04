@@ -24,6 +24,22 @@ export type TerminalSplitDirection = 'horizontal' | 'vertical';
 
 export const MAX_TERMINAL_PANES = 4;
 
+export interface TerminalSplitLeafNode {
+  readonly kind: 'leaf';
+  readonly sessionId: string;
+}
+
+export interface TerminalSplitBranchNode {
+  readonly kind: 'split';
+  readonly id: string;
+  readonly direction: TerminalSplitDirection;
+  readonly ratio: number;
+  readonly first: TerminalSplitNode;
+  readonly second: TerminalSplitNode;
+}
+
+export type TerminalSplitNode = TerminalSplitLeafNode | TerminalSplitBranchNode;
+
 export interface TerminalTab {
   readonly id: string;
   readonly repoPath: string;
@@ -34,6 +50,8 @@ export interface TerminalTab {
   readonly splitDirection: TerminalSplitDirection;
   readonly focusedSessionId: string;
   readonly unread: boolean;
+  /** Nested split tree for pane geometry. Flat `panes` stays as the authoritative session list. */
+  readonly layout?: TerminalSplitNode;
   /** True when the tab shows a session another GUI created on the same engine. Closing it detaches. */
   readonly adopted?: boolean;
 }

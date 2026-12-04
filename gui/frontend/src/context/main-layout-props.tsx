@@ -36,6 +36,10 @@ export function MainLayoutPropsProvider(props: ParentProps & MainLayoutPropsValu
   );
 }
 
+export function useOptionalMainLayoutProps(): MainLayoutPropsValue | undefined {
+  return useContext(MainLayoutPropsContext);
+}
+
 export function useMainLayoutProps(): MainLayoutPropsValue {
   const ctx = useContext(MainLayoutPropsContext);
   if (ctx === undefined) {

@@ -2,6 +2,7 @@ import type { WorkflowEventPayload } from '../../types/flow';
 import type {
   AlertDescriptor,
   CanvasQueueUpdatedPayload,
+  FlowNotifyAlertPayload,
   FlowUpdatedAlertPayload,
 } from './alert-types';
 import { trimPreview } from './alert-format';
@@ -119,11 +120,15 @@ export function classifyFlowUpdatedAlert(raw: FlowUpdatedAlertPayload): AlertDes
   return null;
 }
 
-export function classifyFlowStepAlert(ev: WorkflowEventPayload): AlertDescriptor | null {
+export function classifyFlowStepAlert(
+  ev: WorkflowEventPayload,
+  fallbackRepoPath = '',
+): AlertDescriptor | null {
   if (ev.status !== 'waiting_human' || ev.run_id.trim() === '') {
     return null;
   }
   const stepTitle = (ev.title ?? '').trim();
+  const repoPath = (ev.repo_path ?? '').trim() || fallbackRepoPath.trim();
   return {
     alertKind: 'inputRequired',
     inboxKind: 'inputRequired',
@@ -133,10 +138,42 @@ export function classifyFlowStepAlert(ev: WorkflowEventPayload): AlertDescriptor
     title: stepTitle !== '' ? `Flow needs input · ${stepTitle}` : 'Flow awaiting input',
     subtitle: 'Flows',
     body: trimPreview(ev.message || `Step ${ev.node_id} paused for approval.`),
-    repoPath: '',
+    repoPath,
     boardId: '',
     threadId: ev.run_id,
     runId: ev.run_id,
+    screen: 'flows',
+  };
+}
+
+export function classifyFlowNotifyAlert(
+  ev: FlowNotifyAlertPayload,
+  fallbackRepoPath = '',
+): AlertDescriptor | null {
+  const runId = ev.run_id.trim();
+  const nodeId = ev.node_id.trim();
+  if (runId === '' && ev.title.trim() === '' && ev.message.trim() === '') {
+    return null;
+  }
+  const isError = (ev.level ?? '').trim().toLowerCase() === 'error';
+  const title = ev.title.trim() || (isError ? 'Flow alert' : 'Flow notification');
+  const body = trimPreview(ev.message || 'Workflow step sent a notification.');
+  const repoPath = (ev.repo_path ?? '').trim() || fallbackRepoPath.trim();
+  const dedupeKey = runId !== '' ? `flow-notify:${runId}:${nodeId}` : '';
+
+  return {
+    alertKind: isError ? 'errorAlert' : 'jobReady',
+    inboxKind: isError ? 'error' : 'taskDone',
+    source: 'flow',
+    dedupeKey,
+    id: runId !== '' ? `fabrik-flow-notify-${runId}-${nodeId}` : `fabrik-flow-notify-${Date.now()}`,
+    title,
+    subtitle: 'Flows',
+    body,
+    repoPath,
+    boardId: '',
+    threadId: runId,
+    runId,
     screen: 'flows',
   };
 }

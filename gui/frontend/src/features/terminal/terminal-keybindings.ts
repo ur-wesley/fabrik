@@ -1,4 +1,5 @@
 import type { ILink, ILinkProvider, Terminal } from 'ghostty-web';
+import { readClipboardText, writeClipboardText } from '../../lib/clipboard';
 import { matchesHotkeyEvent } from '../../lib/hotkey-format';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import type { TerminalStore } from '../../stores/terminal-store';
@@ -242,6 +243,14 @@ export interface TerminalClipboardCallbacks {
  */
 export function isTerminalTabShortcut(event: KeyboardEvent): boolean {
   const key = event.key.toLowerCase();
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    event.altKey &&
+    !event.shiftKey &&
+    (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown')
+  ) {
+    return true;
+  }
   if (event.metaKey && !event.altKey) {
     if (key === 't' || key === 'w' || key === 'tab' || key === 'pagedown' || key === 'pageup') {
       return true;
@@ -263,6 +272,33 @@ export function isTerminalTabShortcut(event: KeyboardEvent): boolean {
     }
   }
   return false;
+}
+
+export function copyTerminalSelection(
+  term: Pick<Terminal, 'getSelection' | 'clearSelection'>,
+): boolean {
+  const sel = term.getSelection();
+  if (sel === '') {
+    return false;
+  }
+  void writeClipboardText(sel);
+  term.clearSelection();
+  return true;
+}
+
+export function pasteIntoTerminal(
+  term: Pick<Terminal, 'paste'>,
+  onClipboardError?: (message: string) => void,
+): void {
+  void readClipboardText()
+    .then((text) => {
+      if (text !== '') {
+        term.paste(text);
+      }
+    })
+    .catch(() => {
+      onClipboardError?.('Clipboard read blocked');
+    });
 }
 
 export function handleTerminalClipboardKey(
@@ -319,12 +355,9 @@ export function handleTerminalClipboardKey(
     return true;
   }
   if (key === 'c' && !event.altKey && (event.shiftKey || term.hasSelection())) {
-    const sel = term.getSelection();
-    if (sel !== '') {
+    if (copyTerminalSelection(term)) {
       event.preventDefault();
       event.stopPropagation();
-      void navigator.clipboard.writeText(sel);
-      term.clearSelection();
       return true;
     }
     if (event.shiftKey) {
@@ -334,16 +367,7 @@ export function handleTerminalClipboardKey(
   if (key === 'v' && event.shiftKey && !event.altKey) {
     event.preventDefault();
     event.stopPropagation();
-    void navigator.clipboard
-      .readText()
-      .then((text) => {
-        if (text !== '') {
-          term.paste(text);
-        }
-      })
-      .catch(() => {
-        onClipboardError?.('Clipboard read blocked');
-      });
+    pasteIntoTerminal(term, onClipboardError);
     return true;
   }
   return false;

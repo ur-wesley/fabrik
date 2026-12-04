@@ -1,6 +1,7 @@
 import { Dialog as DialogPrimitive } from '@kobalte/core/dialog';
 import type { JSX } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../glass-surface';
 
 export type DialogSize = 'sm' | 'md' | 'lg' | 'xl';
 
@@ -29,8 +30,10 @@ export function DialogContent(props: DialogContentProps): JSX.Element {
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay class="scrim-blur fixed inset-0 z-50 transition-base motion-reduce:transition-none data-[closed]:opacity-0 data-[expanded]:opacity-100 starting:opacity-0" />
       <DialogPrimitive.Content
+        as={GlassSurface}
+        variant="dialog"
         class={cn(
-          'surface-dialog rounded-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-fg outline-hidden transition-base motion-reduce:transition-none data-[closed]:scale-95 data-[closed]:opacity-0 data-[expanded]:scale-100 data-[expanded]:opacity-100 starting:scale-95 starting:opacity-0',
+          'fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-fg outline-hidden transition-base motion-reduce:transition-none data-[closed]:scale-95 data-[closed]:opacity-0 data-[expanded]:scale-100 data-[expanded]:opacity-100 starting:scale-95 starting:opacity-0',
           sizeClasses[props.size ?? 'md'],
           props.height,
           props.class,

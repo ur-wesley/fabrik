@@ -79,7 +79,7 @@ export function defaultNotificationPrefs(): NotificationPrefs {
       inputRequired: { sound: true, os: true, preset: 'gentle-bell' },
       chatReady: { sound: true, os: true, preset: 'soft-chime' },
       jobReady: { sound: true, os: true, preset: 'warm-marimba' },
-      errorAlert: { sound: false, os: false, preset: 'singing-bowl' },
+      errorAlert: { sound: false, os: true, preset: 'singing-bowl' },
     },
   };
 }

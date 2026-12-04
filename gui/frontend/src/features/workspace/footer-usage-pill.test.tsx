@@ -25,7 +25,6 @@ function createMockAppState(overrides: Partial<AppState> = {}): AppState {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: false,
     screen: 'next',
     settingsSection: 'workspace',
@@ -66,8 +65,6 @@ function createMockAppActions(overrides: Partial<AppActions> = {}): AppActions {
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,
@@ -187,21 +184,23 @@ describe('summarizeQuotaLeftByProvider', () => {
     );
     expect(withFallback.map((item) => [item.name, item.percentLeft])).toEqual([
       ['GitHub Copilot', 72],
-      ['Cursor', 85],
+      ['Grok Build', 85],
     ]);
 
     const withoutDuplicate = summarizeQuotaLeftByProvider(
       [
         {
           id: 'cursor',
-          name: 'Cursor',
+          name: 'Grok Build',
           supported: true,
           windows: [{ label: 'Included usage', percent_left: 88 }],
         },
       ],
       makeCursorUsage({ plan_total_percent_used: 15.45 }),
     );
-    expect(withoutDuplicate.map((item) => [item.name, item.percentLeft])).toEqual([['Cursor', 88]]);
+    expect(withoutDuplicate.map((item) => [item.name, item.percentLeft])).toEqual([
+      ['Grok Build', 88],
+    ]);
 
     const disabledCursor = summarizeQuotaLeftByProvider(
       [],
@@ -229,7 +228,7 @@ describe('summarizeQuotaLeftByProvider', () => {
       quota_providers: [
         {
           id: 'cursor',
-          name: 'Cursor',
+          name: 'Grok Build',
           supported: true,
           windows: [{ label: 'Included usage', percent_left: 88 }],
         },
@@ -377,7 +376,7 @@ describe('FooterUsagePill', () => {
         },
         {
           id: 'cursor',
-          name: 'Cursor',
+          name: 'Grok Build',
           supported: true,
           windows: [{ label: 'Included usage', percent_left: 88 }],
         },

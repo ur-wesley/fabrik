@@ -31,6 +31,7 @@ import {
 } from './actions';
 import { createAdoptionController } from './adoption-controller';
 import {
+  focusTabPane,
   hasTabExitedError,
   isTabRunning,
   pickDefaultShell,
@@ -346,9 +347,7 @@ function createTerminalStoreInner(): TerminalStore {
     }
     setTabsByRepo((prev) => ({
       ...prev,
-      [key]: (prev[key] ?? []).map((t) =>
-        t.id === tabId ? { ...t, focusedSessionId: sessionId, unread: false } : t,
-      ),
+      [key]: (prev[key] ?? []).map((t) => (t.id === tabId ? focusTabPane(t, sessionId) : t)),
     }));
   };
 

@@ -12,7 +12,7 @@ import {
   saveZodPersisted,
   type PersistenceConfig,
 } from '../lib/decision-machine';
-import type { FlowMode } from '../features/chats/build-flow/flow-gates';
+import type { FlowMode } from '../types/flow';
 
 export type FlowBarDefault = 'auto' | 'always' | 'never';
 

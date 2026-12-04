@@ -7,7 +7,7 @@ import {
 
 export interface QueuedSaveItem {
   readonly run: () => Promise<void>;
-  readonly resolve: () => void;
+  readonly resolve: (ok: boolean) => void;
 }
 
 type SaveQueueState = 'idle' | 'saving';
@@ -88,7 +88,7 @@ export function createSerializedSaveMachine(id: string) {
                 : {
                     ...nextReduction,
                     effects: [
-                      notifyEffect(() => finished.resolve(), `${id}:resolve`),
+                      notifyEffect(() => finished.resolve(true), `${id}:resolve`),
                       ...(nextReduction.effects ?? []),
                     ],
                   };
@@ -103,7 +103,7 @@ export function createSerializedSaveMachine(id: string) {
                 : {
                     ...nextReduction,
                     effects: [
-                      notifyEffect(() => finished.resolve(), `${id}:resolve-err`),
+                      notifyEffect(() => finished.resolve(false), `${id}:resolve-err`),
                       ...(nextReduction.effects ?? []),
                     ],
                   };
@@ -128,8 +128,8 @@ export function createSerializedSaveMachine(id: string) {
     setError: (error: string | null) => {
       machine.send({ type: 'SET_ERROR', error });
     },
-    enqueue: (run: () => Promise<void>): Promise<void> =>
-      new Promise<void>((resolve) => {
+    enqueue: (run: () => Promise<void>): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
         machine.send({ type: 'ENQUEUE', item: { run, resolve } });
       }),
   };

@@ -7,8 +7,10 @@ import type { WorkflowEventPayload } from '../../types/flow';
 import type { TerminalStateEvent } from '../../types/terminal';
 import type {
   CanvasQueueUpdatedPayload,
+  FlowNotifyAlertPayload,
   FlowUpdatedAlertPayload,
   NotificationClickPayload,
+  WindowFocusPayload,
 } from './alert-types';
 
 export function isObjectRecord(raw: unknown): raw is Record<string, unknown> {
@@ -55,4 +57,18 @@ export function isTerminalStatePayload(raw: unknown): raw is TerminalStateEvent 
 
 export function isNotificationClickPayload(raw: unknown): raw is NotificationClickPayload {
   return isObjectRecord(raw);
+}
+
+export function isFlowNotifyPayload(raw: unknown): raw is FlowNotifyAlertPayload {
+  return (
+    isObjectRecord(raw) &&
+    typeof raw.run_id === 'string' &&
+    typeof raw.node_id === 'string' &&
+    typeof raw.title === 'string' &&
+    typeof raw.message === 'string'
+  );
+}
+
+export function isWindowFocusPayload(raw: unknown): raw is WindowFocusPayload {
+  return isObjectRecord(raw) && typeof raw.focused === 'boolean';
 }

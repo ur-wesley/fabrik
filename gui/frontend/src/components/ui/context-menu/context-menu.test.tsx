@@ -185,4 +185,132 @@ describe('themed context-menu primitives', () => {
       uninstallSuppression();
     }
   });
+
+  test('pointer and click events inside portaled menu do not bubble to ancestor wrappers', async () => {
+    const ancestorEvents: string[] = [];
+    const selections: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <div
+          onPointerDown={() => ancestorEvents.push('pointerdown')}
+          onPointerUp={() => ancestorEvents.push('pointerup')}
+          onClick={() => ancestorEvents.push('click')}
+          onDblClick={() => ancestorEvents.push('dblclick')}
+        >
+          <ContextMenuRoot>
+            <ContextMenuTrigger data-testid="bubble-target">Node</ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onSelect={() => selections.push('edit')}>Edit</ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenuRoot>
+        </div>
+      ),
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      const trigger = host.querySelector('[data-testid="bubble-target"]') as Element;
+      expect(trigger).not.toBeNull();
+      fireContextMenu(trigger);
+      await waitForMenuItem();
+
+      const editItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+        (item) => item.textContent?.includes('Edit'),
+      ) as Element;
+      expect(editItem).toBeDefined();
+
+      editItem.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      editItem.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      editItem.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      editItem.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(selections).toEqual(['edit']);
+      expect(ancestorEvents).toEqual([]);
+    } finally {
+      dispose();
+      host.remove();
+      for (const portal of Array.from(document.body.querySelectorAll('[role="menu"]'))) {
+        portal.remove();
+      }
+      uninstallSuppression();
+    }
+  });
+
+  test('pointer and click events inside portaled submenu do not bubble to ancestor wrappers', async () => {
+    const ancestorEvents: string[] = [];
+    const selections: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <div
+          onPointerDown={() => ancestorEvents.push('pointerdown')}
+          onPointerUp={() => ancestorEvents.push('pointerup')}
+          onClick={() => ancestorEvents.push('click')}
+          onDblClick={() => ancestorEvents.push('dblclick')}
+        >
+          <ContextMenuRoot>
+            <ContextMenuTrigger data-testid="sub-bubble-target">Node</ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>Move</ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  <ContextMenuItem onSelect={() => selections.push('backlog')}>
+                    Backlog
+                  </ContextMenuItem>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            </ContextMenuContent>
+          </ContextMenuRoot>
+        </div>
+      ),
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      const trigger = host.querySelector('[data-testid="sub-bubble-target"]') as Element;
+      expect(trigger).not.toBeNull();
+      fireContextMenu(trigger);
+      await waitForMenuItem();
+
+      const subTrigger = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+        (item) => item.textContent?.includes('Move'),
+      ) as HTMLElement;
+      expect(subTrigger).toBeDefined();
+      subTrigger.focus();
+      subTrigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+      const started = Date.now();
+      while (document.body.querySelectorAll('[role="menu"]').length < 2) {
+        if (Date.now() - started > 1000) {
+          throw new Error('Timed out waiting for submenu to open');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      const backlogItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+        (item) => item.textContent?.includes('Backlog'),
+      ) as Element;
+      expect(backlogItem).toBeDefined();
+      backlogItem.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      backlogItem.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      backlogItem.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      backlogItem.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(selections).toEqual(['backlog']);
+      expect(ancestorEvents).toEqual([]);
+    } finally {
+      dispose();
+      host.remove();
+      for (const portal of Array.from(document.body.querySelectorAll('[role="menu"]'))) {
+        portal.remove();
+      }
+      uninstallSuppression();
+    }
+  });
 });

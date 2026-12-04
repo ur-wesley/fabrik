@@ -46,8 +46,30 @@ export function Close(sessionID: string): $CancellablePromise<$models.CanvasACPS
     return $Call.ByID(2210351097, sessionID);
 }
 
+/**
+ * EditQueued rewrites a queued message body, keeping its place in the queue.
+ */
+export function EditQueued(sessionID: string, queueID: string, message: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
+    return $Call.ByID(2669821750, sessionID, queueID, message);
+}
+
+/**
+ * Enqueue appends a message to a session's queue and starts draining it when no turn is running.
+ */
+export function Enqueue(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
+    return $Call.ByID(3020119739, sessionID, message, attachmentsJSON);
+}
+
 export function FlowEvaluateGate($in: canvasapi$0.FlowGateInput): $CancellablePromise<canvasapi$0.FlowVerdict | null> {
     return $Call.ByID(479989735, $in);
+}
+
+/**
+ * Fork copies the transcript up to and including the reply after messageID into a new session. The fork replays the
+ * copied transcript on its first turn.
+ */
+export function Fork(sessionID: string, messageID: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(2946883927, sessionID, messageID);
 }
 
 export function GenerateTitle(sessionID: string, userMessageOverride: string, heuristicTitle: string): $CancellablePromise<string> {
@@ -90,6 +112,13 @@ export function ListModels(provider: string): $CancellablePromise<$models.Canvas
     return $Call.ByID(1421602273, provider);
 }
 
+/**
+ * ListQueue returns a session's queued messages in send order.
+ */
+export function ListQueue(sessionID: string): $CancellablePromise<$models.CanvasChatQueueEvent | null> {
+    return $Call.ByID(1860232058, sessionID);
+}
+
 export function ListSessions(boardID: string): $CancellablePromise<$models.CanvasACPSession[] | null> {
     return $Call.ByID(2959228114, boardID);
 }
@@ -109,6 +138,13 @@ export function RejectQuestion(sessionID: string, formID: string): $CancellableP
     return $Call.ByID(3302318884, sessionID, formID);
 }
 
+/**
+ * RemoveQueued drops a single queued message.
+ */
+export function RemoveQueued(sessionID: string, queueID: string): $CancellablePromise<void> {
+    return $Call.ByID(2647383654, sessionID, queueID);
+}
+
 export function Rename(sessionID: string, title: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(4221854105, sessionID, title);
 }
@@ -119,6 +155,23 @@ export function ReplyPermission(sessionID: string, requestID: string, decision: 
 
 export function ReplyQuestion(sessionID: string, formID: string, answerJSON: string): $CancellablePromise<void> {
     return $Call.ByID(3696858437, sessionID, formID, answerJSON);
+}
+
+/**
+ * ResumeQueue clears the queue pause and drains the queue when the session is idle.
+ */
+export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(2607313815, sessionID);
+}
+
+/**
+ * Rewind removes userMessageID and everything after it, and restores that turn's before snapshot over the paths the
+ * rewound turns changed when restoreFiles is set. It returns the truncated session and the removed message for the
+ * composer, tells every window that files changed when it restored files, and announces the truncated session so other
+ * windows and remote viewers refresh.
+ */
+export function Rewind(sessionID: string, userMessageID: string, restoreFiles: boolean): $CancellablePromise<$models.CanvasRewindResult | null> {
+    return $Call.ByID(1834886656, sessionID, userMessageID, restoreFiles);
 }
 
 export function Send(sessionID: string, message: string): $CancellablePromise<$models.CanvasChatSend | null> {
@@ -145,6 +198,15 @@ export function SetFlow(sessionID: string, flowJSON: string): $CancellablePromis
     return $Call.ByID(305049889, sessionID, flowJSON);
 }
 
+/**
+ * SetProvider switches a session to another provider or model and asks its next turn to replay the transcript. The
+ * switch changes a session other windows already show, so it is announced like a fork, and a message queued behind the
+ * switch is drained.
+ */
+export function SetProvider(sessionID: string, provider: string, model: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(2917132424, sessionID, provider, model);
+}
+
 export function SetScope(sessionID: string, scopeJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(1731703375, sessionID, scopeJSON);
 }
@@ -167,6 +229,30 @@ export function StartWithOptions(boardID: string, provider: string, model: strin
 
 export function StartWithToolsOptions(boardID: string, provider: string, model: string, scopeJSON: string, agent: string, thinkingLevel: string, accessMode: string, toolsConfigJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(1844319010, boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode, toolsConfigJSON);
+}
+
+/**
+ * Steer moves a queued message to the head and interrupts the running turn without pausing the queue.
+ */
+export function Steer(sessionID: string, queueID: string): $CancellablePromise<void> {
+    return $Call.ByID(2814745672, sessionID, queueID);
+}
+
+/**
+ * TurnChanges returns one finished turn's changed files and diff, from its checkpoint. A turn without a checkpoint
+ * reports Available false rather than an error, so the diff panel can say so.
+ */
+export function TurnChanges(sessionID: string, userMessageID: string): $CancellablePromise<$models.CanvasTurnChanges | null> {
+    return $Call.ByID(3838881609, sessionID, userMessageID);
+}
+
+/**
+ * UndoTurn puts the turn's own changed files back to their before snapshot. pathsJSON selects a subset; an empty
+ * string or "[]" undoes every path the turn changed. It returns the paths it restored and tells every window that
+ * files changed, so open file views refresh.
+ */
+export function UndoTurn(sessionID: string, userMessageID: string, pathsJSON: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3964291618, sessionID, userMessageID, pathsJSON);
 }
 
 export function UpdateAllProviders(): $CancellablePromise<$models.CanvasProviderActionResult[] | null> {

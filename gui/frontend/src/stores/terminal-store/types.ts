@@ -57,7 +57,9 @@ export interface TerminalStore {
     repoPath: string,
     tabId: string,
     direction: TerminalSplitDirection,
+    targetSessionId?: string,
   ) => Promise<TerminalSessionInfo | null>;
+  readonly resizeSplit: (repoPath: string, tabId: string, splitId: string, ratio: number) => void;
   readonly toggleSplitDirection: (repoPath: string, tabId: string) => void;
   readonly closePane: (repoPath: string, tabId: string, sessionId: string) => Promise<void>;
   /** Closing an adopted tab detaches; killSessions closes its sessions too ("Close session"). */

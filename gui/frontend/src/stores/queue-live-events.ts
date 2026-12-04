@@ -5,8 +5,7 @@ import {
   type CanvasPatchEvent,
   type CanvasQueueStreamEnvelope,
 } from '../types/canvas';
-import { patchToStreamEvent } from '../features/chats/canvas-chat-text';
-import { isPatchReplyChunk } from '../features/chats/chats-types';
+import { isPatchReplyChunk, patchToStreamEvent } from '../lib/chat-patch-events';
 
 export function appendQueueLivePatch(
   prev: readonly AgentStreamEvent[],

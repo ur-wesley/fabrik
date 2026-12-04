@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { cn } from '../utils';
 import {
   FABRIK_POINTER_DROP_EVENT,
@@ -427,17 +428,15 @@ export function PointerFileDragOverlay(props: {
   return (
     <Show when={drag()}>
       {(state) => (
-        <div
+        <GlassSurface
           aria-hidden="true"
           style={{
             left: `${state().x + 14}px`,
             top: `${state().y + 14}px`,
           }}
           class={cn(
-            'surface-floating pointer-events-none fixed z-50 flex max-w-72 items-center gap-1.5 rounded-floating border px-2.5 py-1.5 text-meta shadow-sm select-none',
-            state().actionLabel !== ''
-              ? 'border-accent bg-base text-accent-text'
-              : 'border-line bg-base text-fg',
+            'pointer-events-none fixed z-50 flex max-w-72 items-center gap-1.5 px-2.5 py-1.5 text-meta select-none',
+            state().actionLabel !== '' ? 'border-accent text-accent-text' : 'text-fg',
           )}
         >
           <span
@@ -450,7 +449,7 @@ export function PointerFileDragOverlay(props: {
           <Show when={state().actionLabel !== ''}>
             <span class="shrink-0 text-accent-text">→ {state().actionLabel}</span>
           </Show>
-        </div>
+        </GlassSurface>
       )}
     </Show>
   );

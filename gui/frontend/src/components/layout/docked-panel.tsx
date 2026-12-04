@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, Show, splitProps, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { cn } from '../../lib/utils';
+import { GlassSurface } from '../ui/glass-surface';
 import { IconButton } from '../ui/icon-button';
 import { PaneHeader } from '../ui/pane-header';
 import { createSidebarPresence, registerEscapeHandler, Sidebar } from './sidebar';
@@ -87,7 +88,7 @@ export function DockedPanel(props: DockedPanelProps): JSX.Element {
           modal={false}
           data-testid={local['data-testid']}
           class={cn(
-            'surface-floating fixed top-12 bottom-8 z-40 rounded-dialog',
+            'fixed top-12 bottom-8 z-40 rounded-dialog',
             side() === 'left' ? 'left-3 right-auto' : 'right-3 left-auto',
             local.class,
           )}
@@ -110,21 +111,23 @@ export function DockedPanel(props: DockedPanelProps): JSX.Element {
               peekExpanded() ? 'opacity-100' : 'opacity-0 pointer-events-none',
             )}
           />
-          <aside
+          <GlassSurface
+            tag="aside"
+            radius="dialog"
             ref={(el) => setPeekEl(el)}
             data-testid={local['data-testid']}
             aria-label={local.ariaLabel}
             aria-hidden={!local.open || !peekExpanded() ? true : undefined}
             inert={!local.open || !peekExpanded() ? true : undefined}
             class={cn(
-              'surface-floating fixed inset-x-4 top-12 bottom-8 z-40 mx-auto flex min-h-0 max-w-6xl flex-col overflow-hidden rounded-dialog text-fg sm:inset-x-8',
+              'fixed inset-x-4 top-12 bottom-8 z-40 mx-auto flex min-h-0 max-w-6xl flex-col overflow-hidden text-fg sm:inset-x-8',
               'transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none',
               peekExpanded() ? 'scale-100 opacity-100' : 'scale-95 opacity-0 pointer-events-none',
               local.class,
             )}
           >
             {local.children}
-          </aside>
+          </GlassSurface>
         </Portal>
       </Show>
     </Show>

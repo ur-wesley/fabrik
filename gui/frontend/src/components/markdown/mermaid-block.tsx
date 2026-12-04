@@ -108,9 +108,16 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
       if (mounted !== undefined) {
         mounted.update(code, options);
       } else {
-        mounted = await pele.mountAsync(hostEl, code, options);
+        const nextMounted = await pele.mountAsync(hostEl, code, options);
+        if (cancelled) {
+          nextMounted.destroy();
+          return;
+        }
+        mounted = nextMounted;
       }
       if (cancelled) {
+        mounted.destroy();
+        mounted = undefined;
         return;
       }
       if (mounted.result !== undefined) {

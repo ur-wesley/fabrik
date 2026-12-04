@@ -1,6 +1,7 @@
 import { Popover as PopoverPrimitive } from '@kobalte/core/popover';
 import { type ComponentProps, type JSX, splitProps } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../glass-surface';
 
 export type PopoverContentSize = 'sm' | 'md' | 'lg';
 
@@ -18,7 +19,7 @@ export type PopoverContentProps = ComponentProps<typeof PopoverPrimitive.Content
 };
 
 /**
- * Themed floating panel for popovers (`surface-floating`). Compose with
+ * Themed floating panel for popovers (`GlassSurface`). Compose with
  * PopoverHeader / PopoverBody / PopoverFooter. Open/close motion uses Kobalte's
  * `data-expanded` / `data-closed` attributes and is disabled under reduced motion.
  */
@@ -27,9 +28,10 @@ export function PopoverContent(props: PopoverContentProps): JSX.Element {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
+        as={GlassSurface}
         {...rest}
         class={cn(
-          'surface-floating rounded-floating z-50 flex flex-col p-2.5 text-pop-fg outline-hidden max-h-[var(--kb-popper-content-available-height)]',
+          'z-50 flex flex-col p-2.5 text-pop-fg outline-hidden max-h-[var(--kb-popper-content-available-height)]',
           'transition-[opacity,transform] duration-base ease-standard origin-(--kb-popover-content-transform-origin)',
           'data-[closed]:scale-95 data-[closed]:opacity-0 data-[expanded]:scale-100 data-[expanded]:opacity-100',
           'motion-reduce:transition-none',

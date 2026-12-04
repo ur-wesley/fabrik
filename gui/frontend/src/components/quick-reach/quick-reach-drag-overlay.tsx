@@ -2,6 +2,7 @@ import { DragOverlay } from '@dnd-kit/solid';
 import { Show, splitProps, type JSX } from 'solid-js';
 import { kindDisplayLabel, resolveAccentClasses } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
+import { GlassSurface } from '../ui/glass-surface';
 import type { QuickReachGroup, QuickReachItem } from '../../types/quick-reach';
 import { QUICK_REACH_OVERLAY_DROP_ANIMATION, parseQuickReachDndId } from './quick-reach-dnd';
 import { QuickReachIcon } from './quick-reach-icon';
@@ -37,9 +38,10 @@ export function QuickReachDragOverlay(props: QuickReachDragOverlayProps): JSX.El
                 const accent = () => resolveAccentClasses(it().color);
                 const isScoped = () => it().project_key.trim() !== '';
                 return (
-                  <div
+                  <GlassSurface
+                    radius="card"
                     data-quick-reach-item-overlay={it().id}
-                    class="pointer-events-none flex items-center gap-2.5 rounded-card border border-accent/60 surface-floating px-2.5 py-1.5 text-card-fg shadow-md select-none cursor-grabbing"
+                    class="pointer-events-none flex items-center gap-2.5 border border-accent/60 px-2.5 py-1.5 text-card-fg select-none cursor-grabbing"
                   >
                     <span
                       class="i-mdi-drag-vertical size-3.5 shrink-0 text-accent-text"
@@ -86,7 +88,7 @@ export function QuickReachDragOverlay(props: QuickReachDragOverlayProps): JSX.El
                         </Show>
                       </div>
                     </div>
-                  </div>
+                  </GlassSurface>
                 );
               }}
             </Show>
@@ -102,9 +104,10 @@ export function QuickReachDragOverlay(props: QuickReachDragOverlayProps): JSX.El
                 const accent = () => resolveAccentClasses(grp().color);
                 const count = () => local.itemCountsByGroup.get(grp().id) ?? 0;
                 return (
-                  <div
+                  <GlassSurface
+                    radius="card"
                     data-quick-reach-group-overlay={grp().id}
-                    class="pointer-events-none flex items-center gap-1.5 rounded-card border border-accent/60 surface-floating px-2.5 py-1.5 text-label text-fg shadow-md select-none cursor-grabbing"
+                    class="pointer-events-none flex items-center gap-1.5 border border-accent/60 px-2.5 py-1.5 text-label text-fg select-none cursor-grabbing"
                   >
                     <span
                       class="i-mdi-drag-vertical size-3.5 shrink-0 text-accent-text"
@@ -129,7 +132,7 @@ export function QuickReachDragOverlay(props: QuickReachDragOverlayProps): JSX.El
                     </Show>
                     <span class="min-w-0 flex-1 truncate">{grp().name}</span>
                     <span class="tnum text-muted">({count()})</span>
-                  </div>
+                  </GlassSurface>
                 );
               }}
             </Show>

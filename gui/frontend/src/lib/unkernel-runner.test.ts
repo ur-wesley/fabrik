@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  clampUnkernelMemoryMiB,
   runUnkernelStep,
   unwrapSandboxExecPayload,
   type SandboxExecPayload,
@@ -125,5 +126,49 @@ describe('runUnkernelStep run_id echo', () => {
     const res = await runUnkernelStep({ ...BASE_PAYLOAD, run_id: 'run-B' }, async () => adapter);
     expect(res.run_id).toBe('run-B');
     expect(res.step_id).toBe('step-1');
+  });
+
+  it('clamps requested memory to [64, 1024] MiB and falls back to 512 for invalid values', () => {
+    expect(clampUnkernelMemoryMiB(16)).toBe(64);
+    expect(clampUnkernelMemoryMiB(4096)).toBe(1024);
+    expect(clampUnkernelMemoryMiB(384.6)).toBe(385);
+    expect(clampUnkernelMemoryMiB(undefined)).toBe(512);
+    expect(clampUnkernelMemoryMiB(0)).toBe(512);
+    expect(clampUnkernelMemoryMiB(-50)).toBe(512);
+    expect(clampUnkernelMemoryMiB(Number.NaN)).toBe(512);
+  });
+
+  it('serializes concurrent runUnkernelStep calls so at most one VM runs at once', async () => {
+    let activeVMs = 0;
+    let maxConcurrentVMs = 0;
+
+    const adapter: UnkernelRunnerAdapter = {
+      checkSupport: async () => ({ ok: true }),
+      bootKernel: async () => {
+        activeVMs += 1;
+        maxConcurrentVMs = Math.max(maxConcurrentVMs, activeVMs);
+        return {
+          exec: async (_file, args) => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            return { stdout: args?.join(' ') ?? '', stderr: '', exitCode: 0 };
+          },
+          stop: async () => {
+            activeVMs -= 1;
+          },
+        };
+      },
+    };
+
+    const [a, b, c] = await Promise.all([
+      runUnkernelStep({ ...BASE_PAYLOAD, run_id: 'r1', step_id: 's1' }, async () => adapter),
+      runUnkernelStep({ ...BASE_PAYLOAD, run_id: 'r2', step_id: 's2' }, async () => adapter),
+      runUnkernelStep({ ...BASE_PAYLOAD, run_id: 'r3', step_id: 's3' }, async () => adapter),
+    ]);
+
+    expect(a.exit_code).toBe(0);
+    expect(b.exit_code).toBe(0);
+    expect(c.exit_code).toBe(0);
+    expect(maxConcurrentVMs).toBe(1);
+    expect(activeVMs).toBe(0);
   });
 });

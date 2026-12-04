@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
-import { AgentWorkIndicator } from './agent-work-indicator';
+import {
+  AGENT_WORK_VARIANTS,
+  AgentWorkIndicator,
+  type AgentWorkVariant,
+  pickAgentWorkVariant,
+} from './agent-work-indicator';
 
 let dispose: (() => void) | undefined;
 let host: HTMLElement | undefined;
@@ -19,6 +24,23 @@ afterEach(() => {
   host = undefined;
 });
 
+const VARIANT_PARTS: Readonly<Record<AgentWorkVariant, readonly [string, number][]>> = {
+  conveyor: [
+    ['.agent-work-box', 3],
+    ['.agent-work-belt', 1],
+  ],
+  gears: [
+    ['.agent-work-gear-lg', 1],
+    ['.agent-work-gear-sm', 1],
+    ['.agent-work-pin', 1],
+  ],
+  press: [
+    ['.agent-work-ram', 1],
+    ['.agent-work-part', 1],
+    ['.agent-work-spark', 1],
+  ],
+};
+
 describe('AgentWorkIndicator', () => {
   test('renders a status region with the default label and sm size', () => {
     const root = mount(() => <AgentWorkIndicator />);
@@ -29,16 +51,19 @@ describe('AgentWorkIndicator', () => {
     expect(el?.classList.contains('size-4')).toBe(true);
   });
 
-  test('renders core, ring and two orbiting satellites as decorative', () => {
-    const root = mount(() => <AgentWorkIndicator />);
-    const el = root.querySelector('[role="status"]');
-    expect(el?.querySelectorAll('.agent-work-core').length).toBe(1);
-    expect(el?.querySelectorAll('.agent-work-ring').length).toBe(1);
-    expect(el?.querySelectorAll('.agent-work-sat').length).toBe(2);
-    const parts = el?.querySelectorAll('.agent-work-core, .agent-work-ring, .agent-work-orbit');
-    expect(parts?.length).toBe(3);
-    for (const part of parts ?? []) {
-      expect(part.getAttribute('aria-hidden')).toBe('true');
+  test('renders the variant-specific parts inside one decorative svg', () => {
+    for (const variant of AGENT_WORK_VARIANTS) {
+      const root = mount(() => <AgentWorkIndicator variant={variant} />);
+      const el = root.querySelector('[role="status"]');
+      expect(el?.getAttribute('data-variant')).toBe(variant);
+      const svgs = el?.querySelectorAll('svg') ?? [];
+      expect(svgs.length).toBe(1);
+      expect(svgs[0]?.getAttribute('aria-hidden')).toBe('true');
+      for (const [selector, count] of VARIANT_PARTS[variant]) {
+        expect(el?.querySelectorAll(selector).length).toBe(count);
+      }
+      dispose?.();
+      host?.remove();
     }
   });
 
@@ -63,5 +88,23 @@ describe('AgentWorkIndicator', () => {
   test('class passthrough is applied', () => {
     const root = mount(() => <AgentWorkIndicator class="text-purple" />);
     expect(root.querySelector('[role="status"]')?.classList.contains('text-purple')).toBe(true);
+  });
+
+  test('without a variant, data-variant is one of the known variants', () => {
+    const root = mount(() => <AgentWorkIndicator />);
+    const variant = root.querySelector('[role="status"]')?.getAttribute('data-variant');
+    expect(AGENT_WORK_VARIANTS).toContain(variant as AgentWorkVariant);
+  });
+});
+
+describe('pickAgentWorkVariant', () => {
+  test('maps the random range uniformly onto the variants', () => {
+    expect(pickAgentWorkVariant(() => 0)).toBe('conveyor');
+    expect(pickAgentWorkVariant(() => 0.5)).toBe('gears');
+    expect(pickAgentWorkVariant(() => 0.99)).toBe('press');
+  });
+
+  test('clamps random() === 1 to the last variant', () => {
+    expect(pickAgentWorkVariant(() => 1)).toBe('press');
   });
 });

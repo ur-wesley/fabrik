@@ -290,6 +290,10 @@
   line-height: 1.3;
 }
 
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
+
 :root {
   color-scheme: light;
   /* Ligatures everywhere (text and form fields; Tailwind preflight makes inputs
@@ -360,6 +364,20 @@
   --theme-purple-bg: oklch(0.883 0.061 292.7);
   --theme-info: oklch(0.48 0.12 205);
   --theme-info-hover: oklch(0.42 0.13 205);
+  --glass-bg: oklch(0.96 0.012 252 / 0.22);
+  --glass-sheen: linear-gradient(
+    180deg,
+    oklch(1 0 0 / 0.24) 0%,
+    oklch(1 0 0 / 0.06) 40%,
+    oklch(0.9 0.016 255 / 0.06) 100%
+  );
+  --glass-border: oklch(1 0 0 / 0.72);
+  --glass-rim:
+    0 0 0 1px oklch(0 0 0 / 0.1), inset 0 1.5px 0 oklch(1 0 0 / 0.92),
+    inset 0 -1px 0 oklch(0 0 0 / 0.06);
+  --glass-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.22), 0 6px 16px -4px rgb(0 0 0 / 0.12);
+  --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.32), 0 10px 24px -6px rgb(0 0 0 / 0.16);
+  --glass-blur: blur(8px) saturate(2.1) contrast(1.06);
 }
 
 /* Explicit light/dark pick: data-theme on <html> (set by lib/theme.ts). Without it, the OS decides.
@@ -431,6 +449,20 @@
     --theme-purple-bg: oklch(0.47 0.125 312.4);
     --theme-info: oklch(0.78 0.11 195);
     --theme-info-hover: oklch(0.84 0.1 195);
+    --glass-bg: oklch(0.22 0.014 265 / 0.46);
+    --glass-sheen: linear-gradient(
+      180deg,
+      oklch(1 0 0 / 0.06) 0%,
+      oklch(1 0 0 / 0.015) 36%,
+      oklch(0 0 0 / 0.14) 100%
+    );
+    --glass-border: oklch(1 0 0 / 0.12);
+    --glass-rim:
+      0 0 0 1px oklch(0 0 0 / 0.65), inset 0 1px 0 oklch(1 0 0 / 0.12),
+      inset 0 -1px 0 oklch(0 0 0 / 0.28);
+    --glass-shadow: 0 20px 44px -10px rgb(0 0 0 / 0.58), 0 6px 16px -4px rgb(0 0 0 / 0.38);
+    --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.72), 0 10px 24px -6px rgb(0 0 0 / 0.46);
+    --glass-blur: blur(12px) saturate(1.8);
   }
 }
 
@@ -496,45 +528,40 @@
   --theme-purple-bg: oklch(0.47 0.125 312.4);
   --theme-info: oklch(0.78 0.11 195);
   --theme-info-hover: oklch(0.84 0.1 195);
+  --glass-bg: oklch(0.22 0.014 265 / 0.46);
+  --glass-sheen: linear-gradient(
+    180deg,
+    oklch(1 0 0 / 0.06) 0%,
+    oklch(1 0 0 / 0.015) 36%,
+    oklch(0 0 0 / 0.14) 100%
+  );
+  --glass-border: oklch(1 0 0 / 0.12);
+  --glass-rim:
+    0 0 0 1px oklch(0 0 0 / 0.65), inset 0 1px 0 oklch(1 0 0 / 0.12),
+    inset 0 -1px 0 oklch(0 0 0 / 0.28);
+  --glass-shadow: 0 20px 44px -10px rgb(0 0 0 / 0.58), 0 6px 16px -4px rgb(0 0 0 / 0.38);
+  --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.72), 0 10px 24px -6px rgb(0 0 0 / 0.46);
+  --glass-blur: blur(12px) saturate(1.8);
 }
 
 /* Surface recipes: bg + border + glass edge/shadow + blur in one class.
    Radius is not included; set rounded-floating / rounded-dialog / rounded-card on the element. */
 @utility surface-floating {
-  background: color-mix(in oklch, var(--fabrik-pop-bg) 70%, transparent);
-  border: 1px solid var(--theme-border);
-  box-shadow:
-    var(--cp-glass-edge),
-    0 16px 40px -8px rgb(0 0 0 / 0.28),
-    0 4px 12px -2px rgb(0 0 0 / 0.14);
-  -webkit-backdrop-filter: blur(24px) saturate(1.7);
-  backdrop-filter: blur(24px) saturate(1.7);
-
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme='light']) & {
-      background: color-mix(in oklch, var(--fabrik-pop-bg) 62%, transparent);
-      box-shadow:
-        var(--cp-glass-edge),
-        0 20px 44px -8px rgb(0 0 0 / 0.55),
-        0 4px 14px -2px rgb(0 0 0 / 0.35);
-    }
-  }
-
-  :root[data-theme='dark'] & {
-    background: color-mix(in oklch, var(--fabrik-pop-bg) 62%, transparent);
-    box-shadow:
-      var(--cp-glass-edge),
-      0 20px 44px -8px rgb(0 0 0 / 0.55),
-      0 4px 14px -2px rgb(0 0 0 / 0.35);
-  }
+  background-color: var(--glass-bg);
+  background-image: var(--glass-sheen);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 @utility surface-dialog {
-  background: color-mix(in oklch, var(--theme-surface) 78%, transparent);
-  border: 1px solid var(--theme-border);
-  box-shadow: var(--cp-glass-edge);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
-  backdrop-filter: blur(28px) saturate(1.5);
+  background-color: var(--glass-bg);
+  background-image: var(--glass-sheen);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-rim), var(--glass-dialog-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 @utility surface-toolbar {
@@ -696,6 +723,83 @@ body.fabrik-pointer-dragging * {
   backdrop-filter: blur(10px);
 }
 
+/* solid-sonner toasts: override injected runtime <style> with Cupertino frosted glass. */
+:root [data-sonner-toaster] {
+  --border-radius: var(--radius-floating);
+  font-family: var(--font-sans);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+  background-color: var(--glass-bg);
+  background-image: var(--glass-sheen);
+  border: 1px solid var(--glass-border);
+  color: var(--theme-text-primary);
+  border-radius: var(--radius-floating);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-description] {
+  color: var(--theme-text-secondary);
+}
+
+:root [data-sonner-toaster] [data-rich-colors='true'][data-sonner-toast][data-type='success'] {
+  background-color: color-mix(in oklch, var(--theme-success) 18%, var(--glass-bg));
+  background-image: var(--glass-sheen);
+  border-color: color-mix(in oklch, var(--theme-success) 42%, var(--glass-border));
+  color: var(--theme-text-primary);
+}
+
+:root
+  [data-sonner-toaster]
+  [data-rich-colors='true'][data-sonner-toast][data-type='success']
+  [data-icon] {
+  color: var(--theme-success);
+}
+
+:root [data-sonner-toaster] [data-rich-colors='true'][data-sonner-toast][data-type='info'] {
+  background-color: color-mix(in oklch, var(--theme-info) 18%, var(--glass-bg));
+  background-image: var(--glass-sheen);
+  border-color: color-mix(in oklch, var(--theme-info) 42%, var(--glass-border));
+  color: var(--theme-text-primary);
+}
+
+:root
+  [data-sonner-toaster]
+  [data-rich-colors='true'][data-sonner-toast][data-type='info']
+  [data-icon] {
+  color: var(--theme-info);
+}
+
+:root [data-sonner-toaster] [data-rich-colors='true'][data-sonner-toast][data-type='warning'] {
+  background-color: color-mix(in oklch, var(--theme-warning) 18%, var(--glass-bg));
+  background-image: var(--glass-sheen);
+  border-color: color-mix(in oklch, var(--theme-warning) 42%, var(--glass-border));
+  color: var(--theme-text-primary);
+}
+
+:root
+  [data-sonner-toaster]
+  [data-rich-colors='true'][data-sonner-toast][data-type='warning']
+  [data-icon] {
+  color: var(--theme-warning);
+}
+
+:root [data-sonner-toaster] [data-rich-colors='true'][data-sonner-toast][data-type='error'] {
+  background-color: color-mix(in oklch, var(--theme-danger) 18%, var(--glass-bg));
+  background-image: var(--glass-sheen);
+  border-color: color-mix(in oklch, var(--theme-danger) 42%, var(--glass-border));
+  color: var(--theme-text-primary);
+}
+
+:root
+  [data-sonner-toaster]
+  [data-rich-colors='true'][data-sonner-toast][data-type='error']
+  [data-icon] {
+  color: var(--theme-danger);
+}
+
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   /* No blur: make every glass surface (utilities and legacy classes) opaque enough to read. */
   .surface-floating,
@@ -705,7 +809,8 @@ body.fabrik-pointer-dragging * {
   .surface-banner,
   .glass-dialog,
   .chrome-toolbar,
-  .chrome-card {
+  .chrome-card,
+  :root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -714,7 +819,18 @@ body.fabrik-pointer-dragging * {
     background: var(--fabrik-pop-bg);
   }
 
+  .surface-dialog {
+    background: var(--theme-surface);
+  }
+
+  :root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+    background: var(--fabrik-pop-bg);
+  }
+
   :root {
+    --glass-bg: var(--fabrik-pop-bg);
+    --glass-sheen: none;
+    --glass-blur: none;
     --cp-glass-surface: color-mix(in oklch, oklch(0.99 0 0) 92%, transparent);
     --cp-card-surface: oklch(0.996 0 0);
     --cp-toolbar-bg: color-mix(in oklch, oklch(0.955 0.005 270) 90%, transparent);
@@ -728,6 +844,9 @@ body.fabrik-pointer-dragging * {
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) {
+      --glass-bg: var(--fabrik-pop-bg);
+      --glass-sheen: none;
+      --glass-blur: none;
       --cp-glass-surface: color-mix(in oklch, oklch(0.265 0.009 272) 92%, transparent);
       --cp-card-surface: color-mix(in oklch, oklch(0.285 0.008 272) 96%, transparent);
       --cp-toolbar-bg: color-mix(in oklch, oklch(0.24 0.008 272) 90%, transparent);
@@ -741,6 +860,9 @@ body.fabrik-pointer-dragging * {
   }
 
   :root[data-theme='dark'] {
+    --glass-bg: var(--fabrik-pop-bg);
+    --glass-sheen: none;
+    --glass-blur: none;
     --cp-glass-surface: color-mix(in oklch, oklch(0.265 0.009 272) 92%, transparent);
     --cp-card-surface: color-mix(in oklch, oklch(0.285 0.008 272) 96%, transparent);
     --cp-toolbar-bg: color-mix(in oklch, oklch(0.24 0.008 272) 90%, transparent);
@@ -778,11 +900,12 @@ body.fabrik-pointer-dragging * {
 .composer-surface {
   --composer-shadow: 0 12px 32px -6px rgb(0 0 0 / 0.22), 0 4px 12px -2px rgb(0 0 0 / 0.12);
   --composer-shadow-focus: 0 16px 36px -6px rgb(0 0 0 / 0.28);
-  border: 1px solid var(--theme-border);
-  background: var(--cp-glass-surface);
-  box-shadow: var(--cp-glass-edge), var(--composer-shadow);
-  -webkit-backdrop-filter: blur(24px) saturate(1.7);
-  backdrop-filter: blur(24px) saturate(1.7);
+  border: 1px solid var(--glass-border);
+  background-color: var(--glass-bg);
+  background-image: var(--glass-sheen);
+  box-shadow: var(--glass-rim), var(--composer-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border-radius: var(--radius-dialog);
   transition:
     border-color 120ms ease,
@@ -790,8 +913,8 @@ body.fabrik-pointer-dragging * {
 }
 
 .composer-surface:focus-within {
-  border-color: color-mix(in oklch, var(--color-accent) 35%, var(--color-line));
-  box-shadow: var(--cp-glass-edge), var(--composer-shadow-focus);
+  border-color: color-mix(in oklch, var(--color-accent) 35%, var(--glass-border));
+  box-shadow: var(--glass-rim), var(--composer-shadow-focus);
   outline: none;
 }
 
@@ -1548,101 +1671,236 @@ body {
   }
 }
 
-/* Agent work indicator: pulsing accent core, expanding ring, two orbiting
-   satellites in purple + accent. Parts are sized in % of the indicator box,
-   so any `size-*` utility scales the whole animation. */
+/* Agent work indicator: one of three factory marks (conveyor, gears, press),
+   picked at random per mount by <AgentWorkIndicator>. Each is an SVG on a
+   24-unit viewBox, so any `size-*` utility scales the whole mark. Colors come
+   from theme tokens: accent + purple (thinking/subagent tones) + warning amber
+   (the crane-hook accent from the app icon). */
 .agent-work-indicator {
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
 }
 
-.agent-work-core,
-.agent-work-ring,
-.agent-work-orbit,
-.agent-work-sat {
+.agent-work-indicator > svg {
   display: block;
-  position: absolute;
+  width: 100%;
+  height: 100%;
 }
 
-.agent-work-core {
-  inset: 0;
-  margin: auto;
-  width: 38%;
-  height: 38%;
-  border-radius: 50%;
-  background: var(--theme-accent);
-  animation: agent-work-core 1.6s ease-in-out infinite;
+/* Conveyor: three parts ride a moving belt. */
+.agent-work-belt {
+  stroke: var(--theme-text-tertiary);
+  stroke-width: 1.6;
+  stroke-linecap: round;
 }
 
-.agent-work-ring {
-  inset: 4%;
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in oklch, var(--theme-accent) 60%, transparent);
-  animation: agent-work-ring 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+.agent-work-rollers {
+  stroke: var(--theme-text-secondary);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 0.01 4;
+  animation: agent-work-belt 0.6s linear infinite;
 }
 
-.agent-work-orbit {
-  inset: 0;
-  animation: agent-work-orbit 1.6s linear infinite;
+.agent-work-box {
+  animation: agent-work-convey 1.8s linear infinite;
 }
 
-.agent-work-sat {
-  left: 50%;
-  width: 26%;
-  height: 26%;
-  margin-left: -13%;
-  border-radius: 50%;
+.agent-work-box-a {
+  fill: var(--theme-accent);
 }
 
-.agent-work-sat-a {
-  top: -3%;
-  background: var(--theme-purple);
+.agent-work-box-b {
+  fill: var(--theme-purple);
+  animation-delay: -0.6s;
 }
 
-.agent-work-sat-b {
-  bottom: -3%;
-  background: var(--theme-accent);
+.agent-work-box-c {
+  fill: var(--theme-warning);
+  animation-delay: -1.2s;
 }
 
-@keyframes agent-work-orbit {
+@keyframes agent-work-belt {
+  to {
+    stroke-dashoffset: -4.01;
+  }
+}
+
+@keyframes agent-work-convey {
+  0% {
+    transform: translateX(-4px);
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(20px);
+    opacity: 0;
+  }
+}
+
+/* Gears: accent cog drives a smaller purple one; amber hub pin. */
+.agent-work-gear-lg {
+  fill: var(--theme-accent);
+  transform-origin: 9px 14px;
+  animation: agent-work-spin 2.4s linear infinite;
+}
+
+.agent-work-gear-sm {
+  fill: var(--theme-purple);
+  transform-origin: 18.2px 6.2px;
+  animation: agent-work-spin 1.8s linear infinite reverse;
+}
+
+.agent-work-pin {
+  fill: var(--theme-warning);
+}
+
+@keyframes agent-work-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@keyframes agent-work-core {
+/* Press: ram stamps the part, which squashes, turns solid and throws sparks. */
+.agent-work-ram {
+  animation: agent-work-stamp 1.3s cubic-bezier(0.6, 0, 0.4, 1) infinite;
+}
+
+.agent-work-rod {
+  stroke: var(--theme-text-tertiary);
+  stroke-width: 1.6;
+}
+
+.agent-work-head {
+  fill: var(--theme-text-secondary);
+}
+
+.agent-work-part {
+  fill: var(--theme-accent);
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: agent-work-part 1.3s linear infinite;
+}
+
+.agent-work-base {
+  fill: var(--theme-text-tertiary);
+}
+
+.agent-work-spark {
+  fill: none;
+  stroke: var(--theme-warning);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0;
+  animation: agent-work-spark 1.3s ease-out infinite;
+}
+
+@keyframes agent-work-stamp {
   0%,
+  42%,
   100% {
-    transform: scale(1);
-    opacity: 1;
+    transform: translateY(-5px);
   }
-  50% {
-    transform: scale(0.7);
-    opacity: 0.7;
+  52%,
+  62% {
+    transform: translateY(0);
   }
 }
 
-@keyframes agent-work-ring {
-  0% {
-    transform: scale(0.5);
-    opacity: 0.9;
+@keyframes agent-work-part {
+  0%,
+  50% {
+    fill: color-mix(in oklch, var(--theme-accent) 35%, transparent);
+    transform: scale(1);
   }
+  53% {
+    fill: var(--theme-accent);
+    transform: scale(1.12, 0.75);
+  }
+  64%,
   100% {
-    transform: scale(1.25);
+    fill: var(--theme-accent);
+    transform: scale(1);
+  }
+}
+
+@keyframes agent-work-spark {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  53% {
+    opacity: 1;
+  }
+  70%,
+  100% {
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-work-core,
-  .agent-work-ring,
-  .agent-work-orbit,
-  .agent-work-sat {
+  .agent-work-rollers,
+  .agent-work-box,
+  .agent-work-gear-lg,
+  .agent-work-gear-sm,
+  .agent-work-ram,
+  .agent-work-part,
+  .agent-work-spark {
     animation: none;
   }
-  .agent-work-ring {
-    transform: none;
-    opacity: 0.35;
+  /* Static frames: parts spaced on the belt, ram raised, part solid. */
+  .agent-work-box {
+    opacity: 1;
   }
+  .agent-work-box-a {
+    transform: translateX(1px);
+  }
+  .agent-work-box-b {
+    transform: translateX(9px);
+  }
+  .agent-work-box-c {
+    transform: translateX(17px);
+  }
+  .agent-work-ram {
+    transform: translateY(-5px);
+  }
+}
+
+/* Agent glyphs: two-tone icons for primary agents and build subagents (<AgentGlyph>). */
+.agent-glyph {
+  overflow: visible;
+}
+
+.agent-glyph-f {
+  fill: currentColor;
+}
+
+.agent-glyph-h {
+  fill: currentColor;
+  opacity: 0.42;
+}
+
+.agent-glyph-a {
+  fill: var(--theme-warning);
+}
+
+.agent-glyph-l,
+.agent-glyph-hl,
+.agent-glyph-al {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-glyph-hl {
+  opacity: 0.42;
+}
+
+.agent-glyph-al {
+  stroke: var(--theme-warning);
 }

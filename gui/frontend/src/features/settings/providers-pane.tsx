@@ -121,8 +121,12 @@ export function ProvidersPane(): JSX.Element {
     }
     void store
       .persistAcp((acp) => ({ ...acp, timeout_seconds: parsed }))
-      .then(() => {
-        toast.success('Timeout saved');
+      .then((ok) => {
+        if (ok) {
+          toast.success('Timeout saved');
+        } else {
+          toast.error(store.saveError() ?? 'Failed to save timeout');
+        }
       });
   };
 

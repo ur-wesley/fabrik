@@ -4,9 +4,11 @@ import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { Skeleton, SkeletonList } from '../../components/ui/skeleton';
 import {
+  AGENT_WORK_VARIANTS,
   AgentWorkIndicator,
   type AgentWorkIndicatorSize,
 } from '../../components/ui/agent-work-indicator';
+import { AGENT_GLYPH_NAMES, AgentGlyph } from '../../components/ui/agent-glyph';
 import { Spinner, type SpinnerSize } from '../../components/ui/spinner';
 import { StatusBadge, type StatusBadgeKind } from '../../components/ui/status-badge';
 import { StatusDot } from '../../components/ui/status-dot';
@@ -112,6 +114,13 @@ function LoadingSamples(): JSX.Element {
           </GalleryCell>
         )}
       </For>
+      <For each={AGENT_WORK_VARIANTS}>
+        {(variant) => (
+          <GalleryCell caption={`Agent working ${variant}`}>
+            <AgentWorkIndicator size="lg" variant={variant} />
+          </GalleryCell>
+        )}
+      </For>
       <GalleryCell caption="Spinner accent">
         <Spinner size="md" class="text-accent" label="Saving" />
       </GalleryCell>
@@ -130,6 +139,20 @@ function LoadingSamples(): JSX.Element {
           <SkeletonList count={3} variant="row" label="Loading issues" />
         </div>
       </GalleryCell>
+    </GalleryRow>
+  );
+}
+
+function AgentGlyphSamples(): JSX.Element {
+  return (
+    <GalleryRow label="AgentGlyph">
+      <For each={AGENT_GLYPH_NAMES}>
+        {(name) => (
+          <GalleryCell caption={name}>
+            <AgentGlyph name={name} class="size-6" />
+          </GalleryCell>
+        )}
+      </For>
     </GalleryRow>
   );
 }
@@ -167,6 +190,7 @@ export function GalleryFeedback(): JSX.Element {
       <BadgeSamples />
       <StatusSamples />
       <LoadingSamples />
+      <AgentGlyphSamples />
       <EmptySamples />
     </GallerySection>
   );

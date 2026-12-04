@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  STORAGE_BOARD_COLLAPSED_KEY,
   STORAGE_BUILD_QUEUE_PREFS_KEY,
   STORAGE_GRAPH_CHAT_TABS_KEY,
   STORAGE_GRAPH_COLLAPSED_KEY,
@@ -8,7 +7,6 @@ import {
   STORAGE_PALETTE_RECENTS_KEY,
 } from '../core/constants';
 import { readPreferredBuildModel, writePreferredBuildModel } from './use-acp-model-selection';
-import { loadCollapsed, saveCollapsed } from '../features/board/board-model';
 import { loadPersistedChatTabs, savePersistedChatTabs } from '../features/graph/canvas-chat-tabs';
 import {
   DEFAULT_GRAPH_PREFS,
@@ -40,18 +38,7 @@ describe('Wave 7 Zod storage hardening & legacy migration', () => {
       model: 'gemini-4-hydrogen-high',
     });
 
-    // 2. Board collapsed lanes
-    localStorage.setItem(STORAGE_BOARD_COLLAPSED_KEY, JSON.stringify(['wip', 'invalid', 'done']));
-    expect(loadCollapsed()).toEqual(['wip', 'done']);
-    localStorage.setItem(
-      STORAGE_BOARD_COLLAPSED_KEY,
-      JSON.stringify({ version: 1, status: 'ready', context: ['bogus'], savedAt: 1 }),
-    );
-    expect(loadCollapsed()).toEqual([]);
-    saveCollapsed(['blocked']);
-    expect(loadCollapsed()).toEqual(['blocked']);
-
-    // 3. Graph prefs + collapsed roots
+    // 2. Graph prefs + collapsed roots
     localStorage.setItem(STORAGE_GRAPH_PREFS_KEY, '{not-json');
     expect(loadGraphPrefs()).toEqual(DEFAULT_GRAPH_PREFS);
     saveGraphPrefs({ ...DEFAULT_GRAPH_PREFS, spacing: 36, snapToGrid: false });

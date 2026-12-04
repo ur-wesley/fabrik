@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
-import { IssueDetailPanel } from '../../features/board/issue-detail-modal';
+import { IssueDetailPanel } from '../issues/issue-detail-modal';
 import { NewRootPanel } from '../../features/graph/new-root-dialog';
 import { MemoryEditorPanel } from '../../features/memory/create-memory-modal';
 import { emptyNavTarget } from '../../lib/nav-history';
@@ -24,7 +24,6 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     repoInitialized: true,
     repoIsGit: true,
     initInProgress: false,
-    collapsedLanes: [],
     memFilterProject: true,
     screen: 'graph',
     settingsSection: 'workspace',
@@ -62,8 +61,6 @@ function createMockAppContext(): readonly [AppState, AppActions] {
     movePicker: noop,
     setSearchQuery: noop,
     setActiveLaneFilter: noop,
-    setCollapsedLanes: noop,
-    toggleCollapsedLane: noop,
     setMemFilterProject: noop,
     toggleMemFilterProject: noop,
     removeRecentRepo: noop,

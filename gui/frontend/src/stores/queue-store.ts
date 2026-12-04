@@ -20,6 +20,7 @@ import type {
 import { appendQueueLivePatch, type QueueUpdatedPayload } from './queue-live-events';
 import { bindQueueCanvasListeners } from './queue-store-listeners';
 import type { QueueCanvasListenersOptions, QueueStore } from './queue-store-types';
+import { normalizeTerminalRepoKey } from './terminal-prefs';
 
 export type {
   QueueCanvasListenersOptions,
@@ -28,13 +29,19 @@ export type {
   QueueStoreState,
 } from './queue-store-types';
 
+const MAX_QUEUE_LIVE_EVENTS = 500;
+
 export function createIsolatedQueueStore(deps?: {
   readonly loadJobs?: (boardID: string) => Promise<readonly CanvasQueueJob[]>;
   readonly loadBoardState?: (boardID: string) => Promise<{ readonly paused: boolean } | null>;
 }): QueueStore {
   const [boardId, setBoardIdSignal] = createSignal<string | null>(null);
   const [paused, setPaused] = createSignal(false);
-  const [jobs, setJobs] = createSignal<readonly CanvasQueueJob[]>([]);
+  const [jobs, setJobsSignal] = createSignal<readonly CanvasQueueJob[]>([]);
+  const [runningJobRepoById, setRunningJobRepoById] = createSignal<
+    Readonly<Record<string, string>>
+  >({});
+  const boardRepoById = new Map<string, string>();
   const [mutationError, setMutationError] = createSignal<string | null>(null);
   const [liveStreams, setLiveStreams] = createSignal<
     Readonly<Record<string, readonly AgentStreamEvent[]>>
@@ -44,6 +51,47 @@ export function createIsolatedQueueStore(deps?: {
   const [liveTokens, setLiveTokens] = createSignal<
     Readonly<Record<string, { readonly in: number; readonly out: number }>>
   >({});
+
+  const syncRunningFromJobs = (nextJobs: readonly CanvasQueueJob[], fallbackRepoKey = ''): void => {
+    setRunningJobRepoById((prev) => {
+      let changed = false;
+      const next: Record<string, string> = { ...prev };
+      for (const job of nextJobs) {
+        if (job.status === 'running') {
+          const key = normalizeTerminalRepoKey(job.repo_path) || fallbackRepoKey;
+          if (key !== '') {
+            if (next[job.id] !== key) {
+              next[job.id] = key;
+              changed = true;
+            }
+            const bid = job.board_id.trim();
+            if (bid !== '') {
+              boardRepoById.set(bid, key);
+            }
+          }
+        } else if (job.id in next) {
+          delete next[job.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const removeRunningJobId = (jobId: string): void => {
+    const cleanId = jobId.trim();
+    if (cleanId === '') {
+      return;
+    }
+    setRunningJobRepoById((prev) => {
+      if (!(cleanId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[cleanId];
+      return next;
+    });
+  };
 
   const loadJobsFn = deps?.loadJobs ?? ((bid: string) => fetchQueueJobs(bid, { fresh: true }));
   const loadBoardStateFn =
@@ -57,7 +105,10 @@ export function createIsolatedQueueStore(deps?: {
     loadJobs: loadJobsFn,
     loadBoardState: loadBoardStateFn,
     applyResult: (nextJobs, boardState) => {
-      setJobs(nextJobs);
+      setJobsSignal(nextJobs);
+      const activeBid = (boardId() ?? '').trim();
+      const fallbackRepoKey = activeBid !== '' ? (boardRepoById.get(activeBid) ?? '') : '';
+      syncRunningFromJobs(nextJobs, fallbackRepoKey);
       if (boardState !== null) {
         setPaused(boardState.paused);
       }
@@ -107,7 +158,7 @@ export function createIsolatedQueueStore(deps?: {
         out: Math.max(prev[jobId]?.out ?? 0, tokensOut),
       },
     }));
-    setJobs((prev) =>
+    setJobsSignal((prev) =>
       prev.map((j) =>
         j.id === jobId
           ? {
@@ -135,10 +186,46 @@ export function createIsolatedQueueStore(deps?: {
     return incoming === target;
   };
 
+  const trackCrossBoardQueueEvent = (data: QueueUpdatedPayload): void => {
+    const jid = typeof data.job_id === 'string' ? data.job_id.trim() : '';
+    const bid = typeof data.board_id === 'string' ? data.board_id.trim() : '';
+    const eventRepoKey =
+      normalizeTerminalRepoKey(data.repo_path) ||
+      (bid !== '' ? (boardRepoById.get(bid) ?? '') : '');
+    if (bid !== '' && eventRepoKey !== '') {
+      boardRepoById.set(bid, eventRepoKey);
+    }
+    if (jid === '') {
+      return;
+    }
+    const status = (data.status ?? '').trim().toLowerCase();
+    const evName = (data.event ?? '').trim().toLowerCase();
+    if (status === 'running' || evName === 'running') {
+      if (eventRepoKey !== '') {
+        setRunningJobRepoById((prev) =>
+          prev[jid] === eventRepoKey ? prev : { ...prev, [jid]: eventRepoKey },
+        );
+      }
+      return;
+    }
+    if (
+      status === 'done' ||
+      status === 'failed' ||
+      status === 'cancelled' ||
+      status === 'queued' ||
+      evName === 'done' ||
+      evName === 'failed' ||
+      evName === 'cancelled'
+    ) {
+      removeRunningJobId(jid);
+    }
+  };
+
   const handleQueueUpdatedEvent = (
     data: QueueUpdatedPayload,
     activeBoardId: string | null,
   ): boolean => {
+    trackCrossBoardQueueEvent(data);
     if (!isBoardMatch(data.board_id, activeBoardId)) {
       return false;
     }
@@ -171,6 +258,25 @@ export function createIsolatedQueueStore(deps?: {
     ) {
       const jid = data.job_id;
       setLivePhases((prev) => {
+        if (!(jid in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[jid];
+        return next;
+      });
+      setLiveStreams((prev) => {
+        if (!(jid in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[jid];
+        return next;
+      });
+      setLiveDiffs((prev) => {
+        if (!(jid in prev)) {
+          return prev;
+        }
         const next = { ...prev };
         delete next[jid];
         return next;
@@ -198,21 +304,32 @@ export function createIsolatedQueueStore(deps?: {
       const phase = data.phase ?? '';
       setLivePhases((prev) => ({ ...prev, [jobId]: phase }));
     }
-    setLiveStreams((prev) => ({
-      ...prev,
-      [jobId]: appendQueueLivePatch(prev[jobId] ?? [], jobId, data.index, patch),
-    }));
+    setLiveStreams((prev) => {
+      const appended = appendQueueLivePatch(prev[jobId] ?? [], jobId, data.index, patch);
+      const bounded =
+        appended.length > MAX_QUEUE_LIVE_EVENTS
+          ? appended.slice(appended.length - MAX_QUEUE_LIVE_EVENTS)
+          : appended;
+      return {
+        ...prev,
+        [jobId]: bounded,
+      };
+    });
     return true;
   };
 
-  const refresh = async (boardID: string): Promise<void> => {
+  const refresh = async (boardID: string, repoPath?: string | null): Promise<void> => {
     const clean = boardID.trim();
     if (clean === '') {
       refreshMachine.send({ type: 'CANCEL' });
       setBoardIdSignal(null);
       setPaused(false);
-      setJobs([]);
+      setJobsSignal([]);
       return;
+    }
+    const repoKey = normalizeTerminalRepoKey(repoPath);
+    if (repoKey !== '') {
+      boardRepoById.set(clean, repoKey);
     }
     if (boardId() !== clean) {
       setBoardIdSignal(clean);
@@ -244,7 +361,8 @@ export function createIsolatedQueueStore(deps?: {
   ): Promise<boolean> => {
     const res = await api.canvasCreateQueueJob(boardID, input);
     if (res.isOk()) {
-      setJobs((prev) => [...prev, res.value]);
+      setJobsSignal((prev) => [...prev, res.value]);
+      syncRunningFromJobs([res.value], boardRepoById.get(boardID.trim()) ?? '');
       return true;
     }
     setMutationError(res.error.message);
@@ -255,7 +373,8 @@ export function createIsolatedQueueStore(deps?: {
     const res = await api.canvasUpdateQueueJob(id, update);
     if (res.isOk()) {
       const next = res.value;
-      setJobs((prev) => prev.map((j) => (j.id === id ? next : j)));
+      setJobsSignal((prev) => prev.map((j) => (j.id === id ? next : j)));
+      syncRunningFromJobs([next], boardRepoById.get(next.board_id.trim()) ?? '');
       return true;
     }
     setMutationError(res.error.message);
@@ -265,7 +384,8 @@ export function createIsolatedQueueStore(deps?: {
   const remove = async (id: string): Promise<boolean> => {
     const res = await api.canvasDeleteQueueJob(id);
     if (res.isOk()) {
-      setJobs((prev) => prev.filter((j) => j.id !== id));
+      setJobsSignal((prev) => prev.filter((j) => j.id !== id));
+      removeRunningJobId(id);
       return true;
     }
     setMutationError(res.error.message);
@@ -275,7 +395,7 @@ export function createIsolatedQueueStore(deps?: {
   const reorder = async (boardID: string, orderedIDs: readonly string[]): Promise<boolean> => {
     const res = await api.canvasReorderQueueJobs(boardID, orderedIDs);
     if (res.isOk()) {
-      setJobs(res.value);
+      setJobsSignal(res.value);
       return true;
     }
     setMutationError(res.error.message);
@@ -285,13 +405,14 @@ export function createIsolatedQueueStore(deps?: {
   const cancel = async (id: string): Promise<boolean> => {
     const res = await api.canvasSchedulerCancelJob(id);
     if (res.isOk()) {
-      setJobs((prev) =>
+      setJobsSignal((prev) =>
         prev.map((j) =>
           j.id === id && (j.status === 'queued' || j.status === 'running')
             ? { ...j, status: 'cancelled', finished_at: new Date().toISOString() }
             : j,
         ),
       );
+      removeRunningJobId(id);
       return true;
     }
     setMutationError(res.error.message);
@@ -319,7 +440,8 @@ export function createIsolatedQueueStore(deps?: {
   };
 
   const patchJobInList = (job: CanvasQueueJob): void => {
-    setJobs((prev) => prev.map((j) => (j.id === job.id ? job : j)));
+    setJobsSignal((prev) => prev.map((j) => (j.id === job.id ? job : j)));
+    syncRunningFromJobs([job], boardRepoById.get(job.board_id.trim()) ?? '');
   };
 
   const mergeJobsOrder = (ordered: readonly CanvasQueueJob[]): void => {
@@ -327,11 +449,29 @@ export function createIsolatedQueueStore(deps?: {
       return;
     }
     const byId = new Map(ordered.map((job) => [job.id, job] as const));
-    setJobs((prev) => prev.map((job) => byId.get(job.id) ?? job));
+    setJobsSignal((prev) => prev.map((job) => byId.get(job.id) ?? job));
   };
 
   const removeJobLocal = (jobId: string): void => {
-    setJobs((prev) => prev.filter((job) => job.id !== jobId));
+    setJobsSignal((prev) => prev.filter((job) => job.id !== jobId));
+    removeRunningJobId(jobId);
+  };
+
+  const setJobs = (next: readonly CanvasQueueJob[]): void => {
+    setJobsSignal(next);
+    const activeBid = (boardId() ?? '').trim();
+    const fallbackRepoKey = activeBid !== '' ? (boardRepoById.get(activeBid) ?? '') : '';
+    syncRunningFromJobs(next, fallbackRepoKey);
+  };
+
+  const runningByRepo = (): Readonly<Record<string, number>> => {
+    const counts: Record<string, number> = {};
+    for (const repoKey of Object.values(runningJobRepoById())) {
+      if (repoKey !== '') {
+        counts[repoKey] = (counts[repoKey] ?? 0) + 1;
+      }
+    }
+    return counts;
   };
 
   return {
@@ -339,6 +479,7 @@ export function createIsolatedQueueStore(deps?: {
       boardId,
       paused,
       jobs,
+      runningByRepo,
       loading,
       error,
       activeJob,

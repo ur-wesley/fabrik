@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { GlassHint, GlassSheetBody } from './glass-sheet';
+import {
+  GlassHint,
+  GlassSheetBody,
+  glassSheetHintClass,
+  glassSheetPopoverClass,
+} from './glass-sheet';
 
 describe('GlassSheet reactivity', () => {
   test('GlassSheetBody updates compact margins when variant switches cleanly', () => {
@@ -63,6 +68,14 @@ describe('GlassSheet reactivity', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  test('glassSheetPopoverClass and glassSheetHintClass preserve surface-floating glass edge without shadow-lg clobber', () => {
+    for (const cls of [glassSheetPopoverClass, glassSheetHintClass]) {
+      const tokens = cls.split(/\s+/);
+      expect(tokens).toContain('surface-floating');
+      expect(tokens).not.toContain('shadow-lg');
     }
   });
 });

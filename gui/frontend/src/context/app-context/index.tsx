@@ -112,6 +112,9 @@ export function AppProvider(props: ParentProps): JSX.Element {
     get openTabs() {
       return tabs.openTabs();
     },
+    get canReopenTab() {
+      return tabs.canReopenTab();
+    },
     get pickerOpen() {
       return tabs.pickerOpen();
     },
@@ -129,9 +132,6 @@ export function AppProvider(props: ParentProps): JSX.Element {
     },
     get initInProgress() {
       return tabs.initInProgress();
-    },
-    get collapsedLanes() {
-      return tabs.collapsedLanes();
     },
     get memFilterProject() {
       return tabs.memFilterProject();
@@ -204,6 +204,9 @@ export function AppProvider(props: ParentProps): JSX.Element {
     resetCanvas: nav.resetCanvas,
     setCurrentRepo: tabs.setCurrentRepo,
     closeTab: tabs.closeTab,
+    closeOtherTabs: tabs.closeOtherTabs,
+    closeTabsToRight: tabs.closeTabsToRight,
+    closeAllTabs: tabs.closeAllTabs,
     reorderTab: tabs.reorderTab,
     stepTab: tabs.stepTab,
     selectTabSlot: tabs.selectTabSlot,
@@ -213,8 +216,6 @@ export function AppProvider(props: ParentProps): JSX.Element {
     movePicker: tabs.movePicker,
     setSearchQuery,
     setActiveLaneFilter,
-    setCollapsedLanes: tabs.setCollapsedLanes,
-    toggleCollapsedLane: tabs.toggleCollapsedLane,
     setMemFilterProject: tabs.setMemFilterProject,
     toggleMemFilterProject: tabs.toggleMemFilterProject,
     removeRecentRepo: tabs.removeRecentRepo,

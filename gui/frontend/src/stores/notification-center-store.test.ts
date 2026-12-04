@@ -149,6 +149,10 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
     expect(
       selectScreenAttentionForRepo(store.items(), 'tracker', 'C:\\Arbeit\\alpha').kind,
     ).toBeNull();
+    // Terminal alerts have screen: 'tasks' as fallback but must NOT badge the Tasks nav tab.
+    expect(
+      selectScreenAttentionForRepo(store.items(), 'tasks', 'C:\\Arbeit\\beta').kind,
+    ).toBeNull();
     expect(selectSessionAttention(store.items(), 'sess-b')).toBe('taskDone');
     expect(selectTerminalTabAttention(store.items(), ['term-1', 'term-9'])).toBe('taskDone');
 

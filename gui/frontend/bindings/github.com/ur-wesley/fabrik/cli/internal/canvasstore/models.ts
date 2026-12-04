@@ -62,6 +62,8 @@ export interface ACPSession {
     "tokens_out": number;
     "tokens_in": number;
     "message_count": number;
+    "queue_paused": boolean;
+    "replay_pending": boolean;
 }
 
 /**
@@ -137,6 +139,18 @@ export interface ChatMessage {
     "patch_json"?: string | null;
     "activity_json"?: string | null;
     "attachments_json"?: string | null;
+    "created_at": string;
+}
+
+/**
+ * ChatQueueItem is one not-yet-sent message queued for an ACP session.
+ */
+export interface ChatQueueItem {
+    "id": string;
+    "session_id": string;
+    "body": string;
+    "attachments_json": string;
+    "position": number;
     "created_at": string;
 }
 

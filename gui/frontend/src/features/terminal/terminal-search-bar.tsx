@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onMount, splitProps, type JSX } from 'solid-js';
 import type { Terminal } from 'ghostty-web';
+import { GlassSurface } from '../../components/ui/glass-surface';
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
@@ -125,11 +126,12 @@ export function TerminalSearchBar(props: TerminalSearchBarProps): JSX.Element {
   };
 
   return (
-    <div
+    <GlassSurface
       class={cn(
-        'surface-toolbar absolute right-3 top-2 z-20 flex items-center gap-1 rounded-card border border-line px-2 py-1 text-meta',
+        'absolute right-3 top-2 z-20 flex items-center gap-1 px-2 py-1 text-meta',
         local.class,
       )}
+      onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <span class="i-mdi-magnify size-3.5 shrink-0 text-muted" aria-hidden="true" />
@@ -199,6 +201,6 @@ export function TerminalSearchBar(props: TerminalSearchBarProps): JSX.Element {
       >
         <span class="i-mdi-close size-3.5" aria-hidden="true" />
       </IconButton>
-    </div>
+    </GlassSurface>
   );
 }

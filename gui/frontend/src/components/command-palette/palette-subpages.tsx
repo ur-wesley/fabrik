@@ -34,6 +34,7 @@ export interface PaletteSubpagesProps {
 }
 
 const AGENT_ROLES: Readonly<Record<CanvasChatAgentId, string>> = {
+  general: 'Default partner — answers directly & sets direction automatically',
   canvas: 'Board ideation, node creation & quick edits',
   discuss: 'Socratic tangent exploration & trade-offs',
   architect: 'System structure, contracts & risk review',

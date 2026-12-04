@@ -200,6 +200,19 @@ export const RULES: readonly GuardRule[] = [
       'legacy surface class; use surface-floating, surface-dialog, surface-toolbar, surface-banner, or surface-card',
   },
   {
+    id: 'no-raw-glass-surface',
+    severity: 'error',
+    skipTests: true,
+    allowPaths: [
+      'src/index.css',
+      'src/components/ui/glass-surface.tsx',
+      'src/features/gallery/gallery-surfaces.tsx',
+    ],
+    pattern: /(?<![\w-])surface-(?:floating|dialog)(?![\w-])/gu,
+    message:
+      'raw glass surface class; use <GlassSurface> (or glassSurfaceClass) from src/components/ui/glass-surface.tsx',
+  },
+  {
     id: 'no-puppertino',
     severity: 'error',
     skipTests: true,

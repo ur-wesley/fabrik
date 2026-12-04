@@ -2,6 +2,7 @@ import { Tooltip as KobalteTooltip } from '@kobalte/core/tooltip';
 import type { ComponentProps, JSX } from 'solid-js';
 import { Show } from 'solid-js';
 import type { HotkeyActionId } from '../../../lib/hotkey-format';
+import { glassSurfaceClass, GlassSurface } from '../glass-surface';
 import { Kbd } from '../kbd';
 import { createTooltipControl } from './tooltip-control';
 import { DEFAULT_TOOLTIP_COOLDOWN_MS, DEFAULT_TOOLTIP_OPEN_DELAY_MS } from './tooltip-timing';
@@ -21,8 +22,9 @@ export type TooltipTriggerAttrs = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElemen
   readonly [data: `data-${string}`]: string | undefined;
 };
 
-export const TOOLTIP_CONTENT_CLASS =
-  'surface-floating z-50 flex max-w-xs items-center gap-1.5 rounded-floating px-2 py-1 text-meta text-fg outline-hidden';
+export const TOOLTIP_CONTENT_CLASS = glassSurfaceClass({
+  class: 'z-50 flex max-w-xs items-center gap-1.5 px-2 py-1 text-meta text-fg outline-hidden',
+});
 
 export interface TooltipProps {
   /** Hint text (or rich content). Wrappers skip the tooltip entirely when this is empty. */
@@ -153,7 +155,8 @@ export function Tooltip(props: TooltipProps): JSX.Element {
       )}
       <KobalteTooltip.Portal>
         <KobalteTooltip.Content
-          class={TOOLTIP_CONTENT_CLASS}
+          as={GlassSurface}
+          class="z-50 flex max-w-xs items-center gap-1.5 px-2 py-1 text-meta text-fg outline-hidden"
           style={{ 'max-width': 'min(20rem, calc(100vw - 1rem))' }}
         >
           <span class="min-w-0 break-words">{props.content}</span>

@@ -1,6 +1,7 @@
 import { diffStatusTone, toneTintClass } from '../../lib/status-tone';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
 import { FastTip } from '../ui/action-tooltip';
+import { ContextMenuRoot, ContextMenuTrigger } from '../ui/context-menu';
 import { IconButton } from '../ui/icon-button';
 import { buildPrefixOffsets, computeVirtualWindow, offsetForIndex } from '../../lib/virtual-list';
 import { repoFileDragAttrs } from '../../lib/launcher';
@@ -8,7 +9,9 @@ import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { RowButton } from '../ui/row-button';
 import { Input } from '../ui/input';
+import { DiffFileContextMenu } from './diff-file-context-menu';
 import type { DiffDocumentFile } from './diff-model';
+import { copyClipboard } from './use-diff-inspector';
 import { EmptyState } from '../ui/empty-state';
 
 const ROW_GAP_PX = 2;
@@ -26,6 +29,7 @@ export interface DiffFileTreeProps {
   readonly focusedPath: string | null;
   readonly onSelectFile: (path: string) => void;
   readonly onToggleFocusFile: (path: string | null) => void;
+  readonly onOpenExternal?: (path: string) => void;
   readonly class?: string;
 }
 
@@ -182,67 +186,79 @@ export function DiffFileTree(props: DiffFileTreeProps): JSX.Element {
                 const isSelected = (): boolean =>
                   props.focusedPath === file.path ||
                   (props.focusedPath === null && props.activePath === file.path);
+                const isFocused = (): boolean => props.focusedPath === file.path;
                 return (
-                  <li
-                    class="flex shrink-0 items-center gap-1"
-                    style={{
-                      height: `${file.dir !== '' ? ROW_HEIGHT_WITH_DIR_PX : ROW_HEIGHT_FLAT_PX}px`,
-                    }}
-                  >
-                    <FastTip label={file.path} triggerClass="min-w-0 flex-1">
-                      <RowButton
-                        {...repoFileDragAttrs(props.repoPath, file.path, false)}
-                        onClick={() => props.onSelectFile(file.path)}
-                        class={cn(
-                          'min-w-0 gap-1.5 px-1.5 py-1 text-body transition-colors',
-                          isSelected() ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-panel',
-                        )}
-                      >
-                        <span
+                  <ContextMenuRoot>
+                    <ContextMenuTrigger
+                      as="li"
+                      class="flex shrink-0 items-center gap-1"
+                      style={{
+                        height: `${file.dir !== '' ? ROW_HEIGHT_WITH_DIR_PX : ROW_HEIGHT_FLAT_PX}px`,
+                      }}
+                    >
+                      <FastTip label={file.path} triggerClass="min-w-0 flex-1">
+                        <RowButton
+                          {...repoFileDragAttrs(props.repoPath, file.path, false)}
+                          onClick={() => props.onSelectFile(file.path)}
                           class={cn(
-                            'inline-flex size-4 shrink-0 items-center justify-center rounded-control text-code font-semibold',
-                            toneTintClass(diffStatusTone(file.status)),
+                            'min-w-0 gap-1.5 px-1.5 py-1 text-body transition-colors',
+                            isSelected() ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-panel',
                           )}
                         >
-                          {file.status}
-                        </span>
-                        <span class="min-w-0 flex-1">
-                          <span class="block truncate text-code font-medium text-fg">
-                            {file.name}
+                          <span
+                            class={cn(
+                              'inline-flex size-4 shrink-0 items-center justify-center rounded-control text-code font-semibold',
+                              toneTintClass(diffStatusTone(file.status)),
+                            )}
+                          >
+                            {file.status}
                           </span>
-                          <Show when={file.dir !== ''}>
-                            <span class="block truncate text-code text-muted">{file.dir}</span>
-                          </Show>
-                        </span>
-                        <span class="tnum shrink-0 text-code tabular-nums">
-                          <Show when={file.additions > 0}>
-                            <span class="text-success">+{file.additions}</span>
-                          </Show>
-                          <Show when={file.deletions > 0}>
-                            <span class="ml-1 text-danger">-{file.deletions}</span>
-                          </Show>
-                        </span>
-                      </RowButton>
-                    </FastTip>
-                    <IconButton
-                      size="sm"
-                      label={
-                        props.focusedPath === file.path ? 'Show all files' : 'Focus only this file'
+                          <span class="min-w-0 flex-1">
+                            <span class="block truncate text-code font-medium text-fg">
+                              {file.name}
+                            </span>
+                            <Show when={file.dir !== ''}>
+                              <span class="block truncate text-code text-muted">{file.dir}</span>
+                            </Show>
+                          </span>
+                          <span class="tnum shrink-0 text-code tabular-nums">
+                            <Show when={file.additions > 0}>
+                              <span class="text-success">+{file.additions}</span>
+                            </Show>
+                            <Show when={file.deletions > 0}>
+                              <span class="ml-1 text-danger">-{file.deletions}</span>
+                            </Show>
+                          </span>
+                        </RowButton>
+                      </FastTip>
+                      <IconButton
+                        size="sm"
+                        label={isFocused() ? 'Show all files' : 'Focus only this file'}
+                        aria-label={isFocused() ? 'Unfocus file' : `Focus ${file.name}`}
+                        onClick={() => props.onToggleFocusFile(isFocused() ? null : file.path)}
+                        class={cn(
+                          'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg',
+                          isFocused() && 'bg-accent-bg text-accent-text',
+                        )}
+                      >
+                        <span class="i-mdi-target size-3.5" aria-hidden="true" />
+                      </IconButton>
+                    </ContextMenuTrigger>
+                    <DiffFileContextMenu
+                      isFocused={isFocused()}
+                      hasPatch={file.rawPatch.trim() !== ''}
+                      hasOpenExternal={props.onOpenExternal !== undefined}
+                      onSelect={() => props.onSelectFile(file.path)}
+                      onToggleFocus={() => props.onToggleFocusFile(isFocused() ? null : file.path)}
+                      onCopyPath={() => void copyClipboard(file.path, 'Path')}
+                      onCopyPatch={() => void copyClipboard(file.rawPatch, 'File patch')}
+                      onOpenExternal={
+                        props.onOpenExternal === undefined
+                          ? undefined
+                          : () => props.onOpenExternal?.(file.path)
                       }
-                      aria-label={
-                        props.focusedPath === file.path ? 'Unfocus file' : `Focus ${file.name}`
-                      }
-                      onClick={() =>
-                        props.onToggleFocusFile(props.focusedPath === file.path ? null : file.path)
-                      }
-                      class={cn(
-                        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg',
-                        props.focusedPath === file.path && 'bg-accent-bg text-accent-text',
-                      )}
-                    >
-                      <span class="i-mdi-target size-3.5" aria-hidden="true" />
-                    </IconButton>
-                  </li>
+                    />
+                  </ContextMenuRoot>
                 );
               }}
             </For>

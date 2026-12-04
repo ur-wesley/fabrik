@@ -162,6 +162,29 @@ describe('no-legacy-surface', () => {
   });
 });
 
+describe('no-raw-glass-surface', () => {
+  test('flags raw surface-floating and surface-dialog outside GlassSurface', () => {
+    expect(ids(FEATURE, '<div class="surface-floating rounded-floating" />')).toContain(
+      'no-raw-glass-surface',
+    );
+    expect(ids(FEATURE, '<div class="surface-dialog rounded-dialog" />')).toContain(
+      'no-raw-glass-surface',
+    );
+  });
+
+  test('allows GlassSurface, index.css, and gallery-surfaces', () => {
+    expect(
+      ids('src/components/ui/glass-surface.tsx', "floating: 'surface-floating'"),
+    ).not.toContain('no-raw-glass-surface');
+    expect(
+      ids('src/features/gallery/gallery-surfaces.tsx', "{ cls: 'surface-floating' }"),
+    ).not.toContain('no-raw-glass-surface');
+    expect(ids('src/index.css', '@utility surface-floating { }')).not.toContain(
+      'no-raw-glass-surface',
+    );
+  });
+});
+
 describe('no-puppertino', () => {
   test('flags --p- custom properties and puppertino names', () => {
     expect(ids(FEATURE, "<div style={{ '--p-accent': 'red' }} />")).toContain('no-puppertino');

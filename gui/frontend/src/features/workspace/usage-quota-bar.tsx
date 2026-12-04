@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js';
-import { TruncateTooltip } from '../../components/ui/action-tooltip';
+import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Progress, type ProgressTone } from '../../components/ui/progress';
 import type { CanvasQuotaWindow } from '../../types/canvas';
 
@@ -45,37 +45,40 @@ export function UsageQuotaBar(props: UsageQuotaBarProps): JSX.Element {
   const used = () => 100 - left();
   const pctFill = () => Math.min(100, Math.round(used()));
   const resetsAt = () => props.window.resets_at ?? '';
+  const resetsLabel = () => (resetsAt() !== '' ? `Resets in ${timeUntil(resetsAt())}` : '');
   return (
-    <div class="flex items-center gap-2.5">
+    <div class="flex items-center gap-2">
       <TruncateTooltip
         title={props.window.label}
-        triggerClass="block w-28 min-w-0 shrink truncate text-body text-fg"
+        triggerClass="block w-24 shrink-0 truncate text-body text-muted"
       >
         <span>{props.window.label}</span>
       </TruncateTooltip>
       <Show
         when={!valueOnly()}
         fallback={
-          <span class="ml-auto shrink-0 font-mono tabular-nums text-body text-fg">
+          <span class="ml-auto font-mono tabular-nums text-body text-fg">
             {props.window.value_label}
           </span>
         }
       >
         <Progress
-          value={left() === 0 ? 0 : Math.max(pctFill(), 4)}
+          value={left() === 0 ? 100 : Math.max(pctFill(), 4)}
           tone={quotaTone(left())}
-          size="md"
+          size="sm"
           aria-label={props.window.label}
           class="min-w-0 flex-1"
         />
-        <span class="flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums text-body">
-          <Show when={left() > 0} fallback={<span class="text-danger">exhausted</span>}>
+        <span class="w-10 shrink-0 text-right font-mono tabular-nums text-body">
+          <Show when={left() > 0} fallback={<span class="font-semibold text-danger">100%</span>}>
             <span class="text-fg">{pctFill()}%</span>
           </Show>
-          <Show when={resetsAt() !== ''}>
-            <span class="text-meta text-muted">resets in {timeUntil(resetsAt())}</span>
-          </Show>
         </span>
+        <FastTip label={resetsLabel()}>
+          <span class="w-12 shrink-0 text-right font-mono tabular-nums text-meta text-muted">
+            {resetsAt() !== '' ? timeUntil(resetsAt()) : ''}
+          </span>
+        </FastTip>
       </Show>
     </div>
   );

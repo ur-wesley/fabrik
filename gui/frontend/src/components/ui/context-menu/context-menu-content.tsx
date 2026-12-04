@@ -1,6 +1,7 @@
 import { ContextMenu as ContextMenuPrimitive } from '@kobalte/core/context-menu';
 import { type JSX, splitProps, type ValidComponent } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../glass-surface';
 import { MENU_CONTENT_CLASS } from '../menu-classes';
 
 export interface ContextMenuContentProps {
@@ -11,14 +12,22 @@ export interface ContextMenuContentProps {
 }
 
 /**
- * Themed floating panel for the shared context menu. Uses `surface-floating`
+ * Themed floating panel for the shared context menu. Uses `GlassSurface`
  * (`text-pop-fg`) for Cupertino translucent glass chrome.
  */
 export function ContextMenuContent(props: ContextMenuContentProps): JSX.Element {
   const [local] = splitProps(props, ['as', 'class', 'children']);
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content as={local.as} class={cn(MENU_CONTENT_CLASS, local.class)}>
+      <ContextMenuPrimitive.Content
+        as={GlassSurface}
+        tag={local.as}
+        class={cn(MENU_CONTENT_CLASS, local.class)}
+        onPointerDown={(event: PointerEvent) => event.stopPropagation()}
+        onPointerUp={(event: PointerEvent) => event.stopPropagation()}
+        onClick={(event: MouseEvent) => event.stopPropagation()}
+        onDblClick={(event: MouseEvent) => event.stopPropagation()}
+      >
         {local.children}
       </ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>

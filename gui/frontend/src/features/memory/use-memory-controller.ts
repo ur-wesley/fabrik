@@ -10,6 +10,7 @@ import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset, createDebouncedSearchPreset } from '../../lib/decision-machine';
+import { invalidateMemoryQueries } from '../../lib/queries';
 import { repoPathKey, shortName } from '../../lib/repo';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
 import type {
@@ -248,6 +249,10 @@ export function useMemoryController(): MemoryController {
   };
 
   const bumpList = (): void => {
+    const current = repo();
+    if (current !== '') {
+      invalidateMemoryQueries(current);
+    }
     setListRevision((prev: number): number => prev + 1);
   };
 

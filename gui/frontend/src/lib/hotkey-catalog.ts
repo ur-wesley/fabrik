@@ -470,4 +470,16 @@ export const BUILTIN_HOTKEYS: readonly BuiltinHotkeyEntry[] = [
     binding: 'Mod+0',
     category: 'Terminal',
   },
+  {
+    id: 'terminal.prevPane',
+    label: 'Focus previous split pane',
+    binding: 'Mod+Alt+ArrowLeft',
+    category: 'Terminal',
+  },
+  {
+    id: 'terminal.nextPane',
+    label: 'Focus next split pane',
+    binding: 'Mod+Alt+ArrowRight',
+    category: 'Terminal',
+  },
 ];

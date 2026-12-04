@@ -6,6 +6,8 @@ import { IconButton } from '../../components/ui/icon-button';
 import { RowButton } from '../../components/ui/row-button';
 import { StatusDot } from '../../components/ui/status-dot';
 import { useAppContext } from '../../context/app-context';
+import { useOptionalMainLayoutProps } from '../../context/main-layout-props';
+import { prefetchScreen } from '../../lib/route-prefetch';
 import { createStoreStatus } from '../../lib/store-status';
 import { cn } from '../../lib/utils';
 import { NAV_ACTION_FOR_SCREEN } from '../../lib/hotkey-format';
@@ -87,6 +89,7 @@ interface NavButtonProps {
   readonly badge?: number;
   readonly attention?: TabAttention;
   readonly onSelect: () => void;
+  readonly onPrefetch?: () => void;
 }
 
 /** Responsive screen switch: shows icon + label on wide widths and collapses to icon-only on narrow widths; tooltip keeps label + hotkey. */
@@ -98,6 +101,7 @@ function NavButton(props: NavButtonProps): JSX.Element {
     'badge',
     'attention',
     'onSelect',
+    'onPrefetch',
   ]);
   const count = (): number => local.badge ?? 0;
   const attentionKind = () => local.attention?.kind ?? null;
@@ -117,6 +121,8 @@ function NavButton(props: NavButtonProps): JSX.Element {
       active={local.active}
       aria-current={local.active ? 'page' : undefined}
       onClick={local.onSelect}
+      onPointerEnter={() => local.onPrefetch?.()}
+      onFocus={() => local.onPrefetch?.()}
       class={cn(
         'relative shrink-0 size-control-md',
         navButtonResponsiveClasses[local.labelBreakpoint],
@@ -189,10 +195,24 @@ function badgeFor(tab: Screen, badges: HeaderBarBadges | undefined, tasksLive: n
 export function HeaderBar(props: HeaderBarProps): JSX.Element {
   const [local] = splitProps(props, ['badges']);
   const [state, actions] = useAppContext();
+  const layout = useOptionalMainLayoutProps();
   const notificationStore = useNotificationPrefs();
   const notificationCenter = useNotificationCenter();
   const hotkeys = useHotkeyPrefs();
   const status = createStoreStatus(() => state.currentRepo);
+
+  const prefetchNavTarget = (targetScreen: Screen): void => {
+    if (state.screen === targetScreen) {
+      return;
+    }
+    prefetchScreen(targetScreen, {
+      repo: state.currentRepo,
+      boardId: layout?.activeBoardId() ?? state.canvas.boardId ?? null,
+      projectId: layout?.activeProjectId() ?? null,
+      repoInitialized: state.repoInitialized,
+      memFilterProject: state.memFilterProject,
+    });
+  };
 
   const dropCount = (): number => local.badges?.drop ?? 0;
   const tasksLive = (): number => status.issueCount() ?? 0;
@@ -247,6 +267,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                     : notificationCenter.screenAttentionForRepo(item.id, state.currentRepo)
                 }
                 onSelect={() => actions.setScreen(item.id)}
+                onPrefetch={() => prefetchNavTarget(item.id)}
               />
             )}
           </For>
@@ -267,6 +288,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                   labelBreakpoint="utility"
                   active={state.screen === item.id}
                   onSelect={() => actions.setScreen(item.id)}
+                  onPrefetch={() => prefetchNavTarget(item.id)}
                 />
               )}
             </For>

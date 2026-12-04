@@ -103,6 +103,11 @@ describe('terminal-keybindings', () => {
       fakeKeyEvent({ key: 'w', metaKey: true }),
       fakeKeyEvent({ key: 't', metaKey: true }),
       fakeKeyEvent({ key: '3', metaKey: true }),
+      fakeKeyEvent({ key: 'ArrowLeft', ctrlKey: true, altKey: true }),
+      fakeKeyEvent({ key: 'ArrowRight', ctrlKey: true, altKey: true }),
+      fakeKeyEvent({ key: 'ArrowUp', ctrlKey: true, altKey: true }),
+      fakeKeyEvent({ key: 'ArrowDown', ctrlKey: true, altKey: true }),
+      fakeKeyEvent({ key: 'ArrowRight', metaKey: true, altKey: true }),
     ];
     for (const ev of tabEvents) {
       expect(handleTerminalClipboardKey(ev, term, noopStore, () => {})).toBe(true);

@@ -111,6 +111,9 @@ export function selectScreenAttentionForRepo(
     if (item.read) {
       return false;
     }
+    if (item.source === 'terminal') {
+      return false;
+    }
     if (item.screen !== screen) {
       return false;
     }

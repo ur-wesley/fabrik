@@ -285,11 +285,13 @@ describe('SettingsView search and highlight integration', () => {
       );
       expect(cliToggle?.getAttribute('aria-expanded')).toBe('true');
 
-      // 4. Search for "Sonnet 4" -> switches provider tab to Cursor and highlights model
+      // 4. Search for "Sonnet 4" -> switches provider tab to Grok Build and highlights model
       searchInput.value = 'Sonnet 4';
       searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 30));
-      const cursorTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Cursor"]');
+      const cursorTab = host.querySelector<HTMLButtonElement>(
+        '[role="tab"][aria-label="Grok Build"]',
+      );
       expect(cursorTab?.getAttribute('aria-selected')).toBe('true');
       expect(
         [...host.querySelectorAll('[data-testid="settings-providers"] mark')].some((m) =>

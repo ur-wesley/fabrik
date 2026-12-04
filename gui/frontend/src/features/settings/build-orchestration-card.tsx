@@ -1,5 +1,6 @@
 import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
+import { AgentGlyph } from '../../components/ui/agent-glyph';
 import { Button } from '../../components/ui/button';
 import { SelectField, type SelectFieldOption } from '../../components/ui/select';
 import {
@@ -249,7 +250,7 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
                       onClick={() => toggleSubagent(entry.id)}
                       class={cn('rounded-pill', pillMatches() && 'ring-1 ring-accent')}
                     >
-                      <span class={cn(entry.icon, 'size-3.5 shrink-0')} aria-hidden="true" />
+                      <AgentGlyph name={entry.id} class="size-3.5 shrink-0" />
                       <HighlightText text={entry.label} />
                       <span class="text-code opacity-75">
                         <HighlightText text={entry.capability} />
@@ -337,10 +338,7 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
                 return (
                   <div class="flex items-center justify-between gap-2">
                     <span class="flex min-w-0 items-center gap-1.5 text-body text-fg">
-                      <span
-                        class={cn(entry.icon, 'size-3.5 shrink-0 text-muted')}
-                        aria-hidden="true"
-                      />
+                      <AgentGlyph name={entry.id} class="size-3.5 shrink-0" />
                       <span class="truncate text-body-strong">
                         <HighlightText text={entry.label} />
                       </span>

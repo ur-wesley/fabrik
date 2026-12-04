@@ -45,22 +45,9 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
   const [initInProgress, setInitInProgress] = createSignal(false);
   const [isLoading, setIsLoading] = createSignal<boolean>(false);
   const [error, setError] = createSignal<string | null>(null);
-  const [collapsedLanes, setCollapsedLanesSignal] = createSignal<readonly string[]>([
-    ...initial.collapsedLanes,
-  ]);
   const [memFilterProject, setMemFilterProjectSignal] = createSignal<boolean>(
     initial.memFilterProject,
   );
-
-  const setCollapsedLanes = (lanes: readonly string[]): void => {
-    setCollapsedLanesSignal([...lanes]);
-  };
-
-  const toggleCollapsedLane = (lane: string): void => {
-    setCollapsedLanesSignal((prev) =>
-      prev.includes(lane) ? prev.filter((entry) => entry !== lane) : [...prev, lane],
-    );
-  };
 
   const setMemFilterProject = (value: boolean): void => {
     setMemFilterProjectSignal(value);
@@ -133,20 +120,20 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     void checkRepo(targetRepo);
   };
 
-  const closeTab = (path: string): void => {
-    const key = repoPathKey(path);
-    const tabs = openTabs();
-    const index = tabs.findIndex((t) => repoPathKey(t) === key);
-    if (index < 0) {
+  const applyTabRemoval = (
+    removed: readonly { readonly path: string; readonly index: number }[],
+    nextTabs: readonly string[],
+  ): void => {
+    if (removed.length === 0) {
       return;
     }
-    const targetPath = tabs[index] ?? path;
     const prev = currentRepo();
-    const next = tabs.filter((_, idx) => idx !== index);
-    setClosedTabs((closed) => [...closed, { path: targetPath, index }]);
-    setOpenTabs(next);
-    void useTerminalStore().closeRepoSessions(targetPath);
-    if (next.length === 0) {
+    setClosedTabs((closed) => [...closed, ...removed]);
+    setOpenTabs(nextTabs);
+    for (const entry of removed) {
+      void useTerminalStore().closeRepoSessions(entry.path);
+    }
+    if (nextTabs.length === 0) {
       if (prev !== null) {
         onRepoReset();
       }
@@ -156,9 +143,10 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       }
       return;
     }
-    if (repoPathKey(currentRepo() ?? '') === key) {
-      const fallback = next[next.length - 1] ?? null;
-      const changed = repoPathKey(prev ?? '') !== repoPathKey(fallback ?? '');
+    const prevKey = repoPathKey(prev ?? '');
+    if (prevKey !== '' && !nextTabs.some((t) => repoPathKey(t) === prevKey)) {
+      const fallback = nextTabs[nextTabs.length - 1] ?? null;
+      const changed = prevKey !== repoPathKey(fallback ?? '');
       if (changed) {
         onRepoReset();
       }
@@ -172,6 +160,60 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       }
     }
   };
+
+  const closeTab = (path: string): void => {
+    const key = repoPathKey(path);
+    const tabs = openTabs();
+    const index = tabs.findIndex((t) => repoPathKey(t) === key);
+    if (index < 0) {
+      return;
+    }
+    const targetPath = tabs[index] ?? path;
+    const next = tabs.filter((_, idx) => idx !== index);
+    applyTabRemoval([{ path: targetPath, index }], next);
+  };
+
+  const closeOtherTabs = (path: string): void => {
+    const key = repoPathKey(path);
+    const tabs = openTabs();
+    const index = tabs.findIndex((t) => repoPathKey(t) === key);
+    if (index < 0 || tabs.length <= 1) {
+      return;
+    }
+    const target = tabs[index];
+    if (target === undefined) {
+      return;
+    }
+    const removed = tabs
+      .map((t, idx) => ({ path: t, index: idx }))
+      .filter((_, idx) => idx !== index);
+    applyTabRemoval(removed, [target]);
+  };
+
+  const closeTabsToRight = (path: string): void => {
+    const key = repoPathKey(path);
+    const tabs = openTabs();
+    const index = tabs.findIndex((t) => repoPathKey(t) === key);
+    if (index < 0 || index >= tabs.length - 1) {
+      return;
+    }
+    const kept = tabs.slice(0, index + 1);
+    const removed = tabs
+      .slice(index + 1)
+      .map((t, offset) => ({ path: t, index: index + 1 + offset }));
+    applyTabRemoval(removed, kept);
+  };
+
+  const closeAllTabs = (): void => {
+    const tabs = openTabs();
+    if (tabs.length === 0) {
+      return;
+    }
+    const removed = tabs.map((t, idx) => ({ path: t, index: idx }));
+    applyTabRemoval(removed, []);
+  };
+
+  const canReopenTab = (): boolean => closedTabs().length > 0;
 
   const reorderTab = (fromIndex: number, toIndex: number): void => {
     const tabs = openTabs();
@@ -368,7 +410,6 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       recents: recentRepos().map((r) => r.path),
       openTabs: [...openTabs()],
       selectedTab: currentRepo(),
-      collapsedLanes: [...collapsedLanes()],
       memFilterProject: memFilterProject(),
     };
     savePersistedWorkspace(snapshot);
@@ -388,10 +429,13 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     initInProgress,
     isLoading,
     error,
-    collapsedLanes,
     memFilterProject,
     setCurrentRepo,
     closeTab,
+    closeOtherTabs,
+    closeTabsToRight,
+    closeAllTabs,
+    canReopenTab,
     reorderTab,
     stepTab,
     selectTabSlot,
@@ -399,8 +443,6 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     setPicker,
     setPickerQuery,
     movePicker,
-    setCollapsedLanes,
-    toggleCollapsedLane,
     setMemFilterProject,
     toggleMemFilterProject,
     removeRecentRepo,

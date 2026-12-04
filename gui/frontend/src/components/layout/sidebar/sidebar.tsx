@@ -15,6 +15,7 @@ import {
   type PersistenceConfig,
 } from '../../../lib/decision-machine';
 import { cn } from '../../../lib/utils';
+import { GlassSurface } from '../../ui/glass-surface';
 import { ResizableHandle } from '../resizable-handle';
 import { registerEscapeHandler } from './overlay-escape';
 import type { SidebarSide } from './sidebar-toggle';
@@ -402,8 +403,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             )}
           />
         </Show>
-        <Dynamic
-          component={local.as ?? 'aside'}
+        <GlassSurface
+          tag={local.as ?? 'aside'}
+          radius="none"
           ref={(el: HTMLElement) => setPanelEl(el)}
           id={local.id}
           aria-label={local.ariaLabel}
@@ -435,7 +437,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             })}
           </div>
           <Show when={resizable() && local.side === 'left'}>{renderHandle()}</Show>
-        </Dynamic>
+        </GlassSurface>
       </>
     );
 

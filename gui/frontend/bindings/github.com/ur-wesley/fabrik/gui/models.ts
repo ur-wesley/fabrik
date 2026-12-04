@@ -114,9 +114,39 @@ export type CanvasBoardQueueState = canvasapi$0.BoardQueueState;
 export type CanvasBranch = canvasapi$0.Branch;
 
 /**
+ * CanvasChangedFile is one file a turn changed, with its status letter and line counts.
+ */
+export interface CanvasChangedFile {
+    "path": string;
+
+    /**
+     * "A" | "M" | "D"
+     */
+    "status": string;
+    "adds": number;
+    "dels": number;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type CanvasChatMessage = canvasapi$0.ChatMessage;
+
+/**
+ * CanvasChatQueueEvent carries a session's queued messages and whether the queue is paused. StartedID names the item
+ * a drain just popped and sent, so a window can mark it sent instead of pending.
+ */
+export interface CanvasChatQueueEvent {
+    "session_id": string;
+    "items": CanvasChatQueueItem[] | null;
+    "paused": boolean;
+    "started_id"?: string;
+}
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type CanvasChatQueueItem = canvasapi$0.ChatQueueItem;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -284,6 +314,17 @@ export type CanvasQueueJobPreview = canvasapi$0.QueueJobPreview;
 export type CanvasQueueUpdate = canvasapi$0.QueueJobUpdate;
 
 /**
+ * CanvasRewindResult is what one rewind removed and restored: the truncated session, the removed user message for
+ * the composer, and the paths put back on disk.
+ */
+export interface CanvasRewindResult {
+    "session": CanvasACPSession;
+    "body": string;
+    "attachments_json": string;
+    "restored_paths": string[] | null;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type CanvasSaveConfigRequest = canvasapi$0.SaveCanvasConfigRequest;
@@ -317,6 +358,22 @@ export type CanvasThoughtInput = canvasapi$0.ThoughtInput;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type CanvasTriageSuggestion = canvasapi$0.SchedulerTriageSuggestion;
+
+/**
+ * CanvasTurnChanges is one finished turn's checkpoint, as the diff panel shows it. Available is false when the turn
+ * has no checkpoint: a non-git working directory, or a turn that is still running.
+ */
+export interface CanvasTurnChanges {
+    "available": boolean;
+    "files": CanvasChangedFile[] | null;
+    "diff": string;
+    "truncated": boolean;
+
+    /**
+     * RepoRoot is the git top level of the turn's checkpoint repository, "" when the turn has none.
+     */
+    "repo_root": string;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.

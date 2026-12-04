@@ -14,7 +14,7 @@ import { useChatActivityStore } from '../stores/chat-activity-store';
 import { useFlowStore } from '../stores/flow-store';
 import type { createGraphStore } from '../stores/graph-store';
 import type { QueueStore } from '../stores/queue-store';
-import { normalizeTerminalRepoKey, useTerminalStore } from '../stores/terminal-store';
+import { useTerminalStore } from '../stores/terminal-store';
 import type { CanvasACPSession, CanvasBoard, CanvasModel } from '../types/canvas';
 import type { DropItem } from '../types/drop';
 import type { Issue } from '../types/issue';
@@ -158,10 +158,9 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const tasksCount = (): number =>
     issues().filter((issue) => !isClosedIssueStatus(issue.status)).length;
 
-  const activeFlowCount = (): number => {
-    const st = flowStore.runStatus();
-    return st === 'running' || st === 'waiting_human' ? 1 : 0;
-  };
+  const activeFlowCount = (): number => flowStore.activeFlowCountForRepo(state.currentRepo);
+
+  const activeFlowsByRepo = (): Readonly<Record<string, number>> => flowStore.activeFlowsByRepo();
 
   const badges = (): HeaderBarBadges => ({
     drop: dropCount(),
@@ -211,21 +210,11 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
     return activePar > 0 ? activePar : par.length;
   };
 
-  const activeQueueByRepo = (): Readonly<Record<string, number>> => {
-    const counts: Record<string, number> = {};
-    for (const job of queueStore.state.jobs()) {
-      if (job.status !== 'running') {
-        continue;
-      }
-      const key = normalizeTerminalRepoKey(
-        job.repo_path !== '' ? job.repo_path : state.currentRepo,
-      );
-      if (key !== '') {
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-    }
-    return counts;
-  };
+  const activeQueueByRepo = (): Readonly<Record<string, number>> =>
+    queueStore.state.runningByRepo();
+
+  const activeChatsByRepo = (): Readonly<Record<string, number>> =>
+    chatActivityStore.activeChatsByRepo();
 
   const terminalMaximized = (): boolean =>
     terminalStore.dock().open &&
@@ -246,6 +235,8 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
     activeJobElapsed,
     parallelCount,
     activeQueueByRepo,
+    activeFlowsByRepo,
+    activeChatsByRepo,
     terminalMaximized,
   };
 }
