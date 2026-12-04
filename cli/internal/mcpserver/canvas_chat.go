@@ -52,12 +52,26 @@ var defaultMCPChat = &mcpChatRegistry{ //nolint:gochecknoglobals // process-wide
 	sessions: map[string]chatEntry{},
 }
 
-func (r *mcpChatRegistry) reset() {
+func (r *mcpChatRegistry) close() {
 	r.mu.Lock()
+	oc := r.openCode
+	r.openCode = nil
 	for k := range r.sessions {
 		delete(r.sessions, k)
 	}
-	r.openCode = nil
+	r.mu.Unlock()
+	if oc != nil {
+		oc.Close()
+	}
+}
+
+func closeMCPChat() {
+	defaultMCPChat.close()
+}
+
+func (r *mcpChatRegistry) reset() {
+	r.close()
+	r.mu.Lock()
 	r.cursor = nil
 	r.antigravity = nil
 	r.claude = nil

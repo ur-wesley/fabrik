@@ -410,6 +410,8 @@ func CloseChat(sessionID string) (ACPSession, error) {
 	if err != nil {
 		return ACPSession{}, err
 	}
+	// Best-effort: the session's checkpoint refs go with it, but a cleanup failure never blocks the close.
+	dropSessionCheckpoints(ctx, sid, resolveSessionRepoPath(sess, ""))
 	if err := canvasstore.DeleteACPSession(ctx, sid); err != nil {
 		return ACPSession{}, err
 	}

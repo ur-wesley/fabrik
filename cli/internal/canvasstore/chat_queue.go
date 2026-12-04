@@ -1,0 +1,365 @@
+package canvasstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/internal/store"
+)
+
+// ChatQueueItem is one not-yet-sent message queued for an ACP session.
+type ChatQueueItem struct {
+	ID              string `json:"id"`
+	SessionID       string `json:"session_id"`
+	Body            string `json:"body"`
+	AttachmentsJSON string `json:"attachments_json"`
+	Position        int    `json:"position"`
+	CreatedAt       string `json:"created_at"`
+}
+
+func chatQueueItemFromRow(row interface{ Scan(...any) error }) (ChatQueueItem, error) {
+	var it ChatQueueItem
+	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt)
+	return it, err
+}
+
+func scanChatQueueRows(rows *sql.Rows) ([]ChatQueueItem, error) {
+	defer closeQuiet(rows)
+	var out []ChatQueueItem
+	for rows.Next() {
+		it, err := chatQueueItemFromRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+const chatQueueSelectCols = `id, session_id, body, attachments_json, position, created_at`
+
+func chatQueueSessionID(ctx context.Context, sessionID string) (string, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return "", errors.New("fabrik: session id is required")
+	}
+	return sessionID, nil
+}
+
+// getChatQueueItemTx reads a single queue item inside a transaction.
+func getChatQueueItemTx(ctx context.Context, tx *sql.Tx, id string) (ChatQueueItem, error) {
+	it, err := chatQueueItemFromRow(tx.QueryRowContext(ctx, `
+		SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChatQueueItem{}, fmt.Errorf("fabrik: chat queue item %s not found", id)
+	}
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	return it, nil
+}
+
+// EnqueueChatMessage appends a message to the tail of a session's queue.
+// A message needs a non-empty body or non-empty attachments JSON.
+func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON string) (ChatQueueItem, error) {
+	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	attachments, err := normalizeJSONDoc(attachmentsJSON, "")
+	if err != nil {
+		return ChatQueueItem{}, fmt.Errorf("fabrik: invalid attachments_json: %w", err)
+	}
+	if strings.TrimSpace(body) == "" && attachments == "" {
+		return ChatQueueItem{}, errors.New("fabrik: message is required")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	defer releaseDB(db)
+
+	if ok, existsErr := rowExists(ctx, db, "canvas_acp_sessions", sessionID); existsErr != nil {
+		return ChatQueueItem{}, existsErr
+	} else if !ok {
+		return ChatQueueItem{}, fmt.Errorf("fabrik: acp session %s not found", sessionID)
+	}
+	id, err := store.NewHashID("ccq-")
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	ts := nowRFC3339()
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	defer cleanup()
+
+	var position int
+	if scanErr := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(position), 0) + 1 FROM canvas_chat_queue WHERE session_id = ?`,
+		sessionID).Scan(&position); scanErr != nil {
+		return ChatQueueItem{}, scanErr
+	}
+	if _, execErr := tx.ExecContext(ctx, `
+		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts); execErr != nil {
+		return ChatQueueItem{}, execErr
+	}
+	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
+		return ChatQueueItem{}, commitErr
+	}
+	return ChatQueueItem{
+		ID:              id,
+		SessionID:       sessionID,
+		Body:            body,
+		AttachmentsJSON: attachments,
+		Position:        position,
+		CreatedAt:       ts,
+	}, nil
+}
+
+// ListChatQueue returns a session's queued messages in send order.
+func ListChatQueue(ctx context.Context, sessionID string) ([]ChatQueueItem, error) {
+	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseDB(db)
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT `+chatQueueSelectCols+`
+		FROM canvas_chat_queue WHERE session_id = ?
+		ORDER BY position ASC, created_at ASC, rowid ASC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanChatQueueRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []ChatQueueItem{}
+	}
+	return out, nil
+}
+
+// UpdateChatQueueItem rewrites a queued message body in place, keeping its position.
+func UpdateChatQueueItem(ctx context.Context, id, body string) (ChatQueueItem, error) {
+	id, err := requireID(id, "chat queue item")
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	defer cleanup()
+
+	current, err := getChatQueueItemTx(ctx, tx, id)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	if strings.TrimSpace(body) == "" && strings.TrimSpace(current.AttachmentsJSON) == "" {
+		return ChatQueueItem{}, errors.New("fabrik: message is required")
+	}
+	if _, execErr := tx.ExecContext(ctx,
+		`UPDATE canvas_chat_queue SET body = ? WHERE id = ?`, body, id); execErr != nil {
+		return ChatQueueItem{}, execErr
+	}
+	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
+		return ChatQueueItem{}, commitErr
+	}
+	current.Body = body
+	return current, nil
+}
+
+// DeleteChatQueueItem removes a single queued message. When it was the last one, the session's pause is cleared in the
+// same transaction: an empty queue has nothing left to drain.
+func DeleteChatQueueItem(ctx context.Context, id string) error {
+	id, err := requireID(id, "chat queue item")
+	if err != nil {
+		return err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	current, err := getChatQueueItemTx(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM canvas_chat_queue WHERE id = ?`, id); execErr != nil {
+		return execErr
+	}
+	if err := clearChatQueuePauseWhenEmptyTx(ctx, tx, current.SessionID); err != nil {
+		return err
+	}
+	return commitWriteTx(tx, cleanup)
+}
+
+// MoveChatQueueItemToFront makes the item the next one to be sent.
+func MoveChatQueueItemToFront(ctx context.Context, id string) error {
+	id, err := requireID(id, "chat queue item")
+	if err != nil {
+		return err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	current, err := getChatQueueItemTx(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	var next int
+	if scanErr := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MIN(position), 0) - 1 FROM canvas_chat_queue WHERE session_id = ?`,
+		current.SessionID).Scan(&next); scanErr != nil {
+		return scanErr
+	}
+	if _, execErr := tx.ExecContext(ctx,
+		`UPDATE canvas_chat_queue SET position = ? WHERE id = ?`, next, id); execErr != nil {
+		return execErr
+	}
+	return commitWriteTx(tx, cleanup)
+}
+
+// PopChatQueue deletes and returns the head of a session's queue. ok is false
+// when the queue is empty.
+func PopChatQueue(ctx context.Context, sessionID string) (ChatQueueItem, bool, error) {
+	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	if err != nil {
+		return ChatQueueItem{}, false, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ChatQueueItem{}, false, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return ChatQueueItem{}, false, err
+	}
+	defer cleanup()
+
+	head, scanErr := chatQueueItemFromRow(tx.QueryRowContext(ctx, `
+		SELECT `+chatQueueSelectCols+`
+		FROM canvas_chat_queue WHERE session_id = ?
+		ORDER BY position ASC, created_at ASC, rowid ASC LIMIT 1`, sessionID))
+	if errors.Is(scanErr, sql.ErrNoRows) {
+		return ChatQueueItem{}, false, nil
+	}
+	if scanErr != nil {
+		return ChatQueueItem{}, false, scanErr
+	}
+	if _, execErr := tx.ExecContext(ctx,
+		`DELETE FROM canvas_chat_queue WHERE id = ?`, head.ID); execErr != nil {
+		return ChatQueueItem{}, false, execErr
+	}
+	if err := clearChatQueuePauseWhenEmptyTx(ctx, tx, sessionID); err != nil {
+		return ChatQueueItem{}, false, err
+	}
+	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
+		return ChatQueueItem{}, false, commitErr
+	}
+	return head, true, nil
+}
+
+// clearChatQueuePauseWhenEmptyTx clears a session's queue pause once its queue has no rows left, inside the caller's
+// transaction. An empty queue has nothing to drain, so a pause left behind by Stop or a failed turn would otherwise
+// stick and keep the chips showing Resume for a queue that no longer exists.
+func clearChatQueuePauseWhenEmptyTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	var remaining int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM canvas_chat_queue WHERE session_id = ?`, sessionID).Scan(&remaining); err != nil {
+		return err
+	}
+	if remaining > 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx,
+		`UPDATE canvas_acp_sessions SET queue_paused = 0 WHERE id = ?`, sessionID)
+	return err
+}
+
+// SetChatQueuePaused pauses or resumes automatic draining of a session queue.
+func SetChatQueuePaused(ctx context.Context, sessionID string, paused bool) error {
+	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	res, err := db.ExecContext(ctx,
+		`UPDATE canvas_acp_sessions SET queue_paused = ? WHERE id = ?`, boolToInt(paused), sessionID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("fabrik: acp session %s not found", sessionID)
+	}
+	return nil
+}
+
+// PauseSessionsWithQueuedItems pauses every session that still holds queued messages and reports how many it paused.
+// A GUI start calls it so nothing auto-fires into a window the user just opened: the messages wait behind the chips'
+// "N queued · Resume" instead (spec R1.5).
+func PauseSessionsWithQueuedItems(ctx context.Context) (int, error) {
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer releaseDB(db)
+
+	res, err := db.ExecContext(ctx, `
+		UPDATE canvas_acp_sessions SET queue_paused = 1
+		WHERE queue_paused = 0 AND id IN (SELECT DISTINCT session_id FROM canvas_chat_queue)`)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}

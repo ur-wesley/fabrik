@@ -8,6 +8,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
@@ -78,6 +79,10 @@ type CanvasChatBoardChangedEvent struct {
 type ChatService struct {
 	ctx  context.Context
 	emit events.Emitter
+
+	// queueMu guards queueLocks, the per-session drain mutexes that keep one session's queue drains from overlapping.
+	queueMu    sync.Mutex
+	queueLocks map[string]*sync.Mutex
 }
 
 func (s *ChatService) bgCtx() context.Context {
@@ -253,6 +258,25 @@ func resolveChatSessionContext(sessionID string) (boardID, repoPath, title strin
 }
 
 func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJSON string) (*CanvasChatSend, error) {
+	return s.sendStream(sessionID, message, attachmentsJSON, sendFromUser)
+}
+
+// chatSendKind separates a send a window started from one the queue drain started.
+type chatSendKind int
+
+const (
+	// sendFromUser is a send a window asked for: it reports every failure and drains the queue when it ends.
+	sendFromUser chatSendKind = iota
+	// sendFromDrain is one step of the drain loop: the loop drains after it, and a queued message that lost the turn
+	// to a direct send (ErrTurnInFlight) is re-queued by the loop instead of being reported as a chat error.
+	sendFromDrain
+)
+
+// sendStream streams one turn. After it emits done or error, drain starts the session's queue unless the turn came
+// from the drain itself, which loops over the queue on its own.
+func (s *ChatService) sendStream(
+	sessionID, message, attachmentsJSON string, kind chatSendKind,
+) (*CanvasChatSend, error) {
 	sid := strings.TrimSpace(sessionID)
 	boardID, repoPath, title := resolveChatSessionContext(sid)
 	var sawDelegation, sawBoardRefresh bool
@@ -284,7 +308,20 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 		}
 	})
 	if err != nil {
+		if kind == sendFromDrain && errors.Is(err, canvasapi.ErrTurnInFlight) {
+			// The queued message never ran: the drain puts it back at the head and announces the queue, so only the
+			// send's caller sees the error.
+			return nil, err
+		}
 		s.emit.Emit(CanvasEventChatError, chatErrorPayload(sid, boardID, repoPath, title, sendErrorTurnID(err, turnID), err.Error()))
+		if kind == sendFromUser && !errors.Is(err, canvasapi.ErrTurnInFlight) {
+			// The failed send paused the session's queue, so the event after the error carries paused=true and the
+			// chips stop showing a queue that will not drain.
+			s.emitQueue(sid, "")
+		}
+		if kind == sendFromUser {
+			s.drainQueueAsync(sid)
+		}
 		return nil, err
 	}
 	out.Events = nonNilSlice(out.Events)
@@ -303,11 +340,19 @@ func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJ
 		TurnID:    turnID,
 		Replies:   nonNilSlice(out.Replies),
 	})
+	if kind == sendFromUser {
+		s.drainQueueAsync(sid)
+	}
 	return &out, nil
 }
 
 func (s *ChatService) Interrupt(sessionID string) error {
-	return canvasapi.InterruptChat(sessionID)
+	sid := strings.TrimSpace(sessionID)
+	err := canvasapi.InterruptChat(sid)
+	// The interrupt paused the session's queue, so the window has to see it. Emitting after a failed interrupt too
+	// keeps the chips in step with a pause that was already written before the turn's own error surfaced.
+	s.emitQueue(sid, "")
+	return err
 }
 
 func (s *ChatService) ActiveTurn(sessionID string) (*canvasapi.ActiveChatTurn, error) {
@@ -316,7 +361,11 @@ func (s *ChatService) ActiveTurn(sessionID string) (*canvasapi.ActiveChatTurn, e
 }
 
 func (s *ChatService) Cancel(sessionID string) error {
-	return canvasapi.CancelChat(sessionID)
+	sid := strings.TrimSpace(sessionID)
+	err := canvasapi.CancelChat(sid)
+	// As with Interrupt, the cancel paused the queue: the window learns it from the queue event, error or not.
+	s.emitQueue(sid, "")
+	return err
 }
 
 func (s *ChatService) ReplyQuestion(sessionID, formID, answerJSON string) error {

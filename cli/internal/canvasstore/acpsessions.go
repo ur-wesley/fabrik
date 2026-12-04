@@ -19,7 +19,7 @@ func scanACPSessionFields(dest *ACPSession) []any {
 		&dest.LastContextTokens, &dest.LastInputTokens, &dest.LastOutputTokens,
 		&dest.LastReasoningTokens, &dest.LastCacheReadTokens, &dest.LastCacheWriteTokens,
 		&dest.ToolsConfigJSON, &dest.LastTurnAt, &dest.CreatedAt,
-		&dest.LastMessageAt, &dest.MessageCount,
+		&dest.QueuePaused, &dest.ReplayPending, &dest.LastMessageAt, &dest.MessageCount,
 	}
 }
 
@@ -149,7 +149,7 @@ const acpSessionSelectCols = `
 	s.reasoning_tokens, s.cache_read_tokens, s.cache_write_tokens, s.cost_usd,
 	s.last_context_tokens, s.last_input_tokens, s.last_output_tokens,
 	s.last_reasoning_tokens, s.last_cache_read_tokens, s.last_cache_write_tokens,
-	s.tools_config_json, s.last_turn_at, s.created_at,
+	s.tools_config_json, s.last_turn_at, s.created_at, s.queue_paused, s.replay_pending,
 	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count`
 
 // GetACPSession fetches a session by id.
@@ -313,6 +313,72 @@ func SetACPSessionArchived(ctx context.Context, id string, archived bool) (ACPSe
 	}
 	res, err := db.ExecContext(ctx, `
 		UPDATE canvas_acp_sessions SET archived_at = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return getACPSessionWithDB(ctx, db, id)
+}
+
+// SetACPSessionReplayPending marks whether the next turn must replay the stored
+// transcript (set after a rewind, fork or provider switch).
+func SetACPSessionReplayPending(ctx context.Context, id string, pending bool) error {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	res, err := db.ExecContext(ctx, `
+		UPDATE canvas_acp_sessions SET replay_pending = ? WHERE id = ?`, boolToInt(pending), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return nil
+}
+
+// SetACPSessionProvider switches a session to another provider/model and drops
+// its provider-native session id, so the next turn starts a fresh provider
+// conversation seeded from the stored transcript.
+func SetACPSessionProvider(ctx context.Context, id, provider, model string) (ACPSession, error) {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	p, err := NormalizeACPProvider(provider)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return ACPSession{}, errors.New("fabrik: model is required")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := db.ExecContext(ctx, `
+		UPDATE canvas_acp_sessions SET provider = ?, model = ?, provider_session_id = ''
+		WHERE id = ?`, p, model, id)
 	if err != nil {
 		return ACPSession{}, err
 	}
