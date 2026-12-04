@@ -99,3 +99,8 @@ For each relevant issue:
 - `bun run build`
 - Wails debug/production smoke coverage recorded in spec.
 
+### Recorded Coverage (2026-12-01)
+- **Foundation & editable-text menus (`f-7ebc3442`)**: Verified `src/lib/native-context-menu.test.ts`, `src/components/ui/context-menu/context-menu.test.tsx`, `src/lib/clipboard.test.ts`, `src/components/ui/editable-text-context-menu.test.tsx`, `src/lib/editable-text-edit.test.ts` (25/25 passing), plus `bun run guard` clean. Manual Wails GUI window visual smoke deferred (headless CLI session; Wails `--default-contextmenu: hide` CSS rule and `lib/clipboard.ts` Wails runtime path verified by code/unit tests).
+- **Primary entity & terminal surfaces (`f-8d66fa31`)**: Added `ChatThreadContextMenu` (dismissing hover preview and preserving destructive delete gate), `TerminalTabContextMenu` (plus extracted `TerminalSettingsMenu`), and `TrackerJobContextMenu` / `TrackerBatchContextMenu`, and standardized clipboard helpers via `lib/clipboard.ts`. Verified unit tests (`chat-thread-context-menu.test.tsx`, `chat-thread-list-home.test.tsx`, `terminal-tab-context-menu.test.tsx`, `terminal-keybindings.test.ts`, `tracker-context-menu.test.tsx`, `task-menu-model.test.ts`), `oxlint --deny-warnings`, `oxfmt`, and `bun run guard`.
+- **Secondary high-value surfaces (`f-b2511ad9`)**: Added `DiffFileContextMenu`, `StreamMessageContextMenu` (selection-vs-message/response copy), and `Open Issue` in `GraphNodeContextMenu`. Verified unit tests (`diff-file-tree.test.tsx`, `stream-message-context-menu.test.tsx`, `agent-stream-console.test.tsx`, `graph-node-context-menu.test.tsx`), `oxlint --deny-warnings`, `oxfmt`, and `bun run guard`. Manual Wails GUI smoke deferred (headless CLI session).
+
