@@ -25,14 +25,14 @@ env = { CGO_ENABLED = "0" }
 run = 'go build -trimpath -buildvcs=false -ldflags="-s -w" ./...'
 
 [tasks."cli:build-release"]
-description = "Build stripped pure-Go CLI binary into cli/"
+description = "Build stripped pure-Go CLI binary into bin/"
 dir = "cli"
 env = { CGO_ENABLED = "0" }
-run = 'go build -trimpath -buildvcs=false -ldflags="-s -w" ./cmd/fabrik'
+run = 'go build -trimpath -buildvcs=false -ldflags="-s -w" -o ../bin/ ./cmd/fabrik'
 
 [tasks."cli:build-cgo"]
-description = "Build stripped CGO-enabled CLI binary into cli/ (requires gcc)"
-run = "node scripts/build-cgo.mjs"
+description = "Build stripped CGO-enabled CLI binary into bin/ (requires gcc)"
+run = "node scripts/build-cgo.mjs --out-dir bin"
 
 [tasks."cli:e2e"]
 alias = "e2e"
@@ -87,14 +87,14 @@ description = "Run full GUI gate (guard, lint, vet, tests)"
 depends = ["gui:guard", "gui:typecheck", "gui:lint", "gui:vet", "gui:test"]
 
 [tasks."gui:build"]
-description = "Build the Wails v3 SolidJS GUI binary"
+description = "Build the Wails v3 SolidJS GUI binary into bin/"
 dir = "gui"
-run = "wails3 task build"
+run = "wails3 task build BIN_DIR=../bin"
 
 [tasks."gui:package"]
-description = "Package a production GUI installer/bundle for the current OS"
+description = "Package a production GUI installer/bundle into bin/"
 dir = "gui"
-run = "wails3 task package"
+run = "wails3 task package BIN_DIR=../bin"
 
 [tasks."gui:dev"]
 alias = "dev:gui"

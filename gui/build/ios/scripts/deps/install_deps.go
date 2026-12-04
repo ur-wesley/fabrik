@@ -216,9 +216,9 @@ func reportIOSSummary(hasErrors bool) {
 func iosDependencies() []Dependency {
 	return []Dependency{
 		{
-			Name:       "Xcode",
-			CheckFunc:  checkXcodeVersion,
-			Required:   true,
+			Name:      "Xcode",
+			CheckFunc: checkXcodeVersion,
+			Required:  true,
 			InstallMsg: "Please install Xcode from the Mac App Store:\n" +
 				"   https://apps.apple.com/app/xcode/id497799835\n" +
 				"   Xcode is REQUIRED for iOS development (includes iOS SDKs, simulators, and frameworks)",
@@ -243,9 +243,9 @@ func iosDependencies() []Dependency {
 			FailureMsg: "❌ iOS SDK not found or incomplete",
 		},
 		{
-			Name:       "iOS Simulator Runtime",
-			CheckFunc:  checkIOSSimulatorRuntime,
-			Required:   true,
+			Name:      "iOS Simulator Runtime",
+			CheckFunc: checkIOSSimulatorRuntime,
+			Required:  true,
 			InstallMsg: "iOS Simulator runtimes come with Xcode. You may need to download them:\n" +
 				"   Xcode → Settings → Platforms → iOS",
 			SuccessMsg: "✅ iOS Simulator runtime available",

@@ -10,6 +10,9 @@ bun.lock
 .graphify-out/
 /fabrik
 /fabrik.exe
+/bin/fabrik
+/bin/fabrik.exe
+/bin/fabrik-*
 cli/fabrik
 cli/fabrik.exe
 cli/fabrik-*

@@ -1,8 +1,9 @@
 // Stripped (CGO-capable) build of the Go CLI: -trimpath plus -ldflags="-s -w"
 // (drops DWARF/symtab, ~20-25% smaller). Prints the output binary size.
-// Usage: node scripts/build-cgo.mjs [--out <name>] [--check]
-//   --out <name>  output file name inside cli/ (default: fabrik.exe on Windows, fabrik elsewhere)
-//   --check       only verify gcc is present (prints version), no build.
+// Usage: node scripts/build-cgo.mjs [--out <name>] [--out-dir <dir>] [--check]
+//   --out <name>     output file name (default: fabrik.exe on Windows, fabrik elsewhere)
+//   --out-dir <dir>  output directory relative to repo root (default: cli)
+//   --check          only verify gcc is present (prints version), no build.
 // CGO is optional now: the issue store is pure Go (modernc.org/sqlite,
 // HasCGO=false) and builds fine with CGO_ENABLED=0 and no gcc. This script
 // keeps the CGO_ENABLED=1 default so existing `mise run cli:build-cgo`
@@ -10,7 +11,7 @@
 // no compiler is on PATH (pure-Go fallback: CGO_ENABLED=0 go build
 // -trimpath -ldflags="-s -w" -o <out> ./cmd/fabrik).
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +39,13 @@ function main() {
     outIdx !== -1 ? args[outIdx + 1] : process.platform === "win32" ? "fabrik.exe" : "fabrik";
   if (outIdx !== -1 && !outName) fail("--out requires a file name, e.g. --out fabrik.exe");
 
+  const outDirIdx = args.indexOf("--out-dir");
+  const outDirArg = outDirIdx !== -1 ? args[outDirIdx + 1] : "cli";
+  if (outDirIdx !== -1 && !outDirArg) fail("--out-dir requires a directory, e.g. --out-dir bin");
+  const outDir = path.resolve(ROOT, outDirArg);
+  const outPath = path.join(outDir, outName);
+  const relOut = path.relative(ROOT, outPath).replace(/\\/g, "/");
+
   const version = gccVersion();
   if (!version) {
     fail(
@@ -58,12 +66,13 @@ function main() {
     return;
   }
 
+  mkdirSync(outDir, { recursive: true });
   console.log(
-    `build-cgo: ${version} — CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags="-s -w" -o ${outName} ./cmd/fabrik`,
+    `build-cgo: ${version} — CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags="-s -w" -o ${outPath} ./cmd/fabrik`,
   );
   const r = spawnSync(
     "go",
-    ["build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", outName, "./cmd/fabrik"],
+    ["build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", outPath, "./cmd/fabrik"],
     {
       cwd: CLI_DIR,
       stdio: "inherit",
@@ -74,12 +83,12 @@ function main() {
     fail(`go build failed (exit ${r.status ?? r.error})`);
   }
   try {
-    const bytes = statSync(path.join(CLI_DIR, outName)).size;
+    const bytes = statSync(outPath).size;
     console.log(
-      `build-cgo: wrote cli/${outName} (${bytes} bytes, ${(bytes / 1048576).toFixed(1)} MiB, stripped -s -w)`,
+      `build-cgo: wrote ${relOut} (${bytes} bytes, ${(bytes / 1048576).toFixed(1)} MiB, stripped -s -w)`,
     );
   } catch {
-    console.log(`build-cgo: wrote cli/${outName}`);
+    console.log(`build-cgo: wrote ${relOut}`);
   }
 }
 
