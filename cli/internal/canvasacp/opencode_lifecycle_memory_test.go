@@ -2,13 +2,17 @@ package canvasacp
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	execpkg "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 func TestOpenCodeServerCappedStderr(t *testing.T) {
@@ -67,4 +71,101 @@ func TestOpenCodeAdapterCloseWorkDirAndLRUEviction(t *testing.T) {
 	adapter.mu.Unlock()
 	assert.False(t, hasWT2)
 	assert.True(t, hasWT3)
+}
+
+var errWarmupBinaryMissing = errors.New("warmup binary missing on PATH")
+
+// warmupLookPathRunner records LookPath calls and always reports the binary as
+// missing, so Warmup exits before touching the filesystem or spawning servers.
+type warmupLookPathRunner struct {
+	execpkg.Fake
+	mu      sync.Mutex
+	lookups []string
+}
+
+func (r *warmupLookPathRunner) LookPath(name string) (string, error) {
+	r.mu.Lock()
+	r.lookups = append(r.lookups, name)
+	r.mu.Unlock()
+	return "", errWarmupBinaryMissing
+}
+
+func (r *warmupLookPathRunner) lookupNames() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.lookups...)
+}
+
+// awaitCall runs fn in a goroutine and fails the test instead of hanging when
+// fn never returns (the self-deadlocked mutex case).
+func awaitCall(t *testing.T, timeout time.Duration, label string, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		t.Fatalf("%s did not return within %s (self-deadlock)", label, timeout)
+		return nil
+	}
+}
+
+func TestOpenCodeAdapterWarmupDoesNotDeadlockStartSession(t *testing.T) {
+	const timeout = 2 * time.Second
+
+	startAndVerify := func(t *testing.T, adapter *OpenCodeAdapter) {
+		t.Helper()
+		var handle SessionHandle
+		err := awaitCall(t, timeout, "StartSession", func() error {
+			var startErr error
+			handle, startErr = adapter.StartSession(context.Background(), "cb-1", "test-model", nil)
+			return startErr
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "opencode-sess-1", handle.ID)
+		assert.Equal(t, ProviderOpenCode, handle.Provider)
+	}
+
+	t.Run("serve mode with default binary", func(t *testing.T) {
+		runner := &warmupLookPathRunner{}
+		adapter := NewOpenCodeAdapter(runner)
+		adapter.useServe = true
+
+		err := awaitCall(t, timeout, "Warmup", func() error {
+			return adapter.Warmup(context.Background(), "cb-1", "")
+		})
+		require.ErrorIs(t, err, errWarmupBinaryMissing)
+		assert.Equal(t, []string{"opencode"}, runner.lookupNames(),
+			"Warmup must resolve the default binary while holding the adapter lock")
+		startAndVerify(t, adapter)
+	})
+
+	t.Run("serve mode with custom binary", func(t *testing.T) {
+		runner := &warmupLookPathRunner{}
+		adapter := NewOpenCodeAdapterWithOptions(runner, AdapterOptions{Binary: "custom-opencode"})
+		adapter.useServe = true
+
+		err := awaitCall(t, timeout, "Warmup", func() error {
+			return adapter.Warmup(context.Background(), "cb-1", "")
+		})
+		require.ErrorIs(t, err, errWarmupBinaryMissing)
+		assert.Equal(t, []string{"custom-opencode"}, runner.lookupNames(),
+			"Warmup must pass AdapterOptions.Binary to LookPath")
+		startAndVerify(t, adapter)
+	})
+
+	t.Run("non-serve mode skips lookup", func(t *testing.T) {
+		runner := &warmupLookPathRunner{}
+		adapter := NewOpenCodeAdapter(runner)
+		require.False(t, adapter.useServe)
+
+		err := awaitCall(t, timeout, "Warmup", func() error {
+			return adapter.Warmup(context.Background(), "cb-1", "")
+		})
+		require.NoError(t, err)
+		assert.Empty(t, runner.lookupNames(),
+			"non-serve mode must not probe the binary")
+		startAndVerify(t, adapter)
+	})
 }

@@ -161,7 +161,7 @@ func (a *OpenCodeAdapter) Warmup(ctx context.Context, boardID, repoPath string) 
 	}
 	a.mu.Lock()
 	useServe := a.useServe
-	bin := a.binName()
+	bin := a.opts.binaryName("opencode")
 	a.mu.Unlock()
 	if !useServe {
 		return nil
