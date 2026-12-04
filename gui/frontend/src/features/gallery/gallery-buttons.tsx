@@ -6,6 +6,7 @@ import {
   type IconButtonVariant,
 } from '../../components/ui/icon-button';
 import { RowButton } from '../../components/ui/row-button';
+import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { GallerySection, GalleryLine, GalleryCell, GalleryRow } from './gallery-shared';
 
 const BUTTON_VARIANTS: readonly ButtonVariant[] = [
@@ -124,7 +125,9 @@ function IconButtonShortcut(): JSX.Element {
         <IconButton
           icon="i-mdi-console-line"
           label="Command palette"
-          hotkey="workspace.commandPalette"
+          shortcut={
+            useHotkeyPrefs().format('workspace.commandPalette', { emptyAsBlank: true }) || undefined
+          }
         />
       </GalleryCell>
       <GalleryCell caption="active toggle">

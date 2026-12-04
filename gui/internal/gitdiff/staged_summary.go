@@ -11,6 +11,7 @@ const maxSummaryDiffBytes = 48 * 1024
 
 // lockfileExcludes keeps generated lock files out of the AI diff body; they
 // still show up in the --stat file list.
+//
 //nolint:gochecknoglobals // process-wide exclusion list; immutable after init, safe for concurrent reads.
 var lockfileExcludes = []string{
 	":(exclude,glob)**/bun.lock",

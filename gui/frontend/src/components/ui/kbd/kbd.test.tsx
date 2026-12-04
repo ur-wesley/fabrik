@@ -1,8 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { hotkeyCapGroups, hotkeyModifierLabel } from '../../../lib/hotkey-display';
 import { isMacPlatform } from '../../../lib/hotkey-format';
-import { getHotkeyPrefsStore, resetHotkeyPrefsStoreForTest } from '../../../stores/hotkey-prefs';
 import { Kbd } from './kbd';
 
 const mod = (): string => (isMacPlatform() ? '⌘' : 'Ctrl');
@@ -24,10 +23,6 @@ function mount(view: () => unknown): { host: HTMLElement; dispose: () => void } 
 function caps(host: HTMLElement): string[] {
   return Array.from(host.querySelectorAll('kbd')).map((el) => el.textContent ?? '');
 }
-
-afterEach(() => {
-  resetHotkeyPrefsStoreForTest();
-});
 
 describe('hotkey-format cap groups', () => {
   test('splits a chord into modifier and key tokens with platform glyphs', () => {
@@ -87,22 +82,8 @@ describe('Kbd', () => {
     }
   });
 
-  test('hotkey prop resolves the default and the user override', () => {
-    const store = getHotkeyPrefsStore();
-    const { host, dispose } = mount(() => <Kbd hotkey="workspace.projectPicker" />);
-    try {
-      expect(caps(host)).toEqual([mod(), 'P']);
-      store.setBinding('workspace.projectPicker', 'Mod+Shift+O');
-      expect(caps(host)).toEqual([mod(), shift(), 'O']);
-    } finally {
-      dispose();
-    }
-  });
-
-  test('renders nothing when the hotkey is unbound', () => {
-    const store = getHotkeyPrefsStore();
-    store.unbind('workspace.projectPicker');
-    const { host, dispose } = mount(() => <Kbd hotkey="workspace.projectPicker" />);
+  test('renders nothing for an empty combo', () => {
+    const { host, dispose } = mount(() => <Kbd combo="" />);
     try {
       expect(host.querySelectorAll('kbd').length).toBe(0);
     } finally {

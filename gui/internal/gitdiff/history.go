@@ -10,11 +10,11 @@ import (
 )
 
 const (
-	defaultLogLimit  = 50
-	maxLogLimit      = 200
-	commitFieldSep   = "\x1f"
-	commitRecordSep  = "\x1e"
-	commitFormat     = "%H" + "%x1f" + "%h" + "%x1f" + "%P" + "%x1f" + "%D" + "%x1f" + "%s" +
+	defaultLogLimit = 50
+	maxLogLimit     = 200
+	commitFieldSep  = "\x1f"
+	commitRecordSep = "\x1e"
+	commitFormat    = "%H" + "%x1f" + "%h" + "%x1f" + "%P" + "%x1f" + "%D" + "%x1f" + "%s" +
 		"%x1f" + "%b" + "%x1f" + "%an" + "%x1f" + "%ae" + "%x1f" + "%cI" + "%x1f" + "%cr" + "%x1e"
 	commitFieldCount = 10
 )

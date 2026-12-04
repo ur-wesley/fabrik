@@ -12,7 +12,7 @@ import { useNotificationCenter } from '../../stores/notification-center-store';
 import { useNotificationPrefs } from '../../stores/notification-prefs';
 import { api, isWailsRuntime } from '../api';
 import { playCalmSound } from '../calm-sounds';
-import { normalizeRepoPath } from '../canvas-project';
+import { normalizeProjectRepoPath } from '../canvas-project';
 import {
   classifyChatDoneAlert,
   classifyChatErrorAlert,
@@ -63,8 +63,8 @@ export function isDescriptorViewed(
   if (!(current.isFocused ?? defaultIsWindowFocused())) {
     return false;
   }
-  const currentRepo = normalizeRepoPath(current.repo);
-  const targetRepo = normalizeRepoPath(descriptor.repoPath);
+  const currentRepo = normalizeProjectRepoPath(current.repo);
+  const targetRepo = normalizeProjectRepoPath(descriptor.repoPath);
   if (targetRepo !== '' && currentRepo !== targetRepo) {
     return false;
   }

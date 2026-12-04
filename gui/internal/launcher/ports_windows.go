@@ -15,8 +15,8 @@ import (
 
 //nolint:gochecknoglobals // Windows lazy DLL handles are process-wide by design; loading once avoids handle leaks.
 var (
-	iphlpapiDLL              = windows.NewLazySystemDLL("iphlpapi.dll")
-	procGetExtendedTcpTable  = iphlpapiDLL.NewProc("GetExtendedTcpTable")
+	iphlpapiDLL             = windows.NewLazySystemDLL("iphlpapi.dll")
+	procGetExtendedTcpTable = iphlpapiDLL.NewProc("GetExtendedTcpTable")
 )
 
 const (
@@ -201,7 +201,7 @@ func queryExtendedTCPTable(family uint32) ([]byte, error) {
 	buf := make([]byte, size)
 	r1, _, tblErr := procGetExtendedTcpTable.Call( //nolint:gosec // IP Helper API requires unsafe
 		uintptr(unsafe.Pointer(&buf[0])), //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
-		uintptr(unsafe.Pointer(&size)), //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
+		uintptr(unsafe.Pointer(&size)),   //nolint:gosec // G103: Windows IP Helper API requires unsafe pointer conversion
 		0,
 		uintptr(family),
 		uintptr(tcpTableOwnerPIDListener),

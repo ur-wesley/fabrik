@@ -1,5 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
+import {
+  createDecisionMachine,
+  invokeTask,
+  type MachineSnapshot,
+} from '../../lib/decision-machine';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -39,6 +44,74 @@ interface ReviewFileRow {
 
 const HUNK_CHANGED_MESSAGE = 'Hunk changed since this turn — undo the file instead';
 
+type ReviewLoadState = 'idle' | 'loading' | 'ready';
+
+interface ReviewLoadContext {
+  readonly sessionId: string;
+  readonly userMessageId: string;
+  readonly changes: CanvasTurnChanges | null;
+}
+
+type ReviewLoadEvent =
+  | { readonly type: 'LOAD'; readonly sessionId: string; readonly userMessageId: string }
+  | { readonly type: 'CLEAR' }
+  | { readonly type: '$OK'; readonly changes: CanvasTurnChanges }
+  | { readonly type: '$ERR' };
+
+function createReviewLoadMachine() {
+  const loadRule = {
+    target: 'loading' as const,
+    reenter: true,
+    reduce: (
+      snap: MachineSnapshot<ReviewLoadState, ReviewLoadContext>,
+      ev: Extract<ReviewLoadEvent, { readonly type: 'LOAD' }>,
+    ) => ({
+      context: {
+        ...snap.context,
+        sessionId: ev.sessionId,
+        userMessageId: ev.userMessageId,
+      },
+      effects: [
+        invokeTask<ReviewLoadContext, ReviewLoadEvent, CanvasTurnChanges>({
+          id: 'turn-review-dialog:read',
+          cancelPrevious: true,
+          run: (ctx) => loadTurnChanges(ctx.sessionId, ctx.userMessageId),
+          onOk: (changes) => ({ type: '$OK', changes }),
+          onErr: () => ({ type: '$ERR' }),
+        }),
+      ],
+    }),
+  };
+
+  const okRule = {
+    target: 'ready' as const,
+    reduce: (
+      snap: MachineSnapshot<ReviewLoadState, ReviewLoadContext>,
+      ev: Extract<ReviewLoadEvent, { readonly type: '$OK' }>,
+    ) => ({ context: { ...snap.context, changes: ev.changes } }),
+  };
+
+  return createDecisionMachine<ReviewLoadState, ReviewLoadContext, ReviewLoadEvent>({
+    id: 'turn-review-dialog:load',
+    initial: 'idle',
+    initialContext: () => ({ sessionId: '', userMessageId: '', changes: null }),
+    states: {
+      idle: { on: { LOAD: loadRule } },
+      loading: { on: { LOAD: loadRule, $OK: okRule, $ERR: { target: 'ready' } } },
+      ready: { on: { LOAD: loadRule } },
+    },
+    onAny: {
+      CLEAR: {
+        target: 'idle',
+        reenter: true,
+        reduce: () => ({
+          context: { sessionId: '', userMessageId: '', changes: null },
+        }),
+      },
+    },
+  });
+}
+
 /** Diff line tone: additions green, deletions red, context muted. */
 function diffLineClass(line: string): string {
   if (line.startsWith('+')) {
@@ -69,30 +142,21 @@ function statusLabel(status: string): string {
  * the turn cannot be reverse-applied and asks for a whole-file undo instead.
  */
 export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
-  const [changes, setChanges] = createSignal<CanvasTurnChanges | null>(null);
+  const machine = createReviewLoadMachine();
   const [kept, setKept] = createSignal<ReadonlySet<string>>(new Set());
   const [busyPath, setBusyPath] = createSignal<string | null>(null);
 
-  // Latest load wins: a read that an undo superseded must not overwrite fresher data.
-  let loadSeq = 0;
+  const changes = (): CanvasTurnChanges | null => machine.context().changes;
+
   const load = (): void => {
-    const sessionId = props.sessionId;
-    const userMessageId = props.userMessageId;
-    if (sessionId === '' || userMessageId === '') {
-      setChanges(null);
+    if (props.sessionId === '' || props.userMessageId === '') {
+      machine.send({ type: 'CLEAR' });
       return;
     }
-    const seq = (loadSeq += 1);
-    void loadTurnChanges(sessionId, userMessageId).then((res) => {
-      if (
-        seq !== loadSeq ||
-        !res.isOk() ||
-        props.sessionId !== sessionId ||
-        props.userMessageId !== userMessageId
-      ) {
-        return;
-      }
-      setChanges(res.value);
+    machine.send({
+      type: 'LOAD',
+      sessionId: props.sessionId,
+      userMessageId: props.userMessageId,
     });
   };
 
@@ -101,7 +165,7 @@ export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
       () => [props.open, props.sessionId, props.userMessageId] as const,
       ([open, sessionId, userMessageId]) => {
         setKept(new Set<string>());
-        setChanges(null);
+        machine.send({ type: 'CLEAR' });
         if (!open || sessionId === '' || userMessageId === '') {
           return;
         }

@@ -3,7 +3,7 @@ import type {
   CanvasNotificationInput,
   CanvasNotificationScope,
 } from '../../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
-import { normalizeRepoPath } from '../../canvas-project';
+import { normalizeProjectRepoPath } from '../../canvas-project';
 
 let mockNotifications: CanvasNotification[] = [];
 let mockSeq = 0;
@@ -83,7 +83,7 @@ export const NOTIFICATIONS_MOCK_HANDLERS = {
     const sid = scope.session_id.trim();
     const tid = scope.terminal_session_id.trim();
     const src = scope.source.trim();
-    const repo = normalizeRepoPath(scope.repo_path);
+    const repo = normalizeProjectRepoPath(scope.repo_path);
     mockNotifications = mockNotifications.map((item) => {
       if (item.read_at !== '') {
         return item;
@@ -95,7 +95,7 @@ export const NOTIFICATIONS_MOCK_HANDLERS = {
         return { ...item, read_at: now };
       }
       if (sid === '' && tid === '' && src !== '' && item.source === src) {
-        if (repo === '' || normalizeRepoPath(item.repo_path) === repo) {
+        if (repo === '' || normalizeProjectRepoPath(item.repo_path) === repo) {
           return { ...item, read_at: now };
         }
       }

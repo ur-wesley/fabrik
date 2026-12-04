@@ -758,17 +758,6 @@ func detectAutoAddr(ctx context.Context) (string, error) {
 	return detectAutoListenIP()
 }
 
-// tailscaleCGNATNet is Tailscale's IPv4 CGNAT range. --addr auto prefers it over RFC1918
-// addresses because a Tailscale sidecar shares this network namespace but ships no tailscale
-// CLI, and its tailscale0 interface may be listed after the Docker bridge.
-var tailscaleCGNATNet = func() *net.IPNet {
-	_, n, err := net.ParseCIDR("100.64.0.0/10")
-	if err != nil {
-		panic(err)
-	}
-	return n
-}()
-
 // detectPrimaryPrivateIPv4 collects the IPv4 addresses of every up interface and ranks them with
 // pickPrimaryPrivateIPv4. This is container-safe: a Tailscale CGNAT address wins over a Docker
 // bridge's RFC1918 address even when the bridge interface comes first.
@@ -810,7 +799,7 @@ func pickPrimaryPrivateIPv4(ips []net.IP) (string, error) {
 			if loopback == "" {
 				loopback = ip4.String()
 			}
-		case tailscaleCGNATNet.Contains(ip4):
+		case remoteserver.IsTailscaleCGNAT(ip4):
 			return ip4.String(), nil
 		case other == "":
 			other = ip4.String()

@@ -13,7 +13,7 @@ import { TaskList } from './task-list';
 import { TaskBoard } from './task-board';
 import { TasksToolbar } from './tasks-toolbar';
 import { useTasksController } from './use-tasks-controller';
-import { Kbd } from '../../components/ui/kbd';
+import { HotkeyKbd } from '../../components/hotkey-kbd';
 
 export interface TasksViewProps {
   readonly projectId?: string;
@@ -71,7 +71,7 @@ export function TasksView(props: TasksViewProps): JSX.Element {
             <span class="i-mdi-source-branch size-8" aria-hidden="true" />
             <p class="text-body">
               Pick a Fabrik repo to view tasks (
-              <Kbd hotkey="workspace.projectPicker" variant="inline" />
+              <HotkeyKbd hotkey="workspace.projectPicker" variant="inline" />
               ).
             </p>
           </div>

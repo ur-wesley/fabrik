@@ -1,10 +1,13 @@
 import type { Issue } from '../../types/issue';
+import { stringArraysEqual } from '../../lib/record-utils';
 import type {
   TicketListItem,
   TicketSectionSpec,
   TicketSectionState,
   TicketStructuredDraft,
 } from './ticket-template-defs';
+
+export { stringArraysEqual };
 
 let itemCounter = 0;
 
@@ -185,10 +188,6 @@ export function removeDraftAcceptanceItem(
     ...draft,
     acceptance: filtered.length > 0 ? filtered : [makeListItem('')],
   };
-}
-
-export function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((val, idx) => val === b[idx]);
 }
 
 export function collectRepoLabels(issues: readonly Issue[]): readonly string[] {

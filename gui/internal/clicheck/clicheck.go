@@ -25,8 +25,9 @@ const (
 	installTimeout = 10 * time.Minute
 )
 
-//nolint:gochecknoglobals // install entry point as a var so tests can stub it.
 // updateCLI is the install/update entry point. A var so tests can stub it.
+//
+//nolint:gochecknoglobals // install entry point as a var so tests can stub it.
 var updateCLI = canvasapi.UpdateCLI
 
 // CLIStatus describes the detected Fabrik CLI binary, capabilities, and version alignment.

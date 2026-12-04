@@ -35,7 +35,7 @@ import { useHotkeyPrefs, type HotkeyOverlap } from '../../stores/hotkey-prefs';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, sectionById } from './settings-ui';
-import { Kbd } from '../../components/ui/kbd';
+import { HotkeyKbd } from '../../components/hotkey-kbd';
 
 const STATIC_CUSTOM_GROUPS = HOTKEY_GROUPS.map((group) => ({
   group,
@@ -391,12 +391,16 @@ export function ShortcutsPane(): JSX.Element {
                                             aria-hidden="true"
                                           />
                                         </Show>
-                                        <Kbd variant="inline" hotkey={def.id} class="truncate">
+                                        <HotkeyKbd
+                                          variant="inline"
+                                          hotkey={def.id}
+                                          class="truncate"
+                                        >
                                           <HighlightText
                                             text={hotkeyStore.format(def.id)}
                                             query={normalizedFilter()}
                                           />
-                                        </Kbd>
+                                        </HotkeyKbd>
                                       </Show>
                                     }
                                   >

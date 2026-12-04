@@ -2,6 +2,12 @@ import { Events } from '@wailsio/runtime';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { CanvasQueueJob } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import {
+  createDecisionMachine,
+  errorMessageOf,
+  invokeTask,
+  type MachineSnapshot,
+} from '../../../lib/decision-machine';
 import type { SelectFieldOption } from '../../../components/ui/select';
 import { useAppContext } from '../../../context/app-context';
 import { api } from '../../../lib/api';
@@ -34,11 +40,114 @@ export interface UseFeatureGanttOptions {
   readonly repoPath: () => string | undefined;
 }
 
+type GanttLoadState = 'idle' | 'loading' | 'ready';
+
+interface GanttLoadContext {
+  readonly boardId: string;
+  readonly rootId: string;
+  readonly snapshot: FeatureGanttSnapshot | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+type GanttLoadEvent =
+  | {
+      readonly type: 'LOAD';
+      readonly boardId: string;
+      readonly rootId: string;
+      readonly silent: boolean;
+    }
+  | { readonly type: 'CLEAR' }
+  | { readonly type: '$OK'; readonly data: FeatureGanttSnapshot }
+  | { readonly type: '$ERR'; readonly error: string };
+
+function createGanttLoadMachine() {
+  const loadRule = {
+    target: 'loading' as const,
+    reenter: true,
+    reduce: (
+      snap: MachineSnapshot<GanttLoadState, GanttLoadContext>,
+      ev: Extract<GanttLoadEvent, { readonly type: 'LOAD' }>,
+    ) => ({
+      context: {
+        ...snap.context,
+        boardId: ev.boardId,
+        rootId: ev.rootId,
+        loading: ev.silent ? snap.context.loading : true,
+        error: null,
+      },
+      effects: [
+        invokeTask<GanttLoadContext, GanttLoadEvent, FeatureGanttSnapshot>({
+          id: 'feature-gantt:load',
+          cancelPrevious: true,
+          run: async (ctx) => {
+            await queryClient.invalidateQueries({
+              queryKey: fabrikKeys.canvas.gantt(ctx.boardId, ctx.rootId),
+            });
+            return fetchFeatureGantt(ctx.boardId, ctx.rootId, { fresh: true });
+          },
+          onOk: (data) => ({ type: '$OK', data }),
+          onErr: (err) => ({ type: '$ERR', error: errorMessageOf(err) }),
+        }),
+      ],
+    }),
+  };
+
+  return createDecisionMachine<GanttLoadState, GanttLoadContext, GanttLoadEvent>({
+    id: 'feature-gantt',
+    initial: 'idle',
+    initialContext: () => ({
+      boardId: '',
+      rootId: '',
+      snapshot: null,
+      loading: true,
+      error: null,
+    }),
+    states: {
+      idle: { on: { LOAD: loadRule } },
+      loading: {
+        on: {
+          LOAD: loadRule,
+          $OK: {
+            target: 'ready',
+            reduce: (
+              snap: MachineSnapshot<GanttLoadState, GanttLoadContext>,
+              ev: Extract<GanttLoadEvent, { readonly type: '$OK' }>,
+            ) => ({
+              context: { ...snap.context, snapshot: ev.data, loading: false, error: null },
+            }),
+          },
+          $ERR: {
+            target: 'ready',
+            reduce: (
+              snap: MachineSnapshot<GanttLoadState, GanttLoadContext>,
+              ev: Extract<GanttLoadEvent, { readonly type: '$ERR' }>,
+            ) => ({
+              context: { ...snap.context, loading: false, error: ev.error },
+            }),
+          },
+        },
+      },
+      ready: { on: { LOAD: loadRule } },
+    },
+    onAny: {
+      CLEAR: {
+        target: 'idle',
+        reenter: true,
+        reduce: () => ({
+          context: { boardId: '', rootId: '', snapshot: null, loading: false, error: null },
+        }),
+      },
+    },
+  });
+}
+
 export function useFeatureGantt(opts: UseFeatureGanttOptions) {
   const [appState, appActions] = useAppContext();
-  const [snapshot, setSnapshot] = createSignal<FeatureGanttSnapshot | null>(null);
-  const [loading, setLoading] = createSignal(true);
-  const [error, setError] = createSignal<string | null>(null);
+  const loadMachine = createGanttLoadMachine();
+  const snapshot = (): FeatureGanttSnapshot | null => loadMachine.context().snapshot;
+  const loading = (): boolean => loadMachine.context().loading;
+  const error = (): string | null => loadMachine.context().error;
   const [busy, setBusy] = createSignal(false);
   const [groupMode, setGroupMode] = createSignal<GanttGroupMode>('task');
   const [zoomPreset, setZoomPreset] = createSignal<GanttZoomPreset>('fit');
@@ -53,38 +162,14 @@ export function useFeatureGantt(opts: UseFeatureGanttOptions) {
   const [nowMs, setNowMs] = createSignal(Date.now());
   const [scrollNowTrigger, setScrollNowTrigger] = createSignal(0);
 
-  let loadSeq = 0;
-
   const loadSnapshot = async (bid: string, rootId: string, silent = false): Promise<void> => {
     const cleanBoard = bid.trim();
     if (cleanBoard === '') {
-      setLoading(false);
+      loadMachine.send({ type: 'CLEAR' });
       return;
     }
-    const seq = ++loadSeq;
-    if (!silent) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      await queryClient.invalidateQueries({
-        queryKey: fabrikKeys.canvas.gantt(cleanBoard, rootId),
-      });
-      const data = await fetchFeatureGantt(cleanBoard, rootId, { fresh: true });
-      if (seq !== loadSeq) {
-        return;
-      }
-      setSnapshot(data);
-    } catch (err) {
-      if (seq !== loadSeq) {
-        return;
-      }
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (seq === loadSeq) {
-        setLoading(false);
-      }
-    }
+    loadMachine.send({ type: 'LOAD', boardId: cleanBoard, rootId, silent });
+    await loadMachine.tryWaitFor((s) => s.status !== 'loading');
   };
 
   createEffect(() => {

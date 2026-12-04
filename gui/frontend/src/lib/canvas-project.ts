@@ -7,7 +7,7 @@ import {
 } from './queries';
 import type { CanvasProject } from '../types/canvas';
 
-export function normalizeRepoPath(raw: string | null | undefined): string {
+export function normalizeProjectRepoPath(raw: string | null | undefined): string {
   if (raw === null || raw === undefined) {
     return '';
   }
@@ -22,7 +22,7 @@ export function normalizeRepoPath(raw: string | null | undefined): string {
 }
 
 export function repoDisplayName(repoPath: string | null | undefined): string {
-  const norm = normalizeRepoPath(repoPath);
+  const norm = normalizeProjectRepoPath(repoPath);
   if (norm === '') {
     return 'Canvas';
   }
@@ -38,11 +38,11 @@ export function findProjectForRepo(
   projects: readonly CanvasProject[],
   repoPath: string | null | undefined,
 ): CanvasProject | undefined {
-  const target = normalizeRepoPath(repoPath);
+  const target = normalizeProjectRepoPath(repoPath);
   if (target === '') {
     return undefined;
   }
-  return projects.find((p) => normalizeRepoPath(p.repo_path) === target);
+  return projects.find((p) => normalizeProjectRepoPath(p.repo_path) === target);
 }
 
 export interface ResolvedProjectBoard {
@@ -60,14 +60,14 @@ export async function ensureProjectBoardForRepo(
   repoPath: string | null | undefined,
   preferredBoardId?: string | null,
 ): Promise<ResolvedProjectBoard | null> {
-  const normRepo = normalizeRepoPath(repoPath);
+  const normRepo = normalizeProjectRepoPath(repoPath);
   if (normRepo === '') {
     if (preferredIsNonEmpty(preferredBoardId)) {
       const want = (preferredBoardId ?? '').trim();
       const boardRes = await api.canvasGetBoard(want);
       if (boardRes.isOk()) {
         const projectRes = await api.canvasGetProject(boardRes.value.project_id);
-        if (projectRes.isOk() && normalizeRepoPath(projectRes.value.repo_path) === '') {
+        if (projectRes.isOk() && normalizeProjectRepoPath(projectRes.value.repo_path) === '') {
           return {
             projectId: projectRes.value.id,
             projectTitle: projectRes.value.title,

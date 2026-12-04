@@ -1,8 +1,10 @@
 import { For, type JSX } from 'solid-js';
+import { HotkeyKbd } from '../../components/hotkey-kbd';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { Kbd } from '../../components/ui/kbd';
 import { Tooltip, type TooltipPlacement } from '../../components/ui/tooltip';
+import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { GallerySection, GalleryCell, GalleryRow } from './gallery-shared';
 
 const PLACEMENTS = [
@@ -34,7 +36,10 @@ function TooltipSamples(): JSX.Element {
         </Tooltip>
       </GalleryCell>
       <GalleryCell caption="hotkey (catalog)">
-        <Tooltip content="Command palette" hotkey="workspace.commandPalette">
+        <Tooltip
+          content="Command palette"
+          shortcut={useHotkeyPrefs().format('workspace.commandPalette', { emptyAsBlank: true })}
+        >
           <IconButton icon="i-mdi-console-line" label="Command palette" />
         </Tooltip>
       </GalleryCell>
@@ -62,13 +67,13 @@ function KbdSamples(): JSX.Element {
         <Kbd combo="g c" variant="cap" />
       </GalleryCell>
       <GalleryCell caption="cap hotkey">
-        <Kbd hotkey="workspace.commandPalette" variant="cap" />
+        <HotkeyKbd hotkey="workspace.commandPalette" variant="cap" />
       </GalleryCell>
       <GalleryCell caption="inline combo">
         <Kbd combo="Shift+Enter" variant="inline" />
       </GalleryCell>
       <GalleryCell caption="inline hotkey">
-        <Kbd hotkey="workspace.quickReach" variant="inline" />
+        <HotkeyKbd hotkey="workspace.quickReach" variant="inline" />
       </GalleryCell>
       <GalleryCell caption="inline with text">
         <span class="flex items-center gap-2 text-meta text-fg">

@@ -7,15 +7,56 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// findFabrikRepoRoot walks up from the working directory to the fabrik checkout that owns this test.
+func findFabrikRepoRoot() (string, bool) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+	for {
+		if info, statErr := os.Stat(filepath.Join(dir, ".fabrik", "issues.db")); statErr == nil && !info.IsDir() {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// fabrikRepoRoot returns the checkout root or skips when the test runs outside a fabrik repo.
+func fabrikRepoRoot(t *testing.T) string {
+	t.Helper()
+	root, ok := findFabrikRepoRoot()
+	if !ok {
+		t.Skip("not inside a fabrik checkout (no .fabrik/issues.db above the working directory)")
+	}
+	return root
+}
 
 func requireFabrik(t *testing.T) string {
 	t.Helper()
 	if p, err := exec.LookPath("fabrik"); err == nil {
 		return p
 	}
-	t.Skip("fabrik binary not on PATH")
+	// A checkout usually has its build at <repo>/cli/fabrik[.exe] even when the CLI
+	// is not installed on PATH. The services resolve that same candidate.
+	if root, ok := findFabrikRepoRoot(); ok {
+		name := "fabrik"
+		if runtime.GOOS == "windows" {
+			name = "fabrik.exe"
+		}
+		candidate := filepath.Join(root, "cli", name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	t.Skip("fabrik binary not on PATH or in the repo checkout")
 	return ""
 }
 
@@ -41,7 +82,7 @@ func assertCompactShape(t *testing.T, name string, nodes []CompactNode, edges []
 func TestParityListIssuesParsesRealRepo(t *testing.T) {
 	requireFabrik(t)
 	app := NewApp(nil)
-	issues, err := app.Issues.List(`C:\Arbeit\fabrik`)
+	issues, err := app.Issues.List(fabrikRepoRoot(t))
 	if err != nil {
 		t.Fatalf("Issues.List: %v", err)
 	}
@@ -56,7 +97,7 @@ func TestParityListIssuesParsesRealRepo(t *testing.T) {
 func TestParityShowIssueParsesRealRepo(t *testing.T) {
 	requireFabrik(t)
 	app := NewApp(nil)
-	d, err := app.Issues.Show(`C:\Arbeit\fabrik`, "f-aea0dbe6")
+	d, err := app.Issues.Show(fabrikRepoRoot(t), "f-aea0dbe6")
 	if err != nil {
 		t.Fatalf("Issues.Show: %v", err)
 	}
@@ -74,7 +115,7 @@ func TestParityShowIssueParsesRealRepo(t *testing.T) {
 func TestParityMemContextParsesRealRepo(t *testing.T) {
 	requireFabrik(t)
 	app := NewApp(nil)
-	ctx, err := app.Memory.GetContext(`C:\Arbeit\fabrik`)
+	ctx, err := app.Memory.GetContext(fabrikRepoRoot(t))
 	if err != nil {
 		t.Fatalf("Memory.GetContext: %v", err)
 	}
@@ -92,10 +133,25 @@ func TestParityMemContextParsesRealRepo(t *testing.T) {
 	}
 }
 
+// ensureParityGraph rebuilds the repo's code graph when it is missing or from an older schema,
+// so the parity checks run against the index shape the current CLI emits.
+func ensureParityGraph(t *testing.T, app *App, repo string) {
+	t.Helper()
+	st, err := app.Graph.Status(repo)
+	if err == nil && st.Indexed && st.SchemaVersion >= 3 && st.Symbols > 0 {
+		return
+	}
+	if _, buildErr := app.Graph.Build(repo, true, 0); buildErr != nil {
+		t.Fatalf("Graph.Build fresh: %v", buildErr)
+	}
+}
+
 func TestParityGraphStatusParsesRealRepo(t *testing.T) {
 	requireFabrik(t)
 	app := NewApp(nil)
-	st, err := app.Graph.Status(`C:\Arbeit\fabrik`)
+	repo := fabrikRepoRoot(t)
+	ensureParityGraph(t, app, repo)
+	st, err := app.Graph.Status(repo)
 	if err != nil {
 		t.Fatalf("Graph.Status: %v", err)
 	}
@@ -114,13 +170,16 @@ func TestParityGraphStatusParsesRealRepo(t *testing.T) {
 func newParityGraphFixture(t *testing.T) (app *App, repo, sym string) {
 	t.Helper()
 	requireFabrik(t)
-	return NewApp(nil), `C:\Arbeit\fabrik`, "sym:cli/internal/graph/db.go:Open"
+	app = NewApp(nil)
+	repo = fabrikRepoRoot(t)
+	ensureParityGraph(t, app, repo)
+	return app, repo, "sym:cli/internal/graph/db.go:Open"
 }
 
 func TestParityGraphV3Smart(t *testing.T) {
 	app, repo, _ := newParityGraphFixture(t)
 
-	sm, err := app.Graph.Smart(repo, "graph build", 4000, 5, false)
+	sm, err := app.Graph.Smart(repo, "Open", 4000, 5, false)
 	if err != nil {
 		t.Fatalf("Graph.Smart: %v", err)
 	}
@@ -293,7 +352,7 @@ func TestParityGraphV3BuildCheck(t *testing.T) {
 func TestParityMemoryEndpointsParseRealRepo(t *testing.T) {
 	requireFabrik(t)
 	app := NewApp(nil)
-	repo := `C:\Arbeit\fabrik`
+	repo := fabrikRepoRoot(t)
 	if _, err := app.Memory.Stats(repo); err != nil {
 		t.Errorf("Memory.Stats: %v", err)
 	}
@@ -371,7 +430,7 @@ func TestParityRepoDiscovery(t *testing.T) {
 
 func TestParityServiceErrorCarriesBinAndArgs(t *testing.T) {
 	app := NewApp(nil)
-	_, err := app.Issues.Show(`C:\Arbeit\fabrik`, "f-does-not-exist-xyz")
+	_, err := app.Issues.Show(fabrikRepoRoot(t), "f-does-not-exist-xyz")
 	if err == nil {
 		t.Fatal("expected error for unknown issue")
 	}

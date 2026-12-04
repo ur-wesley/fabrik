@@ -3,7 +3,7 @@ import { Events } from '@wailsio/runtime';
 import type { AppActions, AppState } from '../context/app-context';
 import { api, isWailsRuntime, onMockChange, onWailsRuntimeReady } from '../lib/api';
 import { mountAlertCoordinator } from '../lib/alert-coordinator';
-import { ensureProjectBoardForRepo, normalizeRepoPath } from '../lib/canvas-project';
+import { ensureProjectBoardForRepo, normalizeProjectRepoPath } from '../lib/canvas-project';
 import { invalidateEntityCache } from '../lib/entity-cache';
 import { FABRIK_ISSUES_CHANGED } from '../lib/issue-events';
 import { navigateToNotificationTarget } from '../lib/notification-navigation';
@@ -254,7 +254,10 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     let offBoardChanged: (() => void) | undefined;
     void notificationCenter.hydrate();
     const isTerminalSessionFocused = (sessionId: string, repoPath: string): boolean => {
-      if (normalizeRepoPath(repoPath) !== normalizeRepoPath(untrack(() => state.currentRepo))) {
+      if (
+        normalizeProjectRepoPath(repoPath) !==
+        normalizeProjectRepoPath(untrack(() => state.currentRepo))
+      ) {
         return false;
       }
       const dock = untrack(() => terminalStore.dock());

@@ -8,6 +8,7 @@ import (
 )
 
 // cp1252High maps bytes 0x80..0x9F to Unicode code points for legacy Windows console output.
+//
 //nolint:gochecknoglobals // process-wide decode table; immutable after init, safe for concurrent reads.
 var cp1252High = [32]rune{
 	0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,

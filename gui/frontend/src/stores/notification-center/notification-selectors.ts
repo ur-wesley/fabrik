@@ -2,7 +2,7 @@
  * Pure selectors for notification attention, severity, and tone.
  */
 
-import { normalizeRepoPath } from '../../lib/canvas-project';
+import { normalizeProjectRepoPath } from '../../lib/canvas-project';
 import type { Tone } from '../../lib/status-tone';
 import type { Screen } from '../../types/workspace';
 import type { NotificationItem, NotificationKind, TabAttention } from './notification-types';
@@ -92,12 +92,12 @@ export function selectTabAttentionForRepo(
   items: readonly NotificationItem[],
   repoPath: string | null | undefined,
 ): TabAttention {
-  const target = normalizeRepoPath(repoPath);
+  const target = normalizeProjectRepoPath(repoPath);
   if (target === '') {
     return { kind: null, count: 0, label: '' };
   }
   return summarizeAttention(
-    items.filter((item) => !item.read && normalizeRepoPath(item.repoPath) === target),
+    items.filter((item) => !item.read && normalizeProjectRepoPath(item.repoPath) === target),
   );
 }
 
@@ -106,7 +106,7 @@ export function selectScreenAttentionForRepo(
   screen: Screen,
   repoPath: string | null | undefined,
 ): TabAttention {
-  const targetRepo = normalizeRepoPath(repoPath);
+  const targetRepo = normalizeProjectRepoPath(repoPath);
   const matching = items.filter((item) => {
     if (item.read) {
       return false;
@@ -117,7 +117,7 @@ export function selectScreenAttentionForRepo(
     if (item.screen !== screen) {
       return false;
     }
-    const itemRepo = normalizeRepoPath(item.repoPath);
+    const itemRepo = normalizeProjectRepoPath(item.repoPath);
     if (targetRepo === '') {
       return itemRepo === '';
     }

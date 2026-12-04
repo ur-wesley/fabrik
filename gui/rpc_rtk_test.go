@@ -21,8 +21,8 @@ if "%~1"=="--version" (
 )
 if "%~1"=="gain" (
   echo {"summary":{"total_commands":7,` +
-  `"total_input":1000,"total_output":250,` +
-  `"total_saved":750,"avg_savings_pct":75.0,"total_time_ms":100,"avg_time_ms":14}}
+			`"total_input":1000,"total_output":250,` +
+			`"total_saved":750,"avg_savings_pct":75.0,"total_time_ms":100,"avg_time_ms":14}}
   exit /b 0
 )
 `
@@ -38,8 +38,8 @@ if [ "$1" = "--version" ]; then
 fi
 if [ "$1" = "gain" ]; then
   echo '{"summary":{"total_commands":7,` +
-  `"total_input":1000,"total_output":250,` +
-  `"total_saved":750,"avg_savings_pct":75.0,"total_time_ms":100,"avg_time_ms":14}}'
+			`"total_input":1000,"total_output":250,` +
+			`"total_saved":750,"avg_savings_pct":75.0,"total_time_ms":100,"avg_time_ms":14}}'
   exit 0
 fi
 `

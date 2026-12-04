@@ -73,6 +73,16 @@ export function createDefaultUserSettings(): UserSettings {
       minimap_minimized: false,
       show_auto_links: true,
     },
+    sync: {
+      global: {
+        enabled: false,
+        dir: '',
+        remote: '',
+        branch: 'main',
+        include: ['memory', 'canvas', 'flows'],
+        auto_sync: false,
+      },
+    },
   };
 }
 

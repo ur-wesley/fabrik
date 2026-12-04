@@ -275,7 +275,6 @@ export function ActionBar(props: ActionBarProps): JSX.Element {
               label={item.label}
               tooltip={item.tooltip}
               shortcut={item.shortcut}
-              hotkey={item.hotkey}
               icon={item.icon}
               iconClass={item.iconClass}
               badge={item.badge}

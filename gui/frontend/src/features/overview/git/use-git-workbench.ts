@@ -9,9 +9,14 @@ import type {
   GitRepoStatus,
   GitStashEntry,
 } from '../../../lib/api/git';
-import { buildHunkPatch, parseUnifiedDiff, type GitDiffFile, type GitDiffHunk } from './git-hunks';
+import {
+  createGitLoadMachine,
+  type GitLoadContext,
+  type GitRepoState,
+} from './git-workbench-machine';
+import { buildHunkPatch, type GitDiffFile, type GitDiffHunk } from './git-hunks';
 
-const LOG_PAGE = 50;
+export type { GitRepoState };
 
 /** A pending destructive action waiting for the user in the confirm dialog. */
 export interface GitConfirmRequest {
@@ -22,8 +27,6 @@ export interface GitConfirmRequest {
   readonly option?: { readonly label: string; readonly hint?: string };
   readonly run: (optionChecked: boolean) => Promise<void>;
 }
-
-export type GitRepoState = 'loading' | 'ready' | 'not-git' | 'no-repo';
 
 export interface GitWorkbench {
   readonly repo: Accessor<string>;
@@ -80,100 +83,36 @@ export interface GitWorkbenchOptions {
 }
 
 export function createGitWorkbench(opts: GitWorkbenchOptions): GitWorkbench {
-  const [state, setState] = createSignal<GitRepoState>('loading');
-  const [status, setStatus] = createSignal<GitRepoStatus | null>(null);
-  const [branches, setBranches] = createSignal<GitBranchList | null>(null);
-  const [remotes, setRemotes] = createSignal<readonly GitRemote[]>([]);
-  const [stashes, setStashes] = createSignal<readonly GitStashEntry[]>([]);
-  const [unstagedDiff, setUnstagedDiff] = createSignal<readonly GitDiffFile[]>([]);
-  const [stagedDiff, setStagedDiff] = createSignal<readonly GitDiffFile[]>([]);
-  const [diffTruncated, setDiffTruncated] = createSignal(false);
-  const [commits, setCommits] = createSignal<readonly GitCommitInfo[]>([]);
-  const [hasMoreCommits, setHasMoreCommits] = createSignal(false);
-  const [loadingLog, setLoadingLog] = createSignal(false);
+  let loadedLogKey = '';
+  const loadMachine = createGitLoadMachine(
+    () => loadedLogKey,
+    (key) => {
+      loadedLogKey = key;
+    },
+  );
+  const git = (): GitLoadContext => loadMachine.context();
+  const state = (): GitRepoState => git().state;
+  const status = (): GitRepoStatus | null => git().status;
+  const branches = (): GitBranchList | null => git().branches;
+  const remotes = (): readonly GitRemote[] => git().remotes;
+  const stashes = (): readonly GitStashEntry[] => git().stashes;
+  const unstagedDiff = (): readonly GitDiffFile[] => git().unstagedDiff;
+  const stagedDiff = (): readonly GitDiffFile[] => git().stagedDiff;
+  const diffTruncated = (): boolean => git().diffTruncated;
+  const commits = (): readonly GitCommitInfo[] => git().commits;
+  const hasMoreCommits = (): boolean => git().hasMoreCommits;
+  const loadingLog = (): boolean => git().loadingLog;
   const [busy, setBusy] = createSignal<string | null>(null);
   const [confirm, setConfirm] = createSignal<GitConfirmRequest | null>(null);
 
-  // Drops results of a refresh that a newer refresh (or repo switch) superseded.
-  let generation = 0;
-  let loadedLogKey = '';
-
-  const loadLog = async (repo: string, gen: number, skip: number): Promise<void> => {
-    setLoadingLog(true);
-    const res = await api.gitLog(repo, '', skip, LOG_PAGE);
-    if (gen !== generation) {
-      return;
-    }
-    setLoadingLog(false);
-    if (res.isErr()) {
-      if (skip === 0) {
-        setCommits([]);
-      }
-      setHasMoreCommits(false);
-      return;
-    }
-    setCommits((prev) => (skip === 0 ? res.value.commits : [...prev, ...res.value.commits]));
-    setHasMoreCommits(res.value.has_more);
-  };
-
   const refresh = async (): Promise<void> => {
-    const repo = opts.repo().trim();
-    const gen = ++generation;
-    if (repo === '') {
-      setState('no-repo');
-      return;
-    }
-    const isGit = await api.isGitRepo(repo);
-    if (gen !== generation) {
-      return;
-    }
-    if (isGit.isErr() || !isGit.value) {
-      setState('not-git');
-      setStatus(null);
-      return;
-    }
-    const [st, br, rem, stash, unstaged, staged] = await Promise.all([
-      api.gitRepoStatus(repo),
-      api.gitBranches(repo),
-      api.gitRemotes(repo),
-      api.gitStashList(repo),
-      api.gitGetDiff(repo, 'unstaged', false),
-      api.gitGetDiff(repo, 'staged', false),
-    ]);
-    if (gen !== generation) {
-      return;
-    }
-    if (st.isErr()) {
-      toast.error(st.error.message);
-      setState('ready');
-      return;
-    }
-    setStatus(st.value);
-    setBranches(br.isOk() ? br.value : null);
-    setRemotes(rem.isOk() ? rem.value : []);
-    setStashes(stash.isOk() ? stash.value : []);
-    setUnstagedDiff(unstaged.isOk() ? parseUnifiedDiff(unstaged.value.raw_diff) : []);
-    setStagedDiff(staged.isOk() ? parseUnifiedDiff(staged.value.raw_diff) : []);
-    setDiffTruncated(
-      (unstaged.isOk() && unstaged.value.truncated) || (staged.isOk() && staged.value.truncated),
-    );
-    setState('ready');
-    // History only moves with HEAD or the upstream position; skip the log
-    // reload for selection toggles and other working-tree-only refreshes.
-    const s = st.value;
-    const logKey = `${repo}|${s.head_sha}|${s.branch}|${s.upstream}|${s.ahead}|${s.behind}`;
-    if (logKey !== loadedLogKey || commits().length === 0) {
-      loadedLogKey = logKey;
-      await loadLog(repo, gen, 0);
-    }
+    loadMachine.send({ type: 'REFRESH', repo: opts.repo().trim() });
+    await loadMachine.tryWaitFor((s) => s.status !== 'loading');
   };
 
   const loadMoreCommits = async (): Promise<void> => {
-    const repo = opts.repo().trim();
-    if (repo === '' || loadingLog() || !hasMoreCommits()) {
-      return;
-    }
-    await loadLog(repo, generation, commits().length);
+    loadMachine.send({ type: 'LOAD_MORE', repo: opts.repo().trim() });
+    await loadMachine.tryWaitFor((s) => !s.context.loadingLog);
   };
 
   /**
@@ -207,9 +146,7 @@ export function createGitWorkbench(opts: GitWorkbenchOptions): GitWorkbench {
 
   createEffect(
     on(opts.repo, () => {
-      setStatus(null);
-      setCommits([]);
-      setState('loading');
+      loadMachine.send({ type: 'RESET', repo: opts.repo().trim() });
       void refresh();
     }),
   );
@@ -232,7 +169,6 @@ export function createGitWorkbench(opts: GitWorkbenchOptions): GitWorkbench {
   };
   window.addEventListener('focus', onFocus);
   onCleanup(() => {
-    generation++;
     window.removeEventListener('focus', onFocus);
   });
 

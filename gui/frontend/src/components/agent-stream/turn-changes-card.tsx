@@ -1,5 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
+import {
+  createDecisionMachine,
+  invokeTask,
+  type MachineSnapshot,
+} from '../../lib/decision-machine';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -35,37 +40,96 @@ function filesChangedLabel(count: number): string {
   return `${count} file${count === 1 ? '' : 's'} changed`;
 }
 
+type CardLoadState = 'idle' | 'loading' | 'ready';
+
+interface CardLoadContext {
+  readonly sessionId: string;
+  readonly userMessageId: string;
+  readonly changes: CanvasTurnChanges | null;
+}
+
+type CardLoadEvent =
+  | { readonly type: 'LOAD'; readonly sessionId: string; readonly userMessageId: string }
+  | { readonly type: 'CLEAR' }
+  | { readonly type: '$OK'; readonly changes: CanvasTurnChanges }
+  | { readonly type: '$ERR' };
+
+function createCardLoadMachine() {
+  const loadRule = {
+    target: 'loading' as const,
+    reenter: true,
+    reduce: (
+      snap: MachineSnapshot<CardLoadState, CardLoadContext>,
+      ev: Extract<CardLoadEvent, { readonly type: 'LOAD' }>,
+    ) => ({
+      context: {
+        ...snap.context,
+        sessionId: ev.sessionId,
+        userMessageId: ev.userMessageId,
+      },
+      effects: [
+        invokeTask<CardLoadContext, CardLoadEvent, CanvasTurnChanges>({
+          id: 'turn-changes-card:read',
+          cancelPrevious: true,
+          run: (ctx) => loadTurnChanges(ctx.sessionId, ctx.userMessageId),
+          onOk: (changes) => ({ type: '$OK', changes }),
+          onErr: () => ({ type: '$ERR' }),
+        }),
+      ],
+    }),
+  };
+
+  const okRule = {
+    target: 'ready' as const,
+    reduce: (
+      snap: MachineSnapshot<CardLoadState, CardLoadContext>,
+      ev: Extract<CardLoadEvent, { readonly type: '$OK' }>,
+    ) => ({ context: { ...snap.context, changes: ev.changes } }),
+  };
+
+  return createDecisionMachine<CardLoadState, CardLoadContext, CardLoadEvent>({
+    id: 'turn-changes-card:load',
+    initial: 'idle',
+    initialContext: () => ({ sessionId: '', userMessageId: '', changes: null }),
+    states: {
+      idle: { on: { LOAD: loadRule } },
+      loading: { on: { LOAD: loadRule, $OK: okRule, $ERR: { target: 'ready' } } },
+      ready: { on: { LOAD: loadRule } },
+    },
+    onAny: {
+      CLEAR: {
+        target: 'idle',
+        reenter: true,
+        reduce: () => ({
+          context: { sessionId: '', userMessageId: '', changes: null },
+        }),
+      },
+    },
+  });
+}
+
 /**
  * What one finished turn changed in the working tree, with Review and Undo turn.
  * Renders nothing when the turn has no checkpoint or nothing of it is left on disk.
  */
 export function TurnChangesCard(props: TurnChangesCardProps): JSX.Element {
-  const [changes, setChanges] = createSignal<CanvasTurnChanges | null>(null);
+  const machine = createCardLoadMachine();
   const [confirmOpen, setConfirmOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
+  const changes = (): CanvasTurnChanges | null => machine.context().changes;
   const files = (): readonly CanvasChangedFile[] => changes()?.files ?? [];
   const visible = (): boolean => changes()?.available === true && files().length > 0;
 
-  // Latest load wins: a read that an undo superseded must not overwrite fresher data.
-  let loadSeq = 0;
   const load = (): void => {
-    const sessionId = props.sessionId;
-    const userMessageId = props.userMessageId;
-    if (sessionId === '' || userMessageId === '') {
-      setChanges(null);
+    if (props.sessionId === '' || props.userMessageId === '') {
+      machine.send({ type: 'CLEAR' });
       return;
     }
-    const seq = (loadSeq += 1);
-    void loadTurnChanges(sessionId, userMessageId).then((res) => {
-      if (
-        seq !== loadSeq ||
-        props.sessionId !== sessionId ||
-        props.userMessageId !== userMessageId
-      ) {
-        return;
-      }
-      setChanges(res.isOk() ? res.value : null);
+    machine.send({
+      type: 'LOAD',
+      sessionId: props.sessionId,
+      userMessageId: props.userMessageId,
     });
   };
 
@@ -74,7 +138,7 @@ export function TurnChangesCard(props: TurnChangesCardProps): JSX.Element {
       () => [props.sessionId, props.userMessageId] as const,
       ([sessionId, userMessageId]) => {
         setConfirmOpen(false);
-        setChanges(null);
+        machine.send({ type: 'CLEAR' });
         if (sessionId === '' || userMessageId === '') {
           return;
         }

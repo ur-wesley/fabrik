@@ -266,7 +266,7 @@ func readBitmapBGRA(hdc, hbm windows.Handle, width, height int) []byte {
 		0,
 		uintptr(height),
 		uintptr(unsafe.Pointer(&buf[0])), //nolint:gosec // G103: Windows GDI API requires unsafe pointer conversion
-		uintptr(unsafe.Pointer(&bi)), //nolint:gosec // G103: Windows GDI API requires unsafe pointer conversion
+		uintptr(unsafe.Pointer(&bi)),     //nolint:gosec // G103: Windows GDI API requires unsafe pointer conversion
 		dibRGBColors,
 	)
 	if dibErr != nil {

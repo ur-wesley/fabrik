@@ -20,6 +20,11 @@ const errBindPolicy = "bind address must be an IP on loopback, Tailscale or a pr
 // tailscaleCGNAT is the range Tailscale assigns IPv4 addresses from.
 var tailscaleCGNAT = mustCIDR("100.64.0.0/10")
 
+// IsTailscaleCGNAT reports whether ip is inside Tailscale's IPv4 CGNAT range (100.64.0.0/10).
+func IsTailscaleCGNAT(ip net.IP) bool {
+	return ip != nil && tailscaleCGNAT.Contains(ip)
+}
+
 // allowedNets is the bind/peer allowlist. Loopback is checked separately.
 var allowedNets = []*net.IPNet{
 	tailscaleCGNAT,
@@ -132,7 +137,7 @@ func parseTailscaleIP(out []byte) (string, error) {
 		}
 		// Dotted IPv4 only: reject IPv6 forms, including IPv4-mapped ones.
 		ip := net.ParseIP(s)
-		if strings.Contains(s, ":") || ip == nil || ip.To4() == nil || !tailscaleCGNAT.Contains(ip) {
+		if strings.Contains(s, ":") || ip == nil || ip.To4() == nil || !IsTailscaleCGNAT(ip) {
 			return "", fmt.Errorf("tailscale address %q is not in 100.64.0.0/10", s)
 		}
 		return s, nil

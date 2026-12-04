@@ -13,7 +13,6 @@ import {
 import { toast } from 'solid-sonner';
 import { RichMarkdown } from '../../components/markdown/rich-markdown';
 import { Spinner } from '../../components/ui/spinner';
-import { api } from '../../lib/api';
 import { type WikiPageContent } from '../../lib/api/workspace';
 import { Progress } from '../../components/ui/progress';
 import { cn } from '../../lib/utils';
@@ -46,6 +45,11 @@ import {
   status,
 } from './wiki-ui-store';
 import { useWikiBuild, type WikiBuildState } from './wiki-build-store';
+import {
+  createWikiManifestMachine,
+  createWikiPageMachine,
+  type WikiPageLoadInput,
+} from './overview-wiki-machines';
 import {
   createLoadingBar,
   fetchWikiPage,
@@ -82,10 +86,6 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
   const [sourcesOpen, setSourcesOpen] = createSignal(false);
 
   let articleContainer: HTMLDivElement | undefined;
-
-  // Bumped by each load and page read; stale responses are dropped.
-  let loadSeq = 0;
-  let pageSeq = 0;
 
   const orderedPages = createMemo(() => {
     const list = [...(manifest()?.pages ?? [])];
@@ -138,10 +138,41 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     prefetchNeighbors(nextPage.slug);
   };
 
+  const manifestMachine = createWikiManifestMachine({
+    onManifest: (nextManifest, repo) => {
+      pageCache.noteGeneratedAt(repo, nextManifest.provenance.generated_at);
+      setManifest(nextManifest);
+    },
+    onStatus: (nextStatus) => setStatus(nextStatus),
+    onListError: () => {
+      setManifest(null);
+      setPage(null);
+    },
+  });
+
+  const pageMachine = createWikiPageMachine({
+    onLoaded: (input: WikiPageLoadInput, nextPage: WikiPageContent) => {
+      applyLoadedPage(nextPage);
+      if (input.anchor !== '') {
+        window.setTimeout(
+          () => scrollWikiAnchor(articleContainer, input.anchor, setActiveAnchor),
+          60,
+        );
+      }
+    },
+    onError: (input, error) => {
+      if (input.fallbackSlug !== '') {
+        setActiveSlug(input.fallbackSlug);
+        toast.error(error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
+
   // Everything the reader and header show belongs to one repo; a repo switch starts from nothing.
   const resetForRepo = (): void => {
-    loadSeq += 1;
-    pageSeq += 1;
+    const repo = local.repo.trim();
+    manifestMachine.send({ type: 'CANCEL', repo });
+    pageMachine.send({ type: 'CANCEL', repo });
     resetWikiUiState();
     pageCache.clear();
     clearTimeout(prefetchTimer);
@@ -158,39 +189,21 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     if (repo === '') {
       return;
     }
-    loadSeq += 1;
-    const seq = loadSeq;
-    const stillCurrent = (): boolean => seq === loadSeq && local.repo.trim() === repo;
+    const slug = preferredSlug ?? activeSlug();
     const endBar = bar.begin();
     try {
-      const listRes = await api.wikiList(repo);
-      if (!stillCurrent()) {
+      manifestMachine.send({ type: 'LOAD', repo, slug });
+      await manifestMachine.tryWaitFor((s) => s.status !== 'loading');
+      // A newer load or a repo switch has taken over while this one was in flight.
+      if (local.repo.trim() !== repo || manifestMachine.context().slug !== slug) {
         return;
       }
-      if (!listRes.isOk()) {
-        setManifest(null);
-        setPage(null);
+      if (!manifestMachine.context().ok) {
+        pageMachine.send({ type: 'CANCEL', repo });
         return;
       }
-      pageCache.noteGeneratedAt(repo, listRes.value.provenance.generated_at);
-      setManifest(listRes.value);
-      // Freshness feeds only the status chip, so it must not hold up the page.
-      void api.wikiStatus(repo).then((stRes) => {
-        if (stillCurrent() && stRes.isOk()) {
-          setStatus(stRes.value);
-        }
-      });
-      const slug = preferredSlug ?? activeSlug();
-      const readRes = await fetchWikiPage(repo, slug).then(
-        (value) => ({ ok: true as const, value }),
-        () => ({ ok: false as const }),
-      );
-      if (!stillCurrent()) {
-        return;
-      }
-      if (readRes.ok) {
-        applyLoadedPage(readRes.value);
-      }
+      pageMachine.send({ type: 'LOAD', repo, slug, anchor: '', fallbackSlug: '' });
+      await pageMachine.tryWaitFor((s) => s.status !== 'loading');
     } finally {
       endBar();
     }
@@ -236,7 +249,7 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     const offFinished = build.onFinished((s) =>
       untrack(() => {
         // A page read still in flight predates this build; its result must not be applied.
-        pageSeq += 1;
+        pageMachine.send({ type: 'CANCEL', repo: local.repo.trim() });
         pageCache.clear();
         if (s.mode === 'deterministic') {
           if (s.stage === 'error') {
@@ -276,8 +289,6 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     if (repo === '') {
       return;
     }
-    pageSeq += 1;
-    const seq = pageSeq;
     const previousSlug = page()?.slug ?? activeSlug();
     setActiveSlug(slug);
     const scrollSoon = (): void => {
@@ -287,6 +298,7 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     };
     const cached = pageCache.get(repo, slug);
     if (cached !== undefined) {
+      pageMachine.send({ type: 'CANCEL', repo });
       applyLoadedPage(cached);
       scrollSoon();
       return;
@@ -294,21 +306,14 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     // The current article stays on screen until the new one is ready.
     const endBar = bar.begin();
     try {
-      const res = await fetchWikiPage(repo, slug).then(
-        (value) => ({ ok: true as const, value }),
-        (error: unknown) => ({ ok: false as const, error }),
-      );
-      // A newer page request, or a repo switch, has taken over while this one was in flight.
-      if (seq !== pageSeq || local.repo.trim() !== repo) {
-        return;
-      }
-      if (res.ok) {
-        applyLoadedPage(res.value);
-        scrollSoon();
-      } else {
-        setActiveSlug(previousSlug);
-        toast.error(res.error instanceof Error ? res.error.message : String(res.error));
-      }
+      pageMachine.send({
+        type: 'LOAD',
+        repo,
+        slug,
+        anchor: anchor ?? '',
+        fallbackSlug: previousSlug,
+      });
+      await pageMachine.tryWaitFor((s) => s.status !== 'loading');
     } finally {
       endBar();
     }

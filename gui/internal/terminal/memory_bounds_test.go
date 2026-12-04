@@ -16,14 +16,14 @@ type pipeStubPTY struct {
 	r *io.PipeReader
 }
 
-func (p *pipeStubPTY) Read(b []byte) (int, error)                         { return p.r.Read(b) }
-func (p *pipeStubPTY) Write(b []byte) (int, error)                        { return len(b), nil }
-func (p *pipeStubPTY) Close() error                                       { return p.r.Close() }
-func (p *pipeStubPTY) Name() string                                       { return "stub-pty" }
-func (p *pipeStubPTY) Command(name string, args ...string) *pty.Cmd       { return nil }
+func (p *pipeStubPTY) Read(b []byte) (int, error)                                 { return p.r.Read(b) }
+func (p *pipeStubPTY) Write(b []byte) (int, error)                                { return len(b), nil }
+func (p *pipeStubPTY) Close() error                                               { return p.r.Close() }
+func (p *pipeStubPTY) Name() string                                               { return "stub-pty" }
+func (p *pipeStubPTY) Command(name string, args ...string) *pty.Cmd               { return nil }
 func (p *pipeStubPTY) CommandContext(context.Context, string, ...string) *pty.Cmd { return nil }
-func (p *pipeStubPTY) Resize(int, int) error                              { return nil }
-func (p *pipeStubPTY) Fd() uintptr                                        { return 0 }
+func (p *pipeStubPTY) Resize(int, int) error                                      { return nil }
+func (p *pipeStubPTY) Fd() uintptr                                                { return 0 }
 
 func TestPumpOutputCapsEmittedChunkAndCoalescesBursts(t *testing.T) {
 	pr, pw := io.Pipe()

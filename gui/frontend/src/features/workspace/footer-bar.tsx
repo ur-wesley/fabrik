@@ -377,7 +377,10 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
               useHotkeyPrefs().format('workspace.commandPalette', { emptyAsBlank: true }) !== ''
             }
           >
-            <Kbd variant="inline" hotkey="workspace.commandPalette">
+            <Kbd
+              variant="inline"
+              combo={useHotkeyPrefs().format('workspace.commandPalette', { emptyAsBlank: true })}
+            >
               [{useHotkeyPrefs().format('workspace.commandPalette', { emptyAsBlank: true })}]
             </Kbd>
           </Show>

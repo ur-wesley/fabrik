@@ -371,6 +371,8 @@ const TASK_RUNNER_META: Readonly<Record<string, TaskRunnerMeta>> = {
   dotnet: { label: '.NET', icon: 'i-catppuccin-csharp' },
   maven: { label: 'maven', icon: 'i-catppuccin-java' },
   gradle: { label: 'gradle', icon: 'i-catppuccin-java' },
+  flutter: { label: 'flutter', icon: 'i-catppuccin-flutter' },
+  dart: { label: 'dart', icon: 'i-catppuccin-dart' },
 };
 
 export function resolveTaskRunnerMeta(runner: string): TaskRunnerMeta {

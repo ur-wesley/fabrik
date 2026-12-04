@@ -1,4 +1,4 @@
-import { normalizeRepoPath } from './canvas-project';
+import { normalizeProjectRepoPath } from './canvas-project';
 import { isScreen, type Screen } from '../types/workspace';
 import type { NotificationSource } from '../stores/notification-center-store';
 
@@ -63,7 +63,10 @@ export function navigateToNotificationTarget(
 
   const currentRepo = deps.getCurrentRepo();
   const targetRepo = (target.repoPath ?? '').trim();
-  if (targetRepo !== '' && normalizeRepoPath(targetRepo) !== normalizeRepoPath(currentRepo)) {
+  if (
+    targetRepo !== '' &&
+    normalizeProjectRepoPath(targetRepo) !== normalizeProjectRepoPath(currentRepo)
+  ) {
     deps.setCurrentRepo(targetRepo);
   }
 

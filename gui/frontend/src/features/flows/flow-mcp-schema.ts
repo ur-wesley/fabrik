@@ -1,4 +1,5 @@
 import type { MCPToolResult } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/connectors/models';
+import { isPlainRecord } from '../../lib/record-utils';
 
 export interface SchemaParamHint {
   readonly name: string;
@@ -8,11 +9,7 @@ export interface SchemaParamHint {
   readonly defaultValue?: unknown;
 }
 
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseInputSchema(raw: unknown): Record<string, unknown> | null {
+function parseInputSchema(raw: unknown): Readonly<Record<string, unknown>> | null {
   if (isPlainRecord(raw)) {
     return raw;
   }
@@ -27,7 +24,7 @@ function parseInputSchema(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
-function readSchemaType(propRaw: Record<string, unknown>): string {
+function readSchemaType(propRaw: Readonly<Record<string, unknown>>): string {
   if (typeof propRaw['type'] === 'string') {
     return propRaw['type'];
   }

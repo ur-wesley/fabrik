@@ -1,5 +1,4 @@
 import type { JSX } from 'solid-js';
-import type { HotkeyActionId } from '../../../lib/hotkey-format';
 import type { ButtonVariant } from '../button';
 
 export type ActionBarVariant = 'plain' | 'bar' | 'footer' | 'tray' | 'floating' | 'attached';
@@ -15,7 +14,6 @@ export interface ActionBarItem {
   readonly label: string;
   readonly tooltip?: string;
   readonly shortcut?: string;
-  readonly hotkey?: HotkeyActionId;
   readonly icon?: string;
   readonly iconClass?: string;
   readonly badge?: JSX.Element | string | number;

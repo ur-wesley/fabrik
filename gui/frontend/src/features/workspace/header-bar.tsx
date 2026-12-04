@@ -103,6 +103,7 @@ function NavButton(props: NavButtonProps): JSX.Element {
     'onSelect',
     'onPrefetch',
   ]);
+  const hotkeys = useHotkeyPrefs();
   const count = (): number => local.badge ?? 0;
   const attentionKind = () => local.attention?.kind ?? null;
   const tooltipLabel = (): string => {
@@ -116,7 +117,9 @@ function NavButton(props: NavButtonProps): JSX.Element {
     <IconButton
       icon={local.item.icon}
       label={tooltipLabel()}
-      hotkey={NAV_ACTION_FOR_SCREEN[local.item.id]}
+      shortcut={
+        hotkeys.format(NAV_ACTION_FOR_SCREEN[local.item.id], { emptyAsBlank: true }) || undefined
+      }
       variant="toolbar"
       active={local.active}
       aria-current={local.active ? 'page' : undefined}
@@ -242,14 +245,14 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           <IconButton
             icon="i-mdi-chevron-left"
             label="Navigate back"
-            hotkey="workspace.navBack"
+            shortcut={hotkeys.format('workspace.navBack', { emptyAsBlank: true }) || undefined}
             disabled={!state.canGoBack}
             onClick={() => actions.goBack()}
           />
           <IconButton
             icon="i-mdi-chevron-right"
             label="Navigate forward"
-            hotkey="workspace.navForward"
+            shortcut={hotkeys.format('workspace.navForward', { emptyAsBlank: true }) || undefined}
             disabled={!state.canGoForward}
             onClick={() => actions.goForward()}
           />
@@ -297,7 +300,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           <IconButton
             icon="i-mdi-tray-arrow-down"
             label="Toggle Drop drawer"
-            hotkey="workspace.dropDrawer"
+            shortcut={hotkeys.format('workspace.dropDrawer', { emptyAsBlank: true }) || undefined}
             variant="toolbar"
             active={state.dropDrawerOpen}
             onClick={() => actions.toggleDropDrawer()}
@@ -312,7 +315,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           <IconButton
             icon="i-mdi-plus"
             label="New Idea or Root"
-            hotkey="workspace.newRoot"
+            shortcut={hotkeys.format('workspace.newRoot', { emptyAsBlank: true }) || undefined}
             onClick={() => actions.requestNewRoot()}
           />
           <IconButton

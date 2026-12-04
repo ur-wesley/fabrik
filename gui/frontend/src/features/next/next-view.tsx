@@ -14,7 +14,7 @@ import { TriageList } from './triage-list';
 import { NextPreview } from './next-preview';
 import { useNextController } from './use-next-controller';
 import { splitPaneKey } from '../../core/constants';
-import { Kbd } from '../../components/ui/kbd';
+import { HotkeyKbd } from '../../components/hotkey-kbd';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { Spinner } from '../../components/ui/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
@@ -99,7 +99,7 @@ export function NextView(props: NextViewProps): JSX.Element {
             <span class="i-mdi-source-branch size-8" aria-hidden="true" />
             <p class="text-body">
               Pick a Fabrik repo to triage (
-              <Kbd hotkey="workspace.projectPicker" variant="inline" />
+              <HotkeyKbd hotkey="workspace.projectPicker" variant="inline" />
               ).
             </p>
           </div>

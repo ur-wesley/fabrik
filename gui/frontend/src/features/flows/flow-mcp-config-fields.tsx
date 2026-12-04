@@ -14,12 +14,12 @@ import { Input } from '../../components/ui/input';
 import { Spinner } from '../../components/ui/spinner';
 import { Textarea } from '../../components/ui/textarea';
 import { api } from '../../lib/api';
+import { isPlainRecord } from '../../lib/record-utils';
 import {
   type SchemaParamHint,
   buildSchemaTemplate,
   extractSchemaParams,
   formatMCPResult,
-  isPlainRecord,
 } from './flow-mcp-schema';
 
 export { buildSchemaTemplate, extractSchemaParams, type SchemaParamHint };
@@ -184,7 +184,7 @@ export function FlowMcpConfigFields(props: FlowMcpConfigFieldsProps): JSX.Elemen
     try {
       const parsed: unknown = JSON.parse(local.argsText.trim() === '' ? '{}' : local.argsText);
       if (isPlainRecord(parsed)) {
-        parsedArgs = parsed;
+        parsedArgs = { ...parsed };
       }
     } catch {
       return;

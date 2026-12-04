@@ -1,5 +1,4 @@
 import { Show, splitProps, type JSX } from 'solid-js';
-import type { HotkeyActionId } from '../../../lib/hotkey-format';
 import { cn } from '../../../lib/utils';
 import { Button, splitLayoutClasses, type ButtonVariant } from '../button';
 import { Spinner } from '../spinner';
@@ -11,7 +10,6 @@ export interface ActionBarButtonProps {
   readonly label: string;
   readonly tooltip?: string;
   readonly shortcut?: string;
-  readonly hotkey?: HotkeyActionId;
   readonly icon?: string;
   readonly iconClass?: string;
   readonly badge?: JSX.Element | string | number;
@@ -77,7 +75,6 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
     'label',
     'tooltip',
     'shortcut',
-    'hotkey',
     'icon',
     'iconClass',
     'badge',
@@ -164,7 +161,6 @@ export function ActionBarButton(props: ActionBarButtonProps): JSX.Element {
         <Tooltip
           content={tipText()}
           shortcut={local.shortcut}
-          hotkey={local.hotkey}
           triggerAs="span"
           triggerClass={cn('inline-flex shrink-0', layoutSplit().layout)}
         >

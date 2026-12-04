@@ -10,6 +10,7 @@ import { repoDisplayName } from '../../lib/canvas-project';
 import { repoFileDragAttrs } from '../../lib/launcher';
 import { parentOf } from '../../lib/repo';
 import { cn } from '../../lib/utils';
+import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
 import type { OverviewSubroute } from '../../types/workspace';
 import { OverviewConfigPopover } from './overview-config-popover';
@@ -31,6 +32,7 @@ function wikiIsStale(): boolean {
 
 export function OverviewHero(props: OverviewHeroProps): JSX.Element {
   const [local] = splitProps(props, ['ctrl', 'class']);
+  const hotkeys = useHotkeyPrefs();
   const ov = () => local.ctrl.overview();
   const activeSubroute = (): OverviewSubroute => local.ctrl.state.overviewSubroute ?? 'code';
   const projectName = (): string => ov()?.name || repoDisplayName(local.ctrl.repo());
@@ -112,7 +114,9 @@ export function OverviewHero(props: OverviewHeroProps): JSX.Element {
             <IconButton
               icon="i-mdi-console"
               label="Open Terminal"
-              hotkey="workspace.toggleTerminal"
+              shortcut={
+                hotkeys.format('workspace.toggleTerminal', { emptyAsBlank: true }) || undefined
+              }
               onClick={() => local.ctrl.handleOpenTerminal()}
             />
             <Show when={isLocalEnv()}>

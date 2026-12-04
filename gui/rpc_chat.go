@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
 
@@ -73,6 +74,12 @@ type CanvasChatErrorEvent struct {
 type CanvasChatBoardChangedEvent struct {
 	SessionID string           `json:"session_id"`
 	Event     CanvasPatchEvent `json:"event"`
+}
+
+// CanvasChatArtifactsChangedEvent announces new or revised chat artifacts,
+// so artifact lists can refresh live without waiting for the turn to end.
+type CanvasChatArtifactsChangedEvent struct {
+	SessionID string `json:"session_id"`
 }
 
 // ChatService exposes ACP provider discovery, model listing, and Canvas chat turns over Wails RPC.
@@ -279,7 +286,7 @@ func (s *ChatService) sendStream(
 ) (*CanvasChatSend, error) {
 	sid := strings.TrimSpace(sessionID)
 	boardID, repoPath, title := resolveChatSessionContext(sid)
-	var sawDelegation, sawBoardRefresh bool
+	var sawDelegation, sawBoardRefresh, sawArtifact bool
 	// turnID is the turn the stream belongs to. Every patch carries it, and done or error carry the last one seen.
 	var turnID string
 	out, err := canvasapi.StreamChatWithAttachments(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int, tid string) {
@@ -295,6 +302,9 @@ func (s *ChatService) sendStream(
 		})
 		if isDelegationTool(ev.Tool) {
 			sawDelegation = true
+		}
+		if ev.Artifact != nil {
+			sawArtifact = true
 		}
 		if isHomeExecTool(ev.Tool) && ev.Kind == homeToolEndKind {
 			s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
@@ -332,6 +342,11 @@ func (s *ChatService) sendStream(
 			Event:     CanvasPatchEvent{BoardDirty: true},
 		})
 	}
+	if sawArtifact || out.ArtifactsChanged {
+		s.emit.Emit(CanvasEventChatArtifactsChanged, CanvasChatArtifactsChangedEvent{
+			SessionID: sid,
+		})
+	}
 	s.emit.Emit(CanvasEventChatDone, CanvasChatDoneEvent{
 		SessionID: sid,
 		BoardID:   boardID,
@@ -349,10 +364,20 @@ func (s *ChatService) sendStream(
 func (s *ChatService) Interrupt(sessionID string) error {
 	sid := strings.TrimSpace(sessionID)
 	err := canvasapi.InterruptChat(sid)
+	if isAlreadyCancelledError(err) {
+		// Interrupt is idempotent: Cancel already aborted the session, so there is no live turn left to stop.
+		err = nil
+	}
 	// The interrupt paused the session's queue, so the window has to see it. Emitting after a failed interrupt too
 	// keeps the chips in step with a pause that was already written before the turn's own error surfaced.
 	s.emitQueue(sid, "")
 	return err
+}
+
+// isAlreadyCancelledError reports the providers' "already cancelled" refusal, which an interrupt after Cancel gets
+// because Cancel left the live handle in place. The providers do not export a sentinel for it.
+func isAlreadyCancelledError(err error) bool {
+	return err != nil && strings.HasSuffix(strings.TrimSpace(err.Error()), "already cancelled")
 }
 
 func (s *ChatService) ActiveTurn(sessionID string) (*canvasapi.ActiveChatTurn, error) {
@@ -402,6 +427,34 @@ func (s *ChatService) RecommendQuestion(sessionID, questionJSON string) (*canvas
 
 func (s *ChatService) History(sessionID string, limit int) ([]CanvasChatMessage, error) {
 	return sliceResult(canvasapi.ChatHistory(sessionID, limit))
+}
+
+// ListArtifacts returns a session's recorded chat artifacts, most recently
+// updated first.
+func (s *ChatService) ListArtifacts(sessionID string) ([]CanvasChatArtifact, error) {
+	return sliceResult(canvasapi.ListChatArtifacts(sessionID))
+}
+
+// ReadArtifact reads one session artifact via the session-scoped allowlist:
+// only the exact canonical path recorded in canvas_chat_artifacts for this
+// session can be opened, so artifact ids can never be used for path
+// traversal.
+func (s *ChatService) ReadArtifact(sessionID, artifactID string) (*RepoFileContent, error) {
+	art, err := canvasapi.GetChatArtifact(sessionID, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	return desktop.ReadAllowedArtifactFile(art.AbsPath, art.Path)
+}
+
+// ReadArtifactBinary reads one binary session artifact (images, PDFs) via
+// the same session-scoped allowlist as ReadArtifact.
+func (s *ChatService) ReadArtifactBinary(sessionID, artifactID string) (*RepoBinaryContent, error) {
+	art, err := canvasapi.GetChatArtifact(sessionID, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	return desktop.ReadAllowedArtifactBinaryFile(art.AbsPath, art.Path)
 }
 
 func (s *ChatService) Close(sessionID string) (*CanvasACPSession, error) {

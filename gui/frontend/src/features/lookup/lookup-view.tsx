@@ -6,7 +6,7 @@ import { LookupInspectorSidebar } from './lookup-inspector-sidebar';
 import { LookupResultsBody } from './lookup-results-body';
 import { GraphOpsToolbar, LookupStatusBar } from './lookup-status';
 import { useLookupController } from './use-lookup-controller';
-import { Kbd } from '../../components/ui/kbd';
+import { HotkeyKbd } from '../../components/hotkey-kbd';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
 
@@ -27,15 +27,16 @@ export function LookupView(): JSX.Element {
             class="m-3 py-8"
             hint={
               <>
-                Pick a Fabrik repo (<Kbd hotkey="workspace.projectPicker" variant="inline" />) to
-                explore its code graph.
+                Pick a Fabrik repo (
+                <HotkeyKbd hotkey="workspace.projectPicker" variant="inline" />) to explore its code
+                graph.
               </>
             }
             action={
               <Button size="sm" variant="secondary" onClick={() => ctrl.actions.setPicker(true)}>
                 <span class="i-mdi-folder-open size-4" aria-hidden="true" />
                 <span>
-                  Pick a repo (<Kbd hotkey="workspace.projectPicker" variant="inline" />)
+                  Pick a repo (<HotkeyKbd hotkey="workspace.projectPicker" variant="inline" />)
                 </span>
               </Button>
             }

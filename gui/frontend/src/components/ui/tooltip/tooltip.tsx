@@ -1,7 +1,6 @@
 import { Tooltip as KobalteTooltip } from '@kobalte/core/tooltip';
 import type { ComponentProps, JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import type { HotkeyActionId } from '../../../lib/hotkey-format';
 import { glassSurfaceClass, GlassSurface } from '../glass-surface';
 import { Kbd } from '../kbd';
 import { createTooltipControl } from './tooltip-control';
@@ -31,8 +30,6 @@ export interface TooltipProps {
   readonly content: JSX.Element;
   /** Raw key combo shown after the text, e.g. `Mod+K`. */
   readonly shortcut?: string;
-  /** Hotkey catalog id; shown after the text using the user's effective binding. */
-  readonly hotkey?: HotkeyActionId;
   readonly placement?: TooltipPlacement;
   /** Flip behavior on viewport overflow: `false` disables flipping, `true` flips opposite, or space-delimited fallbacks. */
   readonly flip?: boolean | string;
@@ -93,7 +90,7 @@ function forwardTriggerEvent<T extends HTMLElement, E extends Event>(
  * goes through this component (or a thin wrapper in `ui/action-tooltip`).
  */
 export function Tooltip(props: TooltipProps): JSX.Element {
-  const hasShortcut = (): boolean => props.shortcut !== undefined || props.hotkey !== undefined;
+  const hasShortcut = (): boolean => props.shortcut !== undefined;
   const control = createTooltipControl({
     delayMs: () => props.delay ?? TOOLTIP_OPEN_DELAY_MS,
     disabled: () => props.disabled === true,
@@ -161,7 +158,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
         >
           <span class="min-w-0 break-words">{props.content}</span>
           <Show when={hasShortcut()}>
-            <Kbd variant="inline" combo={props.shortcut} hotkey={props.hotkey} />
+            <Kbd variant="inline" combo={props.shortcut} />
           </Show>
         </KobalteTooltip.Content>
       </KobalteTooltip.Portal>

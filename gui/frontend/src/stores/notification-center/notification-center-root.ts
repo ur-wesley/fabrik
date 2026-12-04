@@ -4,7 +4,7 @@
 
 import { createSignal } from 'solid-js';
 import { api } from '../../lib/api';
-import { normalizeRepoPath } from '../../lib/canvas-project';
+import { normalizeProjectRepoPath } from '../../lib/canvas-project';
 import type { Screen } from '../../types/workspace';
 import { fromCanvasNotification, toBackendInput } from './notification-backend';
 import {
@@ -249,14 +249,14 @@ export function createNotificationCenterRoot(): NotificationCenterStore {
   };
 
   const markSourceRead = (source: NotificationSource, repoPath?: string | null): void => {
-    const repoNorm = normalizeRepoPath(repoPath);
+    const repoNorm = normalizeProjectRepoPath(repoPath);
     let changed = false;
     setItems((prev) =>
       prev.map((item) => {
         if (item.source !== source || item.read) {
           return item;
         }
-        if (repoNorm !== '' && normalizeRepoPath(item.repoPath) !== repoNorm) {
+        if (repoNorm !== '' && normalizeProjectRepoPath(item.repoPath) !== repoNorm) {
           return item;
         }
         changed = true;

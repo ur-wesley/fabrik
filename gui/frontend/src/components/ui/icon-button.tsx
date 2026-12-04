@@ -1,5 +1,4 @@
 import { type JSX, Show, splitProps } from 'solid-js';
-import type { HotkeyActionId } from '../../lib/hotkey-format';
 import { cn } from '../../lib/utils';
 import { useActionBarContext } from './action-bar/action-bar-context';
 import { type TooltipPlacement, type TooltipTriggerAttrs, Tooltip } from './tooltip';
@@ -17,8 +16,6 @@ export interface IconButtonProps extends Omit<
   readonly label: string;
   /** Raw key combo shown in the tooltip, e.g. `Mod+K`. */
   readonly shortcut?: string;
-  /** Hotkey catalog id shown in the tooltip with the user's effective binding. */
-  readonly hotkey?: HotkeyActionId;
   readonly size?: IconButtonSize;
   readonly variant?: IconButtonVariant;
   /** Pressed state for toggles: sets `aria-pressed`; `toolbar` also shows the accent wash. */
@@ -61,7 +58,6 @@ export function IconButton(props: IconButtonProps): JSX.Element {
     'icon',
     'label',
     'shortcut',
-    'hotkey',
     'size',
     'variant',
     'active',
@@ -142,7 +138,6 @@ export function IconButton(props: IconButtonProps): JSX.Element {
           <Tooltip
             content={local.label}
             shortcut={local.shortcut}
-            hotkey={local.hotkey}
             placement={local.placement}
             triggerAs="span"
           >
@@ -153,7 +148,6 @@ export function IconButton(props: IconButtonProps): JSX.Element {
         <Tooltip
           content={local.label}
           shortcut={local.shortcut}
-          hotkey={local.hotkey}
           placement={local.placement}
           triggerAs="button"
           triggerClass={buttonClass()}

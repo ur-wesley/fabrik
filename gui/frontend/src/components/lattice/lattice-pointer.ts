@@ -1,6 +1,6 @@
-export function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((item, idx) => item === b[idx]);
-}
+import { stringArraysEqual } from '../../lib/record-utils';
+
+export { stringArraysEqual };
 
 export function attachWindowPointerSession(
   onMove: (event: PointerEvent) => void,

@@ -46,3 +46,7 @@ export function recordStringArray(
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
 }
+
+export function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, idx) => item === b[idx]);
+}
