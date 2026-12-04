@@ -48,19 +48,19 @@ type CanvasStateOut struct {
 }
 
 type canvasStateIn struct {
-	BoardID         string   `json:"board_id"`
-	FocusIDs        []string `json:"focus_ids,omitempty"` // only these cards and their neighborhood
+	BoardID  string   `json:"board_id"`
+	FocusIDs []string `json:"focus_ids,omitempty"` // only these cards and their neighborhood
 	// Depth hops from focus_ids over edges in both directions; default 2, max 5.
-	Depth           int      `json:"depth,omitempty"`
-	IncludeArchived bool     `json:"include_archived,omitempty"` // archived cards are left out by default
-	Full            bool     `json:"full,omitempty"`             // skip the size budget (may exceed agent limits)
+	Depth           int  `json:"depth,omitempty"`
+	IncludeArchived bool `json:"include_archived,omitempty"` // archived cards are left out by default
+	Full            bool `json:"full,omitempty"`             // skip the size budget (may exceed agent limits)
 }
 
 const (
 	maxCanvasStateChars     = 60000
 	canvasStateDefaultDepth = 2
 	canvasStateMaxDepth     = 5
-	canvasStateFinalNote = "board too large for one snapshot: call canvas_state with focus_ids " +
+	canvasStateFinalNote    = "board too large for one snapshot: call canvas_state with focus_ids " +
 		"(e.g. a feature card id) and depth for full detail"
 )
 

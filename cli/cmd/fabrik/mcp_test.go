@@ -17,4 +17,3 @@ func TestMCPCmdExists(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	assert.Contains(t, buf.String(), "mcp")
 }
-

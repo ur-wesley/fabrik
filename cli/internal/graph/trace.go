@@ -33,9 +33,9 @@ func (d *DB) Trace(ctx context.Context, from, to, via string, opts ReadOpts) (Tr
 		envEdges = append(envEdges, altEdges...)
 	}
 	res := TraceResult{
-		Nodes: outNodes,
-		Edges: edgeTuples(envEdges),
-		Extra: extra,
+		Nodes:  outNodes,
+		Edges:  edgeTuples(envEdges),
+		Extra:  extra,
 		Budget: TrimBudget{Asked: budget, UsedEst: len(outNodes) * 16, Trimmed: false},
 	}
 	d.logRead(ctx, "trace", from+" -> "+to, sinceMS(start), len(outNodes))

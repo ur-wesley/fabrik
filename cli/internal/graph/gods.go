@@ -65,9 +65,9 @@ func (d *DB) Gods(ctx context.Context, top int, opts ReadOpts) (GodsResult, erro
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 	res := GodsResult{
-		Nodes: nodes,
-		Edges: []EdgeTuple{},
-		Extra: GodsExtra{Gods: gods, StaleWarn: d.staleFlag(ctx)},
+		Nodes:  nodes,
+		Edges:  []EdgeTuple{},
+		Extra:  GodsExtra{Gods: gods, StaleWarn: d.staleFlag(ctx)},
 		Budget: TrimBudget{Asked: budget, UsedEst: len(gods) * 8, Trimmed: false},
 	}
 	d.logRead(ctx, "god-nodes", "", sinceMS(start), len(gods))

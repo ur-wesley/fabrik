@@ -166,7 +166,7 @@ func checkType1Gate(ctx context.Context, boardID string) (string, error) {
 		}
 		if rec.SelectedBranchID == nil || strings.TrimSpace(*rec.SelectedBranchID) == "" {
 			return "", fmt.Errorf(
-			"fabrik: type1 decision on thought %s requires a commit (selected branch) before promote", th.ID)
+				"fabrik: type1 decision on thought %s requires a commit (selected branch) before promote", th.ID)
 		}
 		if fallback == "" && strings.TrimSpace(rec.DisagreeAndCommit) != "" {
 			fallback = strings.TrimSpace(rec.DisagreeAndCommit)

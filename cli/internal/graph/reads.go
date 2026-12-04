@@ -336,7 +336,7 @@ func sliceSnippetLines(text string, line, endline int) string {
 }
 
 // edgesAmong returns deduplicated edges whose endpoints both sit in ids
-// (unresolved dst '' edges count when their src is chosen). Sorted by
+// (unresolved dst ” edges count when their src is chosen). Sorted by
 // confidence then endpoint so output is deterministic across runs.
 func (d *DB) edgesAmong(ctx context.Context, ids []string) ([]Edge, error) {
 	inSet := make(map[string]bool, len(ids))

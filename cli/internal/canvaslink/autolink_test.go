@@ -71,7 +71,7 @@ func TestAutoLinkBoard_virtual_strips_and_suggests(t *testing.T) {
 	_, err = canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
 		BranchID: br.ID, Kind: "idea", Title: "A",
 		FileRefsJSON: `["cli/internal/foo.go","not valid","bogus sym"]`,
-		Body:       "see cli/internal/foo.go",
+		Body:         "see cli/internal/foo.go",
 	})
 	require.NoError(t, err)
 	_, err = canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{

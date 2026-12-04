@@ -84,7 +84,7 @@ func TestFreshBuildRepairsLegacyV1(t *testing.T) {
 	require.NoError(t, err)
 	defer closeGraphDB(db)
 	var schema string
-	require.NoError(t, db.sql.QueryRowContext(context.Background(), 
+	require.NoError(t, db.sql.QueryRowContext(context.Background(),
 		`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&schema))
 	assert.Equal(t, "3", schema)
 }
@@ -105,7 +105,7 @@ func TestGreenfieldCreatesV3Tables(t *testing.T) {
 		"process_members", "routes", "query_log",
 	} {
 		var n int
-		require.NoError(t, db.sql.QueryRowContext(context.Background(), 
+		require.NoError(t, db.sql.QueryRowContext(context.Background(),
 			`SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, table).Scan(&n),
 			"table %s must exist", table)
 		assert.Equal(t, 1, n, "table %s must exist", table)

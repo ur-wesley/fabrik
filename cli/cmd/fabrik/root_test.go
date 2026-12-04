@@ -93,4 +93,3 @@ func TestResetDryRunViaCLI(t *testing.T) {
 	// Verify dry-run didn't delete the directory
 	assert.DirExists(t, filepath.Join(repo, ".fabrik"))
 }
-

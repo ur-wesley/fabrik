@@ -311,9 +311,9 @@ func parseSplitListLines(trimmed, fallbackKind string) []SplitPart {
 		title, body, hasSep := strings.Cut(clean, ":")
 		if hasSep && strings.TrimSpace(title) != "" {
 			out = append(out, SplitPart{
-				Kind: fallbackKind,
+				Kind:  fallbackKind,
 				Title: strings.TrimSpace(title),
-				Body: strings.TrimSpace(body),
+				Body:  strings.TrimSpace(body),
 			})
 		} else {
 			out = append(out, SplitPart{Kind: fallbackKind, Title: clean})

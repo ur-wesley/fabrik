@@ -66,12 +66,12 @@ type ShellRTKOptions struct {
 }
 
 type ShellRequest struct {
-	Env     map[string]string        `json:"env"`
-	Vars    map[string]string        `json:"vars"`
-	RTK     *ShellRTKOptions         `json:"rtk,omitempty"`
-	Dir     string                   `json:"dir"`
-	Command string                   `json:"command"`
-	Timeout int                      `json:"timeout_seconds"`
+	Env     map[string]string          `json:"env"`
+	Vars    map[string]string          `json:"vars"`
+	RTK     *ShellRTKOptions           `json:"rtk,omitempty"`
+	Dir     string                     `json:"dir"`
+	Command string                     `json:"command"`
+	Timeout int                        `json:"timeout_seconds"`
 	OnChunk func(stream, chunk string) `json:"-"`
 }
 

@@ -56,7 +56,7 @@ func initLine(t *testing.T, id any) string {
 		"jsonrpc": "2.0", "id": id, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
-			"clientInfo":      map[string]any{"name": "t", "version": "1"},
+			"clientInfo": map[string]any{"name": "t", "version": "1"},
 		},
 	})
 	require.NoError(t, err)

@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ur-wesley/fabrik/cli/langcatalog"
 )
 
 // The page quality gate: an AI-written page needs this many words of prose and this many valid source citations.
@@ -255,19 +257,6 @@ func (c *pageChecker) issues() []string {
 	return issues
 }
 
-// sourceExts are the extensions that make a slash-free name read as a file
-// citation (`main.go`, `go.mod`). Read-only after init.
-//
-//nolint:gochecknoglobals // read-only extension table, intentionally package-level.
-var sourceExts = map[string]bool{
-	".go": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".py": true,
-	".rs": true, ".java": true, ".kt": true, ".rb": true, ".php": true, ".c": true, ".h": true, ".cc": true,
-	".cpp": true, ".hpp": true, ".cs": true, ".swift": true, ".sh": true, ".ps1": true, ".sql": true,
-	".md": true, ".mdx": true, ".json": true, ".yaml": true, ".yml": true, ".toml": true, ".mod": true,
-	".sum": true, ".css": true, ".scss": true, ".html": true, ".vue": true, ".svelte": true, ".proto": true,
-	".xml": true, ".txt": true, ".lock": true, ".mk": true, ".gradle": true, ".tf": true, ".bat": true,
-}
-
 // isPathLike reports whether s looks like a file path citation: no spaces, and either a "/" separator or a
 // known source extension. The host part of `host:port` (`127.0.0.1`, `localhost`) is not a path.
 func isPathLike(s string) bool {
@@ -277,7 +266,7 @@ func isPathLike(s string) bool {
 	if strings.Contains(s, "/") {
 		return true
 	}
-	return sourceExts[strings.ToLower(path.Ext(s))]
+	return langcatalog.IsKnownExtension(path.Ext(s))
 }
 
 // hasEscape reports whether p is absolute or climbs out of root with "..".

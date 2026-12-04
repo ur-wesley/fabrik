@@ -39,12 +39,12 @@ type FeatureSpec struct {
 
 // PromoteSpec is the full Epic -> Features -> Tasks tree.
 type PromoteSpec struct {
-	EpicTitle         string         `json:"epic_title"`
-	EpicBody          string         `json:"epic_body,omitempty"`
-	EpicThoughtID     string         `json:"epic_thought_id,omitempty"`
-	DisagreeAndCommit string         `json:"disagree_and_commit,omitempty"`
-	Features          []FeatureSpec  `json:"features"`
-	DryRun            bool           `json:"dry_run,omitempty"`
+	EpicTitle         string        `json:"epic_title"`
+	EpicBody          string        `json:"epic_body,omitempty"`
+	EpicThoughtID     string        `json:"epic_thought_id,omitempty"`
+	DisagreeAndCommit string        `json:"disagree_and_commit,omitempty"`
+	Features          []FeatureSpec `json:"features"`
+	DryRun            bool          `json:"dry_run,omitempty"`
 }
 
 // PromotedTask is a materialized leaf task.

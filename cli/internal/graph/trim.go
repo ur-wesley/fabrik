@@ -15,9 +15,9 @@ const (
 
 // TrimBudget is the token-budget envelope every read tool returns.
 type TrimBudget struct {
-	Asked    int  `json:"asked"`
-	UsedEst  int  `json:"used_est"`
-	Trimmed  bool `json:"trimmed"`
+	Asked   int  `json:"asked"`
+	UsedEst int  `json:"used_est"`
+	Trimmed bool `json:"trimmed"`
 }
 
 // TrimNode is one candidate row for budget trimming.

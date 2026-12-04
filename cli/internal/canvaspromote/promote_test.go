@@ -183,7 +183,7 @@ func TestPromoteDryRunWritesNothing(t *testing.T) {
 
 	res, err := PromoteBranch(ctx, boardID, winnerID, PromoteSpec{
 		EpicTitle: "Dry epic",
-		Features: []FeatureSpec{{Title: "F1", Tasks: []TaskSpec{{Title: "T1"}, {Title: "T2"}}}},
+		Features:  []FeatureSpec{{Title: "F1", Tasks: []TaskSpec{{Title: "T1"}, {Title: "T2"}}}},
 		DryRun:    true,
 	})
 	require.NoError(t, err)

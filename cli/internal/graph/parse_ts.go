@@ -57,7 +57,7 @@ func extractTSFuncDecl(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extra
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: name, Kind: funcKind(name),
 		Signature: oneLine("function " + name + btText(bt, btField(bt, n, "parameters")) + rtSuffix(rt)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
 	})
 	if b := baseType(rt); b != "" {
 		fe.RetTypes[name] = b
@@ -100,7 +100,7 @@ func extractTSTypeDecl(bt *gts.BoundTree, n *gts.Node, typ string, fe *fileExtra
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: name, Kind: kind,
 		Signature: oneLine(btText(bt, n)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
 	})
 	cx.Class = name
 	return cx
@@ -118,7 +118,7 @@ func extractTSMethodDef(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extr
 		addSymbol(fe, extractedSymbol{
 			Name: q, Short: name, Kind: "method", Parent: parent,
 			Signature: oneLine(q + btText(bt, btField(bt, n, "parameters")) + rtSuffix(rt)),
-			Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
+			Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
 		})
 		if b := baseType(rt); b != "" {
 			fe.RetTypes[q] = b
@@ -144,7 +144,7 @@ func extractTSFieldDef(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extra
 	addSymbol(fe, extractedSymbol{
 		Name: q, Short: name, Kind: "field", Parent: parent,
 		Signature: oneLine(btText(bt, n)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
 	})
 }
 
@@ -172,7 +172,7 @@ func extractTSDeclarator(bt *gts.BoundTree, vd *gts.Node, fe *fileExtract, cx ex
 		addSymbol(fe, extractedSymbol{
 			Name: name, Short: name, Kind: "func",
 			Signature: oneLine("const " + name + " = " + btText(bt, val)),
-			Doc: takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd), ReturnType: qret,
+			Doc:       takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd), ReturnType: qret,
 		})
 		if qret != "" {
 			fe.RetTypes[name] = qret
@@ -183,7 +183,7 @@ func extractTSDeclarator(bt *gts.BoundTree, vd *gts.Node, fe *fileExtract, cx ex
 		addSymbol(fe, extractedSymbol{
 			Name: name, Short: name, Kind: "class",
 			Signature: oneLine("const " + name + " = " + btText(bt, val)),
-			Doc: takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
+			Doc:       takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
 		})
 		cx.Class = name
 	case "new_expression":
@@ -201,13 +201,13 @@ func extractTSDeclarator(bt *gts.BoundTree, vd *gts.Node, fe *fileExtract, cx ex
 		addSymbol(fe, extractedSymbol{
 			Name: name, Short: name, Kind: "var",
 			Signature: oneLine(btText(bt, vd)),
-			Doc: takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
+			Doc:       takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
 		})
 	default:
 		addSymbol(fe, extractedSymbol{
 			Name: name, Short: name, Kind: "var",
 			Signature: oneLine(btText(bt, vd)),
-			Doc: takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
+			Doc:       takeDoc(fe, line1(vd)), Line: line1(vd), EndLine: endLine(vd),
 		})
 	}
 	return cx
@@ -225,7 +225,7 @@ func extractTSAssignment(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx ext
 		addSymbol(fe, extractedSymbol{
 			Name: q, Short: prop, Kind: "field", Parent: cx.Class,
 			Signature: oneLine(btText(bt, n)),
-			Line: line1(n), EndLine: endLine(n),
+			Line:      line1(n), EndLine: endLine(n),
 		})
 	}
 }

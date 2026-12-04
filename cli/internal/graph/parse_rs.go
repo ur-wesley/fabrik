@@ -71,7 +71,7 @@ func extractRustFunc(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extract
 	addSymbol(fe, extractedSymbol{
 		Name: q, Short: name, Kind: kind, Parent: parent,
 		Signature: oneLine("fn " + name + btText(bt, btField(bt, n, "parameters")) + rustRetSuffix(rt)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
 	})
 	if b := baseType(rt); b != "" {
 		fe.RetTypes[q] = b
@@ -91,7 +91,7 @@ func extractRustTypeItem(
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: name, Kind: kind,
 		Signature: oneLine(btText(bt, n)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
 	})
 	if withFields {
 		rustFields(bt, n, fe, name)
@@ -131,7 +131,7 @@ func extractRustImpl(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extract
 			addSymbol(fe, extractedSymbol{
 				Name: q, Short: mname, Kind: "method", Parent: cx.Class,
 				Signature: oneLine("fn " + mname + btText(bt, btField(bt, m, "parameters")) + rustRetSuffix(rt)),
-				Doc: takeDoc(fe, line1(m)), Line: line1(m), EndLine: endLine(m), ReturnType: baseType(rt),
+				Doc:       takeDoc(fe, line1(m)), Line: line1(m), EndLine: endLine(m), ReturnType: baseType(rt),
 			})
 			if b := baseType(rt); b != "" {
 				fe.RetTypes[q] = b

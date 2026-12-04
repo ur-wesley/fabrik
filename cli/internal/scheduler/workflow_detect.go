@@ -222,7 +222,7 @@ func RunGitHygieneCheck(ctx context.Context, repoPath string, node flowcatalog.P
 	repo := strings.TrimSpace(repoPath)
 	if repo == "" || !isGitRepository(ctx, repo) {
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed,
-			Stdout:   "Not a git repository; hygiene check skipped.",
+			Stdout: "Not a git repository; hygiene check skipped.",
 		}, "pass", nil
 	}
 

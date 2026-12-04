@@ -61,10 +61,10 @@ func BuiltinPresets() []PresetDefinition {
 
 func presetLocalCIGate() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-local-ci-gate",
-		Slug:        "local-ci-gate",
-		Title:       "Local Machine CI",
-		Category:    "Machine CI",
+		ID:       "flow-local-ci-gate",
+		Slug:     "local-ci-gate",
+		Title:    "Local Machine CI",
+		Category: "Machine CI",
 		Description: "Auto-detects repo toolchains (Go, Bun/Node, Rust, Python) and runs test, " +
 			"vet/lint, and build gates locally with desktop notifications on pass or fail.",
 		Nodes: []PresetNode{
@@ -76,13 +76,13 @@ func presetLocalCIGate() PresetDefinition {
 				Position:    map[string]float64{"x": 80, "y": 192},
 			},
 			{
-				ID:          "n_gate",
-				Kind:        "control.quality_gate",
-				Title:       "Auto-Detect Stack Gates",
+				ID:    "n_gate",
+				Kind:  "control.quality_gate",
+				Title: "Auto-Detect Stack Gates",
 				Description: "Detects Go, Bun/Node, Rust, Python, or Taskfile/Makefile targets and runs " +
 					"test, lint, and build checks locally.",
-				Position:    map[string]float64{"x": 384, "y": 192},
-				Config:      map[string]any{"auto_detect": true, "profile": "full", "max_retries": 0},
+				Position: map[string]float64{"x": 384, "y": 192},
+				Config:   map[string]any{"auto_detect": true, "profile": "full", "max_retries": 0},
 			},
 			{
 				ID:          "n_notify_pass",
@@ -119,10 +119,10 @@ func presetLocalCIGate() PresetDefinition {
 
 func presetPrePushHygiene() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-pre-push-hygiene",
-		Slug:        "pre-push-hygiene",
-		Title:       "Pre-Push Diff & Hygiene Gate",
-		Category:    "Git & Hygiene",
+		ID:       "flow-pre-push-hygiene",
+		Slug:     "pre-push-hygiene",
+		Title:    "Pre-Push Diff & Hygiene Gate",
+		Category: "Git & Hygiene",
 		Description: "Scans working tree and untracked files for conflict markers, large binaries, " +
 			"and leaked secrets, then runs fast local tests before you push.",
 		Nodes: []PresetNode{
@@ -135,13 +135,13 @@ func presetPrePushHygiene() PresetDefinition {
 				Config:      map[string]any{"events": []string{"pre-push"}, "blocking": true},
 			},
 			{
-				ID:          "n_hygiene",
-				Kind:        "control.quality_gate",
-				Title:       "Git Hygiene Scan",
+				ID:    "n_hygiene",
+				Kind:  "control.quality_gate",
+				Title: "Git Hygiene Scan",
 				Description: "Checks tracked diff and untracked files for merge conflict markers, " +
 					"oversized files (>5MB), and secret key patterns.",
-				Position:    map[string]float64{"x": 384, "y": 192},
-				Config:      map[string]any{"mode": "git_hygiene", "max_retries": 0},
+				Position: map[string]float64{"x": 384, "y": 192},
+				Config:   map[string]any{"mode": "git_hygiene", "max_retries": 0},
 			},
 			{
 				ID:          "n_fast_tests",
@@ -183,10 +183,10 @@ func presetPrePushHygiene() PresetDefinition {
 
 func presetWorktreeCleanCI() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-worktree-clean-ci",
-		Slug:        "worktree-clean-ci",
-		Title:       "Isolated Worktree Clean CI",
-		Category:    "Machine CI",
+		ID:       "flow-worktree-clean-ci",
+		Slug:     "worktree-clean-ci",
+		Title:    "Isolated Worktree Clean CI",
+		Category: "Machine CI",
 		Description: "Checks out HEAD into a temporary isolated git worktree so your dirty working tree stays " +
 			"untouched, runs full CI gates, and cleans up.",
 		Nodes: []PresetNode{
@@ -198,13 +198,13 @@ func presetWorktreeCleanCI() PresetDefinition {
 				Position:    map[string]float64{"x": 80, "y": 192},
 			},
 			{
-				ID:          "n_wt_create",
-				Kind:        "fabrik.git_worktree",
-				Title:       "Create Clean Worktree",
+				ID:    "n_wt_create",
+				Kind:  "fabrik.git_worktree",
+				Title: "Create Clean Worktree",
 				Description: "Creates an isolated git worktree from HEAD under .fabrik/worktrees/ and switches " +
 					"downstream execution to it.",
-				Position:    map[string]float64{"x": 368, "y": 192},
-				Config:      map[string]any{"op": "create", "ref": "HEAD"},
+				Position: map[string]float64{"x": 368, "y": 192},
+				Config:   map[string]any{"op": "create", "ref": "HEAD"},
 			},
 			{
 				ID:          "n_gate",
@@ -246,10 +246,10 @@ func presetWorktreeCleanCI() PresetDefinition {
 
 func presetAITDDAutoHeal() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-ai-tdd-auto-heal",
-		Slug:        "ai-tdd-auto-heal",
-		Title:       "TDD Build + AI Auto-Heal",
-		Category:    "AI + CI",
+		ID:       "flow-ai-tdd-auto-heal",
+		Slug:     "ai-tdd-auto-heal",
+		Title:    "TDD Build + AI Auto-Heal",
+		Category: "AI + CI",
 		Description: "Loads code graph context, claims the issue, runs Builder (TDD) via ACP, executes " +
 			"auto-detected CI gates, and heals up to 3 times on failure before closing.",
 		Nodes: []PresetNode{
@@ -277,14 +277,14 @@ func presetAITDDAutoHeal() PresetDefinition {
 				Config:      map[string]any{"op": "claim"},
 			},
 			{
-				ID:          "n_builder",
-				Kind:        "subagent.builder",
-				Title:       "Builder (TDD + Ponytail)",
+				ID:    "n_builder",
+				Kind:  "subagent.builder",
+				Title: "Builder (TDD + Ponytail)",
 				Description: "Invokes the Builder ACP subagent with TDD and Ponytail skills to write tests first " +
 					"and implement minimal changes.",
-				Position:    map[string]float64{"x": 944, "y": 176},
-				Provider:    "default",
-				Skills:      []string{"tdd", "ponytail", "guardrails"},
+				Position: map[string]float64{"x": 944, "y": 176},
+				Provider: "default",
+				Skills:   []string{"tdd", "ponytail", "guardrails"},
 			},
 			{
 				ID:          "n_gate",
@@ -326,10 +326,10 @@ func presetAITDDAutoHeal() PresetDefinition {
 
 func presetParallel360Audit() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-parallel-360-audit",
-		Slug:        "parallel-360-audit",
-		Title:       "Parallel 360° Code & Security Audit",
-		Category:    "Review",
+		ID:       "flow-parallel-360-audit",
+		Slug:     "parallel-360-audit",
+		Title:    "Parallel 360° Code & Security Audit",
+		Category: "Review",
 		Description: "Fans out working-tree git diff concurrently to Reviewer, Security, and Style-Smells " +
 			"ACP subagents and merges their findings into one summary.",
 		Nodes: []PresetNode{
@@ -398,10 +398,10 @@ func presetParallel360Audit() PresetDefinition {
 
 func presetSandboxCIVerify() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-sandbox-ci-verify",
-		Slug:        "sandbox-ci-verify",
-		Title:       "Offline Sandbox CI Verify",
-		Category:    "Sandbox",
+		ID:       "flow-sandbox-ci-verify",
+		Slug:     "sandbox-ci-verify",
+		Title:    "Offline Sandbox CI Verify",
+		Category: "Sandbox",
 		Description: "Mounts repo files into an offline WebAssembly Alpine Linux sandbox (GUI required, " +
 			"network disabled) and verifies repo hygiene and project layout.",
 		Nodes: []PresetNode{
@@ -413,12 +413,12 @@ func presetSandboxCIVerify() PresetDefinition {
 				Position:    map[string]float64{"x": 80, "y": 192},
 			},
 			{
-				ID:          "n_sandbox",
-				Kind:        "sandbox.unkernel",
-				Title:       "Offline Alpine Repo Check",
+				ID:    "n_sandbox",
+				Kind:  "sandbox.unkernel",
+				Title: "Offline Alpine Repo Check",
 				Description: "Runs deterministic repo structure and conflict-marker verification inside an " +
 					"offline WebAssembly Linux sandbox.",
-				Position:    map[string]float64{"x": 400, "y": 192},
+				Position: map[string]float64{"x": 400, "y": 192},
 				Config: map[string]any{
 					"distro":     "alpine",
 					"memory_mib": 512,
@@ -449,10 +449,10 @@ func presetSandboxCIVerify() PresetDefinition {
 
 func presetAutoWiki() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-auto-wiki",
-		Slug:        "auto-wiki",
-		Title:       "Auto-Wiki & GitBook Sync",
-		Category:    "Documentation",
+		ID:       "flow-auto-wiki",
+		Slug:     "auto-wiki",
+		Title:    "Auto-Wiki & GitBook Sync",
+		Category: "Documentation",
 		Description: "Refreshes the code graph, builds incremental wiki/GitBook-style pages, llms.txt, and " +
 			"fuzzy search index, and notifies on completion.",
 		Nodes: []PresetNode{
@@ -472,13 +472,13 @@ func presetAutoWiki() PresetDefinition {
 				Config:      map[string]any{"query": "architecture entrypoints", "budget": 4000},
 			},
 			{
-				ID:          "n_wiki",
-				Kind:        "fabrik.wiki_ops",
-				Title:       "Build Wiki & GitBook Site",
+				ID:    "n_wiki",
+				Kind:  "fabrik.wiki_ops",
+				Title: "Build Wiki & GitBook Site",
 				Description: "Generates incremental markdown pages, llms.txt, manifest.json, fuzzy FTS wiki.db, " +
 					"and static GitBook site.",
-				Position:    map[string]float64{"x": 672, "y": 192},
-				Config:      map[string]any{"op": "build", "mode": "deterministic", "site": true},
+				Position: map[string]float64{"x": 672, "y": 192},
+				Config:   map[string]any{"op": "build", "mode": "deterministic", "site": true},
 			},
 			{
 				ID:          "n_notify",

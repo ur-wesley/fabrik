@@ -42,4 +42,3 @@ func shouldSkipStaticSeed(rel string) bool {
 		return false
 	}
 }
-

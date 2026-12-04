@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
+
 func setupGraphRepo(t *testing.T) string {
 	dir := t.TempDir()
 	src := filepath.Join("testdata", "callgraph")

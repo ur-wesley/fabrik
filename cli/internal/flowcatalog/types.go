@@ -9,12 +9,12 @@ type CatalogResponse struct {
 }
 
 type CatalogAgent struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Category    string `json:"category"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Category      string `json:"category"`
 	ExecutionLane string `json:"execution_lane"`
-	Description string `json:"description"`
-	Icon        string `json:"icon"`
+	Description   string `json:"description"`
+	Icon          string `json:"icon"`
 }
 
 type CatalogSkill struct {

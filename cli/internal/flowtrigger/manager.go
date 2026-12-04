@@ -246,12 +246,12 @@ func (m *Manager) loadDefinitions(ctx context.Context, startWatchers bool) error
 	}
 
 	var (
-		crons      []cronArm
-		gitHooks   []gitHookArm
-		webhooks   []WebhookSpec
-		fabEvents  []fabrikEventArm
-		watches    []FileWatchSpec
-		armed      []ArmedTriggerInfo
+		crons     []cronArm
+		gitHooks  []gitHookArm
+		webhooks  []WebhookSpec
+		fabEvents []fabrikEventArm
+		watches   []FileWatchSpec
+		armed     []ArmedTriggerInfo
 	)
 	now := time.Now()
 	for _, wf := range wfs {
@@ -353,27 +353,27 @@ func buildCronArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo str
 		nextStr = nxt.Format(time.RFC3339)
 	}
 	return cronArm{
-			workflowID:   wf.ID,
-			workflowSlug: wf.Slug,
-			workflowName: wf.Title,
-			nodeID:       node.ID,
-			repoPath:     repo,
-			expr:         expr,
-			timezone:     tz,
-			skipIfDirty:  cfgBoolVal(node.Config, "skip_if_dirty"),
-			spec:         spec,
-			loc:          loc,
-			nextFire:     nxt,
-		}, ArmedTriggerInfo{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			WorkflowName: wf.Title,
-			NodeID:       node.ID,
-			Kind:         node.Kind,
-			RepoPath:     repo,
-			Summary:      "cron: " + expr,
-			NextRunAt:    nextStr,
-		}, true
+		workflowID:   wf.ID,
+		workflowSlug: wf.Slug,
+		workflowName: wf.Title,
+		nodeID:       node.ID,
+		repoPath:     repo,
+		expr:         expr,
+		timezone:     tz,
+		skipIfDirty:  cfgBoolVal(node.Config, "skip_if_dirty"),
+		spec:         spec,
+		loc:          loc,
+		nextFire:     nxt,
+	}, ArmedTriggerInfo{
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		WorkflowName: wf.Title,
+		NodeID:       node.ID,
+		Kind:         node.Kind,
+		RepoPath:     repo,
+		Summary:      "cron: " + expr,
+		NextRunAt:    nextStr,
+	}, true
 }
 
 func buildWatchArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (FileWatchSpec, ArmedTriggerInfo) {
@@ -386,23 +386,23 @@ func buildWatchArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo st
 		summary = "watch: " + strings.Join(paths, ", ")
 	}
 	return FileWatchSpec{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			NodeID:       node.ID,
-			RepoPath:     repo,
-			Paths:        paths,
-			Ignore:       ignore,
-			Events:       events,
-			DebounceMs:   debounce,
-		}, ArmedTriggerInfo{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			WorkflowName: wf.Title,
-			NodeID:       node.ID,
-			Kind:         node.Kind,
-			RepoPath:     repo,
-			Summary:      summary,
-		}
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		NodeID:       node.ID,
+		RepoPath:     repo,
+		Paths:        paths,
+		Ignore:       ignore,
+		Events:       events,
+		DebounceMs:   debounce,
+	}, ArmedTriggerInfo{
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		WorkflowName: wf.Title,
+		NodeID:       node.ID,
+		Kind:         node.Kind,
+		RepoPath:     repo,
+		Summary:      summary,
+	}
 }
 
 func buildGitHookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (gitHookArm, ArmedTriggerInfo) {
@@ -412,48 +412,48 @@ func buildGitHookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo 
 	}
 	blocking := cfgBoolVal(node.Config, "blocking")
 	return gitHookArm{
-			workflowID:     wf.ID,
-			workflowSlug:   wf.Slug,
-			workflowName:   wf.Title,
-			nodeID:         node.ID,
-			repoPath:       repo,
-			events:         events,
-			branches:       cfgStrSlice(node.Config, "branches"),
-			branchesIgnore: cfgStrSlice(node.Config, "branches_ignore"),
-			paths:          cfgStrSlice(node.Config, "paths"),
-			pathsIgnore:    cfgStrSlice(node.Config, "paths_ignore"),
-			blocking:       blocking,
-		}, ArmedTriggerInfo{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			WorkflowName: wf.Title,
-			NodeID:       node.ID,
-			Kind:         node.Kind,
-			RepoPath:     repo,
-			Summary:      strings.Join(events, ", "),
-		}
+		workflowID:     wf.ID,
+		workflowSlug:   wf.Slug,
+		workflowName:   wf.Title,
+		nodeID:         node.ID,
+		repoPath:       repo,
+		events:         events,
+		branches:       cfgStrSlice(node.Config, "branches"),
+		branchesIgnore: cfgStrSlice(node.Config, "branches_ignore"),
+		paths:          cfgStrSlice(node.Config, "paths"),
+		pathsIgnore:    cfgStrSlice(node.Config, "paths_ignore"),
+		blocking:       blocking,
+	}, ArmedTriggerInfo{
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		WorkflowName: wf.Title,
+		NodeID:       node.ID,
+		Kind:         node.Kind,
+		RepoPath:     repo,
+		Summary:      strings.Join(events, ", "),
+	}
 }
 
 func buildWebhookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (WebhookSpec, ArmedTriggerInfo) {
 	p := normalizeWebhookPath(cfgStr(node.Config, "path"), wf.Slug)
 	methods := cfgStrSlice(node.Config, "methods")
 	return WebhookSpec{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			NodeID:       node.ID,
-			RepoPath:     repo,
-			Path:         p,
-			Secret:       cfgStr(node.Config, "secret"),
-			Methods:      methods,
-		}, ArmedTriggerInfo{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			WorkflowName: wf.Title,
-			NodeID:       node.ID,
-			Kind:         node.Kind,
-			RepoPath:     repo,
-			Summary:      p,
-		}
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		NodeID:       node.ID,
+		RepoPath:     repo,
+		Path:         p,
+		Secret:       cfgStr(node.Config, "secret"),
+		Methods:      methods,
+	}, ArmedTriggerInfo{
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		WorkflowName: wf.Title,
+		NodeID:       node.ID,
+		Kind:         node.Kind,
+		RepoPath:     repo,
+		Summary:      p,
+	}
 }
 
 func buildFabrikEventArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (fabrikEventArm, ArmedTriggerInfo) {
@@ -471,25 +471,25 @@ func buildFabrikEventArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, r
 	maxPrio := cfgIntVal(node.Config, "max_priority", 4)
 	_, hasMaxPrio := node.Config["max_priority"]
 	return fabrikEventArm{
-			workflowID:   wf.ID,
-			workflowSlug: wf.Slug,
-			workflowName: wf.Title,
-			nodeID:       node.ID,
-			repoPath:     repo,
-			events:       events,
-			issueKind:    cfgStr(node.Config, "issue_kind"),
-			maxPriority:  maxPrio,
-			hasMaxPrio:   hasMaxPrio,
-			boardID:      cfgStr(node.Config, "board_id"),
-		}, ArmedTriggerInfo{
-			WorkflowID:   wf.ID,
-			WorkflowSlug: wf.Slug,
-			WorkflowName: wf.Title,
-			NodeID:       node.ID,
-			Kind:         node.Kind,
-			RepoPath:     repo,
-			Summary:      strings.Join(events, ", "),
-		}
+		workflowID:   wf.ID,
+		workflowSlug: wf.Slug,
+		workflowName: wf.Title,
+		nodeID:       node.ID,
+		repoPath:     repo,
+		events:       events,
+		issueKind:    cfgStr(node.Config, "issue_kind"),
+		maxPriority:  maxPrio,
+		hasMaxPrio:   hasMaxPrio,
+		boardID:      cfgStr(node.Config, "board_id"),
+	}, ArmedTriggerInfo{
+		WorkflowID:   wf.ID,
+		WorkflowSlug: wf.Slug,
+		WorkflowName: wf.Title,
+		NodeID:       node.ID,
+		Kind:         node.Kind,
+		RepoPath:     repo,
+		Summary:      strings.Join(events, ", "),
+	}
 }
 
 func (m *Manager) Status(ctx context.Context, repoPath string) TriggerStatus {

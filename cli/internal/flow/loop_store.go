@@ -15,4 +15,3 @@ type LoopStore interface {
 
 // LoopIssueSummary/LoopStore are injected through Deps.OpenStore so packages do
 // not rely on package-level init() globals.
-

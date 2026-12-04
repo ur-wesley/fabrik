@@ -20,7 +20,7 @@ import (
 )
 
 type ExitError struct {
-	Msg string
+	Msg  string
 	Code int
 	// Msg overrides the default stderr text. Empty keeps the legacy
 	// "store not ready" message used by `fabrik check`.
@@ -34,10 +34,10 @@ func (e *ExitError) Error() string {
 }
 
 type RepoResult struct {
-	IssuesStore  string `json:"issues_store"`
-	IssuesPath   string `json:"issues_path"`
-	Graph        string `json:"graph"`
-	GraphPath    string `json:"graph_path"`
+	IssuesStore string `json:"issues_store"`
+	IssuesPath  string `json:"issues_path"`
+	Graph       string `json:"graph"`
+	GraphPath   string `json:"graph_path"`
 	// Memory stats are text-output only (spec v2/check.md: repo JSON has
 	// issues/graph only; mem check JSON is separate). json:"-" keeps
 	// PrintJSONTo output unchanged.

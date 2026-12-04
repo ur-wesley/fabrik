@@ -18,14 +18,16 @@ func closeQuiet(c io.Closer) {
 	}
 }
 
+// reportf writes one formatted human line.
+//
 //nolint:errcheck // best-effort CLI output; write failures have no handler.
-//reportf writes one formatted human line.
 func reportf(out io.Writer, format string, args ...any) {
 	fmt.Fprintf(out, format, args...)
 }
 
+// reportln writes one human line.
+//
 //nolint:errcheck // best-effort CLI output; write failures have no handler.
-//reportln writes one human line.
 func reportln(out io.Writer, s string) {
 	fmt.Fprintln(out, s)
 }

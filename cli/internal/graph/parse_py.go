@@ -55,7 +55,7 @@ func addPyFuncSymbol(
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: lastSeg(name), Kind: kind, Parent: parent,
 		Signature: oneLine("def " + lastSeg(name) + btText(bt, btField(bt, n, "parameters")) + pyRetSuffix(rt)),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n), ReturnType: baseType(rt),
 	})
 	if b := baseType(rt); b != "" {
 		fe.RetTypes[name] = b
@@ -87,7 +87,7 @@ func extractPyClass(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractC
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: name, Kind: "class",
 		Signature: oneLine("class " + name + btText(bt, btField(bt, n, "superclasses"))),
-		Doc: takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
+		Doc:       takeDoc(fe, line1(n)), Line: line1(n), EndLine: endLine(n),
 	})
 	extractPySupers(bt, n, fe, name)
 	cx.Class = name
@@ -146,7 +146,7 @@ func bindPyRoutes(fe *fileExtract, before, line int) {
 		addSymbol(fe, extractedSymbol{
 			Name: handler.Name + "@route", Short: handler.Short + "@route", Kind: "route",
 			Signature: oneLine(fe.Routes[i].Method + " " + fe.Routes[i].Pattern),
-			Line: line, EndLine: line,
+			Line:      line, EndLine: line,
 		})
 		fe.Refs = append(fe.Refs, extractedRef{From: handler.Name + "@route", To: handler.Name, Line: line})
 	}
@@ -243,7 +243,7 @@ func pyAssignment(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, cx extractCtx
 			addSymbol(fe, extractedSymbol{
 				Name: q, Short: attr, Kind: "field", Parent: cx.Class,
 				Signature: oneLine(btText(bt, n)),
-				Line: line1(n), EndLine: endLine(n),
+				Line:      line1(n), EndLine: endLine(n),
 			})
 			fe.Struct = append(fe.Struct, extractedEdge{From: cx.Class, To: q, Kind: "member", Line: line1(n)})
 			if cx.Func != "" && cx.Func != q {
@@ -411,7 +411,7 @@ func pyImport(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, isFrom bool) {
 				full = modTxt + "." + nm
 			}
 			fe.Imports = append(fe.Imports, extractedImport{
-				Raw: "from " + dots(relLevel) + modTxt + " import " + nm,
+				Raw:  "from " + dots(relLevel) + modTxt + " import " + nm,
 				Path: full, Alias: nm, Orig: nm, Kind: kind, RelLevel: relLevel,
 			})
 		case "aliased_import":
@@ -422,7 +422,7 @@ func pyImport(bt *gts.BoundTree, n *gts.Node, fe *fileExtract, isFrom bool) {
 				full = modTxt + "." + path
 			}
 			fe.Imports = append(fe.Imports, extractedImport{
-				Raw: "from " + dots(relLevel) + modTxt + " import " + path,
+				Raw:  "from " + dots(relLevel) + modTxt + " import " + path,
 				Path: full, Alias: alias, Orig: path, Kind: kind, RelLevel: relLevel,
 			})
 		case "wildcard_import":

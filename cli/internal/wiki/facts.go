@@ -314,6 +314,9 @@ func discoverKeyFiles(repoRoot string) []string {
 		"README.md", "AGENTS.md", "CLAUDE.md", "DESIGN.md", "PLAYBOOK.md",
 		"package.json", "go.mod", "Cargo.toml", "pyproject.toml", "mise.toml",
 		"Makefile", "Taskfile.yml", "Taskfile.yaml", "justfile",
+		"pubspec.yaml", "Package.swift", "mix.exs", "build.zig", "composer.json",
+		"Gemfile", "pom.xml", "build.gradle.kts", "build.gradle", "CMakeLists.txt",
+		"deno.json",
 		".fabrik/config.yaml",
 	}
 	var out []string

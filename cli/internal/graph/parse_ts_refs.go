@@ -108,7 +108,7 @@ func tsClassMembers(bt *gts.BoundTree, cls *gts.Node, fe *fileExtract, name stri
 	addSymbol(fe, extractedSymbol{
 		Name: name, Short: name, Kind: "class",
 		Signature: oneLine(btText(bt, cls)),
-		Doc: takeDoc(fe, line1(cls)), Line: line1(cls), EndLine: endLine(cls),
+		Doc:       takeDoc(fe, line1(cls)), Line: line1(cls), EndLine: endLine(cls),
 	})
 	if body == nil {
 		return
@@ -145,7 +145,7 @@ func tsClassMethod(bt *gts.BoundTree, m *gts.Node, fe *fileExtract, className st
 	addSymbol(fe, extractedSymbol{
 		Name: q, Short: mname, Kind: "method", Parent: className,
 		Signature: oneLine(mname + btText(bt, btField(bt, m, "parameters")) + rtSuffix(rt)),
-		Doc: takeDoc(fe, line1(m)), Line: line1(m), EndLine: endLine(m), ReturnType: baseType(rt),
+		Doc:       takeDoc(fe, line1(m)), Line: line1(m), EndLine: endLine(m), ReturnType: baseType(rt),
 	})
 	if b := baseType(rt); b != "" {
 		fe.RetTypes[q] = b

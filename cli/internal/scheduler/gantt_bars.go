@@ -56,7 +56,7 @@ func (gd *ganttData) appendExecutedBars() time.Time {
 			StartAt: formatTimeUTC(stTime), EndAt: formatTimeUTC(enTime), DurationSec: durSec,
 			IsLive: isLive, IsMilestone: isMilestone, DurationSource: durSrc,
 			TokensIn: j.TokensIn, TokensOut: j.TokensOut, ErrorText: j.ErrorText,
-			HasDiff: strings.TrimSpace(j.DiffText) != "",
+			HasDiff:        strings.TrimSpace(j.DiffText) != "",
 			DependsOnJobID: strings.TrimSpace(j.DependsOnJobID), Archived: isArchived,
 		}
 		gd.bars = append(gd.bars, bar)
