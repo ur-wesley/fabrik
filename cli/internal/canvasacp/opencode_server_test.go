@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -352,4 +353,58 @@ func TestHandleOpenCodeSSEAsyncSubagent(t *testing.T) {
 
 func TestExtractAsyncChildSessionID(t *testing.T) {
 	assert.Equal(t, "ses_abc", extractAsyncChildSessionID("background (sessionID: ses_abc)"))
+}
+
+func TestOpenCodeAccessModeAndTimeoutOptions(t *testing.T) {
+	roArgs := openCodeRunArgsWithOptions(SessionHandle{
+		BoardID: "b1", Model: "m1", Agent: "canvas", AccessMode: "read-only",
+	}, AdapterOptions{}, "inspect")
+	assert.NotContains(t, roArgs, "--auto")
+	assert.Contains(t, roArgs, "discuss")
+
+	askArgs := openCodeRunArgsWithOptions(SessionHandle{
+		BoardID: "b1", Model: "m1", Agent: "build", AccessMode: "ask",
+	}, AdapterOptions{}, "edit")
+	assert.NotContains(t, askArgs, "--auto")
+
+	fullArgs := openCodeRunArgsWithOptions(SessionHandle{
+		BoardID: "b1", Model: "m1", Agent: "build", AccessMode: "full",
+	}, AdapterOptions{}, "edit")
+	assert.Contains(t, fullArgs, "--auto")
+
+	assert.Equal(t, 42*time.Second, sendTimeoutForWithOptions("canvas", AdapterOptions{TimeoutSeconds: 42}))
+	assert.Equal(t, agentSendTimeout, sendTimeoutForWithOptions("canvas", AdapterOptions{}))
+}
+
+func TestOpenCodeSSEParentIdleGraceTimeoutExitsCleanly(t *testing.T) {
+	prevGrace := openCodeAsyncParentGrace
+	openCodeAsyncParentGrace = 40 * time.Millisecond
+	t.Cleanup(func() { openCodeAsyncParentGrace = prevGrace })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			writeStubResponse(t, w, "data: {\"type\":\"session.tool.input.started\",\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"name\":\"subagent\"}}\n\n")
+			writeStubResponse(t, w, "data: {\"type\":\"session.tool.success\",\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"output\":\"sessionID: ses_kid\"}}\n\n")
+			writeStubResponse(t, w, "data: {\"type\":\"session.created\",\"data\":{\"sessionID\":\"ses_kid\",\"parentID\":\"parent\"}}\n\n")
+			writeStubResponse(t, w, "data: {\"type\":\"session.idle\",\"data\":{\"sessionID\":\"ses_kid\"}}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			// Keep connection open silently to simulate parent never emitting another idle event.
+			<-r.Context().Done()
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompt"):
+			w.Header().Set("Content-Type", "application/json")
+			writeStubResponse(t, w, `{"data":{"id":"m1"}}`)
+		}
+	}))
+	defer srv.Close()
+
+	c := newOpenCodeServerClient(srv.URL, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := c.sendPromptAndStream(ctx, "parent", "hello", false, func(PatchEvent) error { return nil })
+	require.NoError(t, err)
 }

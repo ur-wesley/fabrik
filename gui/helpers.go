@@ -22,6 +22,7 @@ const (
 	CanvasEventChatError          = "canvas-chat-error"
 	CanvasEventChatBoardChanged   = "canvas-board-changed"
 	CanvasEventChatSessionCreated = "canvas-chat-session-created"
+	CanvasEventChatQueue          = "canvas-chat-queue"
 	CanvasEventDropUpdated        = "canvas-drop-updated"
 	CanvasEventQueueUpdated       = "canvas-queue-updated"
 	CanvasEventQueueStream        = "canvas-queue-stream"
@@ -149,6 +150,7 @@ type (
 	CanvasDecision             = canvasapi.DecisionRecord
 	CanvasDecisionInput        = canvasapi.DecisionInput
 	CanvasACPSession           = canvasapi.ACPSession
+	CanvasChatQueueItem        = canvasapi.ChatQueueItem
 	CanvasChatMessage          = canvasapi.ChatMessage
 	CanvasModel                = canvasapi.ModelInfo
 	CanvasPatchEvent           = canvasapi.PatchEvent

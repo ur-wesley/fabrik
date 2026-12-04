@@ -562,6 +562,19 @@ func scanLinesCRLF(data []byte, atEOF bool) (advance int, token []byte, err erro
 	return 0, nil, nil
 }
 
+const (
+	maxLauncherLogLineBytes  = 16 * 1024
+	launcherLogBatchMaxBytes = 32 * 1024
+	launcherLogBatchInterval = 50 * time.Millisecond
+)
+
+func truncateLauncherLogLine(line string) string {
+	if len(line) <= maxLauncherLogLineBytes {
+		return line
+	}
+	return line[:maxLauncherLogLineBytes] + "… [truncated]"
+}
+
 func (m *Manager) pipeStream(
 	wg *sync.WaitGroup,
 	r io.Reader,
@@ -570,17 +583,70 @@ func (m *Manager) pipeStream(
 	sink func(LogEvent),
 ) {
 	defer wg.Done()
-	scanner := bufio.NewScanner(r)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 512*1024)
-	scanner.Split(scanLinesCRLF)
-	for scanner.Scan() {
-		decoded := decodeCapturedBytes(scanner.Bytes())
-		cleaned, hadEscape := stripANSIAndControl(decoded)
-		if hadEscape && strings.TrimSpace(cleaned) == "" {
-			continue
+	lineCh := make(chan string, 64)
+	go func() {
+		defer close(lineCh)
+		scanner := bufio.NewScanner(r)
+		buf := make([]byte, 0, 64*1024)
+		scanner.Buffer(buf, 512*1024)
+		scanner.Split(scanLinesCRLF)
+		for scanner.Scan() {
+			decoded := decodeCapturedBytes(scanner.Bytes())
+			cleaned, hadEscape := stripANSIAndControl(decoded)
+			if hadEscape && strings.TrimSpace(cleaned) == "" {
+				continue
+			}
+			lineCh <- truncateLauncherLogLine(cleaned)
 		}
-		m.emitLog(level, req, cleaned, sink)
+	}()
+
+	ticker := time.NewTicker(launcherLogBatchInterval)
+	defer ticker.Stop()
+
+	var batch strings.Builder
+	dropped := 0
+	flush := func() {
+		if batch.Len() == 0 && dropped == 0 {
+			return
+		}
+		if dropped > 0 {
+			if batch.Len() > 0 {
+				batch.WriteByte('\n')
+			}
+			fmt.Fprintf(&batch, "[truncated %d lines during log burst]", dropped)
+			dropped = 0
+		}
+		msg := batch.String()
+		batch.Reset()
+		m.emitLog(level, req, msg, sink)
+	}
+
+	for {
+		select {
+		case line, ok := <-lineCh:
+			if !ok {
+				flush()
+				return
+			}
+			addLen := len(line)
+			if batch.Len() > 0 {
+				addLen++
+			}
+			if batch.Len()+addLen > launcherLogBatchMaxBytes {
+				if batch.Len() == 0 {
+					m.emitLog(level, req, line, sink)
+				} else {
+					dropped++
+				}
+				continue
+			}
+			if batch.Len() > 0 {
+				batch.WriteByte('\n')
+			}
+			batch.WriteString(line)
+		case <-ticker.C:
+			flush()
+		}
 	}
 }
 

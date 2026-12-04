@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,32 @@ func TestReadCursorAccessTokenFile(t *testing.T) {
 	tok, ok := readCursorAccessTokenFile(path)
 	assert.True(t, ok)
 	assert.Equal(t, "tok-test-123", tok)
+}
+
+func TestReadCursorAccessTokenGrokBuildFallbacks(t *testing.T) {
+	t.Setenv("FABRIK_CURSOR_AUTH_FILE", "")
+	t.Setenv("CURSOR_ACCESS_TOKEN", "")
+	t.Setenv("GROK_BUILD_ACCESS_TOKEN", "grok-tok-42")
+
+	home := t.TempDir()
+	cfg := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", cfg)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+
+	assert.Equal(t, "grok-tok-42", readCursorAccessToken())
+
+	authPaths := cursorAuthFilePaths()
+	assert.Contains(t, authPaths, filepath.Join(home, ".grok-build", "auth.json"))
+	assert.Contains(t, authPaths, filepath.Join(cfg, "Grok Build", "auth.json"))
+	if runtime.GOOS != "windows" {
+		assert.Contains(t, authPaths, filepath.Join(cfg, "grok-build", "auth.json"))
+	}
+
+	dpapiPaths := cursorDPAPIFilePaths()
+	assert.Contains(t, dpapiPaths, filepath.Join(cfg, "Grok Build", "auth.dpapi"))
+	assert.Contains(t, dpapiPaths, filepath.Join(home, ".grok-build", "auth.dpapi"))
 }
 
 func TestFetchCursorPeriodUsageHttptest(t *testing.T) {

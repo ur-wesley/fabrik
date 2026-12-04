@@ -248,7 +248,10 @@ func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryR
 	if err != nil {
 		return ExecuteResult{}, err
 	}
-	acp := handoffACPProvider(prov, model)
+	acp := handoffACPProvider(ctx, prov, model)
+	if closer, ok := acp.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
 	sess, err := canvasstore.CreateACPSession(ctx, pkt.BoardID, string(prov), model, "[]")
 	if err != nil {
 		return ExecuteResult{}, err
@@ -260,6 +263,11 @@ func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryR
 	if err != nil {
 		return ExecuteResult{}, err
 	}
+	handle.RepoPath = pkt.RepoPath
+	defer func() {
+		//nolint:errcheck,gosec // best-effort cleanup after handoff execution
+		acp.Cancel(handle)
+	}()
 	ch, err := acp.Send(ctx, handle, md)
 	if err != nil {
 		return ExecuteResult{}, err
@@ -281,20 +289,33 @@ func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryR
 	return res, nil
 }
 
-func handoffACPProvider(prov canvasacp.Provider, model string) canvasacp.ACPProvider {
+func handoffACPProvider(ctx context.Context, prov canvasacp.Provider, model string) canvasacp.ACPProvider {
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return canvasacp.NewFakeProvider(prov, canvasacp.ModelInfo{ID: model, Label: model})
 	}
+	var opts canvasacp.AdapterOptions
+	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
+		pc := cfg.ACP.Providers[string(prov)]
+		te := pc.ThinkingEnabled
+		opts = canvasacp.AdapterOptions{
+			Binary:          pc.BinaryPath,
+			ExtraArgs:       append([]string(nil), pc.ExtraArgs...),
+			Env:             pc.Env,
+			ThinkingEnabled: &te,
+			ThinkingLevel:   pc.ThinkingLevel,
+			TimeoutSeconds:  cfg.ACP.TimeoutSeconds,
+		}
+	}
 	switch prov {
 	case canvasacp.ProviderCursor:
-		return canvasacp.NewCursorAdapter(nil)
+		return canvasacp.NewCursorAdapterWithOptions(nil, opts)
 	case canvasacp.ProviderAntigravity:
-		return canvasacp.NewAntigravityAdapter(nil)
+		return canvasacp.NewAntigravityAdapterWithOptions(nil, opts)
 	case canvasacp.ProviderClaude:
-		return canvasacp.NewClaudeAdapter(nil)
+		return canvasacp.NewClaudeAdapterWithOptions(nil, opts)
 	case canvasacp.ProviderOpenCode:
-		return canvasacp.NewOpenCodeAdapter(nil)
+		return canvasacp.NewOpenCodeAdapterWithOptions(nil, opts)
 	default:
-		return canvasacp.NewOpenCodeAdapter(nil)
+		return canvasacp.NewOpenCodeAdapterWithOptions(nil, opts)
 	}
 }

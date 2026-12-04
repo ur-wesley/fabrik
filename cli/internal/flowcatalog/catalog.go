@@ -46,9 +46,34 @@ var agentMeta = map[string]struct {
 //nolint:gochecknoglobals // nativeTools is the static built-in tool palette.
 var nativeTools = []CatalogNativeTool{
 	{
-		Kind: "trigger.manual", Title: "Manual",
-		Description: "Run from Flow Studio, Command Palette, or fabrik flow run",
+		Kind: "trigger.manual", Title: "Manual Dispatch",
+		Description: "Run manually with optional typed inputs from Flow Studio or fabrik flow run",
 		Icon:        "i-mdi-play-circle-outline",
+	},
+	{
+		Kind: "trigger.git_hook", Title: "Git Hook",
+		Description: "Fires on git pre-commit, post-commit, pre-push, post-checkout, or post-merge with branch/path filters",
+		Icon:        "i-mdi-source-branch-check",
+	},
+	{
+		Kind: "trigger.file_watch", Title: "File Watcher",
+		Description: "Fires debounced runs when matching repo files are created, modified, or removed",
+		Icon:        "i-mdi-file-eye-outline",
+	},
+	{
+		Kind: "trigger.schedule", Title: "Schedule (Cron)",
+		Description: "Runs automatically on a 5-field cron expression or @every interval",
+		Icon:        "i-mdi-clock-outline",
+	},
+	{
+		Kind: "trigger.webhook_event", Title: "Local Webhook",
+		Description: "Inbound loopback HTTP webhook with optional HMAC-SHA256 / Bearer secret",
+		Icon:        "i-mdi-webhook",
+	},
+	{
+		Kind: "trigger.fabrik_event", Title: "Fabrik Event",
+		Description: "Fires on issue (created/ready/claimed/closed) or canvas (thought/decision) events",
+		Icon:        "i-mdi-lightning-bolt-outline",
 	},
 	{
 		Kind: "trigger.issue_ready", Title: "Ready Issue",
@@ -64,11 +89,6 @@ var nativeTools = []CatalogNativeTool{
 		Kind: "trigger.git_diff", Title: "Git Diff",
 		Description: "Fires on working tree or branch diff",
 		Icon:        "i-mdi-source-commit",
-	},
-	{
-		Kind: "trigger.webhook_event", Title: "Webhook",
-		Description: "Inbound local webhook event",
-		Icon:        "i-mdi-webhook",
 	},
 	{
 		Kind: "fabrik.graph_explore", Title: "Graph Context",

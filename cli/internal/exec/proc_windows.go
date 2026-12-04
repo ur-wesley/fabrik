@@ -3,8 +3,13 @@
 package exec
 
 import (
+	"context"
+	"errors"
+	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
+	"time"
 )
 
 const (
@@ -24,5 +29,38 @@ func HideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr.HideWindow = true
 	if cmd.SysProcAttr.CreationFlags&(createNewConsole|detachedProcess) == 0 {
 		cmd.SysProcAttr.CreationFlags |= createNoWindow
+	}
+}
+
+// ConfigureProcessTree configures cmd so context cancellation terminates the
+// entire child process tree cleanly without flashing a console window.
+func ConfigureProcessTree(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	HideWindow(cmd)
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 3 * time.Second
+	}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		pid := cmd.Process.Pid
+		if pid > 0 {
+			killCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			//nolint:gosec // G204: fixed taskkill binary with numeric PID to terminate child tree.
+			killCmd := exec.CommandContext(killCtx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+			HideWindow(killCmd)
+			if err := killCmd.Run(); err == nil {
+				_ = cmd.Process.Kill()
+				return nil
+			}
+		}
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return nil
 	}
 }

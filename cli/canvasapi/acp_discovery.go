@@ -12,6 +12,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/connectors"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 )
@@ -157,7 +158,34 @@ func acpAdapterOptions(cfg canvasstore.CanvasConfig, pc canvasstore.ACPProviderC
 		Env:             injectRTKIntoEnvMap(cfg, pc.Env),
 		ThinkingEnabled: &te,
 		ThinkingLevel:   pc.ThinkingLevel,
+		TimeoutSeconds:  cfg.ACP.TimeoutSeconds,
 	}
+}
+
+func (r *acpAdapterRegistry) releaseWorkDir(workDir string) {
+	r.mu.Lock()
+	oc := r.openCode
+	r.mu.Unlock()
+	if oc != nil {
+		oc.CloseWorkDir(workDir)
+	}
+}
+
+func (r *acpAdapterRegistry) Close() {
+	r.mu.Lock()
+	oc := r.openCode
+	r.openCode = nil
+	r.mu.Unlock()
+	if oc != nil {
+		oc.Close()
+	}
+}
+
+// Shutdown tears down cached ACP server processes, pooled MCP sessions, and active scheduler workers.
+func Shutdown() int {
+	defaultACPRegistry.Close()
+	connectors.ClosePooledSessions()
+	return SchedulerShutdown()
 }
 
 // RefreshACPFromConfig reapplies binary/args/env overrides on cached adapters.

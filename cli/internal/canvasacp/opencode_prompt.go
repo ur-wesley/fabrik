@@ -8,29 +8,61 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 )
 
-func resolveOpenCodeAgent(agent, accessMode string) string {
-	_ = accessMode
-	ag := strings.ToLower(strings.TrimSpace(agent))
-	switch ag {
-	case "", "canvas", "agent":
-		return "canvas"
-	case "discuss", "explore", "reviewer", "researcher":
-		return "discuss"
-	case "architect", "plan":
-		return "architect"
-	case "dispatch", "queue":
-		return "dispatch"
-	case "orchestrator":
-		return "orchestrator"
-	case "build":
-		return "build"
-	case "queue-build":
-		return "queue-build"
-	case "verify", "queue-verify":
-		return "queue-verify"
+func normalizeOpenCodeAccessMode(accessMode string) string {
+	am := strings.ToLower(strings.TrimSpace(accessMode))
+	switch am {
+	case "", "default":
+		return "full"
+	case "readonly":
+		return "read-only"
+	case "read-only", "ask", "auto", "full":
+		return am
 	default:
-		return "canvas"
+		return "full"
 	}
+}
+
+func openCodePermissionPolicy(accessMode string) map[string]string {
+	switch normalizeOpenCodeAccessMode(accessMode) {
+	case "read-only":
+		return map[string]string{"edit": "deny", "bash": "ask", "webfetch": "deny"}
+	case "ask":
+		return map[string]string{"edit": "ask", "bash": "ask"}
+	default:
+		return nil
+	}
+}
+
+func resolveOpenCodeAgent(agent, accessMode string) string {
+	am := normalizeOpenCodeAccessMode(accessMode)
+	ag := strings.ToLower(strings.TrimSpace(agent))
+	var resolved string
+	switch ag {
+	case "", "general", "agent":
+		resolved = "general"
+	case "canvas":
+		resolved = "canvas"
+	case "discuss", "explore", "reviewer", "researcher":
+		resolved = "discuss"
+	case "architect", "plan":
+		resolved = "architect"
+	case "dispatch", "queue":
+		resolved = "dispatch"
+	case "orchestrator":
+		resolved = "orchestrator"
+	case "build":
+		resolved = "build"
+	case "queue-build":
+		resolved = "queue-build"
+	case "verify", "queue-verify":
+		resolved = "queue-verify"
+	default:
+		resolved = "general"
+	}
+	if am == "read-only" && (resolved == "general" || resolved == "canvas" || resolved == "build" || resolved == "queue-build" || resolved == "orchestrator") {
+		return "discuss"
+	}
+	return resolved
 }
 
 func openCodeModelKey(ref *openCodeModelRef) string {
@@ -61,7 +93,7 @@ func (a *OpenCodeAdapter) createOpenCodeSession(
 	modelRef *openCodeModelRef,
 	resolvedAgent, modelKey string,
 ) (string, error) {
-	psid, err := srv.createSession(ctx, modelRef, resolvedAgent, req.workDir)
+	psid, err := srv.createSessionWithAccess(ctx, modelRef, resolvedAgent, req.workDir, req.handle.AccessMode)
 	if err != nil {
 		return "", err
 	}
@@ -83,6 +115,8 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 	if err != nil {
 		return err
 	}
+	srv.beginTurn()
+	defer srv.endTurn()
 	resolvedAgent := resolveOpenCodeAgent(req.handle.Agent, req.handle.AccessMode)
 	modelRef := parseOpenCodeModelRef(req.handle.Model, req.opts, req.handle.ThinkingLevel)
 	modelKey := openCodeModelKey(modelRef)
@@ -162,7 +196,11 @@ func openCodeRunArgsWithOptions(h SessionHandle, opts AdapterOptions, userMsg st
 	if enabled {
 		args = append(args, "--thinking")
 	}
-	args = append(args, "--auto", "--archived", "--model", model)
+	am := normalizeOpenCodeAccessMode(h.AccessMode)
+	if am == "full" || am == "auto" {
+		args = append(args, "--auto")
+	}
+	args = append(args, "--archived", "--model", model)
 	if sid := strings.TrimSpace(h.ProviderSessionID); sid != "" {
 		args = append(args, "-s", sid)
 	}
@@ -187,6 +225,11 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 	sb.WriteString("\n\n")
 	sb.WriteString(userMsg)
 	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
+	case "", "general", "agent":
+		sb.WriteString("\n\nFollow your General agent instructions: help the user directly first " +
+			"(answer questions, inspect code/graph/memory/issues without forcing Canvas cards on non-feature chats), " +
+			"and when direction is clear emit a fenced ```handoff``` JSON block to hand the thread to " +
+			"canvas, discuss, architect, or dispatch. Never edit code directly.")
 	case "canvas":
 		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, " +
 			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +

@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
@@ -39,151 +36,29 @@ type ChatMCPStatus struct {
 	Name           string `json:"name"`
 	Transport      string `json:"transport"`
 	Source         string `json:"source"`
+	ConfigPath     string `json:"config_path,omitempty"`
+	ProbeState     string `json:"probe_state,omitempty"`
 	Error          string `json:"error,omitempty"`
 	Available      bool   `json:"available"`
+	RepoLocal      bool   `json:"repo_local,omitempty"`
 	DefaultEnabled bool   `json:"default_enabled"`
 	Enabled        bool   `json:"enabled"`
 	Overridden     bool   `json:"overridden"`
 }
 
-const (
-	mcpProbeTimeout = 3 * time.Second
-	mcpProbeTTL     = 20 * time.Second
-)
-
-type mcpProbeResult struct {
-	Error     string
-	Available bool
-}
-
-type mcpProbeCacheEntry struct {
-	checkedAt time.Time
-	result    mcpProbeResult
-}
-
-//nolint:gochecknoglobals // probe cache is intentionally process-wide and mutex-guarded.
-var (
-	mcpProbeMu      sync.Mutex
-	mcpProbeCache   = map[string]mcpProbeCacheEntry{}
-	mcpHealthProber = defaultMCPHealthProber
-)
-
-func clearMCPProbeCache() {
-	mcpProbeMu.Lock()
-	defer mcpProbeMu.Unlock()
-	mcpProbeCache = map[string]mcpProbeCacheEntry{}
-}
-
-func defaultMCPHealthProber(ctx context.Context, srv connectors.DiscoveredServer) error {
-	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
-		if strings.EqualFold(srv.Name, "fabrik") {
-			return nil
-		}
-		return connectors.ValidateServer(srv)
-	}
-	return connectors.ProbeServer(ctx, srv)
-}
-
-func summarizeMCPError(err error) string {
-	if err == nil {
-		return ""
-	}
-	line := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", " "), "\n", " "))
-	for strings.Contains(line, "  ") {
-		line = strings.ReplaceAll(line, "  ", " ")
-	}
-	const maxLen = 140
-	runes := []rune(line)
-	if len(runes) > maxLen {
-		return strings.TrimSpace(string(runes[:maxLen-1])) + "…"
-	}
-	return line
-}
-
-func mcpServerCacheKey(srv connectors.DiscoveredServer) string {
-	return strings.Join([]string{
-		strings.ToLower(strings.TrimSpace(srv.Name)),
-		strings.TrimSpace(srv.Transport),
-		strings.TrimSpace(srv.URL),
-		strings.Join(srv.Command, "\x00"),
-	}, "|")
-}
-
-func probeMCPWithCache(ctx context.Context, srv connectors.DiscoveredServer) mcpProbeResult {
-	key := mcpServerCacheKey(srv)
-	now := time.Now()
-	mcpProbeMu.Lock()
-	if entry, ok := mcpProbeCache[key]; ok && now.Sub(entry.checkedAt) < mcpProbeTTL {
-		mcpProbeMu.Unlock()
-		return entry.result
-	}
-	mcpProbeMu.Unlock()
-
-	probeCtx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
-	defer cancel()
-
-	var res mcpProbeResult
-	if err := mcpHealthProber(probeCtx, srv); err != nil {
-		res = mcpProbeResult{
-			Available: false,
-			Error:     summarizeMCPError(err),
-		}
-	} else {
-		res = mcpProbeResult{Available: true}
-	}
-
-	mcpProbeMu.Lock()
-	mcpProbeCache[key] = mcpProbeCacheEntry{result: res, checkedAt: time.Now()}
-	mcpProbeMu.Unlock()
-	return res
-}
-
-func probeAllMCPServers(
-	ctx context.Context, repoRoot string, discoveredMCP []connectors.DiscoveredServer,
-) map[string]mcpProbeResult {
-	targets := make([]connectors.DiscoveredServer, 0, len(discoveredMCP)+1)
-	seen := map[string]bool{"fabrik": true}
-
-	fabrikBin := canvasacp.ResolveFabrikMCPBin(repoRoot)
-	targets = append(targets, connectors.DiscoveredServer{
-		Name:      "fabrik",
-		Transport: "stdio",
-		Source:    "fabrik",
-		Command:   []string{fabrikBin, "mcp"},
-		Enabled:   true,
-	})
-	for _, srv := range discoveredMCP {
-		name := strings.TrimSpace(srv.Name)
-		if name == "" || seen[strings.ToLower(name)] {
-			continue
-		}
-		seen[strings.ToLower(name)] = true
-		targets = append(targets, srv)
-	}
-
-	out := make(map[string]mcpProbeResult, len(targets))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, srv := range targets {
-		wg.Add(1)
-		go func(target connectors.DiscoveredServer) {
-			defer wg.Done()
-			res := probeMCPWithCache(ctx, target)
-			mu.Lock()
-			out[strings.ToLower(strings.TrimSpace(target.Name))] = res
-			mu.Unlock()
-		}(srv)
-	}
-	wg.Wait()
-	return out
+// RecheckChatSessionMCP evicts cached MCP health probes for serverName (all servers when empty) and returns freshly probed session tools.
+func RecheckChatSessionMCP(sessionID, repoPath, serverName string) (ChatSessionToolsState, error) {
+	evictMCPProbeCache(serverName)
+	return getChatSessionToolsWithForce(sessionID, repoPath, strings.TrimSpace(serverName))
 }
 
 // ChatSessionToolsState is the resolved skill & MCP state for an active or draft chat session.
 type ChatSessionToolsState struct {
-	SessionID    string            `json:"session_id,omitempty"`
-	Skills       []ChatSkillStatus `json:"skills"`
-	MCP          []ChatMCPStatus   `json:"mcp"`
-	HasOverrides bool              `json:"has_overrides"`
+	SessionID         string            `json:"session_id,omitempty"`
+	Skills            []ChatSkillStatus `json:"skills"`
+	MCP               []ChatMCPStatus   `json:"mcp"`
+	DiscoveryWarnings []string          `json:"discovery_warnings,omitempty"`
+	HasOverrides      bool              `json:"has_overrides"`
 }
 
 func parseChatToolsConfig(raw string) ChatToolsConfig {
@@ -233,7 +108,7 @@ func resolveSessionRepoPath(sess canvasstore.ACPSession, fallbackRepoPath string
 }
 
 func resolveToolsWithDiscovery(
-	ctx context.Context, repoPath, toolsConfigJSON string,
+	ctx context.Context, repoPath, toolsConfigJSON, forceServerName string, allowLiveProbe bool,
 ) (ChatSessionToolsState, []connectors.DiscoveredServer, error) {
 	cfg := parseChatToolsConfig(toolsConfigJSON)
 	root := ""
@@ -271,18 +146,26 @@ func resolveToolsWithDiscovery(
 		})
 	}
 
-	discoveredMCP, err := connectors.DiscoverMCP(root)
-	if err != nil {
-		discoveredMCP = nil
+	rawMCP, warnings, derr := connectors.DiscoverMCPWithWarnings(root)
+	if derr != nil {
+		rawMCP = nil
+		warnings = append(warnings, derr.Error())
 	}
-	probeResults := probeAllMCPServers(ctx, root, discoveredMCP)
+	discoveredMCP := dedupeDiscoveredForTools(rawMCP)
+	var probeResults map[string]mcpProbeResult
+	if allowLiveProbe {
+		probeResults = probeAllMCPServers(ctx, root, discoveredMCP, cfg, forceServerName)
+	} else {
+		probeResults = resolveMCPProbesFast(root, discoveredMCP, cfg)
+	}
 
 	mcpOut := resolveDiscoveredMCPStatuses(cfg, discoveredMCP, probeResults, &hasOverrides)
 
 	return ChatSessionToolsState{
-		Skills:       skillsOut,
-		MCP:          mcpOut,
-		HasOverrides: hasOverrides,
+		Skills:            skillsOut,
+		MCP:               mcpOut,
+		DiscoveryWarnings: warnings,
+		HasOverrides:      hasOverrides,
 	}, discoveredMCP, nil
 }
 
@@ -314,6 +197,7 @@ func resolveDiscoveredMCPStatuses(
 		Name:           "fabrik",
 		Transport:      "stdio",
 		Source:         "fabrik",
+		ProbeState:     fabProbe.ProbeState,
 		Available:      fabAvail,
 		Error:          fabProbe.Error,
 		DefaultEnabled: fabDefault,
@@ -330,7 +214,7 @@ func resolveDiscoveredMCPStatuses(
 		seenMCP[key] = true
 		probe := probeResults[key]
 		avail := probe.Available
-		defEnabled := avail && srv.Enabled
+		defEnabled := avail && srv.Enabled && !srv.RepoLocal
 		ov, hasOv := cfg.MCP[name]
 		eff := defEnabled
 		overridden := false
@@ -345,7 +229,10 @@ func resolveDiscoveredMCPStatuses(
 			Name:           name,
 			Transport:      srv.Transport,
 			Source:         srv.Source,
+			ConfigPath:     srv.ConfigPath,
+			ProbeState:     probe.ProbeState,
 			Available:      avail,
+			RepoLocal:      srv.RepoLocal,
 			Error:          probe.Error,
 			DefaultEnabled: defEnabled,
 			Enabled:        eff,
@@ -368,6 +255,10 @@ func resolveDiscoveredMCPStatuses(
 // GetChatSessionTools returns discovered skills & MCP servers with effective session state.
 // Empty sessionID returns workspace/local defaults for draft threads.
 func GetChatSessionTools(sessionID, repoPath string) (ChatSessionToolsState, error) {
+	return getChatSessionToolsWithForce(sessionID, repoPath, "")
+}
+
+func getChatSessionToolsWithForce(sessionID, repoPath, forceServerName string) (ChatSessionToolsState, error) {
 	ctx := background()
 	sid := strings.TrimSpace(sessionID)
 	toolsJSON := "{}"
@@ -380,7 +271,7 @@ func GetChatSessionTools(sessionID, repoPath string) (ChatSessionToolsState, err
 		toolsJSON = sess.ToolsConfigJSON
 		resolvedRepo = resolveSessionRepoPath(sess, resolvedRepo)
 	}
-	state, _, err := resolveToolsWithDiscovery(ctx, resolvedRepo, toolsJSON)
+	state, _, err := resolveToolsWithDiscovery(ctx, resolvedRepo, toolsJSON, forceServerName, true)
 	if err != nil {
 		return ChatSessionToolsState{}, err
 	}
@@ -434,7 +325,7 @@ func collectEnabledSkill(
 func applySessionToolsToHandle(
 	ctx context.Context, handle SessionHandle, repoPath, toolsConfigJSON string,
 ) SessionHandle {
-	state, discoveredMCP, err := resolveToolsWithDiscovery(ctx, repoPath, toolsConfigJSON)
+	state, discoveredMCP, err := resolveToolsWithDiscovery(ctx, repoPath, toolsConfigJSON, "", false)
 	if err != nil {
 		return handle
 	}

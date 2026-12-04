@@ -19,6 +19,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // QuotaWindow is one live quota meter for a supported plan provider.
@@ -1078,7 +1080,7 @@ func buildCursorQuotaProvider(acpProviders []ProviderUsage) (QuotaProvider, bool
 	}
 	return QuotaProvider{
 		ID:        "cursor",
-		Name:      "Cursor",
+		Name:      "Grok Build",
 		Supported: true,
 		Windows:   windows,
 	}, true
@@ -1141,7 +1143,8 @@ func antigravityQuotaBucket(modelID string) string {
 		return "Claude / GPT-OSS"
 	case strings.HasPrefix(id, "gemini-") && strings.Contains(id, "flash"):
 		return "Gemini Flash"
-	case strings.HasPrefix(id, "gemini-") && (strings.Contains(id, "pro") || strings.Contains(id, "hydrogen")):
+	case strings.HasPrefix(id, "gemini-") && (strings.Contains(id, "pro") || strings.Contains(id, "hydrogen") ||
+		strings.Contains(id, "neon") || strings.Contains(id, "carbon") || strings.Contains(id, "orchestrator")):
 		return "Gemini Pro"
 	default:
 		return ""
@@ -1215,10 +1218,166 @@ func parseAntigravityModelsQuotaJSON(body []byte) []QuotaWindow {
 	return windows
 }
 
-func probeAntigravityQuotaNative(ctx context.Context, acpProviders []ProviderUsage) (QuotaProvider, bool) {
+type antigravityUsageBucket struct {
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Window            string  `json:"window"`
+	RemainingFraction float64 `json:"remaining_fraction"`
+	ResetTime         string  `json:"reset_time"`
+}
+
+type antigravityUsageGroup struct {
+	Name    string                   `json:"name"`
+	Buckets []antigravityUsageBucket `json:"buckets"`
+}
+
+// parseAntigravityUsageJSON reads `agy usage --json` output into ordered quota
+// windows. It returns ok=false when the payload is not a SUCCESS usage report or
+// carries no groups.
+func parseAntigravityUsageJSON(body []byte) ([]QuotaWindow, bool) {
+	var payload struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []antigravityUsageGroup `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, false
+	}
+	if !strings.EqualFold(strings.TrimSpace(payload.Status), "SUCCESS") ||
+		len(payload.Command.Data.Groups) == 0 {
+		return nil, false
+	}
+	var windows []QuotaWindow
+	for _, g := range payload.Command.Data.Groups {
+		for _, b := range orderAntigravityBuckets(g.Buckets) {
+			frac := b.RemainingFraction
+			if frac < 0 {
+				frac = 0
+			}
+			if frac > 1 {
+				frac = 1
+			}
+			windows = append(windows, QuotaWindow{
+				Label:       antigravityBucketLabel(b.ID, g.Name, b.Window),
+				PercentLeft: clampPercentInt(frac * 100),
+				ResetsAt:    normalizeAntigravityReset(b.ResetTime),
+			})
+		}
+	}
+	if len(windows) == 0 {
+		return nil, false
+	}
+	return windows, true
+}
+
+// orderAntigravityBuckets puts 5h buckets before weekly ones, then keeps any
+// remaining windows in their original order.
+func orderAntigravityBuckets(buckets []antigravityUsageBucket) []antigravityUsageBucket {
+	var fiveHour, weekly, other []antigravityUsageBucket
+	for _, b := range buckets {
+		switch strings.ToLower(strings.TrimSpace(b.Window)) {
+		case "5h":
+			fiveHour = append(fiveHour, b)
+		case "weekly":
+			weekly = append(weekly, b)
+		default:
+			other = append(other, b)
+		}
+	}
+	out := make([]antigravityUsageBucket, 0, len(buckets))
+	out = append(out, fiveHour...)
+	out = append(out, weekly...)
+	out = append(out, other...)
+	return out
+}
+
+// antigravityBucketLabel maps a usage bucket to a concise label for the w-24 UI
+// column, preferring the bucket id and falling back to the group's model family.
+func antigravityBucketLabel(id, groupName, window string) string {
+	lowerID := strings.ToLower(strings.TrimSpace(id))
+	group := strings.ToLower(strings.TrimSpace(groupName))
+	win := strings.ToLower(strings.TrimSpace(window))
+	isGemini := strings.Contains(group, "gemini")
+	is3p := strings.Contains(group, "claude") || strings.Contains(group, "gpt")
+	switch lowerID {
+	case "gemini-5h":
+		return "Gemini 5h"
+	case "gemini-weekly":
+		return "Gemini Weekly"
+	case "3p-5h":
+		return "Claude/GPT 5h"
+	case "3p-weekly":
+		return "Claude/GPT Wk"
+	}
+	switch win {
+	case "5h":
+		if isGemini {
+			return "Gemini 5h"
+		}
+		if is3p {
+			return "Claude/GPT 5h"
+		}
+	case "weekly":
+		if isGemini {
+			return "Gemini Weekly"
+		}
+		if is3p {
+			return "Claude/GPT Wk"
+		}
+	}
+	fallback := strings.TrimSpace(groupName + " " + strings.TrimSpace(window))
+	if fallback == "" {
+		return "Quota"
+	}
+	return fallback
+}
+
+// normalizeAntigravityReset drops epoch-zero reset times so unused 100% buckets
+// do not render a bogus "now" reset.
+func normalizeAntigravityReset(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil && t.Year() <= 1970 {
+		return ""
+	}
+	return raw
+}
+
+func probeAntigravityQuotaNative(
+	ctx context.Context,
+	runner exec.Runner,
+	agyBin string,
+	acpProviders []ProviderUsage,
+) (QuotaProvider, bool) {
 	ag, ok := findACPUsage(acpProviders, "antigravity")
 	if !ok || !ag.Enabled || !ag.Installed || !ag.Authenticated {
 		return QuotaProvider{}, false
+	}
+	if strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")) == "" && runner != nil {
+		bin := strings.TrimSpace(agyBin)
+		if bin == "" {
+			bin = "agy"
+		}
+		c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
+		raw, err := runner.Run(c, bin, "usage", "--json")
+		cancel()
+		if err == nil {
+			windows, parsed := parseAntigravityUsageJSON([]byte(extractJSONObject(raw)))
+			if parsed && len(windows) > 0 {
+				return QuotaProvider{
+					ID:        "antigravity",
+					Name:      "Antigravity",
+					Supported: true,
+					Windows:   windows,
+				}, true
+			}
+		}
 	}
 	tok, expired := readAntigravityAccessToken(ctx)
 	if tok == "" || expired {
@@ -1285,6 +1444,15 @@ func appendOpenCodeProbers(
 }
 
 func probeNativeQuotas(ctx context.Context, acpProviders []ProviderUsage) []QuotaProvider {
+	return probeNativeQuotasWithRunner(ctx, exec.OSRunner{}, "", acpProviders)
+}
+
+func probeNativeQuotasWithRunner(
+	ctx context.Context,
+	runner exec.Runner,
+	agyBin string,
+	acpProviders []ProviderUsage,
+) []QuotaProvider {
 	openCodeUsage, hasOpenCode := findACPUsage(acpProviders, "opencode")
 	openCodeEnabled := hasOpenCode && openCodeUsage.Enabled
 	claudeUsage, hasClaude := findACPUsage(acpProviders, "claude")
@@ -1314,7 +1482,7 @@ func probeNativeQuotas(ctx context.Context, acpProviders []ProviderUsage) []Quot
 		return buildCursorQuotaProvider(acpProviders)
 	})
 	probers = append(probers, func(c context.Context) (QuotaProvider, bool) {
-		return probeAntigravityQuotaNative(c, acpProviders)
+		return probeAntigravityQuotaNative(c, runner, agyBin, acpProviders)
 	})
 
 	results := make([]QuotaProvider, len(probers))

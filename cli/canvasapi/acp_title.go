@@ -164,13 +164,10 @@ func GenerateTitle(ctx context.Context, sessionID, userMessage, heuristicTitle s
 	}
 	var sb strings.Builder
 	for ev := range ch {
-		if strings.TrimSpace(ev.Reply) == "" || ev.Op != "" {
+		if ev.Reply == "" || ev.Op != "" {
 			continue
 		}
-		if sb.Len() > 0 {
-			sb.WriteString(" ")
-		}
-		sb.WriteString(strings.TrimSpace(ev.Reply))
+		sb.WriteString(ev.Reply)
 	}
 	//nolint:errcheck,gosec // best-effort: title session cleanup; the title result above carries success.
 	prov.Cancel(handle)

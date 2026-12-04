@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -899,12 +900,14 @@ func sortArtifactsByModDesc(items []ProjectArtifactItem) {
 func readReadmeSummary(root string) (string, string, string) {
 	for _, candidate := range []string{"README.md", "readme.md", "README.MD"} {
 		p := filepath.Join(root, candidate)
-		data, err := os.ReadFile(p) //nolint:gosec // fixed README names under root
+		f, err := os.Open(p) //nolint:gosec // fixed README names under root
 		if err != nil {
 			continue
 		}
-		if len(data) > 4096 {
-			data = data[:4096]
+		data, rerr := io.ReadAll(io.LimitReader(f, 4096))
+		_ = f.Close()
+		if rerr != nil {
+			continue
 		}
 		title, excerpt := parseReadmeExcerpt(string(data))
 		return candidate, title, excerpt

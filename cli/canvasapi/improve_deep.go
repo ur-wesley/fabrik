@@ -35,7 +35,11 @@ type deepImproveCandidate struct {
 // SchedulerDeepScanImprove runs a read-only ACP analysis over recent git changes,
 // Code Graph hubs, and existing items, then upserts net-new suggestions.
 func SchedulerDeepScanImprove(boardID, repoPath, provider, model string) ([]canvasstore.ImproveItem, error) {
-	ctx := background()
+	return SchedulerDeepScanImproveCtx(background(), boardID, repoPath, provider, model)
+}
+
+// SchedulerDeepScanImproveCtx runs the read-only ACP deep improve scan bound to ctx.
+func SchedulerDeepScanImproveCtx(ctx context.Context, boardID, repoPath, provider, model string) ([]canvasstore.ImproveItem, error) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return nil, errors.New("fabrik: board id is required")

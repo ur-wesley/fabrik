@@ -1,25 +1,40 @@
 package flowcatalog
 
+// FlowConcurrency configures concurrent execution behavior for a workflow.
+type FlowConcurrency struct {
+	Group string `yaml:"group" json:"group"`
+	Mode  string `yaml:"mode" json:"mode"` // "cancel" | "queue" | "skip"
+}
+
 // PresetDefinition is a portable workflow blueprint (nodes + edges).
 type PresetDefinition struct {
-	ID          string       `yaml:"id" json:"id"`
-	Slug        string       `yaml:"slug" json:"slug"`
-	Title       string       `yaml:"title" json:"title"`
-	Description string       `yaml:"description" json:"description"`
-	Category    string       `yaml:"category,omitempty" json:"category,omitempty"`
-	Nodes       []PresetNode `yaml:"nodes" json:"nodes"`
-	Edges       []PresetEdge `yaml:"edges" json:"edges"`
+	ID          string            `yaml:"id" json:"id"`
+	Slug        string            `yaml:"slug" json:"slug"`
+	Title       string            `yaml:"title" json:"title"`
+	Description string            `yaml:"description" json:"description"`
+	Category    string            `yaml:"category,omitempty" json:"category,omitempty"`
+	Enabled     bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Concurrency *FlowConcurrency  `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+	TimeoutSec  int               `yaml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
+	Nodes       []PresetNode      `yaml:"nodes" json:"nodes"`
+	Edges       []PresetEdge      `yaml:"edges" json:"edges"`
 }
 
 type PresetNode struct {
-	ID          string             `yaml:"id" json:"id"`
-	Kind        string             `yaml:"kind" json:"kind"`
-	Title       string             `yaml:"title" json:"title"`
-	Description string             `yaml:"description,omitempty" json:"description,omitempty"`
-	Position    map[string]float64 `yaml:"position" json:"position"`
-	Config      map[string]any     `yaml:"config,omitempty" json:"config,omitempty"`
-	Provider    string             `yaml:"provider,omitempty" json:"provider,omitempty"`
-	Skills      []string           `yaml:"skills,omitempty" json:"skills,omitempty"`
+	ID               string             `yaml:"id" json:"id"`
+	Kind             string             `yaml:"kind" json:"kind"`
+	Title            string             `yaml:"title" json:"title"`
+	Description      string             `yaml:"description,omitempty" json:"description,omitempty"`
+	Position         map[string]float64 `yaml:"position" json:"position"`
+	Config           map[string]any     `yaml:"config,omitempty" json:"config,omitempty"`
+	Provider         string             `yaml:"provider,omitempty" json:"provider,omitempty"`
+	Skills           []string           `yaml:"skills,omitempty" json:"skills,omitempty"`
+	If               string             `yaml:"if,omitempty" json:"if,omitempty"`
+	Env              map[string]string  `yaml:"env,omitempty" json:"env,omitempty"`
+	WorkingDirectory string             `yaml:"working_directory,omitempty" json:"working_directory,omitempty"`
+	TimeoutSec       int                `yaml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
+	ContinueOnError  bool               `yaml:"continue_on_error,omitempty" json:"continue_on_error,omitempty"`
 }
 
 type PresetEdge struct {
@@ -34,6 +49,8 @@ func BuiltinPresets() []PresetDefinition {
 	return []PresetDefinition{
 		presetLocalCIGate(),
 		presetPrePushHygiene(),
+		presetWatchTestLoop(),
+		presetNightlyRepoHealth(),
 		presetWorktreeCleanCI(),
 		presetAITDDAutoHeal(),
 		presetParallel360Audit(),
@@ -111,10 +128,11 @@ func presetPrePushHygiene() PresetDefinition {
 		Nodes: []PresetNode{
 			{
 				ID:          "n_trigger",
-				Kind:        "trigger.git_diff",
-				Title:       "Working Tree Diff",
-				Description: "Captures current repository git diff context before push.",
+				Kind:        "trigger.git_hook",
+				Title:       "Pre-Push Hook",
+				Description: "Fires on git pre-push (blocking) and captures branch and changed file context.",
 				Position:    map[string]float64{"x": 80, "y": 192},
+				Config:      map[string]any{"events": []string{"pre-push"}, "blocking": true},
 			},
 			{
 				ID:          "n_hygiene",
@@ -479,6 +497,122 @@ func presetAutoWiki() PresetDefinition {
 			{ID: "e1", From: "n_trigger", FromPort: "out", To: "n_graph", ToPort: "in"},
 			{ID: "e2", From: "n_graph", FromPort: "out", To: "n_wiki", ToPort: "in"},
 			{ID: "e3", From: "n_wiki", FromPort: "out", To: "n_notify", ToPort: "in"},
+		},
+	}
+}
+
+func presetWatchTestLoop() PresetDefinition {
+	return PresetDefinition{
+		ID:          "flow-watch-test-loop",
+		Slug:        "watch-test-loop",
+		Title:       "Watch & Fast Test Loop",
+		Category:    "Machine CI",
+		Description: "Watches source files for saves (debounced 1.5s), runs fast auto-detected tests, and notifies on failure.",
+		Concurrency: &FlowConcurrency{Group: "watch-${{ trigger.repo }}", Mode: "cancel"},
+		Nodes: []PresetNode{
+			{
+				ID:          "n_trigger",
+				Kind:        "trigger.file_watch",
+				Title:       "Watch Source Files",
+				Description: "Triggers after Go, TypeScript, Rust, or Python file edits settle.",
+				Position:    map[string]float64{"x": 80, "y": 192},
+				Config: map[string]any{
+					"paths":       []string{"**/*.go", "**/*.ts", "**/*.tsx", "**/*.rs", "**/*.py"},
+					"ignore":      []string{".git/**", "node_modules/**", "dist/**", ".fabrik/**"},
+					"events":      []string{"write", "create"},
+					"debounce_ms": 1500,
+				},
+			},
+			{
+				ID:          "n_gate",
+				Kind:        "control.quality_gate",
+				Title:       "Fast Stack Tests",
+				Description: "Runs fast auto-detected unit tests and linters after file save.",
+				Position:    map[string]float64{"x": 384, "y": 192},
+				Config:      map[string]any{"auto_detect": true, "profile": "fast", "max_retries": 0},
+			},
+			{
+				ID:          "n_notify_fail",
+				Kind:        "connector.notify",
+				Title:       "Notify Test Failure",
+				Description: "Alerts on desktop when fast watch tests fail.",
+				Position:    map[string]float64{"x": 704, "y": 192},
+				Config: map[string]any{
+					"title":   "Watch Tests Failed",
+					"message": "Fast tests failed after file changes: ${{ trigger.files }}",
+					"level":   "error",
+				},
+			},
+		},
+		Edges: []PresetEdge{
+			{ID: "e1", From: "n_trigger", FromPort: "out", To: "n_gate", ToPort: "in"},
+			{ID: "e2", From: "n_gate", FromPort: "fail", To: "n_notify_fail", ToPort: "in"},
+		},
+	}
+}
+
+func presetNightlyRepoHealth() PresetDefinition {
+	return PresetDefinition{
+		ID:          "flow-nightly-repo-health",
+		Slug:        "nightly-repo-health",
+		Title:       "Nightly Repo Health",
+		Category:    "Maintenance",
+		Description: "Runs on a daily 02:00 cron schedule to inspect code graph context and wiki freshness.",
+		Nodes: []PresetNode{
+			{
+				ID:          "n_trigger",
+				Kind:        "trigger.schedule",
+				Title:       "Daily 02:00 Schedule",
+				Description: "Fires daily at 02:00 local time when working tree is clean.",
+				Position:    map[string]float64{"x": 80, "y": 192},
+				Config: map[string]any{
+					"cron":          "0 2 * * *",
+					"timezone":      "Local",
+					"skip_if_dirty": true,
+				},
+			},
+			{
+				ID:          "n_graph",
+				Kind:        "fabrik.graph_explore",
+				Title:       "Check Graph Context",
+				Description: "Queries .fabrik/graph.db architecture entrypoints.",
+				Position:    map[string]float64{"x": 368, "y": 128},
+				Config:      map[string]any{"query": "architecture entrypoints", "budget": 4000},
+			},
+			{
+				ID:          "n_wiki",
+				Kind:        "fabrik.wiki_ops",
+				Title:       "Check Wiki Freshness",
+				Description: "Verifies whether repo wiki pages need regeneration.",
+				Position:    map[string]float64{"x": 368, "y": 272},
+				Config:      map[string]any{"op": "status"},
+			},
+			{
+				ID:          "n_rollup",
+				Kind:        "control.parallel_rollup",
+				Title:       "Summarize Health",
+				Description: "Combines graph and wiki health reports.",
+				Position:    map[string]float64{"x": 672, "y": 192},
+			},
+			{
+				ID:          "n_notify",
+				Kind:        "connector.notify",
+				Title:       "Notify Nightly Health",
+				Description: "Sends a desktop summary of scheduled repo health checks.",
+				Position:    map[string]float64{"x": 960, "y": 192},
+				Config: map[string]any{
+					"title":   "Nightly Repo Health Complete",
+					"message": "Scheduled graph and wiki health checks completed.",
+					"level":   "info",
+				},
+			},
+		},
+		Edges: []PresetEdge{
+			{ID: "e1", From: "n_trigger", FromPort: "out", To: "n_graph", ToPort: "in"},
+			{ID: "e2", From: "n_trigger", FromPort: "out", To: "n_wiki", ToPort: "in"},
+			{ID: "e3", From: "n_graph", FromPort: "out", To: "n_rollup", ToPort: "in"},
+			{ID: "e4", From: "n_wiki", FromPort: "out", To: "n_rollup", ToPort: "in"},
+			{ID: "e5", From: "n_rollup", FromPort: "out", To: "n_notify", ToPort: "in"},
 		},
 	}
 }

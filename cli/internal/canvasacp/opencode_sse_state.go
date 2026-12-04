@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-const openCodeAsyncParentGrace = 45 * time.Second
+//nolint:gochecknoglobals // overridable in unit tests to verify parent-idle SSE grace timeout cleanly.
+var openCodeAsyncParentGrace = 45 * time.Second
 
 type openCodeSSEState struct {
 	toolNames              map[string]string
@@ -71,6 +72,17 @@ func (st *openCodeSSEState) finishTurnOnParentIdle() bool {
 		return true
 	}
 	return !st.allChildrenDoneAt.IsZero() && time.Since(st.allChildrenDoneAt) >= openCodeAsyncParentGrace
+}
+
+func (st *openCodeSSEState) graceRemaining() (time.Duration, bool) {
+	if len(st.activeChildren) > 0 || !st.awaitingParentFollowUp || st.parentActiveAfterKids || st.allChildrenDoneAt.IsZero() {
+		return 0, false
+	}
+	rem := openCodeAsyncParentGrace - time.Since(st.allChildrenDoneAt)
+	if rem < 0 {
+		rem = 0
+	}
+	return rem, true
 }
 
 func extractAsyncChildSessionID(text string) string {

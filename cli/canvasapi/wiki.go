@@ -138,6 +138,10 @@ func runReadOnlyACPPrompt(
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		//nolint:errcheck,gosec // best-effort cleanup: release provider session map entry when wiki prompt ends
+		prov.Cancel(handle)
+	}()
 	handle.RepoPath = repoPath
 	handle.Agent = agent
 	handle.AccessMode = canvasstore.AccessModeReadOnly

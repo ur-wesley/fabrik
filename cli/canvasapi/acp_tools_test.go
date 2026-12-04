@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,11 +37,21 @@ func setupToolsTestBoard(t *testing.T) (string, Board) {
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), skillMD, 0o644))
 	mcpPayload, err := json.Marshal(map[string]any{
 		"mcpServers": map[string]any{
+			"global-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
+		},
+	})
+	require.NoError(t, err)
+	cursorDir := filepath.Join(fakeHome, ".cursor")
+	require.NoError(t, os.MkdirAll(cursorDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(cursorDir, "mcp.json"), mcpPayload, 0o644))
+
+	repoPayload, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
 			"repo-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), repoPayload, 0o644))
 
 	proj, err := CreateProject("ToolsProj", repo)
 	require.NoError(t, err)
@@ -77,12 +88,19 @@ func TestGetAndSetChatSessionToolsDefaultsAndOverrides(t *testing.T) {
 	}
 	require.Contains(t, byMCP, "fabrik")
 	assert.True(t, byMCP["fabrik"].Enabled)
+	require.Contains(t, byMCP, "global-mcp")
+	assert.True(t, byMCP["global-mcp"].Enabled)
+	assert.Equal(t, "ready", byMCP["global-mcp"].ProbeState)
+	assert.False(t, byMCP["global-mcp"].RepoLocal)
 	require.Contains(t, byMCP, "repo-mcp")
-	assert.True(t, byMCP["repo-mcp"].Enabled)
+	assert.False(t, byMCP["repo-mcp"].Enabled)
+	assert.False(t, byMCP["repo-mcp"].Available)
+	assert.True(t, byMCP["repo-mcp"].RepoLocal)
+	assert.Equal(t, "untrusted", byMCP["repo-mcp"].ProbeState)
 
 	// Start session with overrides and toggle via SetChatTools.
 	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{
-		ToolsConfigJSON: `{"skills":{"tdd":true,"custom-ws":false},"mcp":{"repo-mcp":false}}`,
+		ToolsConfigJSON: `{"skills":{"tdd":true,"custom-ws":false},"mcp":{"global-mcp":false,"repo-mcp":true}}`,
 	})
 	require.NoError(t, err)
 
@@ -103,7 +121,10 @@ func TestGetAndSetChatSessionToolsDefaultsAndOverrides(t *testing.T) {
 	for _, m := range activeState.MCP {
 		byMCP[m.Name] = m
 	}
-	assert.False(t, byMCP["repo-mcp"].Enabled)
+	assert.False(t, byMCP["global-mcp"].Enabled)
+	assert.True(t, byMCP["global-mcp"].Overridden)
+	assert.True(t, byMCP["repo-mcp"].Enabled)
+	assert.True(t, byMCP["repo-mcp"].Available)
 	assert.True(t, byMCP["repo-mcp"].Overridden)
 
 	// Resetting overrides via SetChatTools updates persisted state and cached handle.
@@ -168,6 +189,8 @@ func TestChatToolsStableOrderAcrossToggles(t *testing.T) {
 	repo, b := setupToolsTestBoard(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
 	mcpPayload, err := json.Marshal(map[string]any{
 		"mcpServers": map[string]any{
 			"zeta-mcp":  map[string]any{"command": exe, "args": []string{"--version"}},
@@ -176,7 +199,8 @@ func TestChatToolsStableOrderAcrossToggles(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), mcpPayload, 0o644))
+	require.NoError(t, os.Remove(filepath.Join(repo, ".mcp.json")))
 
 	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
 	require.NoError(t, err)
@@ -211,6 +235,8 @@ func TestChatToolsUnavailableMCPCannotBeEnabled(t *testing.T) {
 	repo, b := setupToolsTestBoard(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
 	mcpPayload, err := json.Marshal(map[string]any{
 		"mcpServers": map[string]any{
 			"working-mcp": map[string]any{"command": exe, "args": []string{"--version"}},
@@ -219,7 +245,8 @@ func TestChatToolsUnavailableMCPCannotBeEnabled(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".mcp.json"), mcpPayload, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), mcpPayload, 0o644))
+	require.NoError(t, os.Remove(filepath.Join(repo, ".mcp.json")))
 
 	origProber := mcpHealthProber
 	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
@@ -275,4 +302,146 @@ func TestChatToolsUnavailableMCPCannotBeEnabled(t *testing.T) {
 			assert.True(t, srv.Enabled)
 		}
 	}
+}
+
+func TestEvictMCPProbeCacheTargetsOneServer(t *testing.T) {
+	clearMCPProbeCache()
+	origProber := mcpHealthProber
+	t.Cleanup(func() {
+		mcpHealthProber = origProber
+		clearMCPProbeCache()
+	})
+
+	failing := true
+	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
+		if failing {
+			return errors.New("dial tcp: connection refused")
+		}
+		return nil
+	}
+	foo := connectors.DiscoveredServer{Name: "foo", URL: "https://foo.invalid.local/mcp"}
+	bar := connectors.DiscoveredServer{Name: "bar", URL: "https://bar.invalid.local/mcp"}
+	ctx := context.Background()
+	require.False(t, probeMCPWithCache(ctx, foo).Available)
+	require.False(t, probeMCPWithCache(ctx, bar).Available)
+
+	failing = false
+	require.False(t, probeMCPWithCache(ctx, foo).Available, "failure should stay cached before eviction")
+
+	evictMCPProbeCache(" Foo ")
+	require.True(t, probeMCPWithCache(ctx, foo).Available, "foo should re-probe after eviction")
+	require.False(t, probeMCPWithCache(ctx, bar).Available, "bar should remain cached")
+}
+
+func TestChatToolsSkipsAutoDialForRepoLocalAndDisabledServersAndPrefersEnabledDedupe(t *testing.T) {
+	repo, b := setupToolsTestBoard(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	// Cursor has a disabled copy of "shared-mcp"; Claude has an enabled copy.
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), []byte(`{
+		"mcpServers": {
+			"shared-mcp": {"command": "`+strings.ReplaceAll(exe, `\`, `\\`)+`", "disabled": true},
+			"off-mcp": {"command": "`+strings.ReplaceAll(exe, `\`, `\\`)+`", "disabled": true}
+		}
+	}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
+		"mcpServers": {
+			"shared-mcp": {"command": "`+strings.ReplaceAll(exe, `\`, `\\`)+`"}
+		}
+	}`), 0o644))
+	// Broken OpenCode config should surface as DiscoveryWarnings without dropping others.
+	ocDir := filepath.Join(home, ".config", "opencode")
+	require.NoError(t, os.MkdirAll(ocDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(ocDir, "opencode.json"), []byte(`{bad json`), 0o644))
+
+	origProber := mcpHealthProber
+	var probedMu sync.Mutex
+	var probed []string
+	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
+		probedMu.Lock()
+		probed = append(probed, srv.Name)
+		probedMu.Unlock()
+		return nil
+	}
+	snapshotProbed := func() []string {
+		probedMu.Lock()
+		defer probedMu.Unlock()
+		return append([]string(nil), probed...)
+	}
+	t.Cleanup(func() {
+		mcpHealthProber = origProber
+		clearMCPProbeCache()
+	})
+	clearMCPProbeCache()
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	st, err := GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+	assert.NotEmpty(t, st.DiscoveryWarnings)
+	probedNow := snapshotProbed()
+	assert.NotContains(t, probedNow, "repo-mcp", "repo-local server must not be auto-probed")
+	assert.NotContains(t, probedNow, "off-mcp", "disabled server must not be auto-probed")
+	assert.Contains(t, probedNow, "shared-mcp", "enabled copy of shared-mcp should win dedupe and probe")
+
+	byMCP := map[string]ChatMCPStatus{}
+	for _, m := range st.MCP {
+		byMCP[m.Name] = m
+	}
+	assert.Equal(t, "claude", byMCP["shared-mcp"].Source)
+	assert.True(t, byMCP["shared-mcp"].Enabled)
+	assert.Equal(t, "ready", byMCP["shared-mcp"].ProbeState)
+
+	assert.Equal(t, "disabled", byMCP["off-mcp"].ProbeState)
+	assert.True(t, byMCP["off-mcp"].Available)
+	assert.False(t, byMCP["off-mcp"].Enabled)
+
+	assert.Equal(t, "untrusted", byMCP["repo-mcp"].ProbeState)
+	assert.False(t, byMCP["repo-mcp"].Available)
+	assert.True(t, byMCP["repo-mcp"].RepoLocal)
+
+	// Explicitly rechecking repo-mcp probes it and makes it available (though still default-disabled).
+	rechecked, err := RecheckChatSessionMCP(sess.ID, repo, "repo-mcp")
+	require.NoError(t, err)
+	assert.Contains(t, snapshotProbed(), "repo-mcp")
+	for _, m := range rechecked.MCP {
+		if m.Name == "repo-mcp" {
+			assert.True(t, m.Available)
+			assert.Equal(t, "ready", m.ProbeState)
+			assert.False(t, m.DefaultEnabled)
+		}
+	}
+}
+
+func TestApplySessionToolsToHandleSkipsLiveProbeOnColdCache(t *testing.T) {
+	repo, _ := setupToolsTestBoard(t)
+	clearMCPProbeCache()
+	origProber := mcpHealthProber
+	probeCalls := 0
+	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
+		probeCalls++
+		return errors.New("should not be called on send path")
+	}
+	t.Cleanup(func() {
+		mcpHealthProber = origProber
+		clearMCPProbeCache()
+	})
+
+	handle := applySessionToolsToHandle(t.Context(), SessionHandle{}, repo, `{}`)
+	assert.Zero(t, probeCalls, "send hot path must not run blocking live MCP probes")
+	var names []string
+	for _, srv := range handle.MCPServers {
+		names = append(names, srv.Name)
+		if srv.Name == "global-mcp" {
+			assert.True(t, srv.Enabled)
+		}
+		if srv.Name == "repo-mcp" {
+			assert.False(t, srv.Enabled)
+		}
+	}
+	assert.Contains(t, names, "global-mcp")
 }

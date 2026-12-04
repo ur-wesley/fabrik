@@ -125,3 +125,64 @@ func TestValidateAndProbeServer(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestCallToolRichContentMetaAndUICapability(t *testing.T) {
+	t.Cleanup(ClosePooledSessions)
+
+	var seenUIExt bool
+	srv := mcp.NewServer(&mcp.Implementation{Name: "rich-mcp", Version: "1.0.0"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "rich-output",
+		Description: "Returns image, audio, embedded resource, and ui meta",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		if req.Session != nil {
+			if initParams := req.Session.InitializeParams(); initParams != nil && initParams.Capabilities != nil {
+				if _, ok := initParams.Capabilities.Extensions["io.modelcontextprotocol/ui"]; ok {
+					seenUIExt = true
+				}
+			}
+		}
+		return &mcp.CallToolResult{
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://rich/view.html"}},
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: "summary"},
+				&mcp.ImageContent{Data: []byte("png-bytes"), MIMEType: "image/png"},
+				&mcp.AudioContent{Data: []byte("wav-bytes"), MIMEType: "audio/wav"},
+				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+					URI:      "ui://rich/view.html",
+					MIMEType: "text/html;profile=mcp-app",
+					Text:     "<div>app</div>",
+				}},
+			},
+		}, nil, nil
+	})
+
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return srv
+	}, &mcp.StreamableHTTPOptions{Stateless: false}))
+	defer ts.Close()
+
+	ds := DiscoveredServer{
+		Name:      "rich-mcp",
+		Transport: "http",
+		URL:       ts.URL,
+		Enabled:   true,
+	}
+	res, err := CallTool(context.Background(), ds, "rich-output", nil)
+	require.NoError(t, err)
+	assert.True(t, seenUIExt, "client should advertise io.modelcontextprotocol/ui extension")
+	assert.Equal(t, "ui://rich/view.html", res.ResourceURI)
+	assert.NotNil(t, res.Meta)
+	require.Len(t, res.Content, 4)
+	assert.Equal(t, "text", res.Content[0].Type)
+	assert.Equal(t, "image", res.Content[1].Type)
+	assert.Equal(t, "image/png", res.Content[1].MIMEType)
+	assert.NotEmpty(t, res.Content[1].Data)
+	assert.Equal(t, "audio", res.Content[2].Type)
+	assert.Equal(t, "audio/wav", res.Content[2].MIMEType)
+	assert.NotEmpty(t, res.Content[2].Data)
+	assert.Equal(t, "embedded_resource", res.Content[3].Type)
+	require.NotNil(t, res.Content[3].Resource)
+	assert.Equal(t, "ui://rich/view.html", res.Content[3].Resource.URI)
+	assert.Equal(t, "<div>app</div>", res.Content[3].Resource.Text)
+}

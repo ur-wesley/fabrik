@@ -10,8 +10,31 @@ import (
 )
 
 func TestInterpolate(t *testing.T) {
-	got := Interpolate("issue {{trigger.issue.id}}", map[string]string{"trigger.issue.id": "f-1"})
-	require.Equal(t, "issue f-1", got)
+	got := Interpolate("issue {{trigger.issue.id}} on ${{ trigger.branch }}", map[string]string{
+		"trigger.issue.id": "f-1",
+		"trigger.branch":   "main",
+	})
+	require.Equal(t, "issue f-1 on main", got)
+}
+
+func TestRunShellStreamingOnChunk(t *testing.T) {
+	ctx := context.Background()
+	cmd := "echo stream-one && echo stream-two 1>&2"
+	if os.Getenv("OS") == "Windows_NT" {
+		cmd = "echo stream-one && echo stream-two 1>&2"
+	}
+	var chunks []string
+	res, err := RunShell(ctx, ShellRequest{
+		Command: cmd,
+		OnChunk: func(stream, chunk string) {
+			chunks = append(chunks, stream+":"+chunk)
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode)
+	require.Contains(t, res.Stdout, "stream-one")
+	require.Contains(t, res.Stderr, "stream-two")
+	require.NotEmpty(t, chunks)
 }
 
 func TestRunShellEcho(t *testing.T) {

@@ -31,6 +31,7 @@ const FabrikMCPAgentEnv = "FABRIK_MCP_AGENT"
 //
 //nolint:gochecknoglobals // agent allow-list, intentionally package-level and read-only.
 var CanvasPrimaryAgents = []string{
+	"general",
 	"canvas",
 	"discuss",
 	"architect",

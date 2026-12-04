@@ -2,7 +2,13 @@ package exec
 
 import (
 	"context"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,4 +65,78 @@ func TestFakeCalledPrefix(t *testing.T) {
 	assert.True(t, f.Called("engram setup"))
 	assert.True(t, f.Called("engram"))
 	assert.False(t, f.Called("bd"))
+}
+
+// TestOSRunnerRunStreamHelper serves as a cross-platform child process for testing
+// large stream lines and grandchild pipe-holding cancellation.
+func TestOSRunnerRunStreamHelper(t *testing.T) {
+	mode := os.Getenv("FABRIK_EXEC_HELPER_MODE")
+	switch mode {
+	case "large-line":
+		fmt.Println(strings.Repeat("x", 2*1024*1024))
+		os.Exit(0)
+	case "grandchild-pipe":
+		if os.Getenv("FABRIK_EXEC_IS_GRANDCHILD") == "1" {
+			time.Sleep(60 * time.Second)
+			os.Exit(0)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		cmd := osexec.Command(exe, "-test.run=^TestOSRunnerRunStreamHelper$")
+		cmd.Env = append(os.Environ(), "FABRIK_EXEC_IS_GRANDCHILD=1")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			os.Exit(3)
+		}
+		fmt.Println("started-grandchild")
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
+}
+
+func TestOSRunnerRunStreamHandlesLargeLines(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var chunks []string
+	out, err := OSRunner{}.RunStreamEnv(
+		ctx, "", []string{"FABRIK_EXEC_HELPER_MODE=large-line"},
+		exe,
+		func(chunk string) error {
+			chunks = append(chunks, chunk)
+			return nil
+		},
+		"-test.run=^TestOSRunnerRunStreamHelper$",
+	)
+	require.NoError(t, err)
+	assert.Len(t, out, 2*1024*1024)
+	require.Len(t, chunks, 1)
+	assert.Len(t, strings.TrimSpace(chunks[0]), 2*1024*1024)
+}
+
+func TestOSRunnerRunStreamCancelKillsGrandchildTree(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, runErr := OSRunner{}.RunStreamEnv(
+		ctx, "", []string{"FABRIK_EXEC_HELPER_MODE=grandchild-pipe"},
+		exe,
+		nil,
+		"-test.run=^TestOSRunnerRunStreamHelper$",
+	)
+	elapsed := time.Since(start)
+	require.Error(t, runErr)
+	limit := 5 * time.Second
+	if runtime.GOOS == "windows" {
+		limit = 6 * time.Second
+	}
+	assert.Less(t, elapsed, limit, "stream cancellation must not block on grandchild pipe")
 }

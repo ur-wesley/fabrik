@@ -288,17 +288,18 @@ func ReorderQueueJobs(ctx context.Context, boardID string, orderedIDs []string) 
 	if err != nil {
 		return nil, err
 	}
-	trimmedIDs, assignedSlots, seen, err := assignReorderSlots(ctx, tx, boardJobs, orderedIDs)
+	trimmedIDs, assigned, seen, err := assignReorderSlots(ctx, tx, boardJobs, orderedIDs)
 	if err != nil {
 		return nil, err
 	}
-	if dagErr := ensureReorderRespectsDAG(boardJobs, trimmedIDs, assignedSlots, seen); dagErr != nil {
+	if dagErr := ensureReorderRespectsDAG(boardJobs, trimmedIDs, assigned, seen); dagErr != nil {
 		return nil, dagErr
 	}
 	now := nowRFC3339()
 	for i, jid := range trimmedIDs {
-		if _, execErr := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET position = ?, updated_at = ? WHERE id = ?`,
-			assignedSlots[i], now, jid); execErr != nil {
+		slot := assigned[i]
+		if _, execErr := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET wave = ?, step_index = ?, position = ?, updated_at = ? WHERE id = ?`,
+			slot.wave, slot.stepIndex, slot.position, now, jid); execErr != nil {
 			return nil, execErr
 		}
 	}
@@ -312,19 +313,25 @@ func ReorderQueueJobs(ctx context.Context, boardID string, orderedIDs []string) 
 	return out, nil
 }
 
+type reorderSlot struct {
+	wave      int
+	stepIndex int
+	position  int
+}
+
 func assignReorderSlots(
 	ctx context.Context,
 	tx *sql.Tx,
 	boardJobs []QueueJob,
 	orderedIDs []string,
-) ([]string, []int, map[string]bool, error) {
+) ([]string, []reorderSlot, map[string]bool, error) {
 	byID := make(map[string]QueueJob, len(boardJobs))
 	for _, j := range boardJobs {
 		byID[j.ID] = j
 	}
 	trimmedIDs := make([]string, 0, len(orderedIDs))
 	seen := make(map[string]bool, len(orderedIDs))
-	subsetSlots := make([]int, 0, len(orderedIDs))
+	subsetSlots := make([]reorderSlot, 0, len(orderedIDs))
 	for i, rawID := range orderedIDs {
 		jid := strings.TrimSpace(rawID)
 		if jid == "" {
@@ -353,47 +360,69 @@ func assignReorderSlots(
 			)
 		}
 		trimmedIDs = append(trimmedIDs, jid)
-		subsetSlots = append(subsetSlots, job.Position)
+		subsetSlots = append(subsetSlots, reorderSlot{
+			wave:      job.Wave,
+			stepIndex: job.StepIndex,
+			position:  job.Position,
+		})
 	}
-	sort.Ints(subsetSlots)
+	sort.Slice(subsetSlots, func(i, k int) bool {
+		if subsetSlots[i].wave != subsetSlots[k].wave {
+			return subsetSlots[i].wave < subsetSlots[k].wave
+		}
+		if subsetSlots[i].stepIndex != subsetSlots[k].stepIndex {
+			return subsetSlots[i].stepIndex < subsetSlots[k].stepIndex
+		}
+		return subsetSlots[i].position < subsetSlots[k].position
+	})
 	occupied := make(map[int]bool, len(boardJobs))
 	for _, j := range boardJobs {
 		if !seen[j.ID] {
 			occupied[j.Position] = true
 		}
 	}
-	assignedSlots := make([]int, len(trimmedIDs))
+	assignedSlots := make([]reorderSlot, len(trimmedIDs))
 	for i, slot := range subsetSlots {
-		p := slot
-		if i > 0 && p <= assignedSlots[i-1] {
-			p = assignedSlots[i-1] + 1
+		p := slot.position
+		if i > 0 && p <= assignedSlots[i-1].position {
+			p = assignedSlots[i-1].position + 1
 		}
 		for occupied[p] {
 			p++
 		}
-		assignedSlots[i] = p
+		assignedSlots[i] = reorderSlot{
+			wave:      slot.wave,
+			stepIndex: slot.stepIndex,
+			position:  p,
+		}
 	}
 	return trimmedIDs, assignedSlots, seen, nil
 }
 
-func ensureReorderRespectsDAG(boardJobs []QueueJob, trimmedIDs []string, assignedSlots []int, _ map[string]bool) error {
-	posMap := make(map[string]int, len(boardJobs))
+func ensureReorderRespectsDAG(boardJobs []QueueJob, trimmedIDs []string, assignedSlots []reorderSlot, _ map[string]bool) error {
+	slotMap := make(map[string]reorderSlot, len(boardJobs))
 	queuedJobs := make([]QueueJob, 0, len(boardJobs))
 	queuedByID := make(map[string]QueueJob, len(boardJobs))
 	for _, j := range boardJobs {
-		posMap[j.ID] = j.Position
+		slotMap[j.ID] = reorderSlot{wave: j.Wave, stepIndex: j.StepIndex, position: j.Position}
 		if j.Status == QueueStatusQueued {
 			queuedJobs = append(queuedJobs, j)
 			queuedByID[j.ID] = j
 		}
 	}
 	for i, jid := range trimmedIDs {
-		posMap[jid] = assignedSlots[i]
+		slotMap[jid] = assignedSlots[i]
 	}
 	sort.SliceStable(queuedJobs, func(i, k int) bool {
-		pi, pk := posMap[queuedJobs[i].ID], posMap[queuedJobs[k].ID]
-		if pi != pk {
-			return pi < pk
+		si, sk := slotMap[queuedJobs[i].ID], slotMap[queuedJobs[k].ID]
+		if si.wave != sk.wave {
+			return si.wave < sk.wave
+		}
+		if si.stepIndex != sk.stepIndex {
+			return si.stepIndex < sk.stepIndex
+		}
+		if si.position != sk.position {
+			return si.position < sk.position
 		}
 		if queuedJobs[i].CreatedAt != queuedJobs[k].CreatedAt {
 			return queuedJobs[i].CreatedAt < queuedJobs[k].CreatedAt

@@ -13,10 +13,21 @@ type LineDecoder struct {
 	claudeTools            map[string]claudeTrackedTool
 	Provider               Provider
 	buf                    strings.Builder
+	cursorPartialBuf       strings.Builder
+	cursorPartialThinkBuf  strings.Builder
 	sawAntigravityText     bool
 	sawClaudeStreamText    bool
 	sawClaudeStreamThink   bool
 	sawClaudeAssistantText bool
+	sawCursorPartialText   bool
+	sawCursorPartialThink  bool
+}
+
+func (d *LineDecoder) resetCursorPartial() {
+	d.sawCursorPartialText = false
+	d.cursorPartialBuf.Reset()
+	d.sawCursorPartialThink = false
+	d.cursorPartialThinkBuf.Reset()
 }
 
 // sessionStartTitle labels the activity row for a stream init line. The wire
@@ -90,10 +101,16 @@ func (d *LineDecoder) parseLine(line string) []PatchEvent {
 			return []PatchEvent{ev}
 		}
 	}
-	if evs := d.decodeClaudeStreamLine(raw); len(evs) > 0 {
-		return evs
+	if isKnownClaudeLineType(raw) {
+		return d.decodeClaudeStreamLine(raw)
 	}
 	if evs := decodeStreamProtocolLine(raw); len(evs) > 0 {
+		for _, ev := range evs {
+			if ev.Kind == EventKindToolStart || ev.Kind == EventKindToolEnd {
+				d.resetCursorPartial()
+				break
+			}
+		}
 		return evs
 	}
 	if evs := d.decodeAntigravityStreamLine(raw); len(evs) > 0 {

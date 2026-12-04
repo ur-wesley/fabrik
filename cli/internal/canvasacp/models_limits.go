@@ -27,8 +27,10 @@ func ResolveModelContextLimits(provider Provider, modelID string) (contextWindow
 		return 1_000_000, 64_000
 	case strings.Contains(id, "gemini-"):
 		return 1_000_000, 65_536
-	case strings.Contains(id, "gpt-5") || strings.Contains(id, "codex"):
+	case strings.Contains(id, "gpt-5") || strings.Contains(id, "gpt-6") || strings.Contains(id, "codex"):
 		return 400_000, 128_000
+	case strings.Contains(id, "grok"):
+		return 256_000, 64_000
 	case strings.HasPrefix(id, "o3") || strings.HasPrefix(id, "o4") || strings.HasPrefix(id, "gpt-4.1"):
 		return 200_000, 100_000
 	case strings.Contains(id, "claude-") || id == "default" || id == "opus" || id == "sonnet" || id == "haiku":

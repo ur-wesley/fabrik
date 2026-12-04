@@ -379,3 +379,128 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 		`"initial_budget":0},"vibe_budget":{"usage_percentage":0,"initial_budget":0}}`))
 	assert.Empty(t, zeroW)
 }
+
+func TestParseAntigravityUsageJSON(t *testing.T) {
+	raw := `{
+		"status": "SUCCESS",
+		"command": {
+			"name": "usage",
+			"data": {
+				"groups": [
+					{
+						"name": "Gemini Models",
+						"buckets": [
+							{"id": "gemini-weekly", "name": "Weekly Limit Remaining",
+								"window": "weekly", "remaining_fraction": 0.537228,
+								"reset_time": "2026-12-08T11:05:45Z"},
+							{"id": "gemini-5h", "name": "Five Hour Limit Remaining",
+								"window": "5h", "remaining_fraction": 0.989986,
+								"reset_time": "2026-12-03T14:06:07Z"}
+						]
+					},
+					{
+						"name": "Claude and GPT models",
+						"buckets": [
+							{"id": "3p-weekly", "name": "Weekly Limit Remaining",
+								"window": "weekly", "remaining_fraction": 1,
+								"reset_time": "1970-01-01T00:00:00Z"},
+							{"id": "3p-5h", "name": "Five Hour Limit Remaining",
+								"window": "5h", "remaining_fraction": 1,
+								"reset_time": "1970-01-01T00:00:00Z"}
+						]
+					}
+				]
+			}
+		}
+	}`
+	windows, ok := parseAntigravityUsageJSON([]byte(raw))
+	require.True(t, ok)
+	require.Len(t, windows, 4)
+
+	// 5h buckets are ordered before weekly within each group.
+	assert.Equal(t, "Gemini 5h", windows[0].Label)
+	assert.Equal(t, 99, windows[0].PercentLeft)
+	assert.Equal(t, "2026-12-03T14:06:07Z", windows[0].ResetsAt)
+	assert.Equal(t, "Gemini Weekly", windows[1].Label)
+	assert.Equal(t, 54, windows[1].PercentLeft)
+	assert.Equal(t, "2026-12-08T11:05:45Z", windows[1].ResetsAt)
+
+	assert.Equal(t, "Claude/GPT 5h", windows[2].Label)
+	assert.Equal(t, 100, windows[2].PercentLeft)
+	assert.Empty(t, windows[2].ResetsAt, "epoch-zero reset_time must be stripped")
+	assert.Equal(t, "Claude/GPT Wk", windows[3].Label)
+	assert.Empty(t, windows[3].ResetsAt, "epoch-zero reset_time must be stripped")
+}
+
+func TestParseAntigravityUsageJSONRejectsInvalid(t *testing.T) {
+	_, ok := parseAntigravityUsageJSON([]byte(`{not json`))
+	assert.False(t, ok)
+
+	_, ok = parseAntigravityUsageJSON([]byte(
+		`{"status":"ERROR","command":{"data":{"groups":[{"name":"Gemini Models"}]}}}`))
+	assert.False(t, ok, "non-SUCCESS status must be rejected")
+
+	_, ok = parseAntigravityUsageJSON([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[]}}}`))
+	assert.False(t, ok, "empty groups must be rejected")
+}
+
+func TestProbeAntigravityQuotaNativeAgyUsage(t *testing.T) {
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", "")
+	runner := stubUsageRunner{
+		bins: map[string]bool{"agy": true},
+		outputs: map[string]string{
+			"agy usage --json": `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+				{"name":"Gemini Models","buckets":[
+					{"id":"gemini-5h","window":"5h","remaining_fraction":0.98,
+					 "reset_time":"2026-12-03T14:06:07Z"},
+					{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.53,
+					 "reset_time":"2026-12-08T11:05:45Z"}
+				]}
+			]}}}`,
+		},
+	}
+	acp := []ProviderUsage{
+		{Provider: "antigravity", Enabled: true, Installed: true, Authenticated: true},
+	}
+	q, ok := probeAntigravityQuotaNative(context.Background(), runner, "agy", acp)
+	require.True(t, ok)
+	assert.Equal(t, "antigravity", q.ID)
+	require.Len(t, q.Windows, 2)
+	assert.Equal(t, "Gemini 5h", q.Windows[0].Label)
+	assert.Equal(t, "Gemini Weekly", q.Windows[1].Label)
+}
+
+func TestProbeAntigravityQuotaNativeFallsBackToFetchModels(t *testing.T) {
+	dir := t.TempDir()
+	agyAuthPath := filepath.Join(dir, "agy-auth.json")
+	require.NoError(t, os.WriteFile(agyAuthPath,
+		[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+	// Setting the auth file forces the HTTP fallback path (and skips `agy usage`).
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", agyAuthPath)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer agy-tok", r.Header.Get("Authorization"))
+		writeTestStub(t, w, `{"models":{
+			"gemini-3-neon":{"displayName":"Gemini 3 Neon",
+				"quotaInfo":{"remainingFraction":0.75,"resetTime":"2026-12-08T00:00:00Z"}}
+		}}`)
+	}))
+	t.Cleanup(srv.Close)
+	orig := antigravityFetchModelsURL
+	antigravityFetchModelsURL = srv.URL
+	t.Cleanup(func() { antigravityFetchModelsURL = orig })
+
+	runner := stubUsageRunner{
+		bins: map[string]bool{"agy": true},
+		errs: map[string]error{"agy usage --json": assert.AnError},
+	}
+	acp := []ProviderUsage{
+		{Provider: "antigravity", Enabled: true, Installed: true, Authenticated: true},
+	}
+	q, ok := probeAntigravityQuotaNative(context.Background(), runner, "agy", acp)
+	require.True(t, ok)
+	assert.Equal(t, "antigravity", q.ID)
+	require.Len(t, q.Windows, 1)
+	assert.Equal(t, "Gemini Pro", q.Windows[0].Label)
+	assert.Equal(t, 75, q.Windows[0].PercentLeft)
+}

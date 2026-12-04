@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -76,7 +77,7 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 	}
 	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
-	HideWindow(cmd)
+	ConfigureProcessTree(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -103,11 +104,61 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 	return strings.TrimSpace(out.String()), nil
 }
 
+const (
+	maxStreamLineBytes = 8 * 1024 * 1024
+	maxStreamAccBytes  = 4 << 20
+	maxStreamErrBytes  = 256 << 10
+)
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.max > 0 && len(p) >= b.max {
+		b.buf.Reset()
+		b.buf.Write(p[len(p)-b.max:])
+		return len(p), nil
+	}
+	if _, err := b.buf.Write(p); err != nil {
+		return 0, err
+	}
+	if b.max > 0 && b.buf.Len() > b.max {
+		excess := b.buf.Len() - b.max
+		tail := append([]byte(nil), b.buf.Bytes()[excess:]...)
+		b.buf.Reset()
+		b.buf.Write(tail)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // RunStream executes the command in dir, invoking onChunk for each stdout
 // segment before the process exits. The full trimmed stdout is still returned.
 func (OSRunner) RunStream(
 	ctx context.Context,
 	dir, name string,
+	onChunk func(string) error,
+	args ...string,
+) (string, error) {
+	return runStreamCommand(ctx, dir, nil, false, name, onChunk, args...)
+}
+
+func runStreamCommand(
+	ctx context.Context,
+	dir string,
+	env []string,
+	useEnv bool,
+	name string,
 	onChunk func(string) error,
 	args ...string,
 ) (string, error) {
@@ -118,9 +169,12 @@ func (OSRunner) RunStream(
 	}
 	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
-	HideWindow(cmd)
+	ConfigureProcessTree(cmd)
 	if dir != "" {
 		cmd.Dir = dir
+	}
+	if useEnv {
+		cmd.Env = mergeEnv(env)
 	}
 	null, err := os.Open(os.DevNull)
 	if err != nil {
@@ -136,38 +190,68 @@ func (OSRunner) RunStream(
 	if err != nil {
 		return "", err
 	}
-	var errb bytes.Buffer
+	errb := tailBuffer{max: maxStreamErrBytes}
 	cmd.Stderr = &errb
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	var acc strings.Builder
+	scanDone := make(chan struct{})
+	var scanDoneOnce sync.Once
+	var watcherWG sync.WaitGroup
+	closeScanDone := func() {
+		scanDoneOnce.Do(func() { close(scanDone) })
+		watcherWG.Wait()
+	}
+	watcherWG.Add(1)
+	go func() {
+		defer watcherWG.Done()
+		select {
+		case <-ctx.Done():
+			_ = stdout.Close()
+		case <-scanDone:
+		}
+	}()
+	defer closeScanDone()
+
+	acc := tailBuffer{max: maxStreamAccBytes}
 	scan := bufio.NewScanner(stdout)
-	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scan.Buffer(make([]byte, 0, 64*1024), maxStreamLineBytes)
 	for scan.Scan() {
 		line := scan.Text()
-		acc.WriteString(line)
-		acc.WriteByte('\n')
+		_, _ = acc.Write([]byte(line + "\n"))
 		if onChunk != nil {
 			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
+				closeScanDone()
 				killQuietly(cmd)
 				waitQuietly(cmd)
 				return strings.TrimSpace(acc.String()), chunkErr
 			}
 		}
 	}
-	if scanErr := scan.Err(); scanErr != nil && !errors.Is(scanErr, io.EOF) {
+	scanErr := scan.Err()
+	closeScanDone()
+	if scanErr != nil && !errors.Is(scanErr, io.EOF) {
+		if ctx.Err() != nil && errors.Is(scanErr, os.ErrClosed) {
+			waitQuietly(cmd)
+			return strings.TrimSpace(acc.String()), ctx.Err()
+		}
 		waitQuietly(cmd)
 		return strings.TrimSpace(acc.String()), scanErr
 	}
 	waitErr := cmd.Wait()
 	out := strings.TrimSpace(acc.String())
 	if waitErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return out, ctxErr
+		}
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = waitErr.Error()
 		}
 		return out, &Error{Name: name, Msg: msg, Err: waitErr}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return out, ctxErr
 	}
 	return out, nil
 }
@@ -231,72 +315,18 @@ func (OSRunner) RunStreamEnv(
 	onChunk func(string) error,
 	args ...string,
 ) (string, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
-		defer cancel()
-	}
-	//nolint:gosec // G204: runner executes configured tools
-	cmd := exec.CommandContext(ctx, name, args...)
-	HideWindow(cmd)
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	cmd.Env = mergeEnv(env)
-	null, err := os.Open(os.DevNull)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		if cerr := null.Close(); cerr != nil {
-			return
-		}
-	}()
-	cmd.Stdin = null
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
-	var acc strings.Builder
-	scan := bufio.NewScanner(stdout)
-	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scan.Scan() {
-		line := scan.Text()
-		acc.WriteString(line)
-		acc.WriteByte('\n')
-		if onChunk != nil {
-			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
-				killQuietly(cmd)
-				waitQuietly(cmd)
-				return strings.TrimSpace(acc.String()), chunkErr
-			}
-		}
-	}
-	if scanErr := scan.Err(); scanErr != nil && !errors.Is(scanErr, io.EOF) {
-		waitQuietly(cmd)
-		return strings.TrimSpace(acc.String()), scanErr
-	}
-	waitErr := cmd.Wait()
-	out := strings.TrimSpace(acc.String())
-	if waitErr != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = waitErr.Error()
-		}
-		return out, &Error{Name: name, Msg: msg, Err: waitErr}
-	}
-	return out, nil
+	return runStreamCommand(ctx, dir, env, true, name, onChunk, args...)
 }
 
-// killQuietly best-effort kills a running child; errors mean it already exited.
+// killQuietly best-effort kills a running child tree; errors mean it already exited.
 func killQuietly(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
+	}
+	if cmd.Cancel != nil {
+		if err := cmd.Cancel(); err == nil {
+			return
+		}
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		return

@@ -9,7 +9,7 @@ const (
 	EventState = "terminal-state"
 
 	ringBufferBytes = 256 * 1024
-	flushInterval   = 12 * time.Millisecond
+	flushInterval   = 16 * time.Millisecond
 	maxBatchBytes   = 64 * 1024
 	pollInterval    = 400 * time.Millisecond
 	defaultCols     = 80

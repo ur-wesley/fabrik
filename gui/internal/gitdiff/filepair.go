@@ -4,12 +4,36 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
+
+func readFileLimited(abs string, maxBytes int64) ([]byte, bool, error) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, false, err
+	}
+	if info.Size() > maxBytes {
+		return nil, true, nil
+	}
+	f, err := os.Open(abs) //nolint:gosec // abs validated via repopath.Resolve within repo
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, true, nil
+	}
+	return data, false, nil
+}
 
 // GetFilePair returns old and new full contents for filePath under scope.
 func (s *Service) GetFilePair(repoPath, filePath, scope string) (*FilePair, error) {
@@ -38,51 +62,48 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 	}
 
 	var oldBytes, newBytes []byte
+	var oldTooLarge, newTooLarge bool
 	hasHead := gitHasHead(ctx, repo)
+
+	showLimited := func(ref string) ([]byte, bool) {
+		data, trunc, serr := runGitLimited(ctx, repo, maxFilePairBytes, "show", ref)
+		if serr != nil {
+			return nil, false
+		}
+		return data, trunc
+	}
 
 	switch normScope {
 	case "staged":
 		if hasHead {
-			if out, ok := runGitAllowExit(ctx, repo, "show", "HEAD:"+slashRel); ok {
-				oldBytes = []byte(out)
-			}
+			oldBytes, oldTooLarge = showLimited("HEAD:" + slashRel)
 		}
-		if out, ok := runGitAllowExit(ctx, repo, "show", ":"+slashRel); ok {
-			newBytes = []byte(out)
-		}
+		newBytes, newTooLarge = showLimited(":" + slashRel)
 	case "unstaged":
-		if out, ok := runGitAllowExit(ctx, repo, "show", ":"+slashRel); ok {
-			oldBytes = []byte(out)
+		if data, trunc, okErr := runGitLimited(ctx, repo, maxFilePairBytes, "show", ":"+slashRel); okErr == nil {
+			oldBytes, oldTooLarge = data, trunc
 		} else if hasHead {
-			if out, ok := runGitAllowExit(ctx, repo, "show", "HEAD:"+slashRel); ok {
-				oldBytes = []byte(out)
-			}
+			oldBytes, oldTooLarge = showLimited("HEAD:" + slashRel)
 		}
-		if data, rerr := os.ReadFile(abs); rerr == nil { //nolint:gosec // abs validated via repopath.Resolve within repo
-			newBytes = data
+		if data, tooLarge, rerr := readFileLimited(abs, maxFilePairBytes); rerr == nil {
+			newBytes, newTooLarge = data, tooLarge
 		}
 	case "branch":
 		if hasHead {
 			baseRef := resolveBranchBaseRef(ctx, repo)
-			if out, ok := runGitAllowExit(ctx, repo, "show", baseRef+":"+slashRel); ok {
-				oldBytes = []byte(out)
-			}
-			if out, ok := runGitAllowExit(ctx, repo, "show", "HEAD:"+slashRel); ok {
-				newBytes = []byte(out)
-			}
+			oldBytes, oldTooLarge = showLimited(baseRef + ":" + slashRel)
+			newBytes, newTooLarge = showLimited("HEAD:" + slashRel)
 		}
 	default:
 		if hasHead {
-			if out, ok := runGitAllowExit(ctx, repo, "show", "HEAD:"+slashRel); ok {
-				oldBytes = []byte(out)
-			}
+			oldBytes, oldTooLarge = showLimited("HEAD:" + slashRel)
 		}
-		if data, rerr := os.ReadFile(abs); rerr == nil { //nolint:gosec // abs validated via repopath.Resolve within repo
-			newBytes = data
+		if data, tooLarge, rerr := readFileLimited(abs, maxFilePairBytes); rerr == nil {
+			newBytes, newTooLarge = data, tooLarge
 		}
 	}
 
-	if len(oldBytes) > maxFilePairBytes || len(newBytes) > maxFilePairBytes {
+	if oldTooLarge || newTooLarge || len(oldBytes) > maxFilePairBytes || len(newBytes) > maxFilePairBytes {
 		return &FilePair{Path: slashRel, TooLarge: true}, nil
 	}
 	if bytes.IndexByte(oldBytes, 0) >= 0 || bytes.IndexByte(newBytes, 0) >= 0 {

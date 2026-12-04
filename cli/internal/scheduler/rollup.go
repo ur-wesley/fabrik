@@ -9,12 +9,19 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 )
 
+// OutcomeSummarizer optionally synthesizes a concise outcome summary from
+// a chat session's messages (e.g. via an ACP provider). Returning an error or
+// empty string falls back to deterministic transcript truncation.
+type OutcomeSummarizer func(ctx context.Context, boardID, repoPath, sessionID string, msgs []canvasstore.ChatMessage) (string, error)
+
 // RollupOptions configures RollupOutcome.
 type RollupOptions struct {
 	Summary       string
 	SessionID     string
+	RepoPath      string
 	MemoryTitle   string
 	MemoryKind    string
+	Summarizer    OutcomeSummarizer
 	PersistMemory bool
 }
 
@@ -48,7 +55,7 @@ func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThought
 	if discuss.BoardID != boardID || target.BoardID != boardID {
 		return canvasstore.Outcome{}, errWrongBoard
 	}
-	summary, sessionID := resolveRollupSummary(ctx, discuss, opts)
+	summary, sessionID := resolveRollupSummary(ctx, boardID, discuss, opts)
 	if summary == "" {
 		return canvasstore.Outcome{}, errSummaryRequired
 	}
@@ -75,14 +82,14 @@ func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThought
 	if !opts.PersistMemory {
 		return created, nil
 	}
-	return persistRollupMemory(ctx, created.ID, discussThoughtID, sessionID, summary, target, opts)
+	return persistRollupMemory(ctx, created.ID, boardID, discussThoughtID, sessionID, summary, target, opts)
 }
 
-func resolveRollupSummary(ctx context.Context, discuss canvasstore.Thought, opts RollupOptions) (string, string) {
+func resolveRollupSummary(ctx context.Context, boardID string, discuss canvasstore.Thought, opts RollupOptions) (string, string) {
 	summary := strings.TrimSpace(opts.Summary)
 	sessionID := strings.TrimSpace(opts.SessionID)
 	if summary == "" && sessionID != "" {
-		summary = summarizeSession(ctx, sessionID, 2000)
+		summary = summarizeSessionWithOptions(ctx, boardID, sessionID, 2000, opts)
 	}
 	if summary == "" {
 		summary = strings.TrimSpace(discuss.Body)
@@ -93,7 +100,7 @@ func resolveRollupSummary(ctx context.Context, discuss canvasstore.Thought, opts
 	return summary, sessionID
 }
 
-func persistRollupMemory(ctx context.Context, outcomeID, discussID, sessionID, summary string,
+func persistRollupMemory(ctx context.Context, outcomeID, boardID, discussID, sessionID, summary string,
 	target canvasstore.Thought, opts RollupOptions) (canvasstore.Outcome, error) {
 	kind := strings.ToLower(strings.TrimSpace(opts.MemoryKind))
 	if kind == "" {
@@ -107,7 +114,8 @@ func persistRollupMemory(ctx context.Context, outcomeID, discussID, sessionID, s
 			title = "Canvas rollup " + target.ID
 		}
 	}
-	obs, merr := memory.Save(ctx, memory.SaveOptions{Title: title, Body: summary, Kind: kind})
+	repoPath := resolveBoardRepoPath(ctx, boardID, opts.RepoPath)
+	obs, merr := memory.Save(ctx, memory.SaveOptions{Cwd: repoPath, Title: title, Body: summary, Kind: kind})
 	if merr != nil {
 		return canvasstore.Outcome{}, merr
 	}
@@ -117,11 +125,33 @@ func persistRollupMemory(ctx context.Context, outcomeID, discussID, sessionID, s
 	})
 }
 
+func summarizeSessionWithOptions(
+	ctx context.Context, boardID, sessionID string, maxRunes int, opts RollupOptions,
+) string {
+	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
+	if err != nil || len(msgs) == 0 {
+		return ""
+	}
+	if opts.Summarizer != nil {
+		repoPath := resolveBoardRepoPath(ctx, boardID, opts.RepoPath)
+		if aiSummary, sErr := opts.Summarizer(ctx, boardID, repoPath, sessionID, msgs); sErr == nil {
+			if clean := strings.TrimSpace(aiSummary); clean != "" {
+				return clean
+			}
+		}
+	}
+	return summarizeSessionMessages(msgs, maxRunes)
+}
+
 func summarizeSession(ctx context.Context, sessionID string, maxRunes int) string {
 	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}
+	return summarizeSessionMessages(msgs, maxRunes)
+}
+
+func summarizeSessionMessages(msgs []canvasstore.ChatMessage, maxRunes int) string {
 	var parts []string
 	for _, m := range msgs {
 		if strings.EqualFold(strings.TrimSpace(m.Role), "assistant") && strings.TrimSpace(m.Body) != "" {

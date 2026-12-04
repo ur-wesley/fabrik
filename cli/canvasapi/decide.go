@@ -7,6 +7,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasdecide"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/flowtrigger"
 )
 
 // DecideClassification is the D01 verdict (exported for Wails bindings).
@@ -130,11 +131,19 @@ func DecideUpsert(
 func DecideCommit(
 	thoughtID, selectedBranchID, disagreeAndCommit, decidedBy, decidedAt string,
 ) (DecideCommitOut, error) {
-	return canvasdecide.CommitDecision(background(), canvasdecide.CommitInput{
+	res, err := canvasdecide.CommitDecision(background(), canvasdecide.CommitInput{
 		ThoughtID:         thoughtID,
 		SelectedBranchID:  selectedBranchID,
 		DisagreeAndCommit: disagreeAndCommit,
 		DecidedBy:         decidedBy,
 		DecidedAt:         decidedAt,
 	})
+	if err == nil {
+		CanvasPublishFabrikEvent(flowtrigger.FabrikEvent{
+			Name:      "canvas.decision_made",
+			ThoughtID: thoughtID,
+			Payload:   map[string]any{"branch_id": selectedBranchID, "decided_by": decidedBy},
+		})
+	}
+	return res, err
 }

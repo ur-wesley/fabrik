@@ -69,8 +69,8 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Do not clamp graph.db to 1 open connection: read queries (Context360, Rename, etc.)
-	// execute nested lookups while iterating *sql.Rows.
+	// Allow nested lookups while iterating *sql.Rows without unbounded connection pooling.
+	sqlDB.SetMaxOpenConns(4)
 	if pingErr := sqlDB.PingContext(ctx); pingErr != nil {
 		closeSQLDB(sqlDB)
 		return nil, pingErr
@@ -198,7 +198,7 @@ func setPragmas(ctx context.Context, db *sql.DB) error {
 	for _, p := range []string{
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
-		`PRAGMA cache_size=-64000`,
+		`PRAGMA cache_size=-16000`,
 		`PRAGMA busy_timeout=5000`,
 		`PRAGMA foreign_keys=ON`,
 	} {

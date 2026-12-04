@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
@@ -371,7 +372,10 @@ func sendWindowsPowerShellToast(appName, iconPath string, req NotificationReques
 	)
 
 	encoded := encodePowerShellUTF16LE(script)
-	cmd := exec.Command(
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext( //nolint:gosec // fixed powershell binary with base64-encoded toast script
+		ctx,
 		"powershell.exe",
 		"-NoProfile",
 		"-NonInteractive",

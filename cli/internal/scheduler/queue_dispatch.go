@@ -182,6 +182,11 @@ func (q *SequentialQueue) handleWorkerDone(ctx context.Context, rs *boardRunStat
 		}
 		return
 	}
+	if !res.parallel && latestJob.Kind == canvasstore.QueueKindVerify {
+		if q.maybeTriggerVerifyFixLoop(ctx, latestByID, latestJob, res.err) {
+			return
+		}
+	}
 	if rs.firstErr == nil {
 		rs.firstErr = res.err
 	}
@@ -190,6 +195,99 @@ func (q *SequentialQueue) handleWorkerDone(ctx context.Context, rs *boardRunStat
 		byID: latestByID, targetStatus: canvasstore.QueueStatusFailed,
 		cause: res.err.Error(), rootJob: latestJob, includeSameRun: failFast,
 	})
+}
+
+const verifyFixBuildPrefix = "Fix: "
+
+func countVerifyFixDepth(byID map[string]canvasstore.QueueJob, start canvasstore.QueueJob) int {
+	visited := map[string]bool{start.ID: true}
+	queue := append([]string(nil), effectiveJobDeps(start)...)
+	fixes := 0
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if visited[id] {
+			continue
+		}
+		visited[id] = true
+		j, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if j.Kind == canvasstore.QueueKindBuild && strings.HasPrefix(strings.TrimSpace(j.Title), verifyFixBuildPrefix) {
+			fixes++
+		}
+		queue = append(queue, effectiveJobDeps(j)...)
+	}
+	return fixes
+}
+
+func (q *SequentialQueue) maybeTriggerVerifyFixLoop(ctx context.Context,
+	byID map[string]canvasstore.QueueJob, failedVerify canvasstore.QueueJob, verifyErr error) bool {
+	maxAttempts := q.getVerifyFixAttempts()
+	if maxAttempts <= 0 || q.coord.isBoardPaused(failedVerify.BoardID) {
+		return false
+	}
+	depth := countVerifyFixDepth(byID, failedVerify)
+	if depth >= maxAttempts {
+		return false
+	}
+	nextAttempt := depth + 1
+	baseTitle := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(failedVerify.Title), "Verify:"))
+	if baseTitle == "" {
+		baseTitle = failedVerify.ID
+	}
+	fixTitle := fmt.Sprintf("%s%s (attempt %d)", verifyFixBuildPrefix, baseTitle, nextAttempt)
+	fixBuild, err := canvasstore.CreateQueueJob(ctx, failedVerify.BoardID, canvasstore.QueueJobInput{
+		RepoPath:         failedVerify.RepoPath,
+		ThoughtID:        derefStr(failedVerify.ThoughtID),
+		IssueID:          derefStr(failedVerify.IssueID),
+		Title:            fixTitle,
+		Kind:             canvasstore.QueueKindBuild,
+		Lane:             canvasstore.QueueLaneSequential,
+		Provider:         failedVerify.Provider,
+		Model:            failedVerify.Model,
+		Agent:            failedVerify.Agent,
+		AllowedSubagents: failedVerify.AllowedSubagents,
+		SubagentModels:   failedVerify.SubagentModels,
+		Status:           canvasstore.QueueStatusQueued,
+		RunID:            failedVerify.RunID,
+		StepIndex:        failedVerify.StepIndex + 1,
+		Wave:             failedVerify.Wave + 1,
+		FailPolicy:       failedVerify.FailPolicy,
+		Isolation:        failedVerify.Isolation,
+	})
+	if err != nil {
+		return false
+	}
+	verifyTitle := strings.TrimSpace(failedVerify.Title)
+	if verifyTitle == "" {
+		verifyTitle = "Verify: " + baseTitle
+	}
+	reVerify, err := canvasstore.CreateQueueJob(ctx, failedVerify.BoardID, canvasstore.QueueJobInput{
+		RepoPath:        failedVerify.RepoPath,
+		ThoughtID:       derefStr(failedVerify.ThoughtID),
+		IssueID:         derefStr(failedVerify.IssueID),
+		Title:           verifyTitle,
+		Kind:            canvasstore.QueueKindVerify,
+		Lane:            canvasstore.QueueLaneSequential,
+		Provider:        failedVerify.Provider,
+		Model:           failedVerify.Model,
+		Status:          canvasstore.QueueStatusQueued,
+		RunID:           failedVerify.RunID,
+		DependsOnJobID:  fixBuild.ID,
+		DependsOnJobIDs: []string{fixBuild.ID},
+		StepIndex:       failedVerify.StepIndex + 2,
+		Wave:            failedVerify.Wave + 2,
+		FailPolicy:      failedVerify.FailPolicy,
+		Isolation:       canvasstore.QueueIsolationShared,
+	})
+	if err != nil {
+		return false
+	}
+	q.emit(jobQueueEvent(fixBuild, QueueEventLog,
+		fmt.Sprintf("verify failed (%v); queued fix-build %s -> verify %s", verifyErr, fixBuild.ID, reVerify.ID), 0, 0))
+	return true
 }
 
 func (q *SequentialQueue) dispatchParallelBatch(ctx context.Context, rs *boardRunState,

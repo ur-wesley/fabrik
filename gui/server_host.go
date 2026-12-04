@@ -74,22 +74,25 @@ func buildRemoteServiceMap(core *coreServices, appVersion string, cfg remoteserv
 	return svcs
 }
 
-// remoteEventSink is the sink the remote broadcaster receives. When the Terminal setting is off,
-// terminal events are dropped so terminal output never reaches paired devices.
+// remoteEventSink is the sink the remote broadcaster receives. Host-local events
+// (launcher, desktop, gui, quickreach) are always dropped, and when Terminal is off,
+// terminal events are dropped too so terminal output never reaches paired devices.
 func remoteEventSink(bc *remoteserver.Broadcaster, terminal bool) events.Emitter {
-	if terminal {
-		return bc
+	return remoteSinkFilter{next: bc, terminal: terminal}
+}
+
+type remoteSinkFilter struct {
+	next     events.Emitter
+	terminal bool
+}
+
+func (f remoteSinkFilter) Emit(name string, data any) {
+	for _, p := range []string{"launcher:", "desktop:", "gui:", "quickreach:"} {
+		if strings.HasPrefix(name, p) {
+			return
+		}
 	}
-	return terminalFilter{next: bc}
-}
-
-// terminalFilter drops events whose name starts with "terminal-" and forwards the rest.
-type terminalFilter struct {
-	next events.Emitter
-}
-
-func (f terminalFilter) Emit(name string, data any) {
-	if strings.HasPrefix(name, "terminal-") {
+	if !f.terminal && strings.HasPrefix(name, "terminal-") {
 		return
 	}
 	f.next.Emit(name, data)

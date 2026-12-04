@@ -240,6 +240,7 @@ func newProductionEnvironmentService(ui events.Emitter, notify func(desktop.Noti
 // file cannot be read it logs and returns a disabled service: the local engine
 // keeps working, and pairing fails with a save error.
 func newAppEnvironmentService(ui events.Emitter, notify func(desktop.NotificationRequest), appVersion string) *EnvironmentService {
+	notify = asyncBoundedNotify(notify)
 	svc, err := newProductionEnvironmentService(ui, notify, appVersion)
 	if err == nil {
 		return svc
@@ -826,6 +827,29 @@ func (s *EnvironmentService) handleRemoteEvent(envID string, gen *envGen, frame 
 	}
 	if s.deps.store.Active() == envID {
 		s.deps.ui.Emit(frame.Name, frame.Data)
+	}
+}
+
+// remoteNotifySem bounds concurrent async OS notifications from remote flow events
+// so slow Windows toast fallbacks cannot stall remoteclient's callbackQueue dispatcher.
+//
+//nolint:gochecknoglobals // bounded semaphore for best-effort desktop notifications.
+var remoteNotifySem = make(chan struct{}, 4)
+
+func asyncBoundedNotify(fn func(desktop.NotificationRequest)) func(desktop.NotificationRequest) {
+	if fn == nil {
+		return nil
+	}
+	return func(req desktop.NotificationRequest) {
+		select {
+		case remoteNotifySem <- struct{}{}:
+			go func() {
+				defer func() { <-remoteNotifySem }()
+				fn(req)
+			}()
+		default:
+			// Drop excess notification bursts instead of stalling remote event delivery.
+		}
 	}
 }
 

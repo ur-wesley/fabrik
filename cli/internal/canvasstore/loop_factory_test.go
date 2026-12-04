@@ -560,6 +560,31 @@ func TestLoopQueueReorderDependencyGuardAndSubsetSlots(t *testing.T) {
 	assert.Less(t, posByID2[bJob.ID], posByID2[indep.ID])
 }
 
+func TestLoopQueueReorderPreservesMultiStepAndWaveOrder(t *testing.T) {
+	ctx, _, b := setupLoopBoard(t)
+
+	first, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, Title: "Step 0", RunID: "run-1", StepIndex: 0, Wave: 0, Position: 0,
+	})
+	require.NoError(t, err)
+	second, err := CreateQueueJob(ctx, b.ID, QueueJobInput{
+		Kind: QueueKindBuild, Title: "Step 1", RunID: "run-1", StepIndex: 1, Wave: 1, Position: 1,
+	})
+	require.NoError(t, err)
+
+	reordered, err := ReorderQueueJobs(ctx, b.ID, []string{second.ID, first.ID})
+	require.NoError(t, err)
+	require.Len(t, reordered, 2)
+	assert.Equal(t, second.ID, reordered[0].ID)
+	assert.Equal(t, first.ID, reordered[1].ID)
+
+	listed, err := ListQueueJobs(ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	assert.Equal(t, second.ID, listed[0].ID)
+	assert.Equal(t, first.ID, listed[1].ID)
+}
+
 func TestLoopQueueDeleteDependencySafe(t *testing.T) {
 	ctx, _, b := setupLoopBoard(t)
 

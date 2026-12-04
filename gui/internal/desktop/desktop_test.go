@@ -348,29 +348,93 @@ func TestNotifyOSWithoutRuntimeAndClickEmit(t *testing.T) {
 		t.Fatalf("expected (false, nil), got (%v, %v)", sent, err)
 	}
 
-	opts := buildNotificationOptions(NotificationRequest{
-		Title:    "   ",
-		Subtitle: " Chats ",
-		Body:     " Reply ready ",
-		ThreadID: " sess-1 ",
-		Screen:   " chats ",
-		Silent:   true,
-	})
-	if opts.ID == "" || opts.Title != "Fabrik" || opts.Subtitle != "Chats" || opts.Sound == nil || !opts.Sound.Silent {
-		t.Fatalf("unexpected built notification options: %+v", opts)
+	opts := buildNotificationOptionsForPlatform(NotificationRequest{
+		Title:             "   ",
+		Subtitle:          " Chats ",
+		Body:              " Reply ready ",
+		ThreadID:          " sess-1 ",
+		Screen:            " chats ",
+		Source:            "chat",
+		RepoPath:          `C:\Arbeit\fabrik`,
+		BoardID:           "cb-1",
+		SessionID:         "sess-1",
+		JobID:             "job-1",
+		RunID:             "run-1",
+		FlowSlug:          "flow-a",
+		TerminalSessionID: "term-1",
+		DedupeKey:         "question:q-1",
+		Silent:            true,
+	}, "darwin", "")
+	if opts.ID == "" || opts.Title != "Fabrik" || opts.Subtitle != "Chats" || opts.ThreadID != "sess-1" || opts.Sound == nil || !opts.Sound.Silent {
+		t.Fatalf("unexpected darwin notification options: %+v", opts)
+	}
+	if opts.Data["repo_path"] != `C:\Arbeit\fabrik` || opts.Data["session_id"] != "sess-1" || opts.Data["dedupe_key"] != "question:q-1" {
+		t.Fatalf("missing deep-link fields in Data: %+v", opts.Data)
+	}
+
+	winOpts := buildNotificationOptionsForPlatform(NotificationRequest{
+		ID:        "win-1",
+		Title:     "Input required",
+		Subtitle:  "Chat question",
+		Body:      "Approve?",
+		ThreadID:  "sess-1",
+		Screen:    "chats",
+		SessionID: "sess-1",
+	}, "windows", `C:\icon.png`)
+	if winOpts.ThreadID != "" {
+		t.Fatalf("expected empty ThreadID on Windows to avoid invalid Wails <header>, got %q", winOpts.ThreadID)
+	}
+	if winOpts.Subtitle != "" || winOpts.Body != "Chat question\nApprove?" {
+		t.Fatalf("expected Subtitle folded into Body on Windows, got subtitle=%q body=%q", winOpts.Subtitle, winOpts.Body)
+	}
+	if winOpts.Data["thread_id"] != "sess-1" {
+		t.Fatalf("expected thread_id preserved in Data on Windows, got %+v", winOpts.Data)
+	}
+
+	linuxOpts := buildNotificationOptionsForPlatform(NotificationRequest{
+		ID:    "lin-1",
+		Title: "Done",
+		Body:  "Finished",
+	}, "linux", "/tmp/icon.png")
+	if len(linuxOpts.Attachments) != 1 || linuxOpts.Attachments[0].Path != "/tmp/icon.png" {
+		t.Fatalf("expected icon attachment on Linux, got %+v", linuxOpts.Attachments)
 	}
 
 	n.HandleResponse(notifications.NotificationResult{
 		Response: notifications.NotificationResponse{
-			ID:       "alert-42",
-			UserInfo: map[string]any{"screen": "tracker", "thread_id": "job-7"},
+			ID: "alert-42",
+			UserInfo: map[string]any{
+				"screen":              "tracker",
+				"thread_id":           "job-7",
+				"source":              "queue",
+				"repo_path":           `C:\Arbeit\fabrik`,
+				"board_id":            "cb-9",
+				"session_id":          "sess-9",
+				"job_id":              "job-7",
+				"run_id":              "run-7",
+				"flow_slug":           "ci-fast",
+				"terminal_session_id": "term-7",
+				"dedupe_key":          "queue:job-7:done",
+			},
 		},
 	})
 	if emittedName != EventNotificationClicked {
 		t.Fatalf("expected %q, got %q", EventNotificationClicked, emittedName)
 	}
 	ev, ok := emittedData.(NotificationClickEvent)
-	if !ok || ev.ID != "alert-42" || ev.Screen != "tracker" || ev.ThreadID != "job-7" {
+	if !ok ||
+		ev.ID != "alert-42" ||
+		ev.Screen != "tracker" ||
+		ev.ThreadID != "job-7" ||
+		ev.Source != "queue" ||
+		ev.RepoPath != `C:\Arbeit\fabrik` ||
+		ev.BoardID != "cb-9" ||
+		ev.SessionID != "sess-9" ||
+		ev.JobID != "job-7" ||
+		ev.RunID != "run-7" ||
+		ev.FlowSlug != "ci-fast" ||
+		ev.TerminalSessionID != "term-7" ||
+		ev.DedupeKey != "queue:job-7:done" {
 		t.Fatalf("unexpected click event: %#v", emittedData)
 	}
 }

@@ -22,14 +22,25 @@ func (b *ringBuffer) Write(chunk []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(chunk) >= b.cap {
-		b.data = append(b.data[:0], chunk[len(chunk)-b.cap:]...)
+		tail := chunk[len(chunk)-b.cap:]
+		for len(tail) > 0 && (tail[0]&0xC0) == 0x80 {
+			tail = tail[1:]
+		}
+		b.data = append(b.data[:0], tail...)
 		return
 	}
 	total := len(b.data) + len(chunk)
 	if total > b.cap {
 		drop := total - b.cap
-		copy(b.data, b.data[drop:])
-		b.data = b.data[:len(b.data)-drop]
+		for drop < len(b.data) && (b.data[drop]&0xC0) == 0x80 {
+			drop++
+		}
+		if drop >= len(b.data) {
+			b.data = b.data[:0]
+		} else {
+			copy(b.data, b.data[drop:])
+			b.data = b.data[:len(b.data)-drop]
+		}
 	}
 	b.data = append(b.data, chunk...)
 }

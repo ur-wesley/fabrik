@@ -1,6 +1,7 @@
 package gitdiff
 
 import (
+	"bytes"
 	"context"
 	"strings"
 )
@@ -55,17 +56,21 @@ func (s *Service) StagedSummaryContext(ctx context.Context, repoPath string) (*S
 		return nil, err
 	}
 	base := []string{"diff", "--cached", "--no-color", "--no-ext-diff", "--find-renames", "-U3"}
-	diff, err := runGit(ctx, repo, append(append(append([]string{}, base...), "--", "."), lockfileExcludes...)...)
-	if err != nil || strings.TrimSpace(diff) == "" {
+	diffBytes, diffTruncated, err := runGitLimited(
+		ctx, repo, maxSummaryDiffBytes, append(append(append([]string{}, base...), "--", "."), lockfileExcludes...)...,
+	)
+	if err != nil || len(bytes.TrimSpace(diffBytes)) == 0 {
 		// Only lock files staged (or pathspec magic unsupported): use the plain diff.
-		if diff, err = runGit(ctx, repo, base...); err != nil {
+		if diffBytes, diffTruncated, err = runGitLimited(ctx, repo, maxSummaryDiffBytes, base...); err != nil {
 			return nil, err
 		}
 	}
-	if len(diff) > maxSummaryDiffBytes {
-		cut := strings.LastIndex(diff[:maxSummaryDiffBytes], "\n")
+	diff := string(diffBytes)
+	if diffTruncated || len(diff) > maxSummaryDiffBytes {
+		limit := min(len(diff), maxSummaryDiffBytes)
+		cut := strings.LastIndex(diff[:limit], "\n")
 		if cut <= 0 {
-			cut = maxSummaryDiffBytes
+			cut = limit
 		}
 		diff = diff[:cut]
 		sum.Truncated = true

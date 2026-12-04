@@ -14,6 +14,10 @@ var skipDirs = map[string]bool{
 	".git": true, ".fabrik": true, "vendor": true, "node_modules": true,
 	"dist": true, "build": true, "target": true, "graphify-out": true,
 	"bin": true, "obj": true, ".gradle": true,
+	".venv": true, "venv": true, "__pycache__": true,
+	".next": true, ".nuxt": true, ".svelte-kit": true,
+	".cache": true, ".turbo": true, "out": true,
+	"coverage": true, ".pnpm-store": true, ".worktrees": true,
 }
 
 //nolint:gochecknoglobals // lookup table, intentionally package-level.

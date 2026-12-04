@@ -274,6 +274,7 @@ func getACPProviderUsageWithRunner(
 		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
 	}
 	results := make([]ProviderUsage, len(list))
+	agyBin := ""
 	var wg sync.WaitGroup
 	for i, p := range list {
 		key := string(p)
@@ -284,6 +285,9 @@ func getACPProviderUsageWithRunner(
 		}
 		if bin == "" {
 			bin = binaryFor(p)
+		}
+		if p == canvasacp.ProviderAntigravity {
+			agyBin = bin
 		}
 		t := totals[key]
 		results[i] = ProviderUsage{
@@ -322,7 +326,7 @@ func getACPProviderUsageWithRunner(
 	var quota []QuotaProvider
 	if includeQuota {
 		wg.Wait()
-		quota = probeNativeQuotas(ctx, results)
+		quota = probeNativeQuotasWithRunner(ctx, runner, agyBin, results)
 	} else {
 		wg.Wait()
 		if len(cachedQuota) > 0 {
@@ -417,7 +421,7 @@ func fakeProviderUsageReport() ProviderUsageReport {
 			},
 			{
 				ID:        "cursor",
-				Name:      "Cursor",
+				Name:      "Grok Build",
 				Supported: true,
 				Windows:   []QuotaWindow{{Label: "Included usage", PercentLeft: 85}},
 			},

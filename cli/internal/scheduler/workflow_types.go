@@ -47,6 +47,25 @@ type SubagentRunRequest struct {
 // SubagentRunner executes a subagent node (typically via canvasacp).
 type SubagentRunner func(ctx context.Context, req SubagentRunRequest) (StepOutput, error)
 
+// WikiOpRequest passes configured Wiki UI options from fabrik.wiki_ops to a WikiRunner.
+type WikiOpRequest struct {
+	Op          string
+	RepoPath    string
+	OutDir      string
+	SiteDir     string
+	Mode        string
+	Provider    string
+	Model       string
+	Question    string
+	Fresh       bool
+	Replan      bool
+	Site        bool
+	RootLLMsTxt bool
+	FailIfStale bool
+	Concurrency int
+	OnLog       func(stream, chunk string)
+}
+
 // WorkflowNotifyEvent carries desktop/UI notification info emitted by connector.notify.
 type WorkflowNotifyEvent struct {
 	RunID    string `json:"run_id"`
@@ -59,20 +78,35 @@ type WorkflowNotifyEvent struct {
 
 // WorkflowRunOptions starts a workflow execution.
 type WorkflowRunOptions struct {
-	RTK         *connectors.ShellRTKOptions
-	RunID       string
-	RepoPath    string
-	IssueID     string
-	TriggerRef  string
-	ResumeNode  string
-	ResumePort  string
-	HumanChoice string
-	DryRun      bool
+	RTK            *connectors.ShellRTKOptions
+	RunID          string
+	RepoPath       string
+	IssueID        string
+	TriggerKind    string
+	TriggerNodeID  string
+	TriggerRef     string
+	ResumeNode     string
+	ResumePort     string
+	HumanChoice    string
+	Inputs         map[string]any
+	TriggerPayload map[string]any
+	Depth          int
+	DryRun         bool
+}
+
+// WorkflowLogChunk carries incremental stdout/stderr from a running step.
+type WorkflowLogChunk struct {
+	RunID     string `json:"run_id"`
+	NodeID    string `json:"node_id"`
+	Stream    string `json:"stream"`
+	Chunk     string `json:"chunk"`
+	Timestamp string `json:"timestamp"`
 }
 
 // WorkflowEvent is emitted for live UI/CLI progress.
 type WorkflowEvent struct {
 	RunID      string     `json:"run_id"`
+	RepoPath   string     `json:"repo_path,omitempty"`
 	NodeID     string     `json:"node_id"`
 	NodeKind   string     `json:"node_kind"`
 	Title      string     `json:"title,omitempty"`

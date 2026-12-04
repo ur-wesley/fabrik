@@ -52,3 +52,14 @@ func TestCursorStreamExecUsesFakeRunnerName(t *testing.T) {
 	assert.Equal(t, "cursor-agent", name)
 	assert.Nil(t, prefix)
 }
+
+func TestParseCursorVersionKeyHandlesSameDayBuildTimestamps(t *testing.T) {
+	older, err := parseCursorVersionKey("2026.12.01-08-15-00-aaaa111")
+	require.NoError(t, err)
+	newer, err := parseCursorVersionKey("2026.12.01-14-30-05-bbbb222")
+	require.NoError(t, err)
+	legacy, err := parseCursorVersionKey("2026.11.22-e9042b2")
+	require.NoError(t, err)
+	assert.Greater(t, newer, older)
+	assert.Greater(t, older, legacy)
+}

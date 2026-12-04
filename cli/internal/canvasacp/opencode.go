@@ -37,6 +37,8 @@ type OpenCodeAdapter struct {
 	opts         AdapterOptions
 	nextID       int
 	useServe     bool
+	stopReaper   chan struct{}
+	reaperTimer  bool
 	mu           sync.Mutex
 }
 
@@ -75,8 +77,14 @@ func (a *OpenCodeAdapter) SetOptions(opts AdapterOptions) {
 	a.mu.Unlock()
 }
 
+func (a *OpenCodeAdapter) optionsSnapshot() AdapterOptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts
+}
+
 func (a *OpenCodeAdapter) binName() string {
-	return a.opts.binaryName("opencode")
+	return a.optionsSnapshot().binaryName("opencode")
 }
 
 // Name reports ProviderOpenCode.
@@ -97,22 +105,13 @@ func (a *OpenCodeAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 func (a *OpenCodeAdapter) listModelsViaCLI(ctx context.Context, bin string) ([]ModelInfo, error) {
 	out, err := a.runner.Run(ctx, bin, "models")
 	if err != nil {
-		if isUnrecognizedFlagErr(err) {
-			out, err = a.runner.Run(ctx, bin, "models")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("fabrik: opencode models: %w", err)
-		}
+		return nil, fmt.Errorf("fabrik: opencode models: %w", err)
 	}
 	models, err := parseModelsOutput(out)
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: opencode models: %w", err)
 	}
 	return models, nil
-}
-
-func isUnrecognizedFlagErr(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unrecognized flag")
 }
 
 // StartSession records board/model/scope and mints a deterministic handle.
@@ -220,9 +219,9 @@ func (a *OpenCodeAdapter) sendInternal(
 		} else {
 			args := openCodeRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg)
 			runErr = parseACPStreamLive(streamExecRequest{
-				runner: a.runner, ctx: sendCtx, dir: workDir, bin: a.binName(),
-				env:      append(append([]string(nil), env...), a.opts.envSlice()...),
-				args:     append(append([]string(nil), a.opts.ExtraArgs...), args...),
+				runner: a.runner, ctx: sendCtx, dir: workDir, bin: optsCopy.binaryName("opencode"),
+				env:      append(append([]string(nil), env...), optsCopy.envSlice()...),
+				args:     append(append([]string(nil), optsCopy.ExtraArgs...), args...),
 				provider: ProviderOpenCode,
 			}, emit)
 		}
@@ -237,7 +236,7 @@ func beginTurnSend(
 	sessions map[string]SessionHandle,
 	cancelled map[string]bool,
 	active map[string]*activeTurn,
-	opts AdapterOptions,
+	opts *AdapterOptions,
 	handle SessionHandle,
 ) (SessionHandle, AdapterOptions, context.Context, *activeTurn, error) {
 	mu.Lock()
@@ -253,19 +252,33 @@ func beginTurnSend(
 		return SessionHandle{}, AdapterOptions{}, nil, nil,
 			fmt.Errorf("fabrik: session %q already has an active turn", handle.ID)
 	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
+	var optsCopy AdapterOptions
+	if opts != nil {
+		optsCopy = *opts
+	}
+	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, optsCopy))
 	turn := &activeTurn{cancel: stop}
 	active[handle.ID] = turn
-	return stored, opts, sendCtx, turn, nil
+	return stored, optsCopy, sendCtx, turn, nil
 }
 
-func clearTurnActive(mu *sync.Mutex, active map[string]*activeTurn, id string, turn *activeTurn) {
+func clearTurnActive(
+	mu *sync.Mutex,
+	sessions map[string]SessionHandle,
+	cancelled map[string]bool,
+	active map[string]*activeTurn,
+	id string,
+	turn *activeTurn,
+) {
 	if turn != nil && turn.cancel != nil {
 		turn.cancel()
 	}
 	mu.Lock()
 	if turn == nil || active[id] == turn {
 		delete(active, id)
+		if _, exists := sessions[id]; !exists {
+			delete(cancelled, id)
+		}
 	}
 	mu.Unlock()
 }
@@ -273,7 +286,7 @@ func clearTurnActive(mu *sync.Mutex, active map[string]*activeTurn, id string, t
 func (a *OpenCodeAdapter) beginOpenCodeSend(
 	ctx context.Context, handle SessionHandle,
 ) (SessionHandle, AdapterOptions, context.Context, *activeTurn, error) {
-	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, a.opts, handle)
+	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, &a.opts, handle)
 }
 
 func (a *OpenCodeAdapter) openCodeEmitter(
@@ -360,7 +373,7 @@ func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
 }
 
 func (a *OpenCodeAdapter) clearActive(id string, turn *activeTurn) {
-	clearTurnActive(&a.mu, a.active, id, turn)
+	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
 func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, runErr error, agent string) {

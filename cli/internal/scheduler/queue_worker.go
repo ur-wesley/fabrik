@@ -13,17 +13,25 @@ import (
 // JobExecutor runs one queue job.
 type JobExecutor func(ctx context.Context, job canvasstore.QueueJob) (logText, diffText string, err error)
 
+// ImproveDeepScanner optionally augments static/graph improve scans with async ACP analysis.
+type ImproveDeepScanner func(ctx context.Context, boardID, repoPath, provider, model string) ([]canvasstore.ImproveItem, error)
+
+const defaultVerifyFixAttempts = 2
+
 // SequentialQueue coordinates per-board dual-lane execution.
 type SequentialQueue struct {
-	coord        *Coordinator
-	onEvent      func(QueueEvent)
-	exec         JobExecutor
-	parallelExec JobExecutor
-	pool         *ParallelPool
-	active       map[string]int
-	maxSeen      map[string]int
-	mu           sync.Mutex
-	activeMu     sync.Mutex
+	coord             *Coordinator
+	onEvent           func(QueueEvent)
+	exec              JobExecutor
+	parallelExec      JobExecutor
+	improveDeepScan   ImproveDeepScanner
+	postBuildImprove  bool
+	pool              *ParallelPool
+	verifyFixAttempts int
+	active            map[string]int
+	maxSeen           map[string]int
+	mu                sync.Mutex
+	activeMu          sync.Mutex
 }
 
 // NewSequentialQueue builds a coordinator backed by the shared defaultCoordinator.
@@ -39,14 +47,43 @@ func NewSequentialQueueWithCoordinator(coord *Coordinator, onEvent func(QueueEve
 	}
 	return &SequentialQueue{
 		coord: coord, onEvent: onEvent, exec: exec, pool: NewParallelPool(4),
-		active: map[string]int{}, maxSeen: map[string]int{},
+		verifyFixAttempts: defaultVerifyFixAttempts,
+		active:            map[string]int{}, maxSeen: map[string]int{},
 	}
+}
+
+func (q *SequentialQueue) SetVerifyFixAttempts(n int) {
+	q.mu.Lock()
+	if n < 0 {
+		n = 0
+	}
+	q.verifyFixAttempts = n
+	q.mu.Unlock()
+}
+
+func (q *SequentialQueue) getVerifyFixAttempts() int {
+	q.mu.Lock()
+	n := q.verifyFixAttempts
+	q.mu.Unlock()
+	return n
 }
 
 func (q *SequentialQueue) SetExecutor(exec JobExecutor) { q.mu.Lock(); q.exec = exec; q.mu.Unlock() }
 func (q *SequentialQueue) SetParallelExecutor(exec JobExecutor) {
 	q.mu.Lock()
 	q.parallelExec = exec
+	q.mu.Unlock()
+}
+
+func (q *SequentialQueue) SetImproveDeepScanner(fn ImproveDeepScanner) {
+	q.mu.Lock()
+	q.improveDeepScan = fn
+	q.mu.Unlock()
+}
+
+func (q *SequentialQueue) SetPostBuildImprove(enabled bool) {
+	q.mu.Lock()
+	q.postBuildImprove = enabled
 	q.mu.Unlock()
 }
 func (q *SequentialQueue) SetParallelPool(pool *ParallelPool) {

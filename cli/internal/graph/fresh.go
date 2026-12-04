@@ -2,8 +2,6 @@ package graph
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +12,7 @@ import (
 )
 
 // BuildOptions tunes a Build run (spec section 5: worker pool + jobs
-// override). Jobs <= 0 means auto (NumCPU clamped to [4,16]).
+// override). Jobs <= 0 means auto (NumCPU clamped to [4,8]).
 type BuildOptions struct {
 	Jobs int
 }
@@ -25,15 +23,15 @@ type BuildOptions struct {
 const fullRebuildRatio = 0.30
 
 // resolveJobs normalizes a --jobs override: 0 = auto (NumCPU clamped to
-// [4,16] per spec section 5), explicit values clamped to [1,256].
+// [4,8] to bound tree-sitter memory), explicit values clamped to [1,256].
 func resolveJobs(jobs int) int {
 	if jobs <= 0 {
 		n := runtime.NumCPU()
 		if n < 4 {
 			return 4
 		}
-		if n > 16 {
-			return 16
+		if n > 8 {
+			return 8
 		}
 		return n
 	}
@@ -180,7 +178,7 @@ func (d *DB) purgeRemovedFiles(
 func (d *DB) buildFull(
 	ctx context.Context, files []string, existing map[string]fileState, jobs int, res BuildResult,
 ) (BuildResult, error) {
-	extracts, datas, skipped, warns := parseFilesConcurrent(ctx, d.Repo, files, jobs)
+	extracts, hashes, skipped, warns := parseFilesConcurrent(ctx, d.Repo, files, jobs)
 	res.Skipped += skipped
 	impMap, tw := initImportMapWithWarn(d.Repo, files, extracts)
 	if tw != "" {
@@ -198,14 +196,14 @@ func (d *DB) buildFull(
 		lang := langForPath(rel)
 		stat := ensureLangStat(res.Langs, lang)
 		stat.Files++
-		data, ok := datas[rel]
+		hash, ok := hashes[rel]
 		if !ok {
 			res.Skipped++
 			continue
 		}
 		fe := extracts[rel]
 		collectWarn(&res.Warns, fe.Warn)
-		if err := d.persistParsedFile(ctx, rel, lang, data, fe, impMap); err != nil {
+		if err := d.persistParsedFile(ctx, rel, lang, hash, fe, impMap); err != nil {
 			return BuildResult{}, err
 		}
 		res.Parsed++
@@ -223,7 +221,7 @@ func (d *DB) buildFull(
 func (d *DB) buildIncremental(
 	ctx context.Context, _, closure, dirty []string, _ map[string]string, jobs int, res BuildResult,
 ) (BuildResult, error) {
-	extracts, datas, skipped, warns := parseFilesConcurrent(ctx, d.Repo, closure, jobs)
+	extracts, hashes, skipped, warns := parseFilesConcurrent(ctx, d.Repo, closure, jobs)
 	res.Skipped += skipped
 	impMap, reExports, tw, err := d.loadImportMap(ctx)
 	if err != nil {
@@ -234,7 +232,7 @@ func (d *DB) buildIncremental(
 	}
 	sort.Strings(warns)
 	res.Warns = append(res.Warns, warns...)
-	if err := d.persistDirtyFiles(ctx, dirty, datas, extracts, impMap, reExports, &res); err != nil {
+	if err := d.persistDirtyFiles(ctx, dirty, hashes, extracts, impMap, reExports, &res); err != nil {
 		return BuildResult{}, err
 	}
 
@@ -252,7 +250,7 @@ func (d *DB) buildIncremental(
 }
 
 func (d *DB) persistDirtyFiles(
-	ctx context.Context, dirty []string, datas map[string][]byte, extracts map[string]fileExtract,
+	ctx context.Context, dirty []string, hashes map[string]string, extracts map[string]fileExtract,
 	impMap importMap, reExports []reExportBind, res *BuildResult,
 ) error {
 	for _, rel := range dirty {
@@ -260,7 +258,7 @@ func (d *DB) persistDirtyFiles(
 			return err
 		}
 		lang := langForPath(rel)
-		data, ok := datas[rel]
+		hash, ok := hashes[rel]
 		if !ok {
 			st, serr := os.Stat(filepath.Join(d.Repo, rel))
 			if serr != nil {
@@ -281,7 +279,7 @@ func (d *DB) persistDirtyFiles(
 			continue
 		}
 		collectWarn(&res.Warns, fe.Warn)
-		if err := d.persistParsedFile(ctx, rel, lang, data, fe, impMap); err != nil {
+		if err := d.persistParsedFile(ctx, rel, lang, hash, fe, impMap); err != nil {
 			return err
 		}
 		res.Parsed++
@@ -291,12 +289,11 @@ func (d *DB) persistDirtyFiles(
 }
 
 func (d *DB) persistParsedFile(
-	ctx context.Context, rel, lang string, data []byte, fe fileExtract, impMap importMap,
+	ctx context.Context, rel, lang, hash string, fe fileExtract, impMap importMap,
 ) error {
-	if err := d.persistFile(ctx, rel, lang, data, fe, impMap); err != nil {
+	if err := d.persistFile(ctx, rel, lang, nil, fe, impMap); err != nil {
 		return err
 	}
-	sum := sha256.Sum256(data)
 	stat, statErr := os.Stat(filepath.Join(d.Repo, rel))
 	var mtime, size int64
 	if statErr == nil && stat != nil {
@@ -304,7 +301,7 @@ func (d *DB) persistParsedFile(
 	}
 	return d.upsertFileRow(ctx, fileRowInput{
 		rel: rel, lang: lang, mtime: mtime, size: size,
-		hash: hex.EncodeToString(sum[:]), pkg: fe.Package,
+		hash: hash, pkg: fe.Package,
 	})
 }
 

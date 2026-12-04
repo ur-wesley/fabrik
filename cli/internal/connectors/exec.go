@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,13 +13,14 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/rtk"
 )
 
-var varPattern = regexp.MustCompile(`\{\{([^}]+)\}\}`)
+var varPattern = regexp.MustCompile(`\$?\{\{([^}]+)\}\}`)
 
 // newShellCmd builds the exec.Cmd for a flow shell string, routing shell
 // metacharacters through cmd/sh and rewriting an rtk shim when configured.
@@ -54,10 +56,11 @@ func newMetaShellCmd(ctx context.Context, cmdLine string) *exec.Cmd {
 	return exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
 }
 
-// Interpolate replaces {{dot.path}} tokens using vars (dot segments).
+// Interpolate replaces {{dot.path}} and ${{dot.path}} tokens using vars (dot segments).
 func Interpolate(s string, vars map[string]string) string {
 	return varPattern.ReplaceAllStringFunc(s, func(m string) string {
-		key := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(m, "{{"), "}}"))
+		inner := strings.TrimPrefix(m, "$")
+		key := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(inner, "{{"), "}}"))
 		if v, ok := vars[key]; ok {
 			return v
 		}
@@ -80,6 +83,40 @@ func ExpandEnv(s string) string {
 		}
 		return "${" + k + "}"
 	})
+}
+
+const maxConnectorShellOutputBytes = 2 << 20
+
+type cappedShellBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (b *cappedShellBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := maxConnectorShellOutputBytes - b.buf.Len()
+	if rem > 0 {
+		take := len(p)
+		if take > rem {
+			take = rem
+			b.truncated = true
+		}
+		_, _ = b.buf.Write(p[:take])
+	} else if len(p) > 0 {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+func (b *cappedShellBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.truncated {
+		return b.buf.String() + "\n... [truncated]"
+	}
+	return b.buf.String()
 }
 
 // RunShell runs a non-interactive shell command in dir.
@@ -110,7 +147,7 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 	if strings.TrimSpace(req.Dir) != "" {
 		cmd.Dir = filepath.Clean(req.Dir)
 	}
-	iexec.HideWindow(cmd)
+	iexec.ConfigureProcessTree(cmd)
 	baseEnv := os.Environ()
 	if rtkBin != "" {
 		baseEnv = rtk.PrependPathEnv(baseEnv, rtkBin)
@@ -123,16 +160,20 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 		baseEnv = iexec.MergeEnv(baseEnv, extra)
 	}
 	cmd.Env = baseEnv
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	var stdout, stderr cappedShellBuffer
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		return ShellResult{}, err
 	}
 	defer closeQuiet(null)
 	cmd.Stdin = null
-	err = cmd.Run()
+	if req.OnChunk == nil {
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err = cmd.Run()
+	} else {
+		err = runShellStreaming(cmd, &stdout, &stderr, req.OnChunk)
+	}
 	code := 0
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -143,6 +184,44 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 		}
 	}
 	return ShellResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+}
+
+func runShellStreaming(cmd *exec.Cmd, stdout, stderr *cappedShellBuffer, onChunk func(stream, chunk string)) error {
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	errPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var cbMu sync.Mutex
+	var wg sync.WaitGroup
+	pump := func(stream string, r io.Reader, dst *cappedShellBuffer) {
+		defer wg.Done()
+		buf := make([]byte, 4096)
+		for {
+			n, rerr := r.Read(buf)
+			if n > 0 {
+				_, _ = dst.Write(buf[:n])
+				chunk := string(buf[:n])
+				cbMu.Lock()
+				onChunk(stream, chunk)
+				cbMu.Unlock()
+			}
+			if rerr != nil {
+				break
+			}
+		}
+	}
+	wg.Add(2)
+	go pump("stdout", outPipe, stdout)
+	go pump("stderr", errPipe, stderr)
+	wg.Wait()
+	return cmd.Wait()
 }
 
 // RunHTTP performs an outbound HTTP request.

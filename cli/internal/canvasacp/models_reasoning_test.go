@@ -140,8 +140,16 @@ func TestFamilyLabelFrom(t *testing.T) {
 
 func TestFinalizeCLIReasoningDefaults(t *testing.T) {
 	for _, m := range DefaultCursorModels {
+		if m.ID == "grok-4.7-high" {
+			continue
+		}
 		assert.Equal(t, ReasoningModeNone, m.ReasoningMode, m.ID)
 	}
+	grok := findModel(t, DefaultCursorModels, "grok-4.7-high")
+	assert.Equal(t, ReasoningModeVariant, grok.ReasoningMode)
+	assert.Equal(t, "grok-4.7", grok.Family)
+	assert.Equal(t, "Grok 4.7", grok.FamilyLabel)
+	assert.Equal(t, "high", grok.Reasoning)
 	ag := findModel(t, DefaultAntigravityModels, "gemini-4-hydrogen-high")
 	assert.Equal(t, ReasoningModeVariant, ag.ReasoningMode)
 	assert.Equal(t, "gemini-4-hydrogen", ag.Family)

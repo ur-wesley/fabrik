@@ -13,74 +13,72 @@ import (
 )
 
 // DiscoverMCP reads MCP server definitions from common machine and repo configs.
+// Parse errors in individual files are skipped so valid configs remain usable.
 func DiscoverMCP(repoRoot string) ([]DiscoveredServer, error) {
+	out, _, err := DiscoverMCPWithWarnings(repoRoot)
+	return out, err
+}
+
+// DiscoverMCPWithWarnings reads MCP server definitions from common machine and repo configs,
+// returning per-file parse warnings instead of aborting discovery on one malformed config.
+func DiscoverMCPWithWarnings(repoRoot string) ([]DiscoveredServer, []string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []DiscoveredServer
-	appendCursor := func(path, source string) error {
+	var warnings []string
+	recordWarn := func(path string, rerr error) {
+		if rerr == nil || os.IsNotExist(rerr) {
+			return
+		}
+		warnings = append(warnings, fmt.Sprintf("%s: %v", path, rerr))
+	}
+	appendCursor := func(path, source string) {
 		srv, rerr := readCursorServers(path, source, "")
 		if rerr != nil {
-			if os.IsNotExist(rerr) {
-				return nil
-			}
-			return rerr
+			recordWarn(path, rerr)
+			return
 		}
 		out = append(out, srv...)
-		return nil
 	}
-	if cerr := appendCursor(filepath.Join(home, ".cursor", "mcp.json"), "cursor"); cerr != nil {
-		return nil, cerr
-	}
-	if cerr := appendCursor(filepath.Join(home, ".claude.json"), "claude"); cerr != nil {
-		return nil, cerr
-	}
-	if cerr := appendCursor(filepath.Join(home, ".pi", "agent", "mcp.json"), "pi"); cerr != nil {
-		return nil, cerr
-	}
-	if cerr := appendCursor(filepath.Join(home, ".gemini", "settings.json"), "gemini"); cerr != nil {
-		return nil, cerr
-	}
-	if cerr := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp.json"), "antigravity"); cerr != nil {
-		return nil, cerr
-	}
-	if cerr := appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), "antigravity"); cerr != nil {
-		return nil, cerr
-	}
-	pluginSrvs, err := discoverAntigravityPluginServers(home)
-	if err != nil {
-		return nil, err
-	}
+	appendCursor(filepath.Join(home, ".cursor", "mcp.json"), "cursor")
+	appendCursor(filepath.Join(home, ".claude.json"), "claude")
+	appendCursor(filepath.Join(home, ".pi", "agent", "mcp.json"), "pi")
+	appendCursor(filepath.Join(home, ".gemini", "settings.json"), "gemini")
+	appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp.json"), "antigravity")
+	appendCursor(filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), "antigravity")
+	pluginSrvs, pluginWarns := discoverAntigravityPluginServers(home)
 	out = append(out, pluginSrvs...)
+	warnings = append(warnings, pluginWarns...)
 
 	ocHome := filepath.Join(home, ".config", "opencode", "opencode.json")
-	oc, err := readOpenCodeServers(ocHome)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+	if oc, oerr := readOpenCodeServers(ocHome); oerr != nil {
+		recordWarn(ocHome, oerr)
+	} else {
+		out = append(out, oc...)
 	}
-	out = append(out, oc...)
 
 	// Discover repo-local MCP configs after global machine configs so an untrusted
 	// repository cannot shadow a global server of the same name in FindServer.
 	if repoRoot != "" {
 		repoStart := len(out)
-		if cerr := appendCursor(filepath.Join(repoRoot, ".cursor", "mcp.json"), "cursor"); cerr != nil {
-			return nil, cerr
+		appendCursor(filepath.Join(repoRoot, ".cursor", "mcp.json"), "cursor")
+		appendCursor(filepath.Join(repoRoot, ".mcp.json"), "claude")
+		repoOCPath := filepath.Join(repoRoot, "opencode.json")
+		if repoOC, oerr := readOpenCodeServers(repoOCPath); oerr != nil {
+			recordWarn(repoOCPath, oerr)
+		} else {
+			out = append(out, repoOC...)
 		}
-		if cerr := appendCursor(filepath.Join(repoRoot, ".mcp.json"), "claude"); cerr != nil {
-			return nil, cerr
-		}
-		repoOC, oerr := readOpenCodeServers(filepath.Join(repoRoot, "opencode.json"))
-		if oerr != nil && !os.IsNotExist(oerr) {
-			return nil, oerr
-		}
-		out = append(out, repoOC...)
 		for i := repoStart; i < len(out); i++ {
 			out[i].RepoLocal = true
 		}
 	}
-	return dedupeServers(out), nil
+	for i := range out {
+		expandConfigVars(&out[i], repoRoot)
+	}
+	return dedupeServers(out), warnings, nil
 }
 
 // FindServer looks up a discovered MCP server by name (preferring enabled exact matches).
@@ -117,16 +115,14 @@ func FindServer(repoRoot, name string) (DiscoveredServer, error) {
 	return DiscoveredServer{}, fmt.Errorf("fabrik: MCP server %q not found in local configs", target)
 }
 
-func discoverAntigravityPluginServers(home string) ([]DiscoveredServer, error) {
+func discoverAntigravityPluginServers(home string) ([]DiscoveredServer, []string) {
 	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
 	entries, err := os.ReadDir(pluginsRoot)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
+		return nil, nil
 	}
 	var out []DiscoveredServer
+	var warnings []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -136,10 +132,10 @@ func discoverAntigravityPluginServers(home string) ([]DiscoveredServer, error) {
 		cfgPath := filepath.Join(pluginDir, "mcp_config.json")
 		srvs, err := readCursorServers(cfgPath, "antigravity-plugin", pluginName+"_")
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue
+			if !os.IsNotExist(err) {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", cfgPath, err))
 			}
-			return nil, err
+			continue
 		}
 		pluginData := filepath.Join(home, ".gemini", "config", "plugin-data", pluginName)
 		for i := range srvs {
@@ -147,7 +143,7 @@ func discoverAntigravityPluginServers(home string) ([]DiscoveredServer, error) {
 		}
 		out = append(out, srvs...)
 	}
-	return out, nil
+	return out, warnings
 }
 
 func expandPluginVars(srv *DiscoveredServer, pluginRoot, pluginData string) {
@@ -194,7 +190,14 @@ func readCursorServers(path, source, namePrefix string) ([]DiscoveredServer, err
 	if !ok {
 		return nil, nil
 	}
-	return mapServers(raw, source, "stdio", namePrefix)
+	srvs, err := mapServers(raw, source, "stdio", namePrefix)
+	if err != nil {
+		return nil, err
+	}
+	for i := range srvs {
+		srvs[i].ConfigPath = path
+	}
+	return srvs, nil
 }
 
 func readOpenCodeServers(path string) ([]DiscoveredServer, error) {
@@ -206,7 +209,14 @@ func readOpenCodeServers(path string) ([]DiscoveredServer, error) {
 	if !ok {
 		return nil, nil
 	}
-	return mapOpenCodeServers(raw)
+	srvs, err := mapOpenCodeServers(raw)
+	if err != nil {
+		return nil, err
+	}
+	for i := range srvs {
+		srvs[i].ConfigPath = path
+	}
+	return srvs, nil
 }
 
 func mapOpenCodeServers(raw map[string]any) ([]DiscoveredServer, error) {
@@ -340,11 +350,12 @@ func readJSONFile(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(b))) == 0 {
+	cleaned := stripJSONC(b)
+	if len(strings.TrimSpace(string(cleaned))) == 0 {
 		return map[string]any{}, nil
 	}
 	var root map[string]any
-	if err := json.Unmarshal(b, &root); err != nil {
+	if err := json.Unmarshal(cleaned, &root); err != nil {
 		return nil, err
 	}
 	return root, nil

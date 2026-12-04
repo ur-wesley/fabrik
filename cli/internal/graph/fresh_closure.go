@@ -173,13 +173,14 @@ type parseJob struct {
 	lang string
 }
 
-// parseFilesConcurrent reads and parses files with a worker pool.
+// parseFilesConcurrent reads and parses files with a worker pool, hashing each file
+// immediately so raw source bytes are never retained across the full repo.
 func parseFilesConcurrent(
 	ctx context.Context, repo string, files []string, jobs int,
-) (map[string]fileExtract, map[string][]byte, int, []string) {
+) (map[string]fileExtract, map[string]string, int, []string) {
 	n := resolveJobs(jobs)
 	extracts := make(map[string]fileExtract, len(files))
-	datas := make(map[string][]byte, len(files))
+	hashes := make(map[string]string, len(files))
 	var mu, warnMu sync.Mutex
 	var skipped int
 	warnSet := map[string]bool{}
@@ -194,18 +195,28 @@ func parseFilesConcurrent(
 				if ctx.Err() != nil {
 					return
 				}
+				fullPath := filepath.Join(repo, j.rel)
+				fi, statErr := os.Stat(fullPath)
+				if statErr != nil || fi.Size() > maxFileSize {
+					mu.Lock()
+					skipped++
+					mu.Unlock()
+					continue
+				}
 				//nolint:gosec // G304: j.rel is a repo scan result.
-				data, err := os.ReadFile(filepath.Join(repo, j.rel))
+				data, err := os.ReadFile(fullPath)
 				if err != nil || int64(len(data)) > maxFileSize {
 					mu.Lock()
 					skipped++
 					mu.Unlock()
 					continue
 				}
+				sum := sha256.Sum256(data)
+				hash := hex.EncodeToString(sum[:])
 				fe := parseFile(j.rel, j.lang, data)
 				mu.Lock()
 				extracts[j.rel] = fe
-				datas[j.rel] = data
+				hashes[j.rel] = hash
 				mu.Unlock()
 				if fe.Warn != "" {
 					warnMu.Lock()
@@ -231,7 +242,7 @@ func parseFilesConcurrent(
 		warns = append(warns, w)
 	}
 	sort.Strings(warns)
-	return extracts, datas, skipped, warns
+	return extracts, hashes, skipped, warns
 }
 
 // hashFiles computes sha256 hex digests for files (hash-on-change path).

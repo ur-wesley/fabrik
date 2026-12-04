@@ -203,7 +203,7 @@ func postDecisionJSON(ctx context.Context, post DecisionPostRequest) (map[string
 	if err != nil {
 		return nil, err
 	}
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if cerr := resp.Body.Close(); cerr != nil && err == nil {
 		err = cerr
 	}

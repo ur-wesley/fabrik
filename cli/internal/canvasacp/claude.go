@@ -136,6 +136,8 @@ func (a *ClaudeAdapter) SetOptions(opts AdapterOptions) {
 }
 
 func (a *ClaudeAdapter) binName() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return a.opts.binaryName("claude")
 }
 
@@ -268,7 +270,7 @@ func (a *ClaudeAdapter) beginSend(
 		return SessionHandle{}, AdapterOptions{}, nil, nil,
 			fmt.Errorf("fabrik: session %q already has an active turn", handle.ID)
 	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutFor(handle.Agent))
+	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, a.opts))
 	turn := &claudeActiveTurn{
 		cancel:  stop,
 		pending: make(map[string]claudeControlMeta),
@@ -287,6 +289,9 @@ func (a *ClaudeAdapter) clearActive(id string, turn *claudeActiveTurn) {
 	a.mu.Lock()
 	if turn == nil || a.active[id] == turn {
 		delete(a.active, id)
+		if _, exists := a.sessions[id]; !exists {
+			delete(a.cancelled, id)
+		}
 	}
 	a.mu.Unlock()
 }
@@ -313,7 +318,7 @@ func (a *ClaudeAdapter) streamClaudeRun(p claudeStreamParams) {
 func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, runArgs []string) error {
 	//nolint:gosec // G204: no shell involved; binary comes from adapter config and args are passed directly to exec.
 	cmd := exec.CommandContext(p.sendCtx, a.binName(), runArgs...)
-	iexec.HideWindow(cmd)
+	iexec.ConfigureProcessTree(cmd)
 	if p.ws != "" {
 		cmd.Dir = p.ws
 	}
@@ -342,26 +347,55 @@ func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, run
 	p.turn.stdinMu.Unlock()
 
 	if werr := p.turn.writeJSON(buildClaudeUserInputEnvelope(p.prompt, p.attachments)); werr != nil {
-		//nolint:errcheck,gosec // best-effort teardown: Kill/Wait fail when the child already exited.
-		cmd.Process.Kill()
+		if cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		} else {
+			//nolint:errcheck,gosec // best-effort teardown: Kill/Wait fail when the child already exited.
+			cmd.Process.Kill()
+		}
 		//nolint:errcheck,gosec // best-effort teardown: see above; the write error below carries the failure.
 		cmd.Wait()
 		return werr
 	}
 
+	scanDone := make(chan struct{})
+	var scanDoneOnce sync.Once
+	var watcherWG sync.WaitGroup
+	closeScanDone := func() {
+		scanDoneOnce.Do(func() { close(scanDone) })
+		watcherWG.Wait()
+	}
+	watcherWG.Add(1)
+	go func() {
+		defer watcherWG.Done()
+		select {
+		case <-p.sendCtx.Done():
+			_ = stdout.Close()
+		case <-scanDone:
+		}
+	}()
+	defer closeScanDone()
+
 	err = a.consumeClaudePipe(p, stdout)
+	closeScanDone()
 	waitErr := cmd.Wait()
 	if err != nil {
+		if p.sendCtx.Err() != nil && errors.Is(err, os.ErrClosed) {
+			return p.sendCtx.Err()
+		}
 		return err
 	}
 	if waitErr != nil {
+		if ctxErr := p.sendCtx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = waitErr.Error()
 		}
 		return &iexec.Error{Name: a.binName(), Msg: msg, Err: waitErr}
 	}
-	return nil
+	return p.sendCtx.Err()
 }
 
 func (a *ClaudeAdapter) consumeClaudePipe(p claudeStreamParams, stdout io.Reader) error {
@@ -665,8 +699,14 @@ func (a *ClaudeAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+	turn, hasActive := a.active[handle.ID]
+	if hasActive && turn != nil && turn.cancel != nil {
 		turn.cancel()
+	}
+	delete(a.sessions, handle.ID)
+	delete(a.runtime, handle.ID)
+	if !hasActive {
+		delete(a.cancelled, handle.ID)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"log"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
@@ -36,6 +37,18 @@ type coreServices struct {
 	Files     *FilesService
 }
 
+// newChatService builds the chat service. On startup it pauses every session that still has queued messages, so a
+// restart never auto-fires them into the window the user just opened (spec R1.5). The pause is best effort: a failure
+// is logged and never keeps the GUI from starting.
+func newChatService(ctx context.Context, hub *events.Hub) *ChatService {
+	if n, err := canvasapi.PauseQueuedSessionsOnStartup(); err != nil {
+		log.Printf("debug: chat: queue pause on startup: %v", err)
+	} else if n > 0 {
+		log.Printf("debug: chat: paused %d session queues on startup", n)
+	}
+	return &ChatService{ctx: ctx, emit: hub}
+}
+
 // newCoreServices initializes the shared Canvas runtime hooks and constructs the remote-capable services.
 func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *coreServices {
 	canvasapi.Init()
@@ -63,7 +76,7 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 		Git:       &GitService{svc: gitdiff.NewService(), ctx: ctx},
 		Terminal:  &TerminalService{mgr: termMgr},
 		Canvas:    &CanvasService{},
-		Chat:      &ChatService{ctx: ctx, emit: hub},
+		Chat:      newChatService(ctx, hub),
 		Scheduler: &SchedulerService{emit: hub},
 		Workflows: &WorkflowService{emit: hub},
 		Home:      &HomeService{emit: hub},

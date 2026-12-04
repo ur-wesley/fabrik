@@ -3,19 +3,110 @@ package canvasacp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
+)
+
+const (
+	maxOpenCodeServers   = 3
+	openCodeIdleTTL      = 10 * time.Minute
+	openCodeReapInterval = 1 * time.Minute
 )
 
 func openCodeServerKey(workDir, cfgDir string) string {
 	return workDir + "\x00" + cfgDir
 }
 
+func (a *OpenCodeAdapter) startReaperLocked() {
+	if a.reaperTimer {
+		return
+	}
+	if a.stopReaper == nil {
+		a.stopReaper = make(chan struct{})
+	}
+	stop := a.stopReaper
+	a.reaperTimer = true
+	go func() {
+		ticker := time.NewTicker(openCodeReapInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				a.reapIdleServers(openCodeIdleTTL)
+			}
+		}
+	}()
+}
+
+func (a *OpenCodeAdapter) reapIdleServers(ttl time.Duration) {
+	now := time.Now()
+	a.mu.Lock()
+	toClose := a.collectIdleLocked(now, ttl)
+	a.mu.Unlock()
+	for _, srv := range toClose {
+		srv.Close()
+	}
+}
+
+func (a *OpenCodeAdapter) collectIdleLocked(now time.Time, ttl time.Duration) []*openCodeServerClient {
+	var toClose []*openCodeServerClient
+	for k, srv := range a.servers {
+		if srv == nil || !srv.alive() {
+			delete(a.servers, k)
+			continue
+		}
+		lastUsed, idle := srv.idleInfo()
+		if idle && now.Sub(lastUsed) > ttl {
+			delete(a.servers, k)
+			toClose = append(toClose, srv)
+		}
+	}
+	return toClose
+}
+
+func (a *OpenCodeAdapter) collectLRUEvictionsLocked(limit int) []*openCodeServerClient {
+	var toClose []*openCodeServerClient
+	for len(a.servers) >= limit {
+		var oldestKey string
+		var oldestSrv *openCodeServerClient
+		var oldestAt time.Time
+		for k, srv := range a.servers {
+			if srv == nil || !srv.alive() {
+				oldestKey = k
+				oldestSrv = srv
+				break
+			}
+			lastUsed, idle := srv.idleInfo()
+			if !idle {
+				continue
+			}
+			if oldestSrv == nil || lastUsed.Before(oldestAt) {
+				oldestKey = k
+				oldestSrv = srv
+				oldestAt = lastUsed
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(a.servers, oldestKey)
+		if oldestSrv != nil {
+			toClose = append(toClose, oldestSrv)
+		}
+	}
+	return toClose
+}
+
 func (a *OpenCodeAdapter) serverFor(
 	ctx context.Context, cfgDir, workDir string, env []string,
 ) (*openCodeServerClient, error) {
 	serverKey := openCodeServerKey(workDir, cfgDir)
+	now := time.Now()
 	a.mu.Lock()
+	expired := a.collectIdleLocked(now, openCodeIdleTTL)
 	srv := a.servers[serverKey]
 	if srv == nil && workDir != "" {
 		if legacy := a.servers[workDir]; legacy != nil && legacy.cmd == nil && legacy.alive() {
@@ -23,27 +114,42 @@ func (a *OpenCodeAdapter) serverFor(
 		}
 	}
 	if srv != nil && srv.alive() {
+		srv.touch()
 		a.mu.Unlock()
+		for _, dead := range expired {
+			dead.Close()
+		}
 		return srv, nil
 	}
 	if srv != nil {
 		delete(a.servers, serverKey)
 	}
 	a.mu.Unlock()
+	for _, dead := range expired {
+		dead.Close()
+	}
 
-	mergedEnv := append(append([]string(nil), env...), a.opts.envSlice()...)
-	started, err := startOpenCodeServer(ctx, a.binName(), cfgDir, workDir, mergedEnv)
+	opts := a.optionsSnapshot()
+	mergedEnv := append(append([]string(nil), env...), opts.envSlice()...)
+	started, err := startOpenCodeServer(ctx, opts.binaryName("opencode"), cfgDir, workDir, mergedEnv)
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
 	if existing := a.servers[serverKey]; existing != nil && existing.alive() {
+		existing.touch()
 		a.mu.Unlock()
 		started.Close()
 		return existing, nil
 	}
+	evicted := a.collectLRUEvictionsLocked(maxOpenCodeServers)
+	started.touch()
 	a.servers[serverKey] = started
+	a.startReaperLocked()
 	a.mu.Unlock()
+	for _, old := range evicted {
+		old.Close()
+	}
 	return started, nil
 }
 
@@ -129,10 +235,39 @@ func (a *OpenCodeAdapter) ReplyPermission(
 // Close shuts down any managed `opencode serve` subprocesses.
 func (a *OpenCodeAdapter) Close() {
 	a.mu.Lock()
+	if a.stopReaper != nil {
+		close(a.stopReaper)
+		a.stopReaper = nil
+	}
+	a.reaperTimer = false
 	srvs := make([]*openCodeServerClient, 0, len(a.servers))
 	for k, srv := range a.servers {
 		srvs = append(srvs, srv)
 		delete(a.servers, k)
+	}
+	a.mu.Unlock()
+	for _, srv := range srvs {
+		srv.Close()
+	}
+}
+
+// CloseWorkDir shuts down any managed `opencode serve` subprocess bound to workDir (e.g. finished worktrees).
+func (a *OpenCodeAdapter) CloseWorkDir(workDir string) {
+	clean := filepath.Clean(strings.TrimSpace(workDir))
+	if clean == "" || clean == "." {
+		return
+	}
+	a.mu.Lock()
+	var srvs []*openCodeServerClient
+	for k, srv := range a.servers {
+		prefixMatch := strings.HasPrefix(k, workDir+"\x00") || strings.HasPrefix(k, clean+"\x00") || k == workDir || k == clean
+		dirMatch := srv != nil && filepath.Clean(strings.TrimSpace(srv.workDir)) == clean
+		if prefixMatch || dirMatch {
+			delete(a.servers, k)
+			if srv != nil {
+				srvs = append(srvs, srv)
+			}
+		}
 	}
 	a.mu.Unlock()
 	for _, srv := range srvs {
@@ -180,11 +315,19 @@ func (a *OpenCodeAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+	turn, hasActive := a.active[handle.ID]
+	if hasActive && turn != nil && turn.cancel != nil {
 		turn.cancel()
 	}
 	psid := firstNonEmpty(stored.ProviderSessionID, handle.ProviderSessionID)
 	srv := a.servers[a.sessionWork[handle.ID]]
+	delete(a.sessions, handle.ID)
+	delete(a.runtime, handle.ID)
+	delete(a.sessionWork, handle.ID)
+	delete(a.sessionState, handle.ID)
+	if !hasActive {
+		delete(a.cancelled, handle.ID)
+	}
 	a.mu.Unlock()
 	if srv != nil && psid != "" {
 		go func() {

@@ -13,6 +13,13 @@ const agentSendTimeout = 5 * time.Minute
 const queueAgentSendTimeout = 2 * time.Hour
 
 func sendTimeoutFor(agent string) time.Duration {
+	return sendTimeoutForWithOptions(agent, AdapterOptions{})
+}
+
+func sendTimeoutForWithOptions(agent string, opts AdapterOptions) time.Duration {
+	if opts.TimeoutSeconds > 0 {
+		return time.Duration(opts.TimeoutSeconds) * time.Second
+	}
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "queue-build", "queue-verify", "orchestrator", "build":
 		return queueAgentSendTimeout

@@ -2,8 +2,10 @@ package remoteclient
 
 import "sync"
 
-// callbackQueue is an unbounded FIFO of callbacks. Push never blocks, so the
-// socket's read loop can always keep reading even when the consumer is stuck.
+const maxCallbackQueueItems = 16384
+
+// callbackQueue is a bounded FIFO of callbacks. Push never blocks, dropping oldest
+// callbacks if the consumer stalls under heavy event floods.
 type callbackQueue struct {
 	mu     sync.Mutex
 	items  []func()
@@ -17,12 +19,17 @@ func newCallbackQueue() *callbackQueue {
 	return &callbackQueue{signal: make(chan struct{}, 1)}
 }
 
-// push appends fn. It is dropped once the queue is closed.
+// push appends fn, dropping the oldest queued callback when at capacity. It is
+// dropped once the queue is closed.
 func (q *callbackQueue) push(fn func()) {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
 		return
+	}
+	if len(q.items) >= maxCallbackQueueItems {
+		q.items[0] = nil
+		q.items = q.items[1:]
 	}
 	q.items = append(q.items, fn)
 	q.mu.Unlock()
@@ -53,6 +60,9 @@ func (q *callbackQueue) pop(stop <-chan struct{}) (func(), bool) {
 			fn := q.items[0]
 			q.items[0] = nil
 			q.items = q.items[1:]
+			if len(q.items) == 0 {
+				q.items = nil
+			}
 			q.mu.Unlock()
 			return fn, true
 		}

@@ -84,7 +84,7 @@ func claudeFabrikWriteToolNames() []string {
 func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
 	ag := strings.ToLower(strings.TrimSpace(agent))
 	if ag == "" {
-		ag = "canvas"
+		ag = "general"
 	}
 	am := strings.ToLower(strings.TrimSpace(accessMode))
 	if am == "" || am == "default" {

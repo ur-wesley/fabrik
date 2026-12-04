@@ -90,3 +90,22 @@ func TestMCPConnectorProxyTools(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refusing mutating tool")
 }
+
+func TestIsReadOnlyConnectorToolTokenization(t *testing.T) {
+	// False-positive substring traps fixed by word-boundary tokenization.
+	assert.True(t, isReadOnlyConnectorTool("getBookmarkedTemplates", false))
+	assert.True(t, isReadOnlyConnectorTool("getLatestVersion", false))
+	assert.True(t, isReadOnlyConnectorTool("application-readLogs", false))
+	assert.True(t, isReadOnlyConnectorTool("docker-getContainers", false))
+	assert.True(t, isReadOnlyConnectorTool("project-all", false))
+
+	// Previously missed mutating verbs and false-positive read prefixes ("allow" != "all").
+	assert.False(t, isReadOnlyConnectorTool("user-setProfile", false))
+	assert.False(t, isReadOnlyConnectorTool("mail-send", false))
+	assert.False(t, isReadOnlyConnectorTool("issue_claim", false))
+	assert.False(t, isReadOnlyConnectorTool("issue_close", false))
+	assert.False(t, isReadOnlyConnectorTool("git_commit", false))
+	assert.False(t, isReadOnlyConnectorTool("allow_origin", false))
+	assert.False(t, isReadOnlyConnectorTool("install_plugin", false))
+	assert.False(t, isReadOnlyConnectorTool("application-redeploy", false))
+}

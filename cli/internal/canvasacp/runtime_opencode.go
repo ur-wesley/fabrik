@@ -106,6 +106,13 @@ func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCode
 	}
 	return []openCodeAgentSpec{
 		{
+			name:     "general",
+			desc:     "Default general partner & direction router for board " + boardID + " (non-code, hands off to specialists when direction is clear).",
+			mode:     "primary",
+			perm:     primaryPerm,
+			template: "agents/canvas-general.md",
+		},
+		{
 			name:     "canvas",
 			desc:     "Canvas orchestrator & ideation partner for board " + boardID + " (non-code, routes to Canvas subagents).",
 			mode:     "primary",
@@ -277,7 +284,7 @@ func buildOpenCodeOverrideJSON(repoPath string) ([]byte, error) {
 		return nil, err
 	}
 	doc := map[string]any{
-		"default_agent": "canvas",
+		"default_agent": "general",
 		"agent":         overrideAgents,
 		"mcp": map[string]any{
 			"fabrik": fabrikMCPEntry(repoPath),
@@ -353,7 +360,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 
 	cfg := map[string]any{
 		"$schema":       "https://opencode.ai/config.json",
-		"default_agent": "canvas",
+		"default_agent": "general",
 		"agent":         agentMap,
 		"mcp":           fullMCP,
 	}
@@ -366,7 +373,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		return serr
 	}
 	overrideDoc := map[string]any{
-		"default_agent": "canvas",
+		"default_agent": "general",
 		"agent":         overrideAgents,
 		"mcp":           overrideMCP,
 	}

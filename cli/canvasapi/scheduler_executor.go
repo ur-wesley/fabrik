@@ -293,6 +293,13 @@ func executeQueueJob(ctx context.Context, job canvasstore.QueueJob) (string, str
 	if err != nil {
 		return "", "", err
 	}
+	defer func() {
+		//nolint:errcheck,gosec // best-effort session map cleanup after headless queue job finishes
+		prov.Cancel(handle)
+		if wt := strings.TrimSpace(job.WorktreePath); wt != "" {
+			defaultACPRegistry.releaseWorkDir(wt)
+		}
+	}()
 	ch, err := prov.Send(ctx, handle, prompt)
 	if err != nil {
 		return "", "", err

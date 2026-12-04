@@ -63,6 +63,8 @@ func (a *AntigravityAdapter) SetOptions(opts AdapterOptions) {
 }
 
 func (a *AntigravityAdapter) binName() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return a.opts.binaryName("agy")
 }
 
@@ -192,11 +194,11 @@ type antigravityStreamParams struct {
 func (a *AntigravityAdapter) beginSend(
 	ctx context.Context, handle SessionHandle,
 ) (SessionHandle, AdapterOptions, context.Context, *activeTurn, error) {
-	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, a.opts, handle)
+	return beginTurnSend(ctx, &a.mu, a.sessions, a.cancelled, a.active, &a.opts, handle)
 }
 
 func (a *AntigravityAdapter) clearActive(id string, turn *activeTurn) {
-	clearTurnActive(&a.mu, a.active, id, turn)
+	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
 func (a *AntigravityAdapter) streamAntigravityRun(p antigravityStreamParams) {
@@ -264,8 +266,14 @@ func (a *AntigravityAdapter) Cancel(handle SessionHandle) error {
 		return fmt.Errorf("fabrik: session %q already cancelled", handle.ID)
 	}
 	a.cancelled[handle.ID] = true
-	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
+	turn, hasActive := a.active[handle.ID]
+	if hasActive && turn != nil && turn.cancel != nil {
 		turn.cancel()
+	}
+	delete(a.sessions, handle.ID)
+	delete(a.runtime, handle.ID)
+	if !hasActive {
+		delete(a.cancelled, handle.ID)
 	}
 	return nil
 }

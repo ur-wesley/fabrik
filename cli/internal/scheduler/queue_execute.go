@@ -158,7 +158,7 @@ func (q *SequentialQueue) maybeClaimBuildIssue(ctx context.Context, job canvasst
 func (q *SequentialQueue) invokeExecutor(runCtx context.Context, job canvasstore.QueueJob,
 	isParallel bool, wt *jobWorktree) (string, string, error) {
 	q.mu.Lock()
-	seqExec, parExec := q.exec, q.parallelExec
+	seqExec, parExec, deepScan := q.exec, q.parallelExec, q.improveDeepScan
 	q.mu.Unlock()
 	if seqExec == nil {
 		seqExec = func(_ context.Context, _ canvasstore.QueueJob) (string, string, error) { return "ok", "", nil }
@@ -169,7 +169,7 @@ func (q *SequentialQueue) invokeExecutor(runCtx context.Context, job canvasstore
 	var logText, diffText string
 	var runErr error
 	if isParallel {
-		logText, diffText, runErr = runBuiltinParallelJob(runCtx, job, parExec)
+		logText, diffText, runErr = runBuiltinParallelJob(runCtx, job, parExec, deepScan)
 	} else {
 		logText, diffText, runErr = seqExec(runCtx, job)
 	}
@@ -242,24 +242,106 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 	q.emit(jobQueueEvent(done, QueueEventDone, "", in.idx, in.total))
 
 	q.recordDoneIssue(ctx, in, done)
+	q.maybeTriggerPostBuildImprove(ctx, in, done)
 	return nil
 }
 
-// recordDoneIssue closes verify issues or notes build completion on the linked issue.
+func (q *SequentialQueue) maybeTriggerPostBuildImprove(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
+	q.mu.Lock()
+	enabled := q.postBuildImprove
+	q.mu.Unlock()
+	if !enabled || in.isParallel || !isExistingDir(strings.TrimSpace(done.RepoPath)) {
+		return
+	}
+	if done.Kind != canvasstore.QueueKindBuild && done.Kind != canvasstore.QueueKindVerify {
+		return
+	}
+	jobs, err := canvasstore.ListQueueJobs(ctx, done.BoardID)
+	if err != nil {
+		return
+	}
+	for _, j := range jobs {
+		if j.ID == done.ID {
+			continue
+		}
+		active := j.Status == canvasstore.QueueStatusQueued || j.Status == canvasstore.QueueStatusRunning
+		if !active {
+			continue
+		}
+		if j.Kind == canvasstore.QueueKindImprove ||
+			j.Kind == canvasstore.QueueKindBuild ||
+			j.Kind == canvasstore.QueueKindVerify {
+			return
+		}
+	}
+	created, err := EnqueueParallel(ctx, done.BoardID, canvasstore.QueueJobInput{
+		RepoPath: done.RepoPath,
+		Kind:     canvasstore.QueueKindImprove,
+		Title:    "Post-build improve scan",
+		Provider: done.Provider,
+		Model:    done.Model,
+	})
+	if err == nil {
+		q.emit(jobQueueEvent(created, QueueEventLog, "queued post-build improve scan", 0, 0))
+	}
+}
+
+// recordDoneIssue closes verify issues (including all claimed subtree task issues)
+// or notes build completion on the linked issue.
 func (q *SequentialQueue) recordDoneIssue(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
-	if in.isParallel || derefStr(done.IssueID) == "" || strings.TrimSpace(done.RepoPath) == "" {
+	if in.isParallel || strings.TrimSpace(done.RepoPath) == "" {
+		return
+	}
+	if done.Kind == canvasstore.QueueKindVerify {
+		q.closeVerifiedSubtreeIssues(ctx, in, done)
 		return
 	}
 	iid := derefStr(done.IssueID)
-	if done.Kind == canvasstore.QueueKindVerify {
-		if cerr := CloseIssueForJob(ctx, done.RepoPath, iid, "verify passed", "canvas-queue"); cerr != nil {
-			q.emit(jobQueueEvent(done, QueueEventLog, "close: "+cerr.Error(), in.idx, in.total))
-		} else {
-			q.emit(jobQueueEvent(done, QueueEventIssueClosed, iid, in.idx, in.total))
-		}
+	if iid == "" {
 		return
 	}
 	if cerr := NoteIssueForJob(ctx, done.RepoPath, iid, "build "+done.ID+" done"); cerr != nil {
 		q.emit(jobQueueEvent(done, QueueEventLog, "note: "+cerr.Error(), in.idx, in.total))
+	}
+}
+
+func (q *SequentialQueue) closeVerifiedSubtreeIssues(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
+	seen := map[string]bool{}
+	type target struct {
+		repo string
+		id   string
+	}
+	var targets []target
+	addTarget := func(repo, id string) {
+		id = strings.TrimSpace(id)
+		repo = strings.TrimSpace(repo)
+		if repo == "" {
+			repo = strings.TrimSpace(done.RepoPath)
+		}
+		if id == "" || repo == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		targets = append(targets, target{repo: repo, id: id})
+	}
+	addTarget(done.RepoPath, derefStr(done.IssueID))
+	if runID := strings.TrimSpace(done.RunID); runID != "" {
+		if jobs, err := canvasstore.ListQueueJobs(ctx, done.BoardID); err == nil {
+			for _, step := range jobs {
+				if strings.TrimSpace(step.RunID) != runID {
+					continue
+				}
+				if step.Kind == canvasstore.QueueKindBuild && step.Status == canvasstore.QueueStatusDone {
+					addTarget(step.RepoPath, derefStr(step.IssueID))
+				}
+			}
+		}
+	}
+	for _, t := range targets {
+		if cerr := CloseIssueForJob(ctx, t.repo, t.id, "verify passed", "canvas-queue"); cerr != nil {
+			q.emit(jobQueueEvent(done, QueueEventLog, "close: "+cerr.Error(), in.idx, in.total))
+			continue
+		}
+		q.emit(jobQueueEvent(done, QueueEventIssueClosed, t.id, in.idx, in.total))
 	}
 }

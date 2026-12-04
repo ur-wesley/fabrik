@@ -61,3 +61,64 @@ func TestValidateSlugRejectsTraversalAndUnsafeChars(t *testing.T) {
 		require.False(t, rep.Valid, "definition with slug %q must be invalid", bad)
 	}
 }
+
+func TestValidateTriggerConfigsAndConcurrency(t *testing.T) {
+	bad := PresetDefinition{
+		Slug:        "trigger-errors",
+		Title:       "Trigger Errors",
+		TimeoutSec:  -1,
+		Concurrency: &FlowConcurrency{Group: "", Mode: "invalid"},
+		Nodes: []PresetNode{
+			{
+				ID:     "n_manual",
+				Kind:   "trigger.manual",
+				Title:  "Manual",
+				Config: map[string]any{"inputs": []any{map[string]any{"name": "env", "type": "bogus"}, map[string]any{"name": "env", "type": "string"}}},
+			},
+			{
+				ID:     "n_hook",
+				Kind:   "trigger.git_hook",
+				Title:  "Hook",
+				Config: map[string]any{"events": []string{"invalid-hook"}},
+			},
+			{
+				ID:     "n_watch",
+				Kind:   "trigger.file_watch",
+				Title:  "Watch",
+				Config: map[string]any{"debounce_ms": -5},
+			},
+			{
+				ID:    "n_cron",
+				Kind:  "trigger.schedule",
+				Title: "Cron",
+			},
+			{
+				ID:     "n_hook_http",
+				Kind:   "trigger.webhook_event",
+				Title:  "Webhook",
+				Config: map[string]any{"methods": []string{"TRACE"}},
+			},
+		},
+	}
+	rep := ValidateDefinition(bad)
+	require.False(t, rep.Valid)
+	codes := map[string]bool{}
+	for _, e := range rep.Errors {
+		codes[e.Code] = true
+	}
+	require.True(t, codes["invalid_timeout"])
+	require.True(t, codes["invalid_concurrency_mode"])
+	require.True(t, codes["invalid_manual_input_type"])
+	require.True(t, codes["duplicate_manual_input"])
+	require.True(t, codes["invalid_git_hook"])
+	require.True(t, codes["invalid_debounce_ms"])
+	require.True(t, codes["missing_cron"])
+	require.True(t, codes["invalid_webhook_method"])
+
+	warnCodes := map[string]bool{}
+	for _, w := range rep.Warnings {
+		warnCodes[w.Code] = true
+	}
+	require.True(t, warnCodes["empty_concurrency_group"])
+	require.True(t, warnCodes["empty_watch_paths"])
+}

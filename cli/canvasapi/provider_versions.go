@@ -531,6 +531,29 @@ func runProviderCommand(ctx context.Context, runner exec.Runner, goos, bin strin
 	return runner.Run(ctx, bin, args...)
 }
 
+type cappedSyncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *cappedSyncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		take := min(len(p), rem)
+		_, _ = b.buf.Write(p[:take])
+	}
+	return len(p), nil
+}
+
+func (b *cappedSyncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func runCommandCombined(ctx context.Context, runner exec.Runner, goos, bin string, args ...string) (string, error) {
 	if goos == "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(bin)), ".ps1") {
 		bin, args = windowsPS1Command(runner, bin, args)
@@ -540,12 +563,12 @@ func runCommandCombined(ctx context.Context, runner exec.Runner, goos, bin strin
 	}
 	//nolint:gosec // G204: no shell involved; binary comes from provider config and args are built internally.
 	cmd := osexec.CommandContext(ctx, bin, args...)
-	exec.HideWindow(cmd)
+	exec.ConfigureProcessTree(cmd)
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		return "", err
 	}
-	var combined bytes.Buffer
+	combined := cappedSyncBuffer{max: 256 << 10}
 	cmd.Stdin = null
 	cmd.Stdout = &combined
 	cmd.Stderr = &combined

@@ -101,20 +101,16 @@ func TestOpenCodeListModelsPlainLinesSkipsNoise(t *testing.T) {
 	assert.Equal(t, "openai/gpt-5-mini", models[1].ID)
 }
 
-func TestOpenCodeListModelsRetryOnFlagError(t *testing.T) {
-	// A stale wrapper passes --format (Unrecognized flag on v2.3.0):
-	// the first Run fails, the plain retry returns the real lines.
+func TestOpenCodeListModelsDoesNotRetryIdenticalCommand(t *testing.T) {
 	calls := 0
 	a := NewOpenCodeAdapter(&flagErrorRunner{
 		first:  "opencode: Unrecognized flag --format",
 		second: "anthropic/claude-sonnet-4\n",
 		calls:  &calls,
 	})
-	models, err := a.ListModels(context.Background())
-	require.NoError(t, err)
-	require.Len(t, models, 1)
-	assert.Equal(t, "anthropic/claude-sonnet-4", models[0].ID)
-	assert.Equal(t, 2, calls, "want initial + one plain retry")
+	_, err := a.ListModels(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, 1, calls, "must not retry identical models command")
 }
 
 // flagErrorRunner fails the first Run with an Unrecognized-flag error
@@ -324,9 +320,10 @@ func TestOpenCodePromptScopesBoard(t *testing.T) {
 }
 
 func TestResolveOpenCodeAgent(t *testing.T) {
-	assert.Equal(t, "canvas", resolveOpenCodeAgent("", ""))
+	assert.Equal(t, "general", resolveOpenCodeAgent("", ""))
+	assert.Equal(t, "general", resolveOpenCodeAgent("general", "full"))
 	assert.Equal(t, "canvas", resolveOpenCodeAgent("canvas", "full"))
-	assert.Equal(t, "canvas", resolveOpenCodeAgent("agent", "ask"))
+	assert.Equal(t, "general", resolveOpenCodeAgent("agent", "ask"))
 	assert.Equal(t, "discuss", resolveOpenCodeAgent("discuss", "full"))
 	assert.Equal(t, "discuss", resolveOpenCodeAgent("explore", "full"))
 	assert.Equal(t, "architect", resolveOpenCodeAgent("architect", "full"))

@@ -57,7 +57,7 @@ func cursorAgentFromInstallDir(scriptDir string) (nodeExe, indexJS string, ok bo
 	}
 	type pick struct {
 		name string
-		key  int
+		key  int64
 	}
 	var best pick
 	for _, e := range entries {
@@ -86,9 +86,9 @@ func cursorAgentFromInstallDir(scriptDir string) (nodeExe, indexJS string, ok bo
 	return nodeExe, indexJS, true
 }
 
-func parseCursorVersionKey(name string) (int, error) {
-	datePart := strings.SplitN(name, "-", 2)[0]
-	parts := strings.Split(datePart, ".")
+func parseCursorVersionKey(name string) (int64, error) {
+	dashParts := strings.Split(name, "-")
+	parts := strings.Split(dashParts[0], ".")
 	if len(parts) != 3 {
 		return 0, strconv.ErrSyntax
 	}
@@ -104,7 +104,46 @@ func parseCursorVersionKey(name string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return year*10000 + month*100 + day, nil
+	var timeKey int64
+	if len(dashParts) >= 5 {
+		hh, hErr := strconv.Atoi(dashParts[1])
+		mm, mErr := strconv.Atoi(dashParts[2])
+		ss, sErr := strconv.Atoi(dashParts[3])
+		if hErr == nil && mErr == nil && sErr == nil {
+			timeKey = int64(hh)*10000 + int64(mm)*100 + int64(ss)
+		}
+	}
+	dateKey := int64(year)*10000 + int64(month)*100 + int64(day)
+	return dateKey*1_000_000 + timeKey, nil
+}
+
+// cursorStreamEnv supplies the Node compile-cache and invocation env vars that
+// cursor-agent.ps1 sets when running node.exe + index.js directly on Windows.
+func cursorStreamEnv(execName string, env []string) []string {
+	if runtime.GOOS != "windows" || !strings.EqualFold(filepath.Base(execName), "node.exe") {
+		return env
+	}
+	hasEnvKey := func(key string) bool {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return true
+		}
+		for _, entry := range env {
+			if k, v, ok := strings.Cut(entry, "="); ok && strings.EqualFold(strings.TrimSpace(k), key) && strings.TrimSpace(v) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	out := env
+	if !hasEnvKey("NODE_COMPILE_CACHE") {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			out = append(out, "NODE_COMPILE_CACHE="+filepath.Join(localAppData, "cursor-compile-cache"))
+		}
+	}
+	if !hasEnvKey("CURSOR_INVOKED_AS") {
+		out = append(out, "CURSOR_INVOKED_AS=cursor-agent.cmd")
+	}
+	return out
 }
 
 func isRegularFile(path string) bool {

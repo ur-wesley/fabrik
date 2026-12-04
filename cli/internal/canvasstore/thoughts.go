@@ -137,6 +137,10 @@ func GetThought(ctx context.Context, id string) (Thought, error) {
 	}
 	defer releaseDB(db)
 
+	return getThoughtQ(ctx, db, id)
+}
+
+func getThoughtQ(ctx context.Context, db *sql.DB, id string) (Thought, error) {
 	t, err := scanThought(db.QueryRowContext(ctx, `
 		SELECT id, board_id, branch_id, kind, title, body, issue_id, issue_repo,
 		       file_refs_json, meta_json, archived_at, created_at, updated_at
@@ -266,7 +270,7 @@ func UpdateThought(ctx context.Context, id string, in ThoughtInput) (Thought, er
 		branch, kind, strings.TrimSpace(in.Title), in.Body, fileRefs, meta, nowRFC3339(), id); err != nil {
 		return Thought{}, err
 	}
-	return GetThought(ctx, id)
+	return getThoughtQ(ctx, db, id)
 }
 
 // MoveThoughtToBranch reassigns (or clears with empty branchID) a thought's branch.
@@ -298,7 +302,7 @@ func MoveThoughtToBranch(ctx context.Context, id, branchID string) (Thought, err
 		branch, nowRFC3339(), id); err != nil {
 		return Thought{}, err
 	}
-	return GetThought(ctx, id)
+	return getThoughtQ(ctx, db, id)
 }
 
 // LinkThoughtIssue records the promoted issue (written only by the P01 promote
@@ -330,7 +334,7 @@ func LinkThoughtIssue(ctx context.Context, id, issueID, issueRepo string) (Thoug
 	if n == 0 {
 		return Thought{}, fmt.Errorf("fabrik: canvas thought %s not found", id)
 	}
-	return GetThought(ctx, id)
+	return getThoughtQ(ctx, db, id)
 }
 
 // DeleteThought removes a thought (layout/decisions/edges cascade via FK).

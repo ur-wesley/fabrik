@@ -23,6 +23,25 @@ func TestCursorListModelsFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, DefaultCursorModels, models)
 	require.NotEmpty(t, models)
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	assert.Equal(t, []string{"auto", "composer-2.5", "grok-4.7-high"}, ids)
+}
+
+func TestCursorModelContextLimits(t *testing.T) {
+	cw, mo := ResolveModelContextLimits(ProviderCursor, "grok-4.7-high")
+	assert.Equal(t, 256_000, cw)
+	assert.Equal(t, 64_000, mo)
+
+	cw, mo = ResolveModelContextLimits(ProviderCursor, "cursor-grok-4.6-high")
+	assert.Equal(t, 256_000, cw)
+	assert.Equal(t, 64_000, mo)
+
+	cw, mo = ResolveModelContextLimits(ProviderCursor, "gpt-6-luna-high")
+	assert.Equal(t, 400_000, cw)
+	assert.Equal(t, 128_000, mo)
 }
 
 func TestCursorListModelsParses(t *testing.T) {

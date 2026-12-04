@@ -79,12 +79,16 @@ func (ts *session) close() {
 		ts.mu.Lock()
 		ptmx := ts.pty
 		cmd := ts.cmd
+		pid := ts.info.PID
 		ts.mu.Unlock()
 		if ptmx != nil {
 			if err := ptmx.Close(); err != nil {
 				// Best-effort cleanup; nothing to report.
 				_ = err
 			}
+		}
+		if pid > 0 {
+			terminateTerminalPIDTree(pid)
 		}
 		if cmd != nil && cmd.Process != nil {
 			if err := cmd.Process.Kill(); err != nil {
@@ -158,11 +162,21 @@ func pumpOutput(sess *session, emit events.Emitter) {
 			return
 		}
 		raw := pending.Bytes()
-		payload := string(raw)
-		pending.Reset()
+		// Cap any single UI event payload to maxBatchBytes while keeping the replay ring complete
+		// up to ringBufferBytes. The frontend can resync from BufferSnapshot if needed.
+		emitRaw := raw
+		if len(emitRaw) > maxBatchBytes {
+			emitRaw = emitRaw[len(emitRaw)-maxBatchBytes:]
+		}
+		payload := string(emitRaw)
 
 		seq := sess.recordOutput(raw)
 		stateChanged := applyOSCSequences(sess, raw)
+		if pending.Cap() > ringBufferBytes {
+			pending = bytes.Buffer{}
+		} else {
+			pending.Reset()
+		}
 		snap := sess.snapshot()
 		emit.Emit(EventOutput, OutputEvent{
 			SessionID: snap.ID,
@@ -183,8 +197,11 @@ func pumpOutput(sess *session, emit events.Emitter) {
 				return
 			}
 			pending.Write(chunk)
-			if pending.Len() >= maxBatchBytes {
-				flush()
+			// Bound pending during bursts so a slow ticker or flooded PTY never grows pending past ringBufferBytes.
+			if pending.Len() > ringBufferBytes*2 {
+				tail := append([]byte(nil), pending.Bytes()[pending.Len()-ringBufferBytes:]...)
+				pending = bytes.Buffer{}
+				pending.Write(tail)
 			}
 		case <-ticker.C:
 			flush()

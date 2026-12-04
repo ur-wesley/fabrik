@@ -17,6 +17,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
+	"github.com/ur-wesley/fabrik/cli/internal/memory"
 )
 
 func useTempCanvas(t *testing.T) {
@@ -414,6 +415,72 @@ func TestRollupOutcomeValidation(t *testing.T) {
 	empty, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{Kind: "discuss", Title: "E", Body: ""})
 	require.NoError(t, err)
 	_ = empty
+}
+
+func TestRollupOutcomeSummarizerAndFallbackAndCwd(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	_, b := setupBoard(t, ctx)
+
+	discuss, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "discuss", Title: "Token refresh", Body: "discuss rotation",
+	})
+	require.NoError(t, err)
+	target, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "thread", Title: "Auth Flow", Body: "initial context",
+	})
+	require.NoError(t, err)
+
+	sess, err := canvasstore.CreateACPSession(ctx, b.ID, "opencode", "mock-1", "{}")
+	require.NoError(t, err)
+	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "user", "Should we rotate refresh tokens?", "", "")
+	require.NoError(t, err)
+	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "assistant", "Deterministic fallback body: rotate on every use with reuse detection.", "", "")
+	require.NoError(t, err)
+
+	// 1. Summarizer succeeds -> distilled AI summary used & memory observation attributed to RepoPath.
+	customRepo := filepath.Join(t.TempDir(), "custom-rollup-repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(customRepo, ".fabrik"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(customRepo, ".fabrik", "issues.db"), nil, 0o644))
+
+	var seenRepo, seenSession string
+	var seenMsgCount int
+	outAI, err := RollupOutcome(ctx, b.ID, discuss.ID, target.ID, RollupOptions{
+		SessionID:     sess.ID,
+		RepoPath:      customRepo,
+		PersistMemory: true,
+		MemoryTitle:   "Refresh token rotation",
+		MemoryKind:    "decision",
+		Summarizer: func(_ context.Context, _ string, repoPath, sessionID string, msgs []canvasstore.ChatMessage) (string, error) {
+			seenRepo = repoPath
+			seenSession = sessionID
+			seenMsgCount = len(msgs)
+			return "AI summary: rotate refresh tokens on every use.", nil
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, customRepo, seenRepo)
+	assert.Equal(t, sess.ID, seenSession)
+	assert.Equal(t, 2, seenMsgCount)
+	assert.Equal(t, "AI summary: rotate refresh tokens on every use.", outAI.Summary)
+	require.NotNil(t, outAI.MemObsID)
+	obs, err := memory.Get(ctx, *outAI.MemObsID)
+	require.NoError(t, err)
+	assert.Equal(t, customRepo, obs.Project)
+
+	// 2. Summarizer errors -> falls back cleanly to deterministic transcript summary.
+	discuss2, err := canvasstore.CreateThought(ctx, b.ID, canvasstore.ThoughtInput{
+		Kind: "discuss", Title: "Token refresh 2", Body: "fallback check",
+	})
+	require.NoError(t, err)
+	outFallback, err := RollupOutcome(ctx, b.ID, discuss2.ID, target.ID, RollupOptions{
+		SessionID: sess.ID,
+		Summarizer: func(context.Context, string, string, string, []canvasstore.ChatMessage) (string, error) {
+			return "", fmt.Errorf("provider offline")
+		},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, outFallback.Summary, "Deterministic fallback body: rotate on every use")
 }
 
 // --- Triage ----------------------------------------------------------------
@@ -1013,4 +1080,211 @@ func TestBoardPauseResumeMidRunWakeAndOrphanRecovery(t *testing.T) {
 	require.NoError(t, oerr)
 	assert.Equal(t, canvasstore.QueueStatusFailed, gotOrphan.Status)
 	assert.Contains(t, gotOrphan.ErrorText, "interrupted:")
+}
+
+func TestSubtreeVerifyPassClosesAllClaimedChildTaskIssues(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	repo := initIssueRepo(t)
+	p, err := canvasstore.CreateProject(ctx, "SubtreeClose", repo)
+	require.NoError(t, err)
+	board, err := canvasstore.CreateBoard(ctx, p.ID, "Main")
+	require.NoError(t, err)
+
+	st, err := issuestore.Open(ctx, repo)
+	require.NoError(t, err)
+	feat, err := st.Create(ctx, issuestore.CreateInput{Title: "Parent Feature", Kind: "feature"})
+	require.NoError(t, err)
+	taskA, err := st.Create(ctx, issuestore.CreateInput{Title: "Child Task A", Kind: "task"})
+	require.NoError(t, err)
+	taskB, err := st.Create(ctx, issuestore.CreateInput{Title: "Child Task B", Kind: "task"})
+	require.NoError(t, err)
+	closeQuiet(st)
+
+	root, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Feature Spec",
+	})
+	require.NoError(t, err)
+	_, err = canvasstore.LinkThoughtIssue(ctx, root.ID, feat.ID, repo)
+	require.NoError(t, err)
+	childA, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task A",
+	})
+	require.NoError(t, err)
+	_, err = canvasstore.LinkThoughtIssue(ctx, childA.ID, taskA.ID, repo)
+	require.NoError(t, err)
+	childB, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Task B",
+	})
+	require.NoError(t, err)
+	_, err = canvasstore.LinkThoughtIssue(ctx, childB.ID, taskB.ID, repo)
+	require.NoError(t, err)
+	_, err = canvasstore.CreateEdge(ctx, board.ID, root.ID, childA.ID, canvasstore.EdgeKindImplements, false, 1)
+	require.NoError(t, err)
+	_, err = canvasstore.CreateEdge(ctx, board.ID, root.ID, childB.ID, canvasstore.EdgeKindImplements, false, 1)
+	require.NoError(t, err)
+
+	_, err = PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		RepoPath: repo, ThoughtID: root.ID, Provider: "opencode", Model: "mock",
+	})
+	require.NoError(t, err)
+
+	q := NewSequentialQueue(nil, func(_ context.Context, job canvasstore.QueueJob) (string, string, error) {
+		return "done-" + job.Kind, "", nil
+	})
+	require.NoError(t, q.ProcessBoard(ctx, board.ID))
+
+	stCheck, err := issuestore.Open(ctx, repo)
+	require.NoError(t, err)
+	defer closeQuiet(stCheck)
+	for _, iid := range []string{feat.ID, taskA.ID, taskB.ID} {
+		iss, gerr := stCheck.Get(ctx, iid)
+		require.NoError(t, gerr)
+		assert.Equal(t, "done", iss.Status, "verify pass must close issue %s", iid)
+	}
+}
+
+func TestVerifyFailureTriggersBoundedFixLoopAndCapsRetries(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	repo := initIssueRepo(t)
+	p, err := canvasstore.CreateProject(ctx, "FixLoop", repo)
+	require.NoError(t, err)
+	board, err := canvasstore.CreateBoard(ctx, p.ID, "Main")
+	require.NoError(t, err)
+
+	st, err := issuestore.Open(ctx, repo)
+	require.NoError(t, err)
+	iss, err := st.Create(ctx, issuestore.CreateInput{Title: "Verify fixable task", Kind: "task"})
+	require.NoError(t, err)
+	closeQuiet(st)
+
+	// 1. Verify fails once, triggers Fix build, then Verify passes on retry.
+	var verifyCalls atomic.Int32
+	var fixSeen atomic.Bool
+	q := NewSequentialQueue(nil, func(_ context.Context, job canvasstore.QueueJob) (string, string, error) {
+		if job.Kind == canvasstore.QueueKindBuild && strings.HasPrefix(job.Title, verifyFixBuildPrefix) {
+			fixSeen.Store(true)
+			return "fixed build", "", nil
+		}
+		if job.Kind == canvasstore.QueueKindVerify {
+			if verifyCalls.Add(1) == 1 {
+				return "lint error", "", fmt.Errorf("lint failed")
+			}
+			return "verified clean", "", nil
+		}
+		return "ok", "", nil
+	})
+	q.SetVerifyFixAttempts(2)
+
+	_, err = Enqueue(ctx, board.ID, canvasstore.QueueJobInput{
+		RepoPath: repo, IssueID: iss.ID, Kind: canvasstore.QueueKindVerify, Title: "Verify: Auth",
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.ProcessBoard(ctx, board.ID))
+	assert.True(t, fixSeen.Load(), "verify failure should trigger a fix build")
+	assert.Equal(t, int32(2), verifyCalls.Load(), "verify should run initially and once after fix")
+
+	stCheck, err := issuestore.Open(ctx, repo)
+	require.NoError(t, err)
+	gotIss, err := stCheck.Get(ctx, iss.ID)
+	closeQuiet(stCheck)
+	require.NoError(t, err)
+	assert.Equal(t, "done", gotIss.Status, "retry verify pass should close linked issue")
+
+	// 2. Always-failing verify stops after configured max attempts and returns error.
+	board2, err := canvasstore.CreateBoard(ctx, p.ID, "Exhausted")
+	require.NoError(t, err)
+	var verifyCount2 atomic.Int32
+	var fixCount2 atomic.Int32
+	q2 := NewSequentialQueue(nil, func(_ context.Context, job canvasstore.QueueJob) (string, string, error) {
+		if job.Kind == canvasstore.QueueKindBuild && strings.HasPrefix(job.Title, verifyFixBuildPrefix) {
+			fixCount2.Add(1)
+			return "attempt fix", "", nil
+		}
+		if job.Kind == canvasstore.QueueKindVerify {
+			verifyCount2.Add(1)
+			return "still broken", "", fmt.Errorf("tests failed")
+		}
+		return "ok", "", nil
+	})
+	q2.SetVerifyFixAttempts(1)
+	_, err = Enqueue(ctx, board2.ID, canvasstore.QueueJobInput{
+		RepoPath: repo, Kind: canvasstore.QueueKindVerify, Title: "Verify: Broken",
+	})
+	require.NoError(t, err)
+	require.Error(t, q2.ProcessBoard(ctx, board2.ID))
+	assert.Equal(t, int32(1), fixCount2.Load(), "max 1 fix build attempt expected")
+	assert.Equal(t, int32(2), verifyCount2.Load(), "initial verify + 1 re-verify expected")
+}
+
+func TestPostBuildVerifyTriggersImproveAndRunsDeepScanner(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	repo := initIssueRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n// TODO: check cleanup\n"), 0o644))
+	p, err := canvasstore.CreateProject(ctx, "PostBuildImprove", repo)
+	require.NoError(t, err)
+	board, err := canvasstore.CreateBoard(ctx, p.ID, "Main")
+	require.NoError(t, err)
+
+	// 1. Completed build triggers parallel improve scan + deep scanner callback.
+	var deepCalled atomic.Int32
+	q := NewSequentialQueue(nil, func(_ context.Context, _ canvasstore.QueueJob) (string, string, error) {
+		return "built ok", "", nil
+	})
+	q.SetPostBuildImprove(true)
+	q.SetImproveDeepScanner(func(ctx context.Context, boardID, rp, _, _ string) ([]canvasstore.ImproveItem, error) {
+		deepCalled.Add(1)
+		return UpsertImproveFindings(ctx, boardID, rp, []ImproveFinding{{
+			Category:  canvasstore.ImproveCategorySecurity,
+			Title:     "Deep AI finding",
+			Rationale: "Verified via mock ACP deep scan",
+			File:      "app.go",
+			LineStart: 1,
+			LineEnd:   2,
+		}})
+	})
+	_, err = Enqueue(ctx, board.ID, canvasstore.QueueJobInput{
+		RepoPath: repo, Kind: canvasstore.QueueKindBuild, Title: "Build Feature",
+	})
+	require.NoError(t, err)
+	require.NoError(t, q.ProcessBoard(ctx, board.ID))
+	assert.Equal(t, int32(1), deepCalled.Load(), "post-build improve job should invoke deep scanner")
+
+	items, err := canvasstore.ListImproveItems(ctx, board.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, items)
+
+	// 2. When deep scanner fails/offline, parallel improve still succeeds with static fallback.
+	board2, err := canvasstore.CreateBoard(ctx, p.ID, "OfflineFallback")
+	require.NoError(t, err)
+	q2 := NewSequentialQueue(nil, func(_ context.Context, _ canvasstore.QueueJob) (string, string, error) {
+		return "verified ok", "", nil
+	})
+	q2.SetPostBuildImprove(true)
+	q2.SetImproveDeepScanner(func(context.Context, string, string, string, string) ([]canvasstore.ImproveItem, error) {
+		return nil, fmt.Errorf("acp offline")
+	})
+	_, err = Enqueue(ctx, board2.ID, canvasstore.QueueJobInput{
+		RepoPath: repo, Kind: canvasstore.QueueKindVerify, Title: "Verify Feature",
+	})
+	require.NoError(t, err)
+	require.NoError(t, q2.ProcessBoard(ctx, board2.ID))
+
+	fallbackItems, err := canvasstore.ListImproveItems(ctx, board2.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, fallbackItems, "static/graph improve scan must populate items even when ACP fails")
+
+	jobs2, err := canvasstore.ListQueueJobs(ctx, board2.ID)
+	require.NoError(t, err)
+	var impJob *canvasstore.QueueJob
+	for i := range jobs2 {
+		if jobs2[i].Kind == canvasstore.QueueKindImprove {
+			impJob = &jobs2[i]
+		}
+	}
+	require.NotNil(t, impJob)
+	assert.Equal(t, canvasstore.QueueStatusDone, impJob.Status)
+	assert.Contains(t, impJob.LogText, "AI deep scan skipped")
 }

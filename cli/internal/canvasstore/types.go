@@ -61,8 +61,9 @@ const (
 
 // Default primary chat agent and directory access modes.
 const (
-	DefaultCanvasAgent = "canvas"
+	DefaultCanvasAgent = "general"
 
+	CanvasAgentGeneral   = "general"
 	CanvasAgentCanvas    = "canvas"
 	CanvasAgentDiscuss   = "discuss"
 	CanvasAgentArchitect = "architect"
@@ -176,6 +177,8 @@ type ACPSession struct {
 	TokensOut            int     `json:"tokens_out"`
 	TokensIn             int     `json:"tokens_in"`
 	MessageCount         int     `json:"message_count"`
+	QueuePaused          bool    `json:"queue_paused"`
+	ReplayPending        bool    `json:"replay_pending"`
 }
 
 // ChatMessage is one message inside an ACP session.
@@ -262,7 +265,7 @@ func NormalizeACPProvider(provider string) (string, error) {
 }
 
 // NormalizeCanvasAgent lowercases/trims a primary chat agent name, defaulting
-// empty to DefaultCanvasAgent ("canvas") and mapping legacy CLI agent IDs to
+// empty to DefaultCanvasAgent ("general") and mapping legacy CLI agent IDs to
 // their dedicated non-code Canvas equivalents.
 func NormalizeCanvasAgent(agent string) (string, error) {
 	a := strings.ToLower(strings.TrimSpace(agent))
@@ -270,7 +273,9 @@ func NormalizeCanvasAgent(agent string) (string, error) {
 		return DefaultCanvasAgent, nil
 	}
 	switch a {
-	case CanvasAgentCanvas, "agent":
+	case CanvasAgentGeneral, "agent":
+		return CanvasAgentGeneral, nil
+	case CanvasAgentCanvas:
 		return CanvasAgentCanvas, nil
 	case CanvasAgentDiscuss, "explore", "reviewer", "researcher":
 		return CanvasAgentDiscuss, nil
@@ -279,7 +284,7 @@ func NormalizeCanvasAgent(agent string) (string, error) {
 	case CanvasAgentDispatch, "build", "queue":
 		return CanvasAgentDispatch, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want canvas|discuss|architect|dispatch)", agent)
+		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want general|canvas|discuss|architect|dispatch)", agent)
 	}
 }
 

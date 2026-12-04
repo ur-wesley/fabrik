@@ -206,9 +206,9 @@ func TestNormalizeCanvasAgentAndAccessMode(t *testing.T) {
 	assert.Equal(t, AccessModeFull, cfg.ACP.DefaultAccessMode)
 
 	for in, want := range map[string]string{
-		"": "canvas", "  ": "canvas", "CANVAS": "canvas",
+		"": "general", "  ": "general", "GENERAL": "general", "agent": "general", "AGENT": "general",
+		"canvas": "canvas", "CANVAS": "canvas",
 		"discuss": "discuss", "architect": "architect", "dispatch": "dispatch",
-		"agent": "canvas", "AGENT": "canvas",
 		"plan": "architect", "build": "dispatch", "queue": "dispatch",
 		"explore": "discuss", "reviewer": "discuss", "researcher": "discuss",
 	} {

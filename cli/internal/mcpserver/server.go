@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/ur-wesley/fabrik/cli/internal/connectors"
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 	"github.com/ur-wesley/fabrik/cli/internal/version"
 )
@@ -30,6 +31,8 @@ func NewServer() *mcp.Server {
 }
 
 func Run(ctx context.Context) error {
+	defer closeMCPChat()
+	defer connectors.ClosePooledSessions()
 	memory.EnableSharedPool(true)
 	return runStdio(ctx, NewServer(), os.Stdin, os.Stdout)
 }

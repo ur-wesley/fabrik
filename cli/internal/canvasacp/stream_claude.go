@@ -42,7 +42,10 @@ type claudeWireLine struct {
 	RequestID    string          `json:"request_id"`
 	Errors       []string        `json:"errors"`
 	Usage        json.RawMessage `json:"usage"`
+	Tokens       json.RawMessage `json:"tokens"`
+	TimestampMS  *int64          `json:"timestamp_ms"`
 	TotalCostUSD float64         `json:"total_cost_usd"`
+	Cost         float64         `json:"cost"`
 	IsError      bool            `json:"is_error"`
 }
 
@@ -53,6 +56,7 @@ type claudeContentBlock struct {
 	Input     json.RawMessage `json:"input"`
 	Text      string          `json:"text"`
 	Thinking  string          `json:"thinking"`
+	Reasoning json.RawMessage `json:"reasoning"`
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
 	IsError   bool            `json:"is_error"`
@@ -202,12 +206,58 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 			if d.sawClaudeStreamThink {
 				continue
 			}
-			think := firstNonEmpty(block.Thinking, block.Text)
+			think := block.Thinking
+			if think == "" {
+				think = block.Text
+			}
+			if think == "" {
+				think = rawToDisplayString(block.Reasoning)
+			}
+			if think == "" {
+				continue
+			}
+			if wire.TimestampMS != nil {
+				if d.cursorPartialThinkBuf.Len() > 0 && len(think) > 1 && think == d.cursorPartialThinkBuf.String() {
+					continue
+				}
+				d.sawCursorPartialThink = true
+				d.cursorPartialThinkBuf.WriteString(think)
+				out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: think}))
+				continue
+			}
+			if d.sawCursorPartialThink {
+				d.sawCursorPartialThink = false
+				d.cursorPartialThinkBuf.Reset()
+				continue
+			}
 			if strings.TrimSpace(think) != "" {
 				out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: think}))
 			}
 		case "text":
 			if d.sawClaudeStreamText {
+				continue
+			}
+			if block.Text == "" {
+				continue
+			}
+			if wire.TimestampMS != nil {
+				if d.cursorPartialBuf.Len() > 0 && len(block.Text) > 1 && block.Text == d.cursorPartialBuf.String() {
+					continue
+				}
+				d.sawCursorPartialText = true
+				d.sawClaudeAssistantText = true
+				d.cursorPartialBuf.WriteString(block.Text)
+				for _, ev := range textOrNestedPatches(block.Text) {
+					if ev.Kind == "" {
+						ev.Kind = EventKindText
+					}
+					out = append(out, withSession(ev))
+				}
+				continue
+			}
+			if d.sawCursorPartialText {
+				d.sawCursorPartialText = false
+				d.cursorPartialBuf.Reset()
 				continue
 			}
 			if strings.TrimSpace(block.Text) != "" {
@@ -220,6 +270,7 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 				}
 			}
 		case "tool_use":
+			d.resetCursorPartial()
 			name := strings.TrimSpace(block.Name)
 			if name == "" {
 				continue
@@ -257,6 +308,7 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 func (d *LineDecoder) decodeClaudeUserMessage(
 	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
 ) []PatchEvent {
+	d.resetCursorPartial()
 	if wire.Message == nil || len(wire.Message.Content) == 0 {
 		return nil
 	}
@@ -447,9 +499,10 @@ func claudeFallbackTextEvents(
 }
 
 func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+	tokRaw := pickFirstNonEmptyRaw(wire.Usage, wire.Tokens)
 	var usageEv PatchEvent
-	applyUsageToPatchEvent(&usageEv, wire.Usage, wire.TotalCostUSD)
-	tokDetail := formatClaudeTokensDetail(wire.Usage)
+	applyUsageToPatchEvent(&usageEv, tokRaw, max(wire.TotalCostUSD, wire.Cost))
+	tokDetail := formatClaudeTokensDetail(tokRaw)
 	if wire.IsError {
 		detail := firstNonEmpty(strings.TrimSpace(wire.Result), strings.Join(wire.Errors, "; "), "claude run failed")
 		return []PatchEvent{withSession(PatchEvent{

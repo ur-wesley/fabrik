@@ -3,13 +3,30 @@
 package terminal
 
 import (
+	"context"
 	"math"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 	"unsafe"
 
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 	"golang.org/x/sys/windows"
 )
+
+func terminateTerminalPIDTree(pid int) {
+	if pid <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	//nolint:gosec // G204: fixed taskkill binary with numeric PID to clean up terminal shell descendants.
+	cmd := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+	proc.HideWindow(cmd)
+	_ = cmd.Run()
+}
 
 type procNode struct {
 	name string

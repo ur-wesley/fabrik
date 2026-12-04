@@ -60,3 +60,30 @@ func TestFlowCLIValidateRejectsInvalidFile(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, out, "double_subagent_prefix")
 }
+
+func TestFlowCLIEnableDisableAndInputs(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
+
+	_, err := run(t, "flow", "create", "Armed Test", "--slug", "armed-test", "--repo", repo, "--json")
+	require.NoError(t, err)
+
+	enOut, err := run(t, "flow", "enable", "armed-test", "--json")
+	require.NoError(t, err)
+	var enabled map[string]any
+	require.NoError(t, json.Unmarshal([]byte(enOut), &enabled))
+	require.Equal(t, true, enabled["enabled"])
+
+	disOut, err := run(t, "flow", "disable", "armed-test", "--json")
+	require.NoError(t, err)
+	var disabled map[string]any
+	require.NoError(t, json.Unmarshal([]byte(disOut), &disabled))
+	require.Equal(t, false, disabled["enabled"])
+
+	inputs, err := parseFlowCLIInputs([]string{"profile=fast", "dry=true", "retries=2"})
+	require.NoError(t, err)
+	require.Equal(t, "fast", inputs["profile"])
+	require.Equal(t, true, inputs["dry"])
+	require.Equal(t, int64(2), inputs["retries"])
+}

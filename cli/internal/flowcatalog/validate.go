@@ -92,6 +92,19 @@ func ValidateDefinition(def PresetDefinition) ValidationReport {
 	if strings.TrimSpace(def.Title) == "" {
 		rep.addError("missing_title", "", "", "Workflow title is required")
 	}
+	if def.TimeoutSec < 0 {
+		rep.addError("invalid_timeout", "", "", "Workflow timeout_sec must be >= 0")
+	}
+	if def.Concurrency != nil {
+		mode := strings.ToLower(strings.TrimSpace(def.Concurrency.Mode))
+		if mode != "" && mode != "cancel" && mode != "queue" && mode != "skip" {
+			rep.addError("invalid_concurrency_mode", "", "",
+				fmt.Sprintf("Concurrency mode %q must be cancel, queue, or skip", def.Concurrency.Mode))
+		}
+		if strings.TrimSpace(def.Concurrency.Group) == "" {
+			rep.addWarning("empty_concurrency_group", "", "", "Concurrency group is empty; defaults to workflow slug")
+		}
+	}
 	if len(def.Nodes) == 0 {
 		rep.addError("empty_nodes", "", "", "Workflow must have at least one node")
 		rep.Valid = false
@@ -141,8 +154,23 @@ func validateNodes(nodes []PresetNode, rep *ValidationReport) map[string]PresetN
 }
 
 func validateNodeConfig(n PresetNode, rep *ValidationReport) {
+	if n.TimeoutSec < 0 {
+		rep.addError("invalid_timeout", n.ID, "", fmt.Sprintf("Node %q timeout_sec must be >= 0", n.ID))
+	}
 	kind := strings.TrimSpace(n.Kind)
 	switch kind {
+	case "trigger.manual":
+		validateManualTriggerConfig(n, rep)
+	case "trigger.git_hook":
+		validateGitHookTriggerConfig(n, rep)
+	case "trigger.file_watch":
+		validateFileWatchTriggerConfig(n, rep)
+	case "trigger.schedule":
+		if strings.TrimSpace(cfgString(n.Config, "cron")) == "" {
+			rep.addError("missing_cron", n.ID, "", fmt.Sprintf("Node %q (%s) requires config.cron", n.ID, kind))
+		}
+	case "trigger.webhook_event":
+		validateWebhookTriggerConfig(n, rep)
 	case "connector.app_cli":
 		if strings.TrimSpace(cfgString(n.Config, "command")) == "" {
 			rep.addError("missing_command", n.ID, "", fmt.Sprintf("Node %q (%s) requires config.command", n.ID, kind))
@@ -164,6 +192,113 @@ func validateNodeConfig(n PresetNode, rep *ValidationReport) {
 		if strings.TrimSpace(cfgString(n.Config, "command")) == "" {
 			rep.addError("missing_sandbox_command", n.ID, "", fmt.Sprintf("Node %q (%s) requires config.command", n.ID, kind))
 		}
+	}
+}
+
+func validateManualTriggerConfig(n PresetNode, rep *ValidationReport) {
+	if n.Config == nil {
+		return
+	}
+	raw, ok := n.Config["inputs"].([]any)
+	if !ok {
+		return
+	}
+	seen := map[string]bool{}
+	for idx, entry := range raw {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			rep.addError("invalid_manual_input", n.ID, "",
+				fmt.Sprintf("Node %q manual input #%d must be an object", n.ID, idx+1))
+			continue
+		}
+		name := strings.TrimSpace(cfgString(m, "name"))
+		if name == "" {
+			rep.addError("missing_manual_input_name", n.ID, "",
+				fmt.Sprintf("Node %q manual input #%d requires name", n.ID, idx+1))
+			continue
+		}
+		if seen[name] {
+			rep.addError("duplicate_manual_input", n.ID, "",
+				fmt.Sprintf("Node %q has duplicate manual input %q", n.ID, name))
+		}
+		seen[name] = true
+		typ := strings.ToLower(strings.TrimSpace(cfgString(m, "type")))
+		switch typ {
+		case "", "string", "boolean", "choice", "number":
+		default:
+			rep.addError("invalid_manual_input_type", n.ID, "",
+				fmt.Sprintf("Node %q input %q has unsupported type %q", n.ID, name, typ))
+		}
+	}
+}
+
+func validateGitHookTriggerConfig(n PresetNode, rep *ValidationReport) {
+	for _, ev := range cfgStringSlice(n.Config, "events") {
+		switch strings.TrimSpace(ev) {
+		case "pre-commit", "post-commit", "pre-push", "post-checkout", "post-merge":
+		default:
+			rep.addError("invalid_git_hook", n.ID, "",
+				fmt.Sprintf("Node %q has unsupported git hook %q", n.ID, ev))
+		}
+	}
+}
+
+func validateFileWatchTriggerConfig(n PresetNode, rep *ValidationReport) {
+	if len(cfgStringSlice(n.Config, "paths")) == 0 {
+		rep.addWarning("empty_watch_paths", n.ID, "",
+			fmt.Sprintf("Node %q has no paths configured; will match all non-ignored files", n.ID))
+	}
+	if n.Config != nil {
+		if raw, exists := n.Config["debounce_ms"]; exists {
+			if ms, ok := cfgNumber(raw); !ok || ms < 0 {
+				rep.addError("invalid_debounce_ms", n.ID, "",
+					fmt.Sprintf("Node %q debounce_ms must be >= 0", n.ID))
+			}
+		}
+	}
+}
+
+func validateWebhookTriggerConfig(n PresetNode, rep *ValidationReport) {
+	for _, m := range cfgStringSlice(n.Config, "methods") {
+		switch strings.ToUpper(strings.TrimSpace(m)) {
+		case "GET", "POST", "PUT", "PATCH", "DELETE":
+		default:
+			rep.addError("invalid_webhook_method", n.ID, "",
+				fmt.Sprintf("Node %q has unsupported webhook method %q", n.ID, m))
+		}
+	}
+}
+
+func cfgStringSlice(cfg map[string]any, key string) []string {
+	if cfg == nil {
+		return nil
+	}
+	switch v := cfg[key].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func cfgNumber(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case float64:
+		return x, true
+	default:
+		return 0, false
 	}
 }
 

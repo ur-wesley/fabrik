@@ -63,6 +63,8 @@ type mcpCallToolIn struct {
 
 type mcpCallToolOut struct {
 	StructuredContent any                     `json:"structured_content,omitempty"`
+	Meta              map[string]any          `json:"_meta,omitempty"`
+	ResourceURI       string                  `json:"resource_uri,omitempty"`
 	Server            string                  `json:"server"`
 	Tool              string                  `json:"tool"`
 	Content           []connectors.MCPContent `json:"content"`
@@ -210,46 +212,85 @@ func handleMCPCallTool(ctx context.Context,
 		IsError:           res.IsError,
 		Content:           res.Content,
 		StructuredContent: res.StructuredContent,
+		Meta:              res.Meta,
+		ResourceURI:       res.ResourceURI,
 	}, nil
 }
 
-// mutatingToolVerbs are matched against tool names to detect mutating tools.
-var mutatingToolVerbs = []string{ //nolint:gochecknoglobals // read-only verb table, intentionally package-level.
-	"delete", "remove", "drop", "kill", "stop", "start", "restart", "redeploy", "deploy", "create",
-	"update", "save", "write", "exec", "prune", "clean", "cancel", "clear", "mark", "toggle",
-	"assign", "invite", "revoke", "activate", "deactivate", "setup", "reset", "rebuild", "rollback",
-	"move", "import", "test",
+// mutatingToolVerbs are exact lowercased word tokens indicating state mutation.
+var mutatingToolVerbs = map[string]bool{ //nolint:gochecknoglobals // read-only verb set, intentionally package-level.
+	"delete": true, "remove": true, "drop": true, "kill": true, "stop": true,
+	"start": true, "restart": true, "redeploy": true, "deploy": true, "create": true,
+	"update": true, "save": true, "write": true, "exec": true, "eval": true,
+	"evaluate": true, "prune": true, "clean": true, "cancel": true, "clear": true,
+	"mark": true, "toggle": true, "assign": true, "invite": true, "revoke": true,
+	"activate": true, "deactivate": true, "setup": true, "reset": true, "rebuild": true,
+	"rollback": true, "move": true, "import": true, "test": true, "set": true,
+	"put": true, "post": true, "patch": true, "send": true, "run": true,
+	"push": true, "publish": true, "install": true, "uninstall": true, "close": true,
+	"claim": true, "unclaim": true, "merge": true, "commit": true, "pause": true,
+	"unpause": true, "mute": true, "unmute": true, "broadcast": true, "complete": true,
+	"add": true, "apply": true, "sync": true, "recreate": true, "resync": true,
+	"upload": true, "enable": true, "disable": true, "register": true, "generate": true,
+	"refresh": true, "rename": true, "archive": true, "unarchive": true, "retry": true,
+	"resume": true, "approve": true, "reject": true, "reply": true, "trigger": true,
+	"fire": true, "turn": true,
 }
 
-// readOnlyToolPrefixes mark name segments that indicate read-only tools.
-var readOnlyToolPrefixes = []string{ //nolint:gochecknoglobals // read-only prefix table, intentionally package-level.
-	"get", "list", "read", "search", "find", "show", "status", "logs", "health", "overview",
-	"preview", "inspect", "check", "count", "all", "one", "info", "stats", "metrics",
+// readOnlyToolTokens are exact lowercased word tokens indicating read-only queries.
+var readOnlyToolTokens = map[string]bool{ //nolint:gochecknoglobals // read-only token set, intentionally package-level.
+	"get": true, "list": true, "read": true, "search": true, "find": true,
+	"show": true, "status": true, "logs": true, "log": true, "health": true,
+	"overview": true, "preview": true, "inspect": true, "check": true, "count": true,
+	"all": true, "one": true, "info": true, "stats": true, "metrics": true,
+	"describe": true, "explain": true, "query": true, "discover": true, "summary": true,
+	"context": true, "ready": true, "version": true, "history": true, "diff": true,
+	"ping": true,
+}
+
+// tokenizeToolName splits delimiters (- _ / .) and camelCase boundaries into lowercase word tokens.
+func tokenizeToolName(name string) []string {
+	var tokens []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			tokens = append(tokens, strings.ToLower(cur.String()))
+			cur.Reset()
+		}
+	}
+	var prev rune
+	for _, r := range strings.TrimSpace(name) {
+		if r == '-' || r == '_' || r == '/' || r == '.' || r == ':' || r == ' ' {
+			flush()
+			prev = 0
+			continue
+		}
+		if cur.Len() > 0 && r >= 'A' && r <= 'Z' && ((prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9')) {
+			flush()
+		}
+		cur.WriteRune(r)
+		prev = r
+	}
+	flush()
+	return tokens
 }
 
 func isReadOnlyConnectorTool(name string, annotatedReadOnly bool) bool {
 	if annotatedReadOnly {
 		return true
 	}
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" {
+	tokens := tokenizeToolName(name)
+	if len(tokens) == 0 {
 		return false
 	}
-	for _, bad := range mutatingToolVerbs {
-		if strings.Contains(lower, bad) {
+	for _, tok := range tokens {
+		if mutatingToolVerbs[tok] {
 			return false
 		}
 	}
-	// Check both full name and hyphen/underscore segment after prefix
-	// (e.g. application-readLogs, project-all, docker-getContainers).
-	segments := strings.FieldsFunc(lower, func(r rune) bool {
-		return r == '-' || r == '_' || r == '/' || r == '.'
-	})
-	for _, seg := range segments {
-		for _, prefix := range readOnlyToolPrefixes {
-			if strings.HasPrefix(seg, prefix) {
-				return true
-			}
+	for _, tok := range tokens {
+		if readOnlyToolTokens[tok] {
+			return true
 		}
 	}
 	return false

@@ -35,6 +35,11 @@ func newFlowCmd() *cobra.Command {
 		newFlowDeleteCmd(),
 		newFlowRunsCmd(),
 		newFlowResumeCmd(),
+		newFlowEnableCmd(true),
+		newFlowEnableCmd(false),
+		newFlowDaemonCmd(),
+		newFlowHooksCmd(),
+		newFlowTriggerCmd(),
 	)
 	return root
 }
@@ -107,12 +112,17 @@ func newFlowRunCmd() *cobra.Command {
 	var issueID string
 	var repoPath string
 	var dryRun bool
+	var rawInputs []string
 	cmd := &cobra.Command{
 		Use:   "run <slug>",
 		Short: "Run a workflow headlessly (sandbox nodes skipped)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := canvasapi.CanvasSeedFlowPresets(); err != nil {
+				return err
+			}
+			inputs, err := parseFlowCLIInputs(rawInputs)
+			if err != nil {
 				return err
 			}
 			w, err := canvasapi.CanvasGetWorkflow(args[0], "")
@@ -150,10 +160,12 @@ func newFlowRunCmd() *cobra.Command {
 				return statusErr
 			}
 			err = engine.Run(cmd.Context(), def, scheduler.WorkflowRunOptions{
-				RunID:    run.ID,
-				RepoPath: repoPath,
-				IssueID:  issueID,
-				DryRun:   dryRun,
+				RunID:       run.ID,
+				RepoPath:    repoPath,
+				IssueID:     issueID,
+				TriggerKind: "trigger.manual",
+				Inputs:      inputs,
+				DryRun:      dryRun,
 			})
 			status := "passed"
 			if err != nil {
@@ -183,6 +195,7 @@ func newFlowRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&issueID, "issue", "", "issue id for triggers and issue_ops nodes")
 	cmd.Flags().StringVar(&repoPath, "repo", "", "repo path override")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "compile subagent prompts without invoking ACP providers")
+	cmd.Flags().StringArrayVar(&rawInputs, "input", nil, "workflow_dispatch input (key=value)")
 	return cmd
 }
 

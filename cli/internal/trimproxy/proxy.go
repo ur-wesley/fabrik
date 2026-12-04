@@ -241,6 +241,11 @@ func (m *Manager) Recover(id string) (CCREntry, bool) {
 	return CCREntry{}, false
 }
 
+const (
+	maxCCREntryBytes = 2 << 20
+	maxCCRTotalBytes = 32 << 20
+)
+
 func (m *Manager) recordCCR(orig string, savedLines, savedChars int) string {
 	sum := sha256.Sum256([]byte(orig))
 	id := hex.EncodeToString(sum[:6])
@@ -248,6 +253,10 @@ func (m *Manager) recordCCR(orig string, savedLines, savedChars int) string {
 	m.trimmed.Add(1)
 	m.lines.Add(int64(savedLines))
 	m.chars.Add(int64(savedChars))
+
+	if len(orig) > maxCCREntryBytes {
+		return id
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -266,6 +275,15 @@ func (m *Manager) recordCCR(orig string, savedLines, savedChars int) string {
 			Original:  orig,
 			Saved:     savedLines,
 		})
+	}
+	total := 0
+	for _, entry := range m.ccr {
+		total += len(entry.Original)
+	}
+	for len(m.ccr) > 1 && total > maxCCRTotalBytes {
+		total -= len(m.ccr[0].Original)
+		m.ccr[0] = CCREntry{}
+		m.ccr = m.ccr[1:]
 	}
 	return id
 }

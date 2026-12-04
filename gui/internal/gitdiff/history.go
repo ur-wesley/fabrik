@@ -147,12 +147,14 @@ func (s *Service) CommitDetailContext(ctx context.Context, repoPath, sha string)
 		files = []FileStat{}
 	}
 
-	patch, err := runGit(ctx, repo, "show", "--format=", "--patch", "--find-renames", "-m", "--first-parent", ref, "--")
+	patchBytes, truncated, err := runGitLimited(
+		ctx, repo, maxDiffBytes, "show", "--format=", "--patch", "--find-renames", "-m", "--first-parent", ref, "--",
+	)
 	if err != nil {
 		return nil, err
 	}
-	truncated := false
-	if len(patch) > maxDiffBytes {
+	patch := string(patchBytes)
+	if truncated || len(patch) > maxDiffBytes {
 		patch = truncateUTF8(patch, maxDiffBytes)
 		truncated = true
 	}

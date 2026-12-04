@@ -359,6 +359,15 @@ func RepoFlowsDir(repoRoot string) string {
 	return filepath.Join(repoRoot, ".fabrik", "flows")
 }
 
+// FlowDaemonJSONPath returns <AppData>/io.w4y.fabrik/flow-daemon.json for active trigger daemon discovery.
+func FlowDaemonJSONPath() (string, error) {
+	dir, err := FabrikDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "flow-daemon.json"), nil
+}
+
 // UnkernelCacheDir returns ~/.fabrik/cache/unkernel for on-demand GPL artifacts.
 func UnkernelCacheDir() (string, error) {
 	dir, err := FabrikDir()

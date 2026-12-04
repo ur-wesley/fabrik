@@ -296,6 +296,8 @@ func SchedulerProcessBoard(boardID string, onEvent func(SchedulerQueueEvent)) er
 	q := scheduler.NewSequentialQueue(onEvent, executeQueueJob)
 	q.SetParallelPool(defaultPoolHolder.get())
 	q.SetParallelExecutor(executeQueueJob)
+	q.SetImproveDeepScanner(SchedulerDeepScanImproveCtx)
+	q.SetPostBuildImprove(true)
 	return q.ProcessBoard(background(), boardID)
 }
 
@@ -423,8 +425,13 @@ func SchedulerRollup(
 	persistMemory bool,
 	memoryTitle string,
 ) (canvasstore.Outcome, error) {
-	return scheduler.RollupOutcome(background(), boardID, discussThoughtID, targetThoughtID, scheduler.RollupOptions{
-		Summary: summary, SessionID: sessionID, PersistMemory: persistMemory, MemoryTitle: memoryTitle,
+	ctx := background()
+	return scheduler.RollupOutcome(ctx, boardID, discussThoughtID, targetThoughtID, scheduler.RollupOptions{
+		Summary:       summary,
+		SessionID:     sessionID,
+		PersistMemory: persistMemory,
+		MemoryTitle:   memoryTitle,
+		Summarizer:    SummarizeOutcome,
 	})
 }
 

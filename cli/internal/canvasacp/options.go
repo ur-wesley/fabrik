@@ -9,6 +9,7 @@ type AdapterOptions struct {
 	Binary          string
 	ThinkingLevel   string
 	ExtraArgs       []string
+	TimeoutSeconds  int
 }
 
 // ResolveThinking decides whether thinking events/flags are enabled and which

@@ -106,6 +106,16 @@ func cursorAuthFilePaths() []string {
 			paths = append(paths, filepath.Join(cfg, "cursor", "auth.json"))
 		}
 	}
+	// Grok Build fallbacks.
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".grok-build", "auth.json"))
+	}
+	if cfg, err := os.UserConfigDir(); err == nil {
+		paths = append(paths, filepath.Join(cfg, "Grok Build", "auth.json"))
+		if runtime.GOOS != "windows" {
+			paths = append(paths, filepath.Join(cfg, "grok-build", "auth.json"))
+		}
+	}
 	return paths
 }
 
@@ -120,11 +130,21 @@ func cursorDPAPIFilePaths() []string {
 	if home, err := os.UserHomeDir(); err == nil {
 		paths = append(paths, filepath.Join(home, ".cursor", "auth.dpapi"))
 	}
+	// Grok Build fallbacks.
+	if cfg, err := os.UserConfigDir(); err == nil {
+		paths = append(paths, filepath.Join(cfg, "Grok Build", "auth.dpapi"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".grok-build", "auth.dpapi"))
+	}
 	return paths
 }
 
 func readCursorAccessToken() string {
 	if t := strings.TrimSpace(os.Getenv("CURSOR_ACCESS_TOKEN")); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(os.Getenv("GROK_BUILD_ACCESS_TOKEN")); t != "" {
 		return t
 	}
 	for _, p := range cursorAuthFilePaths() {

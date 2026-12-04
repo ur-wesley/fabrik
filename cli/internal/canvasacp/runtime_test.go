@@ -26,13 +26,13 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	require.FileExists(t, cfg)
 	raw, err := os.ReadFile(cfg)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"default_agent": "canvas"`)
+	assert.Contains(t, string(raw), `"default_agent": "general"`)
 	assert.Contains(t, string(raw), `"canvas-writer"`)
 	assert.Contains(t, string(raw), `"FABRIK_MCP_TOOLS": "all"`)
 	assert.Contains(t, string(raw), `"FABRIK_MCP_AGENT": "1"`)
 	assert.Contains(t, string(raw), `"external_directory": "allow"`)
 	allCanvasAgents := []string{
-		"canvas", "discuss", "architect", "dispatch",
+		"general", "canvas", "discuss", "architect", "dispatch",
 		"canvas-planner", "canvas-tasks", "canvas-fabrik", "canvas-writer", "canvas-context", "canvas-queue", "visualize",
 	}
 	for _, id := range allCanvasAgents {
@@ -62,7 +62,7 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	ovRaw, err := os.ReadFile(overridePath)
 	require.NoError(t, err)
 	assert.Less(t, len(ovRaw), 10*1024, "compact override must stay well under Windows 32KB env limit")
-	assert.Contains(t, string(ovRaw), `"default_agent":"canvas"`)
+	assert.Contains(t, string(ovRaw), `"default_agent":"general"`)
 	for _, primary := range CanvasPrimaryAgents {
 		assert.Contains(t, string(ovRaw), `"`+primary+`"`)
 	}
@@ -188,7 +188,7 @@ func TestOpenCodeSendUsesEnvStreamer(t *testing.T) {
 		}
 		if strings.HasPrefix(e, "OPENCODE_CONFIG_CONTENT=") {
 			foundContent = true
-			assert.Contains(t, e, `"default_agent":"canvas"`)
+			assert.Contains(t, e, `"default_agent":"general"`)
 			assert.Less(t, len(e), 12*1024)
 		}
 	}

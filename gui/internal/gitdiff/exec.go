@@ -5,13 +5,38 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
+
+type cappedErrBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *cappedErrBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		take := min(len(p), rem)
+		_, _ = b.buf.Write(p[:take])
+	}
+	return len(p), nil
+}
+
+func (b *cappedErrBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func normContext(ctx context.Context) context.Context {
 	if ctx == nil {
@@ -63,6 +88,46 @@ func runGitTimeout(ctx context.Context, repo string, timeout time.Duration, args
 func runGitAllowExit(ctx context.Context, repo string, args ...string) (string, bool) {
 	out, err := runGit(ctx, repo, args...)
 	return out, err == nil
+}
+
+func runGitLimited(ctx context.Context, repo string, maxBytes int64, args ...string) ([]byte, bool, error) {
+	cctx, cancel := context.WithTimeout(normContext(ctx), diffTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "git", args...) //nolint:gosec // fixed git binary, validated args
+	proc.HideWindow(cmd)
+	cmd.Dir = repo
+	cmd.Env = repopath.GitEnv()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false, err
+	}
+	stderr := &cappedErrBuf{max: 64 << 10}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, false, err
+	}
+	readBuf, readErr := io.ReadAll(io.LimitReader(stdout, maxBytes+1))
+	if int64(len(readBuf)) > maxBytes {
+		cancel()
+		_ = stdout.Close()
+		_ = cmd.Wait()
+		return readBuf[:maxBytes], true, nil
+	}
+	waitErr := cmd.Wait()
+	if readErr != nil && waitErr == nil {
+		waitErr = readErr
+	}
+	if waitErr != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
+			msg = fmt.Sprintf("timed out after %s", diffTimeout)
+		}
+		return readBuf, false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	}
+	return readBuf, false, nil
 }
 
 func gitHasHead(ctx context.Context, repo string) bool {

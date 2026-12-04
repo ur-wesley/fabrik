@@ -40,7 +40,10 @@ var (
 	iconMemCache = make(map[string]string)
 )
 
-const maxThumbnailFileBytes = 4 << 20 // 4 MiB guard for image thumbnailing
+const (
+	maxThumbnailFileBytes  = 4 << 20 // 4 MiB guard for image thumbnailing
+	maxIconMemCacheEntries = 256
+)
 
 // ResolveIconTarget resolves req to a concrete existing filesystem path (or executable on PATH) and modKey.
 func ResolveIconTarget(req IconLookupRequest) ResolvedIconTarget {
@@ -165,6 +168,12 @@ func ResolveIconDataURL(req IconLookupRequest) string {
 
 	if dataURL != "" {
 		iconMemMu.Lock()
+		if len(iconMemCache) >= maxIconMemCacheEntries {
+			for k := range iconMemCache {
+				delete(iconMemCache, k)
+				break
+			}
+		}
 		iconMemCache[memKey] = dataURL
 		iconMemMu.Unlock()
 	}

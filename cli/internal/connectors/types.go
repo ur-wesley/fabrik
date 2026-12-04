@@ -3,15 +3,16 @@ package connectors
 import "encoding/json"
 
 type DiscoveredServer struct {
-	Env       map[string]string `json:"env,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Name      string            `json:"name"`
-	Transport string            `json:"transport"`
-	Source    string            `json:"source"`
-	URL       string            `json:"url,omitempty"`
-	Command   []string          `json:"command,omitempty"`
-	Enabled   bool              `json:"enabled"`
-	RepoLocal bool              `json:"repo_local,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Name       string            `json:"name"`
+	Transport  string            `json:"transport"`
+	Source     string            `json:"source"`
+	ConfigPath string            `json:"config_path,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Command    []string          `json:"command,omitempty"`
+	Enabled    bool              `json:"enabled"`
+	RepoLocal  bool              `json:"repo_local,omitempty"`
 }
 
 type MCPTool struct {
@@ -25,14 +26,20 @@ type MCPTool struct {
 }
 
 type MCPToolResult struct {
-	StructuredContent any          `json:"structured_content,omitempty"`
-	Content           []MCPContent `json:"content"`
-	IsError           bool         `json:"is_error"`
+	StructuredContent any            `json:"structured_content,omitempty"`
+	Meta              map[string]any `json:"_meta,omitempty"`
+	ResourceURI       string         `json:"resource_uri,omitempty"`
+	Content           []MCPContent   `json:"content"`
+	IsError           bool           `json:"is_error"`
 }
 
 type MCPContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string              `json:"type"`
+	Text     string              `json:"text,omitempty"`
+	MIMEType string              `json:"mime_type,omitempty"`
+	Data     string              `json:"data,omitempty"`
+	URI      string              `json:"uri,omitempty"`
+	Resource *MCPResourceContent `json:"resource,omitempty"`
 }
 
 type MCPResource struct {
@@ -59,12 +66,13 @@ type ShellRTKOptions struct {
 }
 
 type ShellRequest struct {
-	Env     map[string]string `json:"env"`
-	Vars    map[string]string `json:"vars"`
-	RTK     *ShellRTKOptions  `json:"rtk,omitempty"`
-	Dir     string            `json:"dir"`
-	Command string            `json:"command"`
-	Timeout int               `json:"timeout_seconds"`
+	Env     map[string]string        `json:"env"`
+	Vars    map[string]string        `json:"vars"`
+	RTK     *ShellRTKOptions         `json:"rtk,omitempty"`
+	Dir     string                   `json:"dir"`
+	Command string                   `json:"command"`
+	Timeout int                      `json:"timeout_seconds"`
+	OnChunk func(stream, chunk string) `json:"-"`
 }
 
 type ShellResult struct {

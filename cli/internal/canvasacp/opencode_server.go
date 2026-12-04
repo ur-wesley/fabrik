@@ -16,25 +16,63 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
+const maxOpenCodeStderrBytes = 64 << 10
+
 // openCodeServerClient talks to a running `opencode serve` HTTP+SSE instance.
 // Separated from subprocess management so httptest.Server can test it directly.
 type openCodeServerClient struct {
-	http    *http.Client
-	sseHTTP *http.Client
-	cmd     *exec.Cmd
-	reaped  chan struct{}
-	baseURL string
-	authHdr string
-	workDir string
-	cfgDir  string
-	mu      sync.Mutex
-	closed  bool
-	exited  bool
+	http        *http.Client
+	sseHTTP     *http.Client
+	cmd         *exec.Cmd
+	cancelProc  context.CancelFunc
+	reaped      chan struct{}
+	baseURL     string
+	authHdr     string
+	workDir     string
+	cfgDir      string
+	lastUsed    time.Time
+	activeTurns int
+	mu          sync.Mutex
+	closed      bool
+	exited      bool
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.max > 0 && len(p) >= b.max {
+		b.buf.Reset()
+		b.buf.Write(p[len(p)-b.max:])
+		return len(p), nil
+	}
+	if _, err := b.buf.Write(p); err != nil {
+		return 0, err
+	}
+	if b.max > 0 && b.buf.Len() > b.max {
+		excess := b.buf.Len() - b.max
+		data := append([]byte(nil), b.buf.Bytes()[excess:]...)
+		b.buf.Reset()
+		b.buf.Write(data)
+	}
+	return len(p), nil
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newOpenCodeServerClient(baseURL, password string) *openCodeServerClient {
@@ -43,11 +81,40 @@ func newOpenCodeServerClient(baseURL, password string) *openCodeServerClient {
 		auth = "Basic " + base64.StdEncoding.EncodeToString([]byte("opencode:"+password))
 	}
 	return &openCodeServerClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		authHdr: auth,
-		http:    &http.Client{Timeout: 30 * time.Second},
-		sseHTTP: &http.Client{}, // no overall timeout for long-lived SSE streams
+		baseURL:  strings.TrimRight(baseURL, "/"),
+		authHdr:  auth,
+		http:     &http.Client{Timeout: 30 * time.Second},
+		sseHTTP:  &http.Client{}, // no overall timeout for long-lived SSE streams
+		lastUsed: time.Now(),
 	}
+}
+
+func (c *openCodeServerClient) touch() {
+	c.mu.Lock()
+	c.lastUsed = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *openCodeServerClient) beginTurn() {
+	c.mu.Lock()
+	c.activeTurns++
+	c.lastUsed = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *openCodeServerClient) endTurn() {
+	c.mu.Lock()
+	if c.activeTurns > 0 {
+		c.activeTurns--
+	}
+	c.lastUsed = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *openCodeServerClient) idleInfo() (lastUsed time.Time, idle bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastUsed, c.activeTurns == 0
 }
 
 func startOpenCodeServer(
@@ -65,22 +132,24 @@ func startOpenCodeServer(
 	baseURL := "http://" + addr
 
 	//nolint:gosec // G204: managed local server binary with fixed args; no shell involved.
-	// The server outlives the start call (Close stops it), so the command
-	// is detached from request cancellation.
+	// The server outlives the start call (Close stops it via procCancel + process tree kill),
+	// so the command is detached from request cancellation.
+	procCtx, procCancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(
-		context.WithoutCancel(ctx), bin,
+		procCtx, bin,
 		"serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port),
 	)
-	iexec.HideWindow(cmd)
+	iexec.ConfigureProcessTree(cmd)
 	cmd.Dir = workDir
 	merged := iexec.MergeEnv(os.Environ(), append(append([]string(nil), env...), "OPENCODE_SERVER_PASSWORD="+pw))
 	cmd.Env = merged
 
-	var stderr bytes.Buffer
+	stderr := lockedBuffer{max: maxOpenCodeStderrBytes}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &stderr
 
 	if err := cmd.Start(); err != nil {
+		procCancel()
 		return nil, fmt.Errorf("fabrik: start opencode serve: %w", err)
 	}
 
@@ -88,6 +157,7 @@ func startOpenCodeServer(
 	reaped := make(chan struct{})
 	client := newOpenCodeServerClient(baseURL, pw)
 	client.cmd = cmd
+	client.cancelProc = procCancel
 	client.workDir = workDir
 	client.cfgDir = cfgDir
 	client.reaped = reaped
@@ -108,7 +178,7 @@ func startOpenCodeServer(
 	return client, nil
 }
 
-func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan error, stderr *bytes.Buffer) error {
+func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan error, stderr *lockedBuffer) error {
 	deadline := time.Now().Add(15 * time.Second)
 	backoff := []time.Duration{
 		25 * time.Millisecond,
@@ -171,8 +241,12 @@ func (c *openCodeServerClient) Close() {
 	}
 	c.closed = true
 	cmd := c.cmd
+	cancelProc := c.cancelProc
 	reaped := c.reaped
 	c.mu.Unlock()
+	if cancelProc != nil {
+		cancelProc()
+	}
 	if cmd != nil && cmd.Process != nil {
 		//nolint:errcheck,gosec // best effort: the server may have exited already; Close has nowhere to report this.
 		cmd.Process.Kill()
@@ -284,6 +358,12 @@ func parseOpenCodeModelRef(model string, opts AdapterOptions, thinkingLevel stri
 func (c *openCodeServerClient) createSession(
 	ctx context.Context, modelRef *openCodeModelRef, agent, workDir string,
 ) (string, error) {
+	return c.createSessionWithAccess(ctx, modelRef, agent, workDir, "")
+}
+
+func (c *openCodeServerClient) createSessionWithAccess(
+	ctx context.Context, modelRef *openCodeModelRef, agent, workDir, accessMode string,
+) (string, error) {
 	payload := map[string]any{}
 	if strings.TrimSpace(agent) != "" {
 		payload["agent"] = strings.TrimSpace(agent)
@@ -293,6 +373,9 @@ func (c *openCodeServerClient) createSession(
 	}
 	if strings.TrimSpace(workDir) != "" {
 		payload["location"] = map[string]string{"directory": workDir}
+	}
+	if perms := openCodePermissionPolicy(accessMode); len(perms) > 0 {
+		payload["permission"] = perms
 	}
 	var resp struct {
 		ID   string `json:"id"`
@@ -420,6 +503,39 @@ func (c *openCodeServerClient) consumePromptStream(
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
+	var graceMu sync.Mutex
+	var graceTimer *time.Timer
+	var graceFired atomic.Bool
+	stopGraceTimer := func() {
+		graceMu.Lock()
+		if graceTimer != nil {
+			graceTimer.Stop()
+			graceTimer = nil
+		}
+		graceMu.Unlock()
+	}
+	defer stopGraceTimer()
+	syncGraceTimer := func() {
+		rem, shouldArm := state.graceRemaining()
+		graceMu.Lock()
+		if !shouldArm {
+			if graceTimer != nil {
+				graceTimer.Stop()
+				graceTimer = nil
+			}
+			graceMu.Unlock()
+			return
+		}
+		if graceTimer == nil {
+			graceTimer = time.AfterFunc(rem, func() {
+				graceFired.Store(true)
+				//nolint:errcheck,gosec // unblocks blocking scanner.Scan when parent remains idle past grace window
+				resp.Body.Close()
+			})
+		}
+		graceMu.Unlock()
+	}
+
 	var dataLines []string
 	flushEvent := func() (done bool, err error) {
 		if len(dataLines) == 0 {
@@ -440,6 +556,7 @@ func (c *openCodeServerClient) consumePromptStream(
 			if done {
 				return nil
 			}
+			syncGraceTimer()
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
@@ -448,6 +565,9 @@ func (c *openCodeServerClient) consumePromptStream(
 		if strings.HasPrefix(line, "data:") {
 			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
 		}
+	}
+	if graceFired.Load() {
+		return nil
 	}
 	if len(dataLines) > 0 {
 		done, err := flushEvent()

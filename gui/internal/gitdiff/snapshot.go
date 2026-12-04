@@ -38,7 +38,7 @@ func (s *Service) GetDiffContext(
 		return &Snapshot{Scope: plan.normScope, Files: []FileStat{}}, nil
 	}
 
-	rawDiff, err := runGit(ctx, repo, plan.diffArgs...)
+	rawDiffBytes, diffTruncated, err := runGitLimited(ctx, repo, maxDiffBytes, plan.diffArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -53,9 +53,9 @@ func (s *Service) GetDiffContext(
 	files := parseGitNameStatus(nameRaw, parseGitNumstat(numRaw), plan.staged)
 
 	var diffBuf strings.Builder
-	diffBuf.WriteString(rawDiff)
+	diffBuf.Write(rawDiffBytes)
 
-	if plan.includeUntracked {
+	if plan.includeUntracked && !diffTruncated {
 		files = appendUntrackedFiles(ctx, repo, files, &diffBuf)
 	}
 
@@ -73,7 +73,7 @@ func (s *Service) GetDiffContext(
 		files = []FileStat{}
 	}
 
-	truncated := false
+	truncated := diffTruncated
 	if len(fullRaw) > maxDiffBytes {
 		fullRaw = fullRaw[:maxDiffBytes]
 		truncated = true

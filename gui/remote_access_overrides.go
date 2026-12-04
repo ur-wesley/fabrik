@@ -69,7 +69,13 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.InstallOrUpdateProvider": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ListActiveSessions":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
 	// Fixed tool version/status probe; no user-controlled command.
-	"ChatService.ListModels":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"ChatService.ListModels": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	// A rewind restores agent-written files and cuts the transcript: it writes, so it needs edit.
+	"ChatService.Rewind": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	// Reading one finished turn's checkpoint is a view of the session.
+	"ChatService.TurnChanges": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	// Undoing a turn's files writes the working tree, so it needs edit.
+	"ChatService.UndoTurn":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UpdateAllProviders": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 
 	// HomeService
@@ -185,6 +191,27 @@ var remoteAccessIDExemptions = map[string]map[string]string{
 	},
 	"ChatService.ReplyQuestion": {
 		"formID": "question form of the session; the session resource is checked",
+	},
+	"ChatService.EditQueued": {
+		"queueID": "queued message of the session; the session resource is checked",
+	},
+	"ChatService.Fork": {
+		"messageID": "message of the session the fork copies; the session resource is checked",
+	},
+	"ChatService.RemoveQueued": {
+		"queueID": "queued message of the session; the session resource is checked",
+	},
+	"ChatService.Rewind": {
+		"userMessageID": "message of the session being rewound; the session resource is checked",
+	},
+	"ChatService.TurnChanges": {
+		"userMessageID": "message of the session whose turn is read; the session resource is checked",
+	},
+	"ChatService.UndoTurn": {
+		"userMessageID": "message of the session whose turn is undone; the session resource is checked",
+	},
+	"ChatService.Steer": {
+		"queueID": "queued message of the session; the session resource is checked",
 	},
 	"IssueService.AddComment": {
 		"id": "issue id within repo; the repo path resource is checked",

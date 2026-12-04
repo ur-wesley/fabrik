@@ -10,7 +10,15 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 )
+
+func terminateTerminalPIDTree(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+}
 
 func detectChildTask(shellPID int) (bool, string) {
 	if shellPID <= 0 {

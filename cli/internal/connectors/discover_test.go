@@ -127,3 +127,64 @@ func TestDiscoverMCPGlobalPrecedesRepoLocalAndMarksRepoLocal(t *testing.T) {
 	assert.Equal(t, []string{"local-tool"}, repoSrv.Command)
 	assert.True(t, repoSrv.RepoLocal)
 }
+
+func TestDiscoverMCPJSONCEnvVarsAndPartialWarnings(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("FABRIK_TEST_TOKEN", "tok-123")
+	t.Setenv("FABRIK_TEST_HOST", "mcp.internal")
+
+	// Valid JSONC with line comments, block comments, trailing commas, and ${env:VAR} / ${VAR} / ${workspaceFolder}
+	cursor := filepath.Join(home, ".cursor", "mcp.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursor), 0o755))
+	require.NoError(t, os.WriteFile(cursor, []byte(`{
+		// Line comment with http://example.com URL inside string below
+		"mcpServers": {
+			"jsonc-srv": {
+				/* block comment */
+				"url": "https://${FABRIK_TEST_HOST}/sse",
+				"headers": {
+					"Authorization": "Bearer ${env:FABRIK_TEST_TOKEN}",
+				},
+			},
+		},
+	}`), 0o644))
+
+	// Broken config file in OpenCode must produce a warning without dropping cursor servers.
+	oc := filepath.Join(home, ".config", "opencode", "opencode.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(oc), 0o755))
+	require.NoError(t, os.WriteFile(oc, []byte(`{ not valid json`), 0o644))
+
+	// Repo-local config using ${workspaceFolder}
+	repoCfg := filepath.Join(repo, ".mcp.json")
+	require.NoError(t, os.WriteFile(repoCfg, []byte(`{
+		"mcpServers": {
+			"ws-srv": {
+				"command": "node",
+				"args": ["${workspaceFolder}/bin/srv.js"],
+			}
+		}
+	}`), 0o644))
+
+	srvs, warnings, err := DiscoverMCPWithWarnings(repo)
+	require.NoError(t, err)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "opencode.json")
+	require.Len(t, srvs, 2)
+
+	byName := map[string]DiscoveredServer{}
+	for _, s := range srvs {
+		byName[s.Name] = s
+	}
+	require.Contains(t, byName, "jsonc-srv")
+	assert.Equal(t, "https://mcp.internal/sse", byName["jsonc-srv"].URL)
+	assert.Equal(t, "Bearer tok-123", byName["jsonc-srv"].Headers["Authorization"])
+	assert.Equal(t, cursor, byName["jsonc-srv"].ConfigPath)
+
+	require.Contains(t, byName, "ws-srv")
+	assert.Equal(t, []string{"node", filepath.Join(repo, "bin/srv.js")}, byName["ws-srv"].Command)
+	assert.Equal(t, repoCfg, byName["ws-srv"].ConfigPath)
+	assert.True(t, byName["ws-srv"].RepoLocal)
+}

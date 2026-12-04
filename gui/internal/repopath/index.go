@@ -8,7 +8,11 @@ import (
 	"time"
 )
 
-const fileIndexTTL = 30 * time.Second
+const (
+	fileIndexTTL        = 30 * time.Second
+	maxIndexedRepoFiles = 50000
+	maxCachedRepos      = 16
+)
 
 //nolint:gochecknoglobals // process-wide directory table; immutable after init, safe for concurrent reads.
 var ignoredDirs = map[string]bool{
@@ -35,11 +39,18 @@ type indexEntry struct {
 	paths []string
 }
 
+type indexFlight struct {
+	done  chan struct{}
+	paths []string
+	err   error
+}
+
 // FileIndex caches repository relative file paths for fast basename/suffix resolution.
 type FileIndex struct {
-	entries map[string]indexEntry
-	ttl     time.Duration
-	mu      sync.Mutex
+	entries  map[string]indexEntry
+	inflight map[string]*indexFlight
+	ttl      time.Duration
+	mu       sync.Mutex
 }
 
 //nolint:gochecknoglobals // process-wide shared file index; internally synchronized with a mutex and TTL.
@@ -48,8 +59,31 @@ var defaultIndex = NewFileIndex(fileIndexTTL)
 // NewFileIndex constructs a FileIndex with the given cache TTL.
 func NewFileIndex(ttl time.Duration) *FileIndex {
 	return &FileIndex{
-		entries: make(map[string]indexEntry),
-		ttl:     ttl,
+		entries:  make(map[string]indexEntry),
+		inflight: make(map[string]*indexFlight),
+		ttl:      ttl,
+	}
+}
+
+func (idx *FileIndex) pruneLocked(now time.Time) {
+	for k, entry := range idx.entries {
+		if now.Sub(entry.at) > idx.ttl {
+			delete(idx.entries, k)
+		}
+	}
+	for len(idx.entries) >= maxCachedRepos {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, entry := range idx.entries {
+			if oldestKey == "" || entry.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = entry.at
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(idx.entries, oldestKey)
 	}
 }
 
@@ -66,16 +100,31 @@ func (idx *FileIndex) Files(absRepo string) ([]string, error) {
 		idx.mu.Unlock()
 		return paths, nil
 	}
+	if idx.inflight == nil {
+		idx.inflight = make(map[string]*indexFlight)
+	}
+	if flight, ok := idx.inflight[absRepo]; ok {
+		idx.mu.Unlock()
+		<-flight.done
+		return flight.paths, flight.err
+	}
+	flight := &indexFlight{done: make(chan struct{})}
+	idx.inflight[absRepo] = flight
 	idx.mu.Unlock()
 
 	paths, err := walkRepoFiles(absRepo)
-	if err != nil {
-		return nil, err
-	}
+	finishedAt := time.Now()
 	idx.mu.Lock()
-	idx.entries[absRepo] = indexEntry{at: now, paths: paths}
+	if err == nil {
+		idx.pruneLocked(finishedAt)
+		idx.entries[absRepo] = indexEntry{at: finishedAt, paths: paths}
+	}
+	delete(idx.inflight, absRepo)
+	flight.paths = paths
+	flight.err = err
+	close(flight.done)
 	idx.mu.Unlock()
-	return paths, nil
+	return paths, err
 }
 
 // FindUnique returns the sole relative path matching query by exact path, suffix, or basename.
@@ -140,6 +189,9 @@ func walkRepoFiles(root string) ([]string, error) {
 			return nil
 		}
 		paths = append(paths, rel)
+		if len(paths) >= maxIndexedRepoFiles {
+			return filepath.SkipAll
+		}
 		return nil
 	})
 	return paths, err

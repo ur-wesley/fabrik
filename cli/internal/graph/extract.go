@@ -1,8 +1,10 @@
 package graph
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -87,11 +89,67 @@ type fileExtract struct {
 	OK        bool
 }
 
+const (
+	graphParseMemoryBudgetBytes = 32 << 20
+	graphParseTimeoutMicros     = 2_000_000
+)
+
+//nolint:gochecknoglobals // bounded per-language parser pools shared across parse workers.
+var (
+	boundedPoolsMu sync.RWMutex
+	boundedPools   = map[string]*gts.ParserPool{}
+)
+
+func boundedParserPool(name string, lang *gts.Language) *gts.ParserPool {
+	boundedPoolsMu.RLock()
+	pp, ok := boundedPools[name]
+	boundedPoolsMu.RUnlock()
+	if ok && pp.Language() == lang {
+		return pp
+	}
+	boundedPoolsMu.Lock()
+	defer boundedPoolsMu.Unlock()
+	if pp, ok = boundedPools[name]; ok && pp.Language() == lang {
+		return pp
+	}
+	pp = gts.NewParserPool(
+		lang,
+		gts.WithParserPoolMemoryBudgetBytes(graphParseMemoryBudgetBytes),
+		gts.WithParserPoolTimeoutMicros(graphParseTimeoutMicros),
+	)
+	boundedPools[name] = pp
+	return pp
+}
+
+func parseFileBounded(relPath string, source []byte) (*gts.BoundTree, error) {
+	entry := grammars.DetectLanguage(relPath)
+	if entry == nil {
+		return nil, fmt.Errorf("unsupported file type: %s", relPath)
+	}
+	lang := entry.Language()
+	pp := boundedParserPool(entry.Name, lang)
+	var tree *gts.Tree
+	var err error
+	if entry.TokenSourceFactory != nil {
+		ts := entry.TokenSourceFactory(source, lang)
+		tree, err = pp.ParseWithTokenSource(source, ts)
+	} else {
+		tree, err = pp.Parse(source)
+	}
+	if err != nil {
+		if tree != nil {
+			tree.Release()
+		}
+		return nil, fmt.Errorf("parse %s: %w", relPath, err)
+	}
+	return gts.Bind(tree), nil
+}
+
 // parseFile parses one source file with tree-sitter (gotreesitter, pure Go).
 // Parse failures never fail the build: on error it falls back to the
 // line-scan extractor and records Warn (spec 2.1 grammar-missing fallback).
 func parseFile(relPath string, lang string, source []byte) fileExtract {
-	bt, err := grammars.ParseFilePooled(relPath, source)
+	bt, err := parseFileBounded(relPath, source)
 	if err != nil {
 		fe := fallbackExtract(relPath, lang, source)
 		fe.Warn = "parse-failure " + relPath + ": " + err.Error()

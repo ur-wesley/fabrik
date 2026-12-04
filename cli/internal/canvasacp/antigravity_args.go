@@ -23,7 +23,7 @@ func antigravityWorkspace(h SessionHandle, fallback string) string {
 func antigravityAccessFlags(agent, accessMode string) []string {
 	ag := strings.ToLower(strings.TrimSpace(agent))
 	if ag == "" {
-		ag = "canvas"
+		ag = "general"
 	}
 	am := strings.ToLower(strings.TrimSpace(accessMode))
 	if am == "" || am == "default" {
