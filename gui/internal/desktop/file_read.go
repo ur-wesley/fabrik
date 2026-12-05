@@ -202,9 +202,12 @@ func checkAllowedArtifactPath(absPath string) (string, os.FileInfo, error) {
 	if rerr != nil {
 		return "", nil, rerr
 	}
-	if resolved != clean {
-		parent := filepath.Dir(clean)
-		rel, relErr := filepath.Rel(parent, resolved)
+	if info.Mode()&os.ModeSymlink != 0 && resolved != clean {
+		parentResolved, perr := filepath.EvalSymlinks(filepath.Dir(clean))
+		if perr != nil {
+			return "", nil, perr
+		}
+		rel, relErr := filepath.Rel(parentResolved, resolved)
 		if relErr != nil || rel == "." || rel == ".." ||
 			strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", nil, fmt.Errorf("fabrik: artifact symlink escapes its directory")

@@ -81,6 +81,7 @@
 //   ChatService.Cancel | chat | resource | chat_session#0
 //   ChatService.CheckProviderVersions | view | global | -
 //   ChatService.Close | chat | resource | chat_session#0
+//   ChatService.Compact | chat | resource | chat_session#0
 //   ChatService.EditQueued | chat | resource | chat_session#0
 //   ChatService.Enqueue | chat | resource | chat_session#0
 //   ChatService.FlowEvaluateGate | chat | resource | board#0.board_id, thought#0.root_id
@@ -408,6 +409,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.Cancel":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.CheckProviderVersions":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Close":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.Compact":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.EditQueued":                {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Enqueue":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.FlowEvaluateGate":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},

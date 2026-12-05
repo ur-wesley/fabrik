@@ -9,6 +9,9 @@ import * as canvasapi$0 from "../cli/canvasapi/models.js";
 import * as quickreach$0 from "../cli/quickreach/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as appupdate$0 from "./internal/appupdate/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as clicheck$0 from "./internal/clicheck/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -55,6 +58,11 @@ export interface ActiveChatSession {
     "provider": string;
     "started_at": string;
 }
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type AppUpdateStatus = appupdate$0.AppUpdateStatus;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.

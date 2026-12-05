@@ -131,7 +131,20 @@ func TestTunnelRoundTripsHTTP(t *testing.T) {
 		t.Fatalf("body = %q, want tunneled", body)
 	}
 
-	log := ts.auditLog()
+	_ = nc.Close()
+	_ = c.CloseNow()
+	log := ""
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		log = ts.auditLog()
+		if strings.Contains(log, `"event":"tunnel_open"`) && strings.Contains(log, `"event":"tunnel_close"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	for _, want := range []string{`"event":"tunnel_open"`, `"event":"tunnel_close"`} {
 		if !strings.Contains(log, want) {
 			t.Errorf("audit log missing %s:\n%s", want, log)

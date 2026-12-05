@@ -461,6 +461,10 @@ func (s *ChatService) Close(sessionID string) (*CanvasACPSession, error) {
 	return derefResult(canvasapi.CloseChat(sessionID))
 }
 
+func (s *ChatService) Compact(sessionID string) (*CanvasACPSession, error) {
+	return derefResult(canvasapi.CompactChat(sessionID))
+}
+
 func (s *ChatService) ListSessions(boardID string) ([]CanvasACPSession, error) {
 	return sliceResult(canvasapi.ListACPSessions(boardID))
 }

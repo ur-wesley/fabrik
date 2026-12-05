@@ -9,9 +9,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,7 +35,7 @@ func tailscaleCandidates(goos, programFiles string) []string {
 	switch goos {
 	case "windows":
 		if programFiles != "" {
-			out = append(out, filepath.Join(programFiles, "Tailscale", "tailscale.exe"))
+			out = append(out, strings.TrimRight(programFiles, "\\/")+"\\Tailscale\\tailscale.exe")
 		}
 	case "darwin":
 		out = append(out, "/Applications/Tailscale.app/Contents/MacOS/Tailscale")

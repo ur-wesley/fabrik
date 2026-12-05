@@ -369,14 +369,14 @@ func TestCanvasACPDiscovery(t *testing.T) {
 	app := NewApp(nil)
 
 	cards, opErr := app.Chat.ACPDiscovery()
-	if opErr != nil || len(cards) != 4 {
+	if opErr != nil || len(cards) != 5 {
 		t.Fatalf("ACPDiscovery: %v, len=%d", opErr, len(cards))
 	}
 	for _, c := range cards {
-		if c.Provider != "opencode" && c.Provider != "cursor" && c.Provider != "antigravity" && c.Provider != "claude" {
+		if c.Provider != "opencode" && c.Provider != "cursor" && c.Provider != "antigravity" && c.Provider != "claude" && c.Provider != "acp" {
 			t.Errorf("unexpected provider %q", c.Provider)
 		}
-		if c.Binary == "" {
+		if c.Provider != "acp" && c.Binary == "" {
 			t.Error("expected binary name on card")
 		}
 	}

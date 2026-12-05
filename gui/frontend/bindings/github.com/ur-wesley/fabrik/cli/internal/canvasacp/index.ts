@@ -14,5 +14,9 @@ export type {
     QuestionOption,
     QuestionRequest,
     QuestionWhen,
-    SuggestedAction
+    SuggestedAction,
+    TodoItem,
+    ToolEditEvent,
+    ToolExecEvent,
+    ToolLocation
 } from "./models.js";

@@ -46,6 +46,10 @@ export function Close(sessionID: string): $CancellablePromise<$models.CanvasACPS
     return $Call.ByID(2210351097, sessionID);
 }
 
+export function Compact(sessionID: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(3308527564, sessionID);
+}
+
 /**
  * EditQueued rewrites a queued message body, keeping its place in the queue.
  */

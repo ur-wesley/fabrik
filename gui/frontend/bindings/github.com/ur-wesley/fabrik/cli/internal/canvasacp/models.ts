@@ -56,10 +56,14 @@ export interface PatchEvent {
     "question"?: QuestionRequest | null;
     "permission"?: PermissionRequest | null;
     "artifact"?: ArtifactEvent | null;
+    "edit"?: ToolEditEvent | null;
+    "exec"?: ToolExecEvent | null;
     "kind"?: string;
     "task_id"?: string;
     "agent"?: string;
     "tool"?: string;
+    "tool_kind"?: string;
+    "parent_task_id"?: string;
     "title"?: string;
     "status"?: string;
     "detail"?: string;
@@ -67,6 +71,8 @@ export interface PatchEvent {
     "reply"?: string;
     "op"?: PatchOp;
     "suggested_actions"?: SuggestedAction[] | null;
+    "locations"?: ToolLocation[] | null;
+    "todos"?: TodoItem[] | null;
     "payload"?: json$0.RawMessage;
     "tokens_in"?: number;
     "tokens_out"?: number;
@@ -75,6 +81,7 @@ export interface PatchEvent {
     "cache_read_tokens"?: number;
     "cache_write_tokens"?: number;
     "cost_usd"?: number;
+    "duration_ms"?: number;
     "confirm"?: boolean;
     "board_dirty"?: boolean;
 }
@@ -104,9 +111,11 @@ export enum PatchOp {
  * PermissionRequest describes an interactive permission prompt posed by an agent.
  */
 export interface PermissionRequest {
+    "edit"?: ToolEditEvent | null;
     "id": string;
     "session_id"?: string;
     "action": string;
+    "command"?: string;
     "resources"?: string[] | null;
     "message"?: string;
     "save"?: string[] | null;
@@ -167,4 +176,54 @@ export interface SuggestedAction {
     "kind"?: string;
     "action"?: string;
     "target"?: string;
+}
+
+/**
+ * TodoItem is one normalized todo entry. Status is one of
+ * "pending" | "in_progress" | "completed".
+ */
+export interface TodoItem {
+    "id"?: string;
+    "content"?: string;
+    "active_form"?: string;
+    "status"?: string;
+    "priority"?: string;
+    "cancelled"?: boolean;
+}
+
+/**
+ * ToolEditEvent carries a structured file edit (unified diff + old/new text).
+ */
+export interface ToolEditEvent {
+    "path": string;
+    "operation": string;
+    "diff"?: string;
+    "old_text"?: string;
+    "new_text"?: string;
+    "adds"?: number;
+    "dels"?: number;
+    "start_line"?: number;
+    "truncated"?: boolean;
+}
+
+/**
+ * ToolExecEvent carries a structured command execution.
+ */
+export interface ToolExecEvent {
+    "command"?: string;
+    "cwd"?: string;
+    "output"?: string;
+    "exit_code"?: number | null;
+    "duration_ms"?: number;
+    "running"?: boolean;
+    "truncated"?: boolean;
+}
+
+/**
+ * ToolLocation describes a file/line range touched or read by a tool call.
+ */
+export interface ToolLocation {
+    "path": string;
+    "start_line"?: number;
+    "end_line"?: number;
 }

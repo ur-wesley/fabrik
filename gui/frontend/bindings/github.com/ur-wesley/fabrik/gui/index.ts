@@ -46,6 +46,7 @@ export {
 
 export type {
     ActiveChatSession,
+    AppUpdateStatus,
     BuildCheckResult,
     BuildResult,
     C360Result,

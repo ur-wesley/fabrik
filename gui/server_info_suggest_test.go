@@ -39,7 +39,15 @@ func TestSuggestDirectoriesEmptyInputListsRoots(t *testing.T) {
 	if res.Base != "" {
 		t.Fatalf("Base = %q, want empty", res.Base)
 	}
-	if len(res.Entries) != 2 || res.Entries[0].Path != filepath.Clean(r1) || res.Entries[1].Path != filepath.Clean(r2) {
+	canon1, err := filepath.EvalSymlinks(r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon2, err := filepath.EvalSymlinks(r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 2 || res.Entries[0].Path != filepath.Clean(canon1) || res.Entries[1].Path != filepath.Clean(canon2) {
 		t.Fatalf("entries = %+v, want the two roots", res.Entries)
 	}
 }

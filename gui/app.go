@@ -105,7 +105,7 @@ func NewApp(emitter events.Emitter) *App {
 		Graph:           core.Graph,
 		Git:             core.Git,
 		Terminal:        core.Terminal,
-		Desktop:         newDesktopService(notifier),
+		Desktop:         newDesktopService(notifier, GetAppVersion()),
 		Canvas:          core.Canvas,
 		Chat:            core.Chat,
 		Scheduler:       core.Scheduler,

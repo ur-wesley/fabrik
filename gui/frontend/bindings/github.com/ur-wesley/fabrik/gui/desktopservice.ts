@@ -19,6 +19,13 @@ import * as canvasapi$0 from "../cli/canvasapi/models.js";
 import * as $models from "./models.js";
 
 /**
+ * CheckAppUpdate probes the GUI release channel for a newer Fabrik GUI version.
+ */
+export function CheckAppUpdate(force: boolean): $CancellablePromise<$models.AppUpdateStatus> {
+    return $Call.ByID(3317130267, force);
+}
+
+/**
  * ClearNotifications deletes all persisted notifications from canvas.db.
  */
 export function ClearNotifications(): $CancellablePromise<void> {

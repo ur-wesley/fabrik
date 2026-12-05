@@ -163,6 +163,7 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.CheckProviderVersions,
   ),
   Close: routed('ChatService.Close', () => Bindings.ChatService.Close),
+  Compact: routed('ChatService.Compact', () => Bindings.ChatService.Compact),
   EditQueued: routed('ChatService.EditQueued', () => Bindings.ChatService.EditQueued),
   Enqueue: routed('ChatService.Enqueue', () => Bindings.ChatService.Enqueue),
   FlowEvaluateGate: routed(

@@ -3,8 +3,10 @@
 package main
 
 import (
+	"context"
 	"sync/atomic"
 
+	"github.com/ur-wesley/fabrik/gui/internal/appupdate"
 	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 )
 
@@ -13,6 +15,7 @@ type (
 	DesktopNotificationRequest    = desktop.NotificationRequest
 	DesktopNotificationClickEvent = desktop.NotificationClickEvent
 	DesktopOSNotificationStatus   = desktop.OSNotificationStatus
+	AppUpdateStatus               = appupdate.AppUpdateStatus
 )
 
 // DesktopService exposes editor launching, file previews, explorer reveal, focus state, and OS notifications over Wails RPC.
@@ -20,12 +23,22 @@ type DesktopService struct {
 	notifier      *desktop.Notifier
 	browserOpen   func(string) error
 	windowFocused atomic.Bool
+	appVersion    string
 }
 
-func newDesktopService(notifier *desktop.Notifier) *DesktopService {
-	svc := &DesktopService{notifier: notifier}
+func newDesktopService(notifier *desktop.Notifier, appVersion string) *DesktopService {
+	svc := &DesktopService{notifier: notifier, appVersion: appVersion}
 	svc.windowFocused.Store(true)
 	return svc
+}
+
+// CheckAppUpdate probes the GUI release channel for a newer Fabrik GUI version.
+func (s *DesktopService) CheckAppUpdate(force bool) AppUpdateStatus {
+	ver := s.appVersion
+	if ver == "" {
+		ver = GetAppVersion()
+	}
+	return appupdate.Check(context.Background(), ver, force)
 }
 
 func (s *DesktopService) setWindowFocused(focused bool) bool {
