@@ -79,7 +79,8 @@ func CheckSetup(repo string) error {
 		return fmt.Errorf("fabrik setup incomplete: no store (run fabrik init first)")
 	}
 	if !store.ProjectConfigExists(repo) {
-		return fmt.Errorf("fabrik setup incomplete: missing .fabrik/config.toml or .fabrik/config.yaml (run fabrik init first)")
+		return fmt.Errorf("fabrik setup incomplete: missing .fabrik/config.toml or " +
+			".fabrik/config.yaml (run fabrik init first)")
 	}
 	return nil
 }

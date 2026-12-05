@@ -260,7 +260,8 @@ func (a *OpenCodeAdapter) CloseWorkDir(workDir string) {
 	a.mu.Lock()
 	var srvs []*openCodeServerClient
 	for k, srv := range a.servers {
-		prefixMatch := strings.HasPrefix(k, workDir+"\x00") || strings.HasPrefix(k, clean+"\x00") || k == workDir || k == clean
+		prefixMatch := strings.HasPrefix(k, workDir+"\x00") ||
+			strings.HasPrefix(k, clean+"\x00") || k == workDir || k == clean
 		dirMatch := srv != nil && filepath.Clean(strings.TrimSpace(srv.workDir)) == clean
 		if prefixMatch || dirMatch {
 			delete(a.servers, k)

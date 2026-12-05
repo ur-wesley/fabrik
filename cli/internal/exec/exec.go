@@ -77,6 +77,7 @@ func (OSRunner) RunIn(ctx context.Context, dir, name string, args ...string) (st
 	}
 	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
 	ConfigureProcessTree(cmd)
 	if dir != "" {
 		cmd.Dir = dir
@@ -111,8 +112,8 @@ const (
 )
 
 type tailBuffer struct {
-	mu  sync.Mutex
 	buf bytes.Buffer
+	mu  sync.Mutex
 	max int
 }
 
@@ -167,8 +168,50 @@ func runStreamCommand(
 		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 	}
+	cmd, stdout, errb, stop, err := startStreamCommand(ctx, dir, env, useEnv, name, args...)
+	if err != nil {
+		return "", err
+	}
+	defer stop()
+
+	acc := tailBuffer{max: maxStreamAccBytes}
+	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 0, 64*1024), maxStreamLineBytes)
+	for scan.Scan() {
+		line := scan.Text()
+		if _, werr := acc.Write([]byte(line + "\n")); werr != nil {
+			stop()
+			killQuietly(cmd)
+			waitQuietly(cmd)
+			return strings.TrimSpace(acc.String()), werr
+		}
+		if onChunk != nil {
+			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
+				stop()
+				killQuietly(cmd)
+				waitQuietly(cmd)
+				return strings.TrimSpace(acc.String()), chunkErr
+			}
+		}
+	}
+	scanErr := scan.Err()
+	stop()
+	return finishStream(ctx, name, cmd, scanErr, errb, acc.String())
+}
+
+// startStreamCommand starts name and returns its stdout pipe plus a stop
+// function that shuts the cancellation watcher down and closes stdin.
+func startStreamCommand(
+	ctx context.Context,
+	dir string,
+	env []string,
+	useEnv bool,
+	name string,
+	args ...string,
+) (*exec.Cmd, io.ReadCloser, *tailBuffer, func(), error) {
 	//nolint:gosec // G204: runner executes configured tools
 	cmd := exec.CommandContext(ctx, name, args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
 	ConfigureProcessTree(cmd)
 	if dir != "" {
 		cmd.Dir = dir
@@ -178,68 +221,62 @@ func runStreamCommand(
 	}
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		return "", err
+		return nil, nil, nil, nil, err
 	}
-	defer func() {
-		if cerr := null.Close(); cerr != nil {
-			return
-		}
-	}()
 	cmd.Stdin = null
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		closeQuietly(null)
+		return nil, nil, nil, nil, err
 	}
-	errb := tailBuffer{max: maxStreamErrBytes}
-	cmd.Stderr = &errb
+	errb := &tailBuffer{max: maxStreamErrBytes}
+	cmd.Stderr = errb
 	if err := cmd.Start(); err != nil {
-		return "", err
+		closeQuietly(stdout)
+		closeQuietly(null)
+		return nil, nil, nil, nil, err
 	}
 	scanDone := make(chan struct{})
 	var scanDoneOnce sync.Once
 	var watcherWG sync.WaitGroup
-	closeScanDone := func() {
+	stop := func() {
 		scanDoneOnce.Do(func() { close(scanDone) })
 		watcherWG.Wait()
+		closeQuietly(null)
 	}
 	watcherWG.Add(1)
 	go func() {
 		defer watcherWG.Done()
 		select {
 		case <-ctx.Done():
-			_ = stdout.Close()
+			if cerr := stdout.Close(); cerr != nil {
+				return
+			}
 		case <-scanDone:
 		}
 	}()
-	defer closeScanDone()
+	return cmd, stdout, errb, stop, nil
+}
 
-	acc := tailBuffer{max: maxStreamAccBytes}
-	scan := bufio.NewScanner(stdout)
-	scan.Buffer(make([]byte, 0, 64*1024), maxStreamLineBytes)
-	for scan.Scan() {
-		line := scan.Text()
-		_, _ = acc.Write([]byte(line + "\n"))
-		if onChunk != nil {
-			if chunkErr := onChunk(line + "\n"); chunkErr != nil {
-				closeScanDone()
-				killQuietly(cmd)
-				waitQuietly(cmd)
-				return strings.TrimSpace(acc.String()), chunkErr
-			}
-		}
-	}
-	scanErr := scan.Err()
-	closeScanDone()
+// finishStream waits for the child and maps its exit state to the runner error.
+func finishStream(
+	ctx context.Context,
+	name string,
+	cmd *exec.Cmd,
+	scanErr error,
+	errb *tailBuffer,
+	acc string,
+) (string, error) {
+	out := strings.TrimSpace(acc)
 	if scanErr != nil && !errors.Is(scanErr, io.EOF) {
 		if ctx.Err() != nil && errors.Is(scanErr, os.ErrClosed) {
 			waitQuietly(cmd)
-			return strings.TrimSpace(acc.String()), ctx.Err()
+			return out, ctx.Err()
 		}
 		waitQuietly(cmd)
-		return strings.TrimSpace(acc.String()), scanErr
+		return out, scanErr
 	}
 	waitErr := cmd.Wait()
-	out := strings.TrimSpace(acc.String())
 	if waitErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return out, ctxErr
@@ -254,6 +291,16 @@ func runStreamCommand(
 		return out, ctxErr
 	}
 	return out, nil
+}
+
+// closeQuietly closes c, ignoring errors for best-effort cleanup.
+func closeQuietly(c io.Closer) {
+	if c == nil {
+		return
+	}
+	if err := c.Close(); err != nil {
+		return
+	}
 }
 
 func envKeyEqual(a, b string) bool {

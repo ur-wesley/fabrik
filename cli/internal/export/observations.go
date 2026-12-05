@@ -186,14 +186,14 @@ func writeObservationsAtomic(path string, records []memory.Observation) error {
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpName)
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
 		}
 	}()
 
 	enc := json.NewEncoder(tmp)
 	for i := range records {
 		if encErr := enc.Encode(records[i]); encErr != nil {
-			_ = tmp.Close()
+			closeQuiet(tmp)
 			return encErr
 		}
 	}

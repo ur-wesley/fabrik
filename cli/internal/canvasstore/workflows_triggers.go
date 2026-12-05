@@ -165,7 +165,8 @@ func RecordTriggerEvent(ctx context.Context, ev WorkflowTriggerEvent) (WorkflowT
 	}
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO canvas_workflow_trigger_events
-			(id, workflow_id, workflow_slug, repo_path, trigger_kind, event_name, outcome, reason, run_id, payload_json, created_at)
+			(id, workflow_id, workflow_slug, repo_path, trigger_kind, event_name, outcome,
+				reason, run_id, payload_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.ID, wfID, ev.WorkflowSlug, strings.TrimSpace(ev.RepoPath),
 		ev.TriggerKind, ev.EventName, ev.Outcome, ev.Reason, ev.RunID, ev.PayloadJSON, ev.CreatedAt); err != nil {

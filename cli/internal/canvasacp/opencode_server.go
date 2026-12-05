@@ -27,16 +27,16 @@ const maxOpenCodeStderrBytes = 64 << 10
 // openCodeServerClient talks to a running `opencode serve` HTTP+SSE instance.
 // Separated from subprocess management so httptest.Server can test it directly.
 type openCodeServerClient struct {
-	http        *http.Client
-	sseHTTP     *http.Client
-	cmd         *exec.Cmd
+	lastUsed    time.Time
 	cancelProc  context.CancelFunc
+	cmd         *exec.Cmd
+	http        *http.Client
 	reaped      chan struct{}
+	sseHTTP     *http.Client
 	baseURL     string
 	authHdr     string
 	workDir     string
 	cfgDir      string
-	lastUsed    time.Time
 	activeTurns int
 	mu          sync.Mutex
 	closed      bool
@@ -44,9 +44,9 @@ type openCodeServerClient struct {
 }
 
 type lockedBuffer struct {
-	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
+	mu  sync.Mutex
 }
 
 func (b *lockedBuffer) Write(p []byte) (int, error) {
@@ -131,14 +131,15 @@ func startOpenCodeServer(
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	baseURL := "http://" + addr
 
-	//nolint:gosec // G204: managed local server binary with fixed args; no shell involved.
 	// The server outlives the start call (Close stops it via procCancel + process tree kill),
 	// so the command is detached from request cancellation.
 	procCtx, procCancel := context.WithCancel(context.Background())
+	//nolint:gosec,contextcheck // G204: fixed server binary/args; detached ctx outlives the call.
 	cmd := exec.CommandContext(
 		procCtx, bin,
 		"serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port),
 	)
+	//nolint:contextcheck // ConfigureProcessTree's cmd.Cancel intentionally runs after ctx cancellation.
 	iexec.ConfigureProcessTree(cmd)
 	cmd.Dir = workDir
 	merged := iexec.MergeEnv(os.Environ(), append(append([]string(nil), env...), "OPENCODE_SERVER_PASSWORD="+pw))
@@ -503,38 +504,8 @@ func (c *openCodeServerClient) consumePromptStream(
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
-	var graceMu sync.Mutex
-	var graceTimer *time.Timer
-	var graceFired atomic.Bool
-	stopGraceTimer := func() {
-		graceMu.Lock()
-		if graceTimer != nil {
-			graceTimer.Stop()
-			graceTimer = nil
-		}
-		graceMu.Unlock()
-	}
-	defer stopGraceTimer()
-	syncGraceTimer := func() {
-		rem, shouldArm := state.graceRemaining()
-		graceMu.Lock()
-		if !shouldArm {
-			if graceTimer != nil {
-				graceTimer.Stop()
-				graceTimer = nil
-			}
-			graceMu.Unlock()
-			return
-		}
-		if graceTimer == nil {
-			graceTimer = time.AfterFunc(rem, func() {
-				graceFired.Store(true)
-				//nolint:errcheck,gosec // unblocks blocking scanner.Scan when parent remains idle past grace window
-				resp.Body.Close()
-			})
-		}
-		graceMu.Unlock()
-	}
+	grace := &sseGraceWatch{}
+	defer grace.stop()
 
 	var dataLines []string
 	flushEvent := func() (done bool, err error) {
@@ -556,7 +527,7 @@ func (c *openCodeServerClient) consumePromptStream(
 			if done {
 				return nil
 			}
-			syncGraceTimer()
+			grace.sync(state, resp.Body)
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
@@ -566,7 +537,7 @@ func (c *openCodeServerClient) consumePromptStream(
 			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
 		}
 	}
-	if graceFired.Load() {
+	if grace.hasFired() {
 		return nil
 	}
 	if len(dataLines) > 0 {
@@ -582,6 +553,47 @@ func (c *openCodeServerClient) consumePromptStream(
 		return fmt.Errorf("fabrik: read opencode events: %w", err)
 	}
 	return sseCtx.Err()
+}
+
+// sseGraceWatch closes the SSE body once the parent has stayed idle past the
+// grace window, unblocking a blocking scanner.Scan.
+type sseGraceWatch struct {
+	timer *time.Timer
+	fired atomic.Bool
+	mu    sync.Mutex
+}
+
+func (g *sseGraceWatch) stop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.timer != nil {
+		g.timer.Stop()
+		g.timer = nil
+	}
+}
+
+func (g *sseGraceWatch) sync(state *openCodeSSEState, body io.Closer) {
+	rem, shouldArm := state.graceRemaining()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !shouldArm {
+		if g.timer != nil {
+			g.timer.Stop()
+			g.timer = nil
+		}
+		return
+	}
+	if g.timer == nil {
+		g.timer = time.AfterFunc(rem, func() {
+			g.fired.Store(true)
+			//nolint:errcheck,gosec // unblocks blocking scanner.Scan when parent remains idle past grace window
+			body.Close()
+		})
+	}
+}
+
+func (g *sseGraceWatch) hasFired() bool {
+	return g.fired.Load()
 }
 
 func freeLocalPort(ctx context.Context) (int, error) {

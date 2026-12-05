@@ -75,7 +75,8 @@ func (st *openCodeSSEState) finishTurnOnParentIdle() bool {
 }
 
 func (st *openCodeSSEState) graceRemaining() (time.Duration, bool) {
-	if len(st.activeChildren) > 0 || !st.awaitingParentFollowUp || st.parentActiveAfterKids || st.allChildrenDoneAt.IsZero() {
+	if len(st.activeChildren) > 0 || !st.awaitingParentFollowUp ||
+		st.parentActiveAfterKids || st.allChildrenDoneAt.IsZero() {
 		return 0, false
 	}
 	rem := openCodeAsyncParentGrace - time.Since(st.allChildrenDoneAt)

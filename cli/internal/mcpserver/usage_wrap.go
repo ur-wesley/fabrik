@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ur-wesley/fabrik/cli/internal/trim2"
 	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 	"github.com/ur-wesley/fabrik/cli/internal/usage"

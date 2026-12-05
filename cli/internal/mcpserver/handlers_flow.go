@@ -9,12 +9,13 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gopkg.in/yaml.v3"
+
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"github.com/ur-wesley/fabrik/cli/internal/scheduler"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
-	"gopkg.in/yaml.v3"
 )
 
 type flowCatalogIn struct {

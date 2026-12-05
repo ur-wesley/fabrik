@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/internal/flowtrigger"
 )
@@ -69,15 +71,20 @@ func newFlowDaemonCmd() *cobra.Command {
 			}
 			defer canvasapi.CanvasStopFlowTriggerManager()
 
-			st, _ := canvasapi.CanvasFlowTriggerStatus(flowRepoRoot(repoPath))
+			st, err := canvasapi.CanvasFlowTriggerStatus(flowRepoRoot(repoPath))
+			if err != nil {
+				return err
+			}
 			if canvasWantsJSON(cmd) {
-				if err := encodeFlowJSON(cmd.OutOrStdout(), st); err != nil {
-					return err
+				if jerr := encodeFlowJSON(cmd.OutOrStdout(), st); jerr != nil {
+					return jerr
 				}
 			} else {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+				if _, werr := fmt.Fprintf(cmd.OutOrStdout(),
 					"Fabrik flow trigger daemon listening on %s (%d armed trigger(s))\n",
-					st.WebhookBaseURL, st.ArmedCount)
+					st.WebhookBaseURL, st.ArmedCount); werr != nil {
+					return werr
+				}
 			}
 
 			sigCh := make(chan os.Signal, 1)
@@ -146,8 +153,10 @@ func newFlowHooksCmd() *cobra.Command {
 				return encodeFlowJSON(cmd.OutOrStdout(), st)
 			}
 			for _, h := range st.Hooks {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s\tinstalled=%t\tblocking=%t\tworkflows=%s\n",
-					h.Event, h.Installed, h.Blocking, strings.Join(h.Workflows, ","))
+				if _, werr := fmt.Fprintf(cmd.OutOrStdout(), "%s\tinstalled=%t\tblocking=%t\tworkflows=%s\n",
+					h.Event, h.Installed, h.Blocking, strings.Join(h.Workflows, ",")); werr != nil {
+					return werr
+				}
 			}
 			return nil
 		},
@@ -210,17 +219,7 @@ func newFlowTriggerEventCmd() *cobra.Command {
 				Priority:  priority,
 			}
 			if info, ok := flowtrigger.ReadDaemonInfo(); ok {
-				body, status, err := flowtrigger.PostDaemonJSON(cmd.Context(), info, "/internal/event", ev)
-				if err != nil {
-					return err
-				}
-				if status >= 400 {
-					return fmt.Errorf("daemon rejected event (%d): %s", status, string(body))
-				}
-				if canvasWantsJSON(cmd) {
-					_, _ = cmd.OutOrStdout().Write(body)
-				}
-				return nil
+				return postFlowEventToDaemon(cmd, info, ev)
 			}
 			mgr := flowtrigger.NewManager(flowtrigger.ManagerConfig{DefaultRepo: ev.RepoPath})
 			if err := mgr.Reload(cmd.Context()); err != nil {
@@ -236,6 +235,24 @@ func newFlowTriggerEventCmd() *cobra.Command {
 	cmd.Flags().StringVar(&thoughtID, "thought", "", "thought ID")
 	cmd.Flags().IntVar(&priority, "priority", 2, "issue priority")
 	return cmd
+}
+
+// postFlowEventToDaemon forwards ev to a running daemon and writes the raw JSON
+// body when the caller asked for JSON output.
+func postFlowEventToDaemon(cmd *cobra.Command, info flowtrigger.DaemonInfo, ev flowtrigger.FabrikEvent) error {
+	body, status, err := flowtrigger.PostDaemonJSON(cmd.Context(), info, "/internal/event", ev)
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return fmt.Errorf("daemon rejected event (%d): %s", status, string(body))
+	}
+	if canvasWantsJSON(cmd) {
+		if _, werr := cmd.OutOrStdout().Write(body); werr != nil {
+			return werr
+		}
+	}
+	return nil
 }
 
 func newFlowTriggerWebhookCmd() *cobra.Command {
@@ -271,9 +288,15 @@ func newFlowTriggerWebhookCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer func() { _ = resp.Body.Close() }()
+			defer func() {
+				if cerr := resp.Body.Close(); cerr != nil {
+					return
+				}
+			}()
 			var out any
-			_ = json.NewDecoder(resp.Body).Decode(&out)
+			if derr := json.NewDecoder(resp.Body).Decode(&out); derr != nil && !errors.Is(derr, io.EOF) {
+				return derr
+			}
 			if resp.StatusCode >= 400 {
 				return fmt.Errorf("webhook failed (%d)", resp.StatusCode)
 			}
@@ -301,10 +324,10 @@ func parseFlowCLIInputs(pairs []string) (map[string]any, error) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.TrimSpace(v)
-		switch {
-		case val == "true":
+		switch val {
+		case "true":
 			out[key] = true
-		case val == "false":
+		case "false":
 			out[key] = false
 		default:
 			if n, err := strconv.ParseInt(val, 10, 64); err == nil {

@@ -12,16 +12,18 @@ import (
 // OutcomeSummarizer optionally synthesizes a concise outcome summary from
 // a chat session's messages (e.g. via an ACP provider). Returning an error or
 // empty string falls back to deterministic transcript truncation.
-type OutcomeSummarizer func(ctx context.Context, boardID, repoPath, sessionID string, msgs []canvasstore.ChatMessage) (string, error)
+type OutcomeSummarizer func(
+	ctx context.Context, boardID, repoPath, sessionID string, msgs []canvasstore.ChatMessage,
+) (string, error)
 
 // RollupOptions configures RollupOutcome.
 type RollupOptions struct {
+	Summarizer    OutcomeSummarizer
 	Summary       string
 	SessionID     string
 	RepoPath      string
 	MemoryTitle   string
 	MemoryKind    string
-	Summarizer    OutcomeSummarizer
 	PersistMemory bool
 }
 
@@ -85,7 +87,9 @@ func RollupOutcome(ctx context.Context, boardID, discussThoughtID, targetThought
 	return persistRollupMemory(ctx, created.ID, boardID, discussThoughtID, sessionID, summary, target, opts)
 }
 
-func resolveRollupSummary(ctx context.Context, boardID string, discuss canvasstore.Thought, opts RollupOptions) (string, string) {
+func resolveRollupSummary(
+	ctx context.Context, boardID string, discuss canvasstore.Thought, opts RollupOptions,
+) (string, string) {
 	summary := strings.TrimSpace(opts.Summary)
 	sessionID := strings.TrimSpace(opts.SessionID)
 	if summary == "" && sessionID != "" {
@@ -139,14 +143,6 @@ func summarizeSessionWithOptions(
 				return clean
 			}
 		}
-	}
-	return summarizeSessionMessages(msgs, maxRunes)
-}
-
-func summarizeSession(ctx context.Context, sessionID string, maxRunes int) string {
-	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
-	if err != nil || len(msgs) == 0 {
-		return ""
 	}
 	return summarizeSessionMessages(msgs, maxRunes)
 }

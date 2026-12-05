@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )

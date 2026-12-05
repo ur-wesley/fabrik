@@ -196,24 +196,13 @@ func parseFilesConcurrent(
 					return
 				}
 				fullPath := filepath.Join(repo, j.rel)
-				fi, statErr := os.Stat(fullPath)
-				if statErr != nil || fi.Size() > maxFileSize {
+				fe, hash, ok := readAndParseJob(fullPath, j)
+				if !ok {
 					mu.Lock()
 					skipped++
 					mu.Unlock()
 					continue
 				}
-				//nolint:gosec // G304: j.rel is a repo scan result.
-				data, err := os.ReadFile(fullPath)
-				if err != nil || int64(len(data)) > maxFileSize {
-					mu.Lock()
-					skipped++
-					mu.Unlock()
-					continue
-				}
-				sum := sha256.Sum256(data)
-				hash := hex.EncodeToString(sum[:])
-				fe := parseFile(j.rel, j.lang, data)
 				mu.Lock()
 				extracts[j.rel] = fe
 				hashes[j.rel] = hash
@@ -243,6 +232,22 @@ func parseFilesConcurrent(
 	}
 	sort.Strings(warns)
 	return extracts, hashes, skipped, warns
+}
+
+// readAndParseJob stats, reads, hashes and parses one file. ok is false when the
+// file is missing, too large, or unreadable, so the caller counts it as skipped.
+func readAndParseJob(fullPath string, j parseJob) (fe fileExtract, hash string, ok bool) {
+	fi, statErr := os.Stat(fullPath)
+	if statErr != nil || fi.Size() > maxFileSize {
+		return fileExtract{}, "", false
+	}
+	//nolint:gosec // G304: j.rel is a repo scan result.
+	data, readErr := os.ReadFile(fullPath)
+	if readErr != nil || int64(len(data)) > maxFileSize {
+		return fileExtract{}, "", false
+	}
+	sum := sha256.Sum256(data)
+	return parseFile(j.rel, j.lang, data), hex.EncodeToString(sum[:]), true
 }
 
 // hashFiles computes sha256 hex digests for files (hash-on-change path).

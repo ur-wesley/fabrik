@@ -19,7 +19,7 @@ func gitCmd(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()
 	full := append([]string{"-C", dir}, args...)
 	//nolint:gosec // test helper with fixed git binary
-	cmd := exec.Command("git", full...)
+	cmd := exec.CommandContext(t.Context(), "git", full...)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }

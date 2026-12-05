@@ -30,23 +30,23 @@ type WebhookSpec struct {
 type webhookServer struct {
 	ln     net.Listener
 	srv    *http.Server
-	token  string
-	port   int
 	mgr    *Manager
-	mu     sync.RWMutex
+	token  string
 	routes []WebhookSpec
+	port   int
+	mu     sync.RWMutex
 }
 
-func newWebhookServer(mgr *Manager, port int, token string) (*webhookServer, error) {
+func newWebhookServer(ctx context.Context, mgr *Manager, port int, token string) (*webhookServer, error) {
 	lc := net.ListenConfig{}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
-		_ = ln.Close()
+		_ = ln.Close() //nolint:errcheck // listener is unusable; close error is irrelevant.
 		return nil, errors.New("fabrik flowtrigger: unexpected non-TCP listener address")
 	}
 	ws := &webhookServer{
@@ -66,7 +66,7 @@ func newWebhookServer(mgr *Manager, port int, token string) (*webhookServer, err
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
-		_ = ws.srv.Serve(ln)
+		_ = ws.srv.Serve(ln) //nolint:errcheck // Serve returns on Shutdown; shutdown errors surface via close.
 	}()
 	return ws, nil
 }
@@ -83,7 +83,7 @@ func (ws *webhookServer) close() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = ws.srv.Shutdown(ctx)
+	_ = ws.srv.Shutdown(ctx) //nolint:errcheck // best-effort shutdown during Stop cleanup.
 }
 
 func (ws *webhookServer) authorizedInternal(r *http.Request) bool {
@@ -276,5 +276,5 @@ func verifyWebhookSecret(secret string, r *http.Request, body []byte) bool {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck // headers already written; encode failure cannot be reported.
 }

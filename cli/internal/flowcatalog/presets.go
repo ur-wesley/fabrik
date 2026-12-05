@@ -8,31 +8,31 @@ type FlowConcurrency struct {
 
 // PresetDefinition is a portable workflow blueprint (nodes + edges).
 type PresetDefinition struct {
+	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Concurrency *FlowConcurrency  `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 	ID          string            `yaml:"id" json:"id"`
 	Slug        string            `yaml:"slug" json:"slug"`
 	Title       string            `yaml:"title" json:"title"`
 	Description string            `yaml:"description" json:"description"`
 	Category    string            `yaml:"category,omitempty" json:"category,omitempty"`
-	Enabled     bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
-	Concurrency *FlowConcurrency  `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
-	TimeoutSec  int               `yaml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
 	Nodes       []PresetNode      `yaml:"nodes" json:"nodes"`
 	Edges       []PresetEdge      `yaml:"edges" json:"edges"`
+	TimeoutSec  int               `yaml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
+	Enabled     bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
 type PresetNode struct {
-	ID               string             `yaml:"id" json:"id"`
-	Kind             string             `yaml:"kind" json:"kind"`
-	Title            string             `yaml:"title" json:"title"`
-	Description      string             `yaml:"description,omitempty" json:"description,omitempty"`
 	Position         map[string]float64 `yaml:"position" json:"position"`
-	Config           map[string]any     `yaml:"config,omitempty" json:"config,omitempty"`
-	Provider         string             `yaml:"provider,omitempty" json:"provider,omitempty"`
-	Skills           []string           `yaml:"skills,omitempty" json:"skills,omitempty"`
-	If               string             `yaml:"if,omitempty" json:"if,omitempty"`
 	Env              map[string]string  `yaml:"env,omitempty" json:"env,omitempty"`
+	Config           map[string]any     `yaml:"config,omitempty" json:"config,omitempty"`
+	Description      string             `yaml:"description,omitempty" json:"description,omitempty"`
+	ID               string             `yaml:"id" json:"id"`
+	Title            string             `yaml:"title" json:"title"`
+	Provider         string             `yaml:"provider,omitempty" json:"provider,omitempty"`
+	If               string             `yaml:"if,omitempty" json:"if,omitempty"`
+	Kind             string             `yaml:"kind" json:"kind"`
 	WorkingDirectory string             `yaml:"working_directory,omitempty" json:"working_directory,omitempty"`
+	Skills           []string           `yaml:"skills,omitempty" json:"skills,omitempty"`
 	TimeoutSec       int                `yaml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
 	ContinueOnError  bool               `yaml:"continue_on_error,omitempty" json:"continue_on_error,omitempty"`
 }
@@ -503,11 +503,12 @@ func presetAutoWiki() PresetDefinition {
 
 func presetWatchTestLoop() PresetDefinition {
 	return PresetDefinition{
-		ID:          "flow-watch-test-loop",
-		Slug:        "watch-test-loop",
-		Title:       "Watch & Fast Test Loop",
-		Category:    "Machine CI",
-		Description: "Watches source files for saves (debounced 1.5s), runs fast auto-detected tests, and notifies on failure.",
+		ID:       "flow-watch-test-loop",
+		Slug:     "watch-test-loop",
+		Title:    "Watch & Fast Test Loop",
+		Category: "Machine CI",
+		Description: "Watches source files for saves (debounced 1.5s), runs fast auto-detected tests, " +
+			"and notifies on failure.",
 		Concurrency: &FlowConcurrency{Group: "watch-${{ trigger.repo }}", Mode: "cancel"},
 		Nodes: []PresetNode{
 			{

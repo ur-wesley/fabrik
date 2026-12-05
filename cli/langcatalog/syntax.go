@@ -519,6 +519,8 @@ func SyntaxForLanguage(language string) Syntax {
 		return synMarkupStyle
 	case CategoryProse:
 		return synProseStyle
+	case CategoryData, CategoryHelper:
+		return synHashStyle
 	default:
 		return synHashStyle
 	}

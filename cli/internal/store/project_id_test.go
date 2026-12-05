@@ -55,11 +55,11 @@ func TestResolveProjectIdentityWithGitRemote(t *testing.T) {
 	}
 	root := filepath.Join(t.TempDir(), "sample-repo")
 	require.NoError(t, os.MkdirAll(root, 0o755))
-	initCmd := exec.Command("git", "init", root)
+	initCmd := exec.CommandContext(t.Context(), "git", "init", root)
 	if err := initCmd.Run(); err != nil {
 		t.Skipf("git init failed: %v", err)
 	}
-	remoteCmd := exec.Command("git", "-C", root, "remote", "add", "origin",
+	remoteCmd := exec.CommandContext(t.Context(), "git", "-C", root, "remote", "add", "origin",
 		"https://user:secret@github.com/Acme/Sample.git")
 	require.NoError(t, remoteCmd.Run())
 
@@ -95,8 +95,16 @@ func TestProjectRegistryRegisterAndLookup(t *testing.T) {
 func TestProjectRegistryReplacesSameIdentity(t *testing.T) {
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
 
-	first := ProjectIdentity{Remote: "git@github.com:Acme/Repo.git", Slug: "repo", LocalPath: filepath.Join(t.TempDir(), "a")}
-	second := ProjectIdentity{Remote: "https://github.com/Acme/Repo", Slug: "repo", LocalPath: filepath.Join(t.TempDir(), "b")}
+	first := ProjectIdentity{
+		Remote:    "git@github.com:Acme/Repo.git",
+		Slug:      "repo",
+		LocalPath: filepath.Join(t.TempDir(), "a"),
+	}
+	second := ProjectIdentity{
+		Remote:    "https://github.com/Acme/Repo",
+		Slug:      "repo",
+		LocalPath: filepath.Join(t.TempDir(), "b"),
+	}
 	require.NoError(t, RegisterLocalProject(first))
 	require.NoError(t, RegisterLocalProject(second))
 
@@ -116,8 +124,12 @@ func TestProjectRegistryReplacesSameIdentity(t *testing.T) {
 func TestProjectRegistryKeepsDistinctSlugs(t *testing.T) {
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
 
-	require.NoError(t, RegisterLocalProject(ProjectIdentity{Remote: "github.com/Acme/One", Slug: "one", LocalPath: filepath.Join(t.TempDir(), "one")}))
-	require.NoError(t, RegisterLocalProject(ProjectIdentity{Remote: "github.com/Acme/Two", Slug: "two", LocalPath: filepath.Join(t.TempDir(), "two")}))
+	require.NoError(t, RegisterLocalProject(ProjectIdentity{
+		Remote: "github.com/Acme/One", Slug: "one", LocalPath: filepath.Join(t.TempDir(), "one"),
+	}))
+	require.NoError(t, RegisterLocalProject(ProjectIdentity{
+		Remote: "github.com/Acme/Two", Slug: "two", LocalPath: filepath.Join(t.TempDir(), "two"),
+	}))
 
 	if _, ok, err := LookupLocalProject("github.com/Acme/One", "one"); err != nil || !ok {
 		t.Fatalf("lookup one: ok=%v err=%v", ok, err)

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 )
@@ -72,31 +73,34 @@ func TestWebhookVerificationAndManagerDispatch(t *testing.T) {
 
 	body := []byte(`{"env":"prod"}`)
 	// Unauthorized without secret
-	resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/hooks/deploy", st.Port),
-		"application/json", bytes.NewReader(body))
+	req0, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/hooks/deploy", st.Port), bytes.NewReader(body))
 	require.NoError(t, err)
-	_ = resp.Body.Close()
+	req0.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req0)
+	require.NoError(t, err)
+	_ = resp.Body.Close() //nolint:errcheck // test cleanup.
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
 	// Valid HMAC signature
 	mac := hmac.New(sha256.New, []byte("s3cr3t"))
 	_, _ = mac.Write(body)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/hooks/deploy", st.Port),
-		bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/hooks/deploy", st.Port), bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Hub-Signature-256", sig)
 	resp2, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer func() { _ = resp2.Body.Close() }()
+	defer func() { _ = resp2.Body.Close() }() //nolint:errcheck // test cleanup.
 	require.Equal(t, http.StatusAccepted, resp2.StatusCode)
 
 	var out struct {
-		OK   bool `json:"ok"`
 		Runs []struct {
 			RunID string `json:"run_id"`
 		} `json:"runs"`
+		OK bool `json:"ok"`
 	}
 	require.NoError(t, json.NewDecoder(resp2.Body).Decode(&out))
 	require.True(t, out.OK)

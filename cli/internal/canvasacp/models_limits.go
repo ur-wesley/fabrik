@@ -7,19 +7,9 @@ const defaultContextWindow = 128_000
 // ResolveModelContextLimits returns known (contextWindow, maxOutput) token limits
 // for a provider/model pair, falling back to a conservative provider default.
 func ResolveModelContextLimits(provider Provider, modelID string) (contextWindow, maxOutput int) {
-	id := strings.ToLower(strings.TrimSpace(modelID))
+	id := normalizeModelID(modelID)
 	if id == "" {
-		if provider == ProviderClaude {
-			return 200_000, 32_000
-		}
-		return defaultContextWindow, 16_384
-	}
-	// Strip provider prefix like "anthropic/claude-sonnet-4" or variant suffix "#high".
-	if idx := strings.Index(id, "#"); idx >= 0 {
-		id = id[:idx]
-	}
-	if slash := strings.Index(id, "/"); slash >= 0 {
-		id = id[slash+1:]
+		return providerEmptyModelLimits(provider)
 	}
 
 	switch {
@@ -44,6 +34,27 @@ func ResolveModelContextLimits(provider Provider, modelID string) (contextWindow
 	default:
 		return providerDefaultLimits(provider)
 	}
+}
+
+// normalizeModelID lowercases the model id and strips a provider prefix
+// ("anthropic/claude-sonnet-4") and variant suffix ("#high").
+func normalizeModelID(modelID string) string {
+	id := strings.ToLower(strings.TrimSpace(modelID))
+	if idx := strings.Index(id, "#"); idx >= 0 {
+		id = id[:idx]
+	}
+	if slash := strings.Index(id, "/"); slash >= 0 {
+		id = id[slash+1:]
+	}
+	return id
+}
+
+// providerEmptyModelLimits returns the fallback when the model id is empty.
+func providerEmptyModelLimits(provider Provider) (contextWindow, maxOutput int) {
+	if provider == ProviderClaude {
+		return 200_000, 32_000
+	}
+	return defaultContextWindow, 16_384
 }
 
 // providerDefaultLimits returns the conservative fallback limits per provider.

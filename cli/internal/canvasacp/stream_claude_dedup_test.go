@@ -94,12 +94,17 @@ func TestCursorPartialStreamPreservesSpacesAndDedupesFinalSummary(t *testing.T) 
 		`{"type":"assistant","timestamp_ms":1002,"session_id":"cur-1","message":{"content":[{"type":"text","text":" "}]}}`,
 		`{"type":"assistant","timestamp_ms":1003,"session_id":"cur-1","message":{"content":[{"type":"text","text":"2"}]}}`,
 		`{"type":"assistant","timestamp_ms":1004,"session_id":"cur-1","message":{"content":[{"type":"text","text":"\n"}]}}`,
-		`{"type":"assistant","timestamp_ms":1005,"session_id":"cur-1","message":{"content":[{"type":"text","text":"Where to look"}]}}`,
+		`{"type":"assistant","timestamp_ms":1005,"session_id":"cur-1","message":` +
+			`{"content":[{"type":"text","text":"Where to look"}]}}`,
 		`{"type":"assistant","timestamp_ms":1006,"session_id":"cur-1","message":{"content":[{"type":"text","text":" "}]}}`,
-		`{"type":"assistant","timestamp_ms":1007,"session_id":"cur-1","message":{"content":[{"type":"text","text":"In Cursor:"}]}}`,
+		`{"type":"assistant","timestamp_ms":1007,"session_id":"cur-1","message":` +
+			`{"content":[{"type":"text","text":"In Cursor:"}]}}`,
 		// Cumulative final assistant message (no timestamp_ms) + result must not duplicate text.
-		`{"type":"assistant","session_id":"cur-1","message":{"content":[{"type":"text","text":"Row 2\nWhere to look In Cursor:"}]}}`,
-		`{"type":"result","subtype":"success","session_id":"cur-1","result":"Row 2\nWhere to look In Cursor:","usage":{"input_tokens":10,"output_tokens":5}}`,
+		`{"type":"assistant","session_id":"cur-1","message":` +
+			`{"content":[{"type":"text","text":"Row 2\nWhere to look In Cursor:"}]}}`,
+		`{"type":"result","subtype":"success","session_id":"cur-1",` +
+			`"result":"Row 2\nWhere to look In Cursor:",` +
+			`"usage":{"input_tokens":10,"output_tokens":5}}`,
 	}
 	var text strings.Builder
 	for _, line := range lines {
@@ -143,7 +148,8 @@ func TestCursorMultiSegmentToolBoundaryPreservesNextText(t *testing.T) {
 func TestParseLineDoesNotFallThroughOnSkippedClaudeResult(t *testing.T) {
 	var dec LineDecoder
 	dec.Provider = ProviderCursor
-	evs1 := dec.Push(`{"type":"assistant","message":{"content":[{"type":"text","text":"Check Dokploy Deployment And Logs"}]}}` + "\n")
+	evs1 := dec.Push(`{"type":"assistant","message":{"content":[` +
+		`{"type":"text","text":"Check Dokploy Deployment And Logs"}]}}` + "\n")
 	require.Len(t, evs1, 1)
 	assert.Equal(t, "Check Dokploy Deployment And Logs", evs1[0].Reply)
 

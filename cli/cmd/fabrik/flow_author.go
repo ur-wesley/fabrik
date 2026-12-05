@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"github.com/ur-wesley/fabrik/cli/internal/scheduler"
-	"gopkg.in/yaml.v3"
 )
 
 var nonSlugCharsRe = regexp.MustCompile(`[^a-z0-9]+`)

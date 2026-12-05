@@ -35,15 +35,15 @@ type claudeWireLine struct {
 		DecisionReason        string            `json:"decision_reason"`
 		PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 	} `json:"request"`
-	Type         string          `json:"type"`
-	Subtype      string          `json:"subtype"`
-	SessionID    string          `json:"session_id"`
+	TimestampMS  *int64          `json:"timestamp_ms"`
 	Result       string          `json:"result"`
+	SessionID    string          `json:"session_id"`
+	Subtype      string          `json:"subtype"`
 	RequestID    string          `json:"request_id"`
+	Type         string          `json:"type"`
 	Errors       []string        `json:"errors"`
 	Usage        json.RawMessage `json:"usage"`
 	Tokens       json.RawMessage `json:"tokens"`
-	TimestampMS  *int64          `json:"timestamp_ms"`
 	TotalCostUSD float64         `json:"total_cost_usd"`
 	Cost         float64         `json:"cost"`
 	IsError      bool            `json:"is_error"`
@@ -203,106 +203,125 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 	for _, block := range wire.Message.Content {
 		switch strings.ToLower(strings.TrimSpace(block.Type)) {
 		case "thinking", "reasoning":
-			if d.sawClaudeStreamThink {
-				continue
-			}
-			think := block.Thinking
-			if think == "" {
-				think = block.Text
-			}
-			if think == "" {
-				think = rawToDisplayString(block.Reasoning)
-			}
-			if think == "" {
-				continue
-			}
-			if wire.TimestampMS != nil {
-				if d.cursorPartialThinkBuf.Len() > 0 && len(think) > 1 && think == d.cursorPartialThinkBuf.String() {
-					continue
-				}
-				d.sawCursorPartialThink = true
-				d.cursorPartialThinkBuf.WriteString(think)
-				out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: think}))
-				continue
-			}
-			if d.sawCursorPartialThink {
-				d.sawCursorPartialThink = false
-				d.cursorPartialThinkBuf.Reset()
-				continue
-			}
-			if strings.TrimSpace(think) != "" {
-				out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: think}))
-			}
+			out = append(out, d.decodeClaudeThinkingBlock(wire, block, withSession)...)
 		case "text":
-			if d.sawClaudeStreamText {
-				continue
-			}
-			if block.Text == "" {
-				continue
-			}
-			if wire.TimestampMS != nil {
-				if d.cursorPartialBuf.Len() > 0 && len(block.Text) > 1 && block.Text == d.cursorPartialBuf.String() {
-					continue
-				}
-				d.sawCursorPartialText = true
-				d.sawClaudeAssistantText = true
-				d.cursorPartialBuf.WriteString(block.Text)
-				for _, ev := range textOrNestedPatches(block.Text) {
-					if ev.Kind == "" {
-						ev.Kind = EventKindText
-					}
-					out = append(out, withSession(ev))
-				}
-				continue
-			}
-			if d.sawCursorPartialText {
-				d.sawCursorPartialText = false
-				d.cursorPartialBuf.Reset()
-				continue
-			}
-			if strings.TrimSpace(block.Text) != "" {
-				d.sawClaudeAssistantText = true
-				for _, ev := range textOrNestedPatches(block.Text) {
-					if ev.Kind == "" {
-						ev.Kind = EventKindText
-					}
-					out = append(out, withSession(ev))
-				}
-			}
+			out = append(out, d.decodeClaudeTextBlock(wire, block, withSession)...)
 		case "tool_use":
-			d.resetCursorPartial()
-			name := strings.TrimSpace(block.Name)
-			if name == "" {
-				continue
-			}
-			tool := strings.ToLower(name)
-			inputMap := parseInputMap(block.Input)
-			agent := detectAgent(tool, inputMap)
-			title := buildToolTitle(tool, "", "", inputMap)
-			if title == "" {
-				title = name
-			}
-			inputSummary := inputSummaryForDetail(inputMap)
-			if block.ID != "" {
-				d.claudeTools[block.ID] = claudeTrackedTool{
-					name:         name,
-					inputRaw:     block.Input,
-					inputSummary: inputSummary,
-					title:        title,
-					agent:        agent,
-				}
-			}
-			out = append(out, withSession(PatchEvent{
-				Kind:   EventKindToolStart,
-				Tool:   tool,
-				Title:  title,
-				TaskID: block.ID,
-				Agent:  agent,
-				Detail: inputSummary,
-			}))
+			out = append(out, d.decodeClaudeToolUseBlock(block, withSession)...)
 		}
 	}
 	return out
+}
+
+func (d *LineDecoder) decodeClaudeThinkingBlock(
+	wire *claudeWireLine, block claudeContentBlock, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	if d.sawClaudeStreamThink {
+		return nil
+	}
+	think := block.Thinking
+	if think == "" {
+		think = block.Text
+	}
+	if think == "" {
+		think = rawToDisplayString(block.Reasoning)
+	}
+	if think == "" {
+		return nil
+	}
+	if wire.TimestampMS != nil {
+		if d.cursorPartialThinkBuf.Len() > 0 && len(think) > 1 && think == d.cursorPartialThinkBuf.String() {
+			return nil
+		}
+		d.sawCursorPartialThink = true
+		d.cursorPartialThinkBuf.WriteString(think)
+		return []PatchEvent{withSession(PatchEvent{Kind: EventKindThinking, Detail: think})}
+	}
+	if d.sawCursorPartialThink {
+		d.sawCursorPartialThink = false
+		d.cursorPartialThinkBuf.Reset()
+		return nil
+	}
+	if strings.TrimSpace(think) != "" {
+		return []PatchEvent{withSession(PatchEvent{Kind: EventKindThinking, Detail: think})}
+	}
+	return nil
+}
+
+func (d *LineDecoder) decodeClaudeTextBlock(
+	wire *claudeWireLine, block claudeContentBlock, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	if d.sawClaudeStreamText {
+		return nil
+	}
+	if block.Text == "" {
+		return nil
+	}
+	if wire.TimestampMS != nil {
+		if d.cursorPartialBuf.Len() > 0 && len(block.Text) > 1 && block.Text == d.cursorPartialBuf.String() {
+			return nil
+		}
+		d.sawCursorPartialText = true
+		d.sawClaudeAssistantText = true
+		d.cursorPartialBuf.WriteString(block.Text)
+		return d.textPatches(block.Text, withSession)
+	}
+	if d.sawCursorPartialText {
+		d.sawCursorPartialText = false
+		d.cursorPartialBuf.Reset()
+		return nil
+	}
+	if strings.TrimSpace(block.Text) != "" {
+		d.sawClaudeAssistantText = true
+		return d.textPatches(block.Text, withSession)
+	}
+	return nil
+}
+
+func (d *LineDecoder) textPatches(text string, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+	var out []PatchEvent
+	for _, ev := range textOrNestedPatches(text) {
+		if ev.Kind == "" {
+			ev.Kind = EventKindText
+		}
+		out = append(out, withSession(ev))
+	}
+	return out
+}
+
+func (d *LineDecoder) decodeClaudeToolUseBlock(
+	block claudeContentBlock, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	d.resetCursorPartial()
+	name := strings.TrimSpace(block.Name)
+	if name == "" {
+		return nil
+	}
+	tool := strings.ToLower(name)
+	inputMap := parseInputMap(block.Input)
+	agent := detectAgent(tool, inputMap)
+	title := buildToolTitle(tool, "", "", inputMap)
+	if title == "" {
+		title = name
+	}
+	inputSummary := inputSummaryForDetail(inputMap)
+	if block.ID != "" {
+		d.claudeTools[block.ID] = claudeTrackedTool{
+			name:         name,
+			inputRaw:     block.Input,
+			inputSummary: inputSummary,
+			title:        title,
+			agent:        agent,
+		}
+	}
+	return []PatchEvent{withSession(PatchEvent{
+		Kind:   EventKindToolStart,
+		Tool:   tool,
+		Title:  title,
+		TaskID: block.ID,
+		Agent:  agent,
+		Detail: inputSummary,
+	})}
 }
 
 func (d *LineDecoder) decodeClaudeUserMessage(

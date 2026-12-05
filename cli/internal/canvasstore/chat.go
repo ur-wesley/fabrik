@@ -273,10 +273,20 @@ func CopyChatMessagesUpTo(ctx context.Context, fromSessionID, toSessionID, uptoI
 		return 0, err
 	}
 
+	if insertErr := insertCopiedChatMessages(ctx, tx, toSessionID, msgs); insertErr != nil {
+		return 0, insertErr
+	}
+	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
+		return 0, commitErr
+	}
+	return len(msgs), nil
+}
+
+func insertCopiedChatMessages(ctx context.Context, tx *sql.Tx, toSessionID string, msgs []ChatMessage) error {
 	for _, m := range msgs {
-		id, idErr := store.NewHashID("ccm-")
-		if idErr != nil {
-			return 0, idErr
+		id, err := store.NewHashID("ccm-")
+		if err != nil {
+			return err
 		}
 		if _, execErr := tx.ExecContext(ctx, `
 			INSERT INTO canvas_chat_messages
@@ -284,13 +294,10 @@ func CopyChatMessagesUpTo(ctx context.Context, fromSessionID, toSessionID, uptoI
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, toSessionID, m.Role, m.Body, nullStringPtr(m.PatchJSON),
 			nullStringPtr(m.ActivityJSON), nullStringPtr(m.AttachmentsJSON), m.CreatedAt); execErr != nil {
-			return 0, execErr
+			return execErr
 		}
 	}
-	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
-		return 0, commitErr
-	}
-	return len(msgs), nil
+	return nil
 }
 
 func nullStringPtr(v *string) sql.NullString {

@@ -185,6 +185,7 @@ func resolveConfigValue(cfg store.ProjectConfig, key string) (reflect.Value, err
 		if !current.IsValid() {
 			return reflect.Value{}, fmt.Errorf("unknown config key %q", key)
 		}
+		//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 		switch current.Kind() {
 		case reflect.Struct:
 			field, ok := configStructField(current, part)
@@ -219,6 +220,7 @@ func configSetValue(cfg *store.ProjectConfig, key, raw string) error {
 			return fmt.Errorf("unknown config key %q", key)
 		}
 		last := i == len(parts)-1
+		//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 		switch current.Kind() {
 		case reflect.Struct:
 			field, ok := configStructField(current, part)
@@ -309,6 +311,7 @@ func assignConfigValue(field reflect.Value, raw string) error {
 		return nil
 	}
 
+	//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 	switch field.Kind() {
 	case reflect.String:
 		field.SetString(raw)
@@ -361,6 +364,7 @@ func parseStringList(raw string) ([]string, error) {
 }
 
 func assignConfigMapLiteral(field reflect.Value, raw string) error {
+	//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 	switch field.Type().Elem().Kind() {
 	case reflect.String:
 		var values map[string]string
@@ -389,6 +393,7 @@ func assignConfigMapEntry(mapping reflect.Value, key, raw string) error {
 	}
 	elemType := mapping.Type().Elem()
 	var value reflect.Value
+	//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 	switch elemType.Kind() {
 	case reflect.String:
 		value = reflect.ValueOf(raw)
@@ -427,6 +432,7 @@ func formatConfigValue(value reflect.Value) string {
 	if !value.IsValid() {
 		return "null"
 	}
+	//nolint:exhaustive // reflect.Kind has many variants; default handles the rest.
 	switch value.Kind() {
 	case reflect.String:
 		return value.String()

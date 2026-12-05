@@ -235,7 +235,7 @@ func initCatalog() {
 		}
 
 		for _, extra := range extraLanguages {
-			spec := LanguageSpec{Name: extra.Name, Category: extra.Category, Color: extra.Color}
+			spec := LanguageSpec(extra)
 			nameToSpec[strings.ToLower(extra.Name)] = spec
 		}
 
@@ -308,7 +308,7 @@ func AllLanguages() []LanguageSpec {
 		if seen[extra.Name] {
 			continue
 		}
-		out = append(out, LanguageSpec{Name: extra.Name, Category: extra.Category, Color: extra.Color})
+		out = append(out, LanguageSpec(extra))
 	}
 	sortSpecs(out)
 	return out

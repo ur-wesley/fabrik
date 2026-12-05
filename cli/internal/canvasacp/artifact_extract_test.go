@@ -138,7 +138,8 @@ func TestArtifactClaudeWriteEdit(t *testing.T) {
 
 	var d2 LineDecoder
 	assistantEdit := `{"type":"assistant","session_id":"s-1","message":{"content":[` +
-		`{"type":"tool_use","id":"tu-edit","name":"Edit","input":{"file_path":"docs/guide.md","old_string":"a","new_string":"b"}}]}}`
+		`{"type":"tool_use","id":"tu-edit","name":"Edit","input":` +
+		`{"file_path":"docs/guide.md","old_string":"a","new_string":"b"}}]}}`
 	out = d2.Push(assistantEdit + "\n")
 	require.Len(t, out, 1)
 

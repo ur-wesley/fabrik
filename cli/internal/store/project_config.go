@@ -26,19 +26,19 @@ const (
 // Quick Reach is intentionally absent: it is machine-local and must never be
 // synced. Do not add a quickreach/quick_reach field to this struct.
 type SyncConfig struct {
+	Branch     string `toml:"branch,omitempty" yaml:"branch,omitempty" json:"branch,omitempty"`
 	Issues     bool   `toml:"issues" yaml:"issues" json:"issues"`
 	Memory     bool   `toml:"memory" yaml:"memory" json:"memory"`
 	Canvas     bool   `toml:"canvas" yaml:"canvas" json:"canvas"`
 	AutoImport bool   `toml:"auto_import" yaml:"auto_import" json:"auto_import"`
 	AutoExport bool   `toml:"auto_export" yaml:"auto_export" json:"auto_export"`
-	Branch     string `toml:"branch,omitempty" yaml:"branch,omitempty" json:"branch,omitempty"`
 }
 
 // WikiConfig controls code-wiki generation for a project.
 type WikiConfig struct {
+	Site        *bool  `toml:"site,omitempty" yaml:"site,omitempty" json:"site,omitempty"`
 	Dir         string `toml:"dir,omitempty" yaml:"dir,omitempty" json:"dir,omitempty"`
 	Mode        string `toml:"mode,omitempty" yaml:"mode,omitempty" json:"mode,omitempty"`
-	Site        *bool  `toml:"site,omitempty" yaml:"site,omitempty" json:"site,omitempty"`
 	RootLLMsTxt bool   `toml:"root_llms_txt" yaml:"root_llms_txt" json:"root_llms_txt"`
 }
 
@@ -50,20 +50,20 @@ type SessionConfig struct {
 
 // ProjectSettings is the human-editable [project] section.
 type ProjectSettings struct {
+	Models    map[string]string `toml:"models,omitempty" yaml:"models,omitempty" json:"models,omitempty"`
+	Tools     map[string]any    `toml:"tools,omitempty" yaml:"tools,omitempty" json:"tools,omitempty"`
 	Agent     string            `toml:"agent,omitempty" yaml:"agent,omitempty" json:"agent,omitempty"`
 	Apps      []string          `toml:"apps,omitempty" yaml:"apps,omitempty" json:"apps,omitempty"`
 	Skills    []string          `toml:"skills,omitempty" yaml:"skills,omitempty" json:"skills,omitempty"`
 	Subagents []string          `toml:"subagents,omitempty" yaml:"subagents,omitempty" json:"subagents,omitempty"`
-	Models    map[string]string `toml:"models,omitempty" yaml:"models,omitempty" json:"models,omitempty"`
-	Tools     map[string]any    `toml:"tools,omitempty" yaml:"tools,omitempty" json:"tools,omitempty"`
 }
 
 // ProjectConfig is the full .fabrik/config.toml document.
 type ProjectConfig struct {
-	Sync    SyncConfig      `toml:"sync" yaml:"sync" json:"sync"`
-	Wiki    WikiConfig      `toml:"wiki" yaml:"wiki" json:"wiki"`
-	Session SessionConfig   `toml:"session" yaml:"session" json:"session"`
 	Project ProjectSettings `toml:"project" yaml:"project" json:"project"`
+	Wiki    WikiConfig      `toml:"wiki" yaml:"wiki" json:"wiki"`
+	Sync    SyncConfig      `toml:"sync" yaml:"sync" json:"sync"`
+	Session SessionConfig   `toml:"session" yaml:"session" json:"session"`
 }
 
 // DefaultProjectConfig returns the settings applied when a file omits a field.
@@ -123,7 +123,7 @@ func LoadProjectConfig(repoRoot string) (ProjectConfig, error) {
 
 	var yamlErr error
 	yamlPath := ProjectConfigYAMLPath(repoRoot)
-	if raw, err := os.ReadFile(yamlPath); err == nil {
+	if raw, err := os.ReadFile(filepath.Clean(yamlPath)); err == nil {
 		candidate := cfg
 		if uerr := yaml.Unmarshal(raw, &candidate); uerr != nil {
 			yamlErr = fmt.Errorf("load %s: %w", yamlPath, uerr)
@@ -136,7 +136,7 @@ func LoadProjectConfig(repoRoot string) (ProjectConfig, error) {
 	}
 
 	tomlPath := ProjectConfigTOMLPath(repoRoot)
-	if raw, err := os.ReadFile(tomlPath); err == nil {
+	if raw, err := os.ReadFile(filepath.Clean(tomlPath)); err == nil {
 		if derr := toml.Unmarshal(raw, &cfg); derr != nil {
 			return cfg, fmt.Errorf("load %s: %w", tomlPath, derr)
 		}
@@ -268,7 +268,7 @@ func SaveProjectConfig(repoRoot string, cfg ProjectConfig) error {
 // rename so readers never observe a partially written file.
 func writeFileAtomic(path string, data []byte, perm fs.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
@@ -279,20 +279,20 @@ func writeFileAtomic(path string, data []byte, perm fs.FileMode) error {
 	removeTmp := true
 	defer func() {
 		if removeTmp {
-			_ = os.Remove(tmpName)
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
 		}
 	}()
 
 	if _, werr := tmp.Write(data); werr != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() //nolint:errcheck // preserve the write error
 		return werr
 	}
 	if cerr := tmp.Chmod(perm); cerr != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() //nolint:errcheck // preserve the chmod error
 		return cerr
 	}
 	if serr := tmp.Sync(); serr != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() //nolint:errcheck // preserve the sync error
 		return serr
 	}
 	if cerr := tmp.Close(); cerr != nil {

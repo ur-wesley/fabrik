@@ -70,10 +70,13 @@ func TestValidateTriggerConfigsAndConcurrency(t *testing.T) {
 		Concurrency: &FlowConcurrency{Group: "", Mode: "invalid"},
 		Nodes: []PresetNode{
 			{
-				ID:     "n_manual",
-				Kind:   "trigger.manual",
-				Title:  "Manual",
-				Config: map[string]any{"inputs": []any{map[string]any{"name": "env", "type": "bogus"}, map[string]any{"name": "env", "type": "string"}}},
+				ID:    "n_manual",
+				Kind:  "trigger.manual",
+				Title: "Manual",
+				Config: map[string]any{"inputs": []any{
+					map[string]any{"name": "env", "type": "bogus"},
+					map[string]any{"name": "env", "type": "string"},
+				}},
 			},
 			{
 				ID:     "n_hook",

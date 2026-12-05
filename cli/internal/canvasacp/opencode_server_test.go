@@ -385,12 +385,15 @@ func TestOpenCodeSSEParentIdleGraceTimeoutExitsCleanly(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			writeStubResponse(t, w, "data: {\"type\":\"session.tool.input.started\",\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"name\":\"subagent\"}}\n\n")
-			writeStubResponse(t, w, "data: {\"type\":\"session.tool.success\",\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"output\":\"sessionID: ses_kid\"}}\n\n")
-			writeStubResponse(t, w, "data: {\"type\":\"session.created\",\"data\":{\"sessionID\":\"ses_kid\",\"parentID\":\"parent\"}}\n\n")
+			flusher, ok := w.(http.Flusher)
+			writeStubResponse(t, w, "data: {\"type\":\"session.tool.input.started\","+
+				"\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"name\":\"subagent\"}}\n\n")
+			writeStubResponse(t, w, "data: {\"type\":\"session.tool.success\","+
+				"\"data\":{\"sessionID\":\"parent\",\"id\":\"d1\",\"output\":\"sessionID: ses_kid\"}}\n\n")
+			writeStubResponse(t, w, "data: {\"type\":\"session.created\","+
+				"\"data\":{\"sessionID\":\"ses_kid\",\"parentID\":\"parent\"}}\n\n")
 			writeStubResponse(t, w, "data: {\"type\":\"session.idle\",\"data\":{\"sessionID\":\"ses_kid\"}}\n\n")
-			if flusher != nil {
+			if ok {
 				flusher.Flush()
 			}
 			// Keep connection open silently to simulate parent never emitting another idle event.

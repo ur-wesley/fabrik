@@ -435,7 +435,8 @@ func TestRollupOutcomeSummarizerAndFallbackAndCwd(t *testing.T) {
 	require.NoError(t, err)
 	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "user", "Should we rotate refresh tokens?", "", "")
 	require.NoError(t, err)
-	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "assistant", "Deterministic fallback body: rotate on every use with reuse detection.", "", "")
+	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "assistant",
+		"Deterministic fallback body: rotate on every use with reuse detection.", "", "")
 	require.NoError(t, err)
 
 	// 1. Summarizer succeeds -> distilled AI summary used & memory observation attributed to RepoPath.
@@ -451,7 +452,9 @@ func TestRollupOutcomeSummarizerAndFallbackAndCwd(t *testing.T) {
 		PersistMemory: true,
 		MemoryTitle:   "Refresh token rotation",
 		MemoryKind:    "decision",
-		Summarizer: func(_ context.Context, _ string, repoPath, sessionID string, msgs []canvasstore.ChatMessage) (string, error) {
+		Summarizer: func(
+			_ context.Context, _ string, repoPath, sessionID string, msgs []canvasstore.ChatMessage,
+		) (string, error) {
 			seenRepo = repoPath
 			seenSession = sessionID
 			seenMsgCount = len(msgs)

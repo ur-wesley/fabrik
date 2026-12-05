@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasdecide"
 	"github.com/ur-wesley/fabrik/cli/internal/canvaspromote"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"

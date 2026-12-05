@@ -24,10 +24,10 @@ type RepoSyncStatus struct {
 	Branch     string   `json:"branch"`
 	Mode       string   `json:"mode"`
 	SyncBranch string   `json:"sync_branch,omitempty"`
-	HasRemote  bool     `json:"has_remote"`
-	Dirty      bool     `json:"dirty"`
 	Worktree   string   `json:"worktree,omitempty"`
 	Enabled    []string `json:"enabled"`
+	HasRemote  bool     `json:"has_remote"`
+	Dirty      bool     `json:"dirty"`
 }
 
 // RepoSyncResult is the outcome of one repo pull/push/sync.
@@ -35,11 +35,11 @@ type RepoSyncResult struct {
 	Remote    string           `json:"remote"`
 	Branch    string           `json:"branch"`
 	Mode      string           `json:"mode"`
+	Export    RepoExportResult `json:"export"`
+	Import    RepoImportResult `json:"import"`
 	Pulled    bool             `json:"pulled"`
 	Pushed    bool             `json:"pushed"`
 	Committed bool             `json:"committed"`
-	Import    RepoImportResult `json:"import"`
-	Export    RepoExportResult `json:"export"`
 }
 
 // SyncRepoStatus reports the repo sync configuration without touching git
@@ -339,8 +339,8 @@ func ensureSyncWorktree(
 			return "", perr
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+	if mkErr := os.MkdirAll(filepath.Dir(path), 0o750); mkErr != nil {
+		return "", mkErr
 	}
 
 	haveWorktree := false
@@ -351,19 +351,19 @@ func ensureSyncWorktree(
 	fetched := fetchRemoteBranch(ctx, repoRoot, remote, branch)
 	if haveWorktree {
 		if refresh && fetched {
-			if _, err := runGit(ctx, path, "reset", "--hard", remote+"/"+branch); err != nil {
-				return "", err
+			if _, rerr := runGit(ctx, path, "reset", "--hard", remote+"/"+branch); rerr != nil {
+				return "", rerr
 			}
 		}
 		return path, nil
 	}
 
-	if err := os.RemoveAll(path); err != nil {
-		return "", err
+	if rmErr := os.RemoveAll(path); rmErr != nil {
+		return "", rmErr
 	}
 	if fetched {
-		if _, err := runGit(ctx, repoRoot, "worktree", "add", "--detach", path, remote+"/"+branch); err != nil {
-			return "", err
+		if _, werr := runGit(ctx, repoRoot, "worktree", "add", "--detach", path, remote+"/"+branch); werr != nil {
+			return "", werr
 		}
 		return path, nil
 	}
@@ -372,8 +372,8 @@ func ensureSyncWorktree(
 	if err != nil {
 		return "", err
 	}
-	if _, err := runGit(ctx, repoRoot, "worktree", "add", "--detach", path, base); err != nil {
-		return "", err
+	if _, aerr := runGit(ctx, repoRoot, "worktree", "add", "--detach", path, base); aerr != nil {
+		return "", aerr
 	}
 	return path, nil
 }
@@ -434,7 +434,7 @@ func copyTree(srcRoot, dstRoot string) error {
 		}
 		dst := filepath.Join(dstRoot, rel)
 		if d.IsDir() {
-			return os.MkdirAll(dst, 0o755)
+			return os.MkdirAll(dst, 0o750)
 		}
 		return copyFile(path, dst)
 	})
@@ -446,10 +446,10 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer closeQuiet(in)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+	if mkErr := os.MkdirAll(filepath.Dir(dst), 0o750); mkErr != nil {
+		return mkErr
 	}
-	out, err := os.OpenFile(filepath.Clean(dst), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(filepath.Clean(dst), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

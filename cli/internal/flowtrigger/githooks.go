@@ -30,9 +30,9 @@ var SupportedGitHooks = []string{
 
 type GitHookEntry struct {
 	Event     string   `json:"event"`
+	Workflows []string `json:"workflows,omitempty"`
 	Installed bool     `json:"installed"`
 	Blocking  bool     `json:"blocking"`
-	Workflows []string `json:"workflows,omitempty"`
 }
 
 type GitHooksStatus struct {
@@ -43,11 +43,11 @@ type GitHooksStatus struct {
 }
 
 type GitHookDispatchResult struct {
+	Message string   `json:"message,omitempty"`
+	RunIDs  []string `json:"run_ids,omitempty"`
 	Matched int      `json:"matched"`
 	Failed  int      `json:"failed"`
 	Blocked bool     `json:"blocked"`
-	RunIDs  []string `json:"run_ids,omitempty"`
-	Message string   `json:"message,omitempty"`
 }
 
 // ResolveHooksDir resolves the active git hooks directory respecting core.hooksPath.
@@ -56,7 +56,7 @@ func ResolveHooksDir(ctx context.Context, repoPath string) (string, error) {
 	if repo == "" {
 		return "", fmt.Errorf("fabrik: repo path required")
 	}
-	// #nosec G204 -- fixed git binary with constant flags against validated repoPath.
+	// #nosec G204 G702 -- fixed git binary with constant flags against validated repoPath.
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--git-path", "hooks")
 	iexec.HideWindow(cmd)
 	out, err := cmd.Output()
@@ -108,7 +108,7 @@ func InstallHooks(ctx context.Context, repoPath string, events []string) (GitHoo
 			existing = string(raw)
 		}
 		updated := upsertHookBlock(existing, hookScriptBlock(ev))
-		// #nosec G306 -- git hooks require executable permission 0755 on POSIX.
+		// #nosec G306 G703 -- hook files need 0755; path is inside the resolved hooks dir.
 		if werr := os.WriteFile(hookPath, []byte(updated), 0o755); werr != nil {
 			return GitHooksStatus{}, werr
 		}
@@ -135,10 +135,10 @@ func UninstallHooks(ctx context.Context, repoPath string) (GitHooksStatus, error
 		}
 		cleaned, empty := removeHookBlock(string(raw))
 		if empty {
-			_ = os.Remove(hookPath)
+			_ = os.Remove(hookPath) //nolint:errcheck // best-effort removal of an emptied managed hook file.
 			continue
 		}
-		// #nosec G306 -- git hooks require executable permission 0755 on POSIX.
+		// #nosec G306 G703 -- hook files need 0755; path is inside the resolved hooks dir.
 		if werr := os.WriteFile(hookPath, []byte(cleaned), 0o755); werr != nil {
 			return GitHooksStatus{}, werr
 		}
@@ -251,7 +251,7 @@ func CollectGitContext(ctx context.Context, repoPath, event string, args []strin
 }
 
 func gitOutput(ctx context.Context, repoPath string, args ...string) string {
-	// #nosec G204 -- fixed git binary with constant read-only flags.
+	// #nosec G204 G702 -- fixed git binary with constant read-only flags.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repoPath}, args...)...)
 	iexec.HideWindow(cmd)
 	out, err := cmd.Output()

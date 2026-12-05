@@ -73,7 +73,9 @@ func TestOSRunnerRunStreamHelper(t *testing.T) {
 	mode := os.Getenv("FABRIK_EXEC_HELPER_MODE")
 	switch mode {
 	case "large-line":
-		fmt.Println(strings.Repeat("x", 2*1024*1024))
+		if _, err := fmt.Fprintln(os.Stdout, strings.Repeat("x", 2*1024*1024)); err != nil {
+			os.Exit(4)
+		}
 		os.Exit(0)
 	case "grandchild-pipe":
 		if os.Getenv("FABRIK_EXEC_IS_GRANDCHILD") == "1" {
@@ -84,14 +86,16 @@ func TestOSRunnerRunStreamHelper(t *testing.T) {
 		if err != nil {
 			os.Exit(2)
 		}
-		cmd := osexec.Command(exe, "-test.run=^TestOSRunnerRunStreamHelper$")
+		cmd := osexec.CommandContext(context.Background(), exe, "-test.run=^TestOSRunnerRunStreamHelper$")
 		cmd.Env = append(os.Environ(), "FABRIK_EXEC_IS_GRANDCHILD=1")
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
 			os.Exit(3)
 		}
-		fmt.Println("started-grandchild")
+		if _, err := fmt.Fprintln(os.Stdout, "started-grandchild"); err != nil {
+			os.Exit(4)
+		}
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
 	}

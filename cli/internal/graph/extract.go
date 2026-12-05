@@ -145,14 +145,6 @@ func parseTreeBounded(relPath string, source []byte) (*gts.Tree, *grammars.LangE
 	return tree, entry, nil
 }
 
-func parseFileBounded(relPath string, source []byte) (*gts.BoundTree, error) {
-	tree, _, err := parseTreeBounded(relPath, source)
-	if err != nil {
-		return nil, err
-	}
-	return gts.Bind(tree), nil
-}
-
 // isCoreExtractLang reports whether a specialized per-language extractor owns
 // this language. Everything else is projected through the generic Outliner.
 func isCoreExtractLang(lang string) bool {

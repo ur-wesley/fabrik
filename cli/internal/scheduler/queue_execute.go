@@ -246,7 +246,9 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 	return nil
 }
 
-func (q *SequentialQueue) maybeTriggerPostBuildImprove(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
+func (q *SequentialQueue) maybeTriggerPostBuildImprove(
+	ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob,
+) {
 	q.mu.Lock()
 	enabled := q.postBuildImprove
 	q.mu.Unlock()
@@ -305,7 +307,9 @@ func (q *SequentialQueue) recordDoneIssue(ctx context.Context, in jobOutcomeInpu
 	}
 }
 
-func (q *SequentialQueue) closeVerifiedSubtreeIssues(ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob) {
+func (q *SequentialQueue) closeVerifiedSubtreeIssues(
+	ctx context.Context, in jobOutcomeInput, done canvasstore.QueueJob,
+) {
 	seen := map[string]bool{}
 	type target struct {
 		repo string
@@ -325,23 +329,33 @@ func (q *SequentialQueue) closeVerifiedSubtreeIssues(ctx context.Context, in job
 		targets = append(targets, target{repo: repo, id: id})
 	}
 	addTarget(done.RepoPath, derefStr(done.IssueID))
-	if runID := strings.TrimSpace(done.RunID); runID != "" {
-		if jobs, err := canvasstore.ListQueueJobs(ctx, done.BoardID); err == nil {
-			for _, step := range jobs {
-				if strings.TrimSpace(step.RunID) != runID {
-					continue
-				}
-				if step.Kind == canvasstore.QueueKindBuild && step.Status == canvasstore.QueueStatusDone {
-					addTarget(step.RepoPath, derefStr(step.IssueID))
-				}
-			}
-		}
-	}
+	addRunSubtreeTargets(ctx, done, addTarget)
 	for _, t := range targets {
 		if cerr := CloseIssueForJob(ctx, t.repo, t.id, "verify passed", "canvas-queue"); cerr != nil {
 			q.emit(jobQueueEvent(done, QueueEventLog, "close: "+cerr.Error(), in.idx, in.total))
 			continue
 		}
 		q.emit(jobQueueEvent(done, QueueEventIssueClosed, t.id, in.idx, in.total))
+	}
+}
+
+// addRunSubtreeTargets adds every successful build step sharing done.RunID.
+func addRunSubtreeTargets(ctx context.Context, done canvasstore.QueueJob, addTarget func(repo, id string)) {
+	runID := strings.TrimSpace(done.RunID)
+	if runID == "" {
+		return
+	}
+	jobs, err := canvasstore.ListQueueJobs(ctx, done.BoardID)
+	if err != nil {
+		return
+	}
+	for _, step := range jobs {
+		if strings.TrimSpace(step.RunID) != runID {
+			continue
+		}
+		if step.Kind != canvasstore.QueueKindBuild || step.Status != canvasstore.QueueStatusDone {
+			continue
+		}
+		addTarget(step.RepoPath, derefStr(step.IssueID))
 	}
 }

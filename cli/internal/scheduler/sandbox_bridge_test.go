@@ -9,18 +9,25 @@ import (
 func TestSandboxBridgeSameStepIDInTwoRunsStaysSeparate(t *testing.T) {
 	emitted := make(chan SandboxExecRequest, 2)
 	b := NewSandboxBridge(func(_ string, data any) {
-		emitted <- data.(SandboxExecRequest)
+		req, ok := data.(SandboxExecRequest)
+		if !ok {
+			t.Errorf("unexpected sandbox payload type %T", data)
+			return
+		}
+		emitted <- req
 	})
 
 	type outcome struct {
-		res SandboxExecResult
 		err error
+		res SandboxExecResult
 	}
 	start := func(runID string) chan outcome {
 		ch := make(chan outcome, 1)
 		go func() {
-			res, err := b.Run(context.Background(), SandboxExecRequest{RunID: runID, StepID: "build-sandbox", RepoPath: "/repo/" + runID})
-			ch <- outcome{res, err}
+			res, err := b.Run(context.Background(), SandboxExecRequest{
+				RunID: runID, StepID: "build-sandbox", RepoPath: "/repo/" + runID,
+			})
+			ch <- outcome{res: res, err: err}
 		}()
 		return ch
 	}
@@ -82,7 +89,10 @@ func TestSandboxBridgeCancelRemovesOnlyOwnWaiter(t *testing.T) {
 
 	doneB := make(chan SandboxExecResult, 1)
 	go func() {
-		res, _ := b.Run(context.Background(), SandboxExecRequest{RunID: "run-b", StepID: "s1"})
+		res, rerr := b.Run(context.Background(), SandboxExecRequest{RunID: "run-b", StepID: "s1"})
+		if rerr != nil {
+			t.Errorf("run-b: %v", rerr)
+		}
 		doneB <- res
 	}()
 	<-emitted

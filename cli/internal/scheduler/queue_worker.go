@@ -14,7 +14,9 @@ import (
 type JobExecutor func(ctx context.Context, job canvasstore.QueueJob) (logText, diffText string, err error)
 
 // ImproveDeepScanner optionally augments static/graph improve scans with async ACP analysis.
-type ImproveDeepScanner func(ctx context.Context, boardID, repoPath, provider, model string) ([]canvasstore.ImproveItem, error)
+type ImproveDeepScanner func(
+	ctx context.Context, boardID, repoPath, provider, model string,
+) ([]canvasstore.ImproveItem, error)
 
 const defaultVerifyFixAttempts = 2
 
@@ -25,13 +27,13 @@ type SequentialQueue struct {
 	exec              JobExecutor
 	parallelExec      JobExecutor
 	improveDeepScan   ImproveDeepScanner
-	postBuildImprove  bool
 	pool              *ParallelPool
-	verifyFixAttempts int
 	active            map[string]int
 	maxSeen           map[string]int
+	verifyFixAttempts int
 	mu                sync.Mutex
 	activeMu          sync.Mutex
+	postBuildImprove  bool
 }
 
 // NewSequentialQueue builds a coordinator backed by the shared defaultCoordinator.

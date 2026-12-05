@@ -24,17 +24,17 @@ const (
 )
 
 type Workflow struct {
-	ID             string  `json:"id"`
 	ProjectID      *string `json:"project_id,omitempty"`
+	ID             string  `json:"id"`
 	Slug           string  `json:"slug"`
 	Title          string  `json:"title"`
 	Description    string  `json:"description"`
 	Scope          string  `json:"scope"`
 	YAMLPath       string  `json:"yaml_path"`
 	DefinitionJSON string  `json:"definition_json"`
-	Enabled        bool    `json:"enabled"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
+	Enabled        bool    `json:"enabled"`
 }
 
 type WorkflowRun struct {

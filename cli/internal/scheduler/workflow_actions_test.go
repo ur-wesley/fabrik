@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
@@ -347,7 +348,11 @@ func TestIssueOpsCreateNoteUnclaimDepClose(t *testing.T) {
 
 	db2, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer func() { _ = db2.Close() }()
+	defer func() {
+		if cerr := db2.Close(); cerr != nil {
+			t.Errorf("close db2: %v", cerr)
+		}
+	}()
 	all, err := db2.List(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, all, 2)
@@ -367,11 +372,15 @@ func TestConditionOperatorsAndHTTPStatusChecks(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/created" {
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte("created-ok"))
+			if _, werr := w.Write([]byte("created-ok")); werr != nil {
+				t.Errorf("write created-ok: %v", werr)
+			}
 			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("boom"))
+		if _, werr := w.Write([]byte("boom")); werr != nil {
+			t.Errorf("write boom: %v", werr)
+		}
 	}))
 	defer srv.Close()
 

@@ -16,11 +16,11 @@ import (
 // Quick Reach is intentionally absent: global sync never touches
 // quick-reach.db. Do not add a quickreach/quick_reach field.
 type GlobalSyncConfig struct {
-	Enabled  bool     `toml:"enabled" json:"enabled"`
 	Dir      string   `toml:"dir" json:"dir"`
 	Remote   string   `toml:"remote" json:"remote"`
 	Branch   string   `toml:"branch" json:"branch"`
 	Include  []string `toml:"include" json:"include"`
+	Enabled  bool     `toml:"enabled" json:"enabled"`
 	AutoSync bool     `toml:"auto_sync" json:"auto_sync"`
 }
 
@@ -72,7 +72,11 @@ func LoadGlobalSyncConfig() (GlobalSyncConfig, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			cfg.Dir, _ = GlobalSyncRepoDir()
+			dir, derr := GlobalSyncRepoDir()
+			if derr != nil {
+				return GlobalSyncConfig{}, derr
+			}
+			cfg.Dir = dir
 			return cfg, nil
 		}
 		return GlobalSyncConfig{}, err
@@ -138,7 +142,9 @@ func mapAt(root map[string]any, key string) map[string]any {
 func normalizeGlobalSyncConfig(cfg *GlobalSyncConfig) {
 	cfg.Dir = strings.TrimSpace(cfg.Dir)
 	if cfg.Dir == "" {
-		cfg.Dir, _ = GlobalSyncRepoDir()
+		if dir, derr := GlobalSyncRepoDir(); derr == nil {
+			cfg.Dir = dir
+		}
 	}
 	cfg.Remote = strings.TrimSpace(cfg.Remote)
 	if strings.TrimSpace(cfg.Branch) == "" {

@@ -283,7 +283,7 @@ func DiscoverDetailedSkills(repoRoot string) ([]CatalogSkill, error) {
 			} else {
 				return nil
 			}
-			// #nosec G304 -- path comes from WalkDir under known skill roots, not user input.
+			// #nosec G122 G304 -- path comes from WalkDir under known skill roots, not user input.
 			b, err := os.ReadFile(path)
 			if err != nil {
 				return nil //nolint:nilerr // best-effort discovery: skip unreadable files.

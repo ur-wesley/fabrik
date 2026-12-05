@@ -34,9 +34,9 @@ const portableRepoKey = "repo"
 
 // canvasSyncLayout is a thought's viewport coordinate.
 type canvasSyncLayout struct {
+	UpdatedAt string  `json:"updated_at,omitempty"`
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
-	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // canvasSyncDecision bundles the decision record carried by a thought.
@@ -49,68 +49,58 @@ type canvasSyncDecision struct {
 	OptionsJSON          string  `json:"options_json,omitempty"`
 	DisagreeAndCommit    string  `json:"disagree_and_commit,omitempty"`
 	DecidedBy            string  `json:"decided_by,omitempty"`
-	InfoConfidence       int     `json:"info_confidence,omitempty"`
 	UpdatedAt            string  `json:"updated_at,omitempty"`
+	InfoConfidence       int     `json:"info_confidence,omitempty"`
 }
 
 // canvasSyncRecord is one typed JSONL line. The Kind field selects which
 // subset of fields applies; unused fields are omitted so the encoding is
 // stable and compact.
 type canvasSyncRecord struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-
-	ProjectID    string `json:"project_id,omitempty"`
-	ProjectKey   string `json:"project_key,omitempty"`
-	ProjectTitle string `json:"project_title,omitempty"`
-	RepoPath     string `json:"repo_path,omitempty"`
-
-	BoardID        string  `json:"board_id,omitempty"`
-	ParentBranchID *string `json:"parent_branch_id,omitempty"`
-	BranchID       *string `json:"branch_id,omitempty"`
-
-	Name            string `json:"name,omitempty"`
-	Status          string `json:"status,omitempty"`
-	CommitRationale string `json:"commit_rationale,omitempty"`
-
-	ThoughtKind  string  `json:"thought_kind,omitempty"`
-	Title        string  `json:"title,omitempty"`
-	Body         string  `json:"body,omitempty"`
-	IssueID      *string `json:"issue_id,omitempty"`
-	IssueRepo    string  `json:"issue_repo,omitempty"`
-	FileRefsJSON string  `json:"file_refs_json,omitempty"`
-	MetaJSON     string  `json:"meta_json,omitempty"`
-	ArchivedAt   string  `json:"archived_at,omitempty"`
-
-	FromID     string  `json:"from_id,omitempty"`
-	ToID       string  `json:"to_id,omitempty"`
-	EdgeKind   string  `json:"edge_kind,omitempty"`
-	AutoLinked bool    `json:"auto_linked,omitempty"`
-	Confidence float64 `json:"confidence,omitempty"`
-
-	DropKind        string  `json:"drop_kind,omitempty"`
-	Source          string  `json:"source,omitempty"`
-	TagsJSON        string  `json:"tags_json,omitempty"`
-	TargetThoughtID *string `json:"target_thought_id,omitempty"`
-
-	ThoughtID *string `json:"thought_id,omitempty"`
-	Summary   string  `json:"summary,omitempty"`
-	MemObsID  *string `json:"mem_obs_id,omitempty"`
-
-	Category    string  `json:"category,omitempty"`
-	Rationale   string  `json:"rationale,omitempty"`
-	FilePath    string  `json:"file_path,omitempty"`
-	LineStart   int     `json:"line_start,omitempty"`
-	LineEnd     int     `json:"line_end,omitempty"`
-	CodeSnippet string  `json:"code_snippet,omitempty"`
-	RootThought *string `json:"root_thought_id,omitempty"`
-
-	Layout   *canvasSyncLayout   `json:"layout,omitempty"`
-	Decision *canvasSyncDecision `json:"decision,omitempty"`
-
-	CreatedAt string `json:"created_at,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	DeletedAt string `json:"deleted_at,omitempty"`
+	IssueID         *string             `json:"issue_id,omitempty"`
+	Decision        *canvasSyncDecision `json:"decision,omitempty"`
+	Layout          *canvasSyncLayout   `json:"layout,omitempty"`
+	RootThought     *string             `json:"root_thought_id,omitempty"`
+	MemObsID        *string             `json:"mem_obs_id,omitempty"`
+	ThoughtID       *string             `json:"thought_id,omitempty"`
+	TargetThoughtID *string             `json:"target_thought_id,omitempty"`
+	ParentBranchID  *string             `json:"parent_branch_id,omitempty"`
+	BranchID        *string             `json:"branch_id,omitempty"`
+	EdgeKind        string              `json:"edge_kind,omitempty"`
+	Source          string              `json:"source,omitempty"`
+	CommitRationale string              `json:"commit_rationale,omitempty"`
+	ThoughtKind     string              `json:"thought_kind,omitempty"`
+	Title           string              `json:"title,omitempty"`
+	Body            string              `json:"body,omitempty"`
+	Name            string              `json:"name,omitempty"`
+	IssueRepo       string              `json:"issue_repo,omitempty"`
+	FileRefsJSON    string              `json:"file_refs_json,omitempty"`
+	MetaJSON        string              `json:"meta_json,omitempty"`
+	ArchivedAt      string              `json:"archived_at,omitempty"`
+	FromID          string              `json:"from_id,omitempty"`
+	ToID            string              `json:"to_id,omitempty"`
+	Kind            string              `json:"kind"`
+	DeletedAt       string              `json:"deleted_at,omitempty"`
+	UpdatedAt       string              `json:"updated_at,omitempty"`
+	DropKind        string              `json:"drop_kind,omitempty"`
+	Status          string              `json:"status,omitempty"`
+	TagsJSON        string              `json:"tags_json,omitempty"`
+	BoardID         string              `json:"board_id,omitempty"`
+	RepoPath        string              `json:"repo_path,omitempty"`
+	Summary         string              `json:"summary,omitempty"`
+	ProjectTitle    string              `json:"project_title,omitempty"`
+	Category        string              `json:"category,omitempty"`
+	Rationale       string              `json:"rationale,omitempty"`
+	FilePath        string              `json:"file_path,omitempty"`
+	CreatedAt       string              `json:"created_at,omitempty"`
+	ID              string              `json:"id"`
+	CodeSnippet     string              `json:"code_snippet,omitempty"`
+	ProjectKey      string              `json:"project_key,omitempty"`
+	ProjectID       string              `json:"project_id,omitempty"`
+	LineEnd         int                 `json:"line_end,omitempty"`
+	LineStart       int                 `json:"line_start,omitempty"`
+	Confidence      float64             `json:"confidence,omitempty"`
+	AutoLinked      bool                `json:"auto_linked,omitempty"`
 }
 
 // ExportRepoCanvas writes <repoRoot>/.fabrik/export/canvas.jsonl with the
@@ -307,7 +297,7 @@ func collectCanvasStructural(
 		boardScope[b.ID] = b.ProjectID
 		rec := canvasSyncRecord{
 			Kind: canvasSyncKindBoard, ID: b.ID,
-			ProjectID: b.ProjectID, ProjectKey: canvasProjectKey(project, repoRoot),
+			ProjectID: b.ProjectID, ProjectKey: canvasProjectKey(ctx, project, repoRoot),
 			ProjectTitle: project.Title, RepoPath: canvasProjectRepoPath(project, repoRoot),
 			Title: b.Title, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, DeletedAt: b.DeletedAt,
 		}
@@ -407,7 +397,7 @@ func collectCanvasLeaves(
 			CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, DeletedAt: d.DeletedAt,
 		}
 		if p, ok := projects[d.ProjectID]; ok {
-			rec.ProjectKey = canvasProjectKey(p, repoRoot)
+			rec.ProjectKey = canvasProjectKey(ctx, p, repoRoot)
 			rec.ProjectTitle = p.Title
 			rec.RepoPath = canvasProjectRepoPath(p, repoRoot)
 		}
@@ -470,7 +460,7 @@ func scopedBoardIDs(
 	return out, nil
 }
 
-func canvasProjectKey(p canvasProjectRow, repoRoot string) string {
+func canvasProjectKey(ctx context.Context, p canvasProjectRow, repoRoot string) string {
 	if repoRoot != "" {
 		return portableRepoKey
 	}
@@ -480,7 +470,7 @@ func canvasProjectKey(p canvasProjectRow, repoRoot string) string {
 	if strings.TrimSpace(p.RepoPath) == "" {
 		return "virtual:" + p.ID
 	}
-	identity := store.ResolveProjectIdentity(context.Background(), p.RepoPath)
+	identity := store.ResolveProjectIdentity(ctx, p.RepoPath)
 	if identity.Remote != "" {
 		return identity.Remote
 	}
@@ -578,6 +568,7 @@ func writeCanvasRecords(path string, records []canvasSyncRecord) error {
 	cleanup := true
 	defer func() {
 		if cleanup {
+			//nolint:errcheck // best-effort temp cleanup; the encode/rename error already carries the failure.
 			_ = os.Remove(tmpName)
 		}
 	}()
@@ -585,6 +576,7 @@ func writeCanvasRecords(path string, records []canvasSyncRecord) error {
 	enc := json.NewEncoder(tmp)
 	for i := range records {
 		if encErr := enc.Encode(records[i]); encErr != nil {
+			//nolint:errcheck // return the encode error; it is the root cause.
 			_ = tmp.Close()
 			return encErr
 		}
@@ -1325,8 +1317,15 @@ func loadSyncBoards(ctx context.Context, db *sql.DB) ([]syncBoardRow, error) {
 }
 
 type syncBranchRow struct {
-	ID, BoardID, Name, Status, CommitRationale, CreatedAt, UpdatedAt, DeletedAt string
-	ParentBranchID                                                              *string
+	ParentBranchID  *string
+	ID              string
+	BoardID         string
+	Name            string
+	Status          string
+	CommitRationale string
+	CreatedAt       string
+	UpdatedAt       string
+	DeletedAt       string
 }
 
 func loadSyncBranches(ctx context.Context, db *sql.DB) ([]syncBranchRow, error) {
@@ -1353,9 +1352,20 @@ func loadSyncBranches(ctx context.Context, db *sql.DB) ([]syncBranchRow, error) 
 }
 
 type syncThoughtRow struct {
-	ID, BoardID, Kind, Title, Body, IssueRepo, FileRefsJSON, MetaJSON string
-	ArchivedAt, CreatedAt, UpdatedAt, DeletedAt                       string
-	BranchID, IssueID                                                 *string
+	BranchID     *string
+	IssueID      *string
+	FileRefsJSON string
+	Title        string
+	Body         string
+	IssueRepo    string
+	ID           string
+	MetaJSON     string
+	ArchivedAt   string
+	CreatedAt    string
+	UpdatedAt    string
+	DeletedAt    string
+	Kind         string
+	BoardID      string
 }
 
 func loadSyncThoughts(ctx context.Context, db *sql.DB) ([]syncThoughtRow, error) {
@@ -1462,8 +1472,18 @@ func loadSyncEdges(ctx context.Context, db *sql.DB) ([]syncEdgeRow, error) {
 }
 
 type syncDropRow struct {
-	ID, ProjectID, BoardID, Body, Kind, Source, TagsJSON, Status, CreatedAt, UpdatedAt, DeletedAt string
-	TargetThoughtID                                                                               *string
+	TargetThoughtID *string
+	ID              string
+	ProjectID       string
+	BoardID         string
+	Body            string
+	Kind            string
+	Source          string
+	TagsJSON        string
+	Status          string
+	CreatedAt       string
+	UpdatedAt       string
+	DeletedAt       string
 }
 
 func loadSyncDrops(ctx context.Context, db *sql.DB) ([]syncDropRow, error) {
@@ -1492,8 +1512,17 @@ func loadSyncDrops(ctx context.Context, db *sql.DB) ([]syncDropRow, error) {
 }
 
 type syncOutcomeRow struct {
-	ID, BoardID, Summary, Status, CreatedAt, UpdatedAt, DeletedAt string
-	ThoughtID, SessionID, TargetThoughtID, MemObsID               *string
+	ThoughtID       *string
+	SessionID       *string
+	TargetThoughtID *string
+	MemObsID        *string
+	ID              string
+	BoardID         string
+	Summary         string
+	Status          string
+	CreatedAt       string
+	UpdatedAt       string
+	DeletedAt       string
 }
 
 func loadSyncOutcomes(ctx context.Context, db *sql.DB) ([]syncOutcomeRow, error) {
@@ -1523,10 +1552,22 @@ func loadSyncOutcomes(ctx context.Context, db *sql.DB) ([]syncOutcomeRow, error)
 }
 
 type syncImproveRow struct {
-	ID, BoardID, RepoPath, Category, Title, Rationale, FilePath string
-	CodeSnippet, Status, CreatedAt, UpdatedAt, DeletedAt        string
-	RootThoughtID, IssueID                                      *string
-	LineStart, LineEnd                                          int
+	RootThoughtID *string
+	IssueID       *string
+	Title         string
+	CreatedAt     string
+	ID            string
+	Rationale     string
+	FilePath      string
+	CodeSnippet   string
+	Status        string
+	Category      string
+	UpdatedAt     string
+	DeletedAt     string
+	RepoPath      string
+	BoardID       string
+	LineStart     int
+	LineEnd       int
 }
 
 func loadSyncImproveItems(ctx context.Context, db *sql.DB) ([]syncImproveRow, error) {

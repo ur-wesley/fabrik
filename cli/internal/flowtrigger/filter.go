@@ -71,36 +71,46 @@ func MatchAnyGlob(patterns []string, value string) bool {
 }
 
 // MatchBranchAndPaths evaluates GitHub-Actions-style branches/branches_ignore and paths/paths_ignore filters.
-func MatchBranchAndPaths(branches, branchesIgnore, paths, pathsIgnore []string, branch string, files []string) (bool, string) {
+func MatchBranchAndPaths(branches, branchesIgnore, paths, pathsIgnore []string, branch string,
+	files []string) (bool, string) {
 	b := strings.TrimSpace(branch)
-	if len(branchesIgnore) > 0 && b != "" && MatchAnyGlob(branchesIgnore, b) {
-		return false, "branch ignored: " + b
+	if ok, reason := matchBranchFilters(branches, branchesIgnore, b); !ok {
+		return false, reason
 	}
-	if len(branches) > 0 {
-		if b == "" || !MatchAnyGlob(branches, b) {
-			return false, "branch did not match filter: " + b
-		}
+	return matchPathFilters(paths, pathsIgnore, files)
+}
+
+func matchBranchFilters(branches, branchesIgnore []string, branch string) (bool, string) {
+	if len(branchesIgnore) > 0 && branch != "" && MatchAnyGlob(branchesIgnore, branch) {
+		return false, "branch ignored: " + branch
 	}
-	if len(paths) > 0 || len(pathsIgnore) > 0 {
-		if len(files) == 0 {
-			if len(paths) > 0 {
-				return false, "no changed files matched paths filter"
-			}
-			return true, ""
-		}
-		matchedFile := false
-		for _, f := range files {
-			if len(pathsIgnore) > 0 && MatchAnyGlob(pathsIgnore, f) {
-				continue
-			}
-			if len(paths) == 0 || MatchAnyGlob(paths, f) {
-				matchedFile = true
-				break
-			}
-		}
-		if !matchedFile {
-			return false, "changed files did not match path filters"
-		}
+	if len(branches) > 0 && (branch == "" || !MatchAnyGlob(branches, branch)) {
+		return false, "branch did not match filter: " + branch
 	}
 	return true, ""
+}
+
+func matchPathFilters(paths, pathsIgnore, files []string) (bool, string) {
+	if len(paths) == 0 && len(pathsIgnore) == 0 {
+		return true, ""
+	}
+	if len(files) == 0 {
+		if len(paths) > 0 {
+			return false, "no changed files matched paths filter"
+		}
+		return true, ""
+	}
+	return matchChangedFiles(paths, pathsIgnore, files)
+}
+
+func matchChangedFiles(paths, pathsIgnore, files []string) (bool, string) {
+	for _, f := range files {
+		if len(pathsIgnore) > 0 && MatchAnyGlob(pathsIgnore, f) {
+			continue
+		}
+		if len(paths) == 0 || MatchAnyGlob(paths, f) {
+			return true, ""
+		}
+	}
+	return false, "changed files did not match path filters"
 }

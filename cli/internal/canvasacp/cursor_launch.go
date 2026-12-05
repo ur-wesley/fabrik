@@ -128,7 +128,8 @@ func cursorStreamEnv(execName string, env []string) []string {
 			return true
 		}
 		for _, entry := range env {
-			if k, v, ok := strings.Cut(entry, "="); ok && strings.EqualFold(strings.TrimSpace(k), key) && strings.TrimSpace(v) != "" {
+			if k, v, ok := strings.Cut(entry, "="); ok &&
+				strings.EqualFold(strings.TrimSpace(k), key) && strings.TrimSpace(v) != "" {
 				return true
 			}
 		}

@@ -19,13 +19,17 @@ type CronSpec struct {
 	DowAny bool
 }
 
-var monthNames = map[string]int{
-	"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-	"jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+func monthNameValues() map[string]int {
+	return map[string]int{
+		"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+		"jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+	}
 }
 
-var dowNames = map[string]int{
-	"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6,
+func dowNameValues() map[string]int {
+	return map[string]int{
+		"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6,
+	}
 }
 
 // ParseCron parses a 5-field cron expression or @hourly/@daily/@weekly/@every <dur>.
@@ -69,7 +73,7 @@ func ParseCron(expr string) (CronSpec, error) {
 	if err := fillCronField(fields[2], 1, 31, nil, spec.Dom[:]); err != nil {
 		return CronSpec{}, fmt.Errorf("day-of-month field: %w", err)
 	}
-	if err := fillCronField(fields[3], 1, 12, monthNames, spec.Month[:]); err != nil {
+	if err := fillCronField(fields[3], 1, 12, monthNameValues(), spec.Month[:]); err != nil {
 		return CronSpec{}, fmt.Errorf("month field: %w", err)
 	}
 	spec.DowAny = fields[4] == "*"
@@ -81,7 +85,7 @@ func ParseCron(expr string) (CronSpec, error) {
 
 func fillDowField(expr string, dst []bool) error {
 	var tmp [8]bool
-	if err := fillCronField(expr, 0, 7, dowNames, tmp[:]); err != nil {
+	if err := fillCronField(expr, 0, 7, dowNameValues(), tmp[:]); err != nil {
 		return err
 	}
 	for i := 0; i < 7; i++ {
@@ -99,51 +103,67 @@ func fillCronField(expr string, minVal, maxVal int, names map[string]int, dst []
 		if part == "" {
 			return fmt.Errorf("empty cron list item")
 		}
-		step := 1
-		rangePart := part
-		if strings.Contains(part, "/") {
-			pieces := strings.SplitN(part, "/", 2)
-			rangePart = pieces[0]
-			s, err := strconv.Atoi(strings.TrimSpace(pieces[1]))
-			if err != nil || s <= 0 {
-				return fmt.Errorf("invalid step %q", pieces[1])
-			}
-			step = s
+		step, rangePart, err := parseCronStep(part)
+		if err != nil {
+			return err
 		}
-		var lo, hi int
-		if rangePart == "*" {
-			lo, hi = minVal, maxVal
-		} else if strings.Contains(rangePart, "-") {
-			bounds := strings.SplitN(rangePart, "-", 2)
-			var err error
-			lo, err = parseCronVal(bounds[0], minVal, maxVal, names)
-			if err != nil {
-				return err
-			}
-			hi, err = parseCronVal(bounds[1], minVal, maxVal, names)
-			if err != nil {
-				return err
-			}
-			if lo > hi {
-				return fmt.Errorf("range %d-%d out of order", lo, hi)
-			}
-		} else {
-			v, err := parseCronVal(rangePart, minVal, maxVal, names)
-			if err != nil {
-				return err
-			}
-			lo = v
-			if step > 1 {
-				hi = maxVal
-			} else {
-				hi = v
-			}
+		lo, hi, err := cronRange(rangePart, minVal, maxVal, names, step)
+		if err != nil {
+			return err
 		}
 		for v := lo; v <= hi; v += step {
 			dst[v] = true
 		}
 	}
 	return nil
+}
+
+// parseCronStep splits an optional "/step" suffix from a list item.
+func parseCronStep(part string) (int, string, error) {
+	if !strings.Contains(part, "/") {
+		return 1, part, nil
+	}
+	pieces := strings.SplitN(part, "/", 2)
+	s, err := strconv.Atoi(strings.TrimSpace(pieces[1]))
+	if err != nil || s <= 0 {
+		return 0, "", fmt.Errorf("invalid step %q", pieces[1])
+	}
+	return s, pieces[0], nil
+}
+
+// cronRange resolves the inclusive bounds for one cron list item.
+func cronRange(rangePart string, minVal, maxVal int, names map[string]int, step int) (int, int, error) {
+	switch {
+	case rangePart == "*":
+		return minVal, maxVal, nil
+	case strings.Contains(rangePart, "-"):
+		return cronRangeBounds(rangePart, minVal, maxVal, names)
+	default:
+		v, err := parseCronVal(rangePart, minVal, maxVal, names)
+		if err != nil {
+			return 0, 0, err
+		}
+		if step > 1 {
+			return v, maxVal, nil
+		}
+		return v, v, nil
+	}
+}
+
+func cronRangeBounds(rangePart string, minVal, maxVal int, names map[string]int) (int, int, error) {
+	bounds := strings.SplitN(rangePart, "-", 2)
+	lo, err := parseCronVal(bounds[0], minVal, maxVal, names)
+	if err != nil {
+		return 0, 0, err
+	}
+	hi, err := parseCronVal(bounds[1], minVal, maxVal, names)
+	if err != nil {
+		return 0, 0, err
+	}
+	if lo > hi {
+		return 0, 0, fmt.Errorf("range %d-%d out of order", lo, hi)
+	}
+	return lo, hi, nil
 }
 
 func parseCronVal(tok string, minVal, maxVal int, names map[string]int) (int, error) {

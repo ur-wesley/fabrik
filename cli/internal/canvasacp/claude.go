@@ -231,6 +231,7 @@ func (a *ClaudeAdapter) sendInternal(
 	args := claudeRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg, runtimeDir, interactive)
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
+	//nolint:contextcheck // ConfigureProcessTree's cmd.Cancel intentionally runs after ctx cancellation.
 	go a.streamClaudeRun(claudeStreamParams{
 		ctx: ctx, sendCtx: sendCtx, turn: turn, handle: effectiveHandle,
 		optsCopy: optsCopy, ws: ws, env: env, args: args,
@@ -342,20 +343,10 @@ func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, run
 		stdin.Close()
 		return serr
 	}
-	p.turn.stdinMu.Lock()
-	p.turn.stdin = stdin
-	p.turn.stdinMu.Unlock()
+	p.turn.setStdin(stdin)
 
 	if werr := p.turn.writeJSON(buildClaudeUserInputEnvelope(p.prompt, p.attachments)); werr != nil {
-		if cmd.Cancel != nil {
-			_ = cmd.Cancel()
-		} else {
-			//nolint:errcheck,gosec // best-effort teardown: Kill/Wait fail when the child already exited.
-			cmd.Process.Kill()
-		}
-		//nolint:errcheck,gosec // best-effort teardown: see above; the write error below carries the failure.
-		cmd.Wait()
-		return werr
+		return abortClaudeInteractive(cmd, werr)
 	}
 
 	scanDone := make(chan struct{})
@@ -370,6 +361,7 @@ func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, run
 		defer watcherWG.Done()
 		select {
 		case <-p.sendCtx.Done():
+			//nolint:errcheck,gosec // best-effort unblock of the pipe reader on cancellation.
 			_ = stdout.Close()
 		case <-scanDone:
 		}
@@ -396,6 +388,27 @@ func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, run
 		return &iexec.Error{Name: a.binName(), Msg: msg, Err: waitErr}
 	}
 	return p.sendCtx.Err()
+}
+
+func (t *claudeActiveTurn) setStdin(stdin io.WriteCloser) {
+	t.stdinMu.Lock()
+	t.stdin = stdin
+	t.stdinMu.Unlock()
+}
+
+// abortClaudeInteractive tears down cmd after the initial stdin write failed and
+// returns the write error as the root cause.
+func abortClaudeInteractive(cmd *exec.Cmd, cause error) error {
+	if cmd.Cancel != nil {
+		//nolint:errcheck // best-effort cancel; cause is the returned failure.
+		_ = cmd.Cancel()
+	} else {
+		//nolint:errcheck,gosec // best-effort teardown: Kill fails when the child already exited.
+		cmd.Process.Kill()
+	}
+	//nolint:errcheck,gosec // best-effort teardown: Wait fails when the child already exited.
+	cmd.Wait()
+	return cause
 }
 
 func (a *ClaudeAdapter) consumeClaudePipe(p claudeStreamParams, stdout io.Reader) error {

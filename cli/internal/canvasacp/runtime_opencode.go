@@ -99,15 +99,21 @@ type openCodeAgentSpec struct {
 }
 
 func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCodeAgentSpec {
-	primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm := openCodeCanvasPermissions()
+	specs := openCodePrimaryAgentSpecs(boardID, profile)
+	return append(specs, openCodeSubagentAgentSpecs()...)
+}
+
+func openCodePrimaryAgentSpecs(boardID string, profile RuntimeProfile) []openCodeAgentSpec {
+	primaryPerm, _, _ := openCodeCanvasPermissions()
 	var queueBuildDelegates []string
 	if profile.HasAllowedSubagents {
 		queueBuildDelegates = filterScoutSubagents(profile.AllowedSubagents)
 	}
 	return []openCodeAgentSpec{
 		{
-			name:     "general",
-			desc:     "Default general partner & direction router for board " + boardID + " (non-code, hands off to specialists when direction is clear).",
+			name: "general",
+			desc: "Default general partner & direction router for board " + boardID +
+				" (non-code, hands off to specialists when direction is clear).",
 			mode:     "primary",
 			perm:     primaryPerm,
 			template: "agents/canvas-general.md",
@@ -154,6 +160,12 @@ func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCode
 			perm:     openCodeQueueExecutorPermissions(false, nil),
 			template: "agents/canvas-queue-verify.md",
 		},
+	}
+}
+
+func openCodeSubagentAgentSpecs() []openCodeAgentSpec {
+	_, subagentReadPerm, subagentCanvasOnlyPerm := openCodeCanvasPermissions()
+	return []openCodeAgentSpec{
 		{
 			name:     "canvas-planner",
 			desc:     "Canvas blueprint & task card planner (spec, task, constraint nodes & deps).",

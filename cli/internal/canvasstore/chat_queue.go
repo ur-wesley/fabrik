@@ -16,8 +16,8 @@ type ChatQueueItem struct {
 	SessionID       string `json:"session_id"`
 	Body            string `json:"body"`
 	AttachmentsJSON string `json:"attachments_json"`
-	Position        int    `json:"position"`
 	CreatedAt       string `json:"created_at"`
+	Position        int    `json:"position"`
 }
 
 func chatQueueItemFromRow(row interface{ Scan(...any) error }) (ChatQueueItem, error) {

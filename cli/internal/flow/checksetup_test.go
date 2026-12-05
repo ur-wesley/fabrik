@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
@@ -24,7 +25,8 @@ func TestCheckSetupAcceptsTOMLConfig(t *testing.T) {
 	st, err := issuestore.Open(context.Background(), repo)
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".fabrik", "config.toml"), []byte("[sync]\nissues = true\n"), 0o644))
+	cfgPath := filepath.Join(repo, ".fabrik", "config.toml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("[sync]\nissues = true\n"), 0o644))
 	require.NoError(t, CheckSetup(repo))
 }
 

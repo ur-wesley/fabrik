@@ -298,7 +298,9 @@ func ReorderQueueJobs(ctx context.Context, boardID string, orderedIDs []string) 
 	now := nowRFC3339()
 	for i, jid := range trimmedIDs {
 		slot := assigned[i]
-		if _, execErr := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET wave = ?, step_index = ?, position = ?, updated_at = ? WHERE id = ?`,
+		if _, execErr := tx.ExecContext(ctx,
+			`UPDATE canvas_queue_jobs SET wave = ?, step_index = ?, `+
+				`position = ?, updated_at = ? WHERE id = ?`,
 			slot.wave, slot.stepIndex, slot.position, now, jid); execErr != nil {
 			return nil, execErr
 		}
@@ -399,7 +401,9 @@ func assignReorderSlots(
 	return trimmedIDs, assignedSlots, seen, nil
 }
 
-func ensureReorderRespectsDAG(boardJobs []QueueJob, trimmedIDs []string, assignedSlots []reorderSlot, _ map[string]bool) error {
+func ensureReorderRespectsDAG(
+	boardJobs []QueueJob, trimmedIDs []string, assignedSlots []reorderSlot, _ map[string]bool,
+) error {
 	slotMap := make(map[string]reorderSlot, len(boardJobs))
 	queuedJobs := make([]QueueJob, 0, len(boardJobs))
 	queuedByID := make(map[string]QueueJob, len(boardJobs))

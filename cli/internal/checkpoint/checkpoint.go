@@ -168,13 +168,13 @@ func RestorePaths(ctx context.Context, repo, sha string, paths []string) ([]stri
 
 	targets := paths
 	if targets == nil {
-		current, err := snapshotTree(ctx, root)
-		if err != nil {
-			return nil, err
+		current, serr := snapshotTree(ctx, root)
+		if serr != nil {
+			return nil, serr
 		}
-		changed, err := Changes(ctx, root, sha, current)
-		if err != nil {
-			return nil, err
+		changed, cerr := Changes(ctx, root, sha, current)
+		if cerr != nil {
+			return nil, cerr
 		}
 		targets = make([]string, 0, len(changed))
 		for _, file := range changed {
@@ -205,11 +205,11 @@ func RestorePaths(ctx context.Context, repo, sha string, paths []string) ([]stri
 			// A git failure is not a per-path judgement: stop and report what was restored.
 			return restored, err
 		}
-		switch {
-		case mode == gitlinkMode:
+		switch mode {
+		case gitlinkMode:
 			// An embedded repository is opaque: never delete or rewrite it.
 			skipped = append(skipped, fmt.Errorf("fabrik: checkpoint %s is an embedded repository, not restoring it", rel))
-		case mode == "":
+		case "":
 			// Absent from the snapshot, so the file was added after it: delete it.
 			if rerr := removeRestoredPath(root, rel); rerr != nil {
 				skipped = append(skipped, rerr)
@@ -323,12 +323,12 @@ func snapshotTree(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	if !seeded {
-		if _, err := gitOut(ctx, root, env, "read-tree", "HEAD"); err != nil {
-			return "", err
+		if _, rerr := gitOut(ctx, root, env, "read-tree", "HEAD"); rerr != nil {
+			return "", rerr
 		}
 	}
-	if _, err := gitOut(ctx, root, env, snapshotAddArgs(ctx, root)...); err != nil {
-		return "", err
+	if _, aerr := gitOut(ctx, root, env, snapshotAddArgs(ctx, root)...); aerr != nil {
+		return "", aerr
 	}
 	tree, err := gitOut(ctx, root, env, "write-tree")
 	if err != nil {
@@ -382,18 +382,26 @@ func seedIndex(ctx context.Context, root, dst string) (bool, error) {
 
 // copyFile copies src to dst, replacing dst.
 func copyFile(src, dst string) error {
+	//nolint:gosec // G304: src is the validated git index path inside the repository.
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = in.Close() }()
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			return
+		}
+	}()
 
+	//nolint:gosec // G304: dst is a temp index path created by this package.
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+		if cerr := out.Close(); cerr != nil {
+			return errors.Join(err, cerr)
+		}
 		return err
 	}
 	return out.Close()
@@ -469,14 +477,20 @@ func tempIndex() (string, func(), error) {
 	}
 	name := file.Name()
 	if cerr := file.Close(); cerr != nil {
-		_ = os.Remove(name)
+		if rerr := os.Remove(name); rerr != nil {
+			cerr = errors.Join(cerr, rerr)
+		}
 		return "", nil, fmt.Errorf("fabrik: checkpoint temp index: %w", cerr)
 	}
 	// Remove it so git writes a brand new index instead of parsing an empty file.
 	if rerr := os.Remove(name); rerr != nil {
 		return "", nil, fmt.Errorf("fabrik: checkpoint temp index: %w", rerr)
 	}
-	return name, func() { _ = os.Remove(name) }, nil
+	return name, func() {
+		if rerr := os.Remove(name); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return
+		}
+	}, nil
 }
 
 // identityEnv keeps checkpoint commits working without any user git config.

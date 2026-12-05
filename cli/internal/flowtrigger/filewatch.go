@@ -25,33 +25,35 @@ type FileWatchSpec struct {
 
 // FileWatchBatch reports coalesced file changes for a FileWatchSpec.
 type FileWatchBatch struct {
-	Spec  FileWatchSpec
 	Event string
 	Files []string
+	Spec  FileWatchSpec
 }
 
-var defaultIgnoredWatchDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"dist":         true,
-	"build":        true,
-	".fabrik":      true,
-	".next":        true,
-	".nuxt":        true,
-	".svelte-kit":  true,
-	"target":       true,
-	"vendor":       true,
-	".venv":        true,
-	"venv":         true,
-	"__pycache__":  true,
-	".cache":       true,
-	".turbo":       true,
-	"out":          true,
-	"bin":          true,
-	"obj":          true,
-	"coverage":     true,
-	".gradle":      true,
-	".worktrees":   true,
+func defaultIgnoredWatchDirs() map[string]bool {
+	return map[string]bool{
+		".git":         true,
+		"node_modules": true,
+		"dist":         true,
+		"build":        true,
+		".fabrik":      true,
+		".next":        true,
+		".nuxt":        true,
+		".svelte-kit":  true,
+		"target":       true,
+		"vendor":       true,
+		".venv":        true,
+		"venv":         true,
+		"__pycache__":  true,
+		".cache":       true,
+		".turbo":       true,
+		"out":          true,
+		"bin":          true,
+		"obj":          true,
+		"coverage":     true,
+		".gradle":      true,
+		".worktrees":   true,
+	}
 }
 
 type fileStatSnapshot struct {
@@ -62,18 +64,18 @@ type fileStatSnapshot struct {
 // Watcher polls watched repo trees every 1s using stdlib WalkDir and coalesces matching events.
 type Watcher struct {
 	onBatch   func(FileWatchBatch)
-	mu        sync.Mutex
-	specs     []FileWatchSpec
 	snapshots map[string]map[string]fileStatSnapshot // repoPath -> relSlashPath -> stat
 	pending   map[string]*pendingWatchBatch          // specKey -> pending batch
 	cancel    context.CancelFunc
+	specs     []FileWatchSpec
+	mu        sync.Mutex
 }
 
 type pendingWatchBatch struct {
-	spec  FileWatchSpec
-	event string
 	files map[string]bool
 	timer *time.Timer
+	event string
+	spec  FileWatchSpec
 }
 
 func NewWatcher(onBatch func(FileWatchBatch)) *Watcher {
@@ -263,14 +265,16 @@ func scanRepoSnapshot(repo string) map[string]fileStatSnapshot {
 	if err != nil || !info.IsDir() {
 		return out
 	}
+	ignored := defaultIgnoredWatchDirs()
 	// #nosec G122 -- WalkDir reads file metadata inside validated repo root while skipping default ignored dirs.
+	//nolint:errcheck // best-effort scan: walk errors are skipped per entry.
 	_ = filepath.WalkDir(repo, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil //nolint:nilerr // best-effort scan: skip unreadable entries.
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if path != repo && defaultIgnoredWatchDirs[name] {
+			if path != repo && ignored[name] {
 				return filepath.SkipDir
 			}
 			return nil

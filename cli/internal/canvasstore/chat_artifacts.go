@@ -14,20 +14,20 @@ import (
 // (session_id, path). Re-upserting the same path bumps Revision and refreshes
 // UpdatedAt without blanking fields the caller omitted.
 type ChatArtifact struct {
-	ID              string `json:"id"`
-	SessionID       string `json:"session_id"`
+	Path            string `json:"path"`
+	CreatedAt       string `json:"created_at"`
 	MessageID       string `json:"message_id"`
 	Kind            string `json:"kind"`
 	Title           string `json:"title"`
 	Summary         string `json:"summary"`
-	Path            string `json:"path"`
-	AbsPath         string `json:"abs_path"`
 	Scope           string `json:"scope"`
+	ID              string `json:"id"`
+	SessionID       string `json:"session_id"`
 	MimeType        string `json:"mime_type"`
-	RequestFeedback bool   `json:"request_feedback"`
-	Revision        int    `json:"revision"`
-	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	AbsPath         string `json:"abs_path"`
+	Revision        int    `json:"revision"`
+	RequestFeedback bool   `json:"request_feedback"`
 }
 
 // UpsertChatArtifactInput carries writable artifact fields. Scope defaults to

@@ -51,7 +51,7 @@ func stripJSONC(raw []byte) []byte {
 		}
 		if ch == '/' && i+1 < n && raw[i+1] == '*' {
 			i += 2
-			for i+1 < n && !(raw[i] == '*' && raw[i+1] == '/') {
+			for i+1 < n && (raw[i] != '*' || raw[i+1] != '/') {
 				if raw[i] == '\n' {
 					out = append(out, '\n')
 				}
@@ -89,7 +89,7 @@ func nextNonSpaceIsClosing(raw []byte, start int) bool {
 			}
 			if i+1 < len(raw) && raw[i+1] == '*' {
 				i += 2
-				for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
+				for i+1 < len(raw) && (raw[i] != '*' || raw[i+1] != '/') {
 					i++
 				}
 				i++

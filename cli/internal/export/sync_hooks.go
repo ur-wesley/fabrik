@@ -31,7 +31,7 @@ func InstallSyncHooks(ctx context.Context, repoRoot string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
 
@@ -102,12 +102,13 @@ func writeHookBlock(path, action string) error {
 		content += "\n"
 	}
 	content += buildHookBlock(action)
-	if err := os.WriteFile(filepath.Clean(path), []byte(content), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Clean(path), []byte(content), 0o600); err != nil {
 		return err
 	}
 	// os.WriteFile honours umask on Windows; Chmod keeps Unix hooks executable.
-	if cerr := os.Chmod(filepath.Clean(path), 0o755); cerr != nil && !errors.Is(cerr, fs.ErrInvalid) {
-		return cerr
+	chmodErr := os.Chmod(filepath.Clean(path), 0o700) //nolint:gosec // G302: git hooks must be executable
+	if chmodErr != nil && !errors.Is(chmodErr, fs.ErrInvalid) {
+		return chmodErr
 	}
 	return nil
 }
@@ -141,7 +142,7 @@ func stripHookBlock(path string) (bool, error) {
 		}
 		return true, nil
 	}
-	if err := os.WriteFile(filepath.Clean(path), []byte(stripped), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Clean(path), []byte(stripped), 0o600); err != nil {
 		return false, err
 	}
 	return true, nil

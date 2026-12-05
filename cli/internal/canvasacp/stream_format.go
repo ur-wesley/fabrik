@@ -215,7 +215,9 @@ func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.Ra
 		return truncateRunes(s, 200)
 	}
 	desc := getJSONString(input, "description")
-	path := getJSONString(input, "path", "filePath", "file_path", "Path", "file", "filename", "filepath", "TargetFile", "target_file", "target", "destination", "uri", "notebook")
+	path := getJSONString(input,
+		"path", "filePath", "file_path", "Path", "file", "filename", "filepath",
+		"TargetFile", "target_file", "target", "destination", "uri", "notebook")
 	pattern := getJSONString(input, "pattern", "query", "search", "term")
 	command := getJSONString(input, "command", "cmd", "script")
 	prompt := getJSONString(input, "prompt", "task", "goal", "objective")
@@ -264,7 +266,9 @@ func inputSummaryForDetail(input map[string]json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
 	}
-	if p := getJSONString(input, "path", "filePath", "file_path", "Path", "file", "filename", "filepath", "TargetFile", "target_file", "target", "destination", "uri"); p != "" {
+	if p := getJSONString(input,
+		"path", "filePath", "file_path", "Path", "file", "filename", "filepath",
+		"TargetFile", "target_file", "target", "destination", "uri"); p != "" {
 		if d := getJSONString(input, "description"); d != "" {
 			return truncateRunes(p+" · "+truncateRunes(d, 120), 300)
 		}
@@ -352,43 +356,46 @@ func extractToolWriteArtifact(tool string, input map[string]json.RawMessage) *Ar
 		metaRaw, ok = input["artifact_metadata"]
 	}
 	if ok && len(metaRaw) > 0 {
-		var meta map[string]json.RawMessage
-		if err := json.Unmarshal(metaRaw, &meta); err == nil && len(meta) > 0 {
-			if s := getJSONString(meta, "Summary", "summary"); s != "" {
-				ev.Summary = s
-			}
-			if t := getJSONString(meta, "Title", "title"); t != "" {
-				ev.Title = t
-			}
-			for _, k := range []string{"UserFacing", "user_facing"} {
-				if raw, ok := meta[k]; ok {
-					var b bool
-					if err := json.Unmarshal(raw, &b); err == nil && b {
-						ev.UserFacing = true
-						break
-					}
-					if s := strings.ToLower(strings.TrimSpace(string(raw))); s == `"true"` || s == "true" {
-						ev.UserFacing = true
-						break
-					}
-				}
-			}
-			for _, k := range []string{"RequestFeedback", "request_feedback"} {
-				if raw, ok := meta[k]; ok {
-					var b bool
-					if err := json.Unmarshal(raw, &b); err == nil && b {
-						ev.RequestFeedback = true
-						break
-					}
-					if s := strings.ToLower(strings.TrimSpace(string(raw))); s == `"true"` || s == "true" {
-						ev.RequestFeedback = true
-						break
-					}
-				}
-			}
-		}
+		applyArtifactMetadata(ev, metaRaw)
 	}
 	return ev
+}
+
+// applyArtifactMetadata copies Antigravity ArtifactMetadata fields onto ev.
+func applyArtifactMetadata(ev *ArtifactEvent, metaRaw json.RawMessage) {
+	var meta map[string]json.RawMessage
+	if err := json.Unmarshal(metaRaw, &meta); err != nil || len(meta) == 0 {
+		return
+	}
+	if s := getJSONString(meta, "Summary", "summary"); s != "" {
+		ev.Summary = s
+	}
+	if t := getJSONString(meta, "Title", "title"); t != "" {
+		ev.Title = t
+	}
+	ev.UserFacing = metaBool(meta, "UserFacing", "user_facing")
+	ev.RequestFeedback = metaBool(meta, "RequestFeedback", "request_feedback")
+}
+
+// metaBool reads the first truthy bool or "true" string under keys.
+func metaBool(meta map[string]json.RawMessage, keys ...string) bool {
+	for _, k := range keys {
+		raw, ok := meta[k]
+		if !ok {
+			continue
+		}
+		var b bool
+		if err := json.Unmarshal(raw, &b); err == nil {
+			if b {
+				return true
+			}
+			continue
+		}
+		if s := strings.ToLower(strings.TrimSpace(string(raw))); s == `"true"` || s == "true" {
+			return true
+		}
+	}
+	return false
 }
 
 // outputSnippetString truncates output text to ~1000 chars and strips

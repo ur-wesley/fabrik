@@ -7,22 +7,24 @@ import (
 
 // FabrikEvent represents an in-process or relayed Fabrik domain event (issues, canvas thoughts/decisions).
 type FabrikEvent struct {
-	Name      string         `json:"name"` // issue.created|issue.ready|issue.claimed|issue.closed|canvas.thought_created|canvas.decision_made
-	RepoPath  string         `json:"repo_path,omitempty"`
-	ProjectID string         `json:"project_id,omitempty"`
-	IssueID   string         `json:"issue_id,omitempty"`
-	IssueKind string         `json:"issue_kind,omitempty"`
-	BoardID   string         `json:"board_id,omitempty"`
-	ThoughtID string         `json:"thought_id,omitempty"`
-	Priority  int            `json:"priority,omitempty"`
-	Payload   map[string]any `json:"payload,omitempty"`
+	Payload map[string]any `json:"payload,omitempty"`
+	// Name is one of issue.created, issue.ready, issue.claimed, issue.closed,
+	// canvas.thought_created, canvas.decision_made.
+	Name      string `json:"name"`
+	RepoPath  string `json:"repo_path,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
+	IssueID   string `json:"issue_id,omitempty"`
+	IssueKind string `json:"issue_kind,omitempty"`
+	BoardID   string `json:"board_id,omitempty"`
+	ThoughtID string `json:"thought_id,omitempty"`
+	Priority  int    `json:"priority,omitempty"`
 }
 
 // EventBus fans out FabrikEvent notifications to active in-process subscribers.
 type EventBus struct {
-	mu   sync.RWMutex
-	next int
 	subs map[int]func(context.Context, FabrikEvent)
+	next int
+	mu   sync.RWMutex
 }
 
 //nolint:gochecknoglobals // shared process-wide event bus for Fabrik domain trigger emission.

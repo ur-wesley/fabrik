@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 )
 

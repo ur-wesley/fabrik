@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+
 	"github.com/ur-wesley/fabrik/cli/internal/listen"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )

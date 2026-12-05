@@ -27,19 +27,19 @@ type activeTurn struct {
 // OpenCodeAdapter is an ACPProvider that shells out to the opencode CLI.
 type OpenCodeAdapter struct {
 	runner       exec.Runner
-	sessions     map[string]SessionHandle
+	sessionWork  map[string]string
 	cancelled    map[string]bool
 	active       map[string]*activeTurn
 	runtime      map[string]runtimeSlot
 	servers      map[string]*openCodeServerClient
-	sessionWork  map[string]string
+	sessions     map[string]SessionHandle
 	sessionState map[string]openCodeSessionState
+	stopReaper   chan struct{}
 	opts         AdapterOptions
 	nextID       int
-	useServe     bool
-	stopReaper   chan struct{}
-	reaperTimer  bool
 	mu           sync.Mutex
+	useServe     bool
+	reaperTimer  bool
 }
 
 // NewOpenCodeAdapter builds an adapter around runner (OSRunner when nil).

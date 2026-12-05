@@ -19,6 +19,8 @@ import (
 )
 
 type TriggerLaunchRequest struct {
+	Inputs         map[string]any
+	TriggerPayload map[string]any
 	WorkflowID     string
 	WorkflowSlug   string
 	NodeID         string
@@ -27,8 +29,6 @@ type TriggerLaunchRequest struct {
 	TriggerRef     string
 	IssueID        string
 	BoardID        string
-	Inputs         map[string]any
-	TriggerPayload map[string]any
 	Depth          int
 	Sync           bool
 }
@@ -47,16 +47,18 @@ type ArmedTriggerInfo struct {
 }
 
 type TriggerStatus struct {
-	Running        bool               `json:"running"`
 	Host           string             `json:"host"`
-	Port           int                `json:"port"`
 	WebhookBaseURL string             `json:"webhook_base_url,omitempty"`
-	ArmedCount     int                `json:"armed_count"`
 	ArmedTriggers  []ArmedTriggerInfo `json:"armed_triggers"`
 	GitHooks       GitHooksStatus     `json:"git_hooks"`
+	Port           int                `json:"port"`
+	ArmedCount     int                `json:"armed_count"`
+	Running        bool               `json:"running"`
 }
 
 type cronArm struct {
+	nextFire     time.Time
+	loc          *time.Location
 	workflowID   string
 	workflowSlug string
 	workflowName string
@@ -64,10 +66,8 @@ type cronArm struct {
 	repoPath     string
 	expr         string
 	timezone     string
-	skipIfDirty  bool
 	spec         CronSpec
-	loc          *time.Location
-	nextFire     time.Time
+	skipIfDirty  bool
 }
 
 type gitHookArm struct {
@@ -90,40 +90,39 @@ type fabrikEventArm struct {
 	workflowName string
 	nodeID       string
 	repoPath     string
-	events       []string
 	issueKind    string
+	boardID      string
+	events       []string
 	maxPriority  int
 	hasMaxPrio   bool
-	boardID      string
 }
 
 type ManagerConfig struct {
-	Host        string
-	Port        int
-	DefaultRepo string
-	DaemonPath  string
 	Launcher    RunLauncher
 	OnEmit      func(event string, data any)
+	Host        string
+	DefaultRepo string
+	DaemonPath  string
+	Port        int
 }
 
 // Manager runs all armed local workflow triggers (cron, file watch, git hooks, webhooks, Fabrik events).
 type Manager struct {
-	cfg      ManagerConfig
-	watcher  *Watcher
-	ws       *webhookServer
-	busUnsub func()
-	cancel   context.CancelFunc
-
-	mu         sync.Mutex
-	running    bool
-	token      string
+	cfg        ManagerConfig
+	watcher    *Watcher
+	ws         *webhookServer
+	busUnsub   func()
+	cancel     context.CancelFunc
+	cooldowns  map[string]time.Time
 	daemonPath string
+	token      string
 	crons      []cronArm
 	gitHooks   []gitHookArm
 	webhooks   []WebhookSpec
 	fabEvents  []fabrikEventArm
 	armed      []ArmedTriggerInfo
-	cooldowns  map[string]time.Time
+	mu         sync.Mutex
+	running    bool
 }
 
 func NewManager(cfg ManagerConfig) *Manager {
@@ -150,7 +149,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ws, err := newWebhookServer(m, m.cfg.Port, token)
+	ws, err := newWebhookServer(ctx, m, m.cfg.Port, token)
 	if err != nil {
 		return err
 	}
@@ -167,11 +166,11 @@ func (m *Manager) Start(ctx context.Context) error {
 		Host:      m.cfg.Host,
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	_ = writeDaemonInfo(dPath, info)
+	_ = writeDaemonInfo(dPath, info) //nolint:errcheck // best-effort discovery file; daemon runs without it.
 
 	runCtx, cancel := context.WithCancel(ctx)
 	unsub := DefaultBus().Subscribe(func(eCtx context.Context, ev FabrikEvent) {
-		_ = m.DispatchFabrikEvent(eCtx, ev)
+		_ = m.DispatchFabrikEvent(eCtx, ev) //nolint:errcheck // bus callback has no error return; dispatch audits failures.
 	})
 
 	m.mu.Lock()
@@ -184,7 +183,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if err := m.Reload(runCtx); err != nil {
-		m.Stop()
+		m.Stop() //nolint:contextcheck // Stop bounds its own shutdown with a fresh timeout context.
 		return err
 	}
 	go m.cronLoop(runCtx)
@@ -227,9 +226,19 @@ func (m *Manager) Reload(ctx context.Context) error {
 	return m.loadDefinitions(ctx, true)
 }
 
-// LoadReadOnly inspects enabled workflows to populate trigger metadata without starting file watchers or emitting status.
+// LoadReadOnly inspects enabled workflows to populate trigger metadata without starting
+// file watchers or emitting status.
 func (m *Manager) LoadReadOnly(ctx context.Context) error {
 	return m.loadDefinitions(ctx, false)
+}
+
+type armedTriggers struct {
+	crons     []cronArm
+	gitHooks  []gitHookArm
+	webhooks  []WebhookSpec
+	fabEvents []fabrikEventArm
+	watches   []FileWatchSpec
+	armed     []ArmedTriggerInfo
 }
 
 func (m *Manager) loadDefinitions(ctx context.Context, startWatchers bool) error {
@@ -237,82 +246,94 @@ func (m *Manager) loadDefinitions(ctx context.Context, startWatchers bool) error
 	if err != nil {
 		return err
 	}
-	projects, _ := canvasstore.ListProjects(ctx)
-	projRepo := map[string]string{}
+	triggers := m.collectTriggers(ctx, wfs, projectRepoPaths(ctx))
+
+	m.mu.Lock()
+	m.crons = triggers.crons
+	m.gitHooks = triggers.gitHooks
+	m.webhooks = triggers.webhooks
+	m.fabEvents = triggers.fabEvents
+	m.armed = triggers.armed
+	ws := m.ws
+	m.mu.Unlock()
+
+	if ws != nil {
+		ws.setRoutes(triggers.webhooks)
+	}
+	if startWatchers {
+		m.watcher.Configure(ctx, triggers.watches)
+		m.emitStatus(ctx)
+	}
+	return nil
+}
+
+// projectRepoPaths maps project IDs to repo paths, tolerating a failed lookup.
+func projectRepoPaths(ctx context.Context) map[string]string {
+	projects, err := canvasstore.ListProjects(ctx)
+	if err != nil {
+		return map[string]string{}
+	}
+	projRepo := make(map[string]string, len(projects))
 	for _, p := range projects {
 		if p.RepoPath != nil && strings.TrimSpace(*p.RepoPath) != "" {
 			projRepo[p.ID] = strings.TrimSpace(*p.RepoPath)
 		}
 	}
+	return projRepo
+}
 
-	var (
-		crons     []cronArm
-		gitHooks  []gitHookArm
-		webhooks  []WebhookSpec
-		fabEvents []fabrikEventArm
-		watches   []FileWatchSpec
-		armed     []ArmedTriggerInfo
-	)
+func (m *Manager) collectTriggers(ctx context.Context, wfs []canvasstore.Workflow,
+	projRepo map[string]string) armedTriggers {
+	var triggers armedTriggers
 	now := time.Now()
 	for _, wf := range wfs {
 		var def flowcatalog.PresetDefinition
 		if json.Unmarshal([]byte(wf.DefinitionJSON), &def) != nil {
 			continue
 		}
-		repo := resolveWorkflowRepo(wf, projRepo, m.cfg.DefaultRepo)
+		repo := resolveWorkflowRepo(ctx, wf, projRepo, m.cfg.DefaultRepo)
 		for _, node := range def.Nodes {
 			if !strings.HasPrefix(strings.TrimSpace(node.Kind), "trigger.") {
 				continue
 			}
-			switch node.Kind {
-			case "trigger.schedule":
-				arm, info, ok := buildCronArm(wf, node, repo, now)
-				if ok {
-					crons = append(crons, arm)
-					armed = append(armed, info)
-				}
-			case "trigger.file_watch":
-				sp, info := buildWatchArm(wf, node, repo)
-				if sp.RepoPath != "" {
-					watches = append(watches, sp)
-					armed = append(armed, info)
-				}
-			case "trigger.git_hook", "trigger.git_diff":
-				arm, info := buildGitHookArm(wf, node, repo)
-				gitHooks = append(gitHooks, arm)
-				armed = append(armed, info)
-			case "trigger.webhook_event":
-				sp, info := buildWebhookArm(wf, node, repo)
-				webhooks = append(webhooks, sp)
-				armed = append(armed, info)
-			case "trigger.fabrik_event", "trigger.issue_ready", "trigger.canvas_thought":
-				arm, info := buildFabrikEventArm(wf, node, repo)
-				fabEvents = append(fabEvents, arm)
-				armed = append(armed, info)
-			}
+			triggers.armNode(wf, node, repo, now)
 		}
 	}
-
-	m.mu.Lock()
-	m.crons = crons
-	m.gitHooks = gitHooks
-	m.webhooks = webhooks
-	m.fabEvents = fabEvents
-	m.armed = armed
-	ws := m.ws
-	m.mu.Unlock()
-
-	if ws != nil {
-		ws.setRoutes(webhooks)
-	}
-	if startWatchers {
-		m.watcher.Configure(ctx, watches)
-		m.emitStatus(ctx)
-	}
-	return nil
+	return triggers
 }
 
-func resolveWorkflowRepo(wf canvasstore.Workflow, projRepo map[string]string, fallback string) string {
+func (a *armedTriggers) armNode(wf canvasstore.Workflow, node flowcatalog.PresetNode,
+	repo string, now time.Time) {
+	switch node.Kind {
+	case "trigger.schedule":
+		arm, info, ok := buildCronArm(wf, node, repo, now)
+		if ok {
+			a.crons = append(a.crons, arm)
+			a.armed = append(a.armed, info)
+		}
+	case "trigger.file_watch":
+		sp, info := buildWatchArm(wf, node, repo)
+		if sp.RepoPath != "" {
+			a.watches = append(a.watches, sp)
+			a.armed = append(a.armed, info)
+		}
+	case "trigger.git_hook", "trigger.git_diff":
+		arm, info := buildGitHookArm(wf, node, repo)
+		a.gitHooks = append(a.gitHooks, arm)
+		a.armed = append(a.armed, info)
+	case "trigger.webhook_event":
+		sp, info := buildWebhookArm(wf, node, repo)
+		a.webhooks = append(a.webhooks, sp)
+		a.armed = append(a.armed, info)
+	case "trigger.fabrik_event", "trigger.issue_ready", "trigger.canvas_thought":
+		arm, info := buildFabrikEventArm(wf, node, repo)
+		a.fabEvents = append(a.fabEvents, arm)
+		a.armed = append(a.armed, info)
+	}
+}
+
+func resolveWorkflowRepo(ctx context.Context, wf canvasstore.Workflow,
+	projRepo map[string]string, fallback string) string {
 	if wf.ProjectID != nil {
 		if rp, ok := projRepo[strings.TrimSpace(*wf.ProjectID)]; ok && rp != "" {
 			return rp
@@ -328,13 +349,14 @@ func resolveWorkflowRepo(wf canvasstore.Workflow, projRepo map[string]string, fa
 	if strings.TrimSpace(fallback) != "" {
 		return fallback
 	}
-	if root, ok := store.RepoRoot("."); ok {
+	if root, ok := store.RepoRootContext(ctx, "."); ok {
 		return root
 	}
 	return ""
 }
 
-func buildCronArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string, now time.Time) (cronArm, ArmedTriggerInfo, bool) {
+func buildCronArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string,
+	now time.Time) (cronArm, ArmedTriggerInfo, bool) {
 	expr := cfgStr(node.Config, "cron")
 	spec, err := ParseCron(expr)
 	if err != nil {
@@ -376,7 +398,8 @@ func buildCronArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo str
 	}, true
 }
 
-func buildWatchArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (FileWatchSpec, ArmedTriggerInfo) {
+func buildWatchArm(wf canvasstore.Workflow, node flowcatalog.PresetNode,
+	repo string) (FileWatchSpec, ArmedTriggerInfo) {
 	paths := cfgStrSlice(node.Config, "paths")
 	ignore := cfgStrSlice(node.Config, "ignore")
 	events := cfgStrSlice(node.Config, "events")
@@ -434,7 +457,8 @@ func buildGitHookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo 
 	}
 }
 
-func buildWebhookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (WebhookSpec, ArmedTriggerInfo) {
+func buildWebhookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode,
+	repo string) (WebhookSpec, ArmedTriggerInfo) {
 	p := normalizeWebhookPath(cfgStr(node.Config, "path"), wf.Slug)
 	methods := cfgStrSlice(node.Config, "methods")
 	return WebhookSpec{
@@ -456,7 +480,8 @@ func buildWebhookArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo 
 	}
 }
 
-func buildFabrikEventArm(wf canvasstore.Workflow, node flowcatalog.PresetNode, repo string) (fabrikEventArm, ArmedTriggerInfo) {
+func buildFabrikEventArm(wf canvasstore.Workflow, node flowcatalog.PresetNode,
+	repo string) (fabrikEventArm, ArmedTriggerInfo) {
 	events := cfgStrSlice(node.Config, "events")
 	if len(events) == 0 {
 		switch node.Kind {
@@ -604,7 +629,7 @@ func (m *Manager) tickCron(ctx context.Context, now time.Time) {
 				"trigger.schedule", c.expr, "skipped", "working tree is dirty (skip_if_dirty=true)", "", nil)
 			continue
 		}
-		_, _ = m.fireSpec(ctx, TriggerLaunchRequest{
+		_, _ = m.fireSpec(ctx, TriggerLaunchRequest{ //nolint:errcheck // fireSpec audits launch failures internally.
 			WorkflowID:   c.workflowID,
 			WorkflowSlug: c.workflowSlug,
 			NodeID:       c.nodeID,
@@ -621,7 +646,7 @@ func (m *Manager) tickCron(ctx context.Context, now time.Time) {
 
 func (m *Manager) handleWatchBatch(batch FileWatchBatch) {
 	ctx := context.Background()
-	_, _ = m.fireSpec(ctx, TriggerLaunchRequest{
+	_, _ = m.fireSpec(ctx, TriggerLaunchRequest{ //nolint:errcheck // fireSpec audits launch failures internally.
 		WorkflowID:   batch.Spec.WorkflowID,
 		WorkflowSlug: batch.Spec.WorkflowSlug,
 		NodeID:       batch.Spec.NodeID,
@@ -650,8 +675,14 @@ func (m *Manager) DispatchGitHook(ctx context.Context, repoPath, event string, a
 	}
 
 	gitCtx := CollectGitContext(ctx, repoPath, event, args)
-	branch, _ := gitCtx["branch"].(string)
-	files, _ := gitCtx["files"].([]string)
+	branch, ok := gitCtx["branch"].(string)
+	if !ok {
+		branch = ""
+	}
+	files, ok := gitCtx["files"].([]string)
+	if !ok {
+		files = nil
+	}
 	cleanRepo := cleanRepoKey(repoPath)
 
 	var res GitHookDispatchResult
@@ -662,7 +693,9 @@ func (m *Manager) DispatchGitHook(ctx context.Context, repoPath, event string, a
 		if cleanRepo != "" && arm.repoPath != "" && cleanRepoKey(arm.repoPath) != cleanRepo {
 			continue
 		}
-		if ok, reason := MatchBranchAndPaths(arm.branches, arm.branchesIgnore, arm.paths, arm.pathsIgnore, branch, files); !ok {
+		matched, reason := MatchBranchAndPaths(
+			arm.branches, arm.branchesIgnore, arm.paths, arm.pathsIgnore, branch, files)
+		if !matched {
 			m.recordAudit(ctx, arm.workflowID, arm.workflowSlug, repoPath,
 				"trigger.git_hook", event, "skipped", reason, "", gitCtx)
 			continue
@@ -724,7 +757,7 @@ func (m *Manager) DispatchFabrikEvent(ctx context.Context, ev FabrikEvent) error
 		if arm.boardID != "" && ev.BoardID != "" && arm.boardID != ev.BoardID {
 			continue
 		}
-		_, _ = m.fireSpec(ctx, TriggerLaunchRequest{
+		_, _ = m.fireSpec(ctx, TriggerLaunchRequest{ //nolint:errcheck // fireSpec audits launch failures internally.
 			WorkflowID:     arm.workflowID,
 			WorkflowSlug:   arm.workflowSlug,
 			NodeID:         arm.nodeID,
@@ -790,14 +823,15 @@ func (m *Manager) fireSpec(ctx context.Context, req TriggerLaunchRequest, eventN
 	return runID, runErr
 }
 
-func (m *Manager) recordAudit(ctx context.Context, wfID, wfSlug, repoPath, kind, eventName, outcome, reason, runID string,
-	payload map[string]any) {
+func (m *Manager) recordAudit(ctx context.Context, wfID, wfSlug, repoPath, kind, eventName,
+	outcome, reason, runID string, payload map[string]any) {
 	payloadJSON := "{}"
 	if len(payload) > 0 {
 		if b, err := json.Marshal(payload); err == nil {
 			payloadJSON = string(b)
 		}
 	}
+	//nolint:errcheck // audit writes are best-effort.
 	_, _ = canvasstore.RecordTriggerEvent(ctx, canvasstore.WorkflowTriggerEvent{
 		WorkflowID:   wfID,
 		WorkflowSlug: wfSlug,
@@ -850,7 +884,10 @@ func cfgStr(cfg map[string]any, key string) string {
 	if cfg == nil {
 		return ""
 	}
-	s, _ := cfg[key].(string)
+	s, ok := cfg[key].(string)
+	if !ok {
+		return ""
+	}
 	return strings.TrimSpace(s)
 }
 
@@ -858,7 +895,10 @@ func cfgBoolVal(cfg map[string]any, key string) bool {
 	if cfg == nil {
 		return false
 	}
-	b, _ := cfg[key].(bool)
+	b, ok := cfg[key].(bool)
+	if !ok {
+		return false
+	}
 	return b
 }
 

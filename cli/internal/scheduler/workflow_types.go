@@ -49,21 +49,21 @@ type SubagentRunner func(ctx context.Context, req SubagentRunRequest) (StepOutpu
 
 // WikiOpRequest passes configured Wiki UI options from fabrik.wiki_ops to a WikiRunner.
 type WikiOpRequest struct {
-	Op          string
-	RepoPath    string
-	OutDir      string
+	OnLog       func(stream, chunk string)
+	Model       string
 	SiteDir     string
 	Mode        string
 	Provider    string
-	Model       string
+	Op          string
 	Question    string
+	OutDir      string
+	RepoPath    string
+	Concurrency int
 	Fresh       bool
-	Replan      bool
-	Site        bool
 	RootLLMsTxt bool
 	FailIfStale bool
-	Concurrency int
-	OnLog       func(stream, chunk string)
+	Site        bool
+	Replan      bool
 }
 
 // WorkflowNotifyEvent carries desktop/UI notification info emitted by connector.notify.
@@ -79,17 +79,17 @@ type WorkflowNotifyEvent struct {
 // WorkflowRunOptions starts a workflow execution.
 type WorkflowRunOptions struct {
 	RTK            *connectors.ShellRTKOptions
-	RunID          string
-	RepoPath       string
-	IssueID        string
+	TriggerPayload map[string]any
+	Inputs         map[string]any
+	TriggerRef     string
 	TriggerKind    string
 	TriggerNodeID  string
-	TriggerRef     string
+	IssueID        string
 	ResumeNode     string
 	ResumePort     string
 	HumanChoice    string
-	Inputs         map[string]any
-	TriggerPayload map[string]any
+	RepoPath       string
+	RunID          string
 	Depth          int
 	DryRun         bool
 }

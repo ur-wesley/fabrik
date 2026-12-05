@@ -30,12 +30,14 @@ type ProjectIdentity struct {
 }
 
 type projectRegistryDocument struct {
-	Version  int               `json:"version"`
 	Projects []ProjectIdentity `json:"projects"`
+	Version  int               `json:"version"`
 }
 
 // ResolveProjectIdentity derives the canonical identity for repoRoot. It never
 // fails: missing git remotes simply yield an empty Remote.
+//
+//nolint:contextcheck // ctx is defaulted only when a caller passes nil.
 func ResolveProjectIdentity(ctx context.Context, repoRoot string) ProjectIdentity {
 	abs := strings.TrimSpace(repoRoot)
 	if abs == "" {
@@ -118,8 +120,8 @@ func NormalizeGitRemote(raw string) string {
 		if isValidRemoteHost(host) && !strings.ContainsAny(path, `\`) {
 			host = strings.ToLower(host)
 			path = trimGitSuffix(strings.Trim(path, "/"))
-			switch {
-			case path == "":
+			switch path {
+			case "":
 				return host
 			default:
 				return host + "/" + path
@@ -237,7 +239,7 @@ func normalizeProjectIdentity(identity ProjectIdentity) ProjectIdentity {
 
 func readProjectRegistry(path string) (projectRegistryDocument, error) {
 	doc := projectRegistryDocument{Version: projectRegistryVersion}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return doc, nil

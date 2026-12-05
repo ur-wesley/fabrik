@@ -127,7 +127,29 @@ func (e *WorkflowEngine) Run(ctx context.Context, def WorkflowDefinition, opts W
 }
 
 func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *workflowExecState {
-	nodes := make(map[string]flowcatalog.PresetNode, len(def.Nodes))
+	nodes, outs, forwardIn, edgeState := buildWorkflowGraph(def)
+	return &workflowExecState{
+		def:        def,
+		opts:       opts,
+		nodes:      nodes,
+		outs:       outs,
+		forwardIn:  forwardIn,
+		edgeState:  edgeState,
+		nodeDone:   make(map[string]bool, len(def.Nodes)),
+		vars:       buildWorkflowVars(def, opts),
+		attempts:   make(map[string]int),
+		activeRepo: strings.TrimSpace(opts.RepoPath),
+	}
+}
+
+// buildWorkflowGraph indexes nodes and edges, separating forward from retry edges.
+func buildWorkflowGraph(def WorkflowDefinition) (
+	nodes map[string]flowcatalog.PresetNode,
+	outs map[string][]edgeOut,
+	forwardIn map[string][]edgeOut,
+	edgeState map[string]int,
+) {
+	nodes = make(map[string]flowcatalog.PresetNode, len(def.Nodes))
 	for _, n := range def.Nodes {
 		nodes[n.ID] = n
 	}
@@ -139,10 +161,9 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 		nonLoopAdj[ed.From] = append(nonLoopAdj[ed.From], ed.To)
 	}
 
-	outs := make(map[string][]edgeOut)
-	forwardIn := make(map[string][]edgeOut)
-	edgeState := make(map[string]int)
-	retryEdgeIDs := make(map[string]bool)
+	outs = make(map[string][]edgeOut)
+	forwardIn = make(map[string][]edgeOut)
+	edgeState = make(map[string]int)
 	allInCount := make(map[string]int)
 	nonRetryInCount := make(map[string]int)
 
@@ -159,9 +180,7 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 		}
 		allInCount[ed.To]++
 		isRetry := (ed.FromPort == "fail" || ed.FromPort == "review") && canReach(nonLoopAdj, ed.To, ed.From)
-		if isRetry {
-			retryEdgeIDs[eid] = true
-		} else {
+		if !isRetry {
 			nonRetryInCount[ed.To]++
 		}
 		eo := edgeOut{
@@ -195,7 +214,11 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 			edgeState[eo.id] = 0
 		}
 	}
+	return nodes, outs, forwardIn, edgeState
+}
 
+// buildWorkflowVars marshals run, env, inputs and trigger data into the run var table.
+func buildWorkflowVars(def WorkflowDefinition, opts WorkflowRunOptions) map[string]json.RawMessage {
 	vars := map[string]json.RawMessage{}
 	if b, merr := json.Marshal(map[string]string{
 		"id":            opts.RunID,
@@ -208,8 +231,7 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 			vars["env"] = b
 		}
 	}
-	inputsMap := collectWorkflowInputs(def, opts.Inputs)
-	if len(inputsMap) > 0 {
+	if inputsMap := collectWorkflowInputs(def, opts.Inputs); len(inputsMap) > 0 {
 		if b, merr := json.Marshal(inputsMap); merr == nil {
 			vars["inputs"] = b
 		}
@@ -242,19 +264,7 @@ func newWorkflowExecState(def WorkflowDefinition, opts WorkflowRunOptions) *work
 			vars["trigger"] = b
 		}
 	}
-
-	return &workflowExecState{
-		def:        def,
-		opts:       opts,
-		nodes:      nodes,
-		outs:       outs,
-		forwardIn:  forwardIn,
-		edgeState:  edgeState,
-		nodeDone:   make(map[string]bool, len(def.Nodes)),
-		vars:       vars,
-		attempts:   make(map[string]int),
-		activeRepo: repo,
-	}
+	return vars
 }
 
 func canReach(adj map[string][]string, start, target string) bool {
@@ -420,32 +430,12 @@ func allParallelLane(nodes []flowcatalog.PresetNode) bool {
 
 func (e *WorkflowEngine) executeSingleNode(ctx context.Context, st *workflowExecState,
 	node flowcatalog.PresetNode) error {
-	if !strings.HasPrefix(strings.TrimSpace(node.Kind), "trigger.") && strings.TrimSpace(node.If) != "" {
-		st.mu.Lock()
-		varsSnap := copyVarsMap(st.vars)
-		hasFailed := st.terminalErr != nil
-		st.mu.Unlock()
-		ok, ifErr := EvaluateIf(node.If, varsSnap, hasFailed)
-		if ifErr != nil {
-			return ifErr
-		}
-		if !ok {
-			st.mu.Lock()
-			st.nodeDone[node.ID] = true
-			out := StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusSkipped, Stdout: "Skipped by condition: " + node.If}
-			if b, merr := json.Marshal(out); merr == nil {
-				st.vars["steps."+node.ID] = b
-			}
-			st.resolveOutgoingLocked(node.ID, "__skip__")
-			st.mu.Unlock()
-			if e.Emit != nil {
-				e.Emit(WorkflowEvent{
-					RunID: st.opts.RunID, NodeID: node.ID, NodeKind: node.Kind,
-					Title: node.Title, Status: StepStatusSkipped, Output: out,
-				})
-			}
-			return nil
-		}
+	skipped, err := e.maybeSkipByCondition(st, node)
+	if err != nil {
+		return err
+	}
+	if skipped {
+		return nil
 	}
 	attempt := st.nextAttempt(node.ID)
 	nodeCtx := ctx
@@ -494,6 +484,43 @@ func (e *WorkflowEngine) executeSingleNode(ctx context.Context, st *workflowExec
 	st.resolveOutgoingLocked(node.ID, port)
 	st.mu.Unlock()
 	return nil
+}
+
+// maybeSkipByCondition evaluates node.If and, when false, marks the node skipped
+// and routes the __skip__ port. It reports whether the node was skipped.
+func (e *WorkflowEngine) maybeSkipByCondition(st *workflowExecState, node flowcatalog.PresetNode) (bool, error) {
+	if strings.HasPrefix(strings.TrimSpace(node.Kind), "trigger.") || strings.TrimSpace(node.If) == "" {
+		return false, nil
+	}
+	st.mu.Lock()
+	varsSnap := copyVarsMap(st.vars)
+	hasFailed := st.terminalErr != nil
+	st.mu.Unlock()
+	ok, err := EvaluateIf(node.If, varsSnap, hasFailed)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		return false, nil
+	}
+	st.mu.Lock()
+	st.nodeDone[node.ID] = true
+	out := StepOutput{
+		NodeID: node.ID, Kind: node.Kind, Status: StepStatusSkipped,
+		Stdout: "Skipped by condition: " + node.If,
+	}
+	if b, merr := json.Marshal(out); merr == nil {
+		st.vars["steps."+node.ID] = b
+	}
+	st.resolveOutgoingLocked(node.ID, "__skip__")
+	st.mu.Unlock()
+	if e.Emit != nil {
+		e.Emit(WorkflowEvent{
+			RunID: st.opts.RunID, NodeID: node.ID, NodeKind: node.Kind,
+			Title: node.Title, Status: StepStatusSkipped, Output: out,
+		})
+	}
+	return true, nil
 }
 
 // routeNodeFailure handles retry chains and terminal fail branches for a failed node.
@@ -821,31 +848,12 @@ func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, 
 		}, "__skip__", nil
 	}
 	issueID := strings.TrimSpace(opts.IssueID)
-	if (kind == "trigger.issue_ready" || kind == "trigger.fabrik_event") && issueID == "" && strings.TrimSpace(opts.RepoPath) != "" {
-		if kind == "trigger.issue_ready" {
-			db, err := issuestore.Open(ctx, opts.RepoPath)
-			if err != nil {
-				return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: err.Error()}, "", err
-			}
-			ready, rerr := db.Ready(ctx)
-			closeQuiet(db)
-			if rerr != nil {
-				return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: rerr.Error()}, "", rerr
-			}
-			if len(ready) == 0 {
-				err := errors.New("fabrik: no ready issues found (select an issue or create one first)")
-				return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: err.Error()}, "", err
-			}
-			issueID = ready[0].ID
-			ib, merr := json.Marshal(map[string]string{"id": issueID})
-			if merr != nil {
-				return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: merr.Error()}, "", merr
-			}
-			st.mu.Lock()
-			st.opts.IssueID = issueID
-			st.vars["trigger.issue"] = ib
-			st.mu.Unlock()
+	if kind == "trigger.issue_ready" && issueID == "" && strings.TrimSpace(opts.RepoPath) != "" {
+		resolved, rerr := resolveReadyIssue(ctx, st, opts.RepoPath)
+		if rerr != nil {
+			return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusFailed, Error: rerr.Error()}, "", rerr
 		}
+		issueID = resolved
 	}
 	payloadData := map[string]any{
 		"repo_path": opts.RepoPath,
@@ -870,6 +878,32 @@ func (e *WorkflowEngine) runTrigger(ctx context.Context, st *workflowExecState, 
 		stdout += fmt.Sprintf(" (issue %s)", issueID)
 	}
 	return StepOutput{NodeID: node.ID, Kind: kind, Status: StepStatusPassed, Payload: payload, Stdout: stdout}, "out", nil
+}
+
+// resolveReadyIssue picks the first ready issue and records it on the run state.
+func resolveReadyIssue(ctx context.Context, st *workflowExecState, repoPath string) (string, error) {
+	db, err := issuestore.Open(ctx, repoPath)
+	if err != nil {
+		return "", err
+	}
+	ready, rerr := db.Ready(ctx)
+	closeQuiet(db)
+	if rerr != nil {
+		return "", rerr
+	}
+	if len(ready) == 0 {
+		return "", errors.New("fabrik: no ready issues found (select an issue or create one first)")
+	}
+	issueID := ready[0].ID
+	ib, merr := json.Marshal(map[string]string{"id": issueID})
+	if merr != nil {
+		return "", merr
+	}
+	st.mu.Lock()
+	st.opts.IssueID = issueID
+	st.vars["trigger.issue"] = ib
+	st.mu.Unlock()
+	return issueID, nil
 }
 
 func (e *WorkflowEngine) runSubagent(ctx context.Context, node flowcatalog.PresetNode, vars map[string]json.RawMessage,
@@ -1019,55 +1053,11 @@ func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.Preset
 		return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusFailed, Error: "repo_path required"},
 			"", fmt.Errorf("wiki_ops: repo_path required")
 	}
-	flat := FlattenVars(vars)
-	op := strings.ToLower(strings.TrimSpace(connectors.Interpolate(configString(node.Config, "op"), flat)))
-	if op == "" {
-		op = "build"
-	}
-	outDir := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "out_dir"), flat))
-	siteDir := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "site_dir"), flat))
-	mode := strings.ToLower(strings.TrimSpace(connectors.Interpolate(configString(node.Config, "mode"), flat)))
-	provider := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "provider"), flat))
-	model := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "model"), flat))
-	question := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "question"), flat))
-	site := true
-	if rawSite, ok := node.Config["site"].(bool); ok {
-		site = rawSite
-	}
-	req := WikiOpRequest{
-		Op:          op,
-		RepoPath:    repo,
-		OutDir:      outDir,
-		SiteDir:     siteDir,
-		Mode:        mode,
-		Provider:    provider,
-		Model:       model,
-		Question:    question,
-		Fresh:       configBool(node.Config, "fresh"),
-		Replan:      configBool(node.Config, "replan"),
-		Site:        site,
-		RootLLMsTxt: configBool(node.Config, "root_llms_txt"),
-		FailIfStale: configBool(node.Config, "fail_if_stale"),
-		Concurrency: configInt(node.Config, "concurrency", 0),
-		OnLog:       e.stepLogEmitter(node.ID, opts),
-	}
+	req := e.buildWikiOpRequest(node, opts, vars, repo)
+	op, outDir, siteDir := req.Op, req.OutDir, req.SiteDir
+	mode, provider, model := req.Mode, req.Provider, req.Model
 	if e.WikiRunner != nil {
-		out, err := e.WikiRunner(ctx, req)
-		if out.NodeID == "" {
-			out.NodeID = node.ID
-		}
-		if out.Kind == "" {
-			out.Kind = node.Kind
-		}
-		if err != nil {
-			out.Status = StepStatusFailed
-			if out.Error == "" {
-				out.Error = err.Error()
-			}
-			return out, "", err
-		}
-		out.Status = StepStatusPassed
-		return out, "out", nil
+		return e.runWikiRunner(ctx, node, req)
 	}
 	switch op {
 	case "status":
@@ -1132,6 +1122,64 @@ func (e *WorkflowEngine) runWikiOps(ctx context.Context, node flowcatalog.Preset
 				res.ModeUsed, res.PagesTotal, res.PagesWritten, res.IndexedChunks),
 		}, "out", nil
 	}
+}
+
+// buildWikiOpRequest interpolates node config into a WikiOpRequest for the runner.
+func (e *WorkflowEngine) buildWikiOpRequest(
+	node flowcatalog.PresetNode, opts WorkflowRunOptions,
+	vars map[string]json.RawMessage, repo string,
+) WikiOpRequest {
+	flat := FlattenVars(vars)
+	interp := func(key string) string {
+		return strings.TrimSpace(connectors.Interpolate(configString(node.Config, key), flat))
+	}
+	op := strings.ToLower(interp("op"))
+	if op == "" {
+		op = "build"
+	}
+	site := true
+	if rawSite, ok := node.Config["site"].(bool); ok {
+		site = rawSite
+	}
+	return WikiOpRequest{
+		Op:          op,
+		RepoPath:    repo,
+		OutDir:      interp("out_dir"),
+		SiteDir:     interp("site_dir"),
+		Mode:        strings.ToLower(interp("mode")),
+		Provider:    interp("provider"),
+		Model:       interp("model"),
+		Question:    interp("question"),
+		Fresh:       configBool(node.Config, "fresh"),
+		Replan:      configBool(node.Config, "replan"),
+		Site:        site,
+		RootLLMsTxt: configBool(node.Config, "root_llms_txt"),
+		FailIfStale: configBool(node.Config, "fail_if_stale"),
+		Concurrency: configInt(node.Config, "concurrency", 0),
+		OnLog:       e.stepLogEmitter(node.ID, opts),
+	}
+}
+
+// runWikiRunner delegates a wiki_op to the configured WikiRunner and normalizes its output.
+func (e *WorkflowEngine) runWikiRunner(
+	ctx context.Context, node flowcatalog.PresetNode, req WikiOpRequest,
+) (StepOutput, string, error) {
+	out, err := e.WikiRunner(ctx, req)
+	if out.NodeID == "" {
+		out.NodeID = node.ID
+	}
+	if out.Kind == "" {
+		out.Kind = node.Kind
+	}
+	if err != nil {
+		out.Status = StepStatusFailed
+		if out.Error == "" {
+			out.Error = err.Error()
+		}
+		return out, "", err
+	}
+	out.Status = StepStatusPassed
+	return out, "out", nil
 }
 
 func (e *WorkflowEngine) runMemoryOps(ctx context.Context, node flowcatalog.PresetNode,
@@ -1303,93 +1351,46 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, st *workflowExecState,
 	if issueID == "" {
 		issueID = strings.TrimSpace(opts.IssueID)
 	}
-	var payloadObj any = map[string]string{"op": op, "issue_id": issueID}
+	var payloadObj any
 	stdout := fmt.Sprintf("Issue %s: %s", issueID, op)
+	needsIssue := op == "claim" || op == "unclaim" || op == "close" || op == "note"
+	if needsIssue && issueID == "" {
+		return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
+	}
 	switch op {
-	case "claim":
-		if issueID == "" {
-			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
+	case "claim", "unclaim":
+		res, oerr := issueOpClaim(ctx, db, issueID, op, configBool(node.Config, "force"))
+		if oerr != nil {
+			return StepOutput{}, "", oerr
 		}
-		iss, cerr := db.Claim(ctx, issueID, "workflow")
-		if cerr != nil {
-			return StepOutput{}, "", cerr
-		}
-		payloadObj = iss
-	case "unclaim":
-		if issueID == "" {
-			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
-		}
-		iss, uerr := db.Unclaim(ctx, issueID, "workflow", configBool(node.Config, "force"))
-		if uerr != nil {
-			return StepOutput{}, "", uerr
-		}
-		payloadObj = iss
+		payloadObj = res
 	case "close":
-		if issueID == "" {
-			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
-		}
-		reason := connectors.Interpolate(configString(node.Config, "reason"), flat)
-		res, cerr := db.CloseIssueBy(ctx, issueID, reason, "workflow", configBool(node.Config, "force"))
-		if cerr != nil {
-			return StepOutput{}, "", cerr
+		res, oerr := issueOpClose(ctx, db, node, flat, issueID)
+		if oerr != nil {
+			return StepOutput{}, "", oerr
 		}
 		payloadObj = res
 	case "note":
-		if issueID == "" {
-			return StepOutput{}, "", fmt.Errorf("fabrik: issue_id required")
+		res, oerr := issueOpNote(ctx, db, node, flat, issueID, opts.RunID)
+		if oerr != nil {
+			return StepOutput{}, "", oerr
 		}
-		reason := connectors.Interpolate(configString(node.Config, "reason"), flat)
-		if strings.TrimSpace(reason) == "" {
-			reason = "Updated by Flow " + opts.RunID
-		}
-		note, nerr := db.Note(ctx, issueID, reason)
-		if nerr != nil {
-			return StepOutput{}, "", nerr
-		}
-		payloadObj = note
+		payloadObj = res
 	case "create":
-		prio := configInt(node.Config, "priority", 2)
-		in := issuestore.CreateInput{
-			Priority:   &prio,
-			Title:      strings.TrimSpace(connectors.Interpolate(configString(node.Config, "title"), flat)),
-			Body:       connectors.Interpolate(configString(node.Config, "body"), flat),
-			Acceptance: connectors.Interpolate(configString(node.Config, "acceptance"), flat),
-			Kind:       strings.TrimSpace(configString(node.Config, "kind")),
-			Labels:     configStringSlice(node.Config, "labels"),
-			Reporter:   "workflow",
+		res, out, oerr := e.issueOpCreate(ctx, st, node, flat, db)
+		if oerr != nil {
+			return StepOutput{}, "", oerr
 		}
-		created, cerr := db.Create(ctx, in)
-		if cerr != nil {
-			return StepOutput{}, "", cerr
-		}
-		if st != nil {
-			st.mu.Lock()
-			if strings.TrimSpace(st.opts.IssueID) == "" {
-				st.opts.IssueID = created.ID
-				st.vars["trigger.issue"] = marshalPayload(map[string]string{"id": created.ID})
-			}
-			st.mu.Unlock()
-		}
-		payloadObj = created
-		stdout = fmt.Sprintf("Created issue %s: %s", created.ID, created.Title)
+		payloadObj, stdout = res, out
 	case "dep":
 		if issueID == "" {
 			return StepOutput{}, "", fmt.Errorf("fabrik: blocked issue_id required")
 		}
-		blockerID := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "blocker_id"), flat))
-		if blockerID == "" {
-			return StepOutput{}, "", fmt.Errorf("fabrik: blocker_id required")
+		res, out, oerr := issueOpDep(ctx, db, node, flat, issueID)
+		if oerr != nil {
+			return StepOutput{}, "", oerr
 		}
-		depKind := strings.TrimSpace(configString(node.Config, "dep_kind"))
-		if depKind == "" {
-			depKind = "blocks"
-		}
-		depRes, derr := db.Dep(ctx, issueID, blockerID, depKind)
-		if derr != nil {
-			return StepOutput{}, "", derr
-		}
-		payloadObj = depRes
-		stdout = fmt.Sprintf("Linked %s <- %s (%s)", issueID, blockerID, depKind)
+		payloadObj, stdout = res, out
 	default:
 		return StepOutput{}, "", fmt.Errorf("fabrik: unsupported issue op %q", op)
 	}
@@ -1397,6 +1398,103 @@ func (e *WorkflowEngine) runIssueOps(ctx context.Context, st *workflowExecState,
 	return StepOutput{NodeID: node.ID, Kind: node.Kind, Status: StepStatusPassed, Payload: payload,
 		Stdout: stdout,
 	}, "out", nil
+}
+
+// issueOpClaim claims or unclaims issueID on behalf of the workflow.
+func issueOpClaim(
+	ctx context.Context, db *issuestore.Store, issueID, op string, force bool,
+) (any, error) {
+	if op == "unclaim" {
+		iss, err := db.Unclaim(ctx, issueID, "workflow", force)
+		if err != nil {
+			return nil, err
+		}
+		return iss, nil
+	}
+	iss, err := db.Claim(ctx, issueID, "workflow")
+	if err != nil {
+		return nil, err
+	}
+	return iss, nil
+}
+
+// issueOpClose closes issueID using the node's reason and force config.
+func issueOpClose(
+	ctx context.Context, db *issuestore.Store, node flowcatalog.PresetNode,
+	flat map[string]string, issueID string,
+) (any, error) {
+	reason := connectors.Interpolate(configString(node.Config, "reason"), flat)
+	res, err := db.CloseIssueBy(ctx, issueID, reason, "workflow", configBool(node.Config, "force"))
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// issueOpNote appends a note to issueID, defaulting to the run id as reason.
+func issueOpNote(
+	ctx context.Context, db *issuestore.Store, node flowcatalog.PresetNode,
+	flat map[string]string, issueID, runID string,
+) (any, error) {
+	reason := connectors.Interpolate(configString(node.Config, "reason"), flat)
+	if strings.TrimSpace(reason) == "" {
+		reason = "Updated by Flow " + runID
+	}
+	note, err := db.Note(ctx, issueID, reason)
+	if err != nil {
+		return nil, err
+	}
+	return note, nil
+}
+
+// issueOpDep links issueID to its configured blocker.
+func issueOpDep(
+	ctx context.Context, db *issuestore.Store, node flowcatalog.PresetNode,
+	flat map[string]string, issueID string,
+) (any, string, error) {
+	blockerID := strings.TrimSpace(connectors.Interpolate(configString(node.Config, "blocker_id"), flat))
+	if blockerID == "" {
+		return nil, "", fmt.Errorf("fabrik: blocker_id required")
+	}
+	depKind := strings.TrimSpace(configString(node.Config, "dep_kind"))
+	if depKind == "" {
+		depKind = "blocks"
+	}
+	res, err := db.Dep(ctx, issueID, blockerID, depKind)
+	if err != nil {
+		return nil, "", err
+	}
+	return res, fmt.Sprintf("Linked %s <- %s (%s)", issueID, blockerID, depKind), nil
+}
+
+// issueOpCreate creates an issue from node config and records it on the run state.
+func (e *WorkflowEngine) issueOpCreate(
+	ctx context.Context, st *workflowExecState, node flowcatalog.PresetNode,
+	flat map[string]string, db *issuestore.Store,
+) (any, string, error) {
+	prio := configInt(node.Config, "priority", 2)
+	in := issuestore.CreateInput{
+		Priority:   &prio,
+		Title:      strings.TrimSpace(connectors.Interpolate(configString(node.Config, "title"), flat)),
+		Body:       connectors.Interpolate(configString(node.Config, "body"), flat),
+		Acceptance: connectors.Interpolate(configString(node.Config, "acceptance"), flat),
+		Kind:       strings.TrimSpace(configString(node.Config, "kind")),
+		Labels:     configStringSlice(node.Config, "labels"),
+		Reporter:   "workflow",
+	}
+	created, err := db.Create(ctx, in)
+	if err != nil {
+		return nil, "", err
+	}
+	if st != nil {
+		st.mu.Lock()
+		if strings.TrimSpace(st.opts.IssueID) == "" {
+			st.opts.IssueID = created.ID
+			st.vars["trigger.issue"] = marshalPayload(map[string]string{"id": created.ID})
+		}
+		st.mu.Unlock()
+	}
+	return created, fmt.Sprintf("Created issue %s: %s", created.ID, created.Title), nil
 }
 
 func (e *WorkflowEngine) runQualityGate(ctx context.Context,
@@ -1898,14 +1996,6 @@ func (e *WorkflowEngine) runNotify(ctx context.Context, node flowcatalog.PresetN
 		Payload: payload,
 		Stdout:  fmt.Sprintf("%s: %s", title, message),
 	}, "out", nil
-}
-
-func flatVars(nested map[string]string) map[string]string {
-	out := map[string]string{}
-	for k, v := range nested {
-		out[k] = v
-	}
-	return out
 }
 
 func configInt(cfg map[string]any, key string, fallback int) int {

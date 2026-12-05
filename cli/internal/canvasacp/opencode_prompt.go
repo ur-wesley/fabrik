@@ -59,7 +59,9 @@ func resolveOpenCodeAgent(agent, accessMode string) string {
 	default:
 		resolved = "general"
 	}
-	if am == "read-only" && (resolved == "general" || resolved == "canvas" || resolved == "build" || resolved == "queue-build" || resolved == "orchestrator") {
+	if am == "read-only" &&
+		(resolved == "general" || resolved == "canvas" || resolved == "build" ||
+			resolved == "queue-build" || resolved == "orchestrator") {
 		return "discuss"
 	}
 	return resolved

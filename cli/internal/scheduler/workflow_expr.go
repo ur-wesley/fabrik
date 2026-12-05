@@ -119,8 +119,8 @@ const (
 )
 
 type exprToken struct {
-	kind exprTokenKind
 	lit  string
+	kind exprTokenKind
 }
 
 func tokenizeExpr(s string) ([]exprToken, error) {
@@ -131,76 +131,101 @@ func tokenizeExpr(s string) ([]exprToken, error) {
 			i++
 			continue
 		}
-		switch {
-		case ch == '(':
+		switch ch {
+		case '(':
 			out = append(out, exprToken{kind: tokLParen, lit: "("})
 			i++
-		case ch == ')':
+		case ')':
 			out = append(out, exprToken{kind: tokRParen, lit: ")"})
 			i++
-		case ch == ',':
+		case ',':
 			out = append(out, exprToken{kind: tokComma, lit: ","})
 			i++
-		case i+1 < len(s) && s[i:i+2] == "&&":
-			out = append(out, exprToken{kind: tokAnd, lit: "&&"})
-			i += 2
-		case i+1 < len(s) && s[i:i+2] == "||":
-			out = append(out, exprToken{kind: tokOr, lit: "||"})
-			i += 2
-		case i+1 < len(s) && s[i:i+2] == "==":
-			out = append(out, exprToken{kind: tokEq, lit: "=="})
-			i += 2
-		case i+1 < len(s) && s[i:i+2] == "!=":
-			out = append(out, exprToken{kind: tokNeq, lit: "!="})
-			i += 2
-		case ch == '!':
-			out = append(out, exprToken{kind: tokBang, lit: "!"})
-			i++
-		case ch == '\'' || ch == '"':
-			quote := ch
-			i++
-			var buf strings.Builder
-			closed := false
-			for i < len(s) {
-				if s[i] == '\\' && i+1 < len(s) {
-					buf.WriteByte(s[i+1])
-					i += 2
-					continue
-				}
-				if s[i] == quote {
-					closed = true
-					i++
-					break
-				}
-				buf.WriteByte(s[i])
-				i++
+		case '&', '|', '=', '!':
+			tok, next, err := scanOperator(s, i)
+			if err != nil {
+				return nil, err
 			}
-			if !closed {
-				return nil, fmt.Errorf("unterminated string literal in condition")
+			out = append(out, tok)
+			i = next
+		case '\'', '"':
+			tok, next, err := scanStringLiteral(s, i)
+			if err != nil {
+				return nil, err
 			}
-			out = append(out, exprToken{kind: tokString, lit: buf.String()})
+			out = append(out, tok)
+			i = next
 		default:
-			start := i
-			for i < len(s) {
-				c := s[i]
-				if unicode.IsSpace(rune(c)) || c == '(' || c == ')' || c == ',' || c == '!' || c == '=' || c == '&' || c == '|' {
-					break
-				}
-				i++
+			tok, next, err := scanBareIdent(s, i)
+			if err != nil {
+				return nil, err
 			}
-			if i == start {
-				return nil, fmt.Errorf("unexpected character %q in condition", ch)
-			}
-			out = append(out, exprToken{kind: tokIdent, lit: s[start:i]})
+			out = append(out, tok)
+			i = next
 		}
 	}
 	return out, nil
 }
 
+// scanOperator tokenizes a two-character operator or a lone '!' at position i.
+func scanOperator(s string, i int) (exprToken, int, error) {
+	if i+1 < len(s) {
+		switch s[i : i+2] {
+		case "&&":
+			return exprToken{kind: tokAnd, lit: "&&"}, i + 2, nil
+		case "||":
+			return exprToken{kind: tokOr, lit: "||"}, i + 2, nil
+		case "==":
+			return exprToken{kind: tokEq, lit: "=="}, i + 2, nil
+		case "!=":
+			return exprToken{kind: tokNeq, lit: "!="}, i + 2, nil
+		}
+	}
+	if s[i] == '!' {
+		return exprToken{kind: tokBang, lit: "!"}, i + 1, nil
+	}
+	return exprToken{}, 0, fmt.Errorf("unexpected character %q in condition", s[i])
+}
+
+// scanStringLiteral reads a single- or double-quoted string literal starting at start.
+func scanStringLiteral(s string, start int) (exprToken, int, error) {
+	quote := s[start]
+	i := start + 1
+	var buf strings.Builder
+	for i < len(s) {
+		if s[i] == '\\' && i+1 < len(s) {
+			buf.WriteByte(s[i+1])
+			i += 2
+			continue
+		}
+		if s[i] == quote {
+			return exprToken{kind: tokString, lit: buf.String()}, i + 1, nil
+		}
+		buf.WriteByte(s[i])
+		i++
+	}
+	return exprToken{}, 0, fmt.Errorf("unterminated string literal in condition")
+}
+
+// scanBareIdent reads a bare identifier starting at start until a delimiter.
+func scanBareIdent(s string, start int) (exprToken, int, error) {
+	i := start
+	for i < len(s) {
+		if unicode.IsSpace(rune(s[i])) || strings.ContainsRune("(),!=&|", rune(s[i])) {
+			break
+		}
+		i++
+	}
+	if i == start {
+		return exprToken{}, 0, fmt.Errorf("unexpected character %q in condition", s[i])
+	}
+	return exprToken{kind: tokIdent, lit: s[start:i]}, i, nil
+}
+
 type exprParser struct {
+	flat      map[string]string
 	tokens    []exprToken
 	pos       int
-	flat      map[string]string
 	hasFailed bool
 }
 
@@ -306,6 +331,8 @@ func (p *exprParser) parsePrimary() (any, error) {
 			return p.parseCall(tok.lit)
 		}
 		return p.resolveIdent(tok.lit), nil
+	case tokEOF, tokRParen, tokComma, tokBang, tokAnd, tokOr, tokEq, tokNeq:
+		return nil, fmt.Errorf("unexpected token %q in condition", tok.lit)
 	default:
 		return nil, fmt.Errorf("unexpected token %q in condition", tok.lit)
 	}
@@ -451,7 +478,10 @@ func collectWorkflowInputs(def WorkflowDefinition, provided map[string]any) map[
 			if !ok {
 				continue
 			}
-			name, _ := m["name"].(string)
+			name, nameOK := m["name"].(string)
+			if !nameOK {
+				continue
+			}
 			name = strings.TrimSpace(name)
 			if name == "" {
 				continue

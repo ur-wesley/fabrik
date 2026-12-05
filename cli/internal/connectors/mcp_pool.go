@@ -282,7 +282,9 @@ func buildPooledTransport(ctx context.Context, srv DiscoveredServer) (mcp.Transp
 	return buildTransportWithOptions(ctx, srv, false)
 }
 
-func buildTransportWithOptions(ctx context.Context, srv DiscoveredServer, ephemeral bool) (mcp.Transport, context.CancelFunc, error) {
+func buildTransportWithOptions(
+	ctx context.Context, srv DiscoveredServer, ephemeral bool,
+) (mcp.Transport, context.CancelFunc, error) {
 	rawURL := strings.TrimSpace(srv.URL)
 	if rawURL != "" {
 		httpClient := buildHTTPClient(srv.Headers)
@@ -308,14 +310,16 @@ func buildTransportWithOptions(ctx context.Context, srv DiscoveredServer, epheme
 		// Ephemeral probes bind lifetime directly to ctx and terminate the full process tree on timeout.
 		// #nosec G204 -- srv.Command comes from local MCP config discovery; ValidateServer checks the binary first.
 		cmd = exec.CommandContext(ctx, srv.Command[0], srv.Command[1:]...)
+		//nolint:contextcheck // process-tree cancel closure runs after ctx cancellation.
 		iexec.ConfigureProcessTree(cmd)
 	} else {
 		// Pooled sessions survive across calls, so bind process lifetime to procCtx and
 		// terminate the full process tree when evicted/reaped/closed.
-		// #nosec G204 -- srv.Command comes from local MCP config discovery; ValidateServer checks the binary first.
 		var procCtx context.Context
 		procCtx, cancelProc = context.WithCancel(context.Background())
-		cmd = exec.CommandContext(procCtx, srv.Command[0], srv.Command[1:]...)
+		// #nosec G204 -- srv.Command comes from local MCP config discovery; ValidateServer checks the binary first.
+		cmd = exec.CommandContext(procCtx, srv.Command[0], srv.Command[1:]...) //nolint:contextcheck
+		//nolint:contextcheck // process-tree cancel closure runs after ctx cancellation.
 		iexec.ConfigureProcessTree(cmd)
 	}
 	cmd.Env = os.Environ()

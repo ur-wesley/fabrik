@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/graph"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )

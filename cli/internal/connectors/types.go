@@ -34,12 +34,12 @@ type MCPToolResult struct {
 }
 
 type MCPContent struct {
+	Resource *MCPResourceContent `json:"resource,omitempty"`
 	Type     string              `json:"type"`
 	Text     string              `json:"text,omitempty"`
 	MIMEType string              `json:"mime_type,omitempty"`
 	Data     string              `json:"data,omitempty"`
 	URI      string              `json:"uri,omitempty"`
-	Resource *MCPResourceContent `json:"resource,omitempty"`
 }
 
 type MCPResource struct {
@@ -69,10 +69,10 @@ type ShellRequest struct {
 	Env     map[string]string          `json:"env"`
 	Vars    map[string]string          `json:"vars"`
 	RTK     *ShellRTKOptions           `json:"rtk,omitempty"`
+	OnChunk func(stream, chunk string) `json:"-"`
 	Dir     string                     `json:"dir"`
 	Command string                     `json:"command"`
 	Timeout int                        `json:"timeout_seconds"`
-	OnChunk func(stream, chunk string) `json:"-"`
 }
 
 type ShellResult struct {

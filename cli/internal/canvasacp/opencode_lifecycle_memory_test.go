@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	execpkg "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
@@ -78,9 +79,9 @@ var errWarmupBinaryMissing = errors.New("warmup binary missing on PATH")
 // warmupLookPathRunner records LookPath calls and always reports the binary as
 // missing, so Warmup exits before touching the filesystem or spawning servers.
 type warmupLookPathRunner struct {
-	execpkg.Fake
-	mu      sync.Mutex
 	lookups []string
+	execpkg.Fake
+	mu sync.Mutex
 }
 
 func (r *warmupLookPathRunner) LookPath(name string) (string, error) {

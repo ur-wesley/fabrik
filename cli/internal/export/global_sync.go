@@ -16,25 +16,25 @@ import (
 
 // GlobalSyncStatus describes the Tier 2 personal sync repo.
 type GlobalSyncStatusInfo struct {
-	Enabled    bool     `json:"enabled"`
 	Dir        string   `json:"dir"`
 	Remote     string   `json:"remote"`
 	Branch     string   `json:"branch"`
 	Include    []string `json:"include"`
+	Enabled    bool     `json:"enabled"`
 	RepoExists bool     `json:"repo_exists"`
 	Dirty      bool     `json:"dirty"`
 }
 
 // GlobalSyncResult is the outcome of one Tier 2 pull/push/sync.
 type GlobalSyncResult struct {
-	Pulled       bool     `json:"pulled"`
-	Pushed       bool     `json:"pushed"`
-	Committed    bool     `json:"committed"`
 	Imported     []string `json:"imported"`
 	Exported     []string `json:"exported"`
 	Observations int      `json:"observations"`
 	Canvas       int      `json:"canvas"`
 	Flows        int      `json:"flows"`
+	Pulled       bool     `json:"pulled"`
+	Pushed       bool     `json:"pushed"`
+	Committed    bool     `json:"committed"`
 }
 
 // GlobalSyncInit points the personal sync repo at remote (and optionally dir),
@@ -186,24 +186,17 @@ func ensureGlobalRepo(ctx context.Context, cfg store.GlobalSyncConfig) error {
 		return errors.New("fabrik: global sync dir is required")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		if strings.TrimSpace(cfg.Remote) != "" {
-			if _, serr := runGit(ctx, dir, "remote", "set-url", "origin", cfg.Remote); serr != nil {
-				if _, aerr := runGit(ctx, dir, "remote", "add", "origin", cfg.Remote); aerr != nil {
-					return aerr
-				}
-			}
-		}
-		return nil
+		return setGlobalRemote(ctx, dir, cfg.Remote)
 	}
 	if strings.TrimSpace(cfg.Remote) != "" {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
 			return err
 		}
 		if _, cerr := runGit(ctx, filepath.Dir(dir), "clone", cfg.Remote, dir); cerr == nil {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	if _, ierr := runGit(ctx, dir, "init"); ierr != nil {
@@ -256,29 +249,51 @@ func importGlobalData(ctx context.Context, cfg store.GlobalSyncConfig, res *Glob
 		}
 	}
 	if include["flows"] {
-		dir := filepath.Join(cfg.Dir, "flows")
-		entries, err := os.ReadDir(dir)
-		if err == nil {
-			count := 0
-			for _, entry := range entries {
-				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
-					continue
-				}
-				if _, serr := canvasstore.SyncWorkflowFromYAML(
-					ctx, filepath.Join(dir, entry.Name()), "",
-					canvasstore.WorkflowScopeGlobal, "",
-				); serr != nil {
-					return serr
-				}
-				count++
-			}
-			res.Flows += count
-			if count > 0 {
-				res.Imported = append(res.Imported, "flows")
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := importGlobalFlows(ctx, cfg.Dir, res); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// setGlobalRemote points an existing global sync clone at remote, adding the
+// origin remote when it is not configured yet.
+func setGlobalRemote(ctx context.Context, dir, remote string) error {
+	if strings.TrimSpace(remote) == "" {
+		return nil
+	}
+	if _, serr := runGit(ctx, dir, "remote", "set-url", "origin", remote); serr == nil {
+		return nil
+	}
+	_, aerr := runGit(ctx, dir, "remote", "add", "origin", remote)
+	return aerr
+}
+
+func importGlobalFlows(ctx context.Context, syncDir string, res *GlobalSyncResult) error {
+	dir := filepath.Join(syncDir, "flows")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		if _, serr := canvasstore.SyncWorkflowFromYAML(
+			ctx, filepath.Join(dir, entry.Name()), "",
+			canvasstore.WorkflowScopeGlobal, "",
+		); serr != nil {
+			return serr
+		}
+		count++
+	}
+	res.Flows += count
+	if count > 0 {
+		res.Imported = append(res.Imported, "flows")
 	}
 	return nil
 }
@@ -299,7 +314,7 @@ func exportGlobalData(ctx context.Context, cfg store.GlobalSyncConfig, res *Glob
 	}
 	if include["canvas"] {
 		dst := filepath.Join(cfg.Dir, "canvas", "canvas.jsonl")
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 			return err
 		}
 		n, err := canvasstore.ExportGlobalCanvas(ctx, dst)

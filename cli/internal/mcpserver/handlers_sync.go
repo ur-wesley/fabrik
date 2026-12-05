@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
@@ -21,7 +22,7 @@ type syncImportIn struct {
 
 func handleSyncStatus(ctx context.Context, _ *mcp.CallToolRequest,
 	in syncStatusIn) (*mcp.CallToolResult, export.RepoSyncStatus, error) {
-	root, err := syncRepoRootFor(strVal(in.ProjectPath))
+	root, err := syncRepoRootFor(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, export.RepoSyncStatus{}, err
 	}
@@ -34,7 +35,7 @@ func handleSyncStatus(ctx context.Context, _ *mcp.CallToolRequest,
 
 func handleSyncImport(ctx context.Context, _ *mcp.CallToolRequest,
 	in syncImportIn) (*mcp.CallToolResult, export.RepoImportResult, error) {
-	root, err := syncRepoRootFor(strVal(in.ProjectPath))
+	root, err := syncRepoRootFor(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, export.RepoImportResult{}, err
 	}
@@ -52,7 +53,7 @@ func handleSyncImport(ctx context.Context, _ *mcp.CallToolRequest,
 	return nil, res, nil
 }
 
-func syncRepoRootFor(projectPath string) (string, error) {
+func syncRepoRootFor(ctx context.Context, projectPath string) (string, error) {
 	start := projectPath
 	if start == "" {
 		wd, err := os.Getwd()
@@ -61,6 +62,9 @@ func syncRepoRootFor(projectPath string) (string, error) {
 		}
 		start = wd
 	}
-	//nolint:contextcheck // store.RequireRepo shells out to git; no context API exists upstream.
-	return store.RequireRepo(start)
+	root, ok := store.RepoRootContext(ctx, start)
+	if !ok {
+		return "", store.ErrNoStore
+	}
+	return root, nil
 }

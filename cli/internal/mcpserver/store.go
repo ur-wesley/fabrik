@@ -47,7 +47,7 @@ func autoImportRepoBestEffort(ctx context.Context, root string) {
 }
 
 // afterMemoryWrite debounces a repo memory export when cwd is inside a repo.
-func afterMemoryWrite() {
+func afterMemoryWrite(ctx context.Context) {
 	if os.Getenv("FABRIK_MEMORY_DIR") != "" {
 		return
 	}
@@ -55,8 +55,8 @@ func afterMemoryWrite() {
 	if err != nil {
 		return
 	}
-	root, err := store.RequireRepo(wd)
-	if err != nil {
+	root, ok := store.RepoRootContext(ctx, wd)
+	if !ok {
 		return
 	}
 	//nolint:errcheck // best-effort debounced export.
