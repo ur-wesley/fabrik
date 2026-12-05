@@ -469,7 +469,7 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
               </CollapsibleTrigger>
             </FastTip>
             <CollapsibleContent class="stream-collapsible-content">
-              <div class="max-h-80 overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
+              <div class="max-h-80 overflow-x-hidden overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
                 <AssistantTurnPartRows
                   parts={workParts()}
                   forceOpenGroups={workOpen()}

@@ -22,6 +22,7 @@ import {
   interruptOrRecoverIdleSession,
   linkMentionedFilesToThought,
   makeInlineErrorEvent,
+  mergeOptimisticUserEvents,
   replayAndDrainActiveTurn,
   showRejectedSend,
   type BufferedLivePatch,
@@ -49,9 +50,15 @@ export function useChatStream(opts: UseChatStreamOptions) {
   // Queues a message typed while a turn runs; it owns the double-Enter guard and the composer bookkeeping.
   const queueWhileTurnRuns = createComposerQueueing(state, opts.onQueueWhileSending);
 
-  const loadHistory = async (id: string): Promise<void> => {
+  const loadHistory = async (id: string, options?: { readonly force?: boolean }): Promise<void> => {
     // Never touch the shared load state for a session the user is not looking at.
     if (opts.sessionId() !== id) {
+      return;
+    }
+    // A history load that starts while a send is in flight would overwrite the
+    // optimistic bubble before the backend persists it. Skip background loads;
+    // the send's own final load passes force to refresh after the write.
+    if (options?.force !== true && state.flags.inFlightSendSessionId === id) {
       return;
     }
     state.setLoadError(null);
@@ -71,7 +78,12 @@ export function useChatStream(opts: UseChatStreamOptions) {
         state.setTodos(todosFromHistory([], false));
         return;
       }
-      state.setEvents(historyStreamEvents(messages.value));
+      const historyEvents = historyStreamEvents(messages.value);
+      // The backend write may not be visible yet: keep any optimistic user event (with its
+      // attachments) that history does not contain. Read events only after the awaits: before the
+      // first await this function runs inside the session effect, and a tracked read of `events`
+      // there would re-run the effect on every setEvents and loop forever.
+      state.setEvents(mergeOptimisticUserEvents(historyEvents, state.events()));
       if (!turnRes.isOk()) {
         state.setTodos(todosFromHistory(state.events(), false));
         return;
@@ -213,8 +225,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
               JSON.stringify(pendingAttachments),
             )
           : await api.canvasChatSendStream(target, text);
-      state.flags.inFlightSendSessionId = null;
       if (!res.isOk()) {
+        state.flags.inFlightSendSessionId = null;
         if (
           await queueRejectedBusySend({
             text,
@@ -242,7 +254,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       state.setSendingForSession(target, false);
       invalidateChatHistoryQueries(target);
       if (opts.sessionId() === target) {
-        await loadHistory(target);
+        await loadHistory(target, { force: true });
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -258,6 +270,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       }
       reportSendFailure(state, opts.sessionId(), target, msg);
     } finally {
+      // Every exit path (rejected send, thrown error, early return, success) clears the flag here.
       if (state.flags.inFlightSendSessionId === target) {
         state.flags.inFlightSendSessionId = null;
       }

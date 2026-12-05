@@ -138,6 +138,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
       <StepRow
         step={item.step}
         streaming={props.streaming}
+        containInParentScroll={props.containInParentScroll}
         actionsDisabled={props.actionsDisabled}
         chatActionsDisabled={props.chatActionsDisabled}
         disabledMcpServers={props.disabledMcpServers}
@@ -464,7 +465,9 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                                   fallback={
                                     <pre
                                       class={cn(
-                                        'max-h-52 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                                        'min-w-0 max-w-full whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                                        props.containInParentScroll !== true &&
+                                          'max-h-52 overflow-auto',
                                       )}
                                     >
                                       {only().outputBody !== '' ? only().outputBody : only().body}
@@ -474,6 +477,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                                   <InlineReadSearchStepView
                                     step={only()}
                                     streaming={props.streaming}
+                                    containInParentScroll={props.containInParentScroll}
                                   />
                                 </Show>
                               }

@@ -207,3 +207,54 @@ export function historyStreamEvents(
   });
   return out;
 }
+
+function attachmentsSignature(
+  attachments:
+    | readonly { readonly name: string; readonly size: number; readonly kind: string }[]
+    | undefined,
+): string {
+  if (attachments === undefined || attachments.length === 0) {
+    return '';
+  }
+  return [...attachments]
+    .map((att) => `${att.name}|${att.size}|${att.kind}`)
+    .toSorted()
+    .join(';');
+}
+
+/** An optimistic `user-*` bubble added before the backend persisted the turn. */
+export function isOptimisticUserEvent(event: AgentStreamEvent): boolean {
+  return event.role === 'user' && event.id.startsWith('user-');
+}
+
+function historyContainsUserEvent(
+  history: readonly AgentStreamEvent[],
+  optimistic: AgentStreamEvent,
+): boolean {
+  const body = optimistic.body.trim();
+  const signature = attachmentsSignature(optimistic.attachments);
+  return history.some(
+    (entry) =>
+      entry.role === 'user' &&
+      entry.body.trim() === body &&
+      attachmentsSignature(entry.attachments) === signature,
+  );
+}
+
+/**
+ * Keeps in-flight optimistic user bubbles when a stale `loadHistory` response
+ * does not contain them yet. Events already represented in history are dropped
+ * so the persisted bubble replaces the optimistic one without duplicates.
+ */
+export function mergeOptimisticUserEvents(
+  history: readonly AgentStreamEvent[],
+  current: readonly AgentStreamEvent[],
+): AgentStreamEvent[] {
+  const missing = current.filter(
+    (entry) => isOptimisticUserEvent(entry) && !historyContainsUserEvent(history, entry),
+  );
+  if (missing.length === 0) {
+    return [...history];
+  }
+  return [...history, ...missing];
+}

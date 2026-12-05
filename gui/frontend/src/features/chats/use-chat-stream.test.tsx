@@ -589,3 +589,249 @@ describe('useChatStream send while a turn is running', () => {
     expect(sendSpy).not.toHaveBeenCalled();
   });
 });
+
+function mountNewChatHarness() {
+  const [sessionId, setSessionId] = createSignal<string | null>(null);
+  let stateRef!: ReturnType<typeof useChatCenterState>;
+  let streamRef!: ReturnType<typeof useChatStream>;
+
+  function Harness(): null {
+    const state = useChatCenterState({
+      sessionId,
+      sessionTitle: () => null,
+      onDelete: () => undefined,
+      onAutoTitle: () => undefined,
+      onStreamingChange: () => undefined,
+    });
+    const stream = useChatStream({
+      state,
+      boardId: () => 'cb-1',
+      repoPath: () => 'C:\\Arbeit\\fabrik',
+      thoughtId: () => undefined,
+      sessionId,
+      sessionTitle: () => null,
+      scopeThoughtIds: () => undefined,
+      initialAgent: () => 'general',
+      onSessionCreated: (_boardId, session) => setSessionId(session.id),
+      onAutoTitle: () => undefined,
+      onBoardMutated: () => undefined,
+      onEventsSnapshot: () => undefined,
+      onThinkingChange: async () => undefined,
+      onAgentChange: async () => undefined,
+    });
+    stateRef = state;
+    streamRef = stream;
+    return null;
+  }
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const dispose = render(
+    () => (
+      <AppProvider>
+        <Harness />
+      </AppProvider>
+    ),
+    host,
+  );
+  activeDisposers.push(() => {
+    dispose();
+    host.remove();
+  });
+  return {
+    get state() {
+      return stateRef;
+    },
+    get stream() {
+      return streamRef;
+    },
+    sessionId,
+  };
+}
+
+describe('useChatStream attachments in a new chat', () => {
+  it('first send with image and file keeps the bubble after history reload', async () => {
+    const imageAtt: ChatAttachment = {
+      id: 'att-img-1',
+      name: 'shot.png',
+      mime_type: 'image/png',
+      size: 204800,
+      kind: 'image',
+      data_base64: 'iVBORw0KGgoAAAANSUhEUg==',
+    };
+    const fileAtt: ChatAttachment = {
+      id: 'att-file-1',
+      name: 'notes.txt',
+      mime_type: 'text/plain',
+      size: 12,
+      kind: 'file',
+      text_content: 'hello',
+    };
+    // The persisted copy compacts the image (no inline data, as before thumbnails).
+    const persistedAttachments = JSON.stringify([
+      { id: 'att-img-1', name: 'shot.png', mime_type: 'image/png', size: 204800, kind: 'image' },
+      {
+        id: 'att-file-1',
+        name: 'notes.txt',
+        mime_type: 'text/plain',
+        size: 12,
+        kind: 'file',
+        text_content: '',
+      },
+    ]);
+    activeSpies.push(
+      spyOn(api, 'canvasChatStartWithOptions').mockImplementation(() =>
+        okAsync({ id: 'cas-new-attach-1' } as never),
+      ),
+      spyOn(api, 'canvasChatSendStreamWithAttachments').mockImplementation(() =>
+        okAsync({ session: { id: 'cas-new-attach-1' }, events: [] } as never),
+      ),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() =>
+        okAsync([
+          {
+            id: 'm-user-1',
+            session_id: 'cas-new-attach-1',
+            role: 'user',
+            body: 'look at this',
+            activity_json: '[]',
+            patch_json: '',
+            attachments_json: persistedAttachments,
+            created_at: '2026-12-02T10:00:00Z',
+          },
+        ] as never),
+      ),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+    );
+
+    const h = mountNewChatHarness();
+    await flushMicrotasks();
+    h.state.setModels([{ id: 'fake-default', label: 'Fake' }]);
+    h.state.setModel('fake-default');
+    h.state.setDraft('look at this');
+    h.state.setAttachments([imageAtt, fileAtt]);
+
+    await h.stream.sendMessage();
+    await flushMicrotasks();
+
+    expect(h.sessionId()).toBe('cas-new-attach-1');
+    const userEvents = h.state.events().filter((ev) => ev.role === 'user');
+    expect(userEvents.length).toBeGreaterThan(0);
+    const withAttachments = userEvents.filter((ev) => (ev.attachments?.length ?? 0) > 0);
+    expect(withAttachments.length).toBeGreaterThan(0);
+    const names = withAttachments.flatMap((ev) => (ev.attachments ?? []).map((att) => att.name));
+    expect(names).toContain('shot.png');
+    expect(names).toContain('notes.txt');
+  });
+
+  it('loads history exactly once on mount (no reload loop from reading events)', async () => {
+    const historySpy = spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([]));
+    activeSpies.push(
+      historySpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    mountHarness('cas-once');
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(historySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stale history load keeps the optimistic bubble with attachments', async () => {
+    const historySpy = spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([]));
+    activeSpies.push(
+      historySpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-stale-attach');
+    await flushMicrotasks();
+    historySpy.mockClear();
+
+    // Simulate the optimistic bubble added by sendMessage before the backend write.
+    h.state.setEvents([
+      {
+        id: `user-${Date.now()}`,
+        kind: 'text',
+        label: 'You',
+        body: 'stale check',
+        role: 'user',
+        timestamp: new Date().toISOString(),
+        attachments: [
+          {
+            id: 'att-stale-1',
+            name: 'shot.png',
+            mime_type: 'image/png',
+            size: 99,
+            kind: 'image',
+          },
+        ],
+      },
+    ]);
+    await h.stream.loadHistory('cas-stale-attach');
+    await flushMicrotasks();
+
+    expect(historySpy).toHaveBeenCalledTimes(1);
+    const kept = h.state.events().filter((ev) => ev.role === 'user');
+    expect(kept.length).toBe(1);
+    expect(kept[0]?.attachments?.length).toBe(1);
+    expect(kept[0]?.attachments?.[0]?.name).toBe('shot.png');
+  });
+
+  it('skips a background history load while a send is in flight', async () => {
+    const historySpy = spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([]));
+    activeSpies.push(
+      historySpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-inflight-1');
+    await flushMicrotasks();
+    historySpy.mockClear();
+
+    h.state.flags.inFlightSendSessionId = 'cas-inflight-1';
+    h.state.setEvents([
+      {
+        id: 'user-999',
+        kind: 'text',
+        label: 'You',
+        body: 'optimistic',
+        role: 'user',
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    await h.stream.loadHistory('cas-inflight-1');
+    await flushMicrotasks();
+
+    expect(historySpy).not.toHaveBeenCalled();
+    expect(h.state.events().some((ev) => ev.id === 'user-999')).toBe(true);
+
+    // The send's own final load is forced and must go through.
+    await h.stream.loadHistory('cas-inflight-1', { force: true });
+    expect(historySpy).toHaveBeenCalledTimes(1);
+    h.state.flags.inFlightSendSessionId = null;
+  });
+
+  it('clears the in-flight flag after a rejected send so later loads are not blocked', async () => {
+    const historySpy = spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([]));
+    activeSpies.push(
+      historySpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+      spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+        errAsync(new Error('backend exploded')),
+      ),
+    );
+    const h = mountHarness('cas-flag-clear');
+    await flushMicrotasks();
+
+    await h.stream.sendMessage('hello');
+    await flushMicrotasks();
+    expect(h.state.flags.inFlightSendSessionId).toBeNull();
+
+    historySpy.mockClear();
+    await h.stream.loadHistory('cas-flag-clear');
+    expect(historySpy).toHaveBeenCalledTimes(1);
+  });
+});

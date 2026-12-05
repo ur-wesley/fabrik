@@ -1,10 +1,17 @@
 package canvasapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/jpeg"
+	_ "image/png"
 	"log"
 	"strings"
 
@@ -369,8 +376,15 @@ func parseAndCompactAttachments(attachmentsJSON string) ([]canvasacp.Attachment,
 	for _, att := range attachments {
 		cp := att
 		cp.TextContent = ""
-		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cp.MimeType)), "image/") || len(cp.DataBase64) > 90*1024 {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cp.MimeType)), "image/") {
 			cp.DataBase64 = ""
+		} else if len(cp.DataBase64) > maxCompactImageBytes {
+			if thumbB64, thumbMime, ok := thumbnailImageBase64(cp.DataBase64); ok {
+				cp.DataBase64 = thumbB64
+				cp.MimeType = thumbMime
+			} else {
+				cp.DataBase64 = ""
+			}
 		}
 		meta = append(meta, cp)
 	}
@@ -379,6 +393,77 @@ func parseAndCompactAttachments(attachmentsJSON string) ([]canvasacp.Attachment,
 		return attachments, "", fmt.Errorf("fabrik: marshal attachments: %w", err)
 	}
 	return attachments, string(raw), nil
+}
+
+// maxCompactImageBytes caps persisted inline image data. Larger images keep a
+// small downscaled JPEG thumbnail so the chat bubble can still render a
+// preview after reload.
+const maxCompactImageBytes = 90 * 1024
+
+// thumbnailImageBase64 decodes a base64 image and re-encodes a small JPEG
+// thumbnail (max 320px, then 160px fallback). It returns the thumbnail base64,
+// its mime type and true on success.
+func thumbnailImageBase64(dataB64 string) (string, string, bool) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(dataB64))
+	if err != nil || len(raw) == 0 {
+		return "", "", false
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return "", "", false
+	}
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	if w <= 0 || h <= 0 {
+		return "", "", false
+	}
+	for _, maxDim := range []int{320, 160} {
+		scaled := downscaleImage(img, bounds, w, h, maxDim)
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: 72}); err != nil {
+			continue
+		}
+		if buf.Len() == 0 || buf.Len() > maxCompactImageBytes {
+			continue
+		}
+		return base64.StdEncoding.EncodeToString(buf.Bytes()), "image/jpeg", true
+	}
+	return "", "", false
+}
+
+// downscaleImage fits src inside maxDim using nearest-neighbor sampling.
+func downscaleImage(img image.Image, bounds image.Rectangle, w, h, maxDim int) image.Image {
+	maxSide := w
+	if h > maxSide {
+		maxSide = h
+	}
+	if maxSide <= maxDim {
+		return img
+	}
+	scale := float64(maxDim) / float64(maxSide)
+	dw := int(float64(w) * scale)
+	if dw < 1 {
+		dw = 1
+	}
+	dh := int(float64(h) * scale)
+	if dh < 1 {
+		dh = 1
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	for y := 0; y < dh; y++ {
+		sy := bounds.Min.Y + int(float64(y)/scale)
+		if sy > bounds.Max.Y-1 {
+			sy = bounds.Max.Y - 1
+		}
+		for x := 0; x < dw; x++ {
+			sx := bounds.Min.X + int(float64(x)/scale)
+			if sx > bounds.Max.X-1 {
+				sx = bounds.Max.X - 1
+			}
+			dst.Set(x, y, img.At(sx, sy))
+		}
+	}
+	return dst
 }
 
 func ensureSessionTitle(

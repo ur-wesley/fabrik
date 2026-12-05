@@ -20,6 +20,7 @@ import { parseMCPToolIdentity, workStepDisplayLabel, workStepIconClass } from '.
 export interface StepViewProps {
   readonly step: StreamWorkStep;
   readonly streaming?: boolean;
+  readonly containInParentScroll?: boolean;
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
@@ -205,7 +206,8 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
               fallback={
                 <pre
                   class={cn(
-                    'max-h-52 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                    'min-w-0 max-w-full whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                    props.containInParentScroll !== true && 'max-h-52 overflow-auto',
                   )}
                 >
                   {props.step.outputBody !== '' ? props.step.outputBody : props.step.body}
@@ -443,7 +445,7 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
           <CollapsibleContent class={cn('stream-collapsible-content pt-1.5')}>
             <pre
               class={cn(
-                'max-h-48 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
+                'max-h-48 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
               )}
             >
               {props.step.body}
@@ -481,6 +483,7 @@ export function StepRow(props: StepViewProps): JSX.Element {
                     <UniformWorkStepView
                       step={props.step}
                       streaming={props.streaming}
+                      containInParentScroll={props.containInParentScroll}
                       actionsDisabled={props.actionsDisabled}
                       chatActionsDisabled={props.chatActionsDisabled}
                       disabledMcpServers={props.disabledMcpServers}
@@ -488,7 +491,11 @@ export function StepRow(props: StepViewProps): JSX.Element {
                     />
                   }
                 >
-                  <InlineReadSearchStepView step={props.step} streaming={props.streaming} />
+                  <InlineReadSearchStepView
+                    step={props.step}
+                    streaming={props.streaming}
+                    containInParentScroll={props.containInParentScroll}
+                  />
                 </Show>
               }
             >

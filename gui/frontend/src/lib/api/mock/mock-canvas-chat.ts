@@ -27,7 +27,7 @@ function mockProviderDefaults() {
 const MOCK_CONFIG = () => ({
   acp: {
     default_provider: 'opencode',
-    timeout_seconds: 120,
+    timeout_seconds: 600,
     providers: {
       opencode: {
         enabled: true,

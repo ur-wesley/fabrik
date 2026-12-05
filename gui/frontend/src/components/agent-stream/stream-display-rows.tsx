@@ -252,6 +252,16 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
   );
 }
 
+function attachmentFallbackIcon(kind: string): string {
+  if (kind === 'pasted') {
+    return 'i-mdi-text-box-outline';
+  }
+  if (kind === 'image') {
+    return 'i-mdi-image-outline';
+  }
+  return 'i-mdi-file-document-outline';
+}
+
 export function CenteredUserTurnBubble(props: {
   readonly event: AgentStreamEvent;
   readonly actionsDisabled?: boolean;
@@ -293,9 +303,7 @@ export function CenteredUserTurnBubble(props: {
                       >
                         <span
                           class={cn(
-                            att.kind === 'pasted'
-                              ? 'i-mdi-text-box-outline'
-                              : 'i-mdi-file-document-outline',
+                            attachmentFallbackIcon(att.kind),
                             'size-3.5 shrink-0 text-muted',
                           )}
                           aria-hidden="true"
