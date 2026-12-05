@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, splitProps, untrack, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { z } from 'zod';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
@@ -91,6 +91,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   );
   const [activeOutlineAnchorId, setActiveOutlineAnchorId] = createSignal<string | null>(null);
   let jumpToChatAnchor: ((anchorId: string) => void) | null = null;
+  let insertMentionIntoComposer: ((path: string) => void) | null = null;
 
   const disabledMcpServers = createMemo((): ReadonlySet<string> => {
     const out = new Set<string>();
@@ -124,7 +125,9 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     screen: () => state.screen,
     canvasSessionId: () => state.canvas.sessionId,
     onSessionSelected: (boardId, sessionId) => {
-      if (state.canvas.sessionId !== sessionId) {
+      const currentSessionId = untrack(() => state.canvas.sessionId);
+      const currentBoardId = untrack(() => state.canvas.boardId);
+      if (currentSessionId !== sessionId || (sessionId !== null && currentBoardId !== boardId)) {
         appActions.navigateCanvas(
           sessionId === null ? { sessionId: null } : { boardId: boardId ?? undefined, sessionId },
         );
@@ -283,6 +286,9 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onJumpAnchorReady={(jump) => {
               jumpToChatAnchor = jump;
             }}
+            onInsertMentionReady={(insert) => {
+              insertMentionIntoComposer = insert;
+            }}
             onActiveOutlineChange={(anchorId) => setActiveOutlineAnchorId(anchorId)}
           />
         </div>
@@ -308,9 +314,11 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onMcpServersChange={setSessionMcpServers}
             activeOutlineAnchorId={activeOutlineAnchorId()}
             onJumpToOutline={(anchorId) => jumpToChatAnchor?.(anchorId)}
+            onInsertMention={(path) => insertMentionIntoComposer?.(path)}
             collapsed={rightCollapsed()}
             onToggleCollapse={handleToggleRightCollapsed}
             onSessionUpdated={vm.handleSessionUpdated}
+            onSessionCompacted={() => void vm.fetchThreads()}
           />
         </div>
       </ResizableSplitPane>

@@ -1,10 +1,20 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import {
   createDecisionMachine,
   invokeTask,
   type MachineSnapshot,
 } from '../../lib/decision-machine';
+import { cn } from '../../lib/utils';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -14,6 +24,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
+import { PierreFileDiff } from '../../components/diff-inspector/pierre-file-diff';
+import { parseDiffDocuments } from '../../components/diff-inspector/diff-model';
 import { api } from '../../lib/api';
 import type { CanvasChangedFile, CanvasTurnChanges } from '../../lib/api/canvas-chat-turns';
 import {
@@ -145,6 +157,7 @@ export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
   const machine = createReviewLoadMachine();
   const [kept, setKept] = createSignal<ReadonlySet<string>>(new Set());
   const [busyPath, setBusyPath] = createSignal<string | null>(null);
+  const [view, setView] = createSignal<'hunks' | 'rich'>('hunks');
 
   const changes = (): CanvasTurnChanges | null => machine.context().changes;
 
@@ -185,6 +198,27 @@ export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
       diff: findDiffFile(parsed, file.path),
     }));
   };
+
+  const richDocs = createMemo(() => {
+    const raw = changes()?.diff ?? '';
+    if (raw.trim() === '') {
+      return [];
+    }
+    try {
+      const stats = (changes()?.files ?? []).map((file) => ({
+        path: file.path,
+        old_path: undefined,
+        status: file.status,
+        additions: file.adds,
+        deletions: file.dels,
+        staged: false,
+        binary: false,
+      }));
+      return parseDiffDocuments(raw, stats);
+    } catch {
+      return [];
+    }
+  });
 
   const isKept = (path: string): boolean => kept().has(path);
 
@@ -243,6 +277,24 @@ export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
           <DialogTitle>Changes in this turn</DialogTitle>
         </DialogHeader>
         <DialogBody class="flex flex-col gap-2">
+          <Show when={rows().length > 0}>
+            <div class={cn('flex items-center gap-1.5')}>
+              <Button
+                variant={view() === 'hunks' ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => setView('hunks')}
+              >
+                Hunk actions
+              </Button>
+              <Button
+                variant={view() === 'rich' ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => setView('rich')}
+              >
+                Rich diff
+              </Button>
+            </div>
+          </Show>
           <Show
             when={rows().length > 0}
             fallback={<p class="text-body text-muted">This turn has no recorded changes left.</p>}
@@ -276,6 +328,20 @@ export function TurnReviewDialog(props: TurnReviewDialogProps): JSX.Element {
                       </Button>
                     </div>
                   </div>
+                  <Show when={view() === 'rich'}>
+                    <Show when={richDocs().find((doc) => doc.path === row.file.path)}>
+                      {(doc) => (
+                        <div class={cn('border-t border-line px-2.5 py-2')}>
+                          <PierreFileDiff
+                            doc={doc()}
+                            mode="unified"
+                            wrap={false}
+                            lineDiffType="word-alt"
+                          />
+                        </div>
+                      )}
+                    </Show>
+                  </Show>
                   <Show
                     when={!isKept(row.file.path) && row.diff !== undefined ? row.diff : undefined}
                   >

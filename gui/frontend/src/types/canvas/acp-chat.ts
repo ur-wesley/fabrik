@@ -1,17 +1,22 @@
 import type { CanvasACPDiscovery as CanvasACPDiscoveryModel } from './bindings';
 
-export type CanvasACPProvider = 'opencode' | 'cursor' | 'antigravity' | 'claude';
+export type CanvasACPProvider = 'opencode' | 'cursor' | 'antigravity' | 'claude' | 'acp';
 
 export const CANVAS_ACP_PROVIDERS: readonly CanvasACPProvider[] = [
   'opencode',
   'cursor',
   'antigravity',
   'claude',
+  'acp',
 ];
 
 export function isCanvasACPProvider(value: string): value is CanvasACPProvider {
   return (
-    value === 'opencode' || value === 'cursor' || value === 'antigravity' || value === 'claude'
+    value === 'opencode' ||
+    value === 'cursor' ||
+    value === 'antigravity' ||
+    value === 'claude' ||
+    value === 'acp'
   );
 }
 
@@ -28,6 +33,8 @@ export function acpProviderLabel(value: string): string {
       return 'Antigravity';
     case 'claude':
       return 'Claude Code';
+    case 'acp':
+      return 'ACP (Generic)';
     default:
       return 'OpenCode';
   }
@@ -41,6 +48,8 @@ export function acpProviderIcon(value: string): string {
       return 'i-bxl-google-antigravity';
     case 'claude':
       return 'i-simple-icons-claude';
+    case 'acp':
+      return 'i-mdi-lan-connect';
     default:
       return 'i-simple-icons-opencode';
   }

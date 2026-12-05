@@ -367,6 +367,14 @@ export const canvasChatApi = {
     );
   },
 
+  canvasChatCompact(sessionID: string): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () => requireNonNull(await ChatService.Compact(sessionID), 'CanvasChatCompact'),
+      'CanvasChatCompact',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatCompact([sessionID]),
+    );
+  },
+
   canvasChatArchive(sessionID: string, archived: boolean): ResultAsync<CanvasACPSession, Error> {
     return callResult<CanvasACPSession>(
       async () =>

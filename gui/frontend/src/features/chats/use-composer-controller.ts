@@ -28,6 +28,7 @@ import {
   extractMentionedFiles,
   extractMentionedMCPServers,
   filterMentionOptions,
+  replaceActiveMention,
   type AgentMentionOption,
   type ComposerMentionOption,
   type MCPServerMention,
@@ -95,6 +96,8 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   const [pasteCounter, setPasteCounter] = createSignal(0);
   const [pickedFilePaths, setPickedFilePaths] = createSignal<readonly string[]>([]);
   const [fetchedMcpServers, setFetchedMcpServers] = createSignal<readonly MCPServerMention[]>([]);
+  const [caretIndex, setCaretIndex] = createSignal<number | undefined>(undefined);
+  const [pendingCaret, setPendingCaret] = createSignal<number | null>(null);
   let loadedMcpKey: string | null = null;
 
   const fileSearch = createDebouncedSearchPreset<
@@ -174,7 +177,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     const bid = (opts.boardId() ?? '').trim();
     const sid = (opts.sessionId?.() ?? '').trim();
     const repo = (opts.repoPath() ?? '').trim();
-    const query = activeMentionQuery(opts.draft());
+    const query = activeMentionQuery(opts.draft(), caretIndex());
     const open = forceMention() || query !== null;
     const hasMentionedMCP = extractMentionedMCPServers(opts.draft()).length > 0;
     const mcpKey = `${sid}::${repo}`;
@@ -206,6 +209,21 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     fileSearch.search({ boardId: bid, repoPath: repo, searchText: query ?? '' });
   });
 
+  let preloadedFilesKey: string | null = null;
+  createEffect(() => {
+    const bid = (opts.boardId() ?? '').trim();
+    const repo = (opts.repoPath() ?? '').trim();
+    if (opts.projectFiles() !== undefined || (bid === '' && repo === '')) {
+      return;
+    }
+    const key = `${bid}::${repo}`;
+    if (preloadedFilesKey === key) {
+      return;
+    }
+    preloadedFilesKey = key;
+    fileSearch.search({ boardId: bid, repoPath: repo, searchText: '' });
+  });
+
   const activeMcpServers = createMemo<readonly MCPServerMention[]>(() => {
     const parent = opts.mcpServers?.();
     if (parent !== undefined && parent.length > 0) {
@@ -230,7 +248,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (filteredSlash().length > 0) {
       return [];
     }
-    const query = activeMentionQuery(opts.draft());
+    const query = activeMentionQuery(opts.draft(), caretIndex());
     if (!forceMention() && query === null) {
       return [];
     }
@@ -347,7 +365,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     }
   };
 
-  const insertMention = (option: ComposerMentionOption): void => {
+  const insertMention = (option: ComposerMentionOption, caretOverride?: number): number => {
     const handle = option.kind === 'agent' ? option.agent.handle : option.handle;
     if (option.kind === 'file') {
       setPickedFilePaths((prev) =>
@@ -355,18 +373,14 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       );
     }
     const current = opts.draft();
-    const match = /(?:^|\s)@([a-z0-9_.:/\\-]*)$/iu.exec(current);
-    let next: string;
-    if (match !== null) {
-      const prefixLen = current.length - (match[1]?.length ?? 0) - 1;
-      next = `${current.slice(0, prefixLen)}${handle} `;
-    } else {
-      const sep = current === '' || /\s$/u.test(current) ? '' : ' ';
-      next = `${current}${sep}${handle} `;
-    }
-    opts.onDraftChange(next);
+    const caret = caretOverride ?? caretIndex() ?? current.length;
+    const { nextDraft, nextCaret } = replaceActiveMention(current, handle, caret);
+    opts.onDraftChange(nextDraft);
+    setPendingCaret(nextCaret);
+    setCaretIndex(nextCaret);
     closeMenus();
     opts.focusInput();
+    return nextCaret;
   };
 
   const removePattern = (pattern: RegExp): void => {
@@ -450,6 +464,12 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     setForceMention,
     menuIndex,
     setMenuIndex,
+    caretIndex,
+    setCaretIndex,
+    pendingCaret,
+    setPendingCaret,
+    availableFiles,
+    knownFilePathSet,
     attachFiles,
     handlePaste,
     filteredSlash,

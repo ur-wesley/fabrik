@@ -164,7 +164,38 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const activeOptionId = (): string | undefined =>
     overlayOpen() ? composerOptionId(listboxId, ctrl.menuIndex() % overlayCount()) : undefined;
 
-  const knownPaths = createMemo(() => new Set((props.projectFiles ?? []).map((file) => file.path)));
+  const knownPaths = createMemo(() => {
+    const set = new Set<string>();
+    for (const file of props.projectFiles ?? []) {
+      set.add(file.path);
+    }
+    for (const path of ctrl.knownFilePathSet()) {
+      set.add(path);
+    }
+    return set;
+  });
+
+  const syncCaretFromElement = (element: HTMLTextAreaElement | null): void => {
+    if (element === null) {
+      return;
+    }
+    const pos = element.selectionStart;
+    ctrl.setCaretIndex(typeof pos === 'number' ? pos : props.draft.length);
+  };
+
+  const handleInsertMention = (option: ComposerMentionOption): void => {
+    const caret = textareaRef?.selectionStart ?? ctrl.caretIndex() ?? props.draft.length;
+    const nextCaret = ctrl.insertMention(option, caret);
+    const el = textareaRef;
+    if (el !== undefined) {
+      el.focus();
+      try {
+        el.setSelectionRange(nextCaret, nextCaret);
+      } catch {
+        /* non-text input */
+      }
+    }
+  };
 
   const stats = createMemo(() => {
     const trimmed = props.draft.trim().length;
@@ -225,7 +256,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           menuIndex={ctrl.menuIndex()}
           onHoverIndex={ctrl.setMenuIndex}
           onRunSlash={ctrl.acceptSlash}
-          onInsertMention={ctrl.insertMention}
+          onInsertMention={handleInsertMention}
         />
 
         <div
@@ -312,8 +343,12 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   props.onDraftChange(event.currentTarget.value);
                   autoGrow(event.currentTarget);
                   setScrollTop(event.currentTarget.scrollTop);
+                  syncCaretFromElement(event.currentTarget);
                   ctrl.setMenuIndex(0);
                 }}
+                onClick={(event) => syncCaretFromElement(event.currentTarget)}
+                onKeyUp={(event) => syncCaretFromElement(event.currentTarget)}
+                onSelect={(event) => syncCaretFromElement(event.currentTarget)}
                 onScroll={(event) => {
                   setScrollTop(event.currentTarget.scrollTop);
                 }}

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { EntityChip } from '../../../components/entity-links';
 import { Badge } from '../../../components/ui/badge';
@@ -28,7 +28,55 @@ function sourceLabel(source: UnifiedContextFile['source']): string {
   if (source === 'mention') {
     return '@ref';
   }
+  if (source === 'created') {
+    return 'new';
+  }
+  if (source === 'edited') {
+    return 'edit';
+  }
+  if (source === 'read') {
+    return 'read';
+  }
   return 'file';
+}
+
+function FileRow(props: {
+  readonly entry: UnifiedContextFile;
+  readonly repoPath: string | null;
+  readonly onInsertMention: (path: string) => void;
+  readonly showLine?: boolean;
+}): JSX.Element {
+  return (
+    <li class="flex items-center justify-between gap-1.5 rounded-card border border-card-line bg-card px-2 py-1">
+      <div class="min-w-0 flex-1">
+        <EntityChip
+          entity={{ kind: 'file', id: props.entry.path }}
+          label={props.entry.path}
+          class="max-w-full"
+        />
+      </div>
+      <Show when={(props.entry.adds ?? 0) > 0}>
+        <span class="shrink-0 text-code tabular-nums text-success">+{props.entry.adds ?? 0}</span>
+      </Show>
+      <Show when={(props.entry.dels ?? 0) > 0}>
+        <span class="shrink-0 text-code tabular-nums text-danger">−{props.entry.dels ?? 0}</span>
+      </Show>
+      <Show when={props.showLine === true && (props.entry.lastLine ?? 0) > 0}>
+        <span class="shrink-0 text-code tabular-nums text-muted">:{props.entry.lastLine ?? 0}</span>
+      </Show>
+      <Badge variant="neutral" class="shrink-0 font-mono">
+        {sourceLabel(props.entry.source)}
+      </Badge>
+      <IconButton
+        label={`Insert @mention for ${props.entry.path}`}
+        aria-label={`Insert @mention for ${props.entry.path}`}
+        onClick={() => props.onInsertMention(props.entry.path)}
+        class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+      >
+        <span class="i-mdi-at size-3.5" aria-hidden="true" />
+      </IconButton>
+    </li>
+  );
 }
 
 export function ChatContextFiles(props: ChatContextFilesProps): JSX.Element {
@@ -75,6 +123,16 @@ export function ChatContextFiles(props: ChatContextFilesProps): JSX.Element {
       .then(() => toast.success(`Copied @${path}`))
       .catch(() => toast.error('Copy failed'));
   };
+
+  const modified = createMemo(() =>
+    local.files.filter((f) => f.source === 'created' || f.source === 'edited'),
+  );
+  const readFiles = createMemo(() => local.files.filter((f) => f.source === 'read'));
+  const referenced = createMemo(() =>
+    local.files.filter(
+      (f) => f.source === 'thought' || f.source === 'mention' || f.source === 'attachment',
+    ),
+  );
 
   return (
     <section aria-label="Context files" class="flex flex-col gap-1.5">
@@ -143,24 +201,57 @@ export function ChatContextFiles(props: ChatContextFilesProps): JSX.Element {
           </p>
         }
       >
-        <ul class="flex flex-col gap-1">
-          <For each={local.files}>
-            {(entry) => (
-              <li class="flex items-center justify-between gap-1.5 rounded-card border border-card-line bg-card px-2 py-1">
-                <div class="min-w-0 flex-1">
-                  <EntityChip
-                    entity={{ kind: 'file', id: entry.path }}
-                    label={entry.path}
-                    class="max-w-full"
-                  />
-                </div>
-                <Badge variant="neutral" class="shrink-0 font-mono">
-                  {sourceLabel(entry.source)}
-                </Badge>
-              </li>
-            )}
-          </For>
-        </ul>
+        <div class="flex flex-col gap-2">
+          <Show when={modified().length > 0}>
+            <div class="flex flex-col gap-1">
+              <SectionLabel as="h5">Modified in session · {modified().length}</SectionLabel>
+              <ul class="flex flex-col gap-1">
+                <For each={modified()}>
+                  {(entry) => (
+                    <FileRow
+                      entry={entry}
+                      repoPath={local.repoPath}
+                      onInsertMention={handleCopyMention}
+                    />
+                  )}
+                </For>
+              </ul>
+            </div>
+          </Show>
+          <Show when={readFiles().length > 0}>
+            <div class="flex flex-col gap-1">
+              <SectionLabel as="h5">Read by agent · {readFiles().length}</SectionLabel>
+              <ul class="flex flex-col gap-1">
+                <For each={readFiles()}>
+                  {(entry) => (
+                    <FileRow
+                      entry={entry}
+                      repoPath={local.repoPath}
+                      onInsertMention={handleCopyMention}
+                      showLine
+                    />
+                  )}
+                </For>
+              </ul>
+            </div>
+          </Show>
+          <Show when={referenced().length > 0}>
+            <div class="flex flex-col gap-1">
+              <SectionLabel as="h5">Referenced &amp; attached · {referenced().length}</SectionLabel>
+              <ul class="flex flex-col gap-1">
+                <For each={referenced()}>
+                  {(entry) => (
+                    <FileRow
+                      entry={entry}
+                      repoPath={local.repoPath}
+                      onInsertMention={handleCopyMention}
+                    />
+                  )}
+                </For>
+              </ul>
+            </div>
+          </Show>
+        </div>
       </Show>
     </section>
   );

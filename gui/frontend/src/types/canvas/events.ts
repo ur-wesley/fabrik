@@ -40,6 +40,9 @@ export const CANVAS_PATCH_KIND_BOARD_DIRTY = 'board_dirty';
 export const CANVAS_PATCH_KIND_PATCH = 'patch';
 export const CANVAS_PATCH_KIND_SUGGESTED_ACTIONS = 'suggested_actions';
 export const CANVAS_PATCH_KIND_ERROR = 'error';
+export const CANVAS_PATCH_KIND_TODOS = 'todos';
+export const CANVAS_PATCH_KIND_FOCUS = 'focus';
+export const CANVAS_PATCH_KIND_COMPACTION = 'compaction';
 
 export type SuggestedActionKind = 'send' | 'draft' | 'slash' | 'confirm' | 'action';
 

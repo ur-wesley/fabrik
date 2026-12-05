@@ -1,10 +1,23 @@
 import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
-import { isPlainRecord } from '../../../lib/record-utils';
+import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import { parseFileRefs, parseScopeIds } from '../chats-types';
 
+export type { ApplyToolsOverrideInput, ParsedToolsConfig } from './chat-tools-config';
+export { applyToolsConfigOverride, parseToolsConfigJSON } from './chat-tools-config';
+
+export type UnifiedContextFileSource =
+  | 'created'
+  | 'edited'
+  | 'read'
+  | 'thought'
+  | 'mention'
+  | 'attachment';
 export interface UnifiedContextFile {
   readonly path: string;
-  readonly source: 'thought' | 'mention' | 'attachment';
+  readonly source: UnifiedContextFileSource;
+  readonly adds?: number;
+  readonly dels?: number;
+  readonly lastLine?: number;
 }
 
 const FILE_MENTION_RE = /(?:^|\s)@([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,12})(?=\s|$|[.,;:])/gu;
@@ -102,32 +115,150 @@ export function extractAttachmentNamesFromMessages(
   return out;
 }
 
+function touchedSourceRank(source: UnifiedContextFileSource): number {
+  if (source === 'created' || source === 'edited') {
+    return 2;
+  }
+  if (source === 'read') {
+    return 1;
+  }
+  return 0;
+}
+
+export function collectSessionTouchedFiles(
+  events: readonly AgentStreamEvent[],
+): readonly UnifiedContextFile[] {
+  const byPath = new Map<string, UnifiedContextFile>();
+  const clean = (entry: UnifiedContextFile): UnifiedContextFile => {
+    const out: {
+      path: string;
+      source: UnifiedContextFileSource;
+      adds?: number;
+      dels?: number;
+      lastLine?: number;
+    } = { path: entry.path, source: entry.source };
+    if (entry.adds !== undefined) {
+      out.adds = entry.adds;
+    }
+    if (entry.dels !== undefined) {
+      out.dels = entry.dels;
+    }
+    if (entry.lastLine !== undefined) {
+      out.lastLine = entry.lastLine;
+    }
+    return out;
+  };
+  const upsert = (entry: UnifiedContextFile): void => {
+    const trimmed = entry.path.trim();
+    if (trimmed === '') {
+      return;
+    }
+    const prev = byPath.get(trimmed);
+    if (prev === undefined) {
+      byPath.set(trimmed, clean({ ...entry, path: trimmed }));
+      return;
+    }
+    const nextSource =
+      touchedSourceRank(entry.source) >= touchedSourceRank(prev.source)
+        ? entry.source
+        : prev.source;
+    const adds = (prev.adds ?? 0) + (entry.adds ?? 0);
+    const dels = (prev.dels ?? 0) + (entry.dels ?? 0);
+    byPath.set(
+      trimmed,
+      clean({
+        path: trimmed,
+        source: nextSource,
+        adds: adds > 0 ? adds : undefined,
+        dels: dels > 0 ? dels : undefined,
+        lastLine: entry.lastLine ?? prev.lastLine,
+      }),
+    );
+  };
+  for (const ev of events) {
+    const edit = ev.edit;
+    if (edit !== undefined && typeof edit.path === 'string' && edit.path.trim() !== '') {
+      const op = (edit.operation ?? '').trim().toLowerCase();
+      const adds = typeof edit.adds === 'number' && edit.adds > 0 ? edit.adds : undefined;
+      const dels = typeof edit.dels === 'number' && edit.dels > 0 ? edit.dels : undefined;
+      const startLine =
+        typeof edit.start_line === 'number' && edit.start_line > 0 ? edit.start_line : undefined;
+      upsert({
+        path: edit.path,
+        source: op === 'create' ? 'created' : 'edited',
+        adds,
+        dels,
+        lastLine: startLine,
+      });
+    }
+    const artifact = ev.artifact;
+    if (
+      artifact !== undefined &&
+      typeof artifact.path === 'string' &&
+      artifact.path.trim() !== ''
+    ) {
+      const op = (artifact.operation ?? '').trim().toLowerCase();
+      upsert({
+        path: artifact.path,
+        source: op === 'create' ? 'created' : 'edited',
+      });
+    }
+    const locations = ev.locations ?? [];
+    for (const loc of locations) {
+      if (typeof loc.path !== 'string' || loc.path.trim() === '') {
+        continue;
+      }
+      const isEditOp =
+        edit !== undefined && typeof edit.path === 'string' && edit.path.trim() === loc.path.trim();
+      if (isEditOp) {
+        continue;
+      }
+      upsert({
+        path: loc.path,
+        source: 'read',
+        lastLine:
+          typeof loc.start_line === 'number' && loc.start_line > 0 ? loc.start_line : undefined,
+      });
+    }
+  }
+  return [...byPath.values()];
+}
+
 export function collectUnifiedContextFiles(
   scoped: readonly CanvasThought[],
   messages: readonly CanvasChatMessage[],
+  events: readonly AgentStreamEvent[] = [],
 ): readonly UnifiedContextFile[] {
-  const seen = new Set<string>();
-  const out: UnifiedContextFile[] = [];
-  const push = (path: string, source: UnifiedContextFile['source']): void => {
+  const seen = new Map<string, UnifiedContextFile>();
+  const push = (entry: UnifiedContextFile): void => {
+    const clean = entry.path.trim();
+    if (clean === '' || seen.has(clean)) {
+      return;
+    }
+    seen.set(clean, { ...entry, path: clean });
+  };
+  for (const touched of collectSessionTouchedFiles(events)) {
+    push(touched);
+  }
+  const pushSimple = (path: string, source: UnifiedContextFile['source']): void => {
     const clean = path.trim();
     if (clean === '' || seen.has(clean)) {
       return;
     }
-    seen.add(clean);
-    out.push({ path: clean, source });
+    seen.set(clean, { path: clean, source });
   };
   for (const t of scoped) {
     for (const ref of parseFileRefs(t.file_refs_json)) {
-      push(ref, 'thought');
+      pushSimple(ref, 'thought');
     }
   }
   for (const m of extractMentionedFilesFromMessages(messages)) {
-    push(m, 'mention');
+    pushSimple(m, 'mention');
   }
   for (const a of extractAttachmentNamesFromMessages(messages)) {
-    push(a, 'attachment');
+    pushSimple(a, 'attachment');
   }
-  return out;
+  return [...seen.values()];
 }
 
 export function estimateMessagesTokens(messages: readonly CanvasChatMessage[]): number {
@@ -357,72 +488,4 @@ export function formatUsdCost(cost: number): string {
     return `$${cost.toFixed(4)}`;
   }
   return `$${cost.toFixed(2)}`;
-}
-
-export interface ParsedToolsConfig {
-  readonly skills: Record<string, boolean>;
-  readonly mcp: Record<string, boolean>;
-}
-
-function extractBoolMap(raw: unknown): Record<string, boolean> {
-  const out: Record<string, boolean> = {};
-  if (!isPlainRecord(raw)) {
-    return out;
-  }
-  for (const [k, v] of Object.entries(raw)) {
-    if (typeof v === 'boolean' && k.trim() !== '') {
-      out[k.trim()] = v;
-    }
-  }
-  return out;
-}
-
-export function parseToolsConfigJSON(raw: string | null | undefined): ParsedToolsConfig {
-  const clean = (raw ?? '').trim();
-  if (clean === '' || clean === '{}') {
-    return { skills: {}, mcp: {} };
-  }
-  try {
-    const parsed: unknown = JSON.parse(clean);
-    if (!isPlainRecord(parsed)) {
-      return { skills: {}, mcp: {} };
-    }
-    return {
-      skills: extractBoolMap(parsed['skills']),
-      mcp: extractBoolMap(parsed['mcp']),
-    };
-  } catch {
-    return { skills: {}, mcp: {} };
-  }
-}
-
-export interface ApplyToolsOverrideInput {
-  readonly raw: string | null | undefined;
-  readonly kind: 'skills' | 'mcp';
-  readonly key: string;
-  readonly nextEnabled: boolean;
-  readonly defaultEnabled: boolean;
-}
-
-export function applyToolsConfigOverride(input: ApplyToolsOverrideInput): string {
-  const parsed = parseToolsConfigJSON(input.raw);
-  const nextSkills = { ...parsed.skills };
-  const nextMcp = { ...parsed.mcp };
-  const bucket = input.kind === 'skills' ? nextSkills : nextMcp;
-  const cleanKey = input.key.trim();
-  if (cleanKey !== '') {
-    if (input.nextEnabled === input.defaultEnabled) {
-      delete bucket[cleanKey];
-    } else {
-      bucket[cleanKey] = input.nextEnabled;
-    }
-  }
-  const out: { skills?: Record<string, boolean>; mcp?: Record<string, boolean> } = {};
-  if (Object.keys(nextSkills).length > 0) {
-    out.skills = nextSkills;
-  }
-  if (Object.keys(nextMcp).length > 0) {
-    out.mcp = nextMcp;
-  }
-  return JSON.stringify(out);
 }

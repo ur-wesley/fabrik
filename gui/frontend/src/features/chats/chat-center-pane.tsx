@@ -1,24 +1,21 @@
 import { createEffect, createMemo, For, Show, splitProps, untrack, type JSX } from 'solid-js';
-import { toast } from 'solid-sonner';
 import { AgentStreamConsole } from '../../components/agent-stream/agent-stream-console';
 import { useAppContext } from '../../context/app-context';
-import { api } from '../../lib/api';
-import {
-  CANVAS_CHAT_AGENTS,
-  type CanvasAccessMode,
-  type CanvasChatAgentId,
-} from '../../types/canvas';
+import { type CanvasAccessMode, type CanvasChatAgentId } from '../../types/canvas';
 import {
   buildStarterPrompts,
   computeDisabledMcpServers,
   focusComposerInput,
+  registerCenterPaneBridges,
   type ChatCenterPaneProps,
   type ScopedThoughtSummary,
 } from './chat-center-helpers';
+import { createChatHandoff } from './chat-center-handoff';
 import { ChatCenterEmptyState } from './chat-center-empty-state';
 import { ChatCenterHeader } from './chat-center-header';
 import { ChatOfflineBanner } from './chat-offline-banner';
 import { ChatQueueStrip } from './chat-queue-chips';
+import { ChatTodoChecklist } from './chat-todo-checklist';
 import { useChatStreamWithQueue } from './chat-queue-stream';
 import { HOME_STARTER_PROMPTS } from '../home/home-prompts';
 import { ChatComposer } from './chat-composer';
@@ -32,11 +29,7 @@ import { BUILD_STAGE_LABEL } from './build-flow/build-flow-model';
 import { STAGE_PLACEHOLDER, turnEnded, useStageAgent } from './build-flow/stage-agent';
 import { useAgentHandoff } from './build-flow/agent-handoff';
 import { threadWroteCanvas, useAutoAnchor } from './build-flow/auto-anchor';
-import {
-  buildFlowForSlashId,
-  slashSubmitDecision,
-  type SlashSubmitDecision,
-} from './slash-commands';
+import { slashSubmitDecision } from './slash-commands';
 import { useChatCenterState } from './use-chat-center-state';
 import { useChatPaneActions } from './use-chat-pane-actions';
 import { createChatTurnReviewHost } from './chat-turn-review-host';
@@ -47,8 +40,6 @@ const NOOP_THINKING = async (_next: string): Promise<void> => {};
 const NOOP_AGENT = async (_next: CanvasChatAgentId): Promise<void> => {};
 const NOOP_ACCESS = async (_next: CanvasAccessMode): Promise<void> => {};
 const NOOP_ACCEPT_PLAN = async (): Promise<void> => {};
-const agentLabel = (id: CanvasChatAgentId): string =>
-  CANVAS_CHAT_AGENTS.find((entry) => entry.id === id)?.label ?? id;
 
 export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -84,6 +75,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     'onModelsSnapshot',
     'onJumpAnchorReady',
     'onActiveOutlineChange',
+    'onInsertMentionReady',
   ]);
 
   const [, appActions] = useAppContext();
@@ -197,55 +189,29 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
   handleAccessModeChangeFn = actions.handleAccessModeChange;
   handleAcceptPlanFn = actions.handleAcceptPlan;
 
-  createEffect(() => {
-    const prompt = (local.initialPrompt ?? '').trim();
-    if (prompt !== '' && untrack(() => state.draft().trim()) === '') {
-      state.setDraft(prompt);
-    }
+  registerCenterPaneBridges({
+    initialPrompt: () => local.initialPrompt,
+    getDraft: () => state.draft(),
+    setDraft: (next) => state.setDraft(next),
+    onInsertMentionReady: () => local.onInsertMentionReady,
   });
 
-  /** User-initiated handoff (slash command): same as picking the agent in the picker. */
-  const switchAgent = async (next: CanvasChatAgentId): Promise<void> => {
-    if (state.agent() === next) {
-      return;
-    }
-    await actions.handleAgentChange(next);
-    toast.message(`${agentLabel(next)} agent takes over`, {
-      description: 'Handed over for this step',
-    });
-  };
+  const handoff = createChatHandoff({
+    getAgent: () => state.agent(),
+    setAgent: (next) => state.setAgent(next),
+    getSessionId: () => local.sessionId,
+    handleAgentChange: (next) => actions.handleAgentChange(next),
+    sendMessage: (prompt) => stream.sendMessage(prompt),
+    runBuildStep: (name) => runStep({ name, target: null }),
+  });
+  const switchAgent = handoff.switchAgent;
+  const autoHandoff = handoff.autoHandoff;
 
-  /** Automatic handoff on stage change or agent directive; does not count as a manual pick. */
-  const autoHandoff = async (next: CanvasChatAgentId, description: string): Promise<void> => {
-    state.setAgent(next);
-    toast.message(`${agentLabel(next)} agent takes over`, { description });
-    const sid = local.sessionId;
-    if (sid === null) return;
-    const res = await api.canvasChatSetAgent(sid, next);
-    if (!res.isOk()) toast.error(`Agent update failed: ${res.error.message}`);
-  };
-
-  async function runSlashDecision(decision: SlashSubmitDecision, text: string): Promise<void> {
-    if (decision.kind === 'flow') {
-      if (decision.agent !== null) {
-        await switchAgent(decision.agent);
-      }
-      const name = buildFlowForSlashId(decision.id);
-      if (name !== null) {
-        runStep({ name, target: null });
-      }
-      return;
-    }
-    if (decision.kind === 'agent') {
-      await switchAgent(decision.agent);
-      if (decision.message !== null) {
-        await stream.sendMessage(decision.message);
-      }
-      return;
-    }
-    if (text !== '') {
-      await stream.sendMessage(text);
-    }
+  async function runSlashDecision(
+    decision: Parameters<typeof handoff.runSlashDecision>[0],
+    text: string,
+  ): Promise<void> {
+    return handoff.runSlashDecision(decision, text);
   }
 
   useAutoAnchor({
@@ -452,6 +418,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
             <Show when={local.homeMode === true}>
               <ChangeSetCard />
             </Show>
+            <ChatTodoChecklist state={state.todos()} />
             <ChatQueueStrip queue={stream.queue} running={state.sending()} />
             <ChatComposer
               boardId={local.boardId}

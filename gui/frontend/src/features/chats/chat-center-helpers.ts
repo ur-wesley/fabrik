@@ -1,3 +1,4 @@
+import { createEffect, untrack } from 'solid-js';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import {
   parseToolsConfigJSON,
@@ -62,6 +63,7 @@ export interface ChatCenterPaneProps {
   readonly onModelsSnapshot?: (models: readonly ChatCenterModel[]) => void;
   readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
   readonly onActiveOutlineChange?: (anchorId: string | null) => void;
+  readonly onInsertMentionReady?: (insert: (path: string) => void) => void;
 }
 
 const TOKEN_K = 1000;
@@ -155,4 +157,33 @@ export function computeDisabledMcpServers(
     }
   }
   return out;
+}
+
+export function buildMentionInsertText(current: string, path: string): string {
+  const clean = path.trim();
+  if (clean === '') {
+    return current;
+  }
+  const sep = current === '' || /\s$/u.test(current) ? '' : ' ';
+  return `${current}${sep}@${clean} `;
+}
+
+export function registerCenterPaneBridges(input: {
+  readonly initialPrompt: () => string | null | undefined;
+  readonly getDraft: () => string;
+  readonly setDraft: (next: string) => void;
+  readonly onInsertMentionReady: () => ((insert: (path: string) => void) => void) | undefined;
+}): void {
+  createEffect(() => {
+    const prompt = (input.initialPrompt() ?? '').trim();
+    if (prompt !== '' && untrack(() => input.getDraft().trim()) === '') {
+      input.setDraft(prompt);
+    }
+  });
+  createEffect(() => {
+    input.onInsertMentionReady()?.((path: string) => {
+      input.setDraft(buildMentionInsertText(input.getDraft(), path));
+      focusComposerInput();
+    });
+  });
 }

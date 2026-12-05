@@ -11,6 +11,7 @@ import { cn } from '../../../lib/utils';
 import type { CanvasThought } from '../../../types/canvas';
 import type { ThreadBuildState } from '../build-flow/build-flow-model';
 import { thoughtKindIcon } from '../chats-types';
+import { summarizeTodos, type ChatTodoItem } from '../chat-todos';
 import type { ContextArtifactItem } from './chat-artifacts-model';
 
 export interface ChatContextPlanProps {
@@ -19,6 +20,8 @@ export interface ChatContextPlanProps {
   readonly onOpenGantt: () => void;
   readonly planArtifacts?: readonly ContextArtifactItem[];
   readonly onOpenArtifact?: (item: ContextArtifactItem) => void;
+  readonly agentTodos?: readonly ChatTodoItem[];
+  readonly streaming?: boolean;
 }
 
 function planDocRevision(item: ContextArtifactItem): string | null {
@@ -68,7 +71,13 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
     'onOpenGantt',
     'planArtifacts',
     'onOpenArtifact',
+    'agentTodos',
+    'streaming',
   ]);
+
+  const agentTodoList = (): readonly ChatTodoItem[] => local.agentTodos ?? [];
+  const todoSummary = createMemo(() => summarizeTodos(agentTodoList()));
+  const isStreaming = (): boolean => local.streaming === true;
 
   const planDocs = (): readonly ContextArtifactItem[] => local.planArtifacts ?? [];
   const hasPlanDocs = (): boolean => planDocs().length > 0;
@@ -109,6 +118,87 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
           <span>Gantt</span>
         </Button>
       </div>
+
+      <Show when={agentTodoList().length > 0}>
+        <section aria-label="Agent tasks" class="flex flex-col gap-1.5">
+          <SectionLabel as="h4">
+            Agent tasks · {todoSummary().done}/{todoSummary().total}
+            <Show when={isStreaming()}>
+              <span
+                class={cn('i-mdi-progress-clock ml-1 inline-block size-3.5 text-accent')}
+                aria-hidden="true"
+              />
+            </Show>
+          </SectionLabel>
+          <ul aria-label="Agent tasks" class={cn('flex flex-col gap-1')}>
+            <For each={agentTodoList()}>
+              {(item) => {
+                const display = (): string =>
+                  item.status === 'in_progress' && (item.activeForm ?? '').trim() !== ''
+                    ? (item.activeForm ?? item.content)
+                    : item.content;
+                const cancelled = (): boolean =>
+                  item.status === 'completed' && item.cancelled === true;
+                return (
+                  <li class={cn('flex items-start gap-1.5 px-1')}>
+                    <Show
+                      when={item.status === 'pending'}
+                      fallback={
+                        <Show
+                          when={item.status === 'in_progress'}
+                          fallback={
+                            <Show
+                              when={cancelled()}
+                              fallback={
+                                <span
+                                  class={cn(
+                                    'i-mdi-check-circle-outline mt-0.5 size-3.5 shrink-0 text-success',
+                                  )}
+                                  aria-hidden="true"
+                                />
+                              }
+                            >
+                              <span
+                                class={cn(
+                                  'i-mdi-minus-circle-outline mt-0.5 size-3.5 shrink-0 text-muted',
+                                )}
+                                aria-hidden="true"
+                              />
+                            </Show>
+                          }
+                        >
+                          <span
+                            class={cn('i-mdi-progress-clock mt-0.5 size-3.5 shrink-0 text-accent')}
+                            aria-hidden="true"
+                          />
+                        </Show>
+                      }
+                    >
+                      <span
+                        class={cn(
+                          'i-mdi-checkbox-blank-circle-outline mt-0.5 size-3.5 shrink-0 text-muted',
+                        )}
+                        aria-hidden="true"
+                      />
+                    </Show>
+                    <span
+                      class={cn(
+                        'min-w-0 flex-1 text-body',
+                        item.status === 'in_progress' && 'font-medium text-fg',
+                        item.status === 'pending' && 'text-fg',
+                        item.status === 'completed' && !cancelled() && 'text-muted',
+                        cancelled() && 'text-muted line-through',
+                      )}
+                    >
+                      {display()}
+                    </span>
+                  </li>
+                );
+              }}
+            </For>
+          </ul>
+        </section>
+      </Show>
 
       <Show when={hasPlanDocs()}>
         <section aria-label="Plan documents" class="flex flex-col gap-1.5">
@@ -160,7 +250,10 @@ export function ChatContextPlan(props: ChatContextPlanProps): JSX.Element {
       <Show
         when={local.state.subtree.length > 0}
         fallback={
-          <Show when={!hasPlanDocs()} fallback={<span class="hidden" aria-hidden="true" />}>
+          <Show
+            when={!hasPlanDocs() && agentTodoList().length === 0}
+            fallback={<span class="hidden" aria-hidden="true" />}
+          >
             <p class="px-1 text-meta text-muted">
               No plan yet. Type /plan or ask the agent to draft one.
             </p>

@@ -103,4 +103,63 @@ describe('ChatContextWindow component', () => {
       host.remove();
     }
   });
+
+  test('renders Compact context button and calls onCompact', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let compactCalls = 0;
+    const dispose = render(
+      () => (
+        <ChatContextWindow
+          session={makeSession({ last_context_tokens: 140_000 })}
+          messages={[]}
+          models={[{ id: 'anthropic/claude-sonnet-4', contextWindow: 200_000, maxOutput: 64_000 }]}
+          estimatedPromptTokens={0}
+          messageCount={5}
+          onCompact={() => {
+            compactCalls += 1;
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const buttons = Array.from(host.querySelectorAll('button'));
+      const compact = buttons.find((b) => (b.textContent ?? '').includes('Compact context'));
+      expect(compact).toBeDefined();
+      (compact as HTMLButtonElement).click();
+      expect(compactCalls).toBe(1);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('shows Compacting state while compacting', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatContextWindow
+          session={makeSession({ last_context_tokens: 140_000 })}
+          messages={[]}
+          models={[{ id: 'anthropic/claude-sonnet-4', contextWindow: 200_000, maxOutput: 64_000 }]}
+          estimatedPromptTokens={0}
+          messageCount={5}
+          onCompact={() => {}}
+          compacting
+        />
+      ),
+      host,
+    );
+    try {
+      expect(host.textContent).toContain('Compacting…');
+      const buttons = Array.from(host.querySelectorAll('button'));
+      const compact = buttons.find((b) => (b.textContent ?? '').includes('Compacting'));
+      expect((compact as HTMLButtonElement | undefined)?.disabled).toBe(true);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

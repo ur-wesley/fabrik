@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
@@ -328,13 +328,14 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     untrack(() => void fetchThreads(false));
   });
 
-  createEffect(() => {
-    const sid = selectedSessionId();
-    const bid = selectedBoardId();
-    if (opts.screen() === 'chats' && sid !== null && sid !== '') {
-      opts.onSessionSelected?.(bid, sid);
-    }
-  });
+  createEffect(
+    on(
+      () => [selectedSessionId(), selectedBoardId(), opts.screen()] as const,
+      ([sid, bid, scr]) => {
+        if (scr === 'chats' && sid) opts.onSessionSelected?.(bid, sid);
+      },
+    ),
+  );
 
   const handleSelect = (boardId: string, sessionId: string): void => {
     setSelectedBoardId(boardId);

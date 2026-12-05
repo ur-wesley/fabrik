@@ -2,12 +2,15 @@ import type { AgentStreamEvent } from '../components/agent-stream/stream-console
 import {
   CANVAS_PATCH_KIND_ACTIVITY,
   CANVAS_PATCH_KIND_BOARD_DIRTY,
+  CANVAS_PATCH_KIND_COMPACTION,
   CANVAS_PATCH_KIND_CONFIRM,
   CANVAS_PATCH_KIND_ERROR,
+  CANVAS_PATCH_KIND_FOCUS,
   CANVAS_PATCH_KIND_PATCH,
   CANVAS_PATCH_KIND_SUGGESTED_ACTIONS,
   CANVAS_PATCH_KIND_TEXT,
   CANVAS_PATCH_KIND_THINKING,
+  CANVAS_PATCH_KIND_TODOS,
   CANVAS_PATCH_KIND_TOOL_END,
   CANVAS_PATCH_KIND_TOOL_START,
   type CanvasPatchEvent,
@@ -52,7 +55,10 @@ export function isPatchReplyChunk(event: CanvasPatchEvent): boolean {
     kind === CANVAS_PATCH_KIND_BOARD_DIRTY ||
     kind === CANVAS_PATCH_KIND_ERROR ||
     kind === CANVAS_PATCH_KIND_CONFIRM ||
-    kind === CANVAS_PATCH_KIND_SUGGESTED_ACTIONS
+    kind === CANVAS_PATCH_KIND_SUGGESTED_ACTIONS ||
+    kind === CANVAS_PATCH_KIND_TODOS ||
+    kind === CANVAS_PATCH_KIND_FOCUS ||
+    kind === CANVAS_PATCH_KIND_COMPACTION
   ) {
     return false;
   }
@@ -173,6 +179,12 @@ export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentSt
       taskId: event.task_id,
       agent: event.agent,
       status: defaultToolStatus(kind, event.status),
+      toolKind: event.tool_kind ?? undefined,
+      parentTaskId: event.parent_task_id ?? undefined,
+      durationMs: event.duration_ms ?? undefined,
+      edit: event.edit ?? undefined,
+      exec: event.exec ?? undefined,
+      locations: event.locations ?? undefined,
       ...(event.artifact !== undefined && event.artifact !== null
         ? { artifact: event.artifact }
         : {}),
@@ -188,6 +200,12 @@ export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentSt
       taskId: event.task_id,
       agent: event.agent,
       status: defaultToolStatus(kind, event.status),
+      toolKind: event.tool_kind ?? undefined,
+      parentTaskId: event.parent_task_id ?? undefined,
+      durationMs: event.duration_ms ?? undefined,
+      edit: event.edit ?? undefined,
+      exec: event.exec ?? undefined,
+      locations: event.locations ?? undefined,
     };
   }
   if (kind === 'patch') {
@@ -254,6 +272,35 @@ export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentSt
       taskId: event.task_id,
       agent: event.agent,
       status,
+    };
+  }
+  if (kind === 'todos') {
+    return {
+      id,
+      kind: 'todos',
+      label: event.title ?? 'Tasks',
+      body: '',
+      taskId: event.task_id,
+      todos: event.todos ?? [],
+    };
+  }
+  if (kind === 'focus') {
+    return {
+      id,
+      kind: 'focus',
+      label: event.title ?? '',
+      body: event.detail ?? '',
+      taskId: event.task_id,
+    };
+  }
+  if (kind === 'compaction') {
+    return {
+      id,
+      kind: 'compaction',
+      label: event.title ?? 'Context compacted',
+      body: event.detail ?? '',
+      taskId: event.task_id,
+      status: event.status ?? 'done',
     };
   }
   if (kind === 'suggested_actions') {

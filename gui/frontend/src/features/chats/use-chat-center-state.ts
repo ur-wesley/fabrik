@@ -7,6 +7,7 @@ import {
   type StreamStepGroup,
 } from '../../components/agent-stream/stream-coalescer';
 import { deriveLiveStreamStatus } from '../../components/agent-stream/stream-live-status';
+import { EMPTY_CHAT_TODOS, type ChatTodosState } from './chat-todos';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
 import { useProviderUsageStore } from '../../stores/provider-usage-store';
@@ -95,6 +96,8 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   const [questionRecLoading, setQuestionRecLoading] = createSignal<Record<string, boolean>>({});
   const [appliedPatchIds, setAppliedPatchIds] = createSignal<ReadonlySet<string>>(new Set());
   const [liveUsage, setLiveUsage] = createSignal<ChatLiveUsageSnapshot | null>(null);
+  const [todos, setTodos] = createSignal<ChatTodosState>(EMPTY_CHAT_TODOS);
+  const [liveFocus, setLiveFocus] = createSignal<string | null>(null);
 
   // Applied patch ids are per thread. The seed effect replaces the set and records which session
   // it belongs to in the same run; the save effect only writes the set to that owning session.
@@ -118,6 +121,16 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
         }
       },
       { defer: true },
+    ),
+  );
+
+  createEffect(
+    on(
+      () => opts.sessionId(),
+      () => {
+        setTodos(EMPTY_CHAT_TODOS);
+        setLiveFocus(null);
+      },
     ),
   );
 
@@ -275,9 +288,14 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     return out;
   });
 
-  const liveStatus = createMemo(() =>
-    deriveLiveStreamStatus(events(), currentTurnGroups(), sending(), starting()),
-  );
+  const liveStatus = createMemo(() => {
+    const base = deriveLiveStreamStatus(events(), currentTurnGroups(), sending(), starting());
+    const focus = liveFocus();
+    if (sending() && focus !== null && focus.trim() !== '') {
+      return { ...base, active: true, phaseLabel: focus.trim() };
+    }
+    return base;
+  });
 
   const clearComposerTransient = (): void => {
     setDraft('');
@@ -331,6 +349,10 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     setAppliedPatchIds,
     liveUsage,
     setLiveUsage,
+    todos,
+    setTodos,
+    liveFocus,
+    setLiveFocus,
     flags,
     sending,
     setSendingForSession,

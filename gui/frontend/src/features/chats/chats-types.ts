@@ -85,6 +85,9 @@ export function providerBadgeVariant(provider: string): 'info' | 'purple' | 'suc
   if (provider === 'claude') {
     return 'warning';
   }
+  if (provider === 'acp') {
+    return 'info';
+  }
   return 'info';
 }
 
@@ -338,6 +341,7 @@ export {
   extractMentionedFiles,
   extractMentionedMCPServers,
   filterMentionOptions,
+  replaceActiveMention,
   type AgentMentionOption,
   type ComposerMentionOption,
   type MCPServerMention,

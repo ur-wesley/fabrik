@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Stream orchestrator owns session startup, history, live patches and queue handoffs in one lifecycle. */
 import { createEffect, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { subscribeCanvasChatSession } from '../../ai/client';
@@ -28,6 +29,7 @@ import {
 import { deriveChatTitle } from './chats-types';
 import { createChatAcpCatalog } from './use-chat-acp-catalog';
 import { createTurnGuard } from './chat-turn-guard';
+import { finishTodos, todosFromHistory } from './chat-todos';
 import { createLiveStreamIngestor } from './use-chat-live-stream';
 import type { UseChatStreamOptions } from './use-chat-stream-options';
 
@@ -66,10 +68,12 @@ export function useChatStream(opts: UseChatStreamOptions) {
       if (!messages.ok) {
         state.setLoadError(messages.message);
         state.setEvents([]);
+        state.setTodos(todosFromHistory([], false));
         return;
       }
       state.setEvents(historyStreamEvents(messages.value));
       if (!turnRes.isOk()) {
+        state.setTodos(todosFromHistory(state.events(), false));
         return;
       }
       const turn = turnRes.value;
@@ -85,7 +89,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
           sessionId: id,
           turn,
           buffered: [],
-          ingestPatch: (raw) => live.ingestPatch(raw),
+          ingestPatch: (raw) => live.ingestPatch(raw, turn.turn_id ?? ''),
           flushPendingDeltas: () => live.flushPendingDeltas(),
           onBoardMutated,
         });
@@ -94,10 +98,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
       acceptBufferedPatches({
         buffered: pendingLoadLiveBuffer.splice(0),
         accept: (turnId, index) => guard.accept(turnId, index),
-        ingestPatch: (ev) => live.ingestPatch(ev),
+        ingestPatch: (ev) => live.ingestPatch(ev, turn.turn_id ?? ''),
         onBoardMutated,
       });
       live.flushPendingDeltas();
+      state.setTodos(todosFromHistory(state.events(), turn.active));
     } finally {
       if (loadingHistoryForSessionId === id) {
         loadingHistoryForSessionId = null;
@@ -275,6 +280,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     state.setPendingQuestions([]);
     state.setPendingPermissions([]);
+    state.setTodos((prev) => finishTodos(prev));
+    state.setLiveFocus(null);
     state.setSendingForSession(target, false);
     if (outcome === 'already_idle' && opts.sessionId() === target) {
       await loadHistory(target);
@@ -377,7 +384,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
         if (!guard.accept(envelope.turn_id ?? '', envelope.index)) {
           return;
         }
-        live.ingestPatch(event);
+        live.ingestPatch(event, envelope.turn_id ?? '');
         if (event.board_dirty === true || (event.op ?? '') !== '') {
           opts.onBoardMutated()?.();
         }
@@ -386,6 +393,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
         guard.end(data.turn_id ?? '');
         live.flushPendingDeltas();
         state.setLiveUsage(null);
+        state.setTodos((prev) => finishTodos(prev, data.turn_id ?? null));
+        state.setLiveFocus(null);
         state.setPendingQuestions([]);
         state.setPendingPermissions([]);
         state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: opts.sessionId() });
@@ -412,6 +421,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
         }
         guard.end(data.turn_id ?? '');
         live.flushPendingDeltas();
+        state.setTodos((prev) => finishTodos(prev, data.turn_id ?? null));
+        state.setLiveFocus(null);
         state.setPendingQuestions([]);
         state.setPendingPermissions([]);
         state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: opts.sessionId() });

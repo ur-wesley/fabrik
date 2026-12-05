@@ -24,6 +24,7 @@ import { IconButton } from '../../../components/ui/icon-button';
 import { ChatSidebar, ChatSidebarToggle } from '../chat-sidebar-shell';
 import { toStreamEvents } from '../canvas-chat-text';
 import { CHAT_CONTEXT_PANE_ID } from '../chat-sidebars';
+import { todosFromHistory } from '../chat-todos';
 import { type ChatThreadItem, chatSessionTitle } from '../chats-types';
 import { useThreadBuildFlow } from '../build-flow/use-thread-build-flow';
 import { buildContextArtifacts, selectPlanArtifacts } from './chat-artifacts-model';
@@ -33,6 +34,7 @@ import { ChatContextBuilds } from './chat-context-builds';
 import { ChatContextDiff } from './chat-context-diff';
 import { ChatContextFiles } from './chat-context-files';
 import {
+  collectSessionTouchedFiles,
   collectUnifiedContextFiles,
   estimateMessagesTokens,
   resolveBranchConstraints,
@@ -74,6 +76,8 @@ export interface ChatContextSidebarProps {
   readonly collapsed?: boolean;
   readonly onToggleCollapse?: () => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
+  readonly onInsertMention?: (filePath: string) => void;
+  readonly onSessionCompacted?: () => void;
 }
 
 export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element {
@@ -95,6 +99,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'collapsed',
     'onToggleCollapse',
     'onSessionUpdated',
+    'onInsertMention',
+    'onSessionCompacted',
   ]);
   const [, actions] = useAppContext();
   const [toolsRefreshNonce] = createSignal(0);
@@ -174,8 +180,6 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
 
   const constraints = createMemo(() => resolveBranchConstraints(scopedThoughts(), thoughts()));
 
-  const unifiedFiles = createMemo(() => collectUnifiedContextFiles(scopedThoughts(), messages()));
-
   const estimatedPromptTokens = createMemo(() => estimateMessagesTokens(messages()));
 
   const outlineEvents = createMemo<readonly AgentStreamEvent[]>(() => {
@@ -190,6 +194,49 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     });
     return out;
   });
+
+  const unifiedFiles = createMemo(() =>
+    collectUnifiedContextFiles(scopedThoughts(), messages(), outlineEvents()),
+  );
+
+  const sessionTouchedFiles = createMemo(() => collectSessionTouchedFiles(outlineEvents()));
+
+  const sessionEditedPaths = createMemo(() =>
+    sessionTouchedFiles()
+      .filter((f) => f.source === 'created' || f.source === 'edited')
+      .map((f) => f.path),
+  );
+
+  const editRevision = createMemo(() => {
+    let count = 0;
+    for (const ev of outlineEvents()) {
+      if (ev.edit !== undefined || ev.artifact !== undefined) {
+        count += 1;
+      }
+    }
+    return count;
+  });
+
+  const [compacting, setCompacting] = createSignal(false);
+
+  const handleCompact = (): void => {
+    const sid = sessionId();
+    if (sid === null || sid === '' || local.streaming === true || compacting()) {
+      return;
+    }
+    setCompacting(true);
+    void api.canvasChatCompact(sid).then((res) => {
+      setCompacting(false);
+      if (!res.isOk()) {
+        toast.error(`Compact failed: ${res.error.message}`);
+        return;
+      }
+      local.onSessionUpdated?.(res.value);
+      fetchMessages(sid, res.value.message_count ?? session()?.message_count ?? 0, true);
+      local.onSessionCompacted?.();
+      toast.success('Context compacted');
+    });
+  };
 
   const outlineTurns = createMemo(() =>
     buildChatOutline(outlineEvents(), local.streaming === true),
@@ -209,6 +256,10 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   );
 
   const planArtifacts = createMemo(() => selectPlanArtifacts(contextArtifacts()));
+
+  const agentTodos = createMemo(
+    () => todosFromHistory(outlineEvents(), local.streaming === true).items,
+  );
 
   const handleOpenArtifact = (item: ContextArtifactItem): void => {
     if (item.source === 'persisted') {
@@ -406,11 +457,14 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                 if (entry.id === 'files') {
                   return unifiedFiles().length;
                 }
+                if (entry.id === 'diff') {
+                  return sessionEditedPaths().length;
+                }
                 if (entry.id === 'context') {
                   return scopedThoughts().length + constraints().length + contextArtifacts().length;
                 }
                 if (entry.id === 'plan') {
-                  return buildState().taskCount + planArtifacts().length;
+                  return buildState().taskCount + planArtifacts().length + agentTodos().length;
                 }
                 if (entry.id === 'builds') {
                   return buildState().activeCount;
@@ -455,6 +509,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
               activeMCPCount={toolsSummary().activeMCP}
               estimatedPromptTokens={estimatedPromptTokens()}
               messageCount={messages().length || session()?.message_count || 0}
+              onCompact={handleCompact}
+              compacting={compacting()}
             />
             <ChatContextArtifacts
               artifacts={contextArtifacts()}
@@ -511,6 +567,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             onOpenGantt={handleOpenGantt}
             planArtifacts={planArtifacts()}
             onOpenArtifact={handleOpenArtifact}
+            agentTodos={agentTodos()}
+            streaming={local.streaming}
           />
         </Show>
 
@@ -535,11 +593,18 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             boardId={boardId()}
             repoPath={local.repoPath ?? null}
             files={unifiedFiles()}
+            onInsertMention={local.onInsertMention}
           />
         </Show>
 
         <Show when={tab() === 'diff'}>
-          <ChatContextDiff repoPath={local.repoPath ?? null} />
+          <ChatContextDiff
+            repoPath={local.repoPath ?? null}
+            sessionId={sessionId()}
+            sessionTouchedPaths={sessionEditedPaths()}
+            streaming={local.streaming}
+            editRevision={editRevision()}
+          />
         </Show>
       </div>
     </ChatSidebar>

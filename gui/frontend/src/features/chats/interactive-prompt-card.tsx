@@ -5,6 +5,8 @@ import { GlassSurface } from '../../components/ui/glass-surface';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { TruncateTip } from '../../components/ui/action-tooltip';
+import { CompactDiffPreview } from '../../components/agent-stream/inline-edit-step';
+import { Kbd } from '../../components/ui/kbd';
 import { RowButton } from '../../components/ui/row-button';
 import {
   buildQuestionSubmissionPayload,
@@ -378,8 +380,35 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
 
 export function InteractivePermissionCard(props: InteractivePermissionCardProps): JSX.Element {
   const resources = () => props.permission.resources ?? [];
+  const saveScopes = () => props.permission.save ?? [];
+  const edit = () => props.permission.edit ?? null;
+  const command = () => (props.permission.command ?? '').trim();
+  const handleKey = (event: KeyboardEvent): void => {
+    if (props.busy) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      const tag = target.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target.isContentEditable) {
+        return;
+      }
+    }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      props.onReply(props.permission.id, 'once');
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      props.onReply(props.permission.id, 'reject');
+    }
+  };
   return (
-    <GlassSurface class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3">
+    <GlassSurface
+      class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3"
+      // guard-allow raw-button: permission card keyboard shortcuts need a focusable region without stealing composer typing
+      tabIndex={0}
+      onKeyDown={handleKey}
+    >
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
           <p class="text-title text-fg">Permission required · {props.permission.action}</p>
@@ -387,7 +416,51 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
             <p class="mt-0.5 text-meta">{props.permission.message}</p>
           </Show>
         </div>
+        <Show when={saveScopes().length > 0}>
+          <div class="flex shrink-0 flex-wrap items-center gap-1">
+            <For each={saveScopes()}>
+              {(scope) => (
+                <Badge variant="neutral" class="shrink-0" title={`Saves rule: ${scope}`}>
+                  Saves rule: {scope}
+                </Badge>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
+
+      <Show when={edit()}>
+        {(editVal) => (
+          <div class="mt-2 flex flex-col gap-1.5 rounded-control border border-line bg-field px-2.5 py-1.5">
+            <div class="flex items-center gap-2 text-code">
+              <span
+                class="i-mdi-file-edit-outline size-3.5 shrink-0 text-muted"
+                aria-hidden="true"
+              />
+              <TruncateTip
+                title={editVal().path}
+                triggerClass="min-w-0 flex-1 truncate font-mono text-fg"
+              >
+                {editVal().path}
+              </TruncateTip>
+              <Show when={(editVal().adds ?? 0) > 0}>
+                <span class="shrink-0 tabular-nums text-success">+{editVal().adds ?? 0}</span>
+              </Show>
+              <Show when={(editVal().dels ?? 0) > 0}>
+                <span class="shrink-0 tabular-nums text-danger">−{editVal().dels ?? 0}</span>
+              </Show>
+            </div>
+            <CompactDiffPreview diff={editVal().diff ?? ''} newText={editVal().new_text ?? ''} />
+          </div>
+        )}
+      </Show>
+
+      <Show when={edit() === null && command() !== ''}>
+        <pre class="mt-2 overflow-x-auto rounded-control border border-line bg-field px-2.5 py-1.5 font-mono text-code leading-relaxed text-fg">
+          <span class="text-muted">$ </span>
+          {command()}
+        </pre>
+      </Show>
 
       <Show when={resources().length > 0}>
         <ul class="mt-2 flex flex-col gap-1 rounded-control border border-line bg-field px-2.5 py-1.5 text-code text-fg">
@@ -410,8 +483,9 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
           variant="ghost"
           disabled={props.busy}
           onClick={() => props.onReply(props.permission.id, 'reject')}
+          title="Reject (Esc)"
         >
-          Reject
+          Reject <Kbd combo="Esc" />
         </Button>
         <Button
           type="button"
@@ -419,6 +493,11 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
           variant="outline"
           disabled={props.busy}
           onClick={() => props.onReply(props.permission.id, 'always')}
+          title={
+            saveScopes().length > 0
+              ? `Always allow and save rule: ${saveScopes().join(', ')}`
+              : 'Always allow'
+          }
         >
           Always allow
         </Button>
@@ -428,8 +507,9 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
           variant="primary"
           disabled={props.busy}
           onClick={() => props.onReply(props.permission.id, 'once')}
+          title="Allow once (Mod+Enter)"
         >
-          Allow once
+          Allow once <Kbd combo="Mod+Enter" />
         </Button>
       </div>
     </GlassSurface>

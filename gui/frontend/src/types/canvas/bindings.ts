@@ -85,6 +85,10 @@ export type {
   QuestionOption as CanvasQuestionOption,
   QuestionRequest as CanvasQuestionRequest,
   QuestionWhen as CanvasQuestionWhen,
+  ToolEditEvent as CanvasToolEditEvent,
+  ToolExecEvent as CanvasToolExecEvent,
+  ToolLocation as CanvasToolLocation,
+  TodoItem as CanvasTodoItem,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasacp/models';
 
 export type {

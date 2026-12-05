@@ -25,6 +25,8 @@ export interface ChatMiniContextProps {
   readonly collapsed?: boolean;
   readonly onToggleCollapse?: () => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
+  readonly onInsertMention?: (filePath: string) => void;
+  readonly onSessionCompacted?: () => void;
 }
 
 export function ChatMiniContext(props: ChatMiniContextProps): JSX.Element {

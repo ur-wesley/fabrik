@@ -2,6 +2,7 @@ import { Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { FastTip, TruncateTip } from '../../../components/ui/action-tooltip';
 import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
 import { IconButton } from '../../../components/ui/icon-button';
 import { Progress, type ProgressTone } from '../../../components/ui/progress';
 import { SectionLabel } from '../../../components/ui/section-label';
@@ -30,6 +31,8 @@ export interface ChatContextWindowProps {
   readonly activeMCPCount?: number;
   readonly estimatedPromptTokens: number;
   readonly messageCount: number;
+  readonly onCompact?: () => void;
+  readonly compacting?: boolean;
 }
 
 function copyProviderSessionId(id: string): void {
@@ -53,6 +56,8 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
     'activeMCPCount',
     'estimatedPromptTokens',
     'messageCount',
+    'onCompact',
+    'compacting',
   ]);
 
   const modelLimits = createMemo(() => {
@@ -251,6 +256,25 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
                   >
                     Near context limit — consider starting a fresh thread.
                   </p>
+                </Show>
+                <Show
+                  when={
+                    local.session !== null &&
+                    local.onCompact !== undefined &&
+                    (summary().fillPct >= 65 || local.messageCount >= 4)
+                  }
+                >
+                  <Button
+                    type="button"
+                    variant={summary().fillPct >= 80 ? 'primary' : 'secondary'}
+                    size="sm"
+                    disabled={local.compacting === true}
+                    onClick={() => local.onCompact?.()}
+                    class="h-7 w-full"
+                  >
+                    <span class="i-mdi-compress size-4" aria-hidden="true" />
+                    <span>{local.compacting === true ? 'Compacting…' : 'Compact context'}</span>
+                  </Button>
                 </Show>
               </div>
 

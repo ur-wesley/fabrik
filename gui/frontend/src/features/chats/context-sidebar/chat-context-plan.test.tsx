@@ -194,4 +194,36 @@ describe('ChatContextPlan component', () => {
       host.remove();
     }
   });
+
+  test('renders Agent tasks section when agentTodos provided', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatContextPlan
+          state={emptyState()}
+          onOpenThought={() => {}}
+          onOpenGantt={() => {}}
+          agentTodos={[
+            { content: 'First', status: 'pending' },
+            { content: 'Second', status: 'in_progress', activeForm: 'Doing second' },
+            { content: 'Dropped', status: 'completed', cancelled: true },
+          ]}
+        />
+      ),
+      host,
+    );
+    try {
+      expect(host.textContent).toContain('Agent tasks');
+      expect(host.textContent).toContain('Doing second');
+      expect(host.textContent).toContain('Dropped');
+      expect(host.textContent).not.toContain('No plan yet');
+      const struck = host.querySelector('.line-through');
+      expect(struck).not.toBeNull();
+      expect(struck?.textContent).toContain('Dropped');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

@@ -465,3 +465,173 @@ describe('ChatsView provider switch on an existing thread', () => {
     expect(switched.mock.calls).toEqual([['cas-home-1', 'claude', 'claude-sonnet']]);
   });
 });
+
+describe('ChatsView chats-route crash edge cases', () => {
+  it('renders empty sessions without RangeError and does not ping-pong navigateCanvas', async () => {
+    const project: CanvasProject = {
+      id: 'cp-1',
+      title: 'Fabrik',
+      repo_path: 'C:\\Arbeit\\fabrik',
+      last_opened_at: '2026-11-24T19:00:00Z',
+      created_at: '2026-11-24T18:00:00Z',
+    };
+    const board: CanvasBoard = {
+      id: 'cb-1',
+      project_id: 'cp-1',
+      title: 'Main',
+      created_at: '2026-11-24T18:00:00Z',
+      updated_at: '2026-11-24T19:00:00Z',
+    };
+    const rejections: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent): void => {
+      rejections.push(event.reason);
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    activeSpies.push(
+      spyOn(api, 'canvasListProjects').mockImplementation(() =>
+        fromPromise(Promise.resolve([project]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListBoards').mockImplementation(() =>
+        fromPromise(Promise.resolve([board]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListACPSessions').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListThoughts').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasGetACPSession').mockImplementation((sessionId: string) =>
+        fromPromise(Promise.resolve(makeSession(sessionId, 'cb-1', 'Missing')), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(
+        () =>
+          fromPromise(
+            Promise.resolve({ turn_id: '', active: false, last_index: 0 }),
+            (e) => e as Error,
+          ) as never,
+      ),
+      spyOn(api, 'homeListChangeSets').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+    );
+    try {
+      const host = mountChatsView();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(host.textContent).toContain('New thread');
+      const stackOverflow = rejections.some((reason) => {
+        const message = reason instanceof Error ? reason.message : `${reason}`;
+        return message.includes('Maximum call stack');
+      });
+      expect(stackOverflow).toBe(false);
+      expect(rejections).toEqual([]);
+    } finally {
+      window.removeEventListener('unhandledrejection', onUnhandled);
+    }
+  });
+
+  it('renders active sessions with rich markdown, cached threads, and stream console without stack overflow', async () => {
+    const session = makeSession('cas-rich', 'cb-1', 'Rich Thread', { message_count: 3 });
+    const messages: CanvasChatMessage[] = [
+      {
+        id: 'cas-rich-m1',
+        session_id: 'cas-rich',
+        role: 'user',
+        body: 'Explain @src/app.ts and review the plan',
+        activity_json: '[]',
+        patch_json: '',
+        attachments_json: '[]',
+        created_at: '2026-11-24T18:30:00Z',
+      },
+      {
+        id: 'cas-rich-m2',
+        session_id: 'cas-rich',
+        role: 'assistant',
+        body: '# Summary\n\n| Col | Val |\n| --- | --- |\n| a | b |\n\n```ts\nconst x = 1;\n```\n\n## Details\n\nBody with `code` and **bold.',
+        activity_json: JSON.stringify([
+          { kind: 'thinking', body: 'Considering edge cases', status: 'done' },
+          { kind: 'tool_start', tool: 'read', label: 'Read src/app.ts', taskId: 't-1' },
+          {
+            kind: 'tool_end',
+            tool: 'read',
+            label: 'Read src/app.ts',
+            taskId: 't-1',
+            status: 'done',
+          },
+        ]),
+        patch_json: '',
+        attachments_json: '[]',
+        created_at: '2026-11-24T19:00:00Z',
+      },
+    ];
+    const project: CanvasProject = {
+      id: 'cp-1',
+      title: 'Fabrik',
+      repo_path: 'C:\\Arbeit\\fabrik',
+      last_opened_at: '2026-11-24T19:00:00Z',
+      created_at: '2026-11-24T18:00:00Z',
+    };
+    const board: CanvasBoard = {
+      id: 'cb-1',
+      project_id: 'cp-1',
+      title: 'Main',
+      created_at: '2026-11-24T18:00:00Z',
+      updated_at: '2026-11-24T19:00:00Z',
+    };
+    const rejections: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent): void => {
+      rejections.push(event.reason);
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    activeSpies.push(
+      spyOn(api, 'canvasListProjects').mockImplementation(() =>
+        fromPromise(Promise.resolve([project]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListBoards').mockImplementation(() =>
+        fromPromise(Promise.resolve([board]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListACPSessions').mockImplementation(() =>
+        fromPromise(Promise.resolve([session]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasListThoughts').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() =>
+        fromPromise(Promise.resolve(messages), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() =>
+        fromPromise(Promise.resolve(session), (e) => e as Error),
+      ),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(
+        () =>
+          fromPromise(
+            Promise.resolve({ turn_id: '', active: false, last_index: 0 }),
+            (e) => e as Error,
+          ) as never,
+      ),
+      spyOn(api, 'canvasChatListArtifacts').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+      spyOn(api, 'homeListChangeSets').mockImplementation(() =>
+        fromPromise(Promise.resolve([]), (e) => e as Error),
+      ),
+    );
+    try {
+      const host = mountChatsView('cas-rich');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(host.textContent).toContain('Rich Thread');
+      expect(host.textContent).toContain('Summary');
+      expect(host.textContent).toContain('Details');
+      const stackOverflow = rejections.some((reason) => {
+        const message = reason instanceof Error ? reason.message : `${reason}`;
+        return message.includes('Maximum call stack');
+      });
+      expect(stackOverflow).toBe(false);
+      expect(rejections).toEqual([]);
+    } finally {
+      window.removeEventListener('unhandledrejection', onUnhandled);
+    }
+  });
+});

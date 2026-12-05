@@ -11,6 +11,7 @@ import {
   extractMentionedFiles,
   extractMentionedMCPServers,
   filterMentionOptions,
+  replaceActiveMention,
 } from './chats-types';
 import { useComposerController } from './use-composer-controller';
 
@@ -33,6 +34,22 @@ describe('ChatComposer Canvas subagents and project file mentions', () => {
     expect(activeMentionQuery('Inspect @mcp:dokploy')).toBe('mcp:dokploy');
     expect(activeMentionQuery('Inspect @docs/CANVAS.md')).toBe('docs/canvas.md');
     expect(activeMentionQuery('Inspect @docs/CANVAS.md ')).toBeNull();
+  });
+
+  it('resolves caret-aware mention queries mid-draft', () => {
+    expect(activeMentionQuery('Hi @src/a and more', 9)).toBe('src/a');
+    expect(activeMentionQuery('Hi @src/a and more', 16)).toBeNull();
+    expect(activeMentionQuery('Hi @src/a and more', 2)).toBeNull();
+    expect(activeMentionQuery('@src/a', 6)).toBe('src/a');
+  });
+
+  it('replaces only the active mention preserving text after the caret', () => {
+    const mid = replaceActiveMention('Review @src/old plus suffix', '@src/new.ts', 15);
+    expect(mid.nextDraft).toBe('Review @src/new.ts plus suffix');
+    expect(mid.nextCaret).toBe('Review @src/new.ts '.length);
+    const end = replaceActiveMention('Fix @src/a', '@src/b.ts', 10);
+    expect(end.nextDraft).toBe('Fix @src/b.ts ');
+    expect(end.nextCaret).toBe('Fix @src/b.ts '.length);
   });
 
   it('separates mentioned Canvas subagents, MCP servers, and project files', () => {

@@ -3,6 +3,7 @@ import { joinThinkingBlocks } from '../../components/agent-stream/stream-coalesc
 import { api } from '../../lib/api';
 import type { CanvasPatchEvent, CanvasQuestionRequest } from '../../types/canvas';
 import { patchToStreamEvent } from './canvas-chat-text';
+import { applyTodosEvent } from './chat-todos';
 import { isPatchReplyChunk } from './chats-types';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 
@@ -121,7 +122,7 @@ export function createLiveStreamIngestor(
     state.setQuestionRecs((prev) => ({ ...prev, [question.id]: rec }));
   };
 
-  const ingestPatch = (event: CanvasPatchEvent): void => {
+  const ingestPatch = (event: CanvasPatchEvent, turnId?: string): void => {
     const tokIn = event.tokens_in ?? 0;
     const tokOut = event.tokens_out ?? 0;
     const ctxTok = event.context_tokens ?? tokIn;
@@ -163,6 +164,16 @@ export function createLiveStreamIngestor(
         state.setPendingPermissions((prev) => prev.filter((item) => item.id !== pid));
       }
     }
+    if (event.kind === 'focus') {
+      const raw = event.title ?? event.detail ?? '';
+      const label = raw.trim();
+      state.setLiveFocus(label !== '' ? label : null);
+      return;
+    }
+    if (event.kind === 'todos') {
+      const activeTurn = turnId ?? 'live';
+      state.setTodos((prev) => applyTodosEvent(prev, activeTurn, event.todos ?? null));
+    }
     if (isPatchReplyChunk(event)) {
       const delta = typeof event.reply === 'string' ? event.reply : '';
       if (delta !== '') {
@@ -192,6 +203,40 @@ export function createLiveStreamIngestor(
     }
     flushPendingDeltas();
     const stamp = new Date().toISOString();
+    if (mapped.kind === 'todos') {
+      state.setEvents((prev) => {
+        const stamped = { ...mapped, role: 'assistant' as const, timestamp: stamp };
+        if (prev.length > 0 && prev[prev.length - 1]?.kind === 'todos') {
+          const next = [...prev];
+          next[next.length - 1] = stamped;
+          return next;
+        }
+        let lastTodosIdx = -1;
+        let lastUserIdx = -1;
+        for (let i = 0; i < prev.length; i += 1) {
+          const entry = prev[i];
+          if (entry === undefined) {
+            continue;
+          }
+          if (entry.role === 'user' || entry.label === 'You') {
+            lastUserIdx = i;
+          }
+          if (entry.kind === 'todos') {
+            lastTodosIdx = i;
+          }
+        }
+        if (lastTodosIdx !== -1 && lastTodosIdx > lastUserIdx) {
+          const next = [...prev];
+          next[lastTodosIdx] = stamped;
+          return next;
+        }
+        return [...prev, stamped];
+      });
+      return;
+    }
+    if (mapped.kind === 'focus') {
+      return;
+    }
     state.setEvents((prev) => [...prev, { ...mapped, role: 'assistant', timestamp: stamp }]);
   };
 

@@ -72,12 +72,43 @@ export const AGENT_MENTIONS: readonly AgentMentionOption[] = [
   },
 ];
 
-export function activeMentionQuery(draft: string): string | null {
-  const match = /(?:^|\s)@([a-z0-9_.:/\\-]*)$/iu.exec(draft);
+export function activeMentionQuery(draft: string, caretIndex?: number): string | null {
+  const before =
+    caretIndex !== undefined
+      ? draft.slice(0, Math.max(0, Math.min(caretIndex, draft.length)))
+      : draft;
+  const match = /(?:^|\s)@([a-z0-9_.:/\\-]*)$/iu.exec(before);
   if (match === null) {
     return null;
   }
   return (match[1] ?? '').toLowerCase();
+}
+
+export function replaceActiveMention(
+  draft: string,
+  handle: string,
+  caretIndex?: number,
+): { readonly nextDraft: string; readonly nextCaret: number } {
+  const caret =
+    caretIndex !== undefined ? Math.max(0, Math.min(caretIndex, draft.length)) : draft.length;
+  const before = draft.slice(0, caret);
+  const after = draft.slice(caret);
+  const needsSpace = after === '' || !/^\s/u.test(after);
+  const match = /(?:^|\s)@([a-z0-9_.:/\\-]*)$/iu.exec(before);
+  if (match === null) {
+    const sep = before === '' || /\s$/u.test(before) ? '' : ' ';
+    const nextDraft = needsSpace
+      ? `${before}${sep}${handle} ${after}`
+      : `${before}${sep}${handle}${after}`;
+    const nextCaret = before.length + sep.length + handle.length + 1;
+    return { nextDraft, nextCaret };
+  }
+  const queryLen = match[1]?.length ?? 0;
+  const prefixLen = before.length - queryLen - 1;
+  const prefix = before.slice(0, prefixLen);
+  const nextDraft = needsSpace ? `${prefix}${handle} ${after}` : `${prefix}${handle}${after}`;
+  const nextCaret = prefixLen + handle.length + 1;
+  return { nextDraft, nextCaret };
 }
 
 export function extractMentionedAgents(draft: string): readonly AgentMentionOption[] {

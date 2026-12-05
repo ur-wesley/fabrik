@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
 import {
   applyToolsConfigOverride,
+  collectSessionTouchedFiles,
   collectUnifiedContextFiles,
   computeSessionUsageSummary,
   estimateMessagesTokens,
@@ -177,5 +179,79 @@ describe('chat-context-helpers', () => {
       defaultEnabled: true,
     });
     expect(cleared).toBe('{}');
+  });
+
+  test('collects session-touched files from edits, artifacts, and locations', () => {
+    const events = [
+      {
+        id: 'e1',
+        kind: 'tool_end',
+        body: '',
+        edit: { path: 'src/a.ts', operation: 'create', adds: 10, dels: 0, start_line: 3 },
+      },
+      {
+        id: 'e2',
+        kind: 'tool_end',
+        body: '',
+        edit: { path: 'src/a.ts', operation: 'update', adds: 2, dels: 1 },
+      },
+      {
+        id: 'e3',
+        kind: 'tool_end',
+        body: '',
+        artifact: { path: 'docs/plan.md', operation: 'update' },
+      },
+      {
+        id: 'e4',
+        kind: 'tool_end',
+        body: '',
+        locations: [{ path: 'src/b.ts', start_line: 42 }],
+      },
+      {
+        id: 'e5',
+        kind: 'tool_end',
+        body: '',
+        edit: { path: 'src/c.ts', operation: 'update', adds: 1, dels: 1 },
+        locations: [{ path: 'src/c.ts', start_line: 7 }],
+      },
+    ] as unknown as readonly AgentStreamEvent[];
+
+    const touched = collectSessionTouchedFiles(events);
+    expect(touched).toEqual([
+      { path: 'src/a.ts', source: 'edited', adds: 12, dels: 1, lastLine: 3 },
+      { path: 'docs/plan.md', source: 'edited' },
+      { path: 'src/b.ts', source: 'read', lastLine: 42 },
+      { path: 'src/c.ts', source: 'edited', adds: 1, dels: 1 },
+    ]);
+  });
+
+  test('merges touched files ahead of thought/mention/attachment without duplicates', () => {
+    const t1 = makeThought({ id: 't1', file_refs_json: '["src/a.ts","src/shared.ts"]' });
+    const messages = [
+      {
+        id: 'm1',
+        session_id: 'cas-1',
+        role: 'user',
+        body: 'Check @src/shared.ts and @src/new.go please',
+        attachments_json: JSON.stringify([{ name: 'trace.log' }]),
+        created_at: '2026-11-24T00:00:00Z',
+      },
+    ] as CanvasChatMessage[];
+    const events = [
+      {
+        id: 'e1',
+        kind: 'tool_end',
+        body: '',
+        edit: { path: 'src/shared.ts', operation: 'update', adds: 4, dels: 2 },
+      },
+    ] as unknown as readonly AgentStreamEvent[];
+
+    const files = collectUnifiedContextFiles([t1], messages, events);
+    expect(files).toEqual([
+      { path: 'src/shared.ts', source: 'edited', adds: 4, dels: 2 },
+      { path: 'src/a.ts', source: 'thought' },
+      { path: 'src/new.go', source: 'mention' },
+      { path: 'trace.log', source: 'attachment' },
+    ]);
   });
 });
