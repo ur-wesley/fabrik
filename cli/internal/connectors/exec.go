@@ -40,10 +40,31 @@ func newShellCmd(ctx context.Context, cmdLine, rtkBin string) *exec.Cmd {
 	return exec.CommandContext(ctx, fields[0], fields[1:]...)
 }
 
-// hasShellMeta reports whether cmdLine needs a real shell (pipes, chains).
+// shellMetaRunes covers pipes, chains, redirections, backgrounding, backticks and newlines.
+const shellMetaRunes = "|&;<>`\n\r"
+
+// isShellBuiltin reports whether word is a shell-only builtin that can only run
+// inside a real shell (exit, cd, export, ...).
+func isShellBuiltin(word string) bool {
+	switch word {
+	case "exit", "cd", "export", "unset", "eval", "exec", "source", ".":
+		return true
+	default:
+		return false
+	}
+}
+
+// hasShellMeta reports whether cmdLine needs a real shell: builtins, pipes,
+// chains, redirections, command substitution or newlines.
 func hasShellMeta(cmdLine string) bool {
-	return strings.Contains(cmdLine, "|") || strings.Contains(cmdLine, "&&") ||
-		strings.Contains(cmdLine, "||") || strings.Contains(cmdLine, ";")
+	if strings.ContainsAny(cmdLine, shellMetaRunes) || strings.Contains(cmdLine, "$(") {
+		return true
+	}
+	fields := strings.Fields(cmdLine)
+	if len(fields) == 0 {
+		return false
+	}
+	return isShellBuiltin(fields[0])
 }
 
 // newMetaShellCmd routes a metacharacter command through cmd/sh.
@@ -88,8 +109,8 @@ func ExpandEnv(s string) string {
 const maxConnectorShellOutputBytes = 2 << 20
 
 type cappedShellBuffer struct {
-	mu        sync.Mutex
 	buf       bytes.Buffer
+	mu        sync.Mutex
 	truncated bool
 }
 
@@ -147,6 +168,7 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 	if strings.TrimSpace(req.Dir) != "" {
 		cmd.Dir = filepath.Clean(req.Dir)
 	}
+	//nolint:contextcheck // process-tree cancel closure runs after ctx cancellation.
 	iexec.ConfigureProcessTree(cmd)
 	baseEnv := os.Environ()
 	if rtkBin != "" {
@@ -206,7 +228,9 @@ func runShellStreaming(cmd *exec.Cmd, stdout, stderr *cappedShellBuffer, onChunk
 		for {
 			n, rerr := r.Read(buf)
 			if n > 0 {
-				_, _ = dst.Write(buf[:n])
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					rerr = werr
+				}
 				chunk := string(buf[:n])
 				cbMu.Lock()
 				onChunk(stream, chunk)

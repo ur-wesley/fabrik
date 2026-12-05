@@ -17,6 +17,29 @@ func TestInterpolate(t *testing.T) {
 	require.Equal(t, "issue f-1 on main", got)
 }
 
+func TestRunShellBuiltinExitCode(t *testing.T) {
+	ctx := context.Background()
+	res, err := RunShell(ctx, ShellRequest{Command: "exit 2"})
+	require.NoError(t, err)
+	require.Equal(t, 2, res.ExitCode)
+	require.NotContains(t, res.Stderr, "executable file not found")
+}
+
+func TestHasShellMetaRoutesBuiltinsAndOperators(t *testing.T) {
+	needsShell := []string{
+		"exit 2", "cd sub", "export X=1", "unset X", "eval echo hi", "exec ls",
+		"source env.sh", ". ./env.sh", "echo hi > out.txt", "cat < in.txt",
+		"sleep 1 &", "echo `date`", "echo $(pwd)", "echo a\necho b",
+	}
+	for _, tc := range needsShell {
+		require.True(t, hasShellMeta(tc), "expected shell routing for %q", tc)
+	}
+	direct := []string{"echo hi", "rtk git status", "go test ./...", "git status", "rtk.exe git status"}
+	for _, tc := range direct {
+		require.False(t, hasShellMeta(tc), "expected direct exec for %q", tc)
+	}
+}
+
 func TestRunShellStreamingOnChunk(t *testing.T) {
 	ctx := context.Background()
 	cmd := "echo stream-one && echo stream-two 1>&2"
