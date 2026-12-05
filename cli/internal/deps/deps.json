@@ -46,7 +46,7 @@
     "assets": {
       "windows_amd64": "rtk-x86_64-pc-windows-msvc.zip",
       "linux_amd64": "rtk-x86_64-unknown-linux-musl.tar.gz",
-      "linux_arm64": "rtk-aarch64-unknown-linux-musl.tar.gz",
+      "linux_arm64": "rtk-aarch64-unknown-linux-gnu.tar.gz",
       "darwin_amd64": "rtk-x86_64-apple-darwin.tar.gz",
       "darwin_arm64": "rtk-aarch64-apple-darwin.tar.gz"
     }
