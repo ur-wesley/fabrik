@@ -428,8 +428,55 @@ describe('FooterUsagePill', () => {
         document.body.querySelector('[data-testid="quota-popover-provider-cursor"]')?.textContent,
       ).toContain('88% left');
       expect(
-        document.body.querySelector('[data-testid="quota-popover-provider-minimax-coding-plan"]'),
-      ).toBeNull();
+        document.body.querySelector('[data-testid="quota-popover-provider-minimax-coding-plan"]')
+          ?.textContent,
+      ).toContain('no active token plan subscription');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('shows anthropic failure notes instead of hiding the card', async () => {
+    const report: CanvasProviderUsageReport = {
+      checked_at: '2026-11-24T21:00:00Z',
+      providers: [],
+      quota_providers: [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          supported: false,
+          windows: null,
+          note: 'HTTP 401: token expired, run `claude`',
+        },
+      ],
+    };
+
+    const store = createIsolatedProviderUsageStore({
+      fetchUsage: async () => report,
+    });
+    await store.refresh(true, true);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <FooterPillTestRoot>
+          <FooterUsagePill usageStore={store} onOpenSettings={() => undefined} />
+        </FooterPillTestRoot>
+      ),
+      host,
+    );
+    try {
+      const triggerBtn = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Live quota per provider"]',
+      );
+      triggerBtn?.click();
+
+      expect(
+        document.body.querySelector('[data-testid="quota-popover-provider-anthropic"]')
+          ?.textContent,
+      ).toContain('token expired');
     } finally {
       dispose();
       host.remove();

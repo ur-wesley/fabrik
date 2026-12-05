@@ -140,6 +140,13 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
     }),
   );
 
+  const noteSummaries = createMemo(() =>
+    allSummaries().filter((summary) => {
+      const windows = windowsByProviderId().get(summary.id)?.windows ?? [];
+      return windows.length === 0 && (summary.note ?? '') !== '';
+    }),
+  );
+
   const overallAlert = createMemo((): 'ok' | 'warn' | 'over' => {
     const list = pillSummaries();
     if (list.some((item) => item.level === 'over')) {
@@ -216,7 +223,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
         />
         <PopoverBody>
           <Show
-            when={pillSummaries().length > 0}
+            when={pillSummaries().length > 0 || noteSummaries().length > 0}
             fallback={
               <p class="py-3 text-center text-meta">
                 {usageStore().loading()
@@ -258,6 +265,28 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
                     </div>
                   );
                 }}
+              </For>
+              <For each={noteSummaries()}>
+                {(summary) => (
+                  <div
+                    data-testid={`quota-popover-provider-${summary.id}`}
+                    class="flex flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
+                  >
+                    <div class="flex items-center justify-between gap-2 border-b border-line-subtle bg-sunken px-3 py-1.5">
+                      <div class="flex min-w-0 items-center gap-2">
+                        <span
+                          class={cn('size-1.5 shrink-0 rounded-pill', summaryDotClass(summary))}
+                          aria-hidden="true"
+                        />
+                        <p class="text-body-strong text-fg">{summary.name}</p>
+                      </div>
+                      <Badge variant={summaryBadgeVariant(summary)}>
+                        {summaryBadgeText(summary)}
+                      </Badge>
+                    </div>
+                    <p class="px-3 py-2 text-body text-muted">{summary.note}</p>
+                  </div>
+                )}
               </For>
             </div>
           </Show>

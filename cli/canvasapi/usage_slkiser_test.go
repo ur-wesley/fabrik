@@ -222,14 +222,24 @@ func TestProbeNativeQuotasHttptest(t *testing.T) {
 	}
 
 	out := probeNativeQuotas(context.Background(), acp)
-	require.Len(t, out, 4)
+	require.Len(t, out, 5)
 
 	byID := map[string]QuotaProvider{}
 	for _, q := range out {
 		byID[q.ID] = q
+		if q.ID == "anthropic" {
+			continue
+		}
 		assert.True(t, q.Supported)
 		assert.NotEmpty(t, q.Windows)
 	}
+
+	// No Claude credentials in this fixture, so Anthropic surfaces a note
+	// instead of silently disappearing.
+	require.Contains(t, byID, "anthropic")
+	assert.False(t, byID["anthropic"].Supported)
+	assert.Empty(t, byID["anthropic"].Windows)
+	assert.Equal(t, "no credentials", byID["anthropic"].Note)
 
 	assert.Equal(t, 72, byID["copilot"].Windows[0].PercentLeft)
 	assert.Equal(t, 90, byID["openai"].Windows[0].PercentLeft)
@@ -245,15 +255,91 @@ func TestProbeNativeQuotasHttptest(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"disabled_providers":["github-copilot","mistral"]}`), 0o600))
 	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", cfgPath)
 	filteredOut := probeNativeQuotas(context.Background(), acp)
-	require.Len(t, filteredOut, 2)
-	assert.Equal(t, "cursor", filteredOut[0].ID)
-	assert.Equal(t, "openai", filteredOut[1].ID)
+	require.Len(t, filteredOut, 3)
+	assert.Equal(t, "anthropic", filteredOut[0].ID)
+	assert.Equal(t, "cursor", filteredOut[1].ID)
+	assert.Equal(t, "openai", filteredOut[2].ID)
 
 	// Disabling cursor or opencode ACP in Fabrik omits their quotas.
 	acp[1].Enabled = false
 	noCursor := probeNativeQuotas(context.Background(), acp)
-	require.Len(t, noCursor, 1)
-	assert.Equal(t, "openai", noCursor[0].ID)
+	require.Len(t, noCursor, 2)
+	assert.Equal(t, "anthropic", noCursor[0].ID)
+	assert.Equal(t, "openai", noCursor[1].ID)
+}
+
+func TestProbeAnthropicQuotaSurfaces401Note(t *testing.T) {
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "claude-creds.json")
+	require.NoError(t, os.WriteFile(creds,
+		[]byte(`{"claudeAiOauth":{"accessToken":"expired-tok","subscriptionType":"max"}}`), 0o600))
+	t.Setenv("FABRIK_CLAUDE_CREDENTIALS_FILE", creds)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "missing-claude-dir"))
+	t.Setenv("FABRIK_OPENCODE_AUTH_FILE", filepath.Join(dir, "missing-auth.json"))
+	t.Setenv("FABRIK_OPENCODE_DB_FILE", filepath.Join(dir, "missing-opencode.db"))
+	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", filepath.Join(dir, "missing-config.json"))
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(dir, "missing-agy.json"))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer expired-tok", r.Header.Get("Authorization"))
+		assert.Equal(t, "oauth-2025-04-20", r.Header.Get("Anthropic-Beta"))
+		assert.Equal(t, "fabrik-quota/1.0", r.Header.Get("User-Agent"))
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	origAnthropic := anthropicUsageURL
+	anthropicUsageURL = srv.URL
+	t.Cleanup(func() { anthropicUsageURL = origAnthropic })
+
+	out := probeNativeQuotas(context.Background(), []ProviderUsage{
+		{Provider: "opencode", Enabled: false},
+		{
+			Provider: "claude", Enabled: true, Installed: true, Authenticated: true,
+			PlanTier: "Max", AuthProviders: []string{"oauth"},
+		},
+	})
+	require.Len(t, out, 1)
+	assert.Equal(t, "anthropic", out[0].ID)
+	assert.False(t, out[0].Supported)
+	assert.Empty(t, out[0].Windows)
+	assert.Contains(t, out[0].Note, "401")
+}
+
+func TestProbeAnthropicQuotaSurfacesExpiredTokenNote(t *testing.T) {
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "claude-creds.json")
+	require.NoError(t, os.WriteFile(creds,
+		[]byte(`{"claudeAiOauth":{"accessToken":"stale-tok","subscriptionType":"max",`+
+			`"expiresAt":1700000000000}}`), 0o600))
+	t.Setenv("FABRIK_CLAUDE_CREDENTIALS_FILE", creds)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "missing-claude-dir"))
+	t.Setenv("FABRIK_OPENCODE_AUTH_FILE", filepath.Join(dir, "missing-auth.json"))
+	t.Setenv("FABRIK_OPENCODE_DB_FILE", filepath.Join(dir, "missing-opencode.db"))
+	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", filepath.Join(dir, "missing-config.json"))
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(dir, "missing-agy.json"))
+
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		writeTestStub(t, w, `{"five_hour":{"utilization":20,"resets_at":"2026-12-01T00:00:00Z"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	origAnthropic := anthropicUsageURL
+	anthropicUsageURL = srv.URL
+	t.Cleanup(func() { anthropicUsageURL = origAnthropic })
+
+	out := probeNativeQuotas(context.Background(), []ProviderUsage{
+		{Provider: "opencode", Enabled: false},
+		{
+			Provider: "claude", Enabled: true, Installed: true, Authenticated: true,
+			PlanTier: "Max", AuthProviders: []string{"oauth"},
+		},
+	})
+	require.Len(t, out, 1)
+	assert.Equal(t, "anthropic", out[0].ID)
+	assert.False(t, out[0].Supported)
+	assert.Contains(t, out[0].Note, "expired")
+	assert.Zero(t, calls, "expired token must not reach the usage endpoint")
 }
 
 func TestProbeNativeQuotasSkipsDisabledClaudeAndFreeCursor(t *testing.T) {
@@ -361,18 +447,21 @@ func TestReadOpenCodeDBCredentialsAndAntigravityQuota(t *testing.T) {
 		{Provider: "opencode", Enabled: true},
 		{Provider: "antigravity", Enabled: true, Installed: true, Authenticated: true},
 	})
-	require.Len(t, out, 2)
-	assert.Equal(t, "antigravity", out[0].ID)
-	require.Len(t, out[0].Windows, 2)
-	assert.Equal(t, "Gemini Flash", out[0].Windows[0].Label)
-	assert.Equal(t, 96, out[0].Windows[0].PercentLeft)
-	assert.Equal(t, "Claude / GPT-OSS", out[0].Windows[1].Label)
-	assert.Equal(t, 50, out[0].Windows[1].PercentLeft)
-
-	assert.Equal(t, "mistral", out[1].ID)
+	require.Len(t, out, 3)
+	assert.Equal(t, "anthropic", out[0].ID)
+	assert.False(t, out[0].Supported)
+	assert.Equal(t, "no credentials", out[0].Note)
+	assert.Equal(t, "antigravity", out[1].ID)
 	require.Len(t, out[1].Windows, 2)
-	assert.Equal(t, 90, out[1].Windows[0].PercentLeft)
-	assert.Equal(t, 100, out[1].Windows[1].PercentLeft)
+	assert.Equal(t, "Gemini Flash", out[1].Windows[0].Label)
+	assert.Equal(t, 96, out[1].Windows[0].PercentLeft)
+	assert.Equal(t, "Claude / GPT-OSS", out[1].Windows[1].Label)
+	assert.Equal(t, 50, out[1].Windows[1].PercentLeft)
+
+	assert.Equal(t, "mistral", out[2].ID)
+	require.Len(t, out[2].Windows, 2)
+	assert.Equal(t, 90, out[2].Windows[0].PercentLeft)
+	assert.Equal(t, 100, out[2].Windows[1].PercentLeft)
 
 	// Zero-budget inactive Mistral response must be omitted.
 	zeroW, _ := parseMistralBudgetJSON([]byte(`{"api_budget":{"usage_percentage":0,` +

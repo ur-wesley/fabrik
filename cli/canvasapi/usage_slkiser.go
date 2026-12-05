@@ -11,9 +11,11 @@ import (
 	"math"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -622,27 +624,92 @@ func parseOpenAIUsageJSON(body []byte) ([]QuotaWindow, string) {
 type claudeCredentialsInfo struct {
 	AccessToken      string
 	SubscriptionType string
+	// ExpiresAt is the OAuth access-token expiry as unix millis, 0 when unknown.
+	ExpiresAt int64
+	// RefreshToken is the OAuth refresh token, empty when the file has none.
+	RefreshToken string
+	// FilePath is the credentials file the token was read from, empty for
+	// keychain reads (which cannot be refreshed by re-reading a file).
+	FilePath string
 }
 
-func readClaudeCredentialsInfo(path string) claudeCredentialsInfo {
-	//nolint:gosec // G304: path comes from our own auth-file config, not user input.
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return claudeCredentialsInfo{}
+// claudeTokenExpired reports whether info carries a known expiry that has
+// passed (with a 30s clock-skew grace). Unknown expiries never count as expired.
+func claudeTokenExpired(info claudeCredentialsInfo, now time.Time) bool {
+	if info.ExpiresAt <= 0 {
+		return false
 	}
+	return now.UnixMilli()+30_000 >= info.ExpiresAt
+}
+
+// normalizeClaudeExpiresAt converts millis-epoch, seconds-epoch, numeric
+// strings, or RFC3339 timestamps to unix millis. Unknown shapes return 0.
+func normalizeClaudeExpiresAt(v any) int64 {
+	switch t := v.(type) {
+	case float64:
+		return normalizeClaudeExpiresInt(int64(t))
+	case float32:
+		return normalizeClaudeExpiresInt(int64(t))
+	case int:
+		return normalizeClaudeExpiresInt(int64(t))
+	case int64:
+		return normalizeClaudeExpiresInt(t)
+	case json.Number:
+		if n, err := t.Int64(); err == nil {
+			return normalizeClaudeExpiresInt(n)
+		}
+		return 0
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 0
+		}
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return normalizeClaudeExpiresInt(n)
+		}
+		if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+			return parsed.UnixMilli()
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func normalizeClaudeExpiresInt(n int64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	if n >= 1_000_000_000_000 {
+		return n // millis epoch
+	}
+	if n >= 1_000_000_000 {
+		return n * 1000 // seconds epoch
+	}
+	return 0
+}
+
+func parseClaudeCredentialsBytes(data []byte, sourcePath string) claudeCredentialsInfo {
 	var raw struct {
 		ClaudeAiOauth struct {
 			AccessToken      string `json:"accessToken"`
 			SubscriptionType string `json:"subscriptionType"`
+			RefreshToken     string `json:"refreshToken"`
+			ExpiresAt        any    `json:"expiresAt"`
 		} `json:"claudeAiOauth"`
 		OAuth struct {
 			AccessToken      string `json:"accessToken"`
 			SubscriptionType string `json:"subscriptionType"`
+			RefreshToken     string `json:"refreshToken"`
+			ExpiresAt        any    `json:"expiresAt"`
 		} `json:"oauth"`
 		AccessToken      string `json:"accessToken"`
 		SubscriptionType string `json:"subscriptionType"`
+		RefreshToken     string `json:"refreshToken"`
+		ExpiresAt        any    `json:"expiresAt"`
+		ExpiresAtAlt     any    `json:"expires_at"`
 	}
-	if err := json.Unmarshal(b, &raw); err != nil {
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return claudeCredentialsInfo{}
 	}
 	sub := strings.TrimSpace(raw.ClaudeAiOauth.SubscriptionType)
@@ -652,12 +719,89 @@ func readClaudeCredentialsInfo(path string) claudeCredentialsInfo {
 	if sub == "" {
 		sub = strings.TrimSpace(raw.SubscriptionType)
 	}
+	expiry := normalizeClaudeExpiresAt(raw.ClaudeAiOauth.ExpiresAt)
+	if expiry == 0 {
+		expiry = normalizeClaudeExpiresAt(raw.OAuth.ExpiresAt)
+	}
+	if expiry == 0 {
+		expiry = normalizeClaudeExpiresAt(raw.ExpiresAt)
+	}
+	if expiry == 0 {
+		expiry = normalizeClaudeExpiresAt(raw.ExpiresAtAlt)
+	}
+	refresh := strings.TrimSpace(raw.ClaudeAiOauth.RefreshToken)
+	if refresh == "" {
+		refresh = strings.TrimSpace(raw.OAuth.RefreshToken)
+	}
+	if refresh == "" {
+		refresh = strings.TrimSpace(raw.RefreshToken)
+	}
 	for _, s := range []string{raw.ClaudeAiOauth.AccessToken, raw.OAuth.AccessToken, raw.AccessToken} {
 		if t := strings.TrimSpace(s); t != "" {
-			return claudeCredentialsInfo{AccessToken: t, SubscriptionType: sub}
+			return claudeCredentialsInfo{
+				AccessToken: t, SubscriptionType: sub,
+				ExpiresAt: expiry, RefreshToken: refresh, FilePath: sourcePath,
+			}
 		}
 	}
 	return claudeCredentialsInfo{}
+}
+
+func readClaudeCredentialsInfo(path string) claudeCredentialsInfo {
+	//nolint:gosec // G304: path comes from our own auth-file config, not user input.
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return claudeCredentialsInfo{}
+	}
+	return parseClaudeCredentialsBytes(b, path)
+}
+
+// readClaudeKeychainCredentials falls back to the macOS Keychain entry that
+// Claude Code uses when the token is not on disk. Other platforms return false.
+func readClaudeKeychainCredentials() (claudeCredentialsInfo, bool) {
+	if runtime.GOOS != "darwin" {
+		return claudeCredentialsInfo{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	//nolint:gosec // G204: fixed security-tool invocation for the Claude Code keychain entry.
+	cmd := osexec.CommandContext(ctx, "security", "find-generic-password", "-s", "Claude Code-credentials", "-w")
+	out, err := cmd.Output()
+	if err != nil {
+		return claudeCredentialsInfo{}, false
+	}
+	info := parseClaudeCredentialsBytes([]byte(strings.TrimSpace(string(out))), "")
+	if info.AccessToken == "" {
+		return claudeCredentialsInfo{}, false
+	}
+	return info, true
+}
+
+// refreshClaudeCredentials asks the claude CLI to refresh an expired OAuth
+// token (any CLI API call triggers its refresh flow) and re-reads the file.
+// It returns false when there is nothing to refresh with or the token did not change.
+func refreshClaudeCredentials(info claudeCredentialsInfo) (claudeCredentialsInfo, bool) {
+	if strings.TrimSpace(info.RefreshToken) == "" || strings.TrimSpace(info.FilePath) == "" {
+		return claudeCredentialsInfo{}, false
+	}
+	bin, err := osexec.LookPath("claude")
+	if err != nil || strings.TrimSpace(bin) == "" {
+		return claudeCredentialsInfo{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	//nolint:gosec // G204: fixed claude auth-status probe to trigger an OAuth refresh.
+	cmd := osexec.CommandContext(ctx, bin, "auth", "status")
+	cmd.Stdin = nil
+	_ = cmd.Run()
+	next := readClaudeCredentialsInfo(info.FilePath)
+	if next.AccessToken == "" || next.AccessToken == info.AccessToken {
+		return claudeCredentialsInfo{}, false
+	}
+	if claudeTokenExpired(next, time.Now()) {
+		return claudeCredentialsInfo{}, false
+	}
+	return next, true
 }
 
 func readClaudeOAuthInfoForSources(
@@ -678,7 +822,8 @@ func readClaudeOAuthInfoForSources(
 }
 
 // readClaudeCLICredentials reads the Claude CLI credentials file from the
-// explicit env override or the default ~/.claude location.
+// explicit env override, CLAUDE_CONFIG_DIR, or the default ~/.claude location,
+// with a macOS Keychain fallback when no file yields a token.
 func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
 	if p := strings.TrimSpace(os.Getenv("FABRIK_CLAUDE_CREDENTIALS_FILE")); p != "" {
 		if info := readClaudeCredentialsInfo(p); info.AccessToken != "" {
@@ -686,14 +831,46 @@ func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
 		}
 		return claudeCredentialsInfo{}, false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return claudeCredentialsInfo{}, false
+	var candidates []string
+	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+			candidates = append(candidates, dir)
+		} else {
+			candidates = append(candidates, filepath.Join(dir, ".credentials.json"))
+		}
 	}
-	if info := readClaudeCredentialsInfo(filepath.Join(home, ".claude", ".credentials.json")); info.AccessToken != "" {
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".claude", ".credentials.json"))
+	}
+	for _, p := range candidates {
+		if info := readClaudeCredentialsInfo(p); info.AccessToken != "" {
+			return info, true
+		}
+	}
+	if info, ok := readClaudeKeychainCredentials(); ok {
 		return info, true
 	}
 	return claudeCredentialsInfo{}, false
+}
+
+// anthropicOAuthTokenAvailable reports whether any readable OAuth token exists
+// for Anthropic, independent of provider enablement or auth-status shape.
+func anthropicOAuthTokenAvailable(auth map[string]opencodeAuthEntry) bool {
+	if info, ok := readClaudeCLICredentials(); ok && info.AccessToken != "" {
+		return true
+	}
+	if e, ok := auth["anthropic"]; ok && e.Type == "oauth" && strings.TrimSpace(e.Access) != "" {
+		return true
+	}
+	return false
+}
+
+func anthropicQuotaHeaders(token string) map[string]string {
+	return map[string]string{
+		"Authorization":  "Bearer " + token,
+		"anthropic-beta": "oauth-2025-04-20",
+		"User-Agent":     "fabrik-quota/1.0",
+	}
 }
 
 func probeAnthropicQuotaNative(
@@ -703,21 +880,63 @@ func probeAnthropicQuotaNative(
 ) (QuotaProvider, bool) {
 	info := readClaudeOAuthInfoForSources(auth, allowClaudeCLI, allowOpenCodeAuth)
 	if info.AccessToken == "" {
-		return QuotaProvider{}, false
+		return QuotaProvider{
+			ID: "anthropic", Name: "Anthropic",
+			Supported: false, Note: "no credentials",
+		}, true
 	}
 	if strings.EqualFold(info.SubscriptionType, "free") {
 		return QuotaProvider{}, false
 	}
-	body, status, err := doQuotaHTTPGet(ctx, anthropicUsageURL, map[string]string{
-		"Authorization":  "Bearer " + info.AccessToken,
-		"anthropic-beta": "oauth-2025-04-20",
-	})
-	if err != nil || status < 200 || status >= 300 {
-		return QuotaProvider{}, false
+	if claudeTokenExpired(info, time.Now()) {
+		if next, ok := refreshClaudeCredentials(info); ok {
+			info = next
+		} else {
+			return QuotaProvider{
+				ID: "anthropic", Name: "Anthropic",
+				Supported: false, Note: "token expired, run `claude`",
+			}, true
+		}
 	}
-	windows, _ := parseAnthropicUsageJSON(body)
+	body, status, err := doQuotaHTTPGet(ctx, anthropicUsageURL, anthropicQuotaHeaders(info.AccessToken))
+	if err != nil {
+		return QuotaProvider{
+			ID: "anthropic", Name: "Anthropic",
+			Supported: false, Note: "request failed",
+		}, true
+	}
+	if status == http.StatusUnauthorized {
+		if next, ok := refreshClaudeCredentials(info); ok {
+			if rbody, rstatus, rerr := doQuotaHTTPGet(ctx, anthropicUsageURL, anthropicQuotaHeaders(next.AccessToken)); rerr == nil && rstatus >= 200 && rstatus < 300 {
+				if windows, _ := parseAnthropicUsageJSON(rbody); len(windows) > 0 {
+					return QuotaProvider{ID: "anthropic", Name: "Anthropic", Supported: true, Windows: windows}, true
+				}
+				return QuotaProvider{
+					ID: "anthropic", Name: "Anthropic",
+					Supported: false, Note: "unexpected response",
+				}, true
+			}
+		}
+		return QuotaProvider{
+			ID: "anthropic", Name: "Anthropic",
+			Supported: false, Note: "HTTP 401: token expired, run `claude`",
+		}, true
+	}
+	if status < 200 || status >= 300 {
+		return QuotaProvider{
+			ID: "anthropic", Name: "Anthropic",
+			Supported: false, Note: fmt.Sprintf("HTTP %d", status),
+		}, true
+	}
+	windows, note := parseAnthropicUsageJSON(body)
 	if len(windows) == 0 {
-		return QuotaProvider{}, false
+		if strings.TrimSpace(note) == "" {
+			note = "unexpected response"
+		}
+		return QuotaProvider{
+			ID: "anthropic", Name: "Anthropic",
+			Supported: false, Note: note,
+		}, true
 	}
 	return QuotaProvider{ID: "anthropic", Name: "Anthropic", Supported: true, Windows: windows}, true
 }
@@ -1473,9 +1692,15 @@ func probeNativeQuotasWithRunner(
 	}
 
 	allowOpenCodeAnthropic := openCodeEnabled && policy.isAllowed("anthropic")
+	// Relaxed Claude gate: the `auth status` shape changes over time, so an
+	// enabled Claude provider with a readable OAuth token always probes,
+	// even when the status payload looks unfamiliar.
+	if hasClaude && claudeUsage.Enabled && !allowClaudeCLI && anthropicOAuthTokenAvailable(auth) {
+		allowClaudeCLI = true
+	}
 	if allowClaudeCLI || allowOpenCodeAnthropic {
 		probers = append(probers, func(c context.Context) (QuotaProvider, bool) {
-			return probeAnthropicQuotaNative(c, auth, allowClaudeCLI, allowOpenCodeAnthropic)
+			return probeAnthropicQuotaNative(c, auth, true, allowOpenCodeAnthropic)
 		})
 	}
 	probers = append(probers, func(_ context.Context) (QuotaProvider, bool) {
@@ -1499,7 +1724,16 @@ func probeNativeQuotasWithRunner(
 
 	var out []QuotaProvider
 	for i, ok := range okFlags {
-		if ok && results[i].Supported && len(results[i].Windows) > 0 {
+		if !ok {
+			continue
+		}
+		if results[i].Supported && len(results[i].Windows) > 0 {
+			out = append(out, results[i])
+			continue
+		}
+		// Keep surfaced failure notes (e.g. Anthropic "HTTP 401") so the GUI
+		// can render the reason instead of silently dropping the card.
+		if strings.TrimSpace(results[i].Note) != "" && strings.TrimSpace(results[i].ID) != "" {
 			out = append(out, results[i])
 		}
 	}
