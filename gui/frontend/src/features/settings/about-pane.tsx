@@ -4,8 +4,10 @@ import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { AppIcon } from '../../components/ui/app-icon';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { Spinner } from '../../components/ui/spinner';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
+import { useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { ABOUT_USAGE_GROUPS, FABRIK_APP_META, type AboutUsageEntry } from './about-credits';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
@@ -107,10 +109,14 @@ function AboutUsageRow(props: {
 
 export function AboutPane(): JSX.Element {
   const cliStore = useCliStatusStore();
+  const updatesStore = useAppUpdatesStore();
 
   onMount(() => {
     if (cliStore.status() === null) {
       void cliStore.check();
+    }
+    if (updatesStore.appUpdate() === null) {
+      void updatesStore.checkAppUpdate(false);
     }
   });
 
@@ -118,6 +124,68 @@ export function AboutPane(): JSX.Element {
   const cliVersion = (): string | undefined => {
     const v = cliStore.status()?.cli_version;
     return v !== undefined && v !== '' ? v : undefined;
+  };
+  const updates = (): ReturnType<typeof updatesStore.summary> => updatesStore.summary();
+
+  const latestText = (): string => {
+    const app = updates().app;
+    if (app.latestVersion !== null) {
+      return `v${app.latestVersion}`;
+    }
+    if (updatesStore.checking()) {
+      return 'Checking…';
+    }
+    return 'Unavailable';
+  };
+
+  const latestBadgeLabel = (): string => {
+    const app = updates().app;
+    if (app.updateAvailable) {
+      return 'Update available';
+    }
+    if (app.status?.status === 'dev') {
+      return 'Dev build';
+    }
+    if (app.latestVersion !== null) {
+      return 'Up to date';
+    }
+    return 'Unavailable';
+  };
+
+  const latestBadgeVariant = (): 'warning' | 'success' | 'neutral' => {
+    const app = updates().app;
+    if (app.updateAvailable) {
+      return 'warning';
+    }
+    if (app.latestVersion !== null && app.status?.status !== 'dev') {
+      return 'success';
+    }
+    return 'neutral';
+  };
+
+  const cliUpdateBadgeText = (): string => {
+    const cli = updates().cli;
+    if (cli.needsLocalAction) {
+      return cli.status?.status ?? 'update';
+    }
+    if (cli.latestVersion !== null) {
+      return `Latest v${cli.latestVersion}`;
+    }
+    return 'update';
+  };
+
+  const handleDownload = (): void => {
+    const target = updates().app.downloadUrl ?? updates().app.releaseUrl;
+    if (target !== null) {
+      openExternal(target);
+    }
+  };
+
+  const handleReleaseNotes = (): void => {
+    const target = updates().app.releaseUrl;
+    if (target !== null) {
+      openExternal(target);
+    }
   };
 
   const copyDiagnostics = (): void => {
@@ -138,6 +206,24 @@ export function AboutPane(): JSX.Element {
         section={sectionById('about')}
         actions={
           <>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={updatesStore.checking()}
+              onClick={() => {
+                void updatesStore.checkAll(true);
+              }}
+              data-testid="about-check-updates"
+            >
+              <Show
+                when={updatesStore.checking()}
+                fallback={<span class="i-mdi-refresh size-4" aria-hidden="true" />}
+              >
+                <Spinner size="sm" />
+              </Show>
+              <span>Check for updates</span>
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -186,7 +272,14 @@ export function AboutPane(): JSX.Element {
             hint="Desktop application build version"
             searchKeywords={`about gui version v${guiVersion()}`}
           >
-            <span class="text-code text-fg">v{guiVersion()}</span>
+            <div class="flex items-center justify-end gap-2">
+              <span class="text-code text-fg">v{guiVersion()}</span>
+              <Show when={updates().app.updateAvailable && updates().app.latestVersion !== null}>
+                <Badge data-testid="about-gui-update-badge" variant="warning">
+                  Update v{updates().app.latestVersion}
+                </Badge>
+              </Show>
+            </div>
           </SettingRow>
 
           <SettingRow
@@ -194,12 +287,52 @@ export function AboutPane(): JSX.Element {
             hint="Resolved fabrik binary version"
             searchKeywords={`about cli version ${cliVersion() ?? 'not detected'}`}
           >
-            <Show
-              when={cliVersion() !== undefined}
-              fallback={<Badge variant="neutral">not detected</Badge>}
-            >
-              <span class="text-code text-fg">v{cliVersion()}</span>
-            </Show>
+            <div class="flex items-center justify-end gap-2">
+              <Show
+                when={cliVersion() !== undefined}
+                fallback={<Badge variant="neutral">not detected</Badge>}
+              >
+                <span class="text-code text-fg">v{cliVersion()}</span>
+              </Show>
+              <Show when={updates().cli.needsLocalAction || updates().cli.upstreamUpdateAvailable}>
+                <Badge variant={updates().cli.isCritical ? 'danger' : 'warning'}>
+                  {cliUpdateBadgeText()}
+                </Badge>
+              </Show>
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            label="Latest release"
+            hint={updates().app.error ?? 'Checks GitHub releases for ur-wesley/fabrik'}
+            searchKeywords="about update release latest version download"
+          >
+            <div class="flex flex-wrap items-center justify-end gap-2">
+              <span class="text-code text-fg">{latestText()}</span>
+              <Badge data-testid="about-latest-status-badge" variant={latestBadgeVariant()}>
+                {latestBadgeLabel()}
+              </Badge>
+              <Show when={updates().app.updateAvailable}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={handleDownload}
+                  data-testid="about-download-update"
+                >
+                  <span>Download</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleReleaseNotes}
+                  data-testid="about-release-notes"
+                >
+                  <span>Release notes</span>
+                </Button>
+              </Show>
+            </div>
           </SettingRow>
 
           <SettingRow

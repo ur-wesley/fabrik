@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js';
 import type { AppState } from '../context/app-context';
 import { isSessionWorking } from '../features/chats/chat-activity';
 import { isClosedIssueStatus } from '../features/tasks/task-model';
+import { useAppUpdatesStore } from '../stores/app-updates-store';
 import {
   computeQueueProgress,
   formatElapsedFromStart,
@@ -44,6 +45,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const terminalStore = useTerminalStore();
   const chatActivityStore = useChatActivityStore();
   const flowStore = useFlowStore();
+  const appUpdatesStore = useAppUpdatesStore();
 
   const [paletteSessions, setPaletteSessions] = createSignal<readonly CanvasACPSession[]>([]);
   const [paletteBoards, setPaletteBoards] = createSignal<readonly CanvasBoard[]>([]);
@@ -168,6 +170,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
     tracker: trackerCount(),
     next: pendingOutcomes(),
     tasks: tasksCount(),
+    settings: appUpdatesStore.totalUpdateCount(),
   });
 
   const activeJobLabel = (): string | null => {

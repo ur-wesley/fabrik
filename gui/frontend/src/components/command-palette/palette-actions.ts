@@ -63,6 +63,7 @@ export interface BuildPaletteActionsInput {
   readonly onOpenOverviewSubroute?: (subroute: OverviewSubroute) => void;
   readonly onOpenProjectPicker?: () => void;
   readonly onOpenAbout?: () => void;
+  readonly onCheckUpdates?: () => void;
   readonly onReload?: () => void;
   readonly quickReachItems?: readonly QuickReachItem[];
   readonly quickReachStacks?: readonly QuickReachStack[];

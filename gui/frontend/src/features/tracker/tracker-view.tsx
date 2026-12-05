@@ -1,11 +1,9 @@
-import { Button } from '../../components/ui/button';
 import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
 import { Show, splitProps, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { SectionLabel } from '../../components/ui/section-label';
-import { cn } from '../../lib/utils';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { ParallelWorkersPane } from './parallel-workers-pane';
 import { resolveQueueJobTitle, shortModelLabel } from './queue-progress';
@@ -16,7 +14,6 @@ import { TrackerStreamPane } from './tracker-stream-pane';
 import { createTrackerController } from './use-tracker-controller';
 import { useAppContext } from '../../context/app-context';
 import { openOriginChatForJob } from '../chats/build-flow/origin-session';
-import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { Spinner } from '../../components/ui/spinner';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
@@ -40,7 +37,6 @@ function jobLabel(
  * Right (Workbench): Live unified/split git diff.
  */
 export function TrackerView(props: TrackerViewProps): JSX.Element {
-  const hotkeys = useHotkeyPrefs();
   const [local] = splitProps(props, ['boardId', 'repoPath']);
   const ctrl = createTrackerController(local);
   const [, appActions] = useAppContext();
@@ -80,33 +76,6 @@ export function TrackerView(props: TrackerViewProps): JSX.Element {
         <Show when={ctrl.loading()}>
           <Spinner size="md" class="text-muted" />
         </Show>
-        <FastTip
-          label="Toggle Diff & Workbench Sidebar"
-          kbd={hotkeys.format('workspace.toggleWorkbench', { emptyAsBlank: true }) || undefined}
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => ctrl.workbenchStore.toggleForScreen('tracker')}
-            aria-label="Toggle Diff & Workbench Sidebar"
-            class={cn(
-              'flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-control border px-2 text-body-strong transition-colors',
-              ctrl.workbenchStore.prefsForScreen('tracker').open
-                ? 'border-accent bg-accent-bg text-accent-text'
-                : 'border-line bg-panel text-muted hover:text-fg',
-            )}
-          >
-            <span class="i-mdi-dock-right size-3.5" aria-hidden="true" />
-            <span>Workbench</span>
-            <Show when={ctrl.workbenchStore.changedFileCount() > 0}>
-              <span class="tnum rounded-pill bg-panel px-1 text-code text-muted">
-                {ctrl.workbenchStore.changedFileCount() > 99
-                  ? '99+'
-                  : ctrl.workbenchStore.changedFileCount()}
-              </span>
-            </Show>
-          </Button>
-        </FastTip>
       </PaneHeader>
 
       <Show

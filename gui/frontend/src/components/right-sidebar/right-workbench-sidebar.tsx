@@ -209,7 +209,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
             <FastTip label={`${tab.label} panel`} triggerClass="inline-flex shrink-0">
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon"
                 type="button"
                 aria-label={`Open ${tab.label} panel`}
                 onClick={() => workbench.openTabForScreen(local.screen, tab.id)}
@@ -220,7 +220,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                     : 'text-muted hover:bg-panel/80 hover:text-fg',
                 )}
               >
-                <span class={cn(tab.icon, 'size-4')} aria-hidden="true" />
+                <span class={cn(tab.icon, 'size-4 shrink-0')} aria-hidden="true" />
                 <Show when={badgeCount() > 0}>
                   <span
                     class={cn(
@@ -236,17 +236,6 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
           );
         }}
       </For>
-
-      <div class="flex-1" />
-
-      <IconButton
-        label="Hide sidebar rail completely"
-        aria-label="Hide sidebar rail"
-        onClick={() => workbench.hideRailForScreen(local.screen)}
-        class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel/60 hover:text-fg"
-      >
-        <span class="i-mdi-close size-3.5" aria-hidden="true" />
-      </IconButton>
     </div>
   );
 

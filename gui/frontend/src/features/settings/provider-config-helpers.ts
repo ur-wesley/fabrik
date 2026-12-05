@@ -16,6 +16,8 @@ export function defaultBinaryPlaceholder(provider: ProviderId): string {
       return 'agy';
     case 'claude':
       return 'claude';
+    case 'acp':
+      return 'e.g. opencode, gemini, claude-code-acp';
     default:
       return 'opencode';
   }

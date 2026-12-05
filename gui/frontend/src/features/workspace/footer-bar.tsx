@@ -13,6 +13,7 @@ import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { useRuntimeErrorStore } from '../../stores/runtime-error-store';
 import { useTerminalStore } from '../../stores/terminal-store';
 import { FooterLatticeControls } from './footer-lattice-controls';
+import { FooterUpdatesPill } from './footer-updates-pill';
 import { FooterUsagePill } from './footer-usage-pill';
 import { Kbd } from '../../components/ui/kbd';
 import { ConnectedDevicesIndicator } from '../environments/connected-devices-indicator';
@@ -345,20 +346,7 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
           </Button>
         </FastTip>
       </Show>
-      <Show when={cliStatusStore.needsAttention()}>
-        <FastTip label="CLI check needs attention — open CLI & MCP Settings">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Open CLI & MCP Settings"
-            onClick={() => actions.openSettings('cli')}
-            class="h-5 shrink-0 gap-1 px-1 py-0 text-dense text-warning hover:text-fg"
-          >
-            <span class="i-mdi-alert-outline size-3.5" aria-hidden="true" />
-            <span>CLI</span>
-          </Button>
-        </FastTip>
-      </Show>
+      <FooterUpdatesPill />
       <FastTip
         label="Command palette"
         kbd={

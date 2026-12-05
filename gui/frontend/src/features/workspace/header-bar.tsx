@@ -290,6 +290,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                   item={item}
                   labelBreakpoint="utility"
                   active={state.screen === item.id}
+                  badge={badgeFor(item.id, local.badges, tasksLive())}
                   onSelect={() => actions.setScreen(item.id)}
                   onPrefetch={() => prefetchNavTarget(item.id)}
                 />

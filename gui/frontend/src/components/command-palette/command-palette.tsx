@@ -120,6 +120,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'shells',
     'onOpenShell',
     'onOpenAbout',
+    'onCheckUpdates',
     'onReload',
   ]);
 
@@ -264,6 +265,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           ? () => local.onOpenFileInEditor?.('.')
           : undefined,
       onOpenAbout: local.onOpenAbout,
+      onCheckUpdates: local.onCheckUpdates,
       onReload: local.onReload,
       // Quick Reach launches apps on this machine, so a remote environment lists none.
       quickReachItems: isLocalEnv()

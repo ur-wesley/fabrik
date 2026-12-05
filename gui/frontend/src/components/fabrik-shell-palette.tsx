@@ -6,6 +6,7 @@ import { dispatchPaletteCommand } from '../lib/palette-events';
 import type { createGraphStore } from '../stores/graph-store';
 import type { useNotificationPrefs } from '../stores/notification-prefs';
 import type { useTerminalStore } from '../stores/terminal-store';
+import { useAppUpdatesStore } from '../stores/app-updates-store';
 import { getWorkbenchScreenPolicy, useWorkbenchStore } from '../stores/workbench-prefs';
 import type { CanvasBoard, CanvasModel } from '../types/canvas';
 import type { Screen } from '../types/workspace';
@@ -53,6 +54,7 @@ export interface FabrikShellOverlaysProps {
 
 export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
   const workbenchStore = useWorkbenchStore();
+  const appUpdatesStore = useAppUpdatesStore();
   const paletteProjects = createMemo(() => {
     const openKeys = new Set(props.state.openTabs.map(repoPathKey));
     return [
@@ -279,6 +281,27 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           }}
           onOpenAbout={() => {
             props.actions.openSettings('about');
+          }}
+          onCheckUpdates={() => {
+            void appUpdatesStore.checkAll(true).then((sum) => {
+              if (sum.totalCount === 0) {
+                toast.success('Fabrik, CLI, and providers are up to date');
+                return;
+              }
+              const parts: string[] = [];
+              if (sum.app.updateAvailable) {
+                parts.push('App');
+              }
+              if (sum.cli.countable) {
+                parts.push('CLI');
+              }
+              for (const entry of sum.providers.outdatedEnabled) {
+                parts.push(entry.provider);
+              }
+              toast.info(
+                `${sum.totalCount} ${sum.totalCount === 1 ? 'update' : 'updates'} available (${parts.join(', ')})`,
+              );
+            });
           }}
           onReload={() => {
             globalThis.location.reload();

@@ -169,4 +169,6 @@ export const CANVAS_CHAT_TURNS_MOCK_HANDLERS = {
       strArg(args, 1, 'opencode'),
       strArg(args, 2, 'mock-default'),
     ),
+  CanvasChatCompact: (args: readonly unknown[]): CanvasACPSession =>
+    mockSession(strArg(args, 0, 'cas-mock'), 'opencode', 'mock-default'),
 };

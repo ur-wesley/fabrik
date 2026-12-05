@@ -17,6 +17,7 @@ export const PROVIDERS: readonly { readonly id: ProviderId; readonly title: stri
   { id: 'cursor', title: 'Grok Build' },
   { id: 'antigravity', title: 'Antigravity' },
   { id: 'claude', title: 'Claude Code' },
+  { id: 'acp', title: 'ACP (Generic)' },
 ] as const;
 
 function defaultProviderConfig(): CanvasACPProviderConfig {
@@ -24,6 +25,23 @@ function defaultProviderConfig(): CanvasACPProviderConfig {
     enabled: true,
     binary_path: '',
     default_model: '',
+    thinking_enabled: true,
+    thinking_level: 'auto',
+    title_enabled: true,
+    title_model: '',
+    model_access: 'all',
+    disabled_models: [],
+    enabled_models: [],
+    extra_args: [],
+    env: {},
+  };
+}
+
+function defaultACPProviderConfig(): CanvasACPProviderConfig {
+  return {
+    enabled: false,
+    binary_path: '',
+    default_model: 'default',
     thinking_enabled: true,
     thinking_level: 'auto',
     title_enabled: true,
@@ -48,6 +66,7 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
         cursor: defaultProviderConfig(),
         antigravity: defaultProviderConfig(),
         claude: defaultProviderConfig(),
+        acp: defaultACPProviderConfig(),
       },
     },
     build: {

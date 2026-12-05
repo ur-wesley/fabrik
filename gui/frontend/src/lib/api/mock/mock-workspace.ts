@@ -15,6 +15,7 @@ import {
 } from './mock-workspace-files';
 import { buildMockMCPHostStatus, buildMockRegisterFabrikMCP } from './mock-workspace-mcp';
 import {
+  buildMockAppUpdateStatus,
   buildMockProjectOverview,
   buildMockRepoDirListing,
   buildMockRepoTaskDiscovery,
@@ -105,6 +106,7 @@ export const WORKSPACE_MOCK_HANDLERS = {
   ListRepoDir: (args: readonly unknown[]) => buildMockRepoDirListing(args),
   DiscoverRepoTasks: (args: readonly unknown[]) => buildMockRepoTaskDiscovery(args),
   GetAppVersion: () => '2.1.0',
+  CheckAppUpdate: buildMockAppUpdateStatus,
   CheckCLI: () => ({
     status: 'ok',
     gui_version: '2.1.0',

@@ -58,37 +58,38 @@ export function createAppRouteNavigator(deps: {
           screen: nextScreen,
           prev: { ...parseRootSearch(prev), ...parseScreenSearch(prev) },
         }));
-    if (nextScreen === 'overview') {
-      const targetSubroute = navOpts?.overviewSubroute ?? untrack(deps.overviewSubroute);
-      void fabrikRouter.navigate({
-        to: overviewPath(targetSubroute),
+    const run = (): Promise<void> => {
+      if (nextScreen === 'overview') {
+        const targetSubroute = navOpts?.overviewSubroute ?? untrack(deps.overviewSubroute);
+        return fabrikRouter.navigate({
+          to: overviewPath(targetSubroute),
+          replace: navOpts?.replace,
+          search,
+        });
+      }
+      if (nextScreen === 'settings') {
+        return fabrikRouter.navigate({
+          to: '/settings/$section',
+          params: { section: navOpts?.section ?? untrack(deps.settingsSection) },
+          replace: navOpts?.replace,
+          search,
+        });
+      }
+      return fabrikRouter.navigate({
+        to: '/$screen',
+        params: { screen: nextScreen },
         replace: navOpts?.replace,
         search,
       });
-      return;
-    }
-    if (nextScreen === 'settings') {
-      void fabrikRouter.navigate({
-        to: '/settings/$section',
-        params: { section: navOpts?.section ?? untrack(deps.settingsSection) },
-        replace: navOpts?.replace,
-        search,
-      });
-      return;
-    }
-    void fabrikRouter.navigate({
-      to: '/$screen',
-      params: { screen: nextScreen },
-      replace: navOpts?.replace,
-      search,
-    });
+    };
+    run().catch(() => undefined);
   };
 
   const navigateFabrikRoute = (nextScreen: Screen, navOpts?: FabrikRouteNavigateOpts): void => {
     const repo = untrack(deps.getCurrentRepo);
     const dropOpen = untrack(deps.dropDrawerOpen);
     const mergedCanvas = { ...untrack(deps.canvasLink), ...navOpts?.canvasPatch };
-    withRouterSyncMuted(() => {
+    void withRouterSyncMuted(() => {
       navigateScreenRoute(nextScreen, {
         overviewSubroute: navOpts?.overviewSubroute,
         section: navOpts?.section,

@@ -117,3 +117,53 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
     }
   });
 });
+
+describe('RightWorkbenchSidebar rail icon sizing', () => {
+  test('rail tab buttons use icon sizing without horizontal padding and keep 16px icons', async () => {
+    const workbench = useWorkbenchStore();
+    const terminal = useTerminalStore();
+    const repo = 'C:\\Arbeit\\repo-rws-rail-icons';
+    await terminal.closeRepoSessions(repo);
+    workbench.setChangedFileCount(0);
+    workbench.minimizeForScreen('tracker');
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <RightWorkbenchSidebar
+            screen="tracker"
+            repoPath={repo}
+            onToggleFullscreenDiff={() => {}}
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      const rail = host.querySelector('[data-testid="right-workbench-rail"]');
+      expect(rail).not.toBeNull();
+      const tabButtons = Array.from(
+        rail?.querySelectorAll('button[aria-label^="Open "][aria-label$=" panel"]') ?? [],
+      );
+      expect(tabButtons.length).toBe(4);
+      expect(rail?.querySelector('button[aria-label="Hide sidebar rail"]')).toBeNull();
+      for (const btn of tabButtons) {
+        expect(btn.classList.contains('px-2.5')).toBe(false);
+        expect(btn.classList.contains('p-0')).toBe(true);
+        expect(btn.classList.contains('size-7')).toBe(true);
+        const icon = btn.querySelector('span[class*="i-mdi-"]');
+        expect(icon).not.toBeNull();
+        expect(icon?.classList.contains('size-4')).toBe(true);
+        expect(icon?.classList.contains('shrink-0')).toBe(true);
+      }
+    } finally {
+      dispose();
+      host.remove();
+      await terminal.closeRepoSessions(repo);
+    }
+  });
+});

@@ -114,7 +114,7 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     const loc = fabrikRouter.state.location;
     const firstSegment = loc.pathname.split('/').filter(Boolean)[0];
     if (loc.pathname === '/' || loc.pathname === '' || firstSegment === undefined) {
-      withRouterSyncMuted(() => {
+      void withRouterSyncMuted(() => {
         opts.navigateScreenRoute(opts.screen(), {
           replace: true,
           search: buildRouterSearch({

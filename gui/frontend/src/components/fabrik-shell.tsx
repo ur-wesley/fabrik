@@ -1,6 +1,6 @@
 import { Outlet } from '@tanstack/solid-router';
 import { localOnly } from '../lib/local-only';
-import { createSignal, onMount, Show, type JSX } from 'solid-js';
+import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { useDropActions } from '../app/use-drop-actions';
 import { useShellActions } from '../app/use-shell-actions';
 import { useShellBoardSync } from '../app/use-shell-board-sync';
@@ -25,6 +25,7 @@ import { repoDisplayName } from '../lib/canvas-project';
 import { PointerFileDragOverlay } from '../lib/launcher';
 import { cn } from '../lib/utils';
 import { useCliStatusStore } from '../stores/cli-status-store';
+import { useAppUpdatesStore } from '../stores/app-updates-store';
 import { createDropStore } from '../stores/drop-store';
 import { createGraphStore } from '../stores/graph-store';
 import { useNotificationPrefs } from '../stores/notification-prefs';
@@ -40,16 +41,23 @@ import { RightWorkbenchSidebar } from './right-sidebar/right-workbench-sidebar';
 import { RuntimeErrorsDialog } from './runtime-errors-dialog';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
 
+const UPDATE_POLL_MS = 6 * 60 * 60 * 1000;
+
 export function FabrikShell(): JSX.Element {
   const [state, actions] = useAppContext();
   const notificationStore = useNotificationPrefs();
   const terminalStore = useTerminalStore();
   const cliStatusStore = useCliStatusStore();
+  const appUpdatesStore = useAppUpdatesStore();
 
   onMount(() => {
     if (isWailsRuntime()) {
       void cliStatusStore.loadAppVersion();
-      void cliStatusStore.check();
+      void appUpdatesStore.checkAll(false);
+      const timer = window.setInterval(() => {
+        void appUpdatesStore.checkAll(false);
+      }, UPDATE_POLL_MS);
+      onCleanup(() => window.clearInterval(timer));
     }
   });
   const [createIssueOpen, setCreateIssueOpen] = createSignal(false);

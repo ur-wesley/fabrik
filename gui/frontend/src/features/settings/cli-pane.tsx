@@ -7,6 +7,7 @@ import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
+import { useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { McpServersCard } from './mcp-servers-card';
 import { RtkSettingsCard } from './rtk-settings-card';
@@ -77,6 +78,7 @@ function copyText(text: string, label: string): void {
 export function CliPane(): JSX.Element {
   const [appState] = useAppContext();
   const cliStore = useCliStatusStore();
+  const updatesStore = useAppUpdatesStore();
   const search = useSettingsSearch();
 
   onMount(() => {
@@ -165,9 +167,21 @@ export function CliPane(): JSX.Element {
             <span class="text-code text-fg">v{st()?.gui_version || cliStore.appVersion()}</span>
           </SettingRow>
           <SettingRow label="CLI version" hint="Output from `fabrik version`">
-            <span class="text-code text-fg">
-              {st()?.cli_version ? `v${st()?.cli_version}` : 'not detected'}
-            </span>
+            <div class="flex items-center justify-end gap-2">
+              <span class="text-code text-fg">
+                {st()?.cli_version ? `v${st()?.cli_version}` : 'not detected'}
+              </span>
+              <Show
+                when={
+                  updatesStore.summary().cli.upstreamUpdateAvailable &&
+                  updatesStore.summary().cli.latestVersion !== null
+                }
+              >
+                <Badge variant="warning" data-testid="cli-upstream-badge">
+                  Latest v{updatesStore.summary().cli.latestVersion}
+                </Badge>
+              </Show>
+            </div>
           </SettingRow>
           <SettingRow label="MCP server (`fabrik mcp`)" hint="Stdio MCP router for coding agents">
             <Badge variant={st()?.supports_mcp ? 'success' : 'danger'}>

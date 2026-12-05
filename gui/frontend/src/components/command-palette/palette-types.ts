@@ -214,5 +214,6 @@ export interface CommandPaletteProps {
   readonly shells?: readonly TerminalShellProfile[];
   readonly onOpenShell?: (shell: TerminalShellProfile) => void;
   readonly onOpenAbout?: () => void;
+  readonly onCheckUpdates?: () => void;
   readonly onReload?: () => void;
 }

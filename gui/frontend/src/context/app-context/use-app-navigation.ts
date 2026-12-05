@@ -250,7 +250,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     const activeScreen = untrack(screen);
     const repo = untrack(opts.getCurrentRepo);
     const canvas = untrack(canvasLink);
-    withRouterSyncMuted(() => {
+    void withRouterSyncMuted(() => {
       navigateScreenRoute(activeScreen, {
         search: (prev) =>
           buildRouterSearch({
@@ -300,7 +300,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
         canvas: next,
       }),
     );
-    withRouterSyncMuted(() => {
+    void withRouterSyncMuted(() => {
       navigateScreenRoute(activeScreen, {
         replace: true,
         search: (prev) =>
@@ -328,7 +328,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
       screen: snap.screen,
       prev: currentRouterSearch(),
     });
-    withRouterSyncMuted(() => {
+    void withRouterSyncMuted(() => {
       navigateScreenRoute(snap.screen, {
         overviewSubroute: snap.overviewSubroute,
         section: snap.settingsSection,

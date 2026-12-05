@@ -216,4 +216,15 @@ export function appendWorkspaceActions(out: ActionEntry[], input: BuildPaletteAc
       },
     });
   }
+  out.push({
+    id: 'check-updates',
+    label: 'Check for updates',
+    keywords: ['update', 'upgrade', 'version', 'release', 'cli', 'provider', 'app'],
+    icon: 'i-mdi-update',
+    group: 'action',
+    run: () => {
+      input.onCheckUpdates?.();
+      input.commitPick('action:check-updates');
+    },
+  });
 }

@@ -1,4 +1,5 @@
 import type {
+  AppUpdateStatus,
   ProjectOverview,
   RecentRepo,
   RepoDirListing,
@@ -89,6 +90,21 @@ export const MOCK_REPO_TASKS: readonly RepoTaskItem[] = [
     category: 'test',
   },
 ];
+
+export function buildMockAppUpdateStatus(): AppUpdateStatus {
+  return {
+    status: 'up_to_date',
+    current_version: '2.1.0',
+    latest_version: '2.1.0',
+    update_available: false,
+    release_url: '',
+    download_url: '',
+    asset_name: '',
+    published_at: '',
+    checked_at: new Date().toISOString(),
+    error: '',
+  };
+}
 
 export function buildMockRepoTaskDiscovery(args: readonly unknown[]): RepoTaskDiscovery {
   const repo = normalizeRepoPathLocal(rawStrArg(args, 0) || 'C:\\Arbeit\\fabrik');

@@ -14,6 +14,7 @@ import type {
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { RepoTaskItem as RawRepoTaskItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/workspace/models';
 import type {
+  AppUpdateStatus,
   CLIStatus,
   DirectorySuggestions,
   LiveStatus,
@@ -298,6 +299,14 @@ export const workspaceApi = {
       },
       'ClearCustomCLIPath',
       WORKSPACE_MOCK_HANDLERS.CheckCLI,
+    );
+  },
+
+  checkAppUpdate(force = false): ResultAsync<AppUpdateStatus, Error> {
+    return callResult<AppUpdateStatus>(
+      async () => requireNonNull(await DesktopService.CheckAppUpdate(force), 'CheckAppUpdate'),
+      'CheckAppUpdate',
+      WORKSPACE_MOCK_HANDLERS.CheckAppUpdate,
     );
   },
 

@@ -6,6 +6,7 @@ import { Input } from '../../components/ui/input';
 import { SectionLabel } from '../../components/ui/section-label';
 import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
+import { useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { useEnvironmentsStore } from '../environments/use-environments';
@@ -49,6 +50,7 @@ function SettingsShell(): JSX.Element {
   const search = useSettingsSearch();
   const configStore = useSettingsConfigStore();
   const cliStore = useCliStatusStore();
+  const updatesStore = useAppUpdatesStore();
   const hotkeyStore = useHotkeyPrefs();
   const envStore = useEnvironmentsStore();
   const [scrollContainer, setScrollContainer] = createSignal<HTMLDivElement | undefined>(undefined);
@@ -93,6 +95,35 @@ function SettingsShell(): JSX.Element {
         <Show when={hasQuery() && count() > 0}>
           <Badge data-testid={`settings-nav-count-${item.id}`} variant="info" class="shrink-0">
             {count()}
+          </Badge>
+        </Show>
+        <Show
+          when={!hasQuery() && item.id === 'about' && updatesStore.summary().app.updateAvailable}
+        >
+          <Badge data-testid="settings-nav-update-about" variant="warning" class="shrink-0">
+            1
+          </Badge>
+        </Show>
+        <Show
+          when={!hasQuery() && item.id === 'cli' && updatesStore.summary().cli.needsLocalAction}
+        >
+          <Badge
+            data-testid="settings-nav-update-cli"
+            variant={updatesStore.summary().cli.isCritical ? 'danger' : 'warning'}
+            class="shrink-0"
+          >
+            !
+          </Badge>
+        </Show>
+        <Show
+          when={
+            !hasQuery() &&
+            item.id === 'provider' &&
+            updatesStore.summary().providers.outdatedEnabled.length > 0
+          }
+        >
+          <Badge data-testid="settings-nav-update-provider" variant="warning" class="shrink-0">
+            {updatesStore.summary().providers.outdatedEnabled.length}
           </Badge>
         </Show>
       </Button>

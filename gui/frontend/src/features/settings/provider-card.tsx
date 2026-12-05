@@ -333,6 +333,15 @@ export function ProviderCard(props: {
         </RowButton>
         <Show when={cliOpen()}>
           <div class="flex flex-col gap-3 border-t border-line px-4 py-3">
+            <Show when={local.provider === 'acp'}>
+              <p class="text-meta text-muted">
+                Configure any JSON-RPC 2.0 ACP agent here — e.g. binary{' '}
+                <span class="text-code">opencode</span> with extra args{' '}
+                <span class="text-code">acp</span>, <span class="text-code">gemini</span> with{' '}
+                <span class="text-code">--experimental-acp</span>, or{' '}
+                <span class="text-code">claude-code-acp</span>. Permission prompts work in Ask mode.
+              </p>
+            </Show>
             <div
               data-search-match={
                 hasQuery() && matchesSearchQuery(search.query(), 'Binary path', binary())

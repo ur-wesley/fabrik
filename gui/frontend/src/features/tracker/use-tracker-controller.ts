@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import type { SelectFieldOption } from '../../components/ui/select';
@@ -61,6 +61,7 @@ export function createTrackerController(local: TrackerControllerInput) {
   const [statusFilter, setStatusFilter] = createSignal<TrackerStatusFilter>('all');
   const [nowMs, setNowMs] = createSignal(Date.now());
   let lastResolvedBoardId: string | null = null;
+  let lastQueueLoadedBoardId: string | null = null;
 
   const boardId = (): string | null => local.boardId ?? state.canvas.boardId ?? autoBoardId();
   const repo = (): string => local.repoPath ?? state.currentRepo ?? '';
@@ -254,23 +255,30 @@ export function createTrackerController(local: TrackerControllerInput) {
     lastRepoKey = nextRepoKey;
   });
 
-  createEffect(() => {
-    const bid = boardId();
-    const prev = lastResolvedBoardId;
-    lastResolvedBoardId = bid;
-    if (prev !== null && prev !== '' && bid !== prev) {
-      setSelectedId(null);
-      queueStore.actions.clearLiveForBoardSwitch();
-      workbenchStore.setLiveJobContext(null);
-    }
-    if (bid !== null && bid !== '') {
-      const sameBoard = queueStore.state.boardId() === bid;
-      if (!sameBoard) {
-        queueStore.actions.setBoardId(bid);
+  createEffect(
+    on(boardId, (bid) => {
+      const prev = lastResolvedBoardId;
+      lastResolvedBoardId = bid;
+      if (prev !== null && prev !== '' && bid !== prev) {
+        setSelectedId(null);
+        queueStore.actions.clearLiveForBoardSwitch();
+        workbenchStore.setLiveJobContext(null);
+        lastQueueLoadedBoardId = null;
       }
-      void ensureBoardQueueLoaded(bid);
-    }
-  });
+      if (bid !== null && bid !== '') {
+        const sameBoard = untrack(() => queueStore.state.boardId()) === bid;
+        if (!sameBoard) {
+          queueStore.actions.setBoardId(bid);
+        }
+        if (lastQueueLoadedBoardId !== bid) {
+          lastQueueLoadedBoardId = bid;
+          void untrack(() => ensureBoardQueueLoaded(bid));
+        }
+      } else {
+        lastQueueLoadedBoardId = null;
+      }
+    }),
+  );
 
   createEffect(() => {
     const jobId = state.navTarget.jobId;

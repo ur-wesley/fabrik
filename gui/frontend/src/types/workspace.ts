@@ -332,3 +332,18 @@ export interface MCPHostRegistration {
   readonly scope: string;
   readonly error?: string;
 }
+
+export type AppUpdateState = 'up_to_date' | 'update_available' | 'dev' | 'unknown';
+
+export interface AppUpdateStatus {
+  readonly status: string;
+  readonly current_version: string;
+  readonly latest_version?: string;
+  readonly update_available: boolean;
+  readonly release_url?: string;
+  readonly download_url?: string;
+  readonly asset_name?: string;
+  readonly published_at?: string;
+  readonly checked_at: string;
+  readonly error?: string;
+}
