@@ -30,7 +30,7 @@ export function ProvidersPane(): JSX.Element {
   const versionStore = useProviderVersionsStore();
   const search = useSettingsSearch();
   const [timeoutDraft, setTimeoutDraft] = createSignal(
-    String(store.config().acp?.timeout_seconds ?? 120),
+    String(store.config().acp?.timeout_seconds ?? 600),
   );
   const [activeProvider, setActiveProvider] = createSignal<ProviderId>(
     normalizeCanvasACPProvider(store.config().acp?.default_provider),
@@ -81,7 +81,7 @@ export function ProvidersPane(): JSX.Element {
   });
 
   createEffect(() => {
-    setTimeoutDraft(String(store.config().acp?.timeout_seconds ?? 120));
+    setTimeoutDraft(String(store.config().acp?.timeout_seconds ?? 600));
   });
 
   const refreshAll = (): void => {
@@ -115,8 +115,10 @@ export function ProvidersPane(): JSX.Element {
 
   const saveTimeout = (): void => {
     const parsed = Number.parseInt(timeoutDraft().trim(), 10);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      store.setSaveError('Timeout must be a positive number of seconds.');
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      store.setSaveError(
+        'Timeout must be 0 or a positive number of seconds (0 = per-agent defaults).',
+      );
       return;
     }
     void store
@@ -290,7 +292,10 @@ export function ProvidersPane(): JSX.Element {
                 class="w-64"
               />
             </SettingRow>
-            <SettingRow label="Agent timeout" hint="Per-session ACP timeout in seconds">
+            <SettingRow
+              label="Agent inactivity timeout"
+              hint="Idle timeout per agent run in seconds (0 = per-agent defaults)"
+            >
               <span class="flex items-center gap-2">
                 <Input
                   value={timeoutDraft()}
@@ -305,7 +310,7 @@ export function ProvidersPane(): JSX.Element {
                   }}
                   inputMode="numeric"
                   spellcheck={false}
-                  aria-label="Agent timeout seconds"
+                  aria-label="Agent inactivity timeout seconds"
                   class="h-9 w-28 text-right tabular-nums"
                 />
                 <Button

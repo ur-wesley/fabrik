@@ -276,7 +276,7 @@ func DefaultCanvasConfig() CanvasConfig {
 			DefaultProvider:   ACPProviderOpenCode,
 			DefaultAgent:      DefaultCanvasAgent,
 			DefaultAccessMode: AccessModeFull,
-			TimeoutSeconds:    120,
+			TimeoutSeconds:    600,
 			Providers: map[string]ACPProviderConfig{
 				ACPProviderOpenCode:    defaultProviderConfig("opencode"),
 				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),

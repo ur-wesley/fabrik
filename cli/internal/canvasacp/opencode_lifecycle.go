@@ -201,6 +201,17 @@ func (a *OpenCodeAdapter) interactiveTarget(handle SessionHandle) (*openCodeServ
 	return srv, psid, nil
 }
 
+// resetIdleTurn gives the active turn a fresh idle window. Call it after a
+// user reply so the agent has the full window to respond.
+func (a *OpenCodeAdapter) resetIdleTurn(handle SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[handle.ID]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 // ReplyQuestion submits the user's answers for a pending OpenCode form.
 func (a *OpenCodeAdapter) ReplyQuestion(
 	ctx context.Context, handle SessionHandle, formID string, answer map[string]any,
@@ -209,7 +220,11 @@ func (a *OpenCodeAdapter) ReplyQuestion(
 	if err != nil {
 		return err
 	}
-	return srv.replyForm(ctx, psid, strings.TrimSpace(formID), answer)
+	if err := srv.replyForm(ctx, psid, strings.TrimSpace(formID), answer); err != nil {
+		return err
+	}
+	a.resetIdleTurn(handle)
+	return nil
 }
 
 // RejectQuestion cancels/dismisses a pending OpenCode form.
@@ -218,7 +233,11 @@ func (a *OpenCodeAdapter) RejectQuestion(ctx context.Context, handle SessionHand
 	if err != nil {
 		return err
 	}
-	return srv.cancelForm(ctx, psid, strings.TrimSpace(formID))
+	if err := srv.cancelForm(ctx, psid, strings.TrimSpace(formID)); err != nil {
+		return err
+	}
+	a.resetIdleTurn(handle)
+	return nil
 }
 
 // ReplyPermission submits the user's decision (once|always|reject) for a pending permission prompt.
@@ -229,7 +248,11 @@ func (a *OpenCodeAdapter) ReplyPermission(
 	if err != nil {
 		return err
 	}
-	return srv.replyPermission(ctx, psid, strings.TrimSpace(requestID), strings.TrimSpace(decision), message)
+	if err := srv.replyPermission(ctx, psid, strings.TrimSpace(requestID), strings.TrimSpace(decision), message); err != nil {
+		return err
+	}
+	a.resetIdleTurn(handle)
+	return nil
 }
 
 // Close shuts down any managed `opencode serve` subprocesses.

@@ -44,9 +44,8 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	} else {
 		cfg.ACP.DefaultAccessMode = def.ACP.DefaultAccessMode
 	}
-	if cfg.ACP.TimeoutSeconds <= 0 {
-		cfg.ACP.TimeoutSeconds = def.ACP.TimeoutSeconds
-	}
+	// TimeoutSeconds <= 0 means "use per-agent defaults" (sendTimeoutFor);
+	// never force it back to a fixed value.
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
 	}

@@ -2,6 +2,7 @@ package canvasacp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,14 +27,40 @@ func TestSendTimeoutForQueueBuildIsTwoHours(t *testing.T) {
 	}
 }
 
-func TestActivityCancelDetailDeadlineIncludesDuration(t *testing.T) {
+func TestSendTimeoutForExplicitOverrideWins(t *testing.T) {
+	if got := sendTimeoutForWithOptions("queue-build", AdapterOptions{TimeoutSeconds: 30}); got != 30*time.Second {
+		t.Fatalf("override timeout: got %v want %v", got, 30*time.Second)
+	}
+	if got := sendTimeoutForWithOptions("canvas", AdapterOptions{TimeoutSeconds: 0}); got != agentSendTimeout {
+		t.Fatalf("zero timeout: got %v want per-agent default %v", got, agentSendTimeout)
+	}
+}
+
+func TestActivityCancelDetailIdleIncludesEffectiveDuration(t *testing.T) {
+	parent := context.Background()
+	idleFor := 10 * time.Minute
+	timed, cancel, _ := withIdleTimeout(parent, 20*time.Millisecond)
+	defer cancel()
+	<-timed.Done()
+
+	detail := activityCancelDetail(parent, timed, timed.Err(), idleFor)
+	if !strings.Contains(detail, "no activity for 10m0s") {
+		t.Fatalf("detail %q missing idle duration", detail)
+	}
+	// The effective duration wins even when the agent differs from the default.
+	if strings.Contains(detail, "5m0s") {
+		t.Fatalf("detail %q must not print a stale wall-clock default", detail)
+	}
+}
+
+func TestActivityCancelDetailWallClockIncludesEffectiveDuration(t *testing.T) {
 	parent := context.Background()
 	timed, cancel := context.WithTimeout(parent, time.Millisecond)
 	defer cancel()
 	time.Sleep(2 * time.Millisecond)
 
-	detail := activityCancelDetail(parent, timed, timed.Err(), "queue-build")
-	if !strings.Contains(detail, "timed out after 2h0m0s") {
+	detail := activityCancelDetail(parent, timed, timed.Err(), queueAgentSendTimeout)
+	if !strings.Contains(detail, "2h0m0s") {
 		t.Fatalf("detail %q missing queue timeout duration", detail)
 	}
 }
@@ -41,7 +68,9 @@ func TestActivityCancelDetailDeadlineIncludesDuration(t *testing.T) {
 func TestActivityCancelDetailUserCancel(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	cancel()
-	detail := activityCancelDetail(parent, parent, parent.Err(), "queue-build")
+	timed, stop, _ := withIdleTimeout(parent, time.Minute)
+	defer stop()
+	detail := activityCancelDetail(parent, timed, parent.Err(), agentSendTimeout)
 	if detail != "agent run cancelled" {
 		t.Fatalf("detail %q want user cancel message", detail)
 	}
@@ -49,17 +78,80 @@ func TestActivityCancelDetailUserCancel(t *testing.T) {
 
 func TestQueueJobCancelDetailPreservedInErrorText(t *testing.T) {
 	parent := context.Background()
-	timed, cancel := context.WithTimeout(parent, time.Millisecond)
+	idleFor := 10 * time.Minute
+	timed, cancel, _ := withIdleTimeout(parent, 20*time.Millisecond)
 	defer cancel()
-	time.Sleep(2 * time.Millisecond)
+	<-timed.Done()
 
 	detail := activityCancelDetail(
-		parent, timed, fmt.Errorf("fabrik: read opencode events: %w", timed.Err()), "queue-build",
+		parent, timed, fmt.Errorf("fabrik: read opencode events: %w", timed.Err()), idleFor,
 	)
-	if !strings.Contains(detail, "timed out after 2h0m0s") {
-		t.Fatalf("detail %q missing timeout", detail)
+	if !strings.Contains(detail, "no activity for 10m0s") {
+		t.Fatalf("detail %q missing idle timeout", detail)
 	}
-	if streamErr := fmt.Errorf("%s", detail); !strings.Contains(streamErr.Error(), "2h0m0s") {
-		t.Fatalf("stream error %q missing duration", streamErr)
+	if streamErr := fmt.Errorf("%s", detail); !strings.Contains(streamErr.Error(), "10m0s") {
+		t.Fatalf("stream error %q missing duration", streamErr.Error())
+	}
+}
+
+func TestIdleTimeoutFiresWithoutActivity(t *testing.T) {
+	timed, cancel, _ := withIdleTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	select {
+	case <-timed.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle context did not fire")
+	}
+	if !errors.Is(context.Cause(timed), errAgentIdleTimeout) {
+		t.Fatalf("cause = %v, want errAgentIdleTimeout", context.Cause(timed))
+	}
+}
+
+func TestIdleTimeoutResetKeepsRunAlive(t *testing.T) {
+	const window = 50 * time.Millisecond
+	timed, cancel, reset := withIdleTimeout(context.Background(), window)
+	defer cancel()
+	// Simulate steady agent output: reset twice per window for well past
+	// the idle window. The turn must survive.
+	deadline := time.Now().Add(5 * window)
+	for time.Now().Before(deadline) {
+		select {
+		case <-timed.Done():
+			t.Fatalf("idle context fired despite resets: %v", context.Cause(timed))
+		default:
+		}
+		reset()
+		time.Sleep(window / 2)
+	}
+	select {
+	case <-timed.Done():
+		t.Fatalf("idle context fired despite resets: %v", context.Cause(timed))
+	default:
+	}
+	// Without resets the window expires and the cause is the idle sentinel.
+	select {
+	case <-timed.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle context did not fire after resets stopped")
+	}
+	if !errors.Is(context.Cause(timed), errAgentIdleTimeout) {
+		t.Fatalf("cause = %v, want errAgentIdleTimeout", context.Cause(timed))
+	}
+	if detail := activityCancelDetail(context.Background(), timed, timed.Err(), window); !strings.Contains(detail, "no activity for 50ms") {
+		t.Fatalf("detail %q missing idle window", detail)
+	}
+}
+
+func TestIdleTimeoutCancelStopsTimer(t *testing.T) {
+	timed, cancel, _ := withIdleTimeout(context.Background(), 30*time.Millisecond)
+	cancel()
+	time.Sleep(3 * 30 * time.Millisecond)
+	select {
+	case <-timed.Done():
+	default:
+		t.Fatal("cancelled context should be done")
+	}
+	if errors.Is(context.Cause(timed), errAgentIdleTimeout) {
+		t.Fatal("cancel must not report the idle cause")
 	}
 }

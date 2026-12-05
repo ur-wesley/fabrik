@@ -167,7 +167,8 @@ type StdioACPAdapter struct {
 }
 
 type stdioActiveTurn struct {
-	cancel context.CancelFunc
+	cancel    context.CancelFunc
+	resetIdle func()
 }
 
 // NewStdioACPAdapter builds an adapter that spawns real agent binaries.
@@ -270,8 +271,8 @@ func (a *StdioACPAdapter) SendWithAttachments(ctx context.Context, handle Sessio
 		a.mu.Unlock()
 		return nil, fmt.Errorf("fabrik: ACP provider requires a configured binary path in Settings (e.g. opencode with args [acp] or claude-code-acp)")
 	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutForWithOptions(stored.Agent, optsCopy))
-	turn := &stdioActiveTurn{cancel: stop}
+	sendCtx, cancel, resetIdle := withIdleTimeout(ctx, sendTimeoutForWithOptions(stored.Agent, optsCopy))
+	turn := &stdioActiveTurn{cancel: cancel, resetIdle: resetIdle}
 	a.active[handle.ID] = turn
 	a.mu.Unlock()
 
@@ -281,9 +282,10 @@ func (a *StdioACPAdapter) SendWithAttachments(ctx context.Context, handle Sessio
 		defer close(outCh)
 		defer a.clearActive(handle.ID, turn)
 		if runErr := a.runPromptTurn(ctx, sendCtx, effective, optsCopy, userMsg, attachments, outCh); runErr != nil {
+			idleFor := sendTimeoutForWithOptions(effective.Agent, optsCopy)
 			ev := PatchEvent{Kind: EventKindError, Status: "error", Title: "Agent run failed", Detail: runErr.Error()}
 			if ctx.Err() != nil || sendCtx.Err() != nil {
-				ev = PatchEvent{Kind: EventKindActivity, Title: "Cancelled", Status: "cancelled", Detail: activityCancelDetail(ctx, sendCtx, runErr, effective.Agent)}
+				ev = PatchEvent{Kind: EventKindActivity, Title: "Cancelled", Status: "cancelled", Detail: activityCancelDetail(ctx, sendCtx, runErr, idleFor)}
 			}
 			select {
 			case <-ctx.Done():
@@ -326,10 +328,16 @@ func (a *StdioACPAdapter) runPromptTurn(
 		}
 		a.mu.Lock()
 		dead := a.cancelled[handle.ID]
+		var idleReset func()
+		if t := a.active[handle.ID]; t != nil {
+			idleReset = t.resetIdle
+		}
 		a.mu.Unlock()
 		if dead || ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// Any agent output counts as activity: keep the idle window alive.
+		resetIdleFunc(idleReset)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -778,7 +786,18 @@ func (a *StdioACPAdapter) ReplyPermission(ctx context.Context, handle SessionHan
 	_ = message
 	payload, _ := acpOutcomeForDecision(decision, pend.options)
 	raw, _ := json.Marshal(payload)
-	return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: pend.requestID, Result: raw})
+	if err := a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: pend.requestID, Result: raw}); err != nil {
+		return err
+	}
+	// A user reply is activity: give the agent a fresh idle window to respond.
+	a.mu.Lock()
+	var idleReset func()
+	if t := a.active[handle.ID]; t != nil {
+		idleReset = t.resetIdle
+	}
+	a.mu.Unlock()
+	resetIdleFunc(idleReset)
+	return nil
 }
 
 // ReplyQuestion is unsupported: standard ACP uses request_permission forms.

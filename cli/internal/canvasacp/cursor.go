@@ -214,7 +214,7 @@ func (a *CursorAdapter) streamCursorRun(p cursorStreamParams) {
 	}, func(ev PatchEvent) error {
 		return a.emitCursorEvent(p, ev)
 	})
-	emitTerminalError(p.ctx, p.sendCtx, p.outCh, err, p.handle.Agent)
+	emitTerminalError(p.ctx, p.sendCtx, p.outCh, err, sendTimeoutForWithOptions(p.handle.Agent, p.optsCopy))
 }
 
 func (a *CursorAdapter) emitCursorEvent(p cursorStreamParams, ev PatchEvent) error {
@@ -226,10 +226,17 @@ func (a *CursorAdapter) emitCursorEvent(p cursorStreamParams, ev PatchEvent) err
 			a.sessions[p.handle.ID] = cur
 		}
 	}
+	var idleReset func()
+	if t := a.active[p.handle.ID]; t != nil {
+		idleReset = t.resetIdle
+	}
 	a.mu.Unlock()
 	if dead || p.ctx.Err() != nil {
 		return p.ctx.Err()
 	}
+	// Any agent output counts as activity: keep the idle window alive
+	// even for events filtered out below.
+	resetIdleFunc(idleReset)
 	if !p.enabled && ev.Kind == EventKindThinking {
 		return nil
 	}

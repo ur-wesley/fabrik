@@ -60,7 +60,7 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       default_provider: 'opencode',
       default_agent: 'general',
       default_access_mode: 'full',
-      timeout_seconds: 120,
+      timeout_seconds: 600,
       providers: {
         opencode: defaultProviderConfig(),
         cursor: defaultProviderConfig(),
@@ -219,7 +219,7 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
         default_provider: config.acp?.default_provider ?? 'opencode',
         default_agent: normalizeCanvasChatAgent(config.acp?.default_agent),
         default_access_mode: normalizeCanvasAccessMode(config.acp?.default_access_mode),
-        timeout_seconds: config.acp?.timeout_seconds ?? 120,
+        timeout_seconds: config.acp?.timeout_seconds ?? 600,
         providers: acpProviders,
       },
       build: {

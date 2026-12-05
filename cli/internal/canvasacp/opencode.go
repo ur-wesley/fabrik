@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 )
@@ -21,7 +22,8 @@ type openCodeSessionState struct {
 }
 
 type activeTurn struct {
-	cancel context.CancelFunc
+	cancel    context.CancelFunc
+	resetIdle func()
 }
 
 // OpenCodeAdapter is an ACPProvider that shells out to the opencode CLI.
@@ -197,7 +199,7 @@ func (a *OpenCodeAdapter) sendInternal(
 	}
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
-	emit := a.openCodeEmitter(ctx, handle.ID, enabled, outCh)
+	emit := a.openCodeEmitter(ctx, handle.ID, enabled, outCh, turn.resetIdle)
 
 	a.mu.Lock()
 	serverKey := openCodeServerKey(workDir, cfgDir)
@@ -225,7 +227,7 @@ func (a *OpenCodeAdapter) sendInternal(
 				provider: ProviderOpenCode,
 			}, emit)
 		}
-		emitTerminalError(ctx, sendCtx, outCh, runErr, effectiveHandle.Agent)
+		emitTerminalError(ctx, sendCtx, outCh, runErr, sendTimeoutForWithOptions(effectiveHandle.Agent, optsCopy))
 	}()
 	return outCh, nil
 }
@@ -256,8 +258,8 @@ func beginTurnSend(
 	if opts != nil {
 		optsCopy = *opts
 	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, optsCopy))
-	turn := &activeTurn{cancel: stop}
+	sendCtx, cancel, resetIdle := withIdleTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, optsCopy))
+	turn := &activeTurn{cancel: cancel, resetIdle: resetIdle}
 	active[handle.ID] = turn
 	return stored, optsCopy, sendCtx, turn, nil
 }
@@ -290,7 +292,7 @@ func (a *OpenCodeAdapter) beginOpenCodeSend(
 }
 
 func (a *OpenCodeAdapter) openCodeEmitter(
-	ctx context.Context, sessionID string, enabled bool, outCh chan<- PatchEvent,
+	ctx context.Context, sessionID string, enabled bool, outCh chan<- PatchEvent, resetIdle func(),
 ) func(PatchEvent) error {
 	return func(ev PatchEvent) error {
 		a.mu.Lock()
@@ -299,6 +301,9 @@ func (a *OpenCodeAdapter) openCodeEmitter(
 		if dead || ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// Any agent output counts as activity: keep the idle window alive
+		// even for events filtered out below.
+		resetIdleFunc(resetIdle)
 		if !enabled && ev.Kind == EventKindThinking {
 			return nil
 		}
@@ -376,7 +381,7 @@ func (a *OpenCodeAdapter) clearActive(id string, turn *activeTurn) {
 	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
-func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, runErr error, agent string) {
+func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, runErr error, idleFor time.Duration) {
 	if runErr == nil {
 		return
 	}
@@ -386,7 +391,7 @@ func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, ru
 			Kind:   EventKindActivity,
 			Title:  "Cancelled",
 			Status: "cancelled",
-			Detail: activityCancelDetail(ctx, sendCtx, runErr, agent),
+			Detail: activityCancelDetail(ctx, sendCtx, runErr, idleFor),
 		}
 	} else {
 		ev = PatchEvent{

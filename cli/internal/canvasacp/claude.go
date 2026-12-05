@@ -53,10 +53,11 @@ func withClaudeReasoning(models []ModelInfo) []ModelInfo {
 }
 
 type claudeActiveTurn struct {
-	stdin   io.WriteCloser
-	cancel  context.CancelFunc
-	pending map[string]claudeControlMeta
-	stdinMu sync.Mutex
+	stdin     io.WriteCloser
+	cancel    context.CancelFunc
+	resetIdle func()
+	pending   map[string]claudeControlMeta
+	stdinMu   sync.Mutex
 }
 
 func (t *claudeActiveTurn) writeJSON(v any) error {
@@ -271,10 +272,11 @@ func (a *ClaudeAdapter) beginSend(
 		return SessionHandle{}, AdapterOptions{}, nil, nil,
 			fmt.Errorf("fabrik: session %q already has an active turn", handle.ID)
 	}
-	sendCtx, stop := context.WithTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, a.opts))
+	sendCtx, cancel, resetIdle := withIdleTimeout(ctx, sendTimeoutForWithOptions(handle.Agent, a.opts))
 	turn := &claudeActiveTurn{
-		cancel:  stop,
-		pending: make(map[string]claudeControlMeta),
+		cancel:    cancel,
+		resetIdle: resetIdle,
+		pending:   make(map[string]claudeControlMeta),
 	}
 	a.active[handle.ID] = turn
 	return stored, a.opts, sendCtx, turn, nil
@@ -313,7 +315,7 @@ func (a *ClaudeAdapter) streamClaudeRun(p claudeStreamParams) {
 			return a.emitClaudeEvent(p, ev)
 		})
 	}
-	emitTerminalError(p.ctx, p.sendCtx, p.outCh, err, p.handle.Agent)
+	emitTerminalError(p.ctx, p.sendCtx, p.outCh, err, sendTimeoutForWithOptions(p.handle.Agent, p.optsCopy))
 }
 
 func (a *ClaudeAdapter) runInteractiveStdio(p claudeStreamParams, mergedEnv, runArgs []string) error {
@@ -492,6 +494,9 @@ func (a *ClaudeAdapter) emitClaudeEvent(p claudeStreamParams, ev PatchEvent) err
 	if dead || p.ctx.Err() != nil {
 		return p.ctx.Err()
 	}
+	// Any agent output counts as activity: keep the idle window alive
+	// even for events filtered out below.
+	resetIdleFunc(p.turn.resetIdle)
 	if !p.enabled && ev.Kind == EventKindThinking {
 		return nil
 	}
@@ -520,7 +525,11 @@ func (a *ClaudeAdapter) ReplyPermission(
 		if msg == "" {
 			msg = "User rejected tool execution."
 		}
-		return turn.writeJSON(buildClaudeControlDeny(requestID, msg))
+		if err := turn.writeJSON(buildClaudeControlDeny(requestID, msg)); err != nil {
+			return err
+		}
+		resetIdleFunc(turn.resetIdle)
+		return nil
 	}
 	var origInput map[string]any
 	if len(meta.Input) > 0 {
@@ -538,14 +547,18 @@ func (a *ClaudeAdapter) ReplyPermission(
 	if dec == "always" && len(meta.PermissionSuggestions) > 0 {
 		resp["updatedPermissions"] = meta.PermissionSuggestions
 	}
-	return turn.writeJSON(map[string]any{
+	if err := turn.writeJSON(map[string]any{
 		"type": "control_response",
 		"response": map[string]any{
 			"subtype":    "success",
 			"request_id": requestID,
 			"response":   resp,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	resetIdleFunc(turn.resetIdle)
+	return nil
 }
 
 // ReplyQuestion answers a pending Claude Code `AskUserQuestion` control_request.
@@ -560,7 +573,7 @@ func (a *ClaudeAdapter) ReplyQuestion(
 		return err
 	}
 	updatedInput := buildClaudeQuestionAnswerInput(meta.Input, answer)
-	return turn.writeJSON(map[string]any{
+	if err := turn.writeJSON(map[string]any{
 		"type": "control_response",
 		"response": map[string]any{
 			"subtype":    "success",
@@ -570,7 +583,11 @@ func (a *ClaudeAdapter) ReplyQuestion(
 				"updatedInput": updatedInput,
 			},
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	resetIdleFunc(turn.resetIdle)
+	return nil
 }
 
 // RejectQuestion denies a pending Claude Code `AskUserQuestion` control_request.
@@ -582,7 +599,11 @@ func (a *ClaudeAdapter) RejectQuestion(ctx context.Context, handle SessionHandle
 	if err != nil {
 		return err
 	}
-	return turn.writeJSON(buildClaudeControlDeny(formID, "User dismissed the question."))
+	if werr := turn.writeJSON(buildClaudeControlDeny(formID, "User dismissed the question.")); werr != nil {
+		return werr
+	}
+	resetIdleFunc(turn.resetIdle)
+	return nil
 }
 
 func (a *ClaudeAdapter) popPendingControl(sessionID, requestID string) (*claudeActiveTurn, claudeControlMeta, error) {
