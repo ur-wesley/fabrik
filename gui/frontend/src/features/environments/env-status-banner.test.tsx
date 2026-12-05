@@ -162,6 +162,23 @@ describe('EnvBlockingPanel', () => {
     });
   }
 
+  it('blocks with clean fallback copy for version-mismatch without a server version', async () => {
+    await loadRemoteActive('version-mismatch', '');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <EnvBlockingPanel />, host);
+    try {
+      await flush();
+      expect(host.textContent).toContain(
+        `Server version is incompatible with this app (v${pkg.version}). Update the server (fabrik-server) or this app.`,
+      );
+      expect(host.textContent).not.toContain('Server is v,');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   it('shows the backend status detail as a monospace Details line under the explanation', async () => {
     await loadRemoteActive('revoked', '', 'device token rejected by server');
     const host = document.createElement('div');

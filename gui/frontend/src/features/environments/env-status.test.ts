@@ -39,6 +39,16 @@ describe('env status helpers', () => {
       'This device was revoked on the server. Re-pair to continue.',
     );
   });
+
+  it('falls back to clean copy for version-mismatch without a server version', () => {
+    expect(blockingCopyFor('version-mismatch', '', '3.0.0')).toEqual({
+      title: 'Server version mismatch',
+      body: 'Server version is incompatible with this app (v3.0.0). Update the server (fabrik-server) or this app.',
+    });
+    expect(blockingCopyFor('version-mismatch', '   ', '3.0.0').body).toBe(
+      'Server version is incompatible with this app (v3.0.0). Update the server (fabrik-server) or this app.',
+    );
+  });
 });
 
 describe('env formatting helpers', () => {

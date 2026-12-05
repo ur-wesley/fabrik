@@ -437,6 +437,9 @@ func TestHelloVersionMismatchSendsBye(t *testing.T) {
 	if bye.Reason != "version-mismatch" {
 		t.Fatalf("bye reason = %q", bye.Reason)
 	}
+	if bye.AppVersion != "2.1.0" {
+		t.Fatalf("bye app_version = %q, want %q", bye.AppVersion, "2.1.0")
+	}
 	if _, err := recvErr(c, 3*time.Second); err == nil {
 		t.Fatal("socket should be closed after version mismatch")
 	}

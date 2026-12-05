@@ -420,6 +420,11 @@ func (c *Conn) handshake(ws *websocket.Conn) (remoteserver.Hello, error) {
 	case remoteserver.FrameBye:
 		var bye remoteserver.Bye
 		_ = json.Unmarshal(data, &bye)
+		if bye.AppVersion != "" {
+			c.mu.Lock()
+			c.serverVersion = bye.AppVersion
+			c.mu.Unlock()
+		}
 		return remoteserver.Hello{}, byeError(bye.Reason)
 	case remoteserver.FrameHello:
 	default:
@@ -431,6 +436,9 @@ func (c *Conn) handshake(ws *websocket.Conn) (remoteserver.Hello, error) {
 		return remoteserver.Hello{}, fmt.Errorf("decode server hello: %w", err)
 	}
 	if sh.Protocol != remoteserver.ProtocolVersion || !remoteserver.CompatibleVersions(sh.AppVersion, c.appVersion) {
+		c.mu.Lock()
+		c.serverVersion = sh.AppVersion
+		c.mu.Unlock()
 		return remoteserver.Hello{}, &terminalError{
 			status: StatusVersionMismatch,
 			detail: fmt.Sprintf("server runs %s (protocol %d), this app runs %s", sh.AppVersion, sh.Protocol, c.appVersion),

@@ -88,12 +88,18 @@ func (c *conn) closeWS(code websocket.StatusCode, reason string) {
 // terminate cancels in-flight work and closes the socket. A non-empty reason is
 // sent as a bye frame first. It is idempotent.
 func (c *conn) terminate(reason string, code websocket.StatusCode) {
+	c.terminateWithBye(Bye{Type: FrameBye, Reason: reason}, code)
+}
+
+// terminateWithBye sends bye first (when it carries a reason), then cancels
+// in-flight work and closes the socket. It is idempotent.
+func (c *conn) terminateWithBye(bye Bye, code websocket.StatusCode) {
 	c.termOnce.Do(func() {
-		if reason != "" {
-			_ = c.send(Bye{Type: FrameBye, Reason: reason})
+		if bye.Reason != "" {
+			_ = c.send(bye)
 		}
 		c.cancel()
-		c.closeWS(code, reason)
+		c.closeWS(code, bye.Reason)
 	})
 }
 
@@ -131,7 +137,7 @@ func (c *conn) run() {
 		return
 	}
 	if hello.Protocol != ProtocolVersion || !CompatibleVersions(hello.AppVersion, c.s.deps.AppVersion) {
-		c.terminate(ByeVersionMismatch, websocket.StatusPolicyViolation)
+		c.terminateWithBye(Bye{Type: FrameBye, Reason: ByeVersionMismatch, AppVersion: c.s.deps.AppVersion}, websocket.StatusPolicyViolation)
 		return
 	}
 	// Subscribe before the server hello is sent. An event emitted once the

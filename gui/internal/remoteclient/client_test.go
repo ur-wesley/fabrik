@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
@@ -455,9 +456,68 @@ func TestVersionMismatchIsTerminal(t *testing.T) {
 	rec := newRecorder()
 	c := newClient(t, env, token, "2.1.0", rec)
 	waitStatus(t, rec, StatusVersionMismatch)
+	if got := c.ServerVersion(); got != "9.9.0" {
+		t.Fatalf("ServerVersion = %q, want %q", got, "9.9.0")
+	}
 	time.Sleep(300 * time.Millisecond)
 	if n := c.dials.Load(); n != 1 {
 		t.Fatalf("dial attempts = %d after version mismatch, want 1", n)
+	}
+}
+
+func TestClientDetectedMismatchSetsServerVersion(t *testing.T) {
+	fastBackoff(t, 20*time.Millisecond, 50*time.Millisecond)
+	ln := listenLoopback(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/ws", func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		_, data, err := ws.Read(r.Context())
+		if err != nil {
+			return
+		}
+		var env frameEnvelope
+		_ = json.Unmarshal(data, &env)
+		if env.Type != remoteserver.FrameHello {
+			return
+		}
+		// Reply with an incompatible version without checking the client's
+		// hello, so the client (not the server) detects the mismatch.
+		resp := remoteserver.Hello{
+			Type:       remoteserver.FrameHello,
+			Protocol:   remoteserver.ProtocolVersion,
+			AppVersion: "9.9.0",
+			ServerID:   "test-server",
+			BootID:     "0123456789abcdef0123456789abcdef",
+		}
+		raw, _ := json.Marshal(resp)
+		_ = ws.Write(r.Context(), websocket.MessageText, raw)
+		// Hold the socket until the client goes away.
+		<-r.Context().Done()
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	env := Environment{
+		ID:        uuid.NewString(),
+		Name:      "Test",
+		URL:       "ws://" + ln.Addr().String(),
+		DeviceID:  "dev-client-detect",
+		AddedAt:   time.Now(),
+	}
+	rec := newRecorder()
+	c := newClient(t, env, "fbt_testtoken", "2.1.0", rec)
+	waitStatus(t, rec, StatusVersionMismatch)
+	if got := c.ServerVersion(); got != "9.9.0" {
+		t.Fatalf("ServerVersion = %q, want %q", got, "9.9.0")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := c.dials.Load(); n != 1 {
+		t.Fatalf("dial attempts = %d after client-detected mismatch, want 1", n)
 	}
 }
 

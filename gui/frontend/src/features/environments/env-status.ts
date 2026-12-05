@@ -61,6 +61,12 @@ export function blockingCopyFor(
   appVersion: string,
 ): BlockingCopy {
   if (status === 'version-mismatch') {
+    if (serverVersion.trim() === '') {
+      return {
+        title: 'Server version mismatch',
+        body: `Server version is incompatible with this app (v${appVersion}). Update the server (fabrik-server) or this app.`,
+      };
+    }
     return {
       title: 'Server version mismatch',
       body: `Server is v${serverVersion}, this app is v${appVersion}. Update the server (fabrik-server) or this app.`,

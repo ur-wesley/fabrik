@@ -85,8 +85,9 @@ type Resync struct {
 
 // Bye is the last frame the server sends before closing for a reason.
 type Bye struct {
-	Type   string `json:"type"`
-	Reason string `json:"reason"`
+	Type       string `json:"type"`
+	Reason     string `json:"reason"`
+	AppVersion string `json:"app_version,omitempty"`
 }
 
 // envelope peeks the frame type before the full frame is decoded.
