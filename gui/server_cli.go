@@ -44,10 +44,12 @@ var (
 //
 //nolint:gochecknoglobals // test hooks.
 var (
-	detectTailscaleIP  = remoteserver.DetectTailscaleIP
-	detectAutoListenIP = detectPrimaryPrivateIPv4
-	runProviderLogin   = runProviderLoginCommand
-	sandboxDetected    = inSandbox
+	detectTailscaleIP            = remoteserver.DetectTailscaleIP
+	detectAutoListenIP           = detectPrimaryPrivateIPv4
+	runProviderLogin             = runProviderLoginCommand
+	sandboxDetected              = inSandbox
+	checkProvidersForFirstStart  = canvasapi.CheckProviderVersions
+	installProviderForFirstStart = canvasapi.InstallOrUpdateProvider
 )
 
 // providerNames are the ACP provider CLIs the sandbox installs and logs in.
@@ -64,7 +66,7 @@ const serverUsage = `usage: fabrik-server <command> [flags]
 
 commands:
   start [--addr ip[:port]|auto] [--advertise-addr ip[:port]] [--root dir]...
-        [--no-terminal] [--no-ports]
+        [--default-root dir]... [--no-terminal] [--no-ports]
         run the remote server in the foreground; without a port, a random
         free port is chosen at first start and saved (see status). --addr auto
         picks the Tailscale address, then the primary private IPv4.
@@ -140,7 +142,9 @@ func runStart(parent context.Context, args []string) int {
 	advertiseFlag := fs.String("advertise-addr", "", "ip or ip:port advertised in certs, pair links and discovery; "+
 		"defaults to FABRIK_SERVER_ADVERTISE_ADDR")
 	var roots stringList
+	var defaultRoots stringList
 	fs.Var(&roots, "root", "folder remote paths must stay inside (repeatable)")
+	fs.Var(&defaultRoots, "default-root", "folder remote paths must stay inside when no roots are configured yet (repeatable)")
 	noTerminal := fs.Bool("no-terminal", false, "disable the terminal service for remote clients")
 	terminal := fs.Bool("terminal", false, "enable the terminal service for remote clients (overrides config)")
 	noPorts := fs.Bool("no-ports", false, "disable the port-forwarding service for remote clients")
@@ -164,6 +168,7 @@ func runStart(parent context.Context, args []string) int {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return fail(err)
 	}
+	hasConfig := configFileExists(dir)
 	cfg, err := remoteserver.LoadConfig(dir)
 	if err != nil {
 		return fail(err)
@@ -195,8 +200,11 @@ func runStart(parent context.Context, args []string) int {
 		}
 		cfg.AdvertiseAddr = advertise
 	}
-	if len(roots) > 0 {
+	switch {
+	case len(roots) > 0:
 		cfg.Roots = roots
+	case len(defaultRoots) > 0 && (!hasConfig || len(cfg.Roots) == 0):
+		cfg.Roots = defaultRoots
 	}
 	for i, r := range cfg.Roots {
 		abs, err := filepath.Abs(r)
@@ -300,11 +308,142 @@ func runStart(parent context.Context, args []string) int {
 	fmt.Fprintf(cliOut, "Fingerprint: %s\n", srv.Fingerprint())
 	fmt.Fprintln(cliOut, "Pair requests from discovered machines print a one-time code here; `fabrik-server pair` also works.")
 
+	var initDone chan struct{}
+	if shouldInitProvidersFirstStart(dir) {
+		initDone = make(chan struct{})
+		go func() {
+			defer close(initDone)
+			initProvidersFirstStart(ctx, dir)
+		}()
+	}
+
 	<-ctx.Done()
 	fmt.Fprintln(cliOut, "shutting down")
 	cleanup()
 	shutdownEngine(core, release)
+	if initDone != nil {
+		select {
+		case <-initDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
 	return 0
+}
+
+const (
+	providersInitializedMarker = ".providers-initialized"
+	envFirstStartProviders     = "FABRIK_FIRST_START_UPDATE_PROVIDERS"
+)
+
+// configFileExists reports whether dir/config.yaml already exists on disk.
+func configFileExists(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "config.yaml"))
+	return err == nil
+}
+
+// firstStartProviderUpdateEnabled reports whether first-start ACP provider updates should run.
+// Explicit FABRIK_FIRST_START_UPDATE_PROVIDERS=0/false disables it even in a sandbox; 1/true enables it
+// outside a sandbox; otherwise it follows sandbox detection.
+func firstStartProviderUpdateEnabled() bool {
+	v := strings.TrimSpace(os.Getenv(envFirstStartProviders))
+	if v == "0" || strings.EqualFold(v, "false") {
+		return false
+	}
+	if v == "1" || strings.EqualFold(v, "true") {
+		return true
+	}
+	return sandboxDetected()
+}
+
+// shouldInitProvidersFirstStart reports whether first-start provider initialization should run for dir.
+func shouldInitProvidersFirstStart(dir string) bool {
+	if !firstStartProviderUpdateEnabled() {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, providersInitializedMarker))
+	return os.IsNotExist(err)
+}
+
+// initProvidersFirstStart checks managed ACP providers and installs/updates any that are missing or outdated.
+// When every required update succeeds, it atomically writes dir/.providers-initialized so subsequent starts
+// leave user-managed provider versions alone.
+func initProvidersFirstStart(ctx context.Context, dir string) {
+	if ctx.Err() != nil {
+		return
+	}
+	infos, err := checkProvidersForFirstStart(true)
+	if err != nil {
+		log.Printf("first-start provider check: %v", err)
+		return
+	}
+	allOK := true
+	for _, info := range infos {
+		if ctx.Err() != nil {
+			return
+		}
+		if !slices.Contains(providerNames, info.Provider) {
+			continue
+		}
+		if info.Installed && !info.UpdateAvailable {
+			continue
+		}
+		res, err := installProviderForFirstStart(info.Provider)
+		switch {
+		case err != nil:
+			log.Printf("first-start provider %s: %v", info.Provider, err)
+			allOK = false
+		case !res.Success:
+			msg := res.Error
+			if msg == "" {
+				msg = "install failed"
+			}
+			log.Printf("first-start provider %s: %s", info.Provider, msg)
+			allOK = false
+		default:
+			log.Printf("first-start provider %s: %s %s -> %s", info.Provider, res.Action,
+				valueOr(res.PreviousVersion, "(none)"), valueOr(res.CurrentVersion, "(unknown)"))
+		}
+	}
+	if !allOK || ctx.Err() != nil {
+		return
+	}
+	if err := writeMarkerAtomic(filepath.Join(dir, providersInitializedMarker), []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
+		log.Printf("write %s: %v", providersInitializedMarker, err)
+	}
+}
+
+// writeMarkerAtomic writes data to path via a temp file in the same directory and renames it into place.
+func writeMarkerAtomic(path string, data []byte) error {
+	base := filepath.Base(path)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+base+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp for %s: %w", base, err)
+	}
+	tmpName := tmp.Name()
+	done := false
+	defer func() {
+		if !done {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", base, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("sync %s: %w", base, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", base, err)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return fmt.Errorf("chmod %s: %w", base, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace %s: %w", base, err)
+	}
+	done = true
+	return nil
 }
 
 // consolePairPreset returns the preset a headless console pair grants. A sandbox container takes full so the

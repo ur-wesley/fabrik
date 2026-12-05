@@ -1,0 +1,18 @@
+# Opt-in override that binds sandbox state to host directories instead of
+# Docker named volumes, so logins, server identity, and projects survive
+# deleting or renaming the Compose/Dokploy stack.
+#
+#   mkdir -p /var/lib/fabrik-sandbox/home /var/lib/fabrik-sandbox/workspace /var/lib/fabrik-sandbox/tailscale
+#   chown -R 1000:1000 /var/lib/fabrik-sandbox/home /var/lib/fabrik-sandbox/workspace
+#   docker compose -f compose.yml -f compose.persist.yml up -d
+#
+# Override the base directory with FABRIK_PERSIST_DIR in .env.
+services:
+  tailscale:
+    volumes: !override
+      - ${FABRIK_PERSIST_DIR:-/var/lib/fabrik-sandbox}/tailscale:/var/lib/tailscale
+
+  fabrik-sandbox:
+    volumes: !override
+      - ${FABRIK_PERSIST_DIR:-/var/lib/fabrik-sandbox}/home:/home/fabrik
+      - ${FABRIK_PERSIST_DIR:-/var/lib/fabrik-sandbox}/workspace:/workspace

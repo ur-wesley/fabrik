@@ -11,7 +11,7 @@
 #   --build-arg VERSION=3.0.0
 # When no VERSION is supplied the version is read from gui/frontend/package.json,
 # so the sandbox binaries always match a locally built GUI (avoids the remote
-# "Version mismatch" when the image is built without an explicit FABRIK_VERSION).
+# "Version mismatch" when the image is built without an explicit VERSION).
 
 # ---------------------------------------------------------------------------
 # Stage 1: build the static binaries
@@ -37,16 +37,18 @@ COPY gui/ ./gui/
 
 ENV CGO_ENABLED=0
 
-# Resolve the version once. An explicit --build-arg VERSION wins (release builds
-# pass the tag version); otherwise read the version from gui/frontend/package.json,
-# which fabrik-server embeds, so fabrik and fabrik-server always agree and match
-# the GUI instead of stamping a stale "dev".
-RUN if [ -n "${VERSION}" ]; then \
-		printf '%s' "${VERSION}" > /tmp/version; \
-	else \
-		sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' gui/frontend/package.json \
-			| head -n1 | tr -d '\r\n' > /tmp/version; \
-	fi; \
+# Resolve the version once. An explicit release --build-arg VERSION wins (release
+# builds pass the tag version); otherwise (empty, latest, edge, main) read the
+# version from gui/frontend/package.json, which fabrik-server embeds, so fabrik
+# and fabrik-server always agree and match the GUI instead of stamping "latest"
+# or a stale "dev".
+RUN case "${VERSION}" in \
+		""|latest|edge|main) \
+			sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' gui/frontend/package.json \
+				| head -n1 | tr -d '\r\n' > /tmp/version ;; \
+		*) \
+			printf '%s' "${VERSION}" > /tmp/version ;; \
+	esac; \
 	test -n "$(cat /tmp/version)" || { echo "could not resolve VERSION" >&2; exit 1; }; \
 	echo "building fabrik $(cat /tmp/version)"
 
@@ -188,8 +190,10 @@ RUN groupadd --gid 1000 fabrik \
 
 # Provider installers run as fabrik; binaries are staged in
 # /opt/fabrik/providers/bin and seeded into ~/.local/bin at container start.
+ARG PROVIDERS_CACHE_BUST=
 COPY docker/sandbox/scripts/install-providers.sh /usr/local/bin/fabrik-install-providers
-RUN chmod 0755 /usr/local/bin/fabrik-install-providers \
+RUN echo "providers cache bust: ${PROVIDERS_CACHE_BUST:-none}" \
+	&& chmod 0755 /usr/local/bin/fabrik-install-providers \
 	&& su fabrik -s /bin/bash -c "ALLOW_PARTIAL_PROVIDERS=${ALLOW_PARTIAL_PROVIDERS} /usr/local/bin/fabrik-install-providers"
 
 # Fabrik binaries and the entrypoint.
@@ -200,9 +204,15 @@ RUN chmod 0755 /usr/local/bin/fabrik-server /usr/local/bin/fabrik /usr/local/bin
 
 ENV FABRIK_SANDBOX=1 \
 	FABRIK_SANDBOX_PROFILE=full \
+	FABRIK_FIRST_START_UPDATE_PROVIDERS=1 \
+	FABRIK_DATA_DIR=/home/fabrik/.config/io.w4y.fabrik \
 	PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright \
 	HOME=/home/fabrik \
-	PATH=/home/fabrik/.local/bin:/opt/fabrik/providers/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
+	XDG_CONFIG_HOME=/home/fabrik/.config \
+	XDG_DATA_HOME=/home/fabrik/.local/share \
+	XDG_STATE_HOME=/home/fabrik/.local/state \
+	XDG_CACHE_HOME=/home/fabrik/.cache \
+	PATH=/home/fabrik/.local/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
 
 USER fabrik
 WORKDIR /workspace

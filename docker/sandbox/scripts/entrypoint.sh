@@ -13,22 +13,47 @@ LOCAL_BIN="${HOME_DIR}/.local/bin"
 # Directories that may live on persistent volumes. mkdir -p is best-effort: a
 # volume created by an older image may be owned by another uid.
 ensure_dirs() {
+	data_dir="${FABRIK_DATA_DIR:-${HOME_DIR}/.config/io.w4y.fabrik}"
 	for dir in \
 		/workspace \
 		"${LOCAL_BIN}" \
-		"${HOME_DIR}/.config/io.w4y.fabrik" \
+		"${data_dir}" \
 		"${HOME_DIR}/.config" \
 		"${HOME_DIR}/.local/share" \
+		"${HOME_DIR}/.local/state" \
 		"${HOME_DIR}/.cache" \
 		"${HOME_DIR}/.claude" \
 		"${HOME_DIR}/.opencode" \
 		"${HOME_DIR}/.config/opencode" \
 		"${HOME_DIR}/.local/share/opencode" \
+		"${HOME_DIR}/.local/state/opencode" \
 		"${HOME_DIR}/.cursor" \
+		"${HOME_DIR}/.config/cursor" \
+		"${HOME_DIR}/.local/share/cursor-agent" \
 		"${HOME_DIR}/.antigravity" \
+		"${HOME_DIR}/.gemini" \
+		"${HOME_DIR}/.config/gh" \
 		"${HOME_DIR}/.npm" \
 		"${HOME_DIR}/.bun"; do
 		mkdir -p "${dir}" 2>/dev/null || true
+	done
+	if [ ! -d "${HOME_DIR}/.ssh" ]; then
+		mkdir -p "${HOME_DIR}/.ssh" 2>/dev/null || true
+		chmod 0700 "${HOME_DIR}/.ssh" 2>/dev/null || true
+	fi
+}
+
+# Fail fast if persistent volumes or bind mounts are owned by root instead of uid 1000.
+ensure_writable() {
+	uid="$(id -u)"
+	gid="$(id -g)"
+	data_dir="${FABRIK_DATA_DIR:-${HOME_DIR}/.config/io.w4y.fabrik}"
+	for dir in "${HOME_DIR}" "${data_dir}"; do
+		if [ ! -d "${dir}" ] || [ ! -w "${dir}" ]; then
+			echo "sandbox: error: ${dir} is not writable by uid=${uid} gid=${gid} (fabrik)" >&2
+			echo "sandbox: fix volume or host bind-mount ownership: chown -R 1000:1000 <host-path>" >&2
+			exit 1
+		fi
 	done
 }
 
@@ -91,6 +116,7 @@ wait_for_tailscale() {
 }
 
 ensure_dirs
+ensure_writable
 seed_providers
 wait_for_tailscale
 
@@ -98,6 +124,6 @@ addr="${FABRIK_SERVER_ADDR:-auto}"
 advertise="${FABRIK_SERVER_ADVERTISE_ADDR:-}"
 
 if [ -n "${advertise}" ]; then
-	exec fabrik-server start --addr "${addr}" --advertise-addr "${advertise}" --root /workspace "$@"
+	exec fabrik-server start --addr "${addr}" --advertise-addr "${advertise}" --default-root /workspace "$@"
 fi
-exec fabrik-server start --addr "${addr}" --root /workspace "$@"
+exec fabrik-server start --addr "${addr}" --default-root /workspace "$@"

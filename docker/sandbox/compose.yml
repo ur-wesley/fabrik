@@ -11,6 +11,9 @@
 #
 # VPS that already runs Tailscale on the host:
 #   docker compose -f compose.yml -f compose.hostnet.yml up -d
+#
+# Persist state in host directories instead of Docker named volumes:
+#   docker compose -f compose.yml -f compose.persist.yml up -d
 name: fabrik-sandbox
 
 services:
@@ -39,12 +42,11 @@ services:
       - dind-net
 
   fabrik-sandbox:
-    image: ghcr.io/ur-wesley/fabrik-sandbox:${FABRIK_VERSION:-latest}
+    image: ghcr.io/ur-wesley/fabrik-sandbox:latest
     build:
       context: ../..
       dockerfile: docker/sandbox/Dockerfile
       args:
-        VERSION: ${FABRIK_VERSION:-}
         ALLOW_PARTIAL_PROVIDERS: ${ALLOW_PARTIAL_PROVIDERS:-0}
     restart: unless-stopped
     depends_on:
@@ -54,15 +56,30 @@ services:
         # Tailscale sidecar restarts, so it cannot stay on a dead netns.
         restart: true
     network_mode: "service:tailscale"
+    env_file:
+      - path: .env
+        required: false
     environment:
       FABRIK_SANDBOX: "1"
       FABRIK_SANDBOX_PROFILE: full
+      FABRIK_FIRST_START_UPDATE_PROVIDERS: ${FABRIK_FIRST_START_UPDATE_PROVIDERS:-1}
       FABRIK_WAIT_TAILSCALE: "1"
       FABRIK_SERVER_ADDR: ${FABRIK_SERVER_ADDR:-auto}
       FABRIK_SERVER_ADVERTISE_ADDR: ${FABRIK_SERVER_ADVERTISE_ADDR:-}
       # Empty unless you opt into the dind profile (tcp://dind:2375).
       # Accepts either DOCKER_HOST or the older FABRIK_DOCKER_HOST spelling.
       DOCKER_HOST: ${DOCKER_HOST:-${FABRIK_DOCKER_HOST:-}}
+      # Pass optional provider/tool credentials only when set in the host
+      # environment or .env (null leaves unset variables unset in the container).
+      ANTHROPIC_API_KEY:
+      CLAUDE_CODE_OAUTH_TOKEN:
+      OPENAI_API_KEY:
+      OPENCODE_API_KEY:
+      GEMINI_API_KEY:
+      GOOGLE_API_KEY:
+      CURSOR_API_KEY:
+      GH_TOKEN:
+      GITHUB_TOKEN:
     cap_drop:
       - ALL
     security_opt:

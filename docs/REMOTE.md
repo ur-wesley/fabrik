@@ -113,6 +113,36 @@ docker compose --profile dind up -d
 
 `dind` runs `docker:27-dind-rootless` on a dedicated `dind-net` network. Because `fabrik-sandbox` shares the Tailscale namespace and Tailscale attaches to that network, the sandbox reaches `dind:2375` directly. Set `FABRIK_SANDBOX_DIND=1` when using the install script to do the same.
 
+### Host-directory persistence (`compose.persist.yml` & Dokploy)
+
+By default, `compose.yml` stores `/home/fabrik`, `/workspace`, and `/var/lib/tailscale` in Docker named volumes (`fabrik-home`, `fabrik-workspace`, `tailscale-state`). Deleting or renaming a Compose or Dokploy stack removes or detaches those named volumes.
+
+To bind those three paths to stable host directories instead, add `compose.persist.yml`:
+
+```bash
+mkdir -p /var/lib/fabrik-sandbox/home /var/lib/fabrik-sandbox/workspace /var/lib/fabrik-sandbox/tailscale
+chown -R 1000:1000 /var/lib/fabrik-sandbox/home /var/lib/fabrik-sandbox/workspace
+docker compose -f compose.yml -f compose.persist.yml up -d
+```
+
+Set `FABRIK_PERSIST_DIR` in `.env` to change the base directory from `/var/lib/fabrik-sandbox`.
+
+If you manage the stack in Dokploy (or your own Compose file) with explicit host mounts:
+- Mount host directories to `/home/fabrik`, `/workspace`, and `/var/lib/tailscale`.
+- Ensure the host directories for `/home/fabrik` and `/workspace` are owned by `1000:1000` (`fabrik` uid/gid). At startup the entrypoint checks writability of `/home/fabrik` and `$FABRIK_DATA_DIR` and exits with a `chown -R 1000:1000` hint if ownership is wrong.
+
+### Provider credentials via environment
+
+`compose.yml` loads `.env` (`env_file` optional) and forwards the following keys only when they are set:
+
+- `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`
+- `OPENAI_API_KEY`, `OPENCODE_API_KEY`
+- `GEMINI_API_KEY`, `GOOGLE_API_KEY`
+- `CURSOR_API_KEY`
+- `GH_TOKEN`, `GITHUB_TOKEN`
+
+Leave keys unset (not empty `KEY=`) when you prefer interactive OAuth logins via `fabrik-server providers login`.
+
 ### Sandbox settings
 
 | Variable | Default | Effect |
@@ -120,12 +150,13 @@ docker compose --profile dind up -d
 | `TS_AUTHKEY` | none | Tailscale auth key. Required for sidecar mode |
 | `FABRIK_SANDBOX_NAME` | `fabrik-vps` | Tailnet hostname |
 | `FABRIK_SANDBOX_MODE` | `tailscale` | `tailscale` sidecar or `hostnet` |
-| `FABRIK_VERSION` | `latest` | Sandbox image tag |
 | `FABRIK_MEM_LIMIT` | `8g` | Container memory limit |
 | `FABRIK_CPUS` | `4` | Container CPU limit |
 | `FABRIK_SERVER_ADDR` | `auto` | Address passed to `fabrik-server start` |
 | `FABRIK_SERVER_ADVERTISE_ADDR` | none | Optional certificate SAN address |
 | `FABRIK_SANDBOX_DIND` | `0` | `1` starts the rootless DinD sidecar |
+| `FABRIK_FIRST_START_UPDATE_PROVIDERS` | `1` | Update ACP providers on first container start (`0` disables) |
+| `FABRIK_PERSIST_DIR` | `/var/lib/fabrik-sandbox` | Host base dir used by `compose.persist.yml` (`home/`, `workspace/`, `tailscale/`) |
 
 ## Second PC on LAN
 

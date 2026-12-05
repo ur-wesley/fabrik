@@ -5,9 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,18 +21,24 @@ import (
 )
 
 type stubVersionRunner struct {
-	bins    map[string]string
-	outputs map[string]string
-	errs    map[string]error
-	onRun   func(key string)
-	calls   []string
-	mu      sync.Mutex
+	bins       map[string]string
+	outputs    map[string]string
+	errs       map[string]error
+	onRun      func(key string)
+	lookPathFn func(bin string) (string, error)
+	calls      []string
+	mu         sync.Mutex
 }
 
 func (r *stubVersionRunner) LookPath(bin string) (string, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if p, ok := r.bins[bin]; ok && p != "" {
+	fn := r.lookPathFn
+	p := r.bins[bin]
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(bin)
+	}
+	if p != "" {
 		return p, nil
 	}
 	return "", errors.New("not found")
@@ -428,4 +438,367 @@ func TestClaudeWinGetAndSilentNoOpFailsClosed(t *testing.T) {
 	assert.True(t, res3.Success)
 	assert.Equal(t, "2.4.2", res3.CurrentVersion)
 	assert.Contains(t, runner3.calls, "bun add -g @opencode/cli@latest")
+}
+
+type stubFileInfo struct {
+	name string
+	mode os.FileMode
+}
+
+func (i stubFileInfo) Name() string       { return i.name }
+func (i stubFileInfo) Size() int64        { return 0 }
+func (i stubFileInfo) Mode() os.FileMode  { return i.mode }
+func (i stubFileInfo) ModTime() time.Time { return time.Time{} }
+func (i stubFileInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i stubFileInfo) Sys() any           { return nil }
+
+type stubProviderFS struct {
+	files    map[string]bool
+	symlinks map[string]string
+	removed  []string
+	mu       sync.Mutex
+}
+
+func newStubProviderFS() *stubProviderFS {
+	return &stubProviderFS{
+		files:    map[string]bool{},
+		symlinks: map[string]string{},
+	}
+}
+
+func normTestPath(p string) string {
+	return path.Clean(filepath.ToSlash(strings.TrimSpace(p)))
+}
+
+func (fs *stubProviderFS) stat(p string) (os.FileInfo, error) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	cur := normTestPath(p)
+	for range 8 {
+		if target, ok := fs.symlinks[cur]; ok {
+			if strings.HasPrefix(target, "/") {
+				cur = normTestPath(target)
+			} else {
+				cur = normTestPath(path.Join(path.Dir(cur), target))
+			}
+			continue
+		}
+		if fs.files[cur] {
+			return stubFileInfo{name: path.Base(cur), mode: 0o755}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	return nil, os.ErrInvalid
+}
+
+func (fs *stubProviderFS) lstat(p string) (os.FileInfo, error) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	cur := normTestPath(p)
+	if _, ok := fs.symlinks[cur]; ok {
+		return stubFileInfo{name: path.Base(cur), mode: os.ModeSymlink | 0o777}, nil
+	}
+	if fs.files[cur] {
+		return stubFileInfo{name: path.Base(cur), mode: 0o755}, nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func (fs *stubProviderFS) readlink(p string) (string, error) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	cur := normTestPath(p)
+	if target, ok := fs.symlinks[cur]; ok {
+		return target, nil
+	}
+	return "", os.ErrInvalid
+}
+
+func (fs *stubProviderFS) remove(p string) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	cur := normTestPath(p)
+	fs.removed = append(fs.removed, cur)
+	if _, ok := fs.symlinks[cur]; ok {
+		delete(fs.symlinks, cur)
+		return nil
+	}
+	if fs.files[cur] {
+		delete(fs.files, cur)
+		return nil
+	}
+	return os.ErrNotExist
+}
+
+func (fs *stubProviderFS) symlink(oldname, newname string) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	cur := normTestPath(newname)
+	if _, ok := fs.symlinks[cur]; ok {
+		return os.ErrExist
+	}
+	if fs.files[cur] {
+		return os.ErrExist
+	}
+	fs.symlinks[cur] = oldname
+	return nil
+}
+
+func (fs *stubProviderFS) hasSymlink(p string) (string, bool) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	t, ok := fs.symlinks[normTestPath(p)]
+	return t, ok
+}
+
+func (fs *stubProviderFS) hasFile(p string) bool {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.files[normTestPath(p)]
+}
+
+func newSandboxVersionTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/opencode/latest":
+			writeTestStub(t, w, `{"version":"2.4.2"}`)
+		case "/claude/latest":
+			writeTestStub(t, w, "2.1.332\n")
+		case "/cursor/install":
+			writeTestStub(t, w, `$version = '2026.11.22-e9042b2'`)
+		case "/agy/manifests/linux_amd64.json":
+			writeTestStub(t, w, `{"version":"1.5.19"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func sandboxTestDeps(srv *httptest.Server, runner *stubVersionRunner, fs *stubProviderFS) providerVersionDeps {
+	return providerVersionDeps{
+		Runner:             runner,
+		HTTPClient:         srv.Client(),
+		Stat:               fs.stat,
+		Lstat:              fs.lstat,
+		Readlink:           fs.readlink,
+		Remove:             fs.remove,
+		Symlink:            fs.symlink,
+		GOOS:               "linux",
+		GOARCH:             "amd64",
+		HomeDir:            "/home/fabrik",
+		OpenCodeLatestURL:  srv.URL + "/opencode/latest",
+		OpenCodeNPMURL:     srv.URL + "/opencode/npm",
+		ClaudeLatestURL:    srv.URL + "/claude/latest",
+		ClaudeNPMURL:       srv.URL + "/claude/npm",
+		CursorInstallURL:   srv.URL + "/cursor/install",
+		AntigravityBaseURL: srv.URL + "/agy",
+	}
+}
+
+func TestSandboxSymlinkUpdateReplacesIntoHome(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	canvasstore.ResetSharedPoolForTest()
+	clearProviderVersionCache()
+	t.Cleanup(clearProviderVersionCache)
+
+	srv := newSandboxVersionTestServer(t)
+	defer srv.Close()
+
+	fs := newStubProviderFS()
+	fs.files["/opt/fabrik/providers/bin/opencode"] = true
+	fs.symlinks["/home/fabrik/.local/bin/opencode"] = "/opt/fabrik/providers/bin/opencode"
+
+	runner := &stubVersionRunner{
+		outputs: map[string]string{
+			"opencode --version": "opencode v2.4.1",
+			"bash -c curl -fsSL https://opencode.ai/v2/install | bash": "installed opencode 2.4.2",
+		},
+	}
+	runner.lookPathFn = func(bin string) (string, error) {
+		if bin != "opencode" {
+			return "", errors.New("not found")
+		}
+		if _, ok := fs.hasSymlink("/home/fabrik/.local/bin/opencode"); ok || fs.hasFile("/home/fabrik/.local/bin/opencode") {
+			return "/home/fabrik/.local/bin/opencode", nil
+		}
+		if fs.hasFile("/opt/fabrik/providers/bin/opencode") {
+			return "/opt/fabrik/providers/bin/opencode", nil
+		}
+		return "", errors.New("not found")
+	}
+	symlinkRemovedBeforeInstall := false
+	runner.onRun = func(key string) {
+		if key == "bash -c curl -fsSL https://opencode.ai/v2/install | bash" {
+			_, stillHasLink := fs.hasSymlink("/home/fabrik/.local/bin/opencode")
+			symlinkRemovedBeforeInstall = !stillHasLink
+			fs.mu.Lock()
+			fs.files["/home/fabrik/.opencode/bin/opencode"] = true
+			fs.mu.Unlock()
+			runner.mu.Lock()
+			runner.outputs[filepath.Join("/home/fabrik", ".opencode", "bin", "opencode")+" --version"] = "opencode v2.4.2"
+			runner.mu.Unlock()
+		}
+	}
+
+	deps := sandboxTestDeps(srv, runner, fs)
+	res, err := installOrUpdateProviderWithDeps(t.Context(), "opencode", deps)
+	require.NoError(t, err)
+	assert.True(t, symlinkRemovedBeforeInstall)
+	assert.True(t, res.Success)
+	assert.Equal(t, "update", res.Action)
+	assert.Equal(t, "2.4.1", res.PreviousVersion)
+	assert.Equal(t, "2.4.2", res.CurrentVersion)
+	assert.Equal(t, "up_to_date", res.Status.Status)
+	assert.Equal(t, "/home/fabrik/.opencode/bin/opencode", filepath.ToSlash(res.Status.ResolvedPath))
+	assert.NotContains(t, runner.calls, "opencode upgrade")
+	assert.True(t, fs.hasFile("/opt/fabrik/providers/bin/opencode"))
+	_, linkStillPresent := fs.hasSymlink("/home/fabrik/.local/bin/opencode")
+	assert.False(t, linkStillPresent)
+}
+
+func TestSandboxSymlinkUpdateRollbackOnFailure(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	canvasstore.ResetSharedPoolForTest()
+	clearProviderVersionCache()
+	t.Cleanup(clearProviderVersionCache)
+
+	srv := newSandboxVersionTestServer(t)
+	defer srv.Close()
+
+	// Case 1: Installer exits with error -> symlink is restored so provider stays usable.
+	fs1 := newStubProviderFS()
+	fs1.files["/opt/fabrik/providers/bin/claude"] = true
+	fs1.symlinks["/home/fabrik/.local/bin/claude"] = "/opt/fabrik/providers/bin/claude"
+
+	installCmd := "bash -c curl -fsSL https://claude.ai/install.sh | bash"
+	runner1 := &stubVersionRunner{
+		outputs: map[string]string{
+			"claude --version": "2.1.63 (Claude Code)",
+			installCmd:         "network error",
+		},
+		errs: map[string]error{
+			installCmd: errors.New("exit status 1"),
+		},
+	}
+	runner1.lookPathFn = func(bin string) (string, error) {
+		if bin != "claude" {
+			return "", errors.New("not found")
+		}
+		if _, ok := fs1.hasSymlink("/home/fabrik/.local/bin/claude"); ok {
+			return "/home/fabrik/.local/bin/claude", nil
+		}
+		if fs1.hasFile("/opt/fabrik/providers/bin/claude") {
+			return "/opt/fabrik/providers/bin/claude", nil
+		}
+		return "", errors.New("not found")
+	}
+
+	res1, err := installOrUpdateProviderWithDeps(t.Context(), "claude", sandboxTestDeps(srv, runner1, fs1))
+	require.NoError(t, err)
+	assert.False(t, res1.Success)
+	assert.Equal(t, "update", res1.Action)
+	assert.Contains(t, res1.Error, "exit status 1")
+	assert.True(t, res1.Status.Installed)
+	assert.Equal(t, "2.1.63", res1.CurrentVersion)
+	restoredTarget1, ok1 := fs1.hasSymlink("/home/fabrik/.local/bin/claude")
+	assert.True(t, ok1)
+	assert.Equal(t, "/opt/fabrik/providers/bin/claude", restoredTarget1)
+
+	// Case 2: Installer exits 0 without placing a binary in $HOME (with /opt/fabrik/providers/bin on PATH) -> restored.
+	fs2 := newStubProviderFS()
+	fs2.files["/opt/fabrik/providers/bin/cursor-agent"] = true
+	fs2.symlinks["/home/fabrik/.local/bin/cursor-agent"] = "/opt/fabrik/providers/bin/cursor-agent"
+
+	cursorInstallCmd := "bash -c curl -fsSL https://cursor.com/install | bash"
+	runner2 := &stubVersionRunner{
+		outputs: map[string]string{
+			"cursor-agent --version": "2026.11.20-abc1234",
+			cursorInstallCmd:         "nothing written",
+		},
+	}
+	runner2.lookPathFn = func(bin string) (string, error) {
+		if bin != "cursor-agent" {
+			return "", errors.New("not found")
+		}
+		if _, ok := fs2.hasSymlink("/home/fabrik/.local/bin/cursor-agent"); ok {
+			return "/home/fabrik/.local/bin/cursor-agent", nil
+		}
+		if fs2.hasFile("/opt/fabrik/providers/bin/cursor-agent") {
+			return "/opt/fabrik/providers/bin/cursor-agent", nil
+		}
+		return "", errors.New("not found")
+	}
+
+	res2, err := installOrUpdateProviderWithDeps(t.Context(), "cursor", sandboxTestDeps(srv, runner2, fs2))
+	require.NoError(t, err)
+	assert.False(t, res2.Success)
+	assert.Equal(t, "update", res2.Action)
+	assert.Contains(t, res2.Error, "restored sandbox symlink")
+	assert.True(t, res2.Status.Installed)
+	restoredTarget2, ok2 := fs2.hasSymlink("/home/fabrik/.local/bin/cursor-agent")
+	assert.True(t, ok2)
+	assert.Equal(t, "/opt/fabrik/providers/bin/cursor-agent", restoredTarget2)
+}
+
+func TestResolveProviderBinaryHomeCandidatesAndNonSandboxUntouched(t *testing.T) {
+	fs := newStubProviderFS()
+	fs.files["/opt/fabrik/providers/bin/opencode"] = true
+	fs.files["/opt/fabrik/providers/bin/cursor-agent"] = true
+	fs.files["/opt/fabrik/providers/bin/agy"] = true
+	fs.files["/opt/fabrik/providers/bin/claude"] = true
+	fs.files["/home/fabrik/.opencode/bin/opencode"] = true
+	fs.files["/home/fabrik/.cursor/bin/cursor-agent"] = true
+	fs.files["/home/fabrik/.antigravity/bin/agy"] = true
+	fs.files["/home/fabrik/.local/bin/claude"] = true
+	// Sandbox symlink at ~/.local/bin/agy should be skipped when ~/.antigravity/bin/agy exists.
+	fs.symlinks["/home/fabrik/.local/bin/agy"] = "/opt/fabrik/providers/bin/agy"
+
+	runner := &stubVersionRunner{
+		lookPathFn: func(bin string) (string, error) {
+			if bin == "agy" {
+				return "/home/fabrik/.local/bin/agy", nil
+			}
+			if bin == "opencode" {
+				return "/opt/fabrik/providers/bin/opencode", nil
+			}
+			return "", errors.New("not found")
+		},
+	}
+	deps := providerVersionDeps{
+		Runner:   runner,
+		Stat:     fs.stat,
+		Lstat:    fs.lstat,
+		Readlink: fs.readlink,
+		Remove:   fs.remove,
+		Symlink:  fs.symlink,
+		GOOS:     "linux",
+		HomeDir:  "/home/fabrik",
+	}
+
+	for _, tc := range []struct {
+		provider canvasacp.Provider
+		wantPath string
+	}{
+		{canvasacp.ProviderOpenCode, "/home/fabrik/.opencode/bin/opencode"},
+		{canvasacp.ProviderCursor, "/home/fabrik/.cursor/bin/cursor-agent"},
+		{canvasacp.ProviderAntigravity, "/home/fabrik/.antigravity/bin/agy"},
+		{canvasacp.ProviderClaude, "/home/fabrik/.local/bin/claude"},
+	} {
+		eff, res, ok := resolveProviderBinary(runner, tc.provider, "", deps)
+		assert.True(t, ok, "provider %s should resolve", tc.provider)
+		assert.Equal(t, tc.wantPath, filepath.ToSlash(eff))
+		assert.Equal(t, tc.wantPath, filepath.ToSlash(res))
+	}
+
+	// Non-sandbox symlink inside $HOME must not be treated as sandbox-managed.
+	fs.symlinks["/home/fabrik/.local/bin/custom-agy"] = "/usr/local/share/agy/agy"
+	_, isSandbox := sandboxProviderSymlinkTarget(deps, "/home/fabrik/.local/bin/custom-agy")
+	assert.False(t, isSandbox)
+
+	// macOS must ignore Linux /opt/fabrik/providers/ symlink handling.
+	darwinDeps := deps
+	darwinDeps.GOOS = "darwin"
+	_, isSandboxDarwin := sandboxProviderSymlinkTarget(darwinDeps, "/home/fabrik/.local/bin/agy")
+	assert.False(t, isSandboxDarwin)
 }

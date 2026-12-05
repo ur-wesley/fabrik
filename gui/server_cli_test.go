@@ -12,9 +12,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
 
@@ -983,4 +985,377 @@ func TestPickPrimaryPrivateIPv4ErrorsWithoutAllowedAddress(t *testing.T) {
 	if _, err := pickPrimaryPrivateIPv4([]net.IP{net.ParseIP("8.8.8.8"), nil}); err == nil {
 		t.Fatal("expected an error when no allowed IPv4 address is present")
 	}
+}
+
+func TestServerCLIStartDefaultRootWhenConfigMissing(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	workspace := t.TempDir()
+	port := freeTCPPort(t)
+
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port), "--default-root", workspace); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Roots) != 1 || !sameDir(cfg.Roots[0], workspace) {
+		t.Fatalf("saved roots = %v, want [%q]", cfg.Roots, workspace)
+	}
+}
+
+func TestServerCLIStartDefaultRootPreservesExistingConfigRoots(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	savedRoot := t.TempDir()
+	defaultRoot := t.TempDir()
+	port := freeTCPPort(t)
+
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:  "127.0.0.1:" + strconv.Itoa(port),
+		Roots: []string{savedRoot},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := runStartForTest(t, "--default-root", defaultRoot); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Roots) != 1 || !sameDir(cfg.Roots[0], savedRoot) {
+		t.Fatalf("saved roots = %v, want existing [%q] preserved", cfg.Roots, savedRoot)
+	}
+}
+
+func TestServerCLIStartDefaultRootPopulatesEmptySavedRoots(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	defaultRoot := t.TempDir()
+	port := freeTCPPort(t)
+
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:  "127.0.0.1:" + strconv.Itoa(port),
+		Roots: nil,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := runStartForTest(t, "--default-root", defaultRoot); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Roots) != 1 || !sameDir(cfg.Roots[0], defaultRoot) {
+		t.Fatalf("saved roots = %v, want [%q]", cfg.Roots, defaultRoot)
+	}
+}
+
+func TestServerCLIStartRootOverridesDefaultRoot(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	defaultRoot := t.TempDir()
+	explicitRoot := t.TempDir()
+	port := freeTCPPort(t)
+
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port),
+		"--default-root", defaultRoot, "--root", explicitRoot); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Roots) != 1 || !sameDir(cfg.Roots[0], explicitRoot) {
+		t.Fatalf("saved roots = %v, want [%q]", cfg.Roots, explicitRoot)
+	}
+}
+
+// syncBuffer is a goroutine-safe bytes.Buffer for tests reading CLI output while runStart runs.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestServerCLIStartFirstStartProvidersInitNonBlockingAndOnce(t *testing.T) {
+	dir := setupServerCLI(t)
+	prevOut, prevErr := cliOut, cliErr
+	out, errOut := &syncBuffer{}, &syncBuffer{}
+	cliOut, cliErr = out, errOut
+	t.Cleanup(func() { cliOut, cliErr = prevOut, prevErr })
+
+	prevSandbox := sandboxDetected
+	prevCheck := checkProvidersForFirstStart
+	prevInstall := installProviderForFirstStart
+	t.Cleanup(func() {
+		sandboxDetected = prevSandbox
+		checkProvidersForFirstStart = prevCheck
+		installProviderForFirstStart = prevInstall
+	})
+	sandboxDetected = func() bool { return true }
+	t.Setenv(envFirstStartProviders, "")
+
+	allowCheck := make(chan struct{})
+	checkDone := make(chan struct{})
+	var mu sync.Mutex
+	var checkCalls int
+	var installed []string
+
+	checkProvidersForFirstStart = func(force bool) ([]canvasapi.ProviderVersionInfo, error) {
+		if !force {
+			t.Errorf("expected force=true in first-start check")
+		}
+		mu.Lock()
+		checkCalls++
+		mu.Unlock()
+		<-allowCheck
+		return []canvasapi.ProviderVersionInfo{
+			{Provider: "claude", Installed: true, UpdateAvailable: true},
+			{Provider: "opencode", Installed: true, UpdateAvailable: false},
+			{Provider: "cursor", Installed: false, UpdateAvailable: false},
+			{Provider: "antigravity", Installed: true, UpdateAvailable: false},
+			{Provider: "acp", Installed: false, UpdateAvailable: false},
+		}, nil
+	}
+	installProviderForFirstStart = func(provider string) (canvasapi.ProviderActionResult, error) {
+		mu.Lock()
+		installed = append(installed, provider)
+		mu.Unlock()
+		return canvasapi.ProviderActionResult{
+			Provider:       provider,
+			Action:         "update",
+			Success:        true,
+			CurrentVersion: "1.2.3",
+		}, nil
+	}
+
+	prevWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+
+	root := t.TempDir()
+	port := freeTCPPort(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	exitCh := make(chan int, 1)
+	go func() {
+		exitCh <- runStart(ctx, []string{"--addr", "127.0.0.1:" + strconv.Itoa(port), "--root", root})
+		close(checkDone)
+	}()
+
+	// Wait for the server to become ready WHILE checkProvidersForFirstStart is still blocked.
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(out.String(), "Fabrik server listening on") {
+		if time.Now().After(deadline) {
+			close(allowCheck)
+			t.Fatalf("server did not start while provider check was blocked; out=%s err=%s", out.String(), errOut.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Unblock provider initialization and wait for the marker file to be written before stopping.
+	close(allowCheck)
+	markerPath := filepath.Join(dir, providersInitializedMarker)
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(markerPath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("marker %s not created in time", markerPath)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	if code := <-exitCh; code != 0 {
+		t.Fatalf("first runStart exit = %d, stderr = %s", code, errOut.String())
+	}
+	<-checkDone
+
+	mu.Lock()
+	gotCalls := checkCalls
+	gotInstalled := append([]string(nil), installed...)
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("checkCalls = %d, want 1", gotCalls)
+	}
+	if !reflect.DeepEqual(gotInstalled, []string{"claude", "cursor"}) {
+		t.Fatalf("installed providers = %v, want [claude cursor]", gotInstalled)
+	}
+
+	// Second start on the same dir must skip provider initialization because .providers-initialized exists.
+	mu.Lock()
+	checkCalls = 0
+	installed = nil
+	mu.Unlock()
+	port2 := freeTCPPort(t)
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port2), "--root", root); code != 0 {
+		t.Fatalf("second runStart exit = %d", code)
+	}
+	mu.Lock()
+	secondCalls := checkCalls
+	mu.Unlock()
+	if secondCalls != 0 {
+		t.Fatalf("second start called checkProvidersForFirstStart %d times, want 0", secondCalls)
+	}
+}
+
+func TestServerCLIStartFirstStartProvidersDisabledByEnv(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+
+	prevSandbox := sandboxDetected
+	prevCheck := checkProvidersForFirstStart
+	t.Cleanup(func() {
+		sandboxDetected = prevSandbox
+		checkProvidersForFirstStart = prevCheck
+	})
+	sandboxDetected = func() bool { return true }
+	t.Setenv(envFirstStartProviders, "0")
+
+	called := false
+	checkProvidersForFirstStart = func(bool) ([]canvasapi.ProviderVersionInfo, error) {
+		called = true
+		return nil, nil
+	}
+
+	port := freeTCPPort(t)
+	if code := runStartForTest(t, "--addr", "127.0.0.1:"+strconv.Itoa(port), "--root", t.TempDir()); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if called {
+		t.Fatal("checkProvidersForFirstStart must not run when FABRIK_FIRST_START_UPDATE_PROVIDERS=0")
+	}
+	if _, err := os.Stat(filepath.Join(dir, providersInitializedMarker)); !os.IsNotExist(err) {
+		t.Fatalf("marker should not exist when disabled (stat err = %v)", err)
+	}
+}
+
+func TestFirstStartProviderUpdateEnabledMatrix(t *testing.T) {
+	prevSandbox := sandboxDetected
+	t.Cleanup(func() { sandboxDetected = prevSandbox })
+
+	for _, tc := range []struct {
+		name    string
+		sandbox bool
+		env     string
+		want    bool
+	}{
+		{name: "host default off", sandbox: false, env: "", want: false},
+		{name: "sandbox default on", sandbox: true, env: "", want: true},
+		{name: "sandbox disabled by 0", sandbox: true, env: "0", want: false},
+		{name: "sandbox disabled by false", sandbox: true, env: "false", want: false},
+		{name: "host enabled by 1", sandbox: false, env: "1", want: true},
+		{name: "host enabled by true", sandbox: false, env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sandboxDetected = func() bool { return tc.sandbox }
+			t.Setenv(envFirstStartProviders, tc.env)
+			if got := firstStartProviderUpdateEnabled(); got != tc.want {
+				t.Fatalf("firstStartProviderUpdateEnabled() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitProvidersFirstStartFailureAndCancelSkipMarker(t *testing.T) {
+	prevCheck := checkProvidersForFirstStart
+	prevInstall := installProviderForFirstStart
+	t.Cleanup(func() {
+		checkProvidersForFirstStart = prevCheck
+		installProviderForFirstStart = prevInstall
+	})
+
+	t.Run("check error skips marker", func(t *testing.T) {
+		dir := t.TempDir()
+		checkProvidersForFirstStart = func(bool) ([]canvasapi.ProviderVersionInfo, error) {
+			return nil, errors.New("network down")
+		}
+		installProviderForFirstStart = func(string) (canvasapi.ProviderActionResult, error) {
+			t.Fatal("install should not run when check fails")
+			return canvasapi.ProviderActionResult{}, nil
+		}
+		initProvidersFirstStart(context.Background(), dir)
+		if _, err := os.Stat(filepath.Join(dir, providersInitializedMarker)); !os.IsNotExist(err) {
+			t.Fatalf("marker written on check error")
+		}
+	})
+
+	t.Run("install failure skips marker", func(t *testing.T) {
+		dir := t.TempDir()
+		checkProvidersForFirstStart = func(bool) ([]canvasapi.ProviderVersionInfo, error) {
+			return []canvasapi.ProviderVersionInfo{
+				{Provider: "claude", Installed: false},
+				{Provider: "opencode", Installed: true, UpdateAvailable: true},
+			}, nil
+		}
+		installProviderForFirstStart = func(p string) (canvasapi.ProviderActionResult, error) {
+			if p == "claude" {
+				return canvasapi.ProviderActionResult{Provider: p, Success: false, Error: "timeout"}, nil
+			}
+			return canvasapi.ProviderActionResult{Provider: p, Action: "update", Success: true}, nil
+		}
+		initProvidersFirstStart(context.Background(), dir)
+		if _, err := os.Stat(filepath.Join(dir, providersInitializedMarker)); !os.IsNotExist(err) {
+			t.Fatalf("marker written despite failed provider update")
+		}
+	})
+
+	t.Run("cancelled context skips marker", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		checkProvidersForFirstStart = func(bool) ([]canvasapi.ProviderVersionInfo, error) {
+			cancel()
+			return []canvasapi.ProviderVersionInfo{
+				{Provider: "claude", Installed: false},
+			}, nil
+		}
+		installProviderForFirstStart = func(string) (canvasapi.ProviderActionResult, error) {
+			t.Fatal("install should not run after context cancellation")
+			return canvasapi.ProviderActionResult{}, nil
+		}
+		initProvidersFirstStart(ctx, dir)
+		if _, err := os.Stat(filepath.Join(dir, providersInitializedMarker)); !os.IsNotExist(err) {
+			t.Fatalf("marker written after context cancellation")
+		}
+	})
+
+	t.Run("all up to date writes marker without installs", func(t *testing.T) {
+		dir := t.TempDir()
+		checkProvidersForFirstStart = func(bool) ([]canvasapi.ProviderVersionInfo, error) {
+			return []canvasapi.ProviderVersionInfo{
+				{Provider: "claude", Installed: true, UpdateAvailable: false},
+				{Provider: "acp", Installed: false},
+			}, nil
+		}
+		installProviderForFirstStart = func(string) (canvasapi.ProviderActionResult, error) {
+			t.Fatal("install should not run when all managed providers are up to date")
+			return canvasapi.ProviderActionResult{}, nil
+		}
+		initProvidersFirstStart(context.Background(), dir)
+		if _, err := os.Stat(filepath.Join(dir, providersInitializedMarker)); err != nil {
+			t.Fatalf("expected marker when all providers up to date: %v", err)
+		}
+	})
 }

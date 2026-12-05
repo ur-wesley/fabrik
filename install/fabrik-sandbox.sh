@@ -10,7 +10,6 @@
 #   FABRIK_SANDBOX_MODE     tailscale (default) or hostnet (Tailscale already on the host)
 #   TS_AUTHKEY              Tailscale auth key (tailscale mode)
 #   FABRIK_SANDBOX_NAME     Tailnet hostname. Default: fabrik-vps
-#   FABRIK_VERSION          Sandbox image tag. Default: latest
 #   FABRIK_SANDBOX_DIND     Set to 1 to start the rootless DinD sidecar (--profile dind)
 #   FABRIK_DOCKER_HOST      Docker endpoint for the sandbox. Default with dind: tcp://dind:2375
 #   FABRIK_SANDBOX_REF      Git ref for the compose files. Default: main
@@ -78,7 +77,6 @@ main() {
 			echo "FABRIK_SANDBOX_NAME=${FABRIK_SANDBOX_NAME:-fabrik-vps}"
 			echo "FABRIK_SANDBOX_MODE=${MODE}"
 			echo "FABRIK_SANDBOX_DIND=${DIND}"
-			echo "FABRIK_VERSION=${FABRIK_VERSION:-latest}"
 			echo "FABRIK_MEM_LIMIT=${FABRIK_MEM_LIMIT:-8g}"
 			echo "FABRIK_CPUS=${FABRIK_CPUS:-4}"
 			echo "FABRIK_SERVER_ADDR=${FABRIK_SERVER_ADDR:-auto}"

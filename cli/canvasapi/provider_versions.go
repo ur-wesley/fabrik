@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	osexec "os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -78,6 +79,11 @@ type ProviderActionResult struct {
 type providerVersionDeps struct {
 	Runner             exec.Runner
 	HTTPClient         *http.Client
+	Stat               func(string) (os.FileInfo, error)
+	Lstat              func(string) (os.FileInfo, error)
+	Readlink           func(string) (string, error)
+	Remove             func(string) error
+	Symlink            func(string, string) error
 	GOOS               string
 	GOARCH             string
 	HomeDir            string
@@ -89,6 +95,48 @@ type providerVersionDeps struct {
 	ClaudeNPMURL       string
 	CursorInstallURL   string
 	AntigravityBaseURL string
+}
+
+func (d providerVersionDeps) stat(p string) (os.FileInfo, error) {
+	if d.Stat != nil {
+		return d.Stat(p)
+	}
+	return os.Stat(p)
+}
+
+func (d providerVersionDeps) lstat(p string) (os.FileInfo, error) {
+	if d.Lstat != nil {
+		return d.Lstat(p)
+	}
+	return os.Lstat(p)
+}
+
+func (d providerVersionDeps) readlink(p string) (string, error) {
+	if d.Readlink != nil {
+		return d.Readlink(p)
+	}
+	return os.Readlink(p)
+}
+
+func (d providerVersionDeps) remove(p string) error {
+	if d.Remove != nil {
+		return d.Remove(p)
+	}
+	return os.Remove(p)
+}
+
+func (d providerVersionDeps) symlink(oldname, newname string) error {
+	if d.Symlink != nil {
+		return d.Symlink(oldname, newname)
+	}
+	return os.Symlink(oldname, newname)
+}
+
+func (d providerVersionDeps) canProbeCandidates(runner exec.Runner) bool {
+	if _, isOS := runner.(exec.OSRunner); isOS {
+		return true
+	}
+	return d.Stat != nil
 }
 
 func defaultProviderVersionDeps() providerVersionDeps {
@@ -412,7 +460,9 @@ func candidateBinaryPaths(provider canvasacp.Provider, deps providerVersionDeps)
 		if home != "" {
 			out = append(out,
 				filepath.Join(home, ".local", "bin", "cursor-agent"),
+				filepath.Join(home, ".cursor", "bin", "cursor-agent"),
 				filepath.Join(home, ".local", "bin", "agent"),
+				filepath.Join(home, ".cursor", "bin", "agent"),
 			)
 		}
 		out = append(out, "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent")
@@ -479,6 +529,86 @@ func windowsBinaryPaths(provider canvasacp.Provider, home, localApp, appData str
 	return out
 }
 
+const sandboxProvidersPrefix = "/opt/fabrik/providers/"
+
+// isPathWithinDir reports whether target sits inside dir using cleaned slash paths.
+func isPathWithinDir(dir, target string) bool {
+	cleanDir := strings.TrimSuffix(path.Clean(filepath.ToSlash(strings.TrimSpace(dir))), "/")
+	cleanTarget := path.Clean(filepath.ToSlash(strings.TrimSpace(target)))
+	if cleanDir == "" || cleanDir == "." || cleanTarget == "" || cleanTarget == "." {
+		return false
+	}
+	if cleanDir == "/" {
+		return strings.HasPrefix(cleanTarget, "/")
+	}
+	return cleanTarget == cleanDir || strings.HasPrefix(cleanTarget, cleanDir+"/")
+}
+
+// isSandboxProviderTarget reports whether a symlink target resolves under /opt/fabrik/providers/.
+func isSandboxProviderTarget(linkPath, target string) bool {
+	slashTarget := filepath.ToSlash(strings.TrimSpace(target))
+	if slashTarget == "" {
+		return false
+	}
+	var resolved string
+	if strings.HasPrefix(slashTarget, "/") {
+		resolved = path.Clean(slashTarget)
+	} else {
+		baseDir := path.Dir(path.Clean(filepath.ToSlash(strings.TrimSpace(linkPath))))
+		resolved = path.Clean(path.Join(baseDir, slashTarget))
+	}
+	return strings.HasPrefix(resolved, sandboxProvidersPrefix)
+}
+
+// sandboxProviderSymlinkTarget returns the symlink target if p is a Linux symlink pointing under /opt/fabrik/providers/.
+func sandboxProviderSymlinkTarget(deps providerVersionDeps, p string) (string, bool) {
+	if deps.GOOS != "linux" || strings.TrimSpace(p) == "" {
+		return "", false
+	}
+	info, err := deps.lstat(p)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return "", false
+	}
+	target, err := deps.readlink(p)
+	if err != nil || !isSandboxProviderTarget(p, target) {
+		return "", false
+	}
+	return target, true
+}
+
+// isSandboxManagedPath reports whether p is inside /opt/fabrik/providers/ or is a symlink pointing there.
+func isSandboxManagedPath(deps providerVersionDeps, p string) bool {
+	if deps.GOOS != "linux" {
+		return false
+	}
+	slashPath := path.Clean(filepath.ToSlash(strings.TrimSpace(p)))
+	if strings.HasPrefix(slashPath, sandboxProvidersPrefix) {
+		return true
+	}
+	_, isSymlink := sandboxProviderSymlinkTarget(deps, p)
+	return isSymlink
+}
+
+// findHomeInstalledCandidate returns the first non-sandbox binary inside deps.HomeDir
+// from candidateBinaryPaths(provider, deps).
+func findHomeInstalledCandidate(provider canvasacp.Provider, deps providerVersionDeps) (string, bool) {
+	if strings.TrimSpace(deps.HomeDir) == "" {
+		return "", false
+	}
+	for _, candidate := range candidateBinaryPaths(provider, deps) {
+		if !isPathWithinDir(deps.HomeDir, candidate) {
+			continue
+		}
+		if isSandboxManagedPath(deps, candidate) {
+			continue
+		}
+		if info, err := deps.stat(candidate); err == nil && !info.IsDir() {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
 func resolveProviderBinary(
 	runner exec.Runner,
 	provider canvasacp.Provider,
@@ -489,23 +619,39 @@ func resolveProviderBinary(
 	if bin == "" {
 		bin = binaryFor(provider)
 	}
+	explicitCustom := strings.TrimSpace(configuredBin) != "" && configuredBin != binaryFor(provider)
 	if p, err := runner.LookPath(bin); err == nil && strings.TrimSpace(p) != "" {
+		if !explicitCustom && deps.GOOS == "linux" && deps.canProbeCandidates(runner) && isSandboxManagedPath(deps, p) {
+			if homeBin, ok := findHomeInstalledCandidate(provider, deps); ok {
+				return homeBin, homeBin, true
+			}
+		}
 		return bin, p, true
 	}
 	// If the user configured an explicit path, don't override it with fallback install dirs.
-	if strings.TrimSpace(configuredBin) != "" && configuredBin != binaryFor(provider) {
-		if info, err := os.Stat(configuredBin); err == nil && !info.IsDir() {
+	if explicitCustom {
+		if info, err := deps.stat(configuredBin); err == nil && !info.IsDir() {
 			return configuredBin, configuredBin, true
 		}
 		return bin, "", false
 	}
 	// When running against real OS filesystem, also probe common user install directories
 	// so newly installed binaries work immediately without restarting the desktop app.
-	if _, isOS := runner.(exec.OSRunner); isOS {
+	if deps.canProbeCandidates(runner) {
+		var sandboxFallback string
 		for _, candidate := range candidateBinaryPaths(provider, deps) {
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			if info, err := deps.stat(candidate); err == nil && !info.IsDir() {
+				if deps.GOOS == "linux" && isSandboxManagedPath(deps, candidate) {
+					if sandboxFallback == "" {
+						sandboxFallback = candidate
+					}
+					continue
+				}
 				return candidate, candidate, true
 			}
+		}
+		if sandboxFallback != "" {
+			return sandboxFallback, sandboxFallback, true
 		}
 	}
 	return bin, "", false
@@ -1028,10 +1174,10 @@ func fakeProviderVersions() []ProviderVersionInfo {
 			CheckedAt: now,
 		},
 		{
-			Provider: "acp",
-			Binary:   "",
+			Provider:  "acp",
+			Binary:    "",
 			Installed: false,
-			Status:   "not_installed",
+			Status:    "not_installed",
 			CheckedAt: now,
 		},
 	}
@@ -1315,6 +1461,64 @@ func updateCursorCLI(
 	return out, rerr
 }
 
+func hasHomeInstalledBinary(deps providerVersionDeps, provider canvasacp.Provider, configuredBin string) bool {
+	if _, ok := findHomeInstalledCandidate(provider, deps); ok {
+		return true
+	}
+	bin := strings.TrimSpace(configuredBin)
+	if bin == "" {
+		bin = binaryFor(provider)
+	}
+	if p, err := deps.Runner.LookPath(bin); err == nil && strings.TrimSpace(p) != "" {
+		if isPathWithinDir(deps.HomeDir, p) && !isSandboxManagedPath(deps, p) {
+			if info, serr := deps.stat(p); serr == nil && !info.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func restoreSandboxSymlink(deps providerVersionDeps, target, linkPath string) error {
+	if _, err := deps.lstat(linkPath); err == nil {
+		return nil
+	}
+	return deps.symlink(target, linkPath)
+}
+
+// replaceSandboxProviderSymlink replaces a container-seeded symlink in $HOME pointing into
+// /opt/fabrik/providers/ with a real persistent install in $HOME, restoring the symlink on failure.
+func replaceSandboxProviderSymlink(
+	ctx context.Context,
+	deps providerVersionDeps,
+	provider canvasacp.Provider,
+	configuredBin, resolvedPath, target string,
+) (string, error) {
+	if err := deps.remove(resolvedPath); err != nil {
+		return "", fmt.Errorf("remove sandbox provider symlink %s: %w", resolvedPath, err)
+	}
+	out, installErr := installMissingProvider(ctx, deps, provider)
+	if installErr != nil {
+		if rerr := restoreSandboxSymlink(deps, target, resolvedPath); rerr != nil {
+			return out, fmt.Errorf("%w (failed to restore symlink %s -> %s: %v)", installErr, resolvedPath, target, rerr)
+		}
+		return out, installErr
+	}
+	if !hasHomeInstalledBinary(deps, provider, configuredBin) {
+		if rerr := restoreSandboxSymlink(deps, target, resolvedPath); rerr != nil {
+			return out, fmt.Errorf(
+				"installer completed, but no %s binary was detected in %s (failed to restore symlink %s -> %s: %v)",
+				provider, deps.HomeDir, resolvedPath, target, rerr,
+			)
+		}
+		return out, fmt.Errorf(
+			"installer completed, but no %s binary was detected in %s; restored sandbox symlink",
+			provider, deps.HomeDir,
+		)
+	}
+	return out, nil
+}
+
 func runProviderInstallOrUpdate(
 	ctx context.Context,
 	deps providerVersionDeps,
@@ -1333,6 +1537,13 @@ func runProviderInstallOrUpdate(
 		configuredBin = ""
 	}
 	effectiveBin, resolvedPath, _ := resolveProviderBinary(deps.Runner, provider, configuredBin, deps)
+
+	if deps.GOOS == "linux" && isPathWithinDir(deps.HomeDir, resolvedPath) {
+		if target, ok := sandboxProviderSymlinkTarget(deps, resolvedPath); ok {
+			out, rerr := replaceSandboxProviderSymlink(ctx, deps, provider, configuredBin, resolvedPath, target)
+			return action, out, rerr
+		}
+	}
 
 	switch provider {
 	case canvasacp.ProviderOpenCode:
