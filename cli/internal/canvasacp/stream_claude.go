@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type claudeTrackedTool struct {
@@ -11,7 +12,9 @@ type claudeTrackedTool struct {
 	inputSummary string
 	title        string
 	agent        string
+	parentTaskID string
 	inputRaw     json.RawMessage
+	startedAt    time.Time
 }
 
 type claudeWireLine struct {
@@ -21,10 +24,21 @@ type claudeWireLine struct {
 			Text     string `json:"text"`
 			Thinking string `json:"thinking"`
 		} `json:"delta"`
-		Type string `json:"type"`
+		ContentBlock *struct {
+			Type  string          `json:"type"`
+			ID    string          `json:"id"`
+			Name  string          `json:"name"`
+			Input json.RawMessage `json:"input"`
+		} `json:"content_block"`
+		Message *struct {
+			Usage json.RawMessage `json:"usage"`
+		} `json:"message"`
+		Usage json.RawMessage `json:"usage"`
+		Type  string          `json:"type"`
 	} `json:"event"`
 	Message *struct {
 		Content []claudeContentBlock `json:"content"`
+		Usage   json.RawMessage      `json:"usage"`
 	} `json:"message"`
 	Request *struct {
 		Subtype               string            `json:"subtype"`
@@ -35,18 +49,19 @@ type claudeWireLine struct {
 		DecisionReason        string            `json:"decision_reason"`
 		PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 	} `json:"request"`
-	TimestampMS  *int64          `json:"timestamp_ms"`
-	Result       string          `json:"result"`
-	SessionID    string          `json:"session_id"`
-	Subtype      string          `json:"subtype"`
-	RequestID    string          `json:"request_id"`
-	Type         string          `json:"type"`
-	Errors       []string        `json:"errors"`
-	Usage        json.RawMessage `json:"usage"`
-	Tokens       json.RawMessage `json:"tokens"`
-	TotalCostUSD float64         `json:"total_cost_usd"`
-	Cost         float64         `json:"cost"`
-	IsError      bool            `json:"is_error"`
+	TimestampMS     *int64          `json:"timestamp_ms"`
+	Result          string          `json:"result"`
+	SessionID       string          `json:"session_id"`
+	Subtype         string          `json:"subtype"`
+	RequestID       string          `json:"request_id"`
+	Type            string          `json:"type"`
+	ParentToolUseID string          `json:"parent_tool_use_id"`
+	Errors          []string        `json:"errors"`
+	Usage           json.RawMessage `json:"usage"`
+	Tokens          json.RawMessage `json:"tokens"`
+	TotalCostUSD    float64         `json:"total_cost_usd"`
+	Cost            float64         `json:"cost"`
+	IsError         bool            `json:"is_error"`
 }
 
 type claudeContentBlock struct {
@@ -130,6 +145,25 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(
 				Title:  d.sessionStartTitle(),
 			})}, nil
 		}
+		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "compact_boundary") {
+			return []PatchEvent{withSession(PatchEvent{
+				Kind:   EventKindCompaction,
+				Status: "compacted",
+				Title:  "Context compacted",
+			})}, nil
+		}
+		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "task_progress") {
+			detail := firstNonEmpty(strings.TrimSpace(wire.Result), rawToDisplayString(wire.Usage))
+			if detail == "" {
+				detail = "Task progress"
+			}
+			return []PatchEvent{withSession(PatchEvent{
+				Kind:   EventKindFocus,
+				Status: "updated",
+				Title:  "Focus updated",
+				Detail: detail,
+			})}, nil
+		}
 		return nil, nil
 
 	case "stream_event":
@@ -155,36 +189,119 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(
 func (d *LineDecoder) decodeClaudeStreamEvent(
 	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
 ) []PatchEvent {
-	if wire.Event == nil || wire.Event.Delta == nil {
+	if wire.Event == nil {
 		return nil
 	}
-	if !strings.EqualFold(strings.TrimSpace(wire.Event.Type), "content_block_delta") {
-		return nil
-	}
-	delta := wire.Event.Delta
-	switch strings.ToLower(strings.TrimSpace(delta.Type)) {
-	case "text_delta":
-		if delta.Text == "" {
+	evType := strings.ToLower(strings.TrimSpace(wire.Event.Type))
+	switch evType {
+	case "content_block_start":
+		cb := wire.Event.ContentBlock
+		if cb == nil || !strings.EqualFold(strings.TrimSpace(cb.Type), "tool_use") {
 			return nil
 		}
-		d.sawClaudeStreamText = true
-		out := textOrNestedPatches(delta.Text)
-		for i := range out {
-			if out[i].Kind == "" {
-				out[i].Kind = EventKindText
+		name := strings.TrimSpace(cb.Name)
+		if name == "" {
+			return nil
+		}
+		tool := strings.ToLower(name)
+		inputMap := parseInputMap(cb.Input)
+		title := buildToolTitle(tool, "", "", inputMap)
+		if title == "" {
+			title = name
+		}
+		taskID := strings.TrimSpace(cb.ID)
+		if taskID != "" {
+			if d.claudeTools == nil {
+				d.claudeTools = make(map[string]claudeTrackedTool)
 			}
-			out[i] = withSession(out[i])
+			if _, ok := d.claudeTools[taskID]; !ok {
+				d.claudeTools[taskID] = claudeTrackedTool{
+					name:         name,
+					inputRaw:     cb.Input,
+					inputSummary: inputSummaryForDetail(inputMap),
+					title:        title,
+					agent:        detectAgent(tool, inputMap),
+					parentTaskID: strings.TrimSpace(wire.ParentToolUseID),
+					startedAt:    time.Now(),
+				}
+			}
 		}
-		return out
-	case "thinking_delta":
-		if strings.TrimSpace(delta.Thinking) == "" {
+		return []PatchEvent{withSession(PatchEvent{
+			Kind:         EventKindToolStart,
+			Tool:         tool,
+			ToolKind:     classifyToolKind(tool),
+			Title:        title,
+			Status:       "running",
+			TaskID:       taskID,
+			ParentTaskID: strings.TrimSpace(wire.ParentToolUseID),
+			Agent:        detectAgent(tool, inputMap),
+			Detail:       inputSummaryForDetail(inputMap),
+			Edit:         extractToolEdit(tool, inputMap, ""),
+			Exec:         extractToolExec(tool, inputMap, "", nil, 0, true),
+			Locations:    extractToolLocations(tool, inputMap),
+		})}
+	case "message_start", "message_delta":
+		tokRaw := pickFirstNonEmptyRaw(wire.Event.Usage, wire.Usage, wire.Tokens)
+		if len(tokRaw) == 0 && wire.Event.Message != nil {
+			tokRaw = wire.Event.Message.Usage
+		}
+		if wire.Message != nil && len(wire.Message.Usage) > 0 {
+			tokRaw = wire.Message.Usage
+		}
+		if len(tokRaw) == 0 {
 			return nil
 		}
-		d.sawClaudeStreamThink = true
+		var usageEv PatchEvent
+		if !applyUsageToPatchEvent(&usageEv, tokRaw, 0) {
+			return nil
+		}
+		if usageEv.TokensIn == 0 && usageEv.TokensOut == 0 && usageEv.ContextTokens == 0 {
+			return nil
+		}
 		return []PatchEvent{withSession(PatchEvent{
-			Kind:   EventKindThinking,
-			Detail: delta.Thinking,
+			Kind:             EventKindActivity,
+			Status:           "progress",
+			Title:            "Context update",
+			Detail:           formatTokensDetail(tokRaw),
+			TokensIn:         usageEv.TokensIn,
+			TokensOut:        usageEv.TokensOut,
+			ContextTokens:    usageEv.ContextTokens,
+			ReasoningTokens:  usageEv.ReasoningTokens,
+			CacheReadTokens:  usageEv.CacheReadTokens,
+			CacheWriteTokens: usageEv.CacheWriteTokens,
+			CostUSD:          usageEv.CostUSD,
 		})}
+	case "content_block_delta":
+		if wire.Event.Delta == nil {
+			return nil
+		}
+		delta := wire.Event.Delta
+		switch strings.ToLower(strings.TrimSpace(delta.Type)) {
+		case "text_delta":
+			if delta.Text == "" {
+				return nil
+			}
+			d.sawClaudeStreamText = true
+			out := textOrNestedPatches(delta.Text)
+			for i := range out {
+				if out[i].Kind == "" {
+					out[i].Kind = EventKindText
+				}
+				out[i] = withSession(out[i])
+			}
+			return out
+		case "thinking_delta":
+			if strings.TrimSpace(delta.Thinking) == "" {
+				return nil
+			}
+			d.sawClaudeStreamThink = true
+			return []PatchEvent{withSession(PatchEvent{
+				Kind:   EventKindThinking,
+				Detail: delta.Thinking,
+			})}
+		default:
+			return nil
+		}
 	default:
 		return nil
 	}
@@ -207,7 +324,7 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 		case "text":
 			out = append(out, d.decodeClaudeTextBlock(wire, block, withSession)...)
 		case "tool_use":
-			out = append(out, d.decodeClaudeToolUseBlock(block, withSession)...)
+			out = append(out, d.decodeClaudeToolUseBlockWithParent(block, strings.TrimSpace(wire.ParentToolUseID), withSession)...)
 		}
 	}
 	return out
@@ -292,6 +409,12 @@ func (d *LineDecoder) textPatches(text string, withSession func(PatchEvent) Patc
 func (d *LineDecoder) decodeClaudeToolUseBlock(
 	block claudeContentBlock, withSession func(PatchEvent) PatchEvent,
 ) []PatchEvent {
+	return d.decodeClaudeToolUseBlockWithParent(block, "", withSession)
+}
+
+func (d *LineDecoder) decodeClaudeToolUseBlockWithParent(
+	block claudeContentBlock, parentTaskID string, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	d.resetCursorPartial()
 	name := strings.TrimSpace(block.Name)
 	if name == "" {
@@ -306,22 +429,43 @@ func (d *LineDecoder) decodeClaudeToolUseBlock(
 	}
 	inputSummary := inputSummaryForDetail(inputMap)
 	if block.ID != "" {
+		if existing, ok := d.claudeTools[block.ID]; ok && strings.TrimSpace(existing.name) != "" {
+			// Early content_block_start already emitted; refresh with full input.
+			existing.inputRaw = block.Input
+			existing.inputSummary = inputSummary
+			existing.title = title
+			existing.agent = agent
+			if strings.TrimSpace(parentTaskID) != "" {
+				existing.parentTaskID = strings.TrimSpace(parentTaskID)
+			}
+			d.claudeTools[block.ID] = existing
+			return nil
+		}
 		d.claudeTools[block.ID] = claudeTrackedTool{
 			name:         name,
 			inputRaw:     block.Input,
 			inputSummary: inputSummary,
 			title:        title,
 			agent:        agent,
+			parentTaskID: strings.TrimSpace(parentTaskID),
+			startedAt:    time.Now(),
 		}
 	}
-	return []PatchEvent{withSession(PatchEvent{
-		Kind:   EventKindToolStart,
-		Tool:   tool,
-		Title:  title,
-		TaskID: block.ID,
-		Agent:  agent,
-		Detail: inputSummary,
+	out := []PatchEvent{withSession(PatchEvent{
+		Kind:         EventKindToolStart,
+		Tool:         tool,
+		ToolKind:     classifyToolKind(tool),
+		Title:        title,
+		TaskID:       block.ID,
+		ParentTaskID: strings.TrimSpace(parentTaskID),
+		Agent:        agent,
+		Detail:       inputSummary,
+		Edit:         extractToolEdit(tool, inputMap, ""),
+		Exec:         extractToolExec(tool, inputMap, "", nil, 0, true),
+		Locations:    extractToolLocations(tool, inputMap),
 	})}
+	out = append(out, todosFocusEvents(tool, inputMap, withSession, block.ID)...)
+	return out
 }
 
 func (d *LineDecoder) decodeClaudeUserMessage(
@@ -331,6 +475,7 @@ func (d *LineDecoder) decodeClaudeUserMessage(
 	if wire.Message == nil || len(wire.Message.Content) == 0 {
 		return nil
 	}
+	parentTaskID := strings.TrimSpace(wire.ParentToolUseID)
 	var out []PatchEvent
 	for _, block := range wire.Message.Content {
 		if !strings.EqualFold(strings.TrimSpace(block.Type), "tool_result") {
@@ -342,20 +487,34 @@ func (d *LineDecoder) decodeClaudeUserMessage(
 		title := firstNonEmpty(tracked.title, rawName)
 		outputStr := outputSnippetString(rawToDisplayString(block.Content))
 		detail := combineToolDetail(tracked.inputSummary, "", outputStr)
+		durationMS := 0
+		if !tracked.startedAt.IsZero() {
+			durationMS = int(time.Since(tracked.startedAt).Milliseconds())
+			if durationMS < 0 {
+				durationMS = 0
+			}
+		}
+		effectiveParent := firstNonEmpty(parentTaskID, tracked.parentTaskID)
+		trackedInputMap := parseInputMap(tracked.inputRaw)
 		if block.IsError {
 			errMsg := firstNonEmpty(outputStr, "tool "+tool+" failed")
 			out = append(out, withSession(PatchEvent{
-				Kind:   EventKindError,
-				Status: "error",
-				Title:  title,
-				Detail: truncateRunes(combineToolDetail(tracked.inputSummary, "", errMsg), 1400),
-				Tool:   tool,
-				TaskID: block.ToolUseID,
-				Agent:  tracked.agent,
+				Kind:         EventKindError,
+				Status:       "error",
+				Title:        title,
+				Detail:       truncateRunes(combineToolDetail(tracked.inputSummary, "", errMsg), 1400),
+				Tool:         tool,
+				ToolKind:     classifyToolKind(tool),
+				TaskID:       block.ToolUseID,
+				ParentTaskID: effectiveParent,
+				Agent:        tracked.agent,
+				DurationMS:   durationMS,
+				Exec:         extractToolExec(tool, trackedInputMap, outputStr, nil, durationMS, false),
+				Locations:    extractToolLocations(tool, trackedInputMap),
 			}))
 			continue
 		}
-		out = append(out, finalizeCompletedToolEvent(completedToolSpec{
+		spec := completedToolSpec{
 			tool:         tool,
 			rawName:      rawName,
 			title:        title,
@@ -364,7 +523,20 @@ func (d *LineDecoder) decodeClaudeUserMessage(
 			detail:       detail,
 			inputSummary: tracked.inputSummary,
 			inputRaw:     tracked.inputRaw,
-		}, withSession)...)
+			durationMS:   durationMS,
+			output:       outputStr,
+		}
+		completed := finalizeCompletedToolEvent(spec, withSession)
+		if effectiveParent != "" {
+			for i := range completed {
+				if completed[i].Kind == EventKindToolEnd || completed[i].Kind == EventKindError {
+					if strings.TrimSpace(completed[i].ParentTaskID) == "" {
+						completed[i].ParentTaskID = effectiveParent
+					}
+				}
+			}
+		}
+		out = append(out, completed...)
 	}
 	return out
 }
@@ -408,10 +580,21 @@ func decodeClaudeControlRequest(
 		resources = []string{bp}
 	}
 	msg := firstNonEmpty(wire.Request.DecisionReason, summary)
+	toolLower := strings.ToLower(strings.TrimSpace(toolName))
+	editEv := extractToolEdit(toolLower, inputMap, "")
+	var command string
+	if execEv := extractToolExec(toolLower, inputMap, "", nil, 0, false); execEv != nil {
+		command = strings.TrimSpace(execEv.Command)
+	}
+	if command == "" {
+		command = strings.TrimSpace(getFirstStringCaseVaried(inputMap, "command", "cmd", "CommandLine", "command_line", "script"))
+	}
 	perm := &PermissionRequest{
+		Edit:      editEv,
 		ID:        reqID,
 		SessionID: localSessionID,
 		Action:    firstNonEmpty(toolName, "tool"),
+		Command:   command,
 		Resources: resources,
 		Message:   msg,
 		Save:      []string{"once", "always"},

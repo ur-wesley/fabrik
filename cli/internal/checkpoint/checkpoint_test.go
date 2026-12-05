@@ -74,7 +74,9 @@ func TestRootResolvesGitTopLevel(t *testing.T) {
 
 	root, err := Root(ctx, sub)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Clean(repo), root, "a subdirectory resolves to the work-tree top level")
+	wantRepo, evalErr := filepath.EvalSymlinks(repo)
+	require.NoError(t, evalErr)
+	assert.Equal(t, filepath.Clean(wantRepo), root, "a subdirectory resolves to the work-tree top level")
 
 	_, err = Root(ctx, t.TempDir())
 	require.ErrorIs(t, err, ErrNotGit)

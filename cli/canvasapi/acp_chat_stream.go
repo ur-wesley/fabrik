@@ -464,7 +464,8 @@ func drainChatEvents(
 			// failed tool call inside a turn that carries on.
 			turnLevelErr = strings.TrimSpace(ev.Tool) == ""
 		}
-		if ev.Kind != "" || ev.BoardDirty {
+		// Focus is ephemeral live status: emitted and kept in the turn buffer, but never persisted.
+		if ev.Kind != canvasacp.EventKindFocus && (ev.Kind != "" || ev.BoardDirty) {
 			activity = appendActivityEvent(activity, ev)
 		}
 		if len(events) >= maxDrainEvents {
@@ -480,6 +481,19 @@ func drainChatEvents(
 // appendActivityEvent merges a streamed event into the activity feed, folding
 // consecutive text replies and capping the feed size.
 func appendActivityEvent(activity []PatchEvent, ev PatchEvent) []PatchEvent {
+	if ev.Kind == canvasacp.EventKindTodos {
+		// Keep only the latest todo snapshot per turn: a turn can emit many
+		// todos updates, and persisting them all bloats activity_json in
+		// SQLite without helping reload hydration (which only needs the last).
+		kept := make([]PatchEvent, 0, len(activity)+1)
+		for _, a := range activity {
+			if a.Kind == canvasacp.EventKindTodos {
+				continue
+			}
+			kept = append(kept, a)
+		}
+		activity = kept
+	}
 	prev := len(activity) - 1
 	if ev.Kind == canvasacp.EventKindText && len(activity) > 0 &&
 		activity[prev].Kind == canvasacp.EventKindText && !activity[prev].BoardDirty {

@@ -46,6 +46,7 @@ type mcpChatRegistry struct {
 	cursor      *canvasacp.CursorAdapter
 	antigravity *canvasacp.AntigravityAdapter
 	claude      *canvasacp.ClaudeAdapter
+	acp         *canvasacp.StdioACPAdapter
 	mu          sync.Mutex
 }
 
@@ -76,6 +77,7 @@ func (r *mcpChatRegistry) reset() {
 	r.cursor = nil
 	r.antigravity = nil
 	r.claude = nil
+	r.acp = nil
 	r.mu.Unlock()
 }
 
@@ -144,6 +146,11 @@ func (r *mcpChatRegistry) providerFor(provider, model string) (canvasacp.ACPProv
 			r.claude = canvasacp.NewClaudeAdapter(nil)
 		}
 		return r.claude, nil
+	case canvasacp.ProviderACP:
+		if r.acp == nil {
+			r.acp = canvasacp.NewStdioACPAdapter(canvasacp.AdapterOptions{})
+		}
+		return r.acp, nil
 	case canvasacp.ProviderOpenCode:
 		if r.openCode == nil {
 			r.openCode = canvasacp.NewOpenCodeAdapter(nil)

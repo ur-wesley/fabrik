@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type openCodeSSEEnvelope struct {
@@ -83,6 +84,12 @@ func dispatchOpenCodeSSEEvent(env openCodeSSEEnvelope, ctx sseEventContext) (boo
 		return false, handleSSEToolSuccess(env.Data, ctx)
 	case "session.tool.failed":
 		return false, handleSSEToolFailed(env.Data, ctx)
+	case "todo.updated":
+		return false, handleSSETodoUpdated(env.Data, ctx)
+	case "session.compacted":
+		return false, handleSSESessionCompacted(env.Data, ctx)
+	case "message.part.updated":
+		return false, handleSSEPartUpdated(env.Data, ctx)
 	case "form.created":
 		return false, handleSSEFormCreated(env.Data, ctx)
 	case "form.replied":
@@ -110,6 +117,149 @@ func dispatchOpenCodeSSEEvent(env openCodeSSEEnvelope, ctx sseEventContext) (boo
 	}
 }
 
+func sseChildScope(ctx sseEventContext) (parentTaskID, agent string, isChild bool) {
+	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
+		return "", "", false
+	}
+	isChild = true
+	parentTaskID = ctx.state.childParentTask[ctx.eventSession]
+	agent = ctx.state.childAgent[ctx.eventSession]
+	return parentTaskID, agent, isChild
+}
+
+func handleSSETodoUpdated(data json.RawMessage, ctx sseEventContext) error {
+	todos, ok := decodeOpenCodeTodoUpdated(data)
+	if !ok {
+		return nil
+	}
+	return ctx.emit(PatchEvent{
+		Kind:   EventKindTodos,
+		TaskID: ctx.eventSession,
+		Title:  "Todos updated",
+		Status: "updated",
+		Todos:  todos,
+	})
+}
+
+func handleSSESessionCompacted(data json.RawMessage, ctx sseEventContext) error {
+	return ctx.emit(PatchEvent{
+		Kind:   EventKindCompaction,
+		TaskID: ctx.eventSession,
+		Title:  "Context compacted",
+		Status: "compacted",
+	})
+}
+
+func handleSSEPartUpdated(data json.RawMessage, ctx sseEventContext) error {
+	var d struct {
+		ID   string `json:"id"`
+		Part struct {
+			ID     string          `json:"id"`
+			Tool   string          `json:"tool"`
+			State  json.RawMessage `json:"state"`
+			Output json.RawMessage `json:"output"`
+			Status string          `json:"status"`
+			Title  string          `json:"title"`
+			Input  json.RawMessage `json:"input"`
+			Metadata map[string]json.RawMessage `json:"metadata"`
+		} `json:"part"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil || strings.TrimSpace(d.Part.Tool) == "" {
+		return nil
+	}
+	toolID := firstNonEmpty(d.ID, d.Part.ID)
+	if toolID == "" {
+		return nil
+	}
+	name := ctx.state.toolNames[toolID]
+	if strings.TrimSpace(name) == "" {
+		name = strings.TrimSpace(d.Part.Tool)
+	}
+	toolLower := strings.ToLower(strings.TrimSpace(name))
+	inputRaw := d.Part.Input
+	if len(inputRaw) == 0 {
+		if s, ok := ctx.state.toolInputs[toolID]; ok {
+			inputRaw = json.RawMessage(s)
+		}
+	}
+	inputMap := parseInputMap(inputRaw)
+	metaDiff := ""
+	if d.Part.Metadata != nil {
+		for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
+			if rv, ok := d.Part.Metadata[k]; ok {
+				if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
+					metaDiff = strings.TrimSpace(s)
+					break
+				}
+			}
+		}
+	}
+	outputStr := outputSnippetString(rawToDisplayString(d.Part.Output))
+	var stateObj struct {
+		Status   string          `json:"status"`
+		Output   json.RawMessage `json:"output"`
+		Metadata map[string]json.RawMessage `json:"metadata"`
+	}
+	status := strings.TrimSpace(d.Part.Status)
+	if len(d.Part.State) > 0 {
+		//nolint:errcheck // best effort live update
+		json.Unmarshal(d.Part.State, &stateObj)
+		if strings.TrimSpace(stateObj.Status) != "" {
+			status = stateObj.Status
+		}
+		if strings.TrimSpace(outputStr) == "" {
+			outputStr = outputSnippetString(rawToDisplayString(stateObj.Output))
+		}
+		if metaDiff == "" && stateObj.Metadata != nil {
+			for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
+				if rv, ok := stateObj.Metadata[k]; ok {
+					if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
+						metaDiff = strings.TrimSpace(s)
+						break
+					}
+				}
+			}
+		}
+	}
+	title := buildToolTitle(toolLower, strings.TrimSpace(d.Part.Title), "", inputMap)
+	if strings.TrimSpace(title) == "" {
+		title = name
+	}
+	parentTaskID, childAgent, isChild := sseChildScope(ctx)
+	agent := detectAgent(toolLower, inputMap)
+	if isChild && childAgent != "" && agent == "" {
+		agent = childAgent
+	}
+	return ctx.emit(PatchEvent{
+		Kind:         EventKindToolStart,
+		TaskID:       toolID,
+		ParentTaskID: parentTaskID,
+		Tool:         toolLower,
+		ToolKind:     classifyToolKind(toolLower),
+		Title:        title,
+		Status:       firstNonEmpty(strings.ToLower(status), "running"),
+		Detail:       combineToolDetail(inputSummaryForDetail(inputMap), "", outputStr),
+		Agent:        agent,
+		Edit:         extractToolEdit(toolLower, inputMap, metaDiff),
+		Exec:         extractToolExec(toolLower, inputMap, outputStr, nil, sseDurationMS(ctx.state, toolID), true),
+		Locations:    extractToolLocations(toolLower, inputMap),
+	})
+}
+
+func sseDurationMS(state *openCodeSSEState, toolID string) int {
+	if state == nil {
+		return 0
+	}
+	start, ok := state.toolStartAt[toolID]
+	if ok && !start.IsZero() {
+		ms := int(time.Since(start).Milliseconds())
+		if ms >= 0 {
+			return ms
+		}
+	}
+	return 0
+}
+
 func handleSSEDeltaEvent(data json.RawMessage, ctx sseEventContext, reasoning bool) error {
 	if reasoning && !ctx.thinkingEnabled {
 		return nil
@@ -123,6 +273,12 @@ func handleSSEDeltaEvent(data json.RawMessage, ctx sseEventContext, reasoning bo
 	}
 	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
 		ctx.state.noteParentActivity()
+	} else {
+		// Child session prose must not interleave with the parent reply.
+		// Keep it scoped: drop child text deltas, keep reasoning if enabled.
+		if !reasoning {
+			return nil
+		}
 	}
 	if reasoning {
 		return ctx.emit(PatchEvent{Kind: EventKindThinking, Detail: d.Delta})
@@ -140,12 +296,25 @@ func handleSSEToolInputStarted(data json.RawMessage, ctx sseEventContext) error 
 		return nil
 	}
 	ctx.state.toolNames[d.ID] = d.Name
+	if ctx.state.toolStartAt == nil {
+		ctx.state.toolStartAt = map[string]time.Time{}
+	}
+	ctx.state.toolStartAt[d.ID] = time.Now()
+	toolLower := strings.ToLower(strings.TrimSpace(d.Name))
+	parentTaskID, childAgent, isChild := sseChildScope(ctx)
+	agent := ""
+	if isChild {
+		agent = childAgent
+	}
 	return ctx.emit(PatchEvent{
-		Kind:   EventKindToolStart,
-		TaskID: d.ID,
-		Tool:   d.Name,
-		Title:  d.Name,
-		Status: "running",
+		Kind:         EventKindToolStart,
+		TaskID:       d.ID,
+		ParentTaskID: parentTaskID,
+		Tool:         d.Name,
+		ToolKind:     classifyToolKind(toolLower),
+		Title:        d.Name,
+		Status:       "running",
+		Agent:        agent,
 	})
 }
 
@@ -153,32 +322,83 @@ func handleSSEToolCalled(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
 		ID    string          `json:"id"`
 		Input json.RawMessage `json:"input"`
+		// Some servers nest input under part/metadata.
+		Part struct {
+			Input    json.RawMessage            `json:"input"`
+			Metadata map[string]json.RawMessage `json:"metadata"`
+		} `json:"part"`
 	}
 	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
 	if !ok {
 		return nil
 	}
 	name := ctx.state.toolNames[d.ID]
-	detail := strings.TrimSpace(string(d.Input))
+	inputRaw := d.Input
+	if len(inputRaw) == 0 {
+		inputRaw = d.Part.Input
+	}
+	detail := strings.TrimSpace(string(inputRaw))
 	if detail == "{}" || detail == "null" {
 		detail = ""
 	} else {
 		ctx.state.toolInputs[d.ID] = detail
 	}
-	return ctx.emit(PatchEvent{
-		Kind:   EventKindToolStart,
-		TaskID: d.ID,
-		Tool:   name,
-		Title:  name,
-		Status: "running",
-		Detail: detail,
-	})
+	if ctx.state.toolStartAt == nil {
+		ctx.state.toolStartAt = map[string]time.Time{}
+	}
+	if _, ok := ctx.state.toolStartAt[d.ID]; !ok {
+		ctx.state.toolStartAt[d.ID] = time.Now()
+	}
+	toolLower := strings.ToLower(strings.TrimSpace(name))
+	inputMap := parseInputMap(inputRaw)
+	title := buildToolTitle(toolLower, "", strings.TrimSpace(name), inputMap)
+	if strings.TrimSpace(title) == "" {
+		title = name
+	}
+	agent := detectAgent(toolLower, inputMap)
+	parentTaskID, childAgent, isChild := sseChildScope(ctx)
+	if isChild {
+		if agent == "" {
+			agent = childAgent
+		}
+	}
+	_ = isChild
+	outDetail := detail
+	if s := inputSummaryForDetail(inputMap); strings.TrimSpace(s) != "" {
+		outDetail = s
+	}
+	if emitErr := ctx.emit(PatchEvent{
+		Kind:         EventKindToolStart,
+		TaskID:       d.ID,
+		ParentTaskID: parentTaskID,
+		Tool:         name,
+		ToolKind:     classifyToolKind(toolLower),
+		Title:        title,
+		Status:       "running",
+		Agent:        agent,
+		Detail:       outDetail,
+		Edit:         extractToolEdit(toolLower, inputMap, ""),
+		Exec:         extractToolExec(toolLower, inputMap, "", nil, sseDurationMS(ctx.state, d.ID), true),
+		Locations:    extractToolLocations(toolLower, inputMap),
+	}); emitErr != nil {
+		return emitErr
+	}
+	for _, ev := range todosFocusEvents(toolLower, inputMap, func(e PatchEvent) PatchEvent { return e }, d.ID) {
+		if parentTaskID != "" && strings.TrimSpace(ev.ParentTaskID) == "" {
+			ev.ParentTaskID = parentTaskID
+		}
+		if err := ctx.emit(ev); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
 		ID     string          `json:"id"`
 		Output json.RawMessage `json:"output"`
+		Metadata map[string]json.RawMessage `json:"metadata"`
 	}
 	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
 	if !ok {
@@ -191,6 +411,13 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 		ctx.state.awaitingParentFollowUp = true
 		if child := extractAsyncChildSessionID(outStr); child != "" {
 			ctx.state.trackChild(child)
+			ctx.state.childParentTask[child] = d.ID
+			inMap := parseInputMap(json.RawMessage(in))
+			if ag := detectAgent(strings.ToLower(strings.TrimSpace(name)), inMap); ag != "" {
+				ctx.state.childAgent[child] = ag
+			} else if ag := getFirstStringCaseVaried(inMap, "subagent_type", "subagentType", "agent", "type"); ag != "" {
+				ctx.state.childAgent[child] = ag
+			}
 		}
 	}
 	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
@@ -200,24 +427,61 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	if !dirty && outStr != "" {
 		dirty = canvasBoardDirtyToolCall(name, outStr)
 	}
+	toolLower := strings.ToLower(strings.TrimSpace(name))
 	inputMap := parseInputMap(json.RawMessage(in))
-	artifact := extractToolWriteArtifact(strings.ToLower(strings.TrimSpace(name)), inputMap)
+	outputStr := outputSnippetString(rawToDisplayString(d.Output))
+	metaDiff := ""
+	if d.Metadata != nil {
+		for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
+			if rv, ok := d.Metadata[k]; ok {
+				if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
+					metaDiff = strings.TrimSpace(s)
+					break
+				}
+			}
+		}
+	}
+	durationMS := sseDurationMS(ctx.state, d.ID)
+	title := buildToolTitle(toolLower, "", strings.TrimSpace(name), inputMap)
+	if strings.TrimSpace(title) == "" {
+		title = name
+	}
+	parentTaskID, childAgent, isChild := sseChildScope(ctx)
+	agent := detectAgent(toolLower, inputMap)
+	if isChild && agent == "" {
+		agent = childAgent
+	}
+	inputSummary := inputSummaryForDetail(inputMap)
 	var detail string
 	if len(inputMap) > 0 || strings.TrimSpace(outStr) != "" {
-		inputSummary := inputSummaryForDetail(inputMap)
-		outputStr := outputSnippetString(rawToDisplayString(d.Output))
 		detail = combineToolDetail(inputSummary, "", outputStr)
 	}
-	return ctx.emit(PatchEvent{
-		Kind:       EventKindToolEnd,
-		TaskID:     d.ID,
-		Tool:       name,
-		Title:      name,
-		Status:     "completed",
-		Detail:     detail,
-		Artifact:   artifact,
-		BoardDirty: dirty,
-	})
+	spec := completedToolSpec{
+		tool:         toolLower,
+		rawName:      strings.TrimSpace(name),
+		title:        title,
+		taskID:       d.ID,
+		agent:        agent,
+		detail:       detail,
+		inputSummary: inputSummary,
+		inputRaw:     json.RawMessage(in),
+		durationMS:   durationMS,
+		metaDiff:     metaDiff,
+		output:       outputStr,
+	}
+	evs := finalizeCompletedToolEvent(spec, func(ev PatchEvent) PatchEvent { return ev })
+	for _, ev := range evs {
+		if parentTaskID != "" && strings.TrimSpace(ev.ParentTaskID) == "" &&
+			(ev.Kind == EventKindToolEnd || ev.Kind == EventKindTodos || ev.Kind == EventKindFocus) {
+			ev.ParentTaskID = parentTaskID
+		}
+		if err := ctx.emit(ev); err != nil {
+			return err
+		}
+	}
+	// Ensure BoardDirty from local dirty check propagates (finalize already handles).
+	_ = dirty
+	return nil
 }
 
 func handleSSEToolFailed(data json.RawMessage, ctx sseEventContext) error {
@@ -234,13 +498,31 @@ func handleSSEToolFailed(data json.RawMessage, ctx sseEventContext) error {
 	}
 	name := ctx.state.toolNames[d.ID]
 	msg := firstNonEmpty(d.Error.Message, d.Error.Name)
+	toolLower := strings.ToLower(strings.TrimSpace(name))
+	in := ctx.state.toolInputs[d.ID]
+	inputMap := parseInputMap(json.RawMessage(in))
+	parentTaskID, childAgent, isChild := sseChildScope(ctx)
+	agent := detectAgent(toolLower, inputMap)
+	if isChild && agent == "" {
+		agent = childAgent
+	}
+	title := buildToolTitle(toolLower, "", strings.TrimSpace(name), inputMap)
+	if strings.TrimSpace(title) == "" {
+		title = name
+	}
 	return ctx.emit(PatchEvent{
-		Kind:   EventKindToolEnd,
-		TaskID: d.ID,
-		Tool:   name,
-		Title:  name,
-		Status: "failed",
-		Detail: msg,
+		Kind:         EventKindToolEnd,
+		TaskID:       d.ID,
+		ParentTaskID: parentTaskID,
+		Tool:         name,
+		ToolKind:     classifyToolKind(toolLower),
+		Title:        title,
+		Status:       "failed",
+		Agent:        agent,
+		Detail:       msg,
+		DurationMS:   sseDurationMS(ctx.state, d.ID),
+		Exec:         extractToolExec(toolLower, inputMap, msg, nil, sseDurationMS(ctx.state, d.ID), false),
+		Locations:    extractToolLocations(toolLower, inputMap),
 	})
 }
 
@@ -296,6 +578,52 @@ func handleSSEPermissionAsked(data json.RawMessage, ctx sseEventContext) error {
 	if req.SessionID != "" && req.SessionID != ctx.sessionID {
 		return nil
 	}
+	// Enrich Edit/Command when metadata/input present.
+	var rawObj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawObj); err == nil {
+		var toolName string
+		for _, k := range []string{"tool", "toolName", "name", "action"} {
+			if rv, ok := rawObj[k]; ok {
+				var s string
+				if err := json.Unmarshal(rv, &s); err == nil && strings.TrimSpace(s) != "" {
+					toolName = s
+					break
+				}
+			}
+		}
+		var inputRaw json.RawMessage
+		for _, k := range []string{"input", "args", "arguments", "metadata", "params"} {
+			if rv, ok := rawObj[k]; ok && len(rv) > 0 {
+				inputRaw = rv
+				break
+			}
+		}
+		if toolName != "" || len(inputRaw) > 0 {
+			inputMap := parseInputMap(inputRaw)
+			// Metadata may nest input under .input.
+			if len(inputMap) == 0 && len(inputRaw) > 0 {
+				var meta map[string]json.RawMessage
+				if err := json.Unmarshal(inputRaw, &meta); err == nil {
+					if inner, ok := meta["input"]; ok {
+						inputMap = parseInputMap(inner)
+					} else {
+						inputMap = meta
+					}
+				}
+			}
+			norm := strings.ToLower(strings.TrimSpace(toolName))
+			if req.Edit == nil && norm != "" {
+				req.Edit = extractToolEdit(norm, inputMap, rawToDisplayString(firstNonEmptyRaw(inputMap, "diff", "filediff", "file_diff")))
+			}
+			if strings.TrimSpace(req.Command) == "" && norm != "" {
+				if execEv := extractToolExec(norm, inputMap, "", nil, 0, false); execEv != nil {
+					req.Command = execEv.Command
+				} else {
+					req.Command = getFirstStringCaseVaried(inputMap, "command", "cmd", "CommandLine", "script")
+				}
+			}
+		}
+	}
 	reqCopy := req
 	return ctx.emit(PatchEvent{
 		Kind:       EventKindPermission,
@@ -306,6 +634,15 @@ func handleSSEPermissionAsked(data json.RawMessage, ctx sseEventContext) error {
 		Status:     "pending",
 		Permission: &reqCopy,
 	})
+}
+
+func firstNonEmptyRaw(m map[string]json.RawMessage, keys ...string) json.RawMessage {
+	for _, k := range keys {
+		if rv, ok := m[k]; ok && len(rv) > 0 {
+			return rv
+		}
+	}
+	return nil
 }
 
 func handleSSEPermissionReplied(data json.RawMessage, ctx sseEventContext) error {

@@ -269,8 +269,15 @@ func inputSummaryForDetail(input map[string]json.RawMessage) string {
 	if p := getJSONString(input,
 		"path", "filePath", "file_path", "Path", "file", "filename", "filepath",
 		"TargetFile", "target_file", "target", "destination", "uri"); p != "" {
+		pat := getJSONString(input, "pattern", "query", "search", "term")
 		if d := getJSONString(input, "description"); d != "" {
+			if pat != "" {
+				return truncateRunes(p+" · "+truncateRunes(pat, 120)+" · "+truncateRunes(d, 120), 300)
+			}
 			return truncateRunes(p+" · "+truncateRunes(d, 120), 300)
+		}
+		if pat != "" {
+			return truncateRunes(p+" · "+truncateRunes(pat, 200), 300)
 		}
 		return truncateRunes(p, 300)
 	}

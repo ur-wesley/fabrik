@@ -117,7 +117,7 @@ func TestGetACPProviderUsageWithRunnerAndStoreTotals(t *testing.T) {
 
 	report, err := getACPProviderUsageWithRunner(ctx, runner, true, true)
 	require.NoError(t, err)
-	require.Len(t, report.Providers, 4)
+	require.Len(t, report.Providers, 5)
 
 	oc := report.Providers[0]
 	assert.Equal(t, "opencode", oc.Provider)
@@ -151,6 +151,11 @@ func TestGetACPProviderUsageWithRunnerAndStoreTotals(t *testing.T) {
 	assert.Equal(t, "claude@example.com", cl.AccountLabel)
 	assert.Equal(t, "Max", cl.PlanTier)
 
+	acp := report.Providers[4]
+	assert.Equal(t, "acp", acp.Provider)
+	assert.False(t, acp.Installed)
+	assert.False(t, acp.Authenticated)
+
 	// Disabling an ACP provider skips probing it and invalidates cache on config save.
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	require.NoError(t, err)
@@ -162,7 +167,7 @@ func TestGetACPProviderUsageWithRunnerAndStoreTotals(t *testing.T) {
 
 	disabledReport, err := getACPProviderUsageWithRunner(ctx, runner, false, true)
 	require.NoError(t, err)
-	require.Len(t, disabledReport.Providers, 4)
+	require.Len(t, disabledReport.Providers, 5)
 	assert.False(t, disabledReport.Providers[1].Enabled)
 	assert.False(t, disabledReport.Providers[1].Installed)
 	assert.False(t, disabledReport.Providers[1].Authenticated)

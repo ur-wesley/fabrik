@@ -22,6 +22,20 @@ var (
 	ErrCLIAssetMissing = selfupdate.ErrAssetMissing
 )
 
+// FabrikRelease is the GitHub release record for the Fabrik CLI repo.
+type FabrikRelease = selfupdate.Release
+
+// LatestFabrikRelease fetches the latest Fabrik CLI GitHub release.
+func LatestFabrikRelease(ctx context.Context, deps CLIUpdateDeps) (FabrikRelease, error) {
+	return selfupdate.LatestRelease(ctx, deps)
+}
+
+// IsNewerSemver reports whether want is strictly newer than cur using semver.
+// A non-semver cur (dev builds, empty) returns false so dev builds never nag.
+func IsNewerSemver(cur, want string) bool {
+	return selfupdate.IsNewerSemver(cur, want)
+}
+
 // UpdateCLI downloads, checksum-verifies, and installs or updates the Fabrik CLI binary.
 func UpdateCLI(ctx context.Context, cfg CLIUpdateConfig, deps CLIUpdateDeps) error {
 	return selfupdate.Update(ctx, cfg, deps)

@@ -438,6 +438,10 @@ func (c *openCodeServerClient) interruptSession(ctx context.Context, sessionID s
 	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/interrupt", nil, nil)
 }
 
+func (c *openCodeServerClient) summarizeSession(ctx context.Context, sessionID string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/summarize", nil, nil)
+}
+
 type openCodePromptRequest struct {
 	emit            func(PatchEvent) error
 	sessionID       string

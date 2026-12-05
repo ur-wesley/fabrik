@@ -11,6 +11,9 @@ var openCodeAsyncParentGrace = 45 * time.Second
 type openCodeSSEState struct {
 	toolNames              map[string]string
 	toolInputs             map[string]string
+	toolStartAt            map[string]time.Time
+	childParentTask        map[string]string
+	childAgent             map[string]string
 	activeChildren         map[string]struct{}
 	allChildrenDoneAt      time.Time
 	parentSessionID        string
@@ -23,6 +26,9 @@ func newOpenCodeSSEState(parentSessionID string) *openCodeSSEState {
 		parentSessionID: parentSessionID,
 		toolNames:       map[string]string{},
 		toolInputs:      map[string]string{},
+		toolStartAt:     map[string]time.Time{},
+		childParentTask: map[string]string{},
+		childAgent:      map[string]string{},
 		activeChildren:  map[string]struct{}{},
 	}
 }

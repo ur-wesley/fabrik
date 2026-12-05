@@ -60,6 +60,7 @@ type acpAdapterRegistry struct {
 	cursor      *canvasacp.CursorAdapter
 	antigravity *canvasacp.AntigravityAdapter
 	claude      *canvasacp.ClaudeAdapter
+	acp         *canvasacp.StdioACPAdapter
 	mu          sync.Mutex
 }
 
@@ -72,6 +73,7 @@ func (r *acpAdapterRegistry) refresh(cfg canvasstore.CanvasConfig) {
 	for _, p := range []canvasacp.Provider{
 		canvasacp.ProviderOpenCode, canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
+		canvasacp.ProviderACP,
 	} {
 		pc, ok := cfg.ACP.Providers[string(p)]
 		if !ok {
@@ -96,6 +98,12 @@ func (r *acpAdapterRegistry) refresh(cfg canvasstore.CanvasConfig) {
 				r.claude = canvasacp.NewClaudeAdapterWithOptions(nil, opts)
 			} else {
 				r.claude.SetOptions(opts)
+			}
+		case canvasacp.ProviderACP:
+			if r.acp == nil {
+				r.acp = canvasacp.NewStdioACPAdapter(opts)
+			} else {
+				r.acp.SetOptions(opts)
 			}
 		case canvasacp.ProviderOpenCode:
 			if r.openCode == nil {
@@ -135,6 +143,12 @@ func (r *acpAdapterRegistry) getOrCreate(p canvasacp.Provider, cfg canvasstore.C
 			r.claude = canvasacp.NewClaudeAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
 		}
 		return r.claude
+	case canvasacp.ProviderACP:
+		if r.acp == nil {
+			pc := cfg.ACP.Providers[canvasstore.ACPProviderACP]
+			r.acp = canvasacp.NewStdioACPAdapter(acpAdapterOptions(cfg, pc))
+		}
+		return r.acp
 	case canvasacp.ProviderOpenCode:
 		if r.openCode == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
@@ -273,6 +287,8 @@ func binaryFor(p canvasacp.Provider) string {
 		return ClaudeBinary
 	case canvasacp.ProviderOpenCode:
 		return OpenCodeBinary
+	case canvasacp.ProviderACP:
+		return ""
 	default:
 		return OpenCodeBinary
 	}
@@ -344,7 +360,7 @@ func discoverOne(ctx context.Context, provider canvasacp.Provider, cfg canvassto
 	return d
 }
 
-// DiscoverACP returns health cards for opencode + cursor + antigravity + claude. Missing
+// DiscoverACP returns health cards for opencode + cursor + antigravity + claude + acp. Missing
 // binaries yield Installed=false (fallback list counted) — never an error.
 func DiscoverACP() []ACPDiscovery {
 	return DiscoverACPContext(background())
@@ -364,6 +380,7 @@ func DiscoverACPContext(ctx context.Context) []ACPDiscovery {
 		canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity,
 		canvasacp.ProviderClaude,
+		canvasacp.ProviderACP,
 	}
 	out := make([]ACPDiscovery, len(providers))
 	var wg sync.WaitGroup

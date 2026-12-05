@@ -341,6 +341,18 @@ func (a *OpenCodeAdapter) Cancel(handle SessionHandle) error {
 	return nil
 }
 
+// Compact summarizes the provider-native session via POST
+// /api/session/<providerSessionID>/summarize on the live opencode serve
+// client. It reports an error when there is no live server session, so the
+// caller can fall back to a transcript replay.
+func (a *OpenCodeAdapter) Compact(ctx context.Context, handle SessionHandle) error {
+	srv, psid, err := a.interactiveTarget(handle)
+	if err != nil {
+		return err
+	}
+	return srv.summarizeSession(ctx, psid)
+}
+
 func (a *OpenCodeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (dir string, env []string, err error) {
 	profile := runtimeProfileFromHandle(h)
 	key := profileKey(profile)

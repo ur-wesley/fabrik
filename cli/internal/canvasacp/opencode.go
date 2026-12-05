@@ -404,3 +404,6 @@ func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, ru
 
 // Compile-time check: OpenCodeAdapter implements ACPProvider.
 var _ ACPProvider = (*OpenCodeAdapter)(nil)
+
+// Compile-time check: OpenCodeAdapter implements CompactProvider.
+var _ CompactProvider = (*OpenCodeAdapter)(nil)

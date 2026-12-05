@@ -107,7 +107,7 @@ func resolveMCPToolCall(
 	if tool != "call_mcp_tool" {
 		return rawName, inputMap
 	}
-	mcpTool := getJSONString(inputMap, "ToolName", "tool_name", "toolName")
+	mcpTool := getFirstStringCaseVaried(inputMap, "ToolName", "tool_name", "toolName")
 	if mcpTool == "" {
 		return rawName, inputMap
 	}
@@ -115,8 +115,23 @@ func resolveMCPToolCall(
 		if argMap := parseInputMap(argsRaw); len(argMap) > 0 {
 			inputMap = argMap
 		}
+	} else if argsRaw, ok := firstKeyRaw(inputMap, "arguments", "args", "input", "params", "parameters"); ok {
+		if argMap := parseInputMap(argsRaw); len(argMap) > 0 {
+			inputMap = argMap
+		}
 	}
 	return mcpTool, inputMap
+}
+
+func marshalUnwrappedInput(m map[string]json.RawMessage) json.RawMessage {
+	if len(m) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func (d *LineDecoder) decodeAntigravityStepUpdate(
@@ -150,6 +165,7 @@ func (d *LineDecoder) decodeAntigravityStepUpdate(
 		}
 		if state == "DONE" && len(su.Usage) > 0 {
 			if ev, ok := antigravityUsageFinishEvent(su.Usage, taskID, withSession); ok {
+				d.sawAntigravityUsage = true
 				out = append(out, ev)
 			}
 		}
@@ -189,12 +205,22 @@ func decodeAntigravityToolStep(
 	tool := strings.ToLower(rawName)
 	effectiveName, inputMap := resolveMCPToolCall(tool, rawName, inputMap)
 	tool = strings.ToLower(effectiveName)
+	// Re-marshal unwrapped MCP args so downstream extractors see real args.
+	unwrappedRaw := marshalUnwrappedInput(inputMap)
+	effectiveRaw := paramsRaw
+	if strings.ToLower(strings.TrimSpace(rawName)) == "call_mcp_tool" && len(unwrappedRaw) > 0 {
+		effectiveRaw = unwrappedRaw
+	}
 	agent := detectAgent(tool, inputMap)
 	title := buildToolTitle(tool, "", "", inputMap)
 	if title == "" {
 		title = effectiveName
 	}
 	inputSummary := inputSummaryForDetail(inputMap)
+	durationMS := 0
+	if durationSec > 0 {
+		durationMS = int(durationSec * 1000)
+	}
 	durSuffix := ""
 	if durationSec > 0 {
 		ms := durationSec * 1000
@@ -205,22 +231,61 @@ func decodeAntigravityToolStep(
 		}
 	}
 
+	// Todos / focus tools emit structured events in addition to tool activity.
+	var extra []PatchEvent
+	if todos, ok := extractTodosFromTool(tool, inputMap); ok {
+		extra = append(extra, withSession(PatchEvent{
+			Kind:   EventKindTodos,
+			TaskID: taskID,
+			Tool:   tool,
+			Title:  "Todos updated",
+			Status: "updated",
+			Todos:  todos,
+		}))
+	} else if todos, ok := extractTodosFromTool(effectiveName, inputMap); ok {
+		extra = append(extra, withSession(PatchEvent{
+			Kind:   EventKindTodos,
+			TaskID: taskID,
+			Tool:   tool,
+			Title:  "Todos updated",
+			Status: "updated",
+			Todos:  todos,
+		}))
+	}
+	if focus, ok := extractFocusFromTool(tool, inputMap); ok {
+		extra = append(extra, withSession(PatchEvent{
+			Kind:   EventKindFocus,
+			TaskID: taskID,
+			Tool:   tool,
+			Title:  "Focus updated",
+			Status: "updated",
+			Detail: focus,
+		}))
+	}
+
 	switch state {
 	case "ERROR", "FAILED":
 		errMsg := firstNonEmpty(infoErr, stepErr, "tool "+tool+" failed")
-		return []PatchEvent{withSession(PatchEvent{
-			Kind:   EventKindError,
-			Status: "error",
-			Title:  title,
-			Detail: truncateRunes(combineToolDetail(inputSummary, durSuffix, errMsg), 1400),
-			Tool:   tool,
-			TaskID: taskID,
-			Agent:  agent,
+		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
+		out := []PatchEvent{withSession(PatchEvent{
+			Kind:       EventKindError,
+			Status:     "error",
+			Title:      title,
+			Detail:     truncateRunes(combineToolDetail(inputSummary, durSuffix, errMsg), 1400),
+			Tool:       tool,
+			ToolKind:   classifyToolKind(tool),
+			TaskID:     taskID,
+			Agent:      agent,
+			DurationMS: durationMS,
+			Exec:       extractToolExec(tool, inputMap, outputStr, nil, durationMS, false),
+			Locations:  extractToolLocations(tool, inputMap),
 		})}
+		out = append(out, extra...)
+		return out
 	case "DONE", "COMPLETED":
 		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
 		detail := combineToolDetail(inputSummary, durSuffix, outputStr)
-		return finalizeCompletedToolEvent(completedToolSpec{
+		out := finalizeCompletedToolEvent(completedToolSpec{
 			tool:         tool,
 			rawName:      effectiveName,
 			title:        title,
@@ -228,17 +293,51 @@ func decodeAntigravityToolStep(
 			agent:        agent,
 			detail:       detail,
 			inputSummary: inputSummary,
-			inputRaw:     paramsRaw,
+			inputRaw:     effectiveRaw,
+			durationMS:   durationMS,
+			output:       outputStr,
 		}, withSession)
+		// finalize already emits todos/focus, but ensure update_steps/update_focus
+		// variants are covered even if name casing differs.
+		if len(extra) > 0 {
+			// Deduplicate: only append focus/todos not already emitted.
+			hasTodos, hasFocus := false, false
+			for _, ev := range out {
+				if ev.Kind == EventKindTodos {
+					hasTodos = true
+				}
+				if ev.Kind == EventKindFocus {
+					hasFocus = true
+				}
+			}
+			for _, ev := range extra {
+				if ev.Kind == EventKindTodos && hasTodos {
+					continue
+				}
+				if ev.Kind == EventKindFocus && hasFocus {
+					continue
+				}
+				out = append(out, ev)
+			}
+		}
+		return out
 	default:
-		return []PatchEvent{withSession(PatchEvent{
-			Kind:   EventKindToolStart,
-			Tool:   tool,
-			Title:  title,
-			TaskID: taskID,
-			Agent:  agent,
-			Detail: inputSummary,
+		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
+		out := []PatchEvent{withSession(PatchEvent{
+			Kind:       EventKindToolStart,
+			Tool:       tool,
+			ToolKind:   classifyToolKind(tool),
+			Title:      title,
+			TaskID:     taskID,
+			Agent:      agent,
+			Detail:     inputSummary,
+			DurationMS: durationMS,
+			Edit:       extractToolEdit(tool, inputMap, ""),
+			Exec:       extractToolExec(tool, inputMap, outputStr, nil, durationMS, true),
+			Locations:  extractToolLocations(tool, inputMap),
 		})}
+		out = append(out, extra...)
+		return out
 	}
 }
 
@@ -248,26 +347,36 @@ func (d *LineDecoder) decodeAntigravityResult(
 	status := strings.ToUpper(strings.TrimSpace(res.Status))
 	if status == "ERROR" || strings.TrimSpace(res.Error) != "" {
 		detail := firstNonEmpty(res.Error, res.Response, "agent run failed")
-		return []PatchEvent{withSession(PatchEvent{
+		out := []PatchEvent{withSession(PatchEvent{
 			Kind:   EventKindError,
 			Status: "error",
 			Title:  "Agent error",
 			Detail: detail,
 		})}
-	}
-	if d.sawAntigravityText {
-		return nil
-	}
-	resp := strings.TrimSpace(res.Response)
-	if resp == "" {
-		return nil
+		if len(res.Usage) > 0 {
+			if ev, ok := antigravityUsageFinishEvent(res.Usage, "", withSession); ok {
+				out = append(out, ev)
+			}
+		}
+		return out
 	}
 	var out []PatchEvent
-	for _, ev := range textOrNestedPatches(res.Response) {
-		if ev.Kind == "" {
-			ev.Kind = EventKindText
+	if !d.sawAntigravityText {
+		resp := strings.TrimSpace(res.Response)
+		if resp != "" {
+			for _, ev := range textOrNestedPatches(res.Response) {
+				if ev.Kind == "" {
+					ev.Kind = EventKindText
+				}
+				out = append(out, withSession(ev))
+			}
 		}
-		out = append(out, withSession(ev))
+	}
+	if len(res.Usage) > 0 && !d.sawAntigravityUsage {
+		if ev, ok := antigravityUsageFinishEvent(res.Usage, "", withSession); ok {
+			d.sawAntigravityUsage = true
+			out = append(out, ev)
+		}
 	}
 	return out
 }

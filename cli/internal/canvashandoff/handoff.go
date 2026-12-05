@@ -313,6 +313,8 @@ func handoffACPProvider(ctx context.Context, prov canvasacp.Provider, model stri
 		return canvasacp.NewAntigravityAdapterWithOptions(nil, opts)
 	case canvasacp.ProviderClaude:
 		return canvasacp.NewClaudeAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderACP:
+		return canvasacp.NewStdioACPAdapter(opts)
 	case canvasacp.ProviderOpenCode:
 		return canvasacp.NewOpenCodeAdapterWithOptions(nil, opts)
 	default:

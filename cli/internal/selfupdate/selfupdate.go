@@ -132,8 +132,10 @@ func (d *Deps) defaults() error {
 
 // Release is a GitHub release with asset download URLs by name.
 type Release struct {
-	Assets map[string]string
-	Tag    string
+	Assets      map[string]string
+	Tag         string
+	HTMLURL     string
+	PublishedAt string
 }
 
 // githubToken returns GITHUB_TOKEN or GH_TOKEN (first non-empty), if set.
@@ -185,8 +187,10 @@ func (d *Deps) latest(ctx context.Context) (Release, error) {
 		return Release{}, fmt.Errorf("GET %s: status %s", url, resp.Status)
 	}
 	var v struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
+		TagName     string `json:"tag_name"`
+		HTMLURL     string `json:"html_url"`
+		PublishedAt string `json:"published_at"`
+		Assets      []struct {
 			Name string `json:"name"`
 			URL  string `json:"browser_download_url"`
 		} `json:"assets"`
@@ -197,7 +201,7 @@ func (d *Deps) latest(ctx context.Context) (Release, error) {
 	if v.TagName == "" {
 		return Release{}, fmt.Errorf("release has empty tag_name")
 	}
-	r := Release{Tag: v.TagName, Assets: map[string]string{}}
+	r := Release{Tag: v.TagName, Assets: map[string]string{}, HTMLURL: v.HTMLURL, PublishedAt: v.PublishedAt}
 	for _, a := range v.Assets {
 		r.Assets[a.Name] = a.URL
 	}
@@ -217,6 +221,28 @@ func newer(cur, want string) bool {
 	cur, want = norm(cur), norm(want)
 	if !semver.IsValid(cur) {
 		return true
+	}
+	if !semver.IsValid(want) {
+		return false
+	}
+	return semver.Compare(cur, want) < 0
+}
+
+// LatestRelease fetches the latest GitHub release for the CLI repo.
+func LatestRelease(ctx context.Context, d Deps) (Release, error) {
+	if err := d.defaults(); err != nil {
+		return Release{}, err
+	}
+	return d.latest(ctx)
+}
+
+// IsNewerSemver reports whether want is strictly newer than cur using semver.
+// Unlike newer, a non-semver cur (dev builds, empty) returns false so dev
+// builds never nag as outdated.
+func IsNewerSemver(cur, want string) bool {
+	cur, want = norm(cur), norm(want)
+	if !semver.IsValid(cur) {
+		return false
 	}
 	if !semver.IsValid(want) {
 		return false

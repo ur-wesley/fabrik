@@ -69,15 +69,17 @@ func TestReadCursorAccessTokenGrokBuildFallbacks(t *testing.T) {
 
 	assert.Equal(t, "grok-tok-42", readCursorAccessToken())
 
+	expectedCfg, err := os.UserConfigDir()
+	require.NoError(t, err)
 	authPaths := cursorAuthFilePaths()
 	assert.Contains(t, authPaths, filepath.Join(home, ".grok-build", "auth.json"))
-	assert.Contains(t, authPaths, filepath.Join(cfg, "Grok Build", "auth.json"))
+	assert.Contains(t, authPaths, filepath.Join(expectedCfg, "Grok Build", "auth.json"))
 	if runtime.GOOS != "windows" {
-		assert.Contains(t, authPaths, filepath.Join(cfg, "grok-build", "auth.json"))
+		assert.Contains(t, authPaths, filepath.Join(expectedCfg, "grok-build", "auth.json"))
 	}
 
 	dpapiPaths := cursorDPAPIFilePaths()
-	assert.Contains(t, dpapiPaths, filepath.Join(cfg, "Grok Build", "auth.dpapi"))
+	assert.Contains(t, dpapiPaths, filepath.Join(expectedCfg, "Grok Build", "auth.dpapi"))
 	assert.Contains(t, dpapiPaths, filepath.Join(home, ".grok-build", "auth.dpapi"))
 }
 

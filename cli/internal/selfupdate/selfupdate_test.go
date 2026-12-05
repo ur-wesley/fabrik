@@ -657,3 +657,48 @@ func TestCheckNotPackageManaged(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "npm i -g @ur-wesley/fabrik@latest")
 }
+
+func TestLatestRelease(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/ur-wesley/fabrik/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		writeFprintf(w,
+			`{"tag_name":"v3.2.0","html_url":"https://github.com/ur-wesley/fabrik/releases/tag/v3.2.0",`+
+				`"published_at":"2026-12-01T00:00:00Z","assets":`+
+				`[{"name":"fabrik-linux-amd64","browser_download_url":%q}]}`,
+			srv.URL+"/dl/fabrik-linux-amd64")
+	}))
+	defer srv.Close()
+
+	rel, err := LatestRelease(context.Background(), Deps{APIBase: srv.URL, Client: srv.Client()})
+	require.NoError(t, err)
+	assert.Equal(t, "v3.2.0", rel.Tag)
+	assert.Equal(t, "https://github.com/ur-wesley/fabrik/releases/tag/v3.2.0", rel.HTMLURL)
+	assert.Equal(t, "2026-12-01T00:00:00Z", rel.PublishedAt)
+	assert.Equal(t, srv.URL+"/dl/fabrik-linux-amd64", rel.Assets["fabrik-linux-amd64"])
+}
+
+func TestLatestReleaseNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	_, err := LatestRelease(context.Background(), Deps{APIBase: srv.URL, Client: srv.Client()})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrReleaseNotFound)
+}
+
+func TestIsNewerSemver(t *testing.T) {
+	assert.True(t, IsNewerSemver("1.0.0", "v1.1.0"))
+	assert.True(t, IsNewerSemver("v1.0.0", "v1.0.1"))
+	assert.False(t, IsNewerSemver("v1.1.0", "v1.1.0"), "equal is not newer")
+	assert.False(t, IsNewerSemver("v2.0.0", "v1.9.9"), "older cur is not newer")
+	assert.False(t, IsNewerSemver("dev", "v1.0.0"), "dev builds never nag")
+	assert.False(t, IsNewerSemver("", "v1.0.0"), "empty cur never nags")
+	assert.False(t, IsNewerSemver("not-a-version", "v1.0.0"), "invalid cur never nags")
+	assert.False(t, IsNewerSemver("v1.0.0", "nonsense"), "invalid want is not newer")
+	assert.False(t, IsNewerSemver("dev", "dev"))
+}

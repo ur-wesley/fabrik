@@ -16,6 +16,7 @@ type LineDecoder struct {
 	cursorPartialBuf       strings.Builder
 	cursorPartialThinkBuf  strings.Builder
 	sawAntigravityText     bool
+	sawAntigravityUsage    bool
 	sawClaudeStreamText    bool
 	sawClaudeStreamThink   bool
 	sawClaudeAssistantText bool
@@ -39,7 +40,7 @@ func (d *LineDecoder) sessionStartTitle() string {
 		return "Cursor session"
 	case ProviderAntigravity:
 		return "Antigravity session"
-	case ProviderOpenCode, ProviderClaude:
+	case ProviderOpenCode, ProviderClaude, ProviderACP:
 		return "Claude Code session"
 	default:
 		return "Claude Code session"
@@ -238,6 +239,12 @@ type streamProtocolWire struct {
 				SessionID   string          `json:"sessionId"`
 				SessionIDSn string          `json:"session_id"`
 				Summary     string          `json:"summary"`
+				Diff        json.RawMessage `json:"diff"`
+				FileDiff    json.RawMessage `json:"filediff"`
+				FileDiffAlt json.RawMessage `json:"file_diff"`
+				Exit        json.RawMessage `json:"exit"`
+				ExitCode    json.RawMessage `json:"exitCode"`
+				ExitCodeSn  json.RawMessage `json:"exit_code"`
 				Extra       json.RawMessage `json:"-"`
 			} `json:"metadata"`
 			Time struct {

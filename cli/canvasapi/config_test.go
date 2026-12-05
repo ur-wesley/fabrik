@@ -58,7 +58,7 @@ func TestDiscoverACPExposesAvailableModels(t *testing.T) {
 	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
 	require.NoError(t, err)
 	out := DiscoverACP()
-	require.Len(t, out, 4)
+	require.Len(t, out, 5)
 	for _, d := range out {
 		assert.NotEmpty(t, d.Provider)
 		assert.NotNil(t, d.AvailableModels, "AvailableModels must be non-nil")

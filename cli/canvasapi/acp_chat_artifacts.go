@@ -281,19 +281,33 @@ func expandArtifactHome(rawPath string) string {
 	return raw
 }
 
-// canonicalArtifactPath resolves symlinks where possible, falling back to the
-// cleaned path and then to the resolved parent for a not-yet-existing file.
+// canonicalArtifactPath resolves symlinks where possible, walking up parent
+// directories until the deepest existing ancestor resolves cleanly via
+// filepath.EvalSymlinks, then re-joining the tail path components. This keeps
+// not-yet-existing nested files (e.g. <repo>/.fabrik/specs/demo.md) on the
+// same canonical prefix as locateRepoArtifact's resolved repo root.
 func canonicalArtifactPath(abs string) string {
 	abs = filepath.Clean(abs)
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil && strings.TrimSpace(resolved) != "" {
 		return filepath.Clean(resolved)
 	}
-	if dir := filepath.Dir(abs); dir != "" {
-		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && strings.TrimSpace(resolvedDir) != "" {
-			return filepath.Join(filepath.Clean(resolvedDir), filepath.Base(abs))
+	cur := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs
 		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil && strings.TrimSpace(resolved) != "" {
+			out := filepath.Clean(resolved)
+			for _, part := range tail {
+				out = filepath.Join(out, part)
+			}
+			return out
+		}
+		cur = parent
 	}
-	return abs
 }
 
 // locateRepoArtifact returns the repo-relative location of canonical when it

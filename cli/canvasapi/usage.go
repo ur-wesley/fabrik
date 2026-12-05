@@ -241,7 +241,7 @@ func computeChatTurnTokens(userMsg, replyBody string, events []PatchEvent) (int,
 }
 
 // GetACPProviderUsage probes configured ACP providers (opencode, cursor,
-// antigravity, claude) for auth/tier/CLI usage stats and merges Fabrik-local session +
+// antigravity, claude, acp) for auth/tier/CLI usage stats and merges Fabrik-local session +
 // queue token totals.
 func GetACPProviderUsage(force bool, includeQuota bool) (ProviderUsageReport, error) {
 	return getACPProviderUsageWithRunner(background(), exec.OSRunner{}, force, includeQuota)
@@ -272,6 +272,7 @@ func getACPProviderUsageWithRunner(
 	list := []canvasacp.Provider{
 		canvasacp.ProviderOpenCode, canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
+		canvasacp.ProviderACP,
 	}
 	results := make([]ProviderUsage, len(list))
 	agyBin := ""
@@ -317,6 +318,8 @@ func getACPProviderUsageWithRunner(
 				probeClaudeUsage(ctx, runner, binary, &results[idx])
 			case canvasacp.ProviderOpenCode:
 				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
+			case canvasacp.ProviderACP:
+				probeACPGenericUsage(ctx, runner, binary, &results[idx])
 			default:
 				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
 			}
@@ -411,6 +414,10 @@ func fakeProviderUsageReport() ProviderUsageReport {
 				FabrikChatTokensIn:  2800,
 				FabrikChatTokensOut: 640,
 			},
+			{
+				Provider: "acp",
+				Enabled:  false,
+			},
 		},
 		QuotaProviders: []QuotaProvider{
 			{
@@ -427,4 +434,24 @@ func fakeProviderUsageReport() ProviderUsageReport {
 			},
 		},
 	}
+}
+
+// probeACPGenericUsage fills Installed/Authenticated for the generic ACP provider.
+// The binary is user-configured; without a resolvable binary the row stays
+// uninstalled (never an error) so the GUI shows an offline fallback card.
+func probeACPGenericUsage(ctx context.Context, runner exec.Runner, binary string, out *ProviderUsage) {
+	bin := strings.TrimSpace(binary)
+	if bin == "" {
+		out.Installed = false
+		return
+	}
+	if _, err := runner.LookPath(bin); err != nil {
+		// Accept an explicit file path that exists but is not on PATH.
+		if info, serr := os.Stat(bin); serr != nil || info.IsDir() {
+			out.Installed = false
+			return
+		}
+	}
+	out.Installed = true
+	out.Authenticated = true
 }

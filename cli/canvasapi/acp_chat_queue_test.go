@@ -251,14 +251,19 @@ func (p *cancelRecordingProvider) Cancel(SessionHandle) error {
 func TestInterruptStillInterruptsWhenSessionRowIsGone(t *testing.T) {
 	sess := setupQueueTestSession(t)
 	// The send's own result is not asserted: the session row its bookkeeping persists against is gone.
-	_ = startQueueTestTurn(t, sess)
+	// The channel is still drained so the turn's goroutine never outlives the test and races teardown.
+	sendErr := startQueueTestTurn(t, sess)
 
 	require.NoError(t, canvasstore.DeleteACPSession(background(), sess.ID))
 
 	require.NoError(t, InterruptChat(sess.ID))
 
-	require.Eventually(t, func() bool { return !GetActiveChatTurn(sess.ID).Active },
-		2*time.Second, 10*time.Millisecond, "the turn must end even after the session row went away")
+	select {
+	case <-sendErr:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the interrupted turn to end")
+	}
+	require.False(t, GetActiveChatTurn(sess.ID).Active, "the turn must end even after the session row went away")
 }
 
 // TestCancelStillCancelsWhenSessionRowIsGone: as with an interrupt, a cancel reaches the provider of a session whose
