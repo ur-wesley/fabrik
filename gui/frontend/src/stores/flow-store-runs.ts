@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import type { WorkflowRecord, WorkflowRunRecord } from '../types/flow';
 import {
   mountRefCountedFlowEvents,
+  registerFlowSubscriptionReset,
   removeActiveRun,
   upsertActiveRun,
 } from './flow-store-active-runs';
@@ -44,6 +45,12 @@ export interface FlowRunStartOutcome {
 
 const MAX_STEP_LOG_CHARS = 256 * 1024;
 let sharedRunSubUnsub: (() => void) | null = null;
+
+// The shared subscription lives for the window's lifetime. A test reset drops the stale handle so a test file
+// that ran earlier cannot leave the event bus subscribed for the next file.
+registerFlowSubscriptionReset(() => {
+  sharedRunSubUnsub = null;
+});
 
 function ensureFlowEventsSubscribed(): void {
   if (sharedRunSubUnsub === null) {

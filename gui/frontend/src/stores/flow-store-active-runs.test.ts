@@ -76,7 +76,9 @@ beforeEach(() => {
   snapshot = [];
   onSpy = spyOn(Events, 'On').mockImplementation((name: string, cb: unknown) => {
     handlers.set(name, cb as Handler);
-    return () => undefined;
+    return () => {
+      handlers.delete(name);
+    };
   });
   snapshotSpy = spyOn(api, 'canvasListActiveWorkflowRuns').mockImplementation(() =>
     okAsync(snapshot),
@@ -280,6 +282,31 @@ describe('flow active runs: hydrate and resync', () => {
     snapshot = [run('wr-11', 'running')];
     mountHandlers();
     await flush();
+    expect(activeFlowCountForRepo(REPO)).toBe(1);
+  });
+});
+
+describe('flow active runs: test isolation', () => {
+  test('reset releases leaked subscribers so a later mount re-subscribes', () => {
+    // A store module that mounted and never released leaves the ref count at 1.
+    mountHandlers();
+    handlers.clear();
+    resetActiveRunsForTest();
+    mountHandlers();
+    // Without the reset, this second mount would skip Events.On and have no subscription.
+    fire('canvas-workflow-step-stream', stepEvent('wr-leak', REPO));
+    expect(activeFlowCountForRepo(REPO)).toBe(1);
+  });
+
+  test('a release held across a reset cannot tear down the next mount', () => {
+    const staleRelease = mountRefCountedFlowEvents({
+      onStep: () => undefined,
+      onUpdated: () => undefined,
+    });
+    resetActiveRunsForTest();
+    mountHandlers();
+    staleRelease();
+    fire('canvas-workflow-step-stream', stepEvent('wr-stale', REPO));
     expect(activeFlowCountForRepo(REPO)).toBe(1);
   });
 });

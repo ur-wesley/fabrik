@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { render } from 'solid-js/web';
+import pkg from '../../../package.json';
 import { EnvironmentService } from '../../lib/api/services.gen';
 import { ActiveEnvUncertainBanner, EnvBlockingPanel, EnvStatusBanner } from './env-status-banner';
 import { ENVIRONMENTS_PANE_FLAG_KEY } from './env-pending-pane';
@@ -131,7 +132,7 @@ describe('EnvBlockingPanel', () => {
   const cases: readonly { status: string; text: string }[] = [
     {
       status: 'version-mismatch',
-      text: 'Server is v2.1.0, this app is v3.0.0. Update the server (fabrik-server) or this app.',
+      text: `Server is v2.1.0, this app is v${pkg.version}. Update the server (fabrik-server) or this app.`,
     },
     {
       status: 'pin-mismatch',

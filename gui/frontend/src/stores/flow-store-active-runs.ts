@@ -186,15 +186,6 @@ export function activeFlowCountForRepo(repoPath: string | null | undefined): num
   return activeFlowsByRepo()[key] ?? 0;
 }
 
-export function resetActiveRunsForTest(): void {
-  activeRunRuntime.seq = 0;
-  activeRunRuntime.touchedSeq.clear();
-  activeRunRuntime.inFlightSentSeq = null;
-  readInFlight = null;
-  queuedRead = null;
-  setActiveRunsById({});
-}
-
 let eventSubscriberCount = 0;
 let offStepSub: (() => void) | undefined;
 let offUpdatedSub: (() => void) | undefined;
@@ -202,6 +193,56 @@ let offLogSub: (() => void) | undefined;
 let offTrigStatusSub: (() => void) | undefined;
 let offTrigFiredSub: (() => void) | undefined;
 let offResyncSub: (() => void) | undefined;
+
+// Bumped by every test reset. A release handle created before a reset is stale and must leave the counters alone,
+// otherwise a lingering unsubscribe could tear down the next mount.
+let subscriptionGeneration = 0;
+
+// Other store modules that hold their own flow subscription register a cleanup here. This keeps a test reset able
+// to drop their handles without this module importing them back (flow-store-runs imports this module).
+const subscriptionResetHooks: (() => void)[] = [];
+
+export function registerFlowSubscriptionReset(hook: () => void): void {
+  subscriptionResetHooks.push(hook);
+}
+
+function releaseEventSubscriptions(): void {
+  try {
+    offStepSub?.();
+    offUpdatedSub?.();
+    offLogSub?.();
+    offTrigStatusSub?.();
+    offTrigFiredSub?.();
+    offResyncSub?.();
+  } catch {
+    /* noop */
+  }
+  offStepSub = undefined;
+  offUpdatedSub = undefined;
+  offLogSub = undefined;
+  offTrigStatusSub = undefined;
+  offTrigFiredSub = undefined;
+  offResyncSub = undefined;
+}
+
+export function resetActiveRunsForTest(): void {
+  activeRunRuntime.seq = 0;
+  activeRunRuntime.touchedSeq.clear();
+  activeRunRuntime.inFlightSentSeq = null;
+  readInFlight = null;
+  queuedRead = null;
+  for (const hook of subscriptionResetHooks) {
+    try {
+      hook();
+    } catch {
+      /* test cleanup must not throw */
+    }
+  }
+  subscriptionGeneration += 1;
+  eventSubscriberCount = 0;
+  releaseEventSubscriptions();
+  setActiveRunsById({});
+}
 
 function hasActiveRun(runId: string): boolean {
   return untrack(activeRunsById)[runId] !== undefined;
@@ -229,6 +270,7 @@ export function mountRefCountedFlowEvents(handlers: {
   readonly onTriggerStatus?: (st: FlowTriggerStatusInfo) => void;
   readonly onTriggerFired?: (raw: unknown) => void;
 }): () => void {
+  const generation = subscriptionGeneration;
   eventSubscriberCount += 1;
   if (eventSubscriberCount === 1) {
     try {
@@ -286,24 +328,12 @@ export function mountRefCountedFlowEvents(handlers: {
       return;
     }
     released = true;
+    if (generation !== subscriptionGeneration) {
+      return;
+    }
     eventSubscriberCount = Math.max(0, eventSubscriberCount - 1);
     if (eventSubscriberCount === 0) {
-      try {
-        offStepSub?.();
-        offUpdatedSub?.();
-        offLogSub?.();
-        offTrigStatusSub?.();
-        offTrigFiredSub?.();
-        offResyncSub?.();
-      } catch {
-        /* noop */
-      }
-      offStepSub = undefined;
-      offUpdatedSub = undefined;
-      offLogSub = undefined;
-      offTrigStatusSub = undefined;
-      offTrigFiredSub = undefined;
-      offResyncSub = undefined;
+      releaseEventSubscriptions();
     }
   };
 }
