@@ -14,10 +14,10 @@ import (
 // RewindResult is what one rewind removed and restored: the truncated session,
 // the removed user message for the composer, and the paths put back on disk.
 type RewindResult struct {
-	Session         ACPSession `json:"session"`
 	Body            string     `json:"body"` // the removed user message, for the composer
 	AttachmentsJSON string     `json:"attachments_json"`
 	RestoredPaths   []string   `json:"restored_paths"`
+	Session         ACPSession `json:"session"`
 }
 
 // RewindChat removes userMessageID and everything after it. restoreFiles restores that turn's before snapshot

@@ -46,7 +46,8 @@ type ChatMCPStatus struct {
 	Overridden     bool   `json:"overridden"`
 }
 
-// RecheckChatSessionMCP evicts cached MCP health probes for serverName (all servers when empty) and returns freshly probed session tools.
+// RecheckChatSessionMCP evicts cached MCP health probes for serverName (all servers when empty) and returns freshly
+// probed session tools.
 func RecheckChatSessionMCP(sessionID, repoPath, serverName string) (ChatSessionToolsState, error) {
 	evictMCPProbeCache(serverName)
 	return getChatSessionToolsWithForce(sessionID, repoPath, strings.TrimSpace(serverName))

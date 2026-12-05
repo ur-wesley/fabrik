@@ -39,7 +39,10 @@ func SchedulerDeepScanImprove(boardID, repoPath, provider, model string) ([]canv
 }
 
 // SchedulerDeepScanImproveCtx runs the read-only ACP deep improve scan bound to ctx.
-func SchedulerDeepScanImproveCtx(ctx context.Context, boardID, repoPath, provider, model string) ([]canvasstore.ImproveItem, error) {
+func SchedulerDeepScanImproveCtx(
+	ctx context.Context,
+	boardID, repoPath, provider, model string,
+) ([]canvasstore.ImproveItem, error) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return nil, errors.New("fabrik: board id is required")

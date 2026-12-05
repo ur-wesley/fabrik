@@ -269,7 +269,11 @@ func TestForkChatCopiesUpToTurn(t *testing.T) {
 
 	fork, err := ForkChat(sid, uids[0])
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = CloseChat(fork.ID) })
+	t.Cleanup(func() {
+		if _, cerr := CloseChat(fork.ID); cerr != nil {
+			t.Logf("close forked chat: %v", cerr)
+		}
+	})
 
 	assert.NotEqual(t, src.ID, fork.ID)
 	assert.Equal(t, "Fork: "+src.Title, fork.Title)

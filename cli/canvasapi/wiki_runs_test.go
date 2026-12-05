@@ -21,7 +21,10 @@ func resetWikiRunsForTest(t *testing.T) {
 
 func TestWikiRunRegistryHoldsRunUntilDone(t *testing.T) {
 	resetWikiRunsForTest(t)
-	registerWikiRun(WikiBuildSnapshot{RepoPath: "/repo/a", RunID: "wiki-1", Mode: "ai", Provider: "opencode", Model: "m", Stage: "graph", StartedAt: time.Now()})
+	registerWikiRun(WikiBuildSnapshot{
+		RepoPath: "/repo/a", RunID: "wiki-1", Mode: "ai", Provider: "opencode", Model: "m",
+		Stage: "graph", StartedAt: time.Now(),
+	})
 	recordWikiProgress(WikiBuildProgressEvent{RunID: "wiki-1", RepoPath: "/repo/a", Stage: "outline", TotalPages: 2,
 		Pages: []wiki.ProgressPage{{Slug: "a", Title: "A"}, {Slug: "b", Title: "B", ParentSlug: "a"}}})
 	recordWikiProgress(WikiBuildProgressEvent{RunID: "wiki-1", RepoPath: "/repo/a", Stage: "writing", TotalPages: 2,
@@ -45,7 +48,9 @@ func TestWikiRunRegistryHoldsRunUntilDone(t *testing.T) {
 		t.Fatalf("WikiBuildRepo = %q, %v; want /repo/a, true", repo, ok)
 	}
 
-	recordWikiProgress(WikiBuildProgressEvent{RunID: "wiki-1", RepoPath: "/repo/a", Stage: "done", TotalPages: 2, CompletedPages: 2})
+	recordWikiProgress(WikiBuildProgressEvent{
+		RunID: "wiki-1", RepoPath: "/repo/a", Stage: "done", TotalPages: 2, CompletedPages: 2,
+	})
 	if got := ActiveWikiBuilds(); len(got) != 0 {
 		t.Fatalf("after done, active builds = %+v, want none", got)
 	}
@@ -72,7 +77,9 @@ func TestWikiRunRegistryAdoptsEventsWithoutStartAndIgnoresUnkeyed(t *testing.T) 
 	if got := ActiveWikiBuilds(); len(got) != 0 {
 		t.Fatalf("event without run id tracked: %+v", got)
 	}
-	recordWikiProgress(WikiBuildProgressEvent{RunID: "wiki-3", RepoPath: "/repo/b", Stage: "writing", TotalPages: 4, CompletedPages: 1})
+	recordWikiProgress(WikiBuildProgressEvent{
+		RunID: "wiki-3", RepoPath: "/repo/b", Stage: "writing", TotalPages: 4, CompletedPages: 1,
+	})
 	got := ActiveWikiBuilds()
 	if len(got) != 1 || got[0].RunID != "wiki-3" || got[0].RepoPath != "/repo/b" || got[0].TotalPages != 4 {
 		t.Fatalf("adopted run = %+v, want wiki-3 for /repo/b", got)

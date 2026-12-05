@@ -179,8 +179,8 @@ func RequeueChatAtFront(sessionID string, item ChatQueueItem) (ChatQueueItem, er
 	if err != nil {
 		return ChatQueueItem{}, err
 	}
-	if err := canvasstore.MoveChatQueueItemToFront(ctx, queued.ID); err != nil {
-		return ChatQueueItem{}, err
+	if moveErr := canvasstore.MoveChatQueueItemToFront(ctx, queued.ID); moveErr != nil {
+		return ChatQueueItem{}, moveErr
 	}
 	list, err := canvasstore.ListChatQueue(ctx, sid)
 	if err != nil {

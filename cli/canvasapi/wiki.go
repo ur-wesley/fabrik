@@ -17,6 +17,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/wiki"
 )
 
@@ -775,7 +776,7 @@ func WikiBuild(ctx context.Context, opts WikiBuildOpts) (WikiBuildResult, error)
 		emit(ev)
 	}
 	repo := opts.RepoPath
-	if root, err := wiki.ResolveRepo(opts.RepoPath); err == nil {
+	if root, err := resolveWikiRepoCtx(runCtx, opts.RepoPath); err == nil {
 		repo = root
 	}
 	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
@@ -804,7 +805,15 @@ func WikiBuild(ctx context.Context, opts WikiBuildOpts) (WikiBuildResult, error)
 	res, err := wiki.Build(runCtx, exec.OSRunner{}, opts, synth)
 	if err != nil && !terminal.Load() {
 		// The builder reports its own failures; this covers a failure before its first event.
-		ev := WikiBuildProgressEvent{RunID: opts.RunID, RepoPath: repo, Stage: "error", Mode: mode, Provider: synth.provider, Model: synth.model, Error: err.Error()}
+		ev := WikiBuildProgressEvent{
+			RunID:    opts.RunID,
+			RepoPath: repo,
+			Stage:    "error",
+			Mode:     mode,
+			Provider: synth.provider,
+			Model:    synth.model,
+			Error:    err.Error(),
+		}
 		if errors.Is(err, context.Canceled) {
 			ev.Stage = "cancelled"
 			ev.Error = ""
@@ -812,6 +821,23 @@ func WikiBuild(ctx context.Context, opts WikiBuildOpts) (WikiBuildResult, error)
 		opts.Progress(ev)
 	}
 	return res, err
+}
+
+// resolveWikiRepoCtx locates the repository root for a wiki build, bounding the
+// git lookups with ctx. It mirrors wiki.ResolveRepo but takes a context.
+func resolveWikiRepoCtx(ctx context.Context, repoPath string) (string, error) {
+	start := strings.TrimSpace(repoPath)
+	if start == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		start = cwd
+	}
+	if root, ok := store.RepoRootContext(ctx, start); ok {
+		return root, nil
+	}
+	return filepath.Abs(start)
 }
 
 // WikiStartBuild validates options and launches an async wiki build emitting `wiki-build-progress` events.
@@ -906,7 +932,12 @@ func WikiAsk(ctx context.Context, repoPath, outDir, question, provider, model st
 
 // WikiExportSite exports the standalone GitBook-style static site bundle.
 func WikiExportSite(repoPath, outDir, siteDir string) (string, error) {
-	return wiki.ExportSiteFromRepo(background(), exec.OSRunner{}, repoPath, outDir, siteDir)
+	return wikiExportSiteCtx(background(), repoPath, outDir, siteDir)
+}
+
+// wikiExportSiteCtx exports the static site bound to ctx.
+func wikiExportSiteCtx(ctx context.Context, repoPath, outDir, siteDir string) (string, error) {
+	return wiki.ExportSiteFromRepo(ctx, exec.OSRunner{}, repoPath, outDir, siteDir)
 }
 
 // WikiServeSite serves the GitBook-style wiki over HTTP until ctx is cancelled.

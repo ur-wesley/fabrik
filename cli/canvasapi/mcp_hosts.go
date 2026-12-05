@@ -20,10 +20,10 @@ type MCPHostRegistration struct {
 	App        string `json:"app"`
 	Label      string `json:"label"`
 	ConfigPath string `json:"config_path"`
-	Registered bool   `json:"registered"`
 	Command    string `json:"command,omitempty"`
 	Scope      string `json:"scope"`
 	Error      string `json:"error,omitempty"`
+	Registered bool   `json:"registered"`
 }
 
 // CanvasGetMCPHostStatus inspects all supported IDEs and harnesses to report

@@ -144,7 +144,9 @@ func TestRecordListGetChatArtifact(t *testing.T) {
 	require.NoError(t, err)
 
 	// Non-artifact paths are ignored.
-	_, ok, err := RecordChatArtifactFromEvent(context.Background(), sess.ID, "m1", repo, &canvasacp.ArtifactEvent{Path: "src/app.go"})
+	_, ok, err := RecordChatArtifactFromEvent(
+		context.Background(), sess.ID, "m1", repo, &canvasacp.ArtifactEvent{Path: "src/app.go"},
+	)
 	require.NoError(t, err)
 	assert.False(t, ok)
 

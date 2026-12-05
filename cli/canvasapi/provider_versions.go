@@ -532,8 +532,8 @@ func runProviderCommand(ctx context.Context, runner exec.Runner, goos, bin strin
 }
 
 type cappedSyncBuffer struct {
-	mu  sync.Mutex
 	buf bytes.Buffer
+	mu  sync.Mutex
 	max int
 }
 
@@ -563,6 +563,7 @@ func runCommandCombined(ctx context.Context, runner exec.Runner, goos, bin strin
 	}
 	//nolint:gosec // G204: no shell involved; binary comes from provider config and args are built internally.
 	cmd := osexec.CommandContext(ctx, bin, args...)
+	//nolint:contextcheck // ConfigureProcessTree has no ctx overload; it bounds its own process-tree kill.
 	exec.ConfigureProcessTree(cmd)
 	null, err := os.Open(os.DevNull)
 	if err != nil {

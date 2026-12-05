@@ -54,7 +54,7 @@ func marshalMapJSON(m map[string]any) string {
 }
 
 func launchFromTrigger(ctx context.Context, req flowtrigger.TriggerLaunchRequest) (string, error) {
-	res, err := CanvasStartWorkflowRun(FlowStartInput{
+	res, err := canvasStartWorkflowRun(ctx, FlowStartInput{
 		WorkflowID:     req.WorkflowID,
 		Slug:           req.WorkflowSlug,
 		RepoPath:       req.RepoPath,
@@ -75,6 +75,7 @@ func launchFromTrigger(ctx context.Context, req flowtrigger.TriggerLaunchRequest
 func CanvasSetWorkflowEnabled(id string, enabled bool) (CanvasWorkflow, error) {
 	wf, err := canvasstore.SetWorkflowEnabled(background(), id, enabled)
 	if err == nil {
+		//nolint:errcheck // best-effort: reload triggers after the workflow enable state changes.
 		_ = CanvasReloadFlowTriggers()
 		emitWorkflowEvent("canvas-workflow-updated", wf)
 	}
@@ -114,7 +115,7 @@ func CanvasStartFlowTriggerManager(ctx context.Context, host string, port int) e
 	mgr := flowtrigger.NewManager(flowtrigger.ManagerConfig{
 		Host:        host,
 		Port:        port,
-		DefaultRepo: scheduler.DefaultRepoPath(""),
+		DefaultRepo: defaultRepoPathCtx(ctx, ""),
 		Launcher:    launchFromTrigger,
 		OnEmit:      emitWorkflowEvent,
 	})
@@ -166,6 +167,7 @@ func CanvasFlowTriggerStatus(repoPath string) (FlowTriggerStatus, error) {
 	if info, ok := flowtrigger.ReadDaemonInfo(); ok {
 		tmp := flowtrigger.NewManager(flowtrigger.ManagerConfig{DefaultRepo: repo})
 		defer tmp.Stop()
+		//nolint:errcheck // best-effort: read-only status load for a transient manager.
 		_ = tmp.LoadReadOnly(background())
 		st := tmp.Status(background(), repo)
 		st.Running = true
@@ -176,6 +178,7 @@ func CanvasFlowTriggerStatus(repoPath string) (FlowTriggerStatus, error) {
 	}
 	tmp := flowtrigger.NewManager(flowtrigger.ManagerConfig{DefaultRepo: repo})
 	defer tmp.Stop()
+	//nolint:errcheck // best-effort: read-only status load for a transient manager.
 	_ = tmp.LoadReadOnly(background())
 	return tmp.Status(background(), repo), nil
 }
@@ -222,6 +225,7 @@ func CanvasTestFireTrigger(workflowID, nodeID, repoPath, payloadJSON string) (Fl
 		outcome = "failed"
 		reason = err.Error()
 	}
+	//nolint:errcheck // best-effort: trigger audit write; the fire result is returned regardless.
 	_, _ = canvasstore.RecordTriggerEvent(background(), canvasstore.WorkflowTriggerEvent{
 		WorkflowID:   wf.ID,
 		WorkflowSlug: wf.Slug,
@@ -241,6 +245,7 @@ func CanvasInstallGitHooks(repoPath string) (GitHooksStatus, error) {
 	repo := scheduler.DefaultRepoPath(repoPath)
 	tmp := flowtrigger.NewManager(flowtrigger.ManagerConfig{DefaultRepo: repo})
 	defer tmp.Stop()
+	//nolint:errcheck // best-effort: read-only load of desired git hook events.
 	_ = tmp.LoadReadOnly(background())
 	events := tmp.DesiredGitHookEvents(repo)
 	if len(events) == 0 {
@@ -271,17 +276,24 @@ func CanvasGitHooksStatus(repoPath string) (GitHooksStatus, error) {
 }
 
 // CanvasDispatchGitHook handles an incoming git hook invocation, blocking when any matching workflow has blocking=true.
-func CanvasDispatchGitHook(ctx context.Context, repoPath, event string, args []string) (flowtrigger.GitHookDispatchResult, error) {
-	repo := scheduler.DefaultRepoPath(repoPath)
+func CanvasDispatchGitHook(
+	ctx context.Context,
+	repoPath, event string,
+	args []string,
+) (flowtrigger.GitHookDispatchResult, error) {
+	repo := defaultRepoPathCtx(ctx, repoPath)
 	mgr := flowtrigger.NewManager(flowtrigger.ManagerConfig{
 		Host:        "hook",
 		DefaultRepo: repo,
 		Launcher:    launchFromTrigger,
 	})
+	//nolint:contextcheck // Manager.Stop has no ctx overload; it shuts down in-process timers.
 	defer mgr.Stop()
 	res, err := mgr.DispatchGitHook(ctx, repo, event, args, true)
 	// Also notify any running GUI/daemon best-effort so UI refreshes if non-blocking or for run list sync.
+	//nolint:contextcheck // ReadDaemonInfo has no ctx overload; it reads a local daemon info file.
 	if info, ok := flowtrigger.ReadDaemonInfo(); ok && !res.Blocked {
+		//nolint:errcheck // best-effort: notify the running daemon; the blocking dispatch result is returned.
 		_, _, _ = flowtrigger.PostDaemonJSON(ctx, info, "/internal/git-hook", map[string]any{
 			"repo_path": repo,
 			"event":     event,
@@ -302,6 +314,7 @@ func CanvasPublishFabrikEvent(ev flowtrigger.FabrikEvent) {
 	}
 	if info, ok := flowtrigger.ReadDaemonInfo(); ok {
 		go func() {
+			//nolint:errcheck // best-effort: relay the event to an active daemon.
 			_, _, _ = flowtrigger.PostDaemonJSON(background(), info, "/internal/event", ev)
 		}()
 	}

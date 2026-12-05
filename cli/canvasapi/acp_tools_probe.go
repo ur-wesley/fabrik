@@ -246,35 +246,8 @@ func probeOneServerFast(srv connectors.DiscoveredServer, cfg ChatToolsConfig) mc
 		return cached
 	}
 	isFabrik := strings.EqualFold(srv.Name, "fabrik")
-	if !isFabrik {
-		explicitEnabled := cfg.MCP[srv.Name]
-		if srv.RepoLocal && !explicitEnabled {
-			if verr := connectors.ValidateServer(srv); verr != nil {
-				return mcpProbeResult{
-					Available:  false,
-					ProbeState: "untrusted",
-					Error:      summarizeMCPError(verr),
-				}
-			}
-			return mcpProbeResult{
-				Available:  false,
-				ProbeState: "untrusted",
-				Error:      "Repo-local MCP server — click Trust & Connect to verify",
-			}
-		}
-		if !srv.Enabled && !explicitEnabled {
-			if verr := connectors.ValidateServer(srv); verr != nil {
-				return mcpProbeResult{
-					Available:  false,
-					ProbeState: "unavailable",
-					Error:      summarizeMCPError(verr),
-				}
-			}
-			return mcpProbeResult{
-				Available:  true,
-				ProbeState: "disabled",
-			}
-		}
+	if res, handled := probeDisabledStatus(srv, cfg, isFabrik); handled {
+		return res
 	}
 	if isFabrik && os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return mcpProbeResult{Available: true, ProbeState: "ready"}
@@ -287,6 +260,44 @@ func probeOneServerFast(srv connectors.DiscoveredServer, cfg ChatToolsConfig) mc
 		}
 	}
 	return mcpProbeResult{Available: true, ProbeState: "ready"}
+}
+
+// probeDisabledStatus reports the untrusted/disabled result for a non-Fabrik
+// server that is repo-local, disabled, or unconfigured.
+func probeDisabledStatus(
+	srv connectors.DiscoveredServer,
+	cfg ChatToolsConfig,
+	isFabrik bool,
+) (mcpProbeResult, bool) {
+	if isFabrik {
+		return mcpProbeResult{}, false
+	}
+	explicitEnabled := cfg.MCP[srv.Name]
+	if srv.RepoLocal && !explicitEnabled {
+		return probeRepoLocalUntrusted(srv), true
+	}
+	if !srv.Enabled && !explicitEnabled {
+		return probeDisabledServer(srv), true
+	}
+	return mcpProbeResult{}, false
+}
+
+func probeRepoLocalUntrusted(srv connectors.DiscoveredServer) mcpProbeResult {
+	if verr := connectors.ValidateServer(srv); verr != nil {
+		return mcpProbeResult{Available: false, ProbeState: "untrusted", Error: summarizeMCPError(verr)}
+	}
+	return mcpProbeResult{
+		Available:  false,
+		ProbeState: "untrusted",
+		Error:      "Repo-local MCP server — click Trust & Connect to verify",
+	}
+}
+
+func probeDisabledServer(srv connectors.DiscoveredServer) mcpProbeResult {
+	if verr := connectors.ValidateServer(srv); verr != nil {
+		return mcpProbeResult{Available: false, ProbeState: "unavailable", Error: summarizeMCPError(verr)}
+	}
+	return mcpProbeResult{Available: true, ProbeState: "disabled"}
 }
 
 // resolveMCPProbesFast resolves MCP availability for the send hot path without

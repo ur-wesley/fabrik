@@ -19,6 +19,8 @@ const maxTurnDiffBytes = 400_000
 // checkpointSnapshotTimeout bounds one turn's checkpoint git work so a hung
 // git can never block a turn's start or end indefinitely. A variable so tests
 // can shrink it.
+//
+//nolint:gochecknoglobals // test seam: tests shrink the timeout to bound git work.
 var checkpointSnapshotTimeout = 60 * time.Second
 
 // checkpointGitCtx bounds the checkpoint git work of one turn stage.
@@ -28,16 +30,16 @@ func checkpointGitCtx(ctx context.Context) (context.Context, context.CancelFunc)
 
 // TurnChanges is everything a turn did to the session's repository.
 type TurnChanges struct {
-	// Available is false when the turn has no checkpoint: a non-git working
-	// directory, or a turn that is still running and has no after snapshot yet.
-	Available bool                     `json:"available"`
-	Files     []checkpoint.ChangedFile `json:"files"`
-	Diff      string                   `json:"diff"`
-	Truncated bool                     `json:"truncated"`
+	Diff string `json:"diff"`
 	// RepoRoot is the git top level of the turn's checkpoint repository, "" when
 	// the turn has none. Callers that apply a hunk need it, because the session's
 	// own path may be a subdirectory of the repository.
-	RepoRoot string `json:"repo_root"`
+	RepoRoot string                   `json:"repo_root"`
+	Files    []checkpoint.ChangedFile `json:"files"`
+	// Available is false when the turn has no checkpoint: a non-git working
+	// directory, or a turn that is still running and has no after snapshot yet.
+	Available bool `json:"available"`
+	Truncated bool `json:"truncated"`
 }
 
 // checkpointRef is the private ref that holds one stage of a turn's snapshot.
@@ -166,26 +168,12 @@ func GetTurnChanges(sessionID, userMessageID string) (TurnChanges, error) {
 	// The end-of-turn baseline: the recorded after snapshot, or the current tree
 	// when the after snapshot was lost. The current tree snapshot is needed in
 	// both cases, to see which of the turn's changes are still there now.
-	to := strings.TrimSpace(cp.AfterSHA)
-	cur := ""
-	if to == "" {
-		if GetActiveChatTurn(sid).Active {
-			return TurnChanges{Files: []checkpoint.ChangedFile{}}, nil
-		}
-		sha, err := throwawaySnapshot(ctx, repo, sid, uid)
-		if err != nil {
-			if errors.Is(err, checkpoint.ErrNotGit) {
-				return TurnChanges{Files: []checkpoint.ChangedFile{}}, nil
-			}
-			return TurnChanges{}, err
-		}
-		// The tree now *is* the turn's end state, so one snapshot serves both.
-		to, cur = sha, sha
-	} else {
-		cur, err = throwawaySnapshot(ctx, repo, sid, uid)
-		if err != nil {
-			return TurnChanges{}, err
-		}
+	to, cur, hasBaseline, berr := turnDiffBaselines(ctx, repo, cp, sid, uid)
+	if berr != nil {
+		return TurnChanges{}, berr
+	}
+	if !hasBaseline {
+		return TurnChanges{Files: []checkpoint.ChangedFile{}}, nil
 	}
 
 	turnFiles, err := checkpoint.Changes(ctx, repo, cp.BeforeSHA, to)
@@ -221,6 +209,34 @@ func GetTurnChanges(sessionID, userMessageID string) (TurnChanges, error) {
 	}
 	diff, truncated := truncateTurnDiff(diff)
 	return TurnChanges{Available: true, Files: files, Diff: diff, Truncated: truncated, RepoRoot: repoRoot}, nil
+}
+
+// turnDiffBaselines resolves the turn's end state (to) and the current tree
+// snapshot (cur). hasBaseline is false when the turn has no usable end state:
+// a missing after snapshot for a still-active turn, or a non-git repository.
+func turnDiffBaselines(
+	ctx context.Context,
+	repo string,
+	cp canvasstore.ChatCheckpoint,
+	sid, uid string,
+) (to, cur string, hasBaseline bool, err error) {
+	to = strings.TrimSpace(cp.AfterSHA)
+	if to != "" {
+		cur, err = throwawaySnapshot(ctx, repo, sid, uid)
+		return to, cur, true, err
+	}
+	if GetActiveChatTurn(sid).Active {
+		return "", "", false, nil
+	}
+	sha, serr := throwawaySnapshot(ctx, repo, sid, uid)
+	if serr != nil {
+		if errors.Is(serr, checkpoint.ErrNotGit) {
+			return "", "", false, nil
+		}
+		return "", "", false, serr
+	}
+	// The tree now *is* the turn's end state, so one snapshot serves both.
+	return sha, sha, true, nil
 }
 
 // UndoTurnFiles restores the turn's own changes to its before snapshot and
@@ -298,7 +314,12 @@ func requireTurnPaths(selected, turnPaths []string) error {
 // snapshot was lost (crash) can only be bounded by the current tree, which
 // fallbackToNow allows. It never widens to hand edits made after the turn when
 // an after snapshot exists.
-func turnChangedPaths(ctx context.Context, repo string, cp canvasstore.ChatCheckpoint, fallbackToNow bool) ([]string, error) {
+func turnChangedPaths(
+	ctx context.Context,
+	repo string,
+	cp canvasstore.ChatCheckpoint,
+	fallbackToNow bool,
+) ([]string, error) {
 	if strings.TrimSpace(cp.BeforeSHA) == "" {
 		return []string{}, nil
 	}

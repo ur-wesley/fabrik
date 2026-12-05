@@ -55,20 +55,9 @@ func StreamChatWithAttachments(
 	emit func(ev PatchEvent, index int, turnID string),
 ) (out ChatSendOut, err error) {
 	ctx := background()
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return ChatSendOut{}, fmt.Errorf("fabrik: session id is required")
-	}
-	attachments, persistedAttJSON, err := parseAndCompactAttachments(attachmentsJSON)
-	if err != nil {
-		return ChatSendOut{}, err
-	}
-	if strings.TrimSpace(message) == "" && len(attachments) == 0 {
-		return ChatSendOut{}, fmt.Errorf("fabrik: message is required")
-	}
-	sess, err := canvasstore.GetACPSession(ctx, sid)
-	if err != nil {
-		return ChatSendOut{}, err
+	sid, sess, attachments, persistedAttJSON, perr := prepareChatSend(sessionID, message, attachmentsJSON)
+	if perr != nil {
+		return ChatSendOut{}, perr
 	}
 	// A turn-level failure pauses the queue, so the drain loop stops instead of grinding through queued messages. A
 	// cancelled turn, a single failed tool call and a send that found the session busy are not turn-level failures:
@@ -80,21 +69,7 @@ func StreamChatWithAttachments(
 		cancelTurn()
 		return ChatSendOut{}, err
 	}
-	defer func() {
-		defaultActiveTurns.end(sid, activeTurn)
-		cancelTurn()
-	}()
-	defer func() {
-		if turnFailed && turnCtx.Err() == nil {
-			pauseQueueAfterFailedTurn(ctx, sid)
-		}
-	}()
-	defer func() {
-		var turnErr *TurnError
-		if err != nil && !errors.As(err, &turnErr) {
-			err = &TurnError{TurnID: activeTurn.turnID, Err: err}
-		}
-	}()
+	defer finishChatTurn(ctx, sid, activeTurn, turnCtx, cancelTurn, &turnFailed, &err)
 
 	// seenArtifactPaths tracks store paths already upserted this turn so a path
 	// revised twice in one turn bumps revision exactly once. artifactsChanged
@@ -125,102 +100,232 @@ func StreamChatWithAttachments(
 	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running"}
 	recordAndEmit(startEv, 0)
 
-	entry, err := liveEntry(turnCtx, sess)
-	if err != nil {
-		if turnCtx.Err() != nil {
-			cancelEv := PatchEvent{
-				Kind:   canvasacp.EventKindActivity,
-				Title:  "Cancelled",
-				Status: "cancelled",
-				Detail: "agent run cancelled",
-			}
-			recordAndEmit(cancelEv, 1)
-			return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, nil
-		}
+	turnRepo, ch, cancelledOut, terr := startProviderTurn(
+		ctx, turnCtx, sess, sid, userMsg.ID, message, attachments, startEv, recordAndEmit,
+	)
+	if cancelledOut != nil {
+		return *cancelledOut, nil
+	}
+	if terr != nil {
 		// The turn never reached the provider: no events will ever arrive, which is a turn-level failure.
 		turnFailed = true
-		return ChatSendOut{}, err
+		return ChatSendOut{}, terr
 	}
-	entry.handle.ScopeContext = buildScopedContext(turnCtx, sess.BoardID, scopeList(sess.ScopeJSON))
 	// Checkpoints are best-effort and never fail or alter the turn. They use ctx rather than turnCtx so a cancelled
 	// turn still records its after snapshot. The defer runs on success, error and cancel.
-	turnRepo = strings.TrimSpace(entry.handle.RepoPath)
-	beginTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
 	defer endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
-	// A rewind, fork or provider switch reset the provider session, so the provider-bound message carries the stored
-	// transcript. Only the provider sees it: the persisted user message stays as typed.
-	providerMessage := message
-	if sess.ReplayPending {
-		providerMessage = withReplayPreamble(ctx, sid, userMsg.ID, message)
-	}
-	ch, err := sendChatToProvider(turnCtx, entry, providerMessage, attachments)
-	if err != nil {
-		if turnCtx.Err() != nil {
-			cancelEv := PatchEvent{
-				Kind:   canvasacp.EventKindActivity,
-				Title:  "Cancelled",
-				Status: "cancelled",
-				Detail: "agent run cancelled",
-			}
-			recordAndEmit(cancelEv, 1)
-			return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, nil
-		}
-		// The provider refused the message, so the turn failed before it streamed.
-		turnFailed = true
-		return ChatSendOut{}, err
-	}
+
 	events, activity, turnLevelErr, streamErr := drainChatEvents(turnCtx, sid, ch, startEv, recordAndEmit)
 	if turnLevelErr {
 		turnFailed = true
 	}
-	if streamErr == nil && turnCtx.Err() == nil && !hasSubstantiveTurnOutput(events) {
-		silentErrEv := PatchEvent{
-			Kind:   canvasacp.EventKindError,
-			Status: "error",
-			Title:  "Agent produced no output",
-			Detail: "Agent exited without producing a response. Check provider login, CLI configuration, or retry.",
-		}
-		recordAndEmit(silentErrEv, len(events))
-		events = append(events, silentErrEv)
-		activity = append(activity, silentErrEv)
-		streamErr = fmt.Errorf("%s", silentErrEv.Detail)
+	events, activity, streamErr, silentFailed := applySilentTurnError(events, activity, streamErr, turnCtx, recordAndEmit)
+	if silentFailed {
 		turnFailed = true
 	}
+	return finalizeChatTurn(ctx, sid, sess, userMsg.ID, turnRepo, message,
+		events, activity, streamErr, seenArtifactPaths, &artifactsChanged)
+}
+
+// prepareChatSend validates a send's inputs and loads the session it targets.
+func prepareChatSend(
+	sessionID, message, attachmentsJSON string,
+) (sid string, sess ACPSession, attachments []canvasacp.Attachment, persistedAttJSON string, err error) {
+	sid = strings.TrimSpace(sessionID)
+	if sid == "" {
+		return "", ACPSession{}, nil, "", fmt.Errorf("fabrik: session id is required")
+	}
+	attachments, persistedAttJSON, err = parseAndCompactAttachments(attachmentsJSON)
+	if err != nil {
+		return "", ACPSession{}, nil, "", err
+	}
+	if strings.TrimSpace(message) == "" && len(attachments) == 0 {
+		return "", ACPSession{}, nil, "", fmt.Errorf("fabrik: message is required")
+	}
+	sess, err = canvasstore.GetACPSession(background(), sid)
+	if err != nil {
+		return "", ACPSession{}, nil, "", err
+	}
+	return sid, sess, attachments, persistedAttJSON, nil
+}
+
+// finishChatTurn runs a turn's deferred clean-up: wrap the returning error in a
+// TurnError, pause the queue after a turn-level failure, and release the active
+// turn. The order matches the defers it replaces (LIFO).
+func finishChatTurn(
+	ctx context.Context,
+	sid string,
+	activeTurn *inFlightChatTurn,
+	turnCtx context.Context,
+	cancelTurn context.CancelFunc,
+	turnFailed *bool,
+	err *error,
+) {
+	var turnErr *TurnError
+	if *err != nil && !errors.As(*err, &turnErr) {
+		*err = &TurnError{TurnID: activeTurn.turnID, Err: *err}
+	}
+	if *turnFailed && turnCtx.Err() == nil {
+		pauseQueueAfterFailedTurn(ctx, sid)
+	}
+	defaultActiveTurns.end(sid, activeTurn)
+	cancelTurn()
+}
+
+// startProviderTurn resolves the provider entry, records the checkpoint baseline
+// and starts streaming. A cancelled turn returns a non-nil cancelledOut.
+func startProviderTurn(
+	ctx, turnCtx context.Context,
+	sess ACPSession,
+	sid, userMsgID, message string,
+	attachments []canvasacp.Attachment,
+	startEv PatchEvent,
+	recordAndEmit func(ev PatchEvent, index int),
+) (turnRepo string, ch <-chan PatchEvent, cancelledOut *ChatSendOut, err error) {
+	entry, lerr := liveEntry(turnCtx, sess)
+	if lerr != nil {
+		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, recordAndEmit); cancelled {
+			return "", nil, &out, nil
+		}
+		return "", nil, nil, lerr
+	}
+	entry.handle.ScopeContext = buildScopedContext(turnCtx, sess.BoardID, scopeList(sess.ScopeJSON))
+	turnRepo = strings.TrimSpace(entry.handle.RepoPath)
+	// The before snapshot must be taken before the provider can write any file.
+	beginTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
+	// A rewind, fork or provider switch reset the provider session, so the
+	// provider-bound message carries the stored transcript. Only the provider
+	// sees it: the persisted user message stays as typed.
+	providerMessage := message
+	if sess.ReplayPending {
+		providerMessage = withReplayPreamble(ctx, sid, userMsgID, message)
+	}
+	ch, serr := sendChatToProvider(turnCtx, entry, providerMessage, attachments)
+	if serr != nil {
+		// Mirror the deferred after snapshot the caller would have registered on success.
+		endTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
+		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, recordAndEmit); cancelled {
+			return turnRepo, nil, &out, nil
+		}
+		return turnRepo, nil, nil, serr
+	}
+	return turnRepo, ch, nil, nil
+}
+
+// finalizeChatTurn persists the assistant message, backfills artifacts, records
+// usage and returns the turn's result.
+func finalizeChatTurn(
+	ctx context.Context,
+	sid string,
+	sess ACPSession,
+	userMsgID, turnRepo, message string,
+	events, activity []PatchEvent,
+	streamErr error,
+	seenArtifactPaths map[string]struct{},
+	artifactsChanged *bool,
+) (ChatSendOut, error) {
 	replies, body, patchJSON, activityJSON := collectRepliesAndPatches(events, activity)
-	hasPersistedContent := strings.TrimSpace(body) != "" ||
-		strings.TrimSpace(patchJSON) != "" ||
-		strings.TrimSpace(activityJSON) != ""
-	if streamErr == nil || hasPersistedContent {
-		if _, err := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); err != nil {
-			return ChatSendOut{}, err
+	if streamErr == nil || hasPersistedTurnContent(body, patchJSON, activityJSON) {
+		if _, aerr := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); aerr != nil {
+			return ChatSendOut{}, aerr
 		}
 	}
-	// Checkpoint fallback: providers that wrote plan/doc/media files via
-	// shell (never emitting ev.Artifact) still land as artifacts. The
-	// finalize runs here so the turn's after snapshot exists before the
-	// diff is read; the deferred endTurnCheckpoint re-runs harmlessly.
-	endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
-	backfillTurnArtifacts(ctx, sid, userMsg.ID, turnRepo, seenArtifactPaths, &artifactsChanged)
-	turnUsage := computeChatTurnUsage(message, body, events)
-	if turnUsage.TokensIn > 0 || turnUsage.TokensOut > 0 || turnUsage.CostUSD > 0 {
-		if updatedSess, tokErr := canvasstore.RecordACPSessionUsage(ctx, sid, turnUsage); tokErr == nil {
-			sess = updatedSess
-		}
-	}
-	res := ChatSendOut{Session: sess, Events: events, Replies: replies, ArtifactsChanged: artifactsChanged}
+	// Checkpoint fallback: providers that wrote plan/doc/media files via shell
+	// (never emitting ev.Artifact) still land as artifacts. The finalize runs
+	// here so the turn's after snapshot exists before the diff is read; the
+	// deferred endTurnCheckpoint re-runs harmlessly.
+	endTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
+	backfillTurnArtifacts(ctx, sid, userMsgID, turnRepo, seenArtifactPaths, artifactsChanged)
+	sess = persistChatTurnUsage(ctx, sid, sess, message, body, events)
+	res := ChatSendOut{Session: sess, Events: events, Replies: replies, ArtifactsChanged: *artifactsChanged}
 	if streamErr != nil {
 		return res, streamErr
 	}
 	// The turn ran without error, so the transcript is delivered and the next turn must not repeat it.
-	if sess.ReplayPending {
-		if ferr := canvasstore.SetACPSessionReplayPending(ctx, sid, false); ferr != nil {
-			log.Printf("fabrik: clear replay flag of session %s: %v", sid, ferr)
-		} else {
-			sess.ReplayPending = false
-			res.Session = sess
-		}
+	return clearReplayPending(ctx, sid, sess, res), nil
+}
+
+// persistChatTurnUsage records the turn's token and cost usage on the session.
+func persistChatTurnUsage(
+	ctx context.Context,
+	sid string,
+	sess ACPSession,
+	message, body string,
+	events []PatchEvent,
+) ACPSession {
+	turnUsage := computeChatTurnUsage(message, body, events)
+	if turnUsage.TokensIn <= 0 && turnUsage.TokensOut <= 0 && turnUsage.CostUSD <= 0 {
+		return sess
 	}
-	return res, nil
+	if updated, err := canvasstore.RecordACPSessionUsage(ctx, sid, turnUsage); err == nil {
+		return updated
+	}
+	return sess
+}
+
+// abortCancelledTurn reports the cancelled-turn result when turnCtx is already
+// cancelled, so a send that aborted before streaming still names its turn.
+func abortCancelledTurn(
+	turnCtx context.Context,
+	sess ACPSession,
+	startEv PatchEvent,
+	recordAndEmit func(ev PatchEvent, index int),
+) (ChatSendOut, bool) {
+	if turnCtx.Err() == nil {
+		return ChatSendOut{}, false
+	}
+	cancelEv := PatchEvent{
+		Kind:   canvasacp.EventKindActivity,
+		Title:  "Cancelled",
+		Status: "cancelled",
+		Detail: "agent run cancelled",
+	}
+	recordAndEmit(cancelEv, 1)
+	return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, true
+}
+
+// applySilentTurnError records the synthetic error event for a turn that ended
+// without producing any substantive output, returning the updated streams.
+func applySilentTurnError(
+	events, activity []PatchEvent,
+	streamErr error,
+	turnCtx context.Context,
+	recordAndEmit func(ev PatchEvent, index int),
+) ([]PatchEvent, []PatchEvent, error, bool) {
+	if streamErr != nil || turnCtx.Err() != nil || hasSubstantiveTurnOutput(events) {
+		return events, activity, streamErr, false
+	}
+	silentErrEv := PatchEvent{
+		Kind:   canvasacp.EventKindError,
+		Status: "error",
+		Title:  "Agent produced no output",
+		Detail: "Agent exited without producing a response. Check provider login, CLI configuration, or retry.",
+	}
+	recordAndEmit(silentErrEv, len(events))
+	return append(events, silentErrEv), append(activity, silentErrEv), fmt.Errorf("%s", silentErrEv.Detail), true
+}
+
+// hasPersistedTurnContent reports whether a turn produced anything worth
+// persisting as an assistant message.
+func hasPersistedTurnContent(body, patchJSON, activityJSON string) bool {
+	return strings.TrimSpace(body) != "" ||
+		strings.TrimSpace(patchJSON) != "" ||
+		strings.TrimSpace(activityJSON) != ""
+}
+
+// clearReplayPending clears the session's replay flag after a successful turn
+// so the next turn does not repeat the transcript.
+func clearReplayPending(ctx context.Context, sid string, sess ACPSession, res ChatSendOut) ChatSendOut {
+	if !sess.ReplayPending {
+		return res
+	}
+	if ferr := canvasstore.SetACPSessionReplayPending(ctx, sid, false); ferr != nil {
+		log.Printf("fabrik: clear replay flag of session %s: %v", sid, ferr)
+		return res
+	}
+	sess.ReplayPending = false
+	res.Session = sess
+	return res
 }
 
 func hasSubstantiveTurnOutput(events []PatchEvent) bool {
@@ -360,18 +465,7 @@ func drainChatEvents(
 			turnLevelErr = strings.TrimSpace(ev.Tool) == ""
 		}
 		if ev.Kind != "" || ev.BoardDirty {
-			prev := len(activity) - 1
-			if ev.Kind == canvasacp.EventKindText && len(activity) > 0 &&
-				activity[prev].Kind == canvasacp.EventKindText && !activity[prev].BoardDirty {
-				activity[prev].Reply += ev.Reply
-			} else {
-				if len(activity) >= maxActivityEvents {
-					copy(activity, activity[1:])
-					activity[len(activity)-1] = ev
-				} else {
-					activity = append(activity, ev)
-				}
-			}
+			activity = appendActivityEvent(activity, ev)
 		}
 		if len(events) >= maxDrainEvents {
 			copy(events, events[1:])
@@ -381,6 +475,23 @@ func drainChatEvents(
 		}
 	}
 	return events, activity, turnLevelErr, streamErr
+}
+
+// appendActivityEvent merges a streamed event into the activity feed, folding
+// consecutive text replies and capping the feed size.
+func appendActivityEvent(activity []PatchEvent, ev PatchEvent) []PatchEvent {
+	prev := len(activity) - 1
+	if ev.Kind == canvasacp.EventKindText && len(activity) > 0 &&
+		activity[prev].Kind == canvasacp.EventKindText && !activity[prev].BoardDirty {
+		activity[prev].Reply += ev.Reply
+		return activity
+	}
+	if len(activity) >= maxActivityEvents {
+		copy(activity, activity[1:])
+		activity[len(activity)-1] = ev
+		return activity
+	}
+	return append(activity, ev)
 }
 
 func collectRepliesAndPatches(events, activity []PatchEvent) (replies []string, body, patchJSON, activityJSON string) {

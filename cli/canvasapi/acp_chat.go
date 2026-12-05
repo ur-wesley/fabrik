@@ -43,8 +43,8 @@ var ErrTurnInFlight = errors.New("fabrik: session already has an active turn")
 // TurnError is a send error that happened after the send began its turn. TurnID names that turn, so a window
 // that is following it can end the turn when the send fails.
 type TurnError struct {
-	TurnID string
 	Err    error
+	TurnID string
 }
 
 func (e *TurnError) Error() string { return e.Err.Error() }
@@ -55,9 +55,9 @@ func (e *TurnError) Unwrap() error { return e.Err }
 type inFlightChatTurn struct {
 	cancel    context.CancelFunc
 	startedAt time.Time
+	turnID    string
 	events    []PatchEvent
 	lastIndex int
-	turnID    string
 }
 
 type activeTurnStore struct {

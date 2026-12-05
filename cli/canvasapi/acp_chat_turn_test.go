@@ -216,7 +216,9 @@ func TestStreamChatAppendFailureCarriesTurnID(t *testing.T) {
 	require.NoError(t, err)
 	boom := errors.New("disk full")
 	prev := appendUserMessage
-	appendUserMessage = func(context.Context, string, string, string, string, string, string) (canvasstore.ChatMessage, error) {
+	appendUserMessage = func(
+		context.Context, string, string, string, string, string, string,
+	) (canvasstore.ChatMessage, error) {
 		return canvasstore.ChatMessage{}, boom
 	}
 	t.Cleanup(func() { appendUserMessage = prev })

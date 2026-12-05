@@ -14,7 +14,8 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
-const replayHeaderForTest = "Conversation so far (restored by Fabrik after a rewind, fork or provider switch). Continue from here."
+const replayHeaderForTest = "Conversation so far (restored by Fabrik after a rewind, fork or provider switch). " +
+	"Continue from here."
 
 func TestReplayPreambleEmpty(t *testing.T) {
 	assert.Equal(t, "", BuildReplayPreamble(nil))
@@ -65,7 +66,8 @@ func TestReplayPreambleBudget(t *testing.T) {
 	assert.True(
 		t,
 		strings.HasPrefix(rendered[len(rendered)-1], "[user] m199-"),
-		"the newest message is the last one rendered, got %q", rendered[len(rendered)-1][:min(24, len(rendered[len(rendered)-1]))],
+		"the newest message is the last one rendered, got %q",
+		rendered[len(rendered)-1][:min(24, len(rendered[len(rendered)-1]))],
 	)
 }
 

@@ -30,10 +30,10 @@ type WikiBuildSnapshot struct {
 	Stage          string                  `json:"stage"`
 	CurrentSlug    string                  `json:"current_slug"`
 	CurrentTitle   string                  `json:"current_title"`
-	TotalPages     int                     `json:"total_pages"`
-	CompletedPages int                     `json:"completed_pages"`
 	StartedAt      time.Time               `json:"started_at"`
 	Pages          []WikiBuildPageSnapshot `json:"pages"`
+	TotalPages     int                     `json:"total_pages"`
+	CompletedPages int                     `json:"completed_pages"`
 }
 
 // wikiRunsMu guards wikiRuns. The registry is process-wide and lives only while a build runs.
@@ -82,7 +82,12 @@ func recordWikiProgress(ev WikiBuildProgressEvent) {
 	}
 	snap, ok := wikiRuns[ev.RunID]
 	if !ok {
-		snap = &WikiBuildSnapshot{RepoPath: ev.RepoPath, RunID: ev.RunID, StartedAt: time.Now(), Pages: []WikiBuildPageSnapshot{}}
+		snap = &WikiBuildSnapshot{
+			RepoPath:  ev.RepoPath,
+			RunID:     ev.RunID,
+			StartedAt: time.Now(),
+			Pages:     []WikiBuildPageSnapshot{},
+		}
 		wikiRuns[ev.RunID] = snap
 	}
 	snap.Stage = ev.Stage
@@ -129,13 +134,13 @@ func applyWikiPageStatus(snap *WikiBuildSnapshot, ev WikiBuildProgressEvent) {
 	}
 	for i := range snap.Pages {
 		if snap.Pages[i].Slug == ev.CurrentSlug {
-			snap.Pages[i].Status = string(ev.PageStatus)
+			snap.Pages[i].Status = ev.PageStatus
 			snap.Pages[i].Error = errText
 			return
 		}
 	}
 	snap.Pages = append(snap.Pages, WikiBuildPageSnapshot{
-		Slug: ev.CurrentSlug, Title: ev.CurrentTitle, Status: string(ev.PageStatus), Error: errText,
+		Slug: ev.CurrentSlug, Title: ev.CurrentTitle, Status: ev.PageStatus, Error: errText,
 	})
 }
 

@@ -1222,8 +1222,8 @@ type antigravityUsageBucket struct {
 	ID                string  `json:"id"`
 	Name              string  `json:"name"`
 	Window            string  `json:"window"`
-	RemainingFraction float64 `json:"remaining_fraction"`
 	ResetTime         string  `json:"reset_time"`
+	RemainingFraction float64 `json:"remaining_fraction"`
 }
 
 type antigravityUsageGroup struct {

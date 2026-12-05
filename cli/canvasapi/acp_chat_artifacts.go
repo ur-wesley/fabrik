@@ -57,73 +57,44 @@ func ClassifyArtifactPath(rawPath string, meta *canvasacp.ArtifactEvent) string 
 	if norm == "" {
 		return ""
 	}
-	base := norm
-	if i := strings.LastIndex(norm, "/"); i >= 0 {
-		base = norm[i+1:]
-	}
-	ext := ""
-	if i := strings.LastIndex(base, "."); i >= 0 {
-		ext = base[i:]
-	}
+	base, ext := artifactBaseExt(norm)
 	isMD := ext == ".md" || ext == ".mdx"
 
 	// Plan first: explicit plan/spec locations and names, plus any write the
 	// provider flagged for feedback (Antigravity RequestFeedback).
-	if isMD && (strings.Contains(norm, ".fabrik/specs/") ||
-		planDirRe.MatchString(norm) ||
-		planNameRe.MatchString(base) ||
-		(strings.Contains(norm, "/.claude/plans/")) ||
-		(strings.Contains(norm, "/.cursor/plans/"))) {
-		return "plan"
+	if isMD {
+		if kind := classifyPlanMarkdown(norm, base); kind != "" {
+			return kind
+		}
 	}
 	if meta != nil && meta.RequestFeedback {
 		return "plan"
 	}
 
 	// Walkthrough: explicit walkthrough names, or a user-facing summary doc.
-	if isMD && walkthroughRe.MatchString(base) {
-		return "walkthrough"
-	}
-	if meta != nil && meta.UserFacing && isMD && strings.Contains(base, "summary") {
-		return "walkthrough"
+	if isMD {
+		if kind := classifyWalkthroughMarkdown(base, meta); kind != "" {
+			return kind
+		}
 	}
 
 	// Media by extension, independent of markdown rules.
-	switch ext {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".pdf":
-		return "media"
+	if kind := classifyMediaExt(ext); kind != "" {
+		return kind
 	}
 
 	// Data only for explicit exports (never stray config files): inside an
 	// artifact/report/output/scratch/export directory, or user-facing.
-	switch ext {
-	case ".csv", ".tsv", ".json", ".jsonl":
-		if isArtifactConfigBase(base) {
-			return ""
-		}
-		if meta != nil && meta.UserFacing {
-			return "data"
-		}
-		segs := strings.Split(norm, "/")
-		for _, seg := range segs[:len(segs)-1] {
-			if artifactDataDir[seg] {
-				return "data"
-			}
-		}
-		return ""
+	if kind, matched := classifyDataExt(norm, base, ext, meta); matched {
+		return kind
 	}
 
 	// Doc: known doc locations and names, or any markdown the provider
 	// marked user-facing.
-	if isMD && (strings.Contains(norm, ".fabrik/docs/") ||
-		strings.Contains(norm, ".fabrik/wiki/") ||
-		docDirRe.MatchString(norm) ||
-		isArtifactDocBase(base) ||
-		reportNameRe.MatchString(base)) {
-		return "doc"
-	}
-	if meta != nil && meta.UserFacing && isMD {
-		return "doc"
+	if isMD {
+		if kind := classifyDocMarkdown(norm, base, meta); kind != "" {
+			return kind
+		}
 	}
 
 	// Anything else is a routine source/config file unless the provider
@@ -133,6 +104,86 @@ func ClassifyArtifactPath(rawPath string, meta *canvasacp.ArtifactEvent) string 
 			return ""
 		}
 		return "file"
+	}
+	return ""
+}
+
+// artifactBaseExt returns the lowercased basename and extension of a
+// normalised (forward-slash) artifact path.
+func artifactBaseExt(norm string) (base, ext string) {
+	base = norm
+	if i := strings.LastIndex(norm, "/"); i >= 0 {
+		base = norm[i+1:]
+	}
+	if i := strings.LastIndex(base, "."); i >= 0 {
+		ext = base[i:]
+	}
+	return base, ext
+}
+
+func classifyPlanMarkdown(norm, base string) string {
+	if strings.Contains(norm, ".fabrik/specs/") ||
+		planDirRe.MatchString(norm) ||
+		planNameRe.MatchString(base) ||
+		strings.Contains(norm, "/.claude/plans/") ||
+		strings.Contains(norm, "/.cursor/plans/") {
+		return "plan"
+	}
+	return ""
+}
+
+func classifyWalkthroughMarkdown(base string, meta *canvasacp.ArtifactEvent) string {
+	if walkthroughRe.MatchString(base) {
+		return "walkthrough"
+	}
+	if meta != nil && meta.UserFacing && strings.Contains(base, "summary") {
+		return "walkthrough"
+	}
+	return ""
+}
+
+func classifyMediaExt(ext string) string {
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".pdf":
+		return "media"
+	}
+	return ""
+}
+
+// classifyDataExt reports the data kind for a data extension, and whether the
+// extension was a data extension at all (matched). A matched extension with no
+// promotion returns ("", true) so callers do not fall through to the doc rules.
+func classifyDataExt(norm, base, ext string, meta *canvasacp.ArtifactEvent) (kind string, matched bool) {
+	switch ext {
+	case ".csv", ".tsv", ".json", ".jsonl":
+	default:
+		return "", false
+	}
+	if isArtifactConfigBase(base) {
+		return "", true
+	}
+	if meta != nil && meta.UserFacing {
+		return "data", true
+	}
+	segs := strings.Split(norm, "/")
+	for _, seg := range segs[:len(segs)-1] {
+		if artifactDataDir[seg] {
+			return "data", true
+		}
+	}
+	return "", true
+}
+
+func classifyDocMarkdown(norm, base string, meta *canvasacp.ArtifactEvent) string {
+	if strings.Contains(norm, ".fabrik/docs/") ||
+		strings.Contains(norm, ".fabrik/wiki/") ||
+		docDirRe.MatchString(norm) ||
+		isArtifactDocBase(base) ||
+		reportNameRe.MatchString(base) {
+		return "doc"
+	}
+	if meta != nil && meta.UserFacing {
+		return "doc"
 	}
 	return ""
 }
@@ -177,64 +228,104 @@ type artifactLocation struct {
 // scope "external". Symlinks resolve safely: a missing file falls back to
 // the cleaned absolute path.
 func resolveArtifactLocation(rawPath, repoPath string) artifactLocation {
-	raw := strings.TrimSpace(rawPath)
-	if strings.HasPrefix(raw, "~") && (len(raw) == 1 || raw[1] == '/' || raw[1] == '\\') {
-		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-			raw = filepath.Join(home, raw[1:])
-		}
-	}
-	var abs string
-	if filepath.IsAbs(raw) {
-		abs, _ = filepath.Abs(raw)
-	} else {
-		repo := strings.TrimSpace(repoPath)
-		if repo == "" {
-			if cwd, err := os.Getwd(); err == nil {
-				repo = cwd
-			}
-		}
-		abs = filepath.Join(repo, raw)
-	}
-	abs = filepath.Clean(abs)
-	canonical := abs
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil && strings.TrimSpace(resolved) != "" {
-		canonical = filepath.Clean(resolved)
-	} else if dir := filepath.Dir(abs); dir != "" {
-		// The file may not exist yet: resolve the parent so a symlinked
-		// repo still compares canonically.
-		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && strings.TrimSpace(resolvedDir) != "" {
-			canonical = filepath.Join(filepath.Clean(resolvedDir), filepath.Base(abs))
-		}
-	}
-	if repo := strings.TrimSpace(repoPath); repo != "" {
-		repoAbs, _ := filepath.Abs(repo)
-		repoAbs = filepath.Clean(repoAbs)
-		repoCanon := repoAbs
-		if resolved, err := filepath.EvalSymlinks(repoAbs); err == nil && strings.TrimSpace(resolved) != "" {
-			repoCanon = filepath.Clean(resolved)
-		}
-		if canonical == repoCanon || strings.HasPrefix(canonical, repoCanon+string(filepath.Separator)) {
-			if rel, err := filepath.Rel(repoCanon, canonical); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-				return artifactLocation{
-					storePath: filepath.ToSlash(rel),
-					absPath:   canonical,
-					scope:     "repo",
-				}
-			}
-			if rel, err := filepath.Rel(repoCanon, canonical); err == nil && rel == "." {
-				return artifactLocation{
-					storePath: ".",
-					absPath:   canonical,
-					scope:     "repo",
-				}
-			}
-		}
+	raw := expandArtifactHome(rawPath)
+	canonical := canonicalArtifactPath(absArtifactPath(raw, repoPath))
+	if loc, ok := locateRepoArtifact(canonical, repoPath); ok {
+		return loc
 	}
 	return artifactLocation{
 		storePath: filepath.ToSlash(canonical),
 		absPath:   canonical,
 		scope:     "external",
 	}
+}
+
+// absArtifactPath turns an artifact path into an absolute path, resolving
+// relative paths against repoPath (or the working directory when empty).
+func absArtifactPath(raw, repoPath string) string {
+	if filepath.IsAbs(raw) {
+		return cleanAbsPath(raw)
+	}
+	return filepath.Join(nonEmptyRepoPath(repoPath), raw)
+}
+
+func cleanAbsPath(raw string) string {
+	a, err := filepath.Abs(raw)
+	if err != nil {
+		return filepath.Clean(raw)
+	}
+	return a
+}
+
+func nonEmptyRepoPath(repoPath string) string {
+	repo := strings.TrimSpace(repoPath)
+	if repo != "" {
+		return repo
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return cwd
+}
+
+// expandArtifactHome replaces a leading ~ with the user's home directory.
+func expandArtifactHome(rawPath string) string {
+	raw := strings.TrimSpace(rawPath)
+	if !strings.HasPrefix(raw, "~") || (len(raw) > 1 && raw[1] != '/' && raw[1] != '\\') {
+		return raw
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		return filepath.Join(home, raw[1:])
+	}
+	return raw
+}
+
+// canonicalArtifactPath resolves symlinks where possible, falling back to the
+// cleaned path and then to the resolved parent for a not-yet-existing file.
+func canonicalArtifactPath(abs string) string {
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && strings.TrimSpace(resolved) != "" {
+		return filepath.Clean(resolved)
+	}
+	if dir := filepath.Dir(abs); dir != "" {
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && strings.TrimSpace(resolvedDir) != "" {
+			return filepath.Join(filepath.Clean(resolvedDir), filepath.Base(abs))
+		}
+	}
+	return abs
+}
+
+// locateRepoArtifact returns the repo-relative location of canonical when it
+// sits inside repoPath, with scope "repo".
+func locateRepoArtifact(canonical, repoPath string) (artifactLocation, bool) {
+	repo := strings.TrimSpace(repoPath)
+	if repo == "" {
+		return artifactLocation{}, false
+	}
+	repoAbs, aerr := filepath.Abs(repo)
+	if aerr != nil {
+		return artifactLocation{}, false
+	}
+	repoAbs = filepath.Clean(repoAbs)
+	repoCanon := repoAbs
+	if resolved, err := filepath.EvalSymlinks(repoAbs); err == nil && strings.TrimSpace(resolved) != "" {
+		repoCanon = filepath.Clean(resolved)
+	}
+	if canonical != repoCanon && !strings.HasPrefix(canonical, repoCanon+string(filepath.Separator)) {
+		return artifactLocation{}, false
+	}
+	rel, rerr := filepath.Rel(repoCanon, canonical)
+	if rerr != nil {
+		return artifactLocation{}, false
+	}
+	if rel == "." {
+		return artifactLocation{storePath: ".", absPath: canonical, scope: "repo"}, true
+	}
+	if !strings.HasPrefix(rel, "..") {
+		return artifactLocation{storePath: filepath.ToSlash(rel), absPath: canonical, scope: "repo"}, true
+	}
+	return artifactLocation{}, false
 }
 
 // deriveArtifactTitle prefers an explicit event title, then the first
@@ -244,19 +335,29 @@ func deriveArtifactTitle(absPath string, meta *canvasacp.ArtifactEvent) string {
 	if meta != nil && strings.TrimSpace(meta.Title) != "" {
 		return strings.TrimSpace(meta.Title)
 	}
-	lower := strings.ToLower(absPath)
-	if (strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".mdx")) && absPath != "" {
-		if data, err := os.ReadFile(absPath); err == nil && len(data) > 0 { //nolint:gosec // absPath is the recorded artifact location
-			capped := data
-			if len(capped) > 4096 {
-				capped = capped[:4096]
-			}
-			if title := firstMarkdownHeading(capped); title != "" {
-				return title
-			}
-		}
+	if title, ok := markdownHeadingTitle(absPath); ok {
+		return title
 	}
 	return humanizeArtifactName(filepath.Base(absPath))
+}
+
+// markdownHeadingTitle returns the first markdown heading of absPath when it is
+// an existing .md/.mdx file (bounded 4 KiB read, YAML frontmatter skipped).
+func markdownHeadingTitle(absPath string) (string, bool) {
+	lower := strings.ToLower(absPath)
+	if absPath == "" || (!strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".mdx")) {
+		return "", false
+	}
+	data, err := os.ReadFile(absPath) //nolint:gosec // absPath is the recorded artifact location
+	if err != nil || len(data) == 0 {
+		return "", false
+	}
+	capped := data
+	if len(capped) > 4096 {
+		capped = capped[:4096]
+	}
+	title := firstMarkdownHeading(capped)
+	return title, title != ""
 }
 
 // firstMarkdownHeading returns the first "# ..." heading text, skipping a
@@ -368,17 +469,10 @@ func RecordChatArtifactFromEvent(
 	if kind == "" {
 		return ChatArtifact{}, false, nil
 	}
-	if ctx == nil {
-		ctx = background()
-	}
 	loc := resolveArtifactLocation(ev.Path, repoPath)
 	title := deriveArtifactTitle(loc.absPath, ev)
-	summary := ""
-	requestFeedback := false
-	if ev != nil {
-		summary = strings.TrimSpace(ev.Summary)
-		requestFeedback = ev.RequestFeedback
-	}
+	summary := strings.TrimSpace(ev.Summary)
+	requestFeedback := ev.RequestFeedback
 	art, err := canvasstore.UpsertChatArtifact(ctx, canvasstore.UpsertChatArtifactInput{
 		SessionID:       strings.TrimSpace(sessionID),
 		MessageID:       strings.TrimSpace(messageID),

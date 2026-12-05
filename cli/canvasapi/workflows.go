@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/flowcatalog"
 	"github.com/ur-wesley/fabrik/cli/internal/flowtrigger"
 	"github.com/ur-wesley/fabrik/cli/internal/scheduler"
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/wiki"
 )
 
@@ -138,6 +140,11 @@ func CanvasValidateWorkflow(def FlowPresetDefinition) FlowValidationReport {
 
 // CanvasCancelWorkflowRun cancels an in-flight workflow run if active.
 func CanvasCancelWorkflowRun(runID string) error {
+	return canvasCancelWorkflowRun(background(), runID)
+}
+
+// canvasCancelWorkflowRun cancels an in-flight workflow run bound to ctx.
+func canvasCancelWorkflowRun(ctx context.Context, runID string) error {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return errors.New("fabrik: run_id required")
@@ -148,7 +155,7 @@ func CanvasCancelWorkflowRun(runID string) error {
 	if ok && cancel != nil {
 		cancel()
 	}
-	return canvasstore.UpdateWorkflowRunStatus(background(), runID, "cancelled", "", true)
+	return canvasstore.UpdateWorkflowRunStatus(ctx, runID, "cancelled", "", true)
 }
 
 func CanvasDiscoverMCPConnectors(repoPath string) ([]DiscoveredMCPServer, error) {
@@ -169,6 +176,8 @@ func CanvasListWorkflowStepRuns(runID string) ([]CanvasWorkflowStepRun, error) {
 }
 
 type FlowStartInput struct {
+	Inputs         map[string]any `json:"inputs,omitempty"`
+	TriggerPayload map[string]any `json:"trigger_payload,omitempty"`
 	WorkflowID     string         `json:"workflow_id"`
 	Slug           string         `json:"slug"`
 	ProjectID      string         `json:"project_id"`
@@ -178,8 +187,6 @@ type FlowStartInput struct {
 	TriggerKind    string         `json:"trigger_kind,omitempty"`
 	TriggerNodeID  string         `json:"trigger_node_id,omitempty"`
 	TriggerRef     string         `json:"trigger_ref,omitempty"`
-	Inputs         map[string]any `json:"inputs,omitempty"`
-	TriggerPayload map[string]any `json:"trigger_payload,omitempty"`
 	Depth          int            `json:"depth,omitempty"`
 	Sync           bool           `json:"sync,omitempty"`
 	DryRun         bool           `json:"dry_run,omitempty"`
@@ -191,7 +198,11 @@ type FlowStartResult struct {
 }
 
 func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
-	ctx := background()
+	return canvasStartWorkflowRun(background(), in)
+}
+
+// canvasStartWorkflowRun starts a workflow run bound to ctx.
+func canvasStartWorkflowRun(ctx context.Context, in FlowStartInput) (FlowStartResult, error) {
 	var wf CanvasWorkflow
 	var err error
 	if in.WorkflowID != "" {
@@ -209,7 +220,7 @@ func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
 	if rep := flowcatalog.ValidateDefinition(def); !rep.Valid {
 		return FlowStartResult{}, fmt.Errorf("fabrik: invalid workflow %q: %s", wf.Slug, rep.Errors[0].Message)
 	}
-	repo := scheduler.DefaultRepoPath(in.RepoPath)
+	repo := defaultRepoPathCtx(ctx, in.RepoPath)
 	trigKind := strings.TrimSpace(in.TriggerKind)
 	if trigKind == "" {
 		trigKind = "manual"
@@ -224,7 +235,10 @@ func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
 		existingID := activeFlowGroups[concGroup]
 		activeFlowRunsMu.Unlock()
 		if existingID != "" {
-			return FlowStartResult{}, fmt.Errorf("fabrik: workflow run skipped by concurrency group %q (active run %s)", concGroup, existingID)
+			return FlowStartResult{}, fmt.Errorf(
+				"fabrik: workflow run skipped by concurrency group %q (active run %s)",
+				concGroup, existingID,
+			)
 		}
 	}
 	if concGroup != "" && concMode == "cancel" {
@@ -232,7 +246,8 @@ func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
 		existingID := activeFlowGroups[concGroup]
 		activeFlowRunsMu.Unlock()
 		if existingID != "" {
-			_ = CanvasCancelWorkflowRun(existingID)
+			//nolint:errcheck // best-effort: cancel the previous run in the group before starting this one.
+			_ = canvasCancelWorkflowRun(ctx, existingID)
 		}
 	}
 
@@ -263,16 +278,16 @@ func CanvasStartWorkflowRun(in FlowStartInput) (FlowStartResult, error) {
 		DryRun:         in.DryRun,
 	}
 	if in.Sync {
-		if runErr := runWorkflowBlocking(run, def, runOpts, concGroup); runErr != nil {
+		if runErr := runWorkflowBlocking(ctx, run, def, runOpts, concGroup); runErr != nil {
 			return FlowStartResult{Run: run, Workflow: wf}, runErr
 		}
-		updatedRun, _ := canvasstore.GetWorkflowRun(ctx, run.ID)
-		if updatedRun.ID != "" {
+		updatedRun, gerr := canvasstore.GetWorkflowRun(ctx, run.ID)
+		if gerr == nil && updatedRun.ID != "" {
 			run = updatedRun
 		}
 		return FlowStartResult{Run: run, Workflow: wf}, nil
 	}
-	launchWorkflowRun(run, def, runOpts, concGroup)
+	launchWorkflowRun(ctx, run, def, runOpts, concGroup)
 	return FlowStartResult{Run: run, Workflow: wf}, nil
 }
 
@@ -301,7 +316,7 @@ func CanvasResumeWorkflowRun(runID, humanChoice string) error {
 			}
 		}
 	}
-	launchWorkflowRun(run, def, scheduler.WorkflowRunOptions{
+	launchWorkflowRun(ctx, run, def, scheduler.WorkflowRunOptions{
 		RunID:       run.ID,
 		RepoPath:    run.RepoPath,
 		IssueID:     run.TriggerRef,
@@ -313,7 +328,7 @@ func CanvasResumeWorkflowRun(runID, humanChoice string) error {
 	return nil
 }
 
-func buildWorkflowEngine(run CanvasWorkflowRun) *scheduler.WorkflowEngine {
+func buildWorkflowEngine(ctx context.Context, run CanvasWorkflowRun) *scheduler.WorkflowEngine {
 	return &scheduler.WorkflowEngine{
 		Pool:           scheduler.NewParallelPool(4),
 		Sandbox:        FlowSandboxBridge(),
@@ -342,7 +357,7 @@ func buildWorkflowEngine(run CanvasWorkflowRun) *scheduler.WorkflowEngine {
 					outJSON = []byte("null")
 				}
 				//nolint:errcheck,gosec // best-effort: step history persistence; the emitted event above carries progress.
-				canvasstore.UpsertWorkflowStepRun(context.Background(), canvasstore.WorkflowStepRun{
+				canvasstore.UpsertWorkflowStepRun(context.WithoutCancel(ctx), canvasstore.WorkflowStepRun{
 					RunID:      run.ID,
 					NodeID:     ev.NodeID,
 					NodeKind:   ev.NodeKind,
@@ -357,7 +372,7 @@ func buildWorkflowEngine(run CanvasWorkflowRun) *scheduler.WorkflowEngine {
 			}
 			if ev.Status == scheduler.StepStatusRunning || ev.Status == scheduler.StepStatusWaitingHuman {
 				//nolint:errcheck,gosec // best-effort: run status persistence; engine state carries truth.
-				canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, "running", ev.NodeID, false)
+				canvasstore.UpdateWorkflowRunStatus(context.WithoutCancel(ctx), run.ID, "running", ev.NodeID, false)
 			}
 		},
 	}
@@ -365,7 +380,7 @@ func buildWorkflowEngine(run CanvasWorkflowRun) *scheduler.WorkflowEngine {
 
 func executeRegisteredWorkflowRun(runCtx context.Context, run CanvasWorkflowRun, def FlowPresetDefinition,
 	opts scheduler.WorkflowRunOptions, concGroup string) error {
-	engine := buildWorkflowEngine(run)
+	engine := buildWorkflowEngine(runCtx, run)
 	//nolint:errcheck,gosec // best-effort: run status persistence; the terminal emit below carries completion.
 	canvasstore.UpdateWorkflowRunStatus(runCtx, run.ID, "running", opts.ResumeNode, false)
 	runErr := engine.Run(runCtx, def, opts)
@@ -382,7 +397,7 @@ func executeRegisteredWorkflowRun(runCtx context.Context, run CanvasWorkflowRun,
 		}
 	}
 	//nolint:errcheck,gosec // best-effort: run status persistence; the terminal emit below carries completion.
-	canvasstore.UpdateWorkflowRunStatus(context.Background(), run.ID, status, lastNode, status != "waiting_human")
+	canvasstore.UpdateWorkflowRunStatus(context.WithoutCancel(runCtx), run.ID, status, lastNode, status != "waiting_human")
 	if concGroup != "" {
 		activeFlowRunsMu.Lock()
 		if activeFlowGroups[concGroup] == run.ID {
@@ -403,8 +418,14 @@ func executeRegisteredWorkflowRun(runCtx context.Context, run CanvasWorkflowRun,
 	return runErr
 }
 
-func runWorkflowBlocking(run CanvasWorkflowRun, def FlowPresetDefinition, opts scheduler.WorkflowRunOptions, concGroup string) error {
-	runCtx, cancel := context.WithCancel(context.Background())
+func runWorkflowBlocking(
+	ctx context.Context,
+	run CanvasWorkflowRun,
+	def FlowPresetDefinition,
+	opts scheduler.WorkflowRunOptions,
+	concGroup string,
+) error {
+	runCtx, cancel := context.WithCancel(ctx)
 	activeFlowRunsMu.Lock()
 	activeFlowRuns[run.ID] = cancel
 	if concGroup != "" {
@@ -420,8 +441,14 @@ func runWorkflowBlocking(run CanvasWorkflowRun, def FlowPresetDefinition, opts s
 	return executeRegisteredWorkflowRun(runCtx, run, def, opts, concGroup)
 }
 
-func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts scheduler.WorkflowRunOptions, concGroup string) {
-	runCtx, cancel := context.WithCancel(context.Background())
+func launchWorkflowRun(
+	ctx context.Context,
+	run CanvasWorkflowRun,
+	def FlowPresetDefinition,
+	opts scheduler.WorkflowRunOptions,
+	concGroup string,
+) {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	activeFlowRunsMu.Lock()
 	activeFlowRuns[run.ID] = cancel
 	if concGroup != "" {
@@ -436,6 +463,7 @@ func launchWorkflowRun(run CanvasWorkflowRun, def FlowPresetDefinition, opts sch
 			delete(activeFlowRuns, run.ID)
 			activeFlowRunsMu.Unlock()
 		}()
+		//nolint:errcheck // run status and completion are persisted and emitted by executeRegisteredWorkflowRun.
 		_ = executeRegisteredWorkflowRun(runCtx, run, def, opts, concGroup)
 	}()
 }
@@ -454,47 +482,19 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	if strings.EqualFold(rawProv, "default") {
 		rawProv = ""
 	}
-	rawModel := ""
-	if req.Node.Config != nil {
-		if m, ok := req.Node.Config["model"].(string); ok {
-			rawModel = strings.TrimSpace(m)
-		}
-	}
-	provider, model := resolveQueueProviderAndModel(ctx, rawProv, rawModel)
+	provider, model := resolveQueueProviderAndModel(ctx, rawProv, subagentConfigString(req.Node.Config, "model"))
 	prov, err := providerFor(ctx, provider, model)
 	if err != nil {
 		return scheduler.StepOutput{}, err
 	}
-	boardID := "workflow"
-	if id := strings.TrimSpace(req.Node.ID); id != "" {
-		boardID = "workflow:" + id
-	}
-	handle, err := prov.StartSession(ctx, boardID, model, nil)
+	handle, err := prov.StartSession(ctx, subagentBoardID(req.Node.ID), model, nil)
 	if err != nil {
 		return scheduler.StepOutput{}, err
 	}
 	handle.RepoPath = req.RepoPath
 	agentID := strings.TrimPrefix(strings.TrimSpace(req.Node.Kind), "subagent.")
 	handle.Agent = agentID
-	accessOverride := ""
-	if req.Node.Config != nil {
-		if am, ok := req.Node.Config["access_mode"].(string); ok {
-			accessOverride = strings.ToLower(strings.TrimSpace(am))
-		}
-	}
-	switch accessOverride {
-	case "full":
-		handle.AccessMode = canvasstore.AccessModeFull
-	case "read_only":
-		handle.AccessMode = canvasstore.AccessModeReadOnly
-	default:
-		switch agentID {
-		case "builder", "build", "tester", "canvas-writer", "planner", "discuss", "canvas-discuss":
-			handle.AccessMode = canvasstore.AccessModeFull
-		default:
-			handle.AccessMode = canvasstore.AccessModeReadOnly
-		}
-	}
+	handle.AccessMode = subagentAccessMode(req.Node.Config, agentID)
 	ch, err := prov.Send(ctx, handle, req.CompiledPrompt)
 	if err != nil {
 		//nolint:errcheck,gosec // best-effort cleanup on failed workflow subagent send
@@ -507,6 +507,58 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	}()
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
+	reply, streamErr := streamSubagentReply(ctx, interactive, handle, ch)
+	return scheduler.StepOutput{
+		NodeID:  req.Node.ID,
+		Kind:    req.Node.Kind,
+		Payload: subagentPayload(provider, model, req.CompiledPrompt),
+		Stdout:  reply,
+	}, streamErr
+}
+
+// subagentConfigString reads a trimmed string value from a node config map.
+func subagentConfigString(cfg map[string]any, key string) string {
+	if cfg == nil {
+		return ""
+	}
+	if v, ok := cfg[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// subagentBoardID scopes a subagent session to its workflow node.
+func subagentBoardID(nodeID string) string {
+	if id := strings.TrimSpace(nodeID); id != "" {
+		return "workflow:" + id
+	}
+	return "workflow"
+}
+
+// subagentAccessMode resolves the node's access mode, defaulting by agent kind.
+func subagentAccessMode(cfg map[string]any, agentID string) string {
+	switch override := strings.ToLower(subagentConfigString(cfg, "access_mode")); override {
+	case "full":
+		return canvasstore.AccessModeFull
+	case "read_only":
+		return canvasstore.AccessModeReadOnly
+	}
+	switch agentID {
+	case "builder", "build", "tester", "canvas-writer", "planner", "discuss", "canvas-discuss":
+		return canvasstore.AccessModeFull
+	default:
+		return canvasstore.AccessModeReadOnly
+	}
+}
+
+// streamSubagentReply drains a subagent's stream, returning its reply log and
+// the first stream-level error.
+func streamSubagentReply(
+	ctx context.Context,
+	interactive canvasacp.InteractiveProvider,
+	handle canvasacp.SessionHandle,
+	ch <-chan PatchEvent,
+) (string, error) {
 	var logBuf strings.Builder
 	var streamErr error
 	for ev := range ch {
@@ -521,31 +573,36 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 		}
 		appendPatchLog(&logBuf, ev)
 		if ev.Kind == canvasacp.EventKindError && streamErr == nil {
-			detail := strings.TrimSpace(ev.Detail)
-			if detail == "" {
-				detail = strings.TrimSpace(ev.Title)
-			}
-			if detail == "" {
-				detail = "subagent failed"
-			}
-			streamErr = fmt.Errorf("%s", detail)
+			streamErr = subagentTurnError(ev)
 		}
 	}
-	reply := strings.TrimSpace(logBuf.String())
-	payload, merr := json.Marshal(map[string]string{
+	return strings.TrimSpace(logBuf.String()), streamErr
+}
+
+// subagentTurnError builds the error a failed subagent stream event carries.
+func subagentTurnError(ev PatchEvent) error {
+	detail := strings.TrimSpace(ev.Detail)
+	if detail == "" {
+		detail = strings.TrimSpace(ev.Title)
+	}
+	if detail == "" {
+		detail = "subagent failed"
+	}
+	return fmt.Errorf("%s", detail)
+}
+
+// subagentPayload marshals the step payload that records the provider, model
+// and compiled prompt, falling back to an empty object on marshal failure.
+func subagentPayload(provider, model, prompt string) []byte {
+	payload, err := json.Marshal(map[string]string{
 		"provider":        provider,
 		"model":           model,
-		"compiled_prompt": req.CompiledPrompt,
+		"compiled_prompt": prompt,
 	})
-	if merr != nil {
-		payload = []byte("{}")
+	if err != nil {
+		return []byte("{}")
 	}
-	return scheduler.StepOutput{
-		NodeID:  req.Node.ID,
-		Kind:    req.Node.Kind,
-		Payload: payload,
-		Stdout:  reply,
-	}, streamErr
+	return payload
 }
 
 func CanvasWorkflowDefinitionJSON(def FlowPresetDefinition) (string, error) {
@@ -564,7 +621,10 @@ func RunWorkflowWikiOp(ctx context.Context, req scheduler.WikiOpRequest) (schedu
 		if err != nil {
 			return scheduler.StepOutput{}, err
 		}
-		b, _ := json.Marshal(st)
+		b, merr := json.Marshal(st)
+		if merr != nil {
+			return scheduler.StepOutput{}, merr
+		}
 		summary := fmt.Sprintf("Wiki status: exists=%t stale=%t pages=%d", st.Exists, st.Stale, st.PagesTotal)
 		if req.FailIfStale && (!st.Exists || st.Stale) {
 			return scheduler.StepOutput{
@@ -578,11 +638,14 @@ func RunWorkflowWikiOp(ctx context.Context, req scheduler.WikiOpRequest) (schedu
 			Stdout:  summary,
 		}, nil
 	case "export_site":
-		exported, err := WikiExportSite(req.RepoPath, req.OutDir, req.SiteDir)
+		exported, err := wikiExportSiteCtx(ctx, req.RepoPath, req.OutDir, req.SiteDir)
 		if err != nil {
 			return scheduler.StepOutput{}, err
 		}
-		b, _ := json.Marshal(map[string]string{"site_dir": exported})
+		b, merr := json.Marshal(map[string]string{"site_dir": exported})
+		if merr != nil {
+			return scheduler.StepOutput{}, merr
+		}
 		return scheduler.StepOutput{
 			Payload: b,
 			Stdout:  "Exported GitBook static site to " + exported,
@@ -595,7 +658,10 @@ func RunWorkflowWikiOp(ctx context.Context, req scheduler.WikiOpRequest) (schedu
 		if err != nil {
 			return scheduler.StepOutput{}, err
 		}
-		b, _ := json.Marshal(ans)
+		b, merr := json.Marshal(ans)
+		if merr != nil {
+			return scheduler.StepOutput{}, merr
+		}
 		return scheduler.StepOutput{
 			Payload: b,
 			Stdout:  ans.Answer,
@@ -634,11 +700,29 @@ func RunWorkflowWikiOp(ctx context.Context, req scheduler.WikiOpRequest) (schedu
 		if err != nil {
 			return scheduler.StepOutput{}, err
 		}
-		b, _ := json.Marshal(res)
+		b, merr := json.Marshal(res)
+		if merr != nil {
+			return scheduler.StepOutput{}, merr
+		}
 		return scheduler.StepOutput{
 			Payload: b,
 			Stdout: fmt.Sprintf("Wiki built (%s): %d pages (%d written), %d search chunks",
 				res.ModeUsed, res.PagesTotal, res.PagesWritten, res.IndexedChunks),
 		}, nil
 	}
+}
+
+// defaultRepoPathCtx resolves the repo path for runs, bounding git lookups with
+// ctx. It mirrors scheduler.DefaultRepoPath but takes a context.
+func defaultRepoPathCtx(ctx context.Context, start string) string {
+	if root, ok := store.RepoRootContext(ctx, start); ok {
+		return root
+	}
+	if start != "" {
+		return start
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return ""
 }
