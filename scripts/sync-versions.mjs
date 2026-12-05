@@ -1,7 +1,10 @@
 // Keep versions in sync: root package.json is the source of truth.
-// Mirrors into cli/package.json (Go ldflags version), cli/internal/version/package.json
-// (embedded fallback), gui/frontend/package.json, gui/build/* metadata, and all npm
-// platform packages (including root optionalDependencies ranges).
+// Release flow is bumpp (`bun x bumpp`, `bun release`, or `mise run release`):
+// bumpp bumps root package.json, then bump.config.ts runs this script WITHOUT
+// flags to propagate the new version into cli/package.json,
+// cli/internal/version/package.json, gui/frontend/package.json, gui/build/*
+// metadata, and all npm platform packages. `--set X.Y.Z` below is the manual
+// equivalent for scripting; CI gates with `--check`.
 // Usage: node scripts/sync-versions.mjs [--check] [--set X.Y.Z] [--print-version]
 import fs from "node:fs";
 import path from "node:path";

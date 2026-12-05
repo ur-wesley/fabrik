@@ -111,6 +111,10 @@ run = "node scripts/sync-versions.mjs --check"
 description = "Sync versions across package.json and GUI metadata"
 run = "node scripts/sync-versions.mjs"
 
+[tasks.release]
+description = "Cut a release: bumpp bumps root version, syncs all metadata, commits, tags (vX.Y.Z), pushes"
+run = "bun x bumpp"
+
 [tasks.check]
 description = "Run all code verification gates (CLI + GUI)"
 depends = ["cli:check", "gui:check"]

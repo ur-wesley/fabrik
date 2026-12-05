@@ -33,6 +33,10 @@
     "cli:build-cgo": "node scripts/build-cgo.mjs",
     "cli:version": "node scripts/sync-versions.mjs --print-version",
     "versions:sync": "node scripts/sync-versions.mjs",
-    "versions:check": "node scripts/sync-versions.mjs --check"
+    "versions:check": "node scripts/sync-versions.mjs --check",
+    "release": "bumpp"
+  },
+  "devDependencies": {
+    "bumpp": "^12.3.0"
   }
 }
