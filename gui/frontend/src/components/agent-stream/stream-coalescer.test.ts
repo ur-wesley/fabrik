@@ -396,3 +396,142 @@ describe('groupAssistantTurns user message ids', () => {
     expect(assistantTurns[1]?.userMessageId).toBe('m2');
   });
 });
+
+describe('coalesceStreamItems phase 2', () => {
+  it('nests multi-level parentTaskId subagent trees', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'root',
+          kind: 'tool_start',
+          tool: 'task',
+          label: 'root agent',
+          taskId: 'root-1',
+          agent: 'root-agent',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'child',
+          kind: 'tool_start',
+          tool: 'read',
+          label: 'read',
+          taskId: 'child-1',
+          parentTaskId: 'root-1',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'grand',
+          kind: 'tool_start',
+          tool: 'edit',
+          label: 'edit',
+          taskId: 'grand-1',
+          parentTaskId: 'child-1',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'grand-end',
+          kind: 'tool_end',
+          tool: 'edit',
+          label: 'edit',
+          taskId: 'grand-1',
+          parentTaskId: 'child-1',
+          status: 'done',
+          body: '',
+        },
+      ],
+      { streaming: false },
+    );
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      const root = group.steps.find((s) => s.taskId === 'root-1');
+      expect(root).toBeDefined();
+      expect(root?.children.some((c) => c.taskId === 'child-1')).toBe(true);
+      const child = root?.children.find((c) => c.taskId === 'child-1');
+      expect(child?.children.some((c) => c.taskId === 'grand-1')).toBe(true);
+    }
+  });
+
+  it('merges edit and exec across start to end', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'e1',
+          kind: 'tool_start',
+          tool: 'edit',
+          label: 'edit',
+          taskId: 'call-1',
+          status: 'running',
+          body: '',
+          edit: { path: 'src/app.ts', operation: 'edit', diff: '' },
+        },
+        {
+          id: 'e2',
+          kind: 'tool_end',
+          tool: 'edit',
+          label: 'edit',
+          taskId: 'call-1',
+          status: 'done',
+          body: '',
+          edit: {
+            path: 'src/app.ts',
+            operation: 'edit',
+            diff: '@@ -1 +1 @@\n-  run();\n+  setup();',
+            adds: 1,
+            dels: 1,
+          },
+        },
+        {
+          id: 'x1',
+          kind: 'tool_start',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-2',
+          status: 'running',
+          body: '',
+          exec: { command: 'bun test', cwd: '/repo' },
+        },
+        {
+          id: 'x2',
+          kind: 'tool_end',
+          tool: 'shell',
+          label: 'shell',
+          taskId: 'call-2',
+          status: 'done',
+          body: '',
+          exec: { output: 'ok', exit_code: 0 },
+        },
+      ],
+      { streaming: false },
+    );
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      const editStep = group.steps.find((s) => s.taskId === 'call-1');
+      expect(editStep?.edit?.diff).toContain('setup();');
+      const execStep = group.steps.find((s) => s.taskId === 'call-2');
+      expect(execStep?.exec?.command).toBe('bun test');
+      expect(execStep?.exec?.output).toBe('ok');
+    }
+  });
+
+  it('skips todos and focus but keeps compaction', () => {
+    const items = coalesceStreamItems(
+      [
+        { id: 't1', kind: 'todos', label: 'Tasks', body: '', todos: [] },
+        { id: 'f1', kind: 'focus', label: 'phase', body: 'detail' },
+        { id: 'c1', kind: 'compaction', label: 'Context compacted', body: '', status: 'done' },
+        { id: 'a1', kind: 'text', label: 'Assistant', body: 'hi' },
+      ],
+      { streaming: false },
+    );
+    const kinds = items.map((item) => item.kind);
+    expect(kinds).not.toContain('todos');
+    expect(kinds).not.toContain('focus');
+    expect(kinds).toContain('compaction');
+  });
+});

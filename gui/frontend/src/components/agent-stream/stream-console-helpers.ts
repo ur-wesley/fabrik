@@ -1,4 +1,11 @@
-import type { CanvasArtifactEvent, CanvasSuggestedAction } from '../../types/canvas';
+import type {
+  CanvasArtifactEvent,
+  CanvasSuggestedAction,
+  CanvasTodoItem,
+  CanvasToolEditEvent,
+  CanvasToolExecEvent,
+  CanvasToolLocation,
+} from '../../types/canvas';
 import type { ChatAttachment } from '../../lib/chat-attachments';
 import type { ConversationTurn } from './chat-turn-rail';
 import {
@@ -18,6 +25,9 @@ export type AgentStreamKind =
   | 'activity'
   | 'patch'
   | 'suggested_actions'
+  | 'todos'
+  | 'focus'
+  | 'compaction'
   | 'error';
 
 export interface AgentStreamEvent {
@@ -37,6 +47,13 @@ export interface AgentStreamEvent {
   readonly suggestedActions?: readonly CanvasSuggestedAction[];
   readonly attachments?: readonly ChatAttachment[];
   readonly artifact?: CanvasArtifactEvent;
+  readonly toolKind?: string;
+  readonly parentTaskId?: string;
+  readonly durationMs?: number;
+  readonly edit?: CanvasToolEditEvent;
+  readonly exec?: CanvasToolExecEvent;
+  readonly locations?: readonly CanvasToolLocation[];
+  readonly todos?: readonly CanvasTodoItem[];
 }
 
 export function toolIcon(label: string | undefined): string {

@@ -1,4 +1,10 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
+import type {
+  CanvasTodoItem,
+  CanvasToolEditEvent,
+  CanvasToolExecEvent,
+  CanvasToolLocation,
+} from '../../../types/canvas';
 
 export interface StreamWorkStep {
   readonly id: string;
@@ -7,11 +13,18 @@ export interface StreamWorkStep {
   readonly body: string;
   readonly preview: string;
   readonly duration?: string;
+  readonly durationMs?: number;
   readonly inputSummary: string;
   readonly outputBody: string;
   readonly tool?: string;
+  readonly toolKind?: string;
+  readonly parentTaskId?: string;
   readonly agent?: string;
   readonly taskId?: string;
+  readonly edit?: CanvasToolEditEvent;
+  readonly exec?: CanvasToolExecEvent;
+  readonly locations?: readonly CanvasToolLocation[];
+  readonly todos?: readonly CanvasTodoItem[];
   readonly status: string;
   readonly timestamp?: string;
   readonly role?: 'user' | 'assistant';
@@ -69,6 +82,12 @@ export interface MutableStep {
   label: string;
   body: string;
   tool?: string;
+  toolKind?: string;
+  parentTaskId?: string;
+  durationMs?: number;
+  edit?: CanvasToolEditEvent;
+  exec?: CanvasToolExecEvent;
+  locations?: readonly CanvasToolLocation[];
   agent?: string;
   taskId?: string;
   status: string;

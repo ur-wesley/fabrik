@@ -16,14 +16,41 @@ const cache = createKeyedMemoCache<CanvasTurnChanges>({
 const turnKey = (sessionId: string, userMessageId: string): string =>
   `${sessionId}:${userMessageId}`;
 
+const sessionListeners = new Map<string, Set<() => void>>();
+
+export function subscribeSessionTurnChanges(sessionId: string, listener: () => void): () => void {
+  const key = sessionId.trim();
+  const set = sessionListeners.get(key) ?? new Set<() => void>();
+  set.add(listener);
+  sessionListeners.set(key, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0 && sessionListeners.get(key) === set) {
+      sessionListeners.delete(key);
+    }
+  };
+}
+
+function notifySessionListeners(sessionId: string): void {
+  const key = sessionId.trim();
+  if (key === '') {
+    return;
+  }
+  for (const listener of sessionListeners.get(key) ?? []) {
+    listener();
+  }
+}
+
 /** Drop one turn's memo, or every turn of a session when `userMessageId` is omitted. */
 export function invalidateTurnChanges(sessionId: string, userMessageId?: string): void {
   const prefix = `${sessionId}:`;
   if (userMessageId !== undefined) {
     cache.invalidate(`${prefix}${userMessageId}`);
+    notifySessionListeners(sessionId);
     return;
   }
   cache.invalidateMatching((key) => key.startsWith(prefix));
+  notifySessionListeners(sessionId);
 }
 
 /**

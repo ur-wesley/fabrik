@@ -1,3 +1,4 @@
+/* oxlint-disable eslint(max-lines) -- work-summary owns turn/step summaries, durations, and fold labels in one cohesive module. */
 import type { StreamWorkStep } from './stream-coalescer';
 import { cleanPreviewLine } from './stream-live-status';
 
@@ -456,4 +457,76 @@ export function collectStepTimestamps(steps: readonly StreamWorkStep[]): {
   };
   visit(steps);
   return { startedAt, endedAt };
+}
+
+/** Formats a tool duration in ms as `142ms` or `1.4s`. */
+export function formatStepDuration(durationMs: number): string | undefined {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return undefined;
+  }
+  if (durationMs < 1000) {
+    return `${Math.round(durationMs)}ms`;
+  }
+  const seconds = durationMs / 1000;
+  if (seconds < 10) {
+    return `${(Math.round(seconds * 10) / 10).toFixed(1)}s`;
+  }
+  return `${Math.round(seconds)}s`;
+}
+
+interface TurnWorkPart {
+  readonly kind: string;
+  readonly steps?: readonly StreamWorkStep[];
+}
+
+function collectTurnWorkStats(parts: readonly TurnWorkPart[]): {
+  readonly edits: number;
+  readonly adds: number;
+  readonly dels: number;
+  readonly cmds: number;
+} {
+  let edits = 0;
+  let adds = 0;
+  let dels = 0;
+  let cmds = 0;
+  const visit = (steps: readonly StreamWorkStep[]): void => {
+    for (const step of steps) {
+      if (step.edit !== undefined) {
+        edits += 1;
+        adds += step.edit.adds ?? 0;
+        dels += step.edit.dels ?? 0;
+      } else if (step.exec !== undefined) {
+        cmds += 1;
+      }
+      if (step.children.length > 0) {
+        visit(step.children);
+      }
+    }
+  };
+  for (const part of parts) {
+    if (part.kind === 'step_group' && part.steps !== undefined) visit(part.steps);
+  }
+  return { edits, adds, dels, cmds };
+}
+
+/** Rich collapsed-turn fold label, e.g. `Worked for 12s · 3 edits (+42 −9), 2 cmds`. */
+export function summarizeTurnWorkParts(
+  parts: readonly TurnWorkPart[],
+  startedAt: string | undefined,
+  endedAt: string | undefined,
+): string {
+  const base = formatWorkedDuration(startedAt, endedAt);
+  const stats = collectTurnWorkStats(parts);
+  const segments: string[] = [];
+  if (stats.edits > 0) {
+    const withCounts = stats.adds > 0 || stats.dels > 0 ? ` (+${stats.adds} −${stats.dels})` : '';
+    segments.push(`${stats.edits} ${stats.edits === 1 ? 'edit' : 'edits'}${withCounts}`);
+  }
+  if (stats.cmds > 0) {
+    segments.push(`${stats.cmds} ${stats.cmds === 1 ? 'cmd' : 'cmds'}`);
+  }
+  if (segments.length === 0) {
+    return base;
+  }
+  return `${base} · ${segments.join(', ')}`;
 }

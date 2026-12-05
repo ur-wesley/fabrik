@@ -5,7 +5,9 @@ import {
   invokeTask,
   type MachineSnapshot,
 } from '../../lib/decision-machine';
+import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import {
   Dialog,
   DialogBody,
@@ -184,6 +186,69 @@ export function TurnChangesCard(props: TurnChangesCardProps): JSX.Element {
             </Button>
           </div>
         </div>
+        <Show
+          when={files().length <= 5}
+          fallback={
+            <CollapsibleRoot>
+              <CollapsibleTrigger
+                class={cn(
+                  'group flex w-full cursor-pointer items-center gap-1.5 rounded-control text-left text-code text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                )}
+              >
+                <span class={cn('font-medium')}>Show files</span>
+                <span
+                  class={cn(
+                    'i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180',
+                  )}
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent class={cn('stream-collapsible-content pt-1')}>
+                <ul class={cn('flex flex-col gap-1')}>
+                  <For each={files()}>
+                    {(file) => (
+                      <li class={cn('flex items-center gap-2 text-code')}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class={cn('h-auto min-w-0 flex-1 justify-start px-1 py-0.5 font-mono')}
+                          onClick={() => props.onReview(props.userMessageId)}
+                        >
+                          <span class={cn('truncate')} title={file.path}>
+                            {file.path}
+                          </span>
+                        </Button>
+                        <span class={cn('shrink-0 tabular-nums text-success')}>+{file.adds}</span>
+                        <span class={cn('shrink-0 tabular-nums text-danger')}>−{file.dels}</span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </CollapsibleContent>
+            </CollapsibleRoot>
+          }
+        >
+          <ul class={cn('flex flex-col gap-1')}>
+            <For each={files()}>
+              {(file) => (
+                <li class={cn('flex items-center gap-2 text-code')}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class={cn('h-auto min-w-0 flex-1 justify-start px-1 py-0.5 font-mono')}
+                    onClick={() => props.onReview(props.userMessageId)}
+                  >
+                    <span class={cn('truncate')} title={file.path}>
+                      {file.path}
+                    </span>
+                  </Button>
+                  <span class={cn('shrink-0 tabular-nums text-success')}>+{file.adds}</span>
+                  <span class={cn('shrink-0 tabular-nums text-danger')}>−{file.dels}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
       </div>
       <Dialog open={confirmOpen()} onOpenChange={setConfirmOpen}>
         <DialogContent size="sm">

@@ -1,5 +1,6 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
 import { parseStepBody } from '../stream-live-status';
+import { formatStepDuration } from '../work-summary';
 import {
   isRunningStatus,
   trimmed,
@@ -145,11 +146,9 @@ function findMatchingOpen(
     if (step === undefined) {
       continue;
     }
-    for (let j = step.children.length - 1; j >= 0; j -= 1) {
-      const child = step.children[j];
-      if (child !== undefined && isRunningStatus(child.status) && matches(child)) {
-        return child;
-      }
+    const found = findMatchingOpen(step.children, matches);
+    if (found !== null) {
+      return found;
     }
   }
   return null;
@@ -171,18 +170,55 @@ export function findParentSubagent(
   steps: readonly MutableStep[],
   taskId: string,
   agent: string,
+  parentTaskId?: string,
 ): MutableStep | null {
+  const needle = trimmed(parentTaskId ?? taskId);
+  if (needle !== '') {
+    const found = findStepByTaskIdRecursive(steps, needle);
+    if (found !== null) {
+      return found;
+    }
+  }
   const agentLower = trimmed(agent).toLowerCase();
+  if (agentLower === '') {
+    return null;
+  }
+  const flat: MutableStep[] = [];
+  const collect = (list: readonly MutableStep[]): void => {
+    for (const step of list) {
+      flat.push(step);
+      if (step.children.length > 0) {
+        collect(step.children);
+      }
+    }
+  };
+  collect(steps);
+  for (let i = flat.length - 1; i >= 0; i -= 1) {
+    const step = flat[i];
+    if (step !== undefined && trimmed(step.agent).toLowerCase() === agentLower) {
+      return step;
+    }
+  }
+  return null;
+}
+
+function findStepByTaskIdRecursive(
+  steps: readonly MutableStep[],
+  needle: string,
+): MutableStep | null {
   for (let i = steps.length - 1; i >= 0; i -= 1) {
     const step = steps[i];
-    if (step === undefined || step.stepKind !== 'subagent') {
+    if (step === undefined) {
       continue;
     }
-    if (taskId !== '' && matchesTaskId(step.taskId, taskId)) {
+    if (trimmed(step.taskId) === needle) {
       return step;
     }
-    if (agentLower !== '' && trimmed(step.agent).toLowerCase() === agentLower) {
-      return step;
+    if (step.children.length > 0) {
+      const found = findStepByTaskIdRecursive(step.children, needle);
+      if (found !== null) {
+        return found;
+      }
     }
   }
   return null;
@@ -194,18 +230,27 @@ export function freezeStep(step: MutableStep): StreamWorkStep {
     frozenChildren.push(freezeStep(child));
   }
   const parsed = parseStepBody(step.stepKind, step.label, step.body);
+  const duration =
+    parsed.duration ??
+    (step.durationMs !== undefined ? formatStepDuration(step.durationMs) : undefined);
   return {
     id: step.id,
     stepKind: step.stepKind,
     label: step.label,
     body: step.body,
     preview: parsed.preview,
-    duration: parsed.duration,
+    ...(duration !== undefined ? { duration } : {}),
+    ...(step.durationMs !== undefined ? { durationMs: step.durationMs } : {}),
     inputSummary: parsed.inputSummary,
     outputBody: parsed.outputBody,
     tool: step.tool,
+    toolKind: step.toolKind,
+    parentTaskId: step.parentTaskId,
     agent: step.agent,
     taskId: step.taskId,
+    edit: step.edit,
+    exec: step.exec,
+    locations: step.locations,
     status: step.status,
     timestamp: step.timestamp,
     role: step.role,
@@ -229,6 +274,12 @@ export function toMutableStep(event: AgentStreamEvent, status: string): MutableS
     label: (event.label ?? event.kind).trim() === '' ? event.kind : (event.label ?? event.kind),
     body: event.body,
     tool: event.tool,
+    toolKind: event.toolKind,
+    parentTaskId: event.parentTaskId,
+    durationMs: event.durationMs,
+    edit: event.edit,
+    exec: event.exec,
+    locations: event.locations,
     agent: event.agent,
     taskId: event.taskId,
     status,
@@ -248,6 +299,35 @@ export function mergeIntoStep(
   target.body = combineBodies(target.body, incoming.body);
   if (trimmed(target.tool) === '' && trimmed(incoming.tool) !== '') {
     target.tool = incoming.tool;
+  }
+  if (trimmed(target.toolKind) === '' && trimmed(incoming.toolKind) !== '') {
+    target.toolKind = incoming.toolKind;
+  }
+  if (trimmed(target.parentTaskId) === '' && trimmed(incoming.parentTaskId) !== '') {
+    target.parentTaskId = incoming.parentTaskId;
+  }
+  if (target.durationMs === undefined && incoming.durationMs !== undefined) {
+    target.durationMs = incoming.durationMs;
+  } else if (incoming.durationMs !== undefined) {
+    target.durationMs = incoming.durationMs;
+  }
+  if (incoming.edit !== undefined) {
+    target.edit = incoming.edit;
+  }
+  if (incoming.exec !== undefined) {
+    if (target.exec !== undefined) {
+      target.exec = {
+        ...target.exec,
+        ...incoming.exec,
+        command: incoming.exec.command ?? target.exec.command,
+        cwd: incoming.exec.cwd ?? target.exec.cwd,
+      };
+    } else {
+      target.exec = incoming.exec;
+    }
+  }
+  if (incoming.locations !== undefined && incoming.locations.length > 0) {
+    target.locations = incoming.locations;
   }
   if (trimmed(target.agent) === '' && trimmed(incoming.agent) !== '') {
     target.agent = incoming.agent;

@@ -11,6 +11,9 @@ import { RichMarkdown } from '../markdown';
 import { extractMCPAppResourceRef } from '../markdown/mcp-app-protocol';
 import { McpAppResourceBlock } from '../markdown/mcp-app-resource-block';
 import { isRunningStatus, type StreamWorkStep } from './stream-coalescer';
+import { InlineEditStepView } from './inline-edit-step';
+import { InlineExecStepView } from './inline-exec-step';
+import { InlineReadSearchStepView } from './inline-read-search-step';
 import { extractToolStepPath } from './stream-step-path';
 import { parseMCPToolIdentity, workStepDisplayLabel, workStepIconClass } from './work-summary';
 
@@ -107,6 +110,12 @@ export function SplitStepLabel(props: {
 }
 
 export function stepHasExpandableBody(step: StreamWorkStep): boolean {
+  if (step.edit !== undefined || step.exec !== undefined) {
+    return true;
+  }
+  if (step.locations !== undefined && step.locations.length > 0) {
+    return step.outputBody.trim() !== '' || step.body.trim() !== '';
+  }
   if (step.stepKind === 'thinking') {
     return step.body.trim() !== '';
   }
@@ -334,7 +343,14 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
   const hasOutput = (): boolean => outputText().trim() !== '';
   return (
     <>
-      <SubagentChildren step={props.step} streaming={props.streaming} />
+      <SubagentChildren
+        step={props.step}
+        streaming={props.streaming}
+        actionsDisabled={props.actionsDisabled}
+        chatActionsDisabled={props.chatActionsDisabled}
+        disabledMcpServers={props.disabledMcpServers}
+        onWidgetChatAction={props.onWidgetChatAction}
+      />
       <Show when={hasOutput()}>
         <CollapsibleRoot defaultOpen={status() === 'running'}>
           <FastTip label="Expand details" triggerClass="block w-full min-w-0">
@@ -368,6 +384,8 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
                 source={outputText()}
                 streaming={props.streaming}
                 actionsDisabled={props.actionsDisabled}
+                chatActionsDisabled={props.chatActionsDisabled}
+                disabledMcpServers={props.disabledMcpServers}
                 onWidgetChatAction={props.onWidgetChatAction}
               />
             </div>
@@ -450,21 +468,36 @@ export function StepRow(props: StepViewProps): JSX.Element {
           onWidgetChatAction={props.onWidgetChatAction}
         />
       </Show>
-      <Show
-        when={
-          props.step.stepKind === 'tool' ||
-          props.step.stepKind === 'thinking' ||
-          props.step.stepKind === 'activity'
-        }
-      >
-        <UniformWorkStepView
-          step={props.step}
-          streaming={props.streaming}
-          actionsDisabled={props.actionsDisabled}
-          chatActionsDisabled={props.chatActionsDisabled}
-          disabledMcpServers={props.disabledMcpServers}
-          onWidgetChatAction={props.onWidgetChatAction}
-        />
+      <Show when={props.step.stepKind !== 'subagent' && props.step.stepKind !== 'error'}>
+        <Show
+          when={props.step.edit !== undefined}
+          fallback={
+            <Show
+              when={props.step.exec !== undefined}
+              fallback={
+                <Show
+                  when={props.step.locations !== undefined && props.step.locations.length > 0}
+                  fallback={
+                    <UniformWorkStepView
+                      step={props.step}
+                      streaming={props.streaming}
+                      actionsDisabled={props.actionsDisabled}
+                      chatActionsDisabled={props.chatActionsDisabled}
+                      disabledMcpServers={props.disabledMcpServers}
+                      onWidgetChatAction={props.onWidgetChatAction}
+                    />
+                  }
+                >
+                  <InlineReadSearchStepView step={props.step} streaming={props.streaming} />
+                </Show>
+              }
+            >
+              <InlineExecStepView step={props.step} streaming={props.streaming} />
+            </Show>
+          }
+        >
+          <InlineEditStepView step={props.step} streaming={props.streaming} />
+        </Show>
       </Show>
       <Show when={props.step.stepKind === 'error'}>
         <ErrorStepView step={props.step} streaming={props.streaming} />

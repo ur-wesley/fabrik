@@ -11,6 +11,9 @@ import { useAppContext } from '../../context/app-context';
 import { createSmoothScrollController } from './smooth-auto-scroll';
 import type { StreamStepGroup, StreamWorkStep } from './stream-coalescer';
 import { isBarePlaceholderStep } from './stream-coalescer/group-summary';
+import { InlineEditStepView } from './inline-edit-step';
+import { InlineExecStepView } from './inline-exec-step';
+import { InlineReadSearchStepView } from './inline-read-search-step';
 import {
   LivePulseDot,
   SplitStepLabel,
@@ -447,13 +450,40 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                   >
                     {(only) => (
                       <div class={cn('ml-3.5 border-l border-line/70 py-1 pl-3')}>
-                        <pre
-                          class={cn(
-                            'max-h-52 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
-                          )}
+                        <Show
+                          when={only().edit !== undefined}
+                          fallback={
+                            <Show
+                              when={only().exec !== undefined}
+                              fallback={
+                                <Show
+                                  when={
+                                    only().locations !== undefined &&
+                                    (only().locations ?? []).length > 0
+                                  }
+                                  fallback={
+                                    <pre
+                                      class={cn(
+                                        'max-h-52 overflow-auto rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                                      )}
+                                    >
+                                      {only().outputBody !== '' ? only().outputBody : only().body}
+                                    </pre>
+                                  }
+                                >
+                                  <InlineReadSearchStepView
+                                    step={only()}
+                                    streaming={props.streaming}
+                                  />
+                                </Show>
+                              }
+                            >
+                              <InlineExecStepView step={only()} streaming={props.streaming} />
+                            </Show>
+                          }
                         >
-                          {only().outputBody !== '' ? only().outputBody : only().body}
-                        </pre>
+                          <InlineEditStepView step={only()} streaming={props.streaming} />
+                        </Show>
                         <Show when={extractMCPAppResourceRef(only())}>
                           {(appRef) => (
                             <div class="mt-1.5">

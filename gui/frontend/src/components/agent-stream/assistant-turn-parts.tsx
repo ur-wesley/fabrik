@@ -14,7 +14,7 @@ import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
 import { TurnArtifactsCard } from './turn-artifacts-card';
 import { TurnChangesCard } from './turn-changes-card';
 import type { TurnActions } from './turn-actions';
-import { formatElapsedBetween, formatWorkedDuration } from './work-summary';
+import { formatElapsedBetween, summarizeTurnWorkParts } from './work-summary';
 
 export function CopyMessageButton(props: {
   readonly body: string;
@@ -295,6 +295,16 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                 </span>
               </div>
             </Show>
+            <Show when={!isStepGroup(part) && part.kind === 'compaction'}>
+              <div class={cn('flex items-center gap-2 py-1 text-muted')} role="separator">
+                <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+                <span class={cn('i-mdi-compress size-3.5 shrink-0')} aria-hidden="true" />
+                <span class={cn('shrink-0 text-meta')}>
+                  {isStepGroup(part) ? '' : part.label || 'Context compacted'}
+                </span>
+                <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+              </div>
+            </Show>
           </>
         )}
       </For>
@@ -386,7 +396,7 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
   });
 
   const workFoldLabel = (): string =>
-    formatWorkedDuration(props.turn.startedAt, props.turn.endedAt);
+    summarizeTurnWorkParts(props.turn.parts, props.turn.startedAt, props.turn.endedAt);
   const rowProps = (): Omit<AssistantTurnPartRowsProps, 'parts' | 'forceOpenGroups'> => ({
     provider: props.provider,
     streaming: props.streaming,

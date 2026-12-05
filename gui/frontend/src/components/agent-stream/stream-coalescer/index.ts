@@ -72,7 +72,12 @@ function handleThinkingEvent(event: AgentStreamEvent, state: CoalesceState): voi
   }
   const hasExplicitStatus = trimmed(event.status) !== '';
   const status = hasExplicitStatus ? (event.status ?? 'done') : 'done';
-  const parent = findParentSubagent(state.work, trimmed(event.taskId), trimmed(event.agent));
+  const parent = findParentSubagent(
+    state.work,
+    trimmed(event.taskId),
+    trimmed(event.agent),
+    trimmed(event.parentTaskId ?? ''),
+  );
   if (parent !== null) {
     const lastChild = parent.children[parent.children.length - 1];
     if (lastChild !== undefined && lastChild.stepKind === 'thinking') {
@@ -114,7 +119,7 @@ function handleToolStartEvent(event: AgentStreamEvent, state: CoalesceState): vo
   const agent = trimmed(event.agent);
   const isLauncher = isSubagentToolName(event.tool) || (agent !== '' && trimmed(event.tool) === '');
   if (!isLauncher) {
-    const parent = findParentSubagent(state.work, taskId, agent);
+    const parent = findParentSubagent(state.work, taskId, agent, trimmed(event.parentTaskId ?? ''));
     if (parent !== null) {
       const child = toMutableStep(event, nextStatus);
       child.stepKind = 'tool';
@@ -144,7 +149,7 @@ function handleToolEndOrErrorEvent(event: AgentStreamEvent, state: CoalesceState
   const agent = trimmed(event.agent);
   const isLauncher = isSubagentToolName(event.tool) || (agent !== '' && tool === '');
   if (!isLauncher) {
-    const parent = findParentSubagent(state.work, taskId, agent);
+    const parent = findParentSubagent(state.work, taskId, agent, trimmed(event.parentTaskId ?? ''));
     if (parent !== null) {
       const child = toMutableStep(event, resolvedStatus);
       child.stepKind = event.kind === 'error' ? 'error' : 'tool';
@@ -177,6 +182,12 @@ function handleActivityEvent(event: AgentStreamEvent, state: CoalesceState): voi
     label: activityLabel(event.label, event.body),
     body: event.body,
     tool: event.tool,
+    toolKind: event.toolKind,
+    parentTaskId: event.parentTaskId,
+    durationMs: event.durationMs,
+    edit: event.edit,
+    exec: event.exec,
+    locations: event.locations,
     agent: event.agent,
     taskId: event.taskId,
     status: trimmed(event.status) !== '' ? (event.status ?? 'activity') : 'activity',
@@ -184,7 +195,12 @@ function handleActivityEvent(event: AgentStreamEvent, state: CoalesceState): voi
     role: event.role,
     children: [],
   };
-  const parent = findParentSubagent(state.work, trimmed(event.taskId), trimmed(event.agent));
+  const parent = findParentSubagent(
+    state.work,
+    trimmed(event.taskId),
+    trimmed(event.agent),
+    trimmed(event.parentTaskId ?? ''),
+  );
   if (parent !== null) {
     parent.children.push(step);
     return;
@@ -230,6 +246,14 @@ export function coalesceStreamItems(
   };
 
   for (const event of events) {
+    if (event.kind === 'todos' || event.kind === 'focus') {
+      continue;
+    }
+    if (event.kind === 'compaction') {
+      flush();
+      state.out.push(event);
+      continue;
+    }
     if (isUserEvent(event) || event.kind === 'text' || event.kind === 'patch') {
       flush();
       state.out.push(event);
