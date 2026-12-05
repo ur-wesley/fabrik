@@ -61,17 +61,17 @@ export interface FlowConcurrency {
  * PresetDefinition is a portable workflow blueprint (nodes + edges).
  */
 export interface PresetDefinition {
+    "env"?: { [_ in string]?: string } | null;
+    "concurrency"?: FlowConcurrency | null;
     "id": string;
     "slug": string;
     "title": string;
     "description": string;
     "category"?: string;
-    "enabled"?: boolean;
-    "env"?: { [_ in string]?: string } | null;
-    "concurrency"?: FlowConcurrency | null;
-    "timeout_sec"?: number;
     "nodes": PresetNode[] | null;
     "edges": PresetEdge[] | null;
+    "timeout_sec"?: number;
+    "enabled"?: boolean;
 }
 
 export interface PresetEdge {
@@ -83,17 +83,17 @@ export interface PresetEdge {
 }
 
 export interface PresetNode {
-    "id": string;
-    "kind": string;
-    "title": string;
-    "description"?: string;
     "position": { [_ in string]?: number } | null;
-    "config"?: { [_ in string]?: any } | null;
-    "provider"?: string;
-    "skills"?: string[] | null;
-    "if"?: string;
     "env"?: { [_ in string]?: string } | null;
+    "config"?: { [_ in string]?: any } | null;
+    "description"?: string;
+    "id": string;
+    "title": string;
+    "provider"?: string;
+    "if"?: string;
+    "kind": string;
     "working_directory"?: string;
+    "skills"?: string[] | null;
     "timeout_sec"?: number;
     "continue_on_error"?: boolean;
 }

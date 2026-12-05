@@ -5,25 +5,25 @@
  * GlobalSyncResult is the outcome of one Tier 2 pull/push/sync.
  */
 export interface GlobalSyncResult {
-    "pulled": boolean;
-    "pushed": boolean;
-    "committed": boolean;
     "imported": string[] | null;
     "exported": string[] | null;
     "observations": number;
     "canvas": number;
     "flows": number;
+    "pulled": boolean;
+    "pushed": boolean;
+    "committed": boolean;
 }
 
 /**
  * GlobalSyncStatus describes the Tier 2 personal sync repo.
  */
 export interface GlobalSyncStatusInfo {
-    "enabled": boolean;
     "dir": string;
     "remote": string;
     "branch": string;
     "include": string[] | null;
+    "enabled": boolean;
     "repo_exists": boolean;
     "dirty": boolean;
 }
@@ -61,11 +61,11 @@ export interface RepoSyncResult {
     "remote": string;
     "branch": string;
     "mode": string;
+    "export": RepoExportResult;
+    "import": RepoImportResult;
     "pulled": boolean;
     "pushed": boolean;
     "committed": boolean;
-    "import": RepoImportResult;
-    "export": RepoExportResult;
 }
 
 /**
@@ -77,8 +77,8 @@ export interface RepoSyncStatus {
     "branch": string;
     "mode": string;
     "sync_branch"?: string;
-    "has_remote": boolean;
-    "dirty": boolean;
     "worktree"?: string;
     "enabled": string[] | null;
+    "has_remote": boolean;
+    "dirty": boolean;
 }

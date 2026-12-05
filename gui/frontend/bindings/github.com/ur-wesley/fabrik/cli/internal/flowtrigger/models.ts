@@ -14,9 +14,9 @@ export interface ArmedTriggerInfo {
 
 export interface GitHookEntry {
     "event": string;
+    "workflows"?: string[] | null;
     "installed": boolean;
     "blocking": boolean;
-    "workflows"?: string[] | null;
 }
 
 export interface GitHooksStatus {
@@ -27,11 +27,11 @@ export interface GitHooksStatus {
 }
 
 export interface TriggerStatus {
-    "running": boolean;
     "host": string;
-    "port": number;
     "webhook_base_url"?: string;
-    "armed_count": number;
     "armed_triggers": ArmedTriggerInfo[] | null;
     "git_hooks": GitHooksStatus;
+    "port": number;
+    "armed_count": number;
+    "running": boolean;
 }

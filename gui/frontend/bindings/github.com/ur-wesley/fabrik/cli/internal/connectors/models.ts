@@ -19,12 +19,12 @@ export interface DiscoveredServer {
 }
 
 export interface MCPContent {
+    "resource"?: MCPResourceContent | null;
     "type": string;
     "text"?: string;
     "mime_type"?: string;
     "data"?: string;
     "uri"?: string;
-    "resource"?: MCPResourceContent | null;
 }
 
 export interface MCPResourceContent {

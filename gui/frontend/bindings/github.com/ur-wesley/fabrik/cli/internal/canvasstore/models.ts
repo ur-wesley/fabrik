@@ -134,20 +134,20 @@ export interface CanvasConfigPublic {
  * UpdatedAt without blanking fields the caller omitted.
  */
 export interface ChatArtifact {
-    "id": string;
-    "session_id": string;
+    "path": string;
+    "created_at": string;
     "message_id": string;
     "kind": string;
     "title": string;
     "summary": string;
-    "path": string;
-    "abs_path": string;
     "scope": string;
+    "id": string;
+    "session_id": string;
     "mime_type": string;
-    "request_feedback": boolean;
-    "revision": number;
-    "created_at": string;
     "updated_at": string;
+    "abs_path": string;
+    "revision": number;
+    "request_feedback": boolean;
 }
 
 /**
@@ -172,8 +172,8 @@ export interface ChatQueueItem {
     "session_id": string;
     "body": string;
     "attachments_json": string;
-    "position": number;
     "created_at": string;
+    "position": number;
 }
 
 /**
@@ -633,17 +633,17 @@ export interface ThoughtInput {
 }
 
 export interface Workflow {
-    "id": string;
     "project_id"?: string | null;
+    "id": string;
     "slug": string;
     "title": string;
     "description": string;
     "scope": string;
     "yaml_path": string;
     "definition_json": string;
-    "enabled": boolean;
     "created_at": string;
     "updated_at": string;
+    "enabled": boolean;
 }
 
 export interface WorkflowRun {

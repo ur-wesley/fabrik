@@ -326,6 +326,8 @@ export interface FlowGateInput {
 export type FlowPresetDefinition = flowcatalog$0.PresetDefinition;
 
 export interface FlowStartInput {
+    "inputs"?: { [_ in string]?: any } | null;
+    "trigger_payload"?: { [_ in string]?: any } | null;
     "workflow_id": string;
     "slug": string;
     "project_id": string;
@@ -335,8 +337,6 @@ export interface FlowStartInput {
     "trigger_kind"?: string;
     "trigger_node_id"?: string;
     "trigger_ref"?: string;
-    "inputs"?: { [_ in string]?: any } | null;
-    "trigger_payload"?: { [_ in string]?: any } | null;
     "depth"?: number;
     "sync"?: boolean;
     "dry_run"?: boolean;
@@ -392,10 +392,10 @@ export interface MCPHostRegistration {
     "app": string;
     "label": string;
     "config_path": string;
-    "registered": boolean;
     "command"?: string;
     "scope": string;
     "error"?: string;
+    "registered": boolean;
 }
 
 export type MCPResourceContent = connectors$0.MCPResourceContent;
@@ -782,10 +782,10 @@ export interface WikiBuildSnapshot {
     "stage": string;
     "current_slug": string;
     "current_title": string;
-    "total_pages": number;
-    "completed_pages": number;
     "started_at": string;
     "pages": WikiBuildPageSnapshot[] | null;
+    "total_pages": number;
+    "completed_pages": number;
 }
 
 export type WikiManifest = wiki$0.Manifest;

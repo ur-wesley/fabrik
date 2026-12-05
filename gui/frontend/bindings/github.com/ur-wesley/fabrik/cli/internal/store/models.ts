@@ -5,22 +5,22 @@
  * ProjectConfig is the full .fabrik/config.toml document.
  */
 export interface ProjectConfig {
-    "sync": SyncConfig;
-    "wiki": WikiConfig;
-    "session": SessionConfig;
     "project": ProjectSettings;
+    "wiki": WikiConfig;
+    "sync": SyncConfig;
+    "session": SessionConfig;
 }
 
 /**
  * ProjectSettings is the human-editable [project] section.
  */
 export interface ProjectSettings {
+    "models"?: { [_ in string]?: string } | null;
+    "tools"?: { [_ in string]?: any } | null;
     "agent"?: string;
     "apps"?: string[] | null;
     "skills"?: string[] | null;
     "subagents"?: string[] | null;
-    "models"?: { [_ in string]?: string } | null;
-    "tools"?: { [_ in string]?: any } | null;
 }
 
 /**
@@ -38,20 +38,20 @@ export interface SessionConfig {
  * synced. Do not add a quickreach/quick_reach field to this struct.
  */
 export interface SyncConfig {
+    "branch"?: string;
     "issues": boolean;
     "memory": boolean;
     "canvas": boolean;
     "auto_import": boolean;
     "auto_export": boolean;
-    "branch"?: string;
 }
 
 /**
  * WikiConfig controls code-wiki generation for a project.
  */
 export interface WikiConfig {
+    "site"?: boolean | null;
     "dir"?: string;
     "mode"?: string;
-    "site"?: boolean | null;
     "root_llms_txt": boolean;
 }
