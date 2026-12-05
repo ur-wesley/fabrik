@@ -109,6 +109,8 @@ func probeProviderModels(
 		prov = canvasacp.NewAntigravityAdapterWithOptions(nil, opts)
 	case canvasacp.ProviderClaude:
 		prov = canvasacp.NewClaudeAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderACP:
+		prov = canvasacp.NewStdioACPAdapter(opts)
 	case canvasacp.ProviderOpenCode:
 		prov = canvasacp.NewOpenCodeAdapterWithOptions(nil, opts)
 	default:
@@ -135,6 +137,8 @@ func fallbackModelsFor(provider canvasacp.Provider) []ModelInfo {
 		return append([]ModelInfo(nil), canvasacp.DefaultAntigravityModels...)
 	case canvasacp.ProviderClaude:
 		return append([]ModelInfo(nil), canvasacp.DefaultClaudeModels...)
+	case canvasacp.ProviderACP:
+		return append([]ModelInfo(nil), canvasacp.DefaultACPModels...)
 	case canvasacp.ProviderOpenCode:
 		return append([]ModelInfo(nil), canvasacp.DefaultOpenCodeModels...)
 	default:

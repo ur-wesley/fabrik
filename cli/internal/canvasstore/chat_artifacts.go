@@ -233,6 +233,6 @@ func DeleteChatArtifactsForSession(ctx context.Context, sessionID string) error 
 	}
 	defer releaseDB(db)
 
-	_, err = db.ExecContext(ctx, `DELETE FROM canvas_chat_artifacts WHERE session_id = ?`, sessionID)
+	_, err = execWrite(ctx, db, `DELETE FROM canvas_chat_artifacts WHERE session_id = ?`, sessionID)
 	return err
 }

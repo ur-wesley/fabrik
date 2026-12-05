@@ -63,7 +63,7 @@ type ACPConfig struct {
 	TimeoutSeconds    int                          `json:"timeout_seconds"`
 }
 
-// ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude).
+// ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude | acp).
 type ACPProviderConfig struct {
 	Env             map[string]string `json:"env"`
 	BinaryPath      string            `json:"binary_path"`
@@ -282,6 +282,19 @@ func DefaultCanvasConfig() CanvasConfig {
 				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),
 				ACPProviderAntigravity: defaultProviderConfig("agy"),
 				ACPProviderClaude:      defaultProviderConfig("claude"),
+				ACPProviderACP: {
+					Enabled:         false,
+					BinaryPath:      "",
+					DefaultModel:    "default",
+					ThinkingEnabled: true,
+					ThinkingLevel:   "auto",
+					TitleEnabled:    true,
+					ModelAccess:     "all",
+					DisabledModels:  []string{},
+					EnabledModels:   []string{},
+					Env:             map[string]string{},
+					ExtraArgs:       []string{},
+				},
 			},
 		},
 		Build: BuildOrchestrationConfig{

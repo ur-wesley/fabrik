@@ -87,7 +87,7 @@ func CreateBranch(ctx context.Context, boardID, name, parentBranchID, status str
 		return Branch{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_branches (id, board_id, parent_branch_id, name, status, commit_rationale, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
 		id, boardID, parent, strings.TrimSpace(name), st, ts, ts); err != nil {
@@ -169,7 +169,7 @@ func UpdateBranch(ctx context.Context, id, name, status, commitRationale string)
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_branches SET name = ?, status = ?, commit_rationale = ?, updated_at = ?
 		WHERE id = ?`,
 		strings.TrimSpace(name), st, commitRationale, nowRFC3339(), id)
@@ -207,7 +207,7 @@ func DeleteBranch(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_branches WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_branches WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

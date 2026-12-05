@@ -326,7 +326,7 @@ func SetChatQueuePaused(ctx context.Context, sessionID string, paused bool) erro
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx,
+	res, err := execWrite(ctx, db,
 		`UPDATE canvas_acp_sessions SET queue_paused = ? WHERE id = ?`, boolToInt(paused), sessionID)
 	if err != nil {
 		return err
@@ -351,7 +351,7 @@ func PauseSessionsWithQueuedItems(ctx context.Context) (int, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET queue_paused = 1
 		WHERE queue_paused = 0 AND id IN (SELECT DISTINCT session_id FROM canvas_chat_queue)`)
 	if err != nil {

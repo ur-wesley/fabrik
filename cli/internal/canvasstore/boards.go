@@ -53,7 +53,7 @@ func CreateBoard(ctx context.Context, projectID, title string) (Board, error) {
 		return Board{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_boards (id, project_id, title, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)`, id, projectID, strings.TrimSpace(title), ts, ts); err != nil {
 		return Board{}, err
@@ -125,7 +125,7 @@ func RenameBoard(ctx context.Context, id, title string) (Board, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_boards SET title = ?, updated_at = ? WHERE id = ?`,
 		strings.TrimSpace(title), nowRFC3339(), id)
 	if err != nil {
@@ -153,7 +153,7 @@ func TouchBoard(ctx context.Context, id string) (Board, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_boards SET updated_at = ? WHERE id = ?`, nowRFC3339(), id)
 	if err != nil {
 		return Board{}, err
@@ -180,7 +180,7 @@ func DeleteBoard(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_boards WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_boards WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

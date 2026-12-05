@@ -121,7 +121,7 @@ func SetChatCheckpointAfter(ctx context.Context, sessionID, userMessageID, after
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_chat_checkpoints SET after_sha = ?
 		WHERE session_id = ? AND user_message_id = ?`, afterSHA, sessionID, userMessageID)
 	if err != nil {

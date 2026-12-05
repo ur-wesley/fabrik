@@ -57,7 +57,7 @@ func SetWorkflowEnabled(ctx context.Context, id string, enabled bool) (Workflow,
 		return Workflow{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		UPDATE canvas_workflows
 		SET enabled = ?, definition_json = ?, updated_at = ?
 		WHERE id = ?`, boolToInt(enabled), defJSON, ts, wf.ID); err != nil {
@@ -127,7 +127,7 @@ func CreateWorkflowRunDetailed(ctx context.Context, in WorkflowRunCreateInput) (
 	if payloadJSON == "" {
 		payloadJSON = "{}"
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_workflow_runs
 			(id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status,
 			current_node_id, context_json, inputs_json, trigger_payload_json, started_at, created_at, updated_at)
@@ -163,7 +163,7 @@ func RecordTriggerEvent(ctx context.Context, ev WorkflowTriggerEvent) (WorkflowT
 	if strings.TrimSpace(ev.WorkflowID) != "" {
 		wfID = sql.NullString{String: strings.TrimSpace(ev.WorkflowID), Valid: true}
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_workflow_trigger_events
 			(id, workflow_id, workflow_slug, repo_path, trigger_kind, event_name, outcome,
 				reason, run_id, payload_json, created_at)

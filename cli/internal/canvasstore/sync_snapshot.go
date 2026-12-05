@@ -204,7 +204,7 @@ func SetCanvasSyncHash(ctx context.Context, sourceKey, sha256Hex string) error {
 		return err
 	}
 	defer releaseDB(db)
-	_, err = db.ExecContext(ctx, `
+	_, err = execWrite(ctx, db, `
 		INSERT INTO canvas_sync_state (source_key, sha256, imported_at) VALUES (?, ?, ?)
 		ON CONFLICT(source_key) DO UPDATE SET
 		  sha256 = excluded.sha256, imported_at = excluded.imported_at`,

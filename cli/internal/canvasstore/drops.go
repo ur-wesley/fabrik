@@ -137,7 +137,7 @@ func CreateDropItem(ctx context.Context, projectID string, in DropItemInput) (Dr
 	}
 	ts := nowRFC3339()
 	body := strings.TrimSpace(in.Body)
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_drop_items
 		  (id, project_id, board_id, body, kind, source, tags_json, status, target_thought_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -306,7 +306,7 @@ func DeleteDropItem(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_drop_items WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_drop_items WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

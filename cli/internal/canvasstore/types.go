@@ -57,6 +57,7 @@ const (
 	ACPProviderCursor      = "cursor"
 	ACPProviderAntigravity = "antigravity"
 	ACPProviderClaude      = "claude"
+	ACPProviderACP         = "acp"
 )
 
 // Default primary chat agent and directory access modes.
@@ -253,14 +254,14 @@ func NormalizeEdgeKind(kind string) (string, error) {
 	}
 }
 
-// NormalizeACPProvider lowercases/trims provider; opencode|cursor|antigravity|claude exist.
+// NormalizeACPProvider lowercases/trims provider; opencode|cursor|antigravity|claude|acp exist.
 func NormalizeACPProvider(provider string) (string, error) {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	switch p {
-	case ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude:
+	case ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude, ACPProviderACP:
 		return p, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude)", provider)
+		return "", fmt.Errorf("fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude|acp)", provider)
 	}
 }
 

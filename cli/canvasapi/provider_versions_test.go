@@ -136,7 +136,7 @@ func TestCheckProviderVersionsWithDeps(t *testing.T) {
 
 	items, err := checkProviderVersionsWithDeps(t.Context(), true, deps)
 	require.NoError(t, err)
-	require.Len(t, items, 4)
+	require.Len(t, items, 5)
 
 	byID := map[string]ProviderVersionInfo{}
 	for _, it := range items {
@@ -163,7 +163,7 @@ func TestCheckProviderVersionsWithDeps(t *testing.T) {
 	prevCalls := len(runner.calls)
 	cached, err := checkProviderVersionsWithDeps(t.Context(), false, deps)
 	require.NoError(t, err)
-	assert.Len(t, cached, 4)
+	assert.Len(t, cached, 5)
 	assert.Equal(t, prevCalls, len(runner.calls))
 }
 

@@ -50,10 +50,25 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
 	}
-	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude, ACPProviderACP} {
 		cur, ok := cfg.ACP.Providers[k]
 		if !ok {
-			cur = def.ACP.Providers[k]
+			if k == ACPProviderACP {
+				cur = ACPProviderConfig{
+					Enabled:         false,
+					DefaultModel:    "default",
+					ThinkingEnabled: true,
+					ThinkingLevel:   ThinkingAuto,
+					TitleEnabled:    true,
+					ModelAccess:     "all",
+					DisabledModels:  []string{},
+					EnabledModels:   []string{},
+					Env:             map[string]string{},
+					ExtraArgs:       []string{},
+				}
+			} else {
+				cur = def.ACP.Providers[k]
+			}
 		}
 		if strings.TrimSpace(cur.BinaryPath) == "" {
 			cur.BinaryPath = def.ACP.Providers[k].BinaryPath
@@ -319,7 +334,7 @@ func preserveLegacyProviders(providers map[string]json.RawMessage, cfg *CanvasCo
 	if providers == nil {
 		return
 	}
-	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude, ACPProviderACP} {
 		provRaw, ok := providers[k]
 		if !ok || len(provRaw) == 0 {
 			continue
@@ -380,7 +395,7 @@ func SaveCanvasConfig(ctx context.Context, in SaveCanvasConfigInput) (CanvasConf
 	}
 	defer releaseDB(db)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 INSERT INTO canvas_config (key, value_json, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
 		configKeyDefault, string(raw), now); err != nil {
@@ -396,7 +411,7 @@ func ResetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 		return CanvasConfig{}, err
 	}
 	defer releaseDB(db)
-	if _, err := db.ExecContext(ctx, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault); err != nil {
+	if _, err := execWrite(ctx, db, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault); err != nil {
 		return CanvasConfig{}, err
 	}
 	return DefaultCanvasConfig(), nil
@@ -418,6 +433,8 @@ func ACPProviderSettings(cfg CanvasConfig, provider string) (ACPProviderConfig, 
 			bin = "agy"
 		case ACPProviderClaude:
 			bin = "claude"
+		case ACPProviderACP:
+			bin = ""
 		default:
 			bin = "opencode"
 		}

@@ -110,7 +110,7 @@ func CreateThought(ctx context.Context, boardID string, in ThoughtInput) (Though
 		return Thought{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_thoughts
 		  (id, board_id, branch_id, kind, title, body, file_refs_json, meta_json, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -262,7 +262,7 @@ func UpdateThought(ctx context.Context, id string, in ThoughtInput) (Thought, er
 			return Thought{}, err
 		}
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		UPDATE canvas_thoughts
 		SET branch_id = ?, kind = ?, title = ?, body = ?,
 		    file_refs_json = ?, meta_json = ?, updated_at = ?
@@ -297,7 +297,7 @@ func MoveThoughtToBranch(ctx context.Context, id, branchID string) (Thought, err
 	if err != nil {
 		return Thought{}, err
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		UPDATE canvas_thoughts SET branch_id = ?, updated_at = ? WHERE id = ?`,
 		branch, nowRFC3339(), id); err != nil {
 		return Thought{}, err
@@ -321,7 +321,7 @@ func LinkThoughtIssue(ctx context.Context, id, issueID, issueRepo string) (Thoug
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_thoughts SET issue_id = ?, issue_repo = ?, updated_at = ? WHERE id = ?`,
 		strings.TrimSpace(issueID), nullIfEmpty(issueRepo), nowRFC3339(), id)
 	if err != nil {
@@ -349,7 +349,7 @@ func DeleteThought(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_thoughts WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_thoughts WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

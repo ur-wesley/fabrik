@@ -118,7 +118,7 @@ func CreateOutcome(ctx context.Context, boardID string, in OutcomeInput) (Outcom
 		return Outcome{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_outcomes
 		  (id, board_id, thought_id, session_id, summary, status, target_thought_id, mem_obs_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -248,7 +248,7 @@ func DeleteOutcome(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_outcomes WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_outcomes WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,9 @@ func ensureMigrated(ctx context.Context, path string) error {
 }
 
 // beginWriteTx serializes read-modify-write SQLite transactions in-process so
-// concurrent goroutines in WAL mode never hit SQLITE_BUSY on read->write upgrade.
+// concurrent goroutines never hit SQLITE_BUSY on read->write upgrade. The DSN
+// requests _txlock=immediate, so the transaction takes its RESERVED lock up
+// front (with busy_timeout waiting) instead of upgrading a DEFERRED read lock.
 func beginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, func(), error) {
 	writeTxMu.Lock()
 	tx, err := db.BeginTx(ctx, nil)
@@ -85,6 +87,15 @@ func commitWriteTx(tx *sql.Tx, cleanup func()) error {
 	// cleanup rolls back (no-op after a successful commit) and releases the lock.
 	cleanup()
 	return err
+}
+
+// execWrite serializes single-statement SQLite writes process-wide so they
+// never race a beginWriteTx transaction (or each other) on a separate *sql.DB
+// handle. Reads stay unlocked; only writers take writeTxMu.
+func execWrite(ctx context.Context, db *sql.DB, query string, args ...any) (sql.Result, error) {
+	writeTxMu.Lock()
+	defer writeTxMu.Unlock()
+	return db.ExecContext(ctx, query, args...)
 }
 
 // DBPath returns the global canvas.db path. It never resolves inside a repo.

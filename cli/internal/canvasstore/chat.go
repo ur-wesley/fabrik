@@ -91,7 +91,7 @@ func AppendChatMessageWithAttachments(
 		return ChatMessage{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_chat_messages (id, session_id, role, body, patch_json, activity_json, attachments_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, role, body, patch, activity, attachments, ts); err != nil {
 		return ChatMessage{}, err
@@ -319,7 +319,7 @@ func DeleteChatMessage(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_chat_messages WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_chat_messages WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

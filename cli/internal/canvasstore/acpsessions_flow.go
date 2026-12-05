@@ -55,7 +55,7 @@ func SetACPSessionFlow(ctx context.Context, id, flowJSON string) (string, error)
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET flow_json = ? WHERE id = ?`, flow, id)
 	if err != nil {
 		return "", err

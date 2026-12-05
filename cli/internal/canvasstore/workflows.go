@@ -212,7 +212,7 @@ func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 		return Workflow{}, queryErr
 	}
 	if existingID != "" {
-		_, err = db.ExecContext(ctx, `
+		_, err = execWrite(ctx, db, `
 			UPDATE canvas_workflows
 			SET title=?, description=?, scope=?, yaml_path=?, definition_json=?, enabled=?, updated_at=?
 			WHERE id=?`,
@@ -230,7 +230,7 @@ func SaveWorkflow(ctx context.Context, in WorkflowSaveInput) (Workflow, error) {
 	const insertWorkflow = `INSERT INTO canvas_workflows
 		(id, project_id, slug, title, description, scope, yaml_path, definition_json, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	if _, err := db.ExecContext(ctx, insertWorkflow,
+	if _, err := execWrite(ctx, db, insertWorkflow,
 		id, project, slug,
 		strings.TrimSpace(in.Title), strings.TrimSpace(in.Description),
 		scope, yamlPath, defJSON, boolToInt(in.Definition.Enabled), ts, ts); err != nil {
@@ -320,7 +320,7 @@ func DeleteWorkflow(ctx context.Context, id string) error {
 		return err
 	}
 	defer releaseDB(db)
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_workflows WHERE id = ?`, strings.TrimSpace(id))
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_workflows WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return err
 	}
@@ -388,7 +388,7 @@ func SeedPresetWorkflows(ctx context.Context) error {
 	}
 	closeQuiet(rows)
 	for _, id := range staleIDs {
-		if _, execErr := db.ExecContext(ctx, `DELETE FROM canvas_workflows WHERE id = ?`, id); execErr != nil {
+		if _, execErr := execWrite(ctx, db, `DELETE FROM canvas_workflows WHERE id = ?`, id); execErr != nil {
 			return execErr
 		}
 	}
@@ -463,7 +463,7 @@ func CreateWorkflowRun(
 	if strings.TrimSpace(boardID) != "" {
 		board = sql.NullString{String: boardID, Valid: true}
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_workflow_runs
 			(id, workflow_id, board_id, repo_path, trigger_kind, trigger_ref, status,
 			current_node_id, context_json, started_at, created_at, updated_at)
@@ -519,14 +519,14 @@ func UpdateWorkflowRunStatus(ctx context.Context, runID, status, currentNodeID s
 	defer releaseDB(db)
 	ts := nowRFC3339()
 	if finished {
-		_, err = db.ExecContext(ctx, `
+		_, err = execWrite(ctx, db, `
 			UPDATE canvas_workflow_runs
 			SET status = ?, current_node_id = ?, finished_at = ?, updated_at = ?
 			WHERE id = ?`,
 			strings.TrimSpace(status), strings.TrimSpace(currentNodeID), ts, ts, strings.TrimSpace(runID))
 		return err
 	}
-	_, err = db.ExecContext(ctx, `
+	_, err = execWrite(ctx, db, `
 		UPDATE canvas_workflow_runs
 		SET status = ?, current_node_id = ?, updated_at = ?
 		WHERE id = ?`,
@@ -661,7 +661,7 @@ func UpsertWorkflowStepRun(ctx context.Context, step WorkflowStepRun) error {
 		return err
 	}
 	if existingID != "" {
-		_, err = db.ExecContext(ctx, `
+		_, err = execWrite(ctx, db, `
 			UPDATE canvas_workflow_step_runs
 			SET status = ?, title = ?, output_json = ?, error_text = ?, finished_at = ?, updated_at = ?
 			WHERE id = ?`,
@@ -683,7 +683,7 @@ func UpsertWorkflowStepRun(ctx context.Context, step WorkflowStepRun) error {
 	if strings.TrimSpace(finished) == "" {
 		finished = ts
 	}
-	_, err = db.ExecContext(ctx, `
+	_, err = execWrite(ctx, db, `
 		INSERT INTO canvas_workflow_step_runs
 			(id, run_id, node_id, node_kind, title, status, attempt, input_json,
 			output_json, diff_text, error_text, tokens_in, tokens_out,

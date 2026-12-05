@@ -265,7 +265,7 @@ func DeleteImproveItem(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_improve_items WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_improve_items WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

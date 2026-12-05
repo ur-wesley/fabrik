@@ -424,6 +424,9 @@ func candidateBinaryPaths(provider canvasacp.Provider, deps providerVersionDeps)
 			)
 		}
 		out = append(out, "/opt/homebrew/bin/agy", "/usr/local/bin/agy")
+	case canvasacp.ProviderACP:
+		// Generic ACP has no default install location; the binary is user-configured.
+		return out
 	}
 	return out
 }
@@ -469,6 +472,9 @@ func windowsBinaryPaths(provider canvasacp.Provider, home, localApp, appData str
 		if home != "" {
 			out = append(out, filepath.Join(home, ".antigravity", "bin", "agy.exe"))
 		}
+	case canvasacp.ProviderACP:
+		// Generic ACP has no default install location.
+		return out
 	}
 	return out
 }
@@ -879,6 +885,30 @@ func checkOneProviderVersion(
 	cfg canvasstore.CanvasConfig,
 ) ProviderVersionInfo {
 	key := string(provider)
+	if provider == canvasacp.ProviderACP {
+		_, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, key)
+		if serr != nil {
+			configuredBin = ""
+		}
+		effectiveBin, resolvedPath, installed := resolveProviderBinary(deps.Runner, provider, configuredBin, deps)
+		info := ProviderVersionInfo{
+			Provider:     key,
+			Binary:       effectiveBin,
+			ResolvedPath: resolvedPath,
+			Installed:    installed,
+			Status:       "not_installed",
+			CheckedAt:    time.Now().UTC().Format(time.RFC3339),
+		}
+		if installed {
+			probeInstalledProviderVersion(ctx, deps, provider, effectiveBin, &info)
+			if strings.TrimSpace(info.Error) != "" && strings.TrimSpace(info.InstalledVersion) == "" {
+				// Version probe is best-effort for user-configured binaries.
+				info.Error = ""
+			}
+			info.Status = "up_to_date"
+		}
+		return info
+	}
 	_, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, key)
 	if serr != nil {
 		configuredBin = ""
@@ -997,6 +1027,13 @@ func fakeProviderVersions() []ProviderVersionInfo {
 			CanUpdate: true,
 			CheckedAt: now,
 		},
+		{
+			Provider: "acp",
+			Binary:   "",
+			Installed: false,
+			Status:   "not_installed",
+			CheckedAt: now,
+		},
 	}
 }
 
@@ -1028,6 +1065,7 @@ func checkProviderVersionsWithDeps(
 		canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity,
 		canvasacp.ProviderClaude,
+		canvasacp.ProviderACP,
 	}
 	out := make([]ProviderVersionInfo, len(providers))
 	var wg sync.WaitGroup

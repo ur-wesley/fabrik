@@ -255,6 +255,18 @@ func MaterializeRuntimeWithProfile(
 		if err := writeClaudeCanvasRuntime(dir, repoPath, profile); err != nil {
 			return "", nil, err
 		}
+	case ProviderACP:
+		// Generic ACP agents run in the caller's workspace; no isolated
+		// runtime files to materialize. Reuse the repo path (or cwd).
+		dir = strings.TrimSpace(repoPath)
+		if dir == "" {
+			if wd, werr := os.Getwd(); werr == nil {
+				dir = wd
+			}
+		}
+		if dir == "" {
+			return "", nil, fmt.Errorf("fabrik: canvas runtime needs a workspace path")
+		}
 	default:
 		return "", nil, fmt.Errorf("fabrik: canvas runtime unsupported provider %q", provider)
 	}

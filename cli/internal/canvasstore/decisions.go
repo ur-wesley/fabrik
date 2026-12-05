@@ -135,7 +135,7 @@ func UpsertDecision(ctx context.Context, thoughtID string, in DecisionInput) (De
 	if d.DecidedAt != nil {
 		decidedAt = sql.NullString{String: *d.DecidedAt, Valid: true}
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_decisions
 		  (thought_id, reversibility, info_confidence, working_backwards_json, criteria_json,
 		   options_json, selected_branch_id, disagree_and_commit, decided_by, decided_at)
@@ -191,7 +191,7 @@ func DeleteDecision(ctx context.Context, thoughtID string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_decisions WHERE thought_id = ?`, thoughtID)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_decisions WHERE thought_id = ?`, thoughtID)
 	if err != nil {
 		return err
 	}

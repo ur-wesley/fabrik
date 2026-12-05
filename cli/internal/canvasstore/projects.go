@@ -77,7 +77,7 @@ func CreateProject(ctx context.Context, title, repoPath string) (Project, error)
 	if strings.TrimSpace(repoPath) != "" {
 		repo = sql.NullString{String: strings.TrimSpace(repoPath), Valid: true}
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_projects (id, title, repo_path, last_opened_at, created_at)
 		VALUES (?, ?, ?, ?, ?)`, id, title, repo, ts, ts); err != nil {
 		return Project{}, err
@@ -173,7 +173,7 @@ func TouchProject(ctx context.Context, id string) (Project, error) {
 	defer releaseDB(db)
 
 	ts := nowRFC3339()
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_projects SET last_opened_at = ? WHERE id = ?`,
 		ts, strings.TrimSpace(id))
 	if err != nil {
@@ -204,7 +204,7 @@ func RenameProject(ctx context.Context, id, title string) (Project, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_projects SET title = ? WHERE id = ?`,
 		title, strings.TrimSpace(id))
 	if err != nil {
@@ -280,7 +280,7 @@ func LinkRepo(ctx context.Context, id, repoPath string) (Project, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_projects SET repo_path = ? WHERE id = ?`,
 		abs, strings.TrimSpace(id))
 	if err != nil {
@@ -307,7 +307,7 @@ func UnlinkRepo(ctx context.Context, id string) (Project, error) {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_projects SET repo_path = NULL WHERE id = ?`,
 		strings.TrimSpace(id))
 	if err != nil {
@@ -334,7 +334,7 @@ func DeleteProject(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_projects WHERE id = ?`, strings.TrimSpace(id))
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_projects WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return err
 	}

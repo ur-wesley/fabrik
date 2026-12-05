@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Provider identifies an ACP backend (opencode|cursor|antigravity|claude);
+// Provider identifies an ACP backend (opencode|cursor|antigravity|claude|acp);
 // FakeProvider reports ProviderOpenCode so it can stand in for
 // offline unit/parity tests.
 type Provider string
@@ -17,16 +17,17 @@ const (
 	ProviderCursor      Provider = "cursor"
 	ProviderAntigravity Provider = "antigravity"
 	ProviderClaude      Provider = "claude"
+	ProviderACP         Provider = "acp"
 )
 
-// NormalizeProvider lowercases/trims s; opencode|cursor|antigravity|claude are valid.
+// NormalizeProvider lowercases/trims s; opencode|cursor|antigravity|claude|acp are valid.
 func NormalizeProvider(s string) (Provider, error) {
 	p := Provider(strings.ToLower(strings.TrimSpace(s)))
 	switch p {
-	case ProviderOpenCode, ProviderCursor, ProviderAntigravity, ProviderClaude:
+	case ProviderOpenCode, ProviderCursor, ProviderAntigravity, ProviderClaude, ProviderACP:
 		return p, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude)", s)
+		return "", fmt.Errorf("fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude|acp)", s)
 	}
 }
 
@@ -34,7 +35,7 @@ func NormalizeProvider(s string) (Provider, error) {
 // auto-approval mode that AccessMode "auto" maps to.
 func SupportsAutoAccess(p Provider) bool {
 	switch p {
-	case ProviderClaude, ProviderCursor, ProviderAntigravity:
+	case ProviderClaude, ProviderCursor, ProviderAntigravity, ProviderACP:
 		return true
 	case ProviderOpenCode:
 		return false
@@ -147,13 +148,17 @@ const (
 	EventKindPatch            = "patch"
 	EventKindSuggestedActions = "suggested_actions"
 	EventKindError            = "error"
+	EventKindTodos            = "todos"
+	EventKindFocus            = "focus"
+	EventKindCompaction       = "compaction"
 )
 
 //nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var patchEventKinds = EventKindText + "|" + EventKindThinking + "|" + EventKindToolStart + "|" +
 	EventKindToolEnd + "|" + EventKindActivity + "|" + EventKindConfirm + "|" +
 	EventKindQuestion + "|" + EventKindPermission + "|" +
-	EventKindBoardDirty + "|" + EventKindPatch + "|" + EventKindSuggestedActions + "|" + EventKindError
+	EventKindBoardDirty + "|" + EventKindPatch + "|" + EventKindSuggestedActions + "|" + EventKindError + "|" +
+	EventKindTodos + "|" + EventKindFocus + "|" + EventKindCompaction
 
 // QuestionOption is one selectable choice in a QuestionField.
 type QuestionOption struct {
@@ -194,12 +199,14 @@ type QuestionRequest struct {
 
 // PermissionRequest describes an interactive permission prompt posed by an agent.
 type PermissionRequest struct {
-	ID        string   `json:"id"`
-	SessionID string   `json:"session_id,omitempty"`
-	Action    string   `json:"action"`
-	Resources []string `json:"resources,omitempty"`
-	Message   string   `json:"message,omitempty"`
-	Save      []string `json:"save,omitempty"`
+	Edit      *ToolEditEvent `json:"edit,omitempty"`
+	ID        string         `json:"id"`
+	SessionID string         `json:"session_id,omitempty"`
+	Action    string         `json:"action"`
+	Command   string         `json:"command,omitempty"`
+	Resources []string       `json:"resources,omitempty"`
+	Message   string         `json:"message,omitempty"`
+	Save      []string       `json:"save,omitempty"`
 }
 
 // SuggestedAction describes one clickable follow-up action emitted by an agent.
@@ -220,10 +227,14 @@ type PatchEvent struct {
 	Question          *QuestionRequest   `json:"question,omitempty"`
 	Permission        *PermissionRequest `json:"permission,omitempty"`
 	Artifact          *ArtifactEvent     `json:"artifact,omitempty"`
+	Edit              *ToolEditEvent     `json:"edit,omitempty"`
+	Exec              *ToolExecEvent     `json:"exec,omitempty"`
 	Kind              string             `json:"kind,omitempty"`
 	TaskID            string             `json:"task_id,omitempty"`
 	Agent             string             `json:"agent,omitempty"`
 	Tool              string             `json:"tool,omitempty"`
+	ToolKind          string             `json:"tool_kind,omitempty"`
+	ParentTaskID      string             `json:"parent_task_id,omitempty"`
 	Title             string             `json:"title,omitempty"`
 	Status            string             `json:"status,omitempty"`
 	Detail            string             `json:"detail,omitempty"`
@@ -231,6 +242,8 @@ type PatchEvent struct {
 	Reply             string             `json:"reply,omitempty"`
 	Op                PatchOp            `json:"op,omitempty"`
 	SuggestedActions  []SuggestedAction  `json:"suggested_actions,omitempty"`
+	Locations         []ToolLocation     `json:"locations,omitempty"`
+	Todos             []TodoItem         `json:"todos,omitempty"`
 	Payload           json.RawMessage    `json:"payload,omitempty"`
 	TokensIn          int                `json:"tokens_in,omitempty"`
 	TokensOut         int                `json:"tokens_out,omitempty"`
@@ -239,6 +252,7 @@ type PatchEvent struct {
 	CacheReadTokens   int                `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens  int                `json:"cache_write_tokens,omitempty"`
 	CostUSD           float64            `json:"cost_usd,omitempty"`
+	DurationMS        int                `json:"duration_ms,omitempty"`
 	Confirm           bool               `json:"confirm,omitempty"`
 	BoardDirty        bool               `json:"board_dirty,omitempty"`
 }
@@ -257,11 +271,67 @@ type ArtifactEvent struct {
 	RequestFeedback bool   `json:"request_feedback,omitempty"`
 }
 
+// ACP tool kind constants for PatchEvent.ToolKind.
+const (
+	ToolKindRead    = "read"
+	ToolKindEdit    = "edit"
+	ToolKindDelete  = "delete"
+	ToolKindMove    = "move"
+	ToolKindSearch  = "search"
+	ToolKindExecute = "execute"
+	ToolKindFetch   = "fetch"
+	ToolKindThink   = "think"
+	ToolKindOther   = "other"
+)
+
+// ToolLocation describes a file/line range touched or read by a tool call.
+type ToolLocation struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+}
+
+// ToolEditEvent carries a structured file edit (unified diff + old/new text).
+type ToolEditEvent struct {
+	Path      string `json:"path"`
+	Operation string `json:"operation"`
+	Diff      string `json:"diff,omitempty"`
+	OldText   string `json:"old_text,omitempty"`
+	NewText   string `json:"new_text,omitempty"`
+	Adds      int    `json:"adds,omitempty"`
+	Dels      int    `json:"dels,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// ToolExecEvent carries a structured command execution.
+type ToolExecEvent struct {
+	Command    string `json:"command,omitempty"`
+	Cwd        string `json:"cwd,omitempty"`
+	Output     string `json:"output,omitempty"`
+	ExitCode   *int   `json:"exit_code,omitempty"`
+	DurationMS int    `json:"duration_ms,omitempty"`
+	Running    bool   `json:"running,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+}
+
+// TodoItem is one normalized todo entry. Status is one of
+// "pending" | "in_progress" | "completed".
+type TodoItem struct {
+	ID         string `json:"id,omitempty"`
+	Content    string `json:"content,omitempty"`
+	ActiveForm string `json:"active_form,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Priority   string `json:"priority,omitempty"`
+	Cancelled  bool   `json:"cancelled,omitempty"`
+}
+
 func validActivityKind(kind string) bool {
 	switch kind {
 	case EventKindText, EventKindThinking, EventKindToolStart, EventKindToolEnd,
 		EventKindActivity, EventKindConfirm, EventKindQuestion, EventKindPermission,
-		EventKindBoardDirty, EventKindPatch, EventKindSuggestedActions, EventKindError:
+		EventKindBoardDirty, EventKindPatch, EventKindSuggestedActions, EventKindError,
+		EventKindTodos, EventKindFocus, EventKindCompaction:
 		return true
 	default:
 		return false
@@ -335,4 +405,11 @@ type InteractiveProvider interface {
 // that can abort the current in-flight turn without permanently cancelling the session.
 type InterruptibleProvider interface {
 	Interrupt(handle SessionHandle) error
+}
+
+// CompactProvider is an optional extension of ACPProvider for backends that
+// can compact their native context window on demand (e.g. opencode
+// summarize). Compact must be safe to call between turns.
+type CompactProvider interface {
+	Compact(ctx context.Context, handle SessionHandle) error
 }

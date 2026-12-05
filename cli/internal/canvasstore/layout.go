@@ -26,7 +26,7 @@ func SetPosition(ctx context.Context, thoughtID string, x, y float64) (Position,
 	} else if !ok {
 		return Position{}, fmt.Errorf("fabrik: canvas thought %s not found", thoughtID)
 	}
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_layout (thought_id, x, y) VALUES (?, ?, ?)
 		ON CONFLICT(thought_id) DO UPDATE SET x = excluded.x, y = excluded.y`,
 		thoughtID, x, y); err != nil {
@@ -155,7 +155,7 @@ func DeletePosition(ctx context.Context, thoughtID string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_layout WHERE thought_id = ?`, thoughtID)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_layout WHERE thought_id = ?`, thoughtID)
 	if err != nil {
 		return err
 	}

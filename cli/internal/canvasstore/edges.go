@@ -107,7 +107,7 @@ func CreateEdge(
 		return Edge{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_edges (id, board_id, from_id, to_id, kind, auto_linked, confidence, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, boardID, fromID, toID, k, boolToInt(autoLinked), confidence, ts); err != nil {
@@ -246,7 +246,7 @@ func UpdateEdge(ctx context.Context, id, kind string, autoLinked bool, confidenc
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_edges SET kind = ?, auto_linked = ?, confidence = ? WHERE id = ?`,
 		k, boolToInt(autoLinked), confidence, id)
 	if err != nil {
@@ -274,7 +274,7 @@ func DeleteEdge(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_edges WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_edges WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

@@ -116,7 +116,7 @@ func CreateACPSessionWithOptions(
 		return ACPSession{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := db.ExecContext(ctx, `
+	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_acp_sessions (id, board_id, provider, model, scope_json,
 			provider_session_id, thinking_level, agent, access_mode, archived_at,
 			title, tools_config_json, created_at)
@@ -217,7 +217,7 @@ func DeleteACPSession(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `DELETE FROM canvas_acp_sessions WHERE id = ?`, id)
+	res, err := execWrite(ctx, db, `DELETE FROM canvas_acp_sessions WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func UpdateACPSessionProviderID(ctx context.Context, id, providerSessionID strin
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET provider_session_id = ? WHERE id = ?`, providerSessionID, id)
 	if err != nil {
 		return err
@@ -279,7 +279,7 @@ func SetACPSessionThinking(ctx context.Context, id, thinkingLevel string) (ACPSe
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET thinking_level = ? WHERE id = ?`, normalized, id)
 	if err != nil {
 		return ACPSession{}, err
@@ -311,7 +311,7 @@ func SetACPSessionArchived(ctx context.Context, id string, archived bool) (ACPSe
 	if archived {
 		value = nowRFC3339()
 	}
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET archived_at = ? WHERE id = ?`, value, id)
 	if err != nil {
 		return ACPSession{}, err
@@ -339,7 +339,7 @@ func SetACPSessionReplayPending(ctx context.Context, id string, pending bool) er
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET replay_pending = ? WHERE id = ?`, boolToInt(pending), id)
 	if err != nil {
 		return err
@@ -376,7 +376,7 @@ func SetACPSessionProvider(ctx context.Context, id, provider, model string) (ACP
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET provider = ?, model = ?, provider_session_id = ''
 		WHERE id = ?`, p, model, id)
 	if err != nil {
@@ -405,7 +405,7 @@ func RenameACPSession(ctx context.Context, id, title string) (ACPSession, error)
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET title = ? WHERE id = ?`, title, id)
 	if err != nil {
 		return ACPSession{}, err

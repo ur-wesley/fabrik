@@ -23,7 +23,7 @@ func SetACPSessionAgent(ctx context.Context, id, agent string) (ACPSession, erro
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET agent = ? WHERE id = ?`, normalized, id)
 	if err != nil {
 		return ACPSession{}, err
@@ -55,7 +55,7 @@ func SetACPSessionAccessMode(ctx context.Context, id, accessMode string) (ACPSes
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET access_mode = ? WHERE id = ?`, normalized, id)
 	if err != nil {
 		return ACPSession{}, err
@@ -113,7 +113,7 @@ func RecordACPSessionUsage(ctx context.Context, id string, usage ACPSessionTurnU
 	defer releaseDB(db)
 
 	ts := nowRFC3339()
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions
 		SET tokens_in = tokens_in + ?,
 			tokens_out = tokens_out + ?,
@@ -176,7 +176,7 @@ func SetACPSessionToolsConfig(ctx context.Context, id, toolsConfigJSON string) (
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET tools_config_json = ? WHERE id = ?`, cfg, id)
 	if err != nil {
 		return ACPSession{}, err
@@ -207,7 +207,7 @@ func SetACPSessionScope(ctx context.Context, id, scopeJSON string) (ACPSession, 
 	}
 	defer releaseDB(db)
 
-	res, err := db.ExecContext(ctx, `
+	res, err := execWrite(ctx, db, `
 		UPDATE canvas_acp_sessions SET scope_json = ? WHERE id = ?`, scope, id)
 	if err != nil {
 		return ACPSession{}, err

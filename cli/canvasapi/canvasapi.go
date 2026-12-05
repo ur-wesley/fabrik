@@ -59,6 +59,7 @@ const (
 	ACPProviderCursor      = canvasstore.ACPProviderCursor
 	ACPProviderAntigravity = canvasstore.ACPProviderAntigravity
 	ACPProviderClaude      = canvasstore.ACPProviderClaude
+	ACPProviderACP         = canvasstore.ACPProviderACP
 )
 
 // Init enables the single-connection shared pool for long-lived hosts
