@@ -4,36 +4,43 @@ import {
   Show,
   Suspense,
   createComputed,
+  createEffect,
   createMemo,
   createSignal,
   lazy,
+  on,
   onCleanup,
-  onMount,
   untrack,
   type JSX,
   type ParentProps,
 } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import {
-  LatticeWorkspace,
   findFirstTabsNode,
   type LatticeNode,
   type LatticeViewDefinition,
   type LatticeWorkspaceState,
-} from './components/lattice';
+} from './components/lattice/lattice-tree-helpers';
 import { ScopedErrorBoundary } from './components/scoped-error-boundary';
 import { useAppContext } from './context/app-context';
 import { useMainLayoutProps } from './context/main-layout-props';
+import { pauseIdlePrefetch } from './lib/route-prefetch';
 import { ROUTE_SCREEN_LIST } from './stores/route-lattice-presets';
 import { screenFromLocation } from './lib/canvas-route-search';
 import { useRouteLatticeStore } from './stores/route-lattice-store';
 import type { Screen } from './types/workspace';
 import { isScreen } from './types/workspace';
 
+// The lattice canvas pulls `@dnd-kit/*`; only fetched when Lattice mode is on.
+const LazyLatticeWorkspace = lazy(() =>
+  import('./components/lattice/lattice-workspace').then((m) => ({ default: m.LatticeWorkspace })),
+);
+
 const SCREEN_TITLES: Readonly<Record<Screen, string>> = {
   overview: 'Overview',
   next: 'Next',
   tasks: 'Tasks',
+  team: 'Team',
   chats: 'Chats',
   graph: 'Graph',
   flows: 'Flows',
@@ -111,6 +118,10 @@ const tasksEntry = createPreloadableView(
   () => import('./features/tasks/tasks-view'),
   (m) => m.TasksView,
 );
+const teamEntry = createPreloadableView(
+  () => import('./features/team/team-view'),
+  (m) => m.TeamView,
+);
 const trackerEntry = createPreloadableView(
   () => import('./features/tracker/tracker-view'),
   (m) => m.TrackerView,
@@ -125,6 +136,7 @@ const PRELOADER_BY_SCREEN: Readonly<Record<Screen, () => Promise<void>>> = {
   graph: graphEntry.preload,
   chats: chatsEntry.preload,
   tasks: tasksEntry.preload,
+  team: teamEntry.preload,
   tracker: trackerEntry.preload,
   next: nextEntry.preload,
   improve: improveEntry.preload,
@@ -147,6 +159,7 @@ const NextView = nextEntry.View;
 const OverviewView = overviewEntry.View;
 const SettingsView = settingsEntry.View;
 const TasksView = tasksEntry.View;
+const TeamView = teamEntry.View;
 const TrackerView = trackerEntry.View;
 const FlowsView = flowsEntry.View;
 
@@ -182,21 +195,6 @@ function ScreenPane(props: ScreenPaneProps): JSX.Element {
       </ScopedErrorBoundary>
     </div>
   );
-}
-
-function isTestEnvironment(): boolean {
-  if (typeof navigator !== 'undefined' && /happy-dom|jsdom/iu.test(navigator.userAgent)) {
-    return true;
-  }
-  return import.meta.env?.MODE === 'test';
-}
-
-function preloadRemainingScreens(active: Screen): void {
-  for (const entry of ROUTE_SCREEN_LIST) {
-    if (entry.id !== active) {
-      void preloadScreenModule(entry.id);
-    }
-  }
 }
 
 function collectVisibleLayoutScreens(state: LatticeWorkspaceState, out: Set<Screen>): void {
@@ -281,6 +279,13 @@ function setsEqual(a: ReadonlySet<Screen>, b: ReadonlySet<Screen>): boolean {
   return true;
 }
 
+function isTestEnvironment(): boolean {
+  if (typeof navigator !== 'undefined' && /happy-dom|jsdom/iu.test(navigator.userAgent)) {
+    return true;
+  }
+  return import.meta.env?.MODE === 'test';
+}
+
 export function AppScreenOutlet(): JSX.Element {
   const location = useLocation();
   const params = useParams({ strict: false });
@@ -290,7 +295,7 @@ export function AppScreenOutlet(): JSX.Element {
 
   const initialFallback = untrack(() => layout.fallbackScreen());
   let fallbackChanged = false;
-  const screen = (): Screen => {
+  const screen = createMemo<Screen>(() => {
     const current = layout.fallbackScreen();
     if (current !== initialFallback) {
       fallbackChanged = true;
@@ -304,7 +309,7 @@ export function AppScreenOutlet(): JSX.Element {
       return screenFromLocation(urlPath, urlParam, isScreen(current) ? current : 'overview');
     }
     return isScreen(current) ? current : 'overview';
-  };
+  });
   const canvas = layout.canvas;
   const repo = layout.currentRepo;
 
@@ -312,19 +317,63 @@ export function AppScreenOutlet(): JSX.Element {
     new Set([screen()]),
   );
 
+  const applyMountedScreens = (target: ReadonlySet<Screen>): void => {
+    setMountedScreens((prev) => (setsEqual(prev, target) ? prev : target));
+  };
+
+  // Evicting a warm screen tears its DOM down, which is far too expensive to run inside the
+  // frame that paints the new route. Newly required screens mount synchronously; any
+  // eviction lands on the next animation frame, so the mount set stays bounded to
+  // `MAX_WARM_HIDDEN_SCREENS` one frame later.
+  let pruneFrameId = 0;
+
+  const cancelScheduledPrune = (): void => {
+    if (
+      pruneFrameId !== 0 &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelAnimationFrame === 'function'
+    ) {
+      window.cancelAnimationFrame(pruneFrameId);
+    }
+    pruneFrameId = 0;
+  };
+
+  const schedulePrune = (target: ReadonlySet<Screen>): void => {
+    cancelScheduledPrune();
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      applyMountedScreens(target);
+      return;
+    }
+    pruneFrameId = window.requestAnimationFrame(() => {
+      pruneFrameId = 0;
+      applyMountedScreens(target);
+    });
+  };
+
   let warmHistory: readonly Screen[] = [];
   let lastActivatedScreen: Screen | null = null;
   let wasLatticeEnabled = untrack(() => routeLattice.enabled());
+
+  // Screen activation writes lattice state, so it lives in its own effect: keeping it in
+  // the computed below made every Lattice-mode switch run the computed twice synchronously.
+  createEffect(
+    on([screen, () => routeLattice.enabled()], ([current, enabled]) => {
+      const isNewScreen = current !== lastActivatedScreen || !wasLatticeEnabled;
+      lastActivatedScreen = current;
+      wasLatticeEnabled = enabled;
+      if (enabled && isNewScreen) {
+        routeLattice.activateScreen(current);
+      }
+    }),
+  );
+
+  // A screen change means a transition is settling: hold background warmup off it.
+  createEffect(on(screen, () => pauseIdlePrefetch(400), { defer: true }));
 
   createComputed(() => {
     const current = screen();
     const enabled = routeLattice.enabled();
     const currentLayout = enabled ? routeLattice.state() : untrack(() => routeLattice.state());
-    if (enabled && (current !== lastActivatedScreen || !wasLatticeEnabled)) {
-      lastActivatedScreen = current;
-      routeLattice.activateScreen(current);
-    }
-    wasLatticeEnabled = enabled;
     const { mounted, nextWarm } = updateMountedScreens(
       current,
       enabled,
@@ -332,37 +381,24 @@ export function AppScreenOutlet(): JSX.Element {
       warmHistory,
     );
     warmHistory = nextWarm;
-    setMountedScreens((prev) => (setsEqual(prev, mounted) ? prev : mounted));
-  });
-
-  onMount(() => {
     if (isTestEnvironment()) {
+      applyMountedScreens(mounted);
       return;
     }
-    const active = screen();
-    const win = window as Window & {
-      readonly requestIdleCallback?: (
-        cb: () => void,
-        opts?: { readonly timeout: number },
-      ) => number;
-      readonly cancelIdleCallback?: (handle: number) => void;
-    };
-    if (typeof win.requestIdleCallback === 'function') {
-      const idleId = win.requestIdleCallback(() => preloadRemainingScreens(active), {
-        timeout: 150,
-      });
-      onCleanup(() => {
-        win.cancelIdleCallback?.(idleId);
-      });
-      return;
-    }
-    const timer = window.setTimeout(() => preloadRemainingScreens(active), 32);
-    onCleanup(() => {
-      window.clearTimeout(timer);
+    // Union first: the active screen paints immediately instead of waiting on the teardown
+    // of the screen being evicted.
+    setMountedScreens((prev) => {
+      const union = new Set<Screen>(prev);
+      for (const id of mounted) {
+        union.add(id);
+      }
+      return setsEqual(prev, union) ? prev : union;
     });
+    schedulePrune(mounted);
   });
 
   onCleanup(() => {
+    cancelScheduledPrune();
     routeLattice.registerContext(null);
   });
 
@@ -385,6 +421,8 @@ export function AppScreenOutlet(): JSX.Element {
             boardId={layout.activeBoardId() ?? undefined}
           />
         );
+      case 'team':
+        return <TeamView />;
       case 'chats':
         return (
           <ChatsView
@@ -474,17 +512,25 @@ export function AppScreenOutlet(): JSX.Element {
         </For>
       }
     >
-      <LatticeWorkspace
-        views={views()}
-        controlledState={routeLattice.state()}
-        onStateChange={handleWorkspaceChange}
-        zoomMode={routeLattice.zoomMode()}
-        onZoomModeChange={routeLattice.setZoomMode}
-        showZoomBar={false}
-        hideSingleRootHeader={routeLattice.hideSingleHeader()}
-        onContextReady={(ctx) => routeLattice.registerContext(ctx)}
-        persist={false}
-      />
+      <Suspense
+        fallback={
+          <div class="flex h-full w-full items-center justify-center text-meta">
+            Loading workspace…
+          </div>
+        }
+      >
+        <LazyLatticeWorkspace
+          views={views()}
+          controlledState={routeLattice.state()}
+          onStateChange={handleWorkspaceChange}
+          zoomMode={routeLattice.zoomMode()}
+          onZoomModeChange={routeLattice.setZoomMode}
+          showZoomBar={false}
+          hideSingleRootHeader={routeLattice.hideSingleHeader()}
+          onContextReady={(ctx) => routeLattice.registerContext(ctx)}
+          persist={false}
+        />
+      </Suspense>
     </Show>
   );
 }

@@ -1,7 +1,6 @@
 import { issueStatusTone, toneTextClass } from '../../lib/status-tone';
 import { isLocalEnv } from '../../lib/api/env-runtime';
-import { For, Show, type JSX } from 'solid-js';
-import { RichMarkdown } from '../../components/markdown/rich-markdown';
+import { For, lazy, Show, Suspense, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -32,6 +31,12 @@ export interface OverviewSectionProps {
 export interface OverviewActivitySectionProps extends OverviewSectionProps {
   readonly showEmpty?: boolean;
 }
+
+const LazyRichMarkdown = lazy(() =>
+  import('../../components/markdown/rich-markdown').then((m) => ({
+    default: m.RichMarkdown,
+  })),
+);
 
 function fileCountLabel(ctrl: OverviewController): string {
   const info = ctrl.overview();
@@ -67,11 +72,13 @@ export function OverviewAboutSection(props: OverviewSectionProps): JSX.Element {
           </div>
         }
       >
-        <RichMarkdown
-          source={aboutMarkdown()}
-          repoPath={props.ctrl.repo()}
-          class="overview-about-prose"
-        />
+        <Suspense fallback={<p class="m-0 text-body text-muted">{aboutMarkdown()}</p>}>
+          <LazyRichMarkdown
+            source={aboutMarkdown()}
+            repoPath={props.ctrl.repo()}
+            class="overview-about-prose"
+          />
+        </Suspense>
       </Show>
 
       <Show when={(ov()?.git.remote_url ?? '') !== ''}>

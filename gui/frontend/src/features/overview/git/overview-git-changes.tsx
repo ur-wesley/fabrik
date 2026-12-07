@@ -29,6 +29,8 @@ export interface OverviewGitChangesProps {
   readonly onReviewDiff?: () => void;
   /** Debounce before an automatic AI draft (tests shorten it). */
   readonly draftDebounceMs?: number;
+  /** False while the workbench is mounted but hidden; no AI draft is generated while hidden. */
+  readonly active?: boolean;
 }
 
 function statusTone(letter: string): string {
@@ -167,14 +169,14 @@ function ChangeRow(props: ChangeRowProps): JSX.Element {
             <span class="min-w-0 truncate text-meta text-muted">{parts().dir}</span>
           </Show>
         </RowButton>
-        <div class="flex shrink-0 items-center gap-0.5 opacity-0 transition-fast group-hover:opacity-100 group-focus-within:opacity-100">
+        <div class="flex shrink-0 items-center gap-0.5 opacity-60 transition-fast group-hover:opacity-100 group-focus-within:opacity-100">
           <IconButton
             icon="i-mdi-file-document-outline"
             label="Open file"
             size="sm"
             onClick={() => props.onOpenFile(props.entry.path)}
           />
-          <Show when={(props.entry.unstaged || props.entry.untracked) && !props.entry.conflicted}>
+          <Show when={!props.entry.conflicted}>
             <IconButton
               icon="i-mdi-undo-variant"
               label="Discard changes"
@@ -182,7 +184,7 @@ function ChangeRow(props: ChangeRowProps): JSX.Element {
               variant="danger"
               disabled={busy() || !perms.can(Capability.CapGitWrite)}
               title={perms.deniedTitle(Capability.CapGitWrite)}
-              onClick={() => props.wb.discardFile(props.entry.path)}
+              onClick={() => props.wb.discardEntry(props.entry)}
             />
           </Show>
         </div>
@@ -364,11 +366,13 @@ export function OverviewGitChanges(props: OverviewGitChangesProps): JSX.Element 
   const draft = createCommitDraft(() => props.wb, {
     debounceMs: () => props.draftDebounceMs,
     model: () => ({ provider: acp.provider(), model: acp.model() }),
+    active: () => props.active ?? true,
   });
   const entries = () => buildChangeEntries(props.wb.status());
   const overall = () => overallSelection(entries());
   const selectedCount = () => entries().filter((e) => e.selection !== 'none').length;
   const busy = () => props.wb.busy() !== null;
+  const perms = useRemotePermissions();
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const toggleExpanded = (path: string): void => {
     setExpanded((prev) => {
@@ -410,6 +414,19 @@ export function OverviewGitChanges(props: OverviewGitChangesProps): JSX.Element 
             </span>
           </Show>
         </h2>
+        <Show when={entries().some((e) => !e.conflicted)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="git-discard-all"
+            disabled={busy() || !perms.can(Capability.CapGitWrite)}
+            title={perms.deniedTitle(Capability.CapGitWrite)}
+            onClick={() => props.wb.discardAll()}
+          >
+            <span class="i-mdi-undo-variant size-4" aria-hidden="true" />
+            Discard all
+          </Button>
+        </Show>
         <Show when={props.onReviewDiff}>
           {(review) => (
             <Button variant="ghost" size="sm" onClick={() => review()()}>

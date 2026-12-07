@@ -51,6 +51,8 @@ export const STORAGE_EDITOR_PREFS_KEY = 'fabrik.editor.v1' as const;
 
 export const STORAGE_PATH_DISPLAY_PREFS_KEY = 'fabrik.pathDisplay.v1' as const;
 
+export const STORAGE_COMPOSER_PREFS_KEY = 'fabrik.composer.v1' as const;
+
 export const STORAGE_BUILD_QUEUE_PREFS_KEY = 'fabrik.buildQueue.model.v1' as const;
 
 export const STORAGE_BUILD_ORCHESTRATION_PREFS_KEY = 'fabrik.buildQueue.orchestration.v1' as const;
@@ -83,6 +85,10 @@ export const STORAGE_ROUTE_LATTICE_PREFS_KEY = 'fabrik.route.lattice.prefs.v1' a
 
 export const STORAGE_OVERVIEW_LAYOUT_KEY = 'fabrik.overview.layout.v1' as const;
 
+export const STORAGE_OVERVIEW_OUTLINE_OPEN_KEY = 'fabrik.overview.outline.open.v1' as const;
+
+export const STORAGE_OVERVIEW_OUTLINE_WIDTH_KEY = 'fabrik.overview.outline.width.v1' as const;
+
 export const STORAGE_WIKI_MODEL_PREFS_KEY = 'fabrik.wiki.model.v1' as const;
 
 /** Remembered provider + model for AI commit messages in the git workbench. */
@@ -96,7 +102,7 @@ export const STORAGE_THEME_PREF_KEY = 'fabrik.theme.v1' as const;
 
 export const STORAGE_HOME_DISMISSED_CHANGESETS_KEY = 'fabrik.home.dismissedChangeSets.v1' as const;
 
-export const DEFAULT_SCREEN: Screen = 'overview';
+export const DEFAULT_SCREEN: Screen = 'chats';
 
 export const DEFAULT_DROP_OPEN = false as const;
 

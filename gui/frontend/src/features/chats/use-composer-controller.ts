@@ -1,15 +1,20 @@
+/* oxlint-disable eslint/max-lines -- Chat composer controller owns slash/mention/file/MCP/keyboard logic in one cohesive unit. */
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
 import type { CanvasChatAgentId, CanvasChatMCPStatus, CanvasProjectFile } from '../../types/canvas';
+import { isCanvasChatAgentId } from '../../types/canvas';
 import { cycleCanvasAgent } from './agent-picker-popover';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
+import { computeListEdit, type ListEdit, type ListEditKey } from './composer-list-editing';
+import { applyTextareaEdit } from './composer-textarea-edit';
 import {
   SLASH_COMMANDS,
   buildFlowForSlashId,
   completeSlashDraft,
   flowSlashCommand,
+  type ControlSlashAction,
   type FlowSlashCommand,
   slashMenuQuery,
   slashSubmitDecision,
@@ -38,11 +43,14 @@ export {
   SLASH_AGENT,
   SLASH_BUILD_FLOW,
   SLASH_COMMANDS,
+  SLASH_CONTROL_IDS,
   buildFlowSlashIdFromDraft,
   completeSlashDraft,
+  controlSlashForId,
   slashArgument,
   slashMenuQuery,
   slashSubmitDecision,
+  type ControlSlashAction,
   type SlashCommand,
   type SlashSubmitDecision,
 } from './slash-commands';
@@ -72,6 +80,10 @@ export interface UseComposerControllerOptions {
   readonly onFlowCommand?: (cmd: FlowSlashCommand) => void;
   readonly onAddAttachments: (items: readonly ChatAttachment[]) => void;
   readonly focusInput: () => void;
+  /** Gates smart list editing (Shift+Enter, Tab, Shift+Tab). Defaults to on. */
+  readonly markdownEnabled?: () => boolean;
+  /** The composer textarea. Edits go through it so native undo records them. */
+  readonly textarea?: () => HTMLTextAreaElement | undefined;
 }
 
 function toMCPServerMention(server: CanvasChatMCPStatus): MCPServerMention {
@@ -298,6 +310,178 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   };
 
   /**
+   * Control-plane slash commands (`/worktree`, `/ship`, `/pause`, `/resume`,
+   * `/retry`, `/delegate`). These call typed `api` methods directly and never
+   * reach the agent. `/build`, `/do` and `/verify` are NOT control commands:
+   * they dispatch tracked prompts through the normal flow/agent path.
+   */
+  const runControlSlash = (action: ControlSlashAction, arg: string): void => {
+    const boardID = (opts.boardId() ?? '').trim();
+    const sessionID = (opts.sessionId?.() ?? '').trim();
+    if (boardID === '' || sessionID === '') {
+      toast.warning('Open a thread to run control commands.');
+      return;
+    }
+    const [sub, ...rest] = arg.split(/\s+/u).filter((part) => part !== '');
+    const restText = rest.join(' ').trim();
+    switch (action) {
+      case 'worktree': {
+        const op = (sub ?? 'status').toLowerCase();
+        if (op === 'create') {
+          const slug = restText !== '' ? restText : 'thread';
+          void api
+            .createChatWorktree(boardID, sessionID, slug)
+            .then((res) =>
+              res.isOk()
+                ? toast.success(`Worktree ready on ${res.value.branch}`)
+                : toast.error(res.error.message || 'Worktree create failed'),
+            );
+        } else if (op === 'status') {
+          void api.getChatWorktreeStatus(boardID, sessionID).then((res) => {
+            if (res.isErr()) {
+              toast.error(res.error.message || 'Worktree status failed');
+              return;
+            }
+            const status = res.value;
+            toast.message(
+              `${status.branch}${status.dirty ? ' · dirty' : ' · clean'} · +${status.ahead_count}/-${status.behind_count}`,
+            );
+          });
+        } else if (op === 'remove') {
+          void api
+            .removeChatWorktree(boardID, sessionID, false)
+            .then((res) =>
+              res.isOk()
+                ? toast.success('Worktree removed')
+                : toast.error(res.error.message || 'Worktree remove failed'),
+            );
+        } else {
+          toast.warning(`Unknown /worktree action "${op}". Use create, status or remove.`);
+        }
+        break;
+      }
+      case 'ship': {
+        const op = (sub ?? '').toLowerCase();
+        if (op === 'commit') {
+          if (restText === '') {
+            toast.warning('Usage: /ship commit <message>');
+            break;
+          }
+          void api
+            .shipChatCommit(boardID, sessionID, restText, true)
+            .then((res) =>
+              res.isOk()
+                ? toast.success(`Committed ${res.value.commit_sha.slice(0, 7)}`)
+                : toast.error(res.error.message || 'Ship commit failed'),
+            );
+        } else if (op === 'push') {
+          void api
+            .shipChatPush(boardID, sessionID, true)
+            .then((res) =>
+              res.isOk()
+                ? toast.success(`Pushed ${res.value.pushed_branch}`)
+                : toast.error(res.error.message || 'Ship push failed'),
+            );
+        } else if (op === 'pr') {
+          const title = restText !== '' ? restText : 'Ship thread work';
+          void api.getChatShipCapabilities(boardID, sessionID).then((capRes) => {
+            if (capRes.isErr()) {
+              toast.error(capRes.error.message || 'Ship status failed');
+              return;
+            }
+            void api
+              .shipChatCreatePR({
+                boardID,
+                sessionID,
+                title,
+                body: '',
+                base: capRes.value.base_branch,
+                draft: false,
+              })
+              .then((res) =>
+                res.isOk()
+                  ? toast.success(`PR opened: ${res.value.url}`)
+                  : toast.error(res.error.message || 'Ship PR failed'),
+              );
+          });
+        } else if (op === 'merge') {
+          void api.shipChatMergeWorktree(boardID, sessionID, true).then((res) => {
+            if (res.isErr()) {
+              toast.error(res.error.message || 'Ship merge failed');
+              return;
+            }
+            if (res.value.merged) {
+              toast.success('Worktree merged');
+              return;
+            }
+            toast.message('Nothing to merge');
+          });
+        } else {
+          toast.warning('Usage: /ship [commit|push|pr|merge].');
+        }
+        break;
+      }
+      case 'pause': {
+        void api
+          .canvasSchedulerPauseBoard(boardID, false)
+          .then((res) =>
+            res.isOk()
+              ? toast.success('Board paused')
+              : toast.error(res.error.message || 'Pause failed'),
+          );
+        break;
+      }
+      case 'resume': {
+        void api
+          .canvasSchedulerResumeBoard(boardID)
+          .then((res) =>
+            res.isOk()
+              ? toast.success('Board resumed')
+              : toast.error(res.error.message || 'Resume failed'),
+          );
+        break;
+      }
+      case 'retry': {
+        if ((sub ?? '') === '') {
+          toast.warning('Usage: /retry <run-id> — pick a run in Tracker.');
+          break;
+        }
+        void api
+          .canvasSchedulerRetryRun(boardID, sub ?? '')
+          .then((res) =>
+            res.isOk()
+              ? toast.success('Retry queued')
+              : toast.error(res.error.message || 'Retry failed'),
+          );
+        break;
+      }
+      case 'delegate': {
+        const rawAgent = (sub ?? 'general').trim() || 'general';
+        const agent = isCanvasChatAgentId(rawAgent) ? rawAgent : 'build';
+        if (restText === '') {
+          toast.warning('Usage: /delegate <agent> <task>.');
+          break;
+        }
+        void api
+          .startChatDelegate({
+            board_id: boardID,
+            parent_session_id: sessionID,
+            task: restText,
+            agent,
+            provider: '',
+            model: '',
+          })
+          .then((res) =>
+            res.isOk()
+              ? toast.success(`Delegated to ${res.value.agent}`)
+              : toast.error(res.error.message || 'Delegate failed'),
+          );
+        break;
+      }
+    }
+  };
+
+  /**
    * Submits the draft. Build-flow slash commands run locally and never reach the agent.
    */
   const submitDraft = (): void => {
@@ -313,6 +497,13 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     const decision = slashSubmitDecision(draft);
     if (decision.kind === 'local') {
       runSlash(decision.id);
+      return;
+    }
+    if (decision.kind === 'control') {
+      runControlSlash(decision.action, decision.args);
+      opts.onDraftChange('');
+      closeMenus();
+      opts.focusInput();
       return;
     }
     if (
@@ -396,6 +587,54 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     removePattern(new RegExp(`\\s*@${escaped}(?=\\s|$|[.,;:])`, 'giu'));
   };
 
+  const applyListEdit = (edit: ListEdit): void => {
+    const el = opts.textarea?.();
+    if (el !== undefined) {
+      applyTextareaEdit(el, edit);
+      opts.onDraftChange(el.value);
+    } else {
+      const draft = opts.draft();
+      opts.onDraftChange(draft.slice(0, edit.start) + edit.text + draft.slice(edit.end));
+    }
+    setCaretIndex(edit.caret);
+  };
+
+  /**
+   * Shift+Enter continues a list item, Tab indents and Shift+Tab outdents.
+   * Returns true when it consumed the key. Lines that are not list items
+   * return false, so the key keeps its default behaviour.
+   */
+  const handleListKey = (event: KeyboardEvent): boolean => {
+    if (
+      opts.markdownEnabled?.() === false ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return false;
+    }
+    let key: ListEditKey;
+    if (event.key === 'Enter' && event.shiftKey) {
+      key = 'newline';
+    } else if (event.key === 'Tab') {
+      key = event.shiftKey ? 'outdent' : 'indent';
+    } else {
+      return false;
+    }
+    const draft = opts.draft();
+    const el = opts.textarea?.();
+    const start = el?.selectionStart ?? caretIndex() ?? draft.length;
+    const end = el?.selectionEnd ?? start;
+    const edit = computeListEdit(draft, start, end, key);
+    if (edit === null) {
+      return false;
+    }
+    event.preventDefault();
+    applyListEdit(edit);
+    return true;
+  };
+
   const handleComposerKeyDown = (event: KeyboardEvent): void => {
     const slashList = filteredSlash();
     if (slashList.length > 0) {
@@ -441,6 +680,9 @@ export function useComposerController(opts: UseComposerControllerOptions) {
         closeMenus();
         return;
       }
+    }
+    if (handleListKey(event)) {
+      return;
     }
     if (event.key === 'Tab' && event.shiftKey) {
       event.preventDefault();

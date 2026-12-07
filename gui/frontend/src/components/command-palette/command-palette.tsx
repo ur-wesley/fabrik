@@ -122,6 +122,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'onOpenAbout',
     'onCheckUpdates',
     'onReload',
+    'onCreateIssue',
+    'onOpenTeam',
   ]);
 
   const [query, setQuery] = createSignal('');
@@ -267,6 +269,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       onOpenAbout: local.onOpenAbout,
       onCheckUpdates: local.onCheckUpdates,
       onReload: local.onReload,
+      onCreateIssue: local.onCreateIssue,
+      onOpenTeam: local.onOpenTeam,
       // Quick Reach launches apps on this machine, so a remote environment lists none.
       quickReachItems: isLocalEnv()
         ? filterByScope(quickReach.state.items(), normalizeProjectKey(local.repoPath), 'all')

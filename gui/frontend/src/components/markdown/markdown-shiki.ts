@@ -1,5 +1,5 @@
-import { getFiletypeFromFileName } from '@pierre/diffs';
-import { bundledLanguages } from 'shiki/langs';
+import type { bundledLanguages } from 'shiki/langs';
+import { resolveFiletypeFromFileName } from './shiki-filetype';
 
 export interface HighlightedToken {
   readonly content: string;
@@ -7,9 +7,6 @@ export interface HighlightedToken {
 }
 
 const PLAIN_LANGS: ReadonlySet<string> = new Set(['', 'text', 'txt', 'plain', 'plaintext']);
-const BUNDLED_LANG_MAP = new Map<string, (typeof bundledLanguages)[keyof typeof bundledLanguages]>(
-  Object.entries(bundledLanguages),
-);
 const LANG_ALIASES: Readonly<Record<string, string>> = {
   'c++': 'cpp',
   'c#': 'csharp',
@@ -34,6 +31,27 @@ const LANG_ALIASES: Readonly<Record<string, string>> = {
 };
 const CHUNKED_HIGHLIGHT_CHAR_THRESHOLD = 200_000;
 const CHUNKED_HIGHLIGHT_LINE_BATCH = 400;
+
+type BundledLangLoader = (typeof bundledLanguages)[keyof typeof bundledLanguages];
+
+let bundledLangMapPromise: Promise<ReadonlyMap<string, BundledLangLoader>> | null = null;
+
+/**
+ * Lazily loads the Shiki grammar registry. Importing `shiki/langs` eagerly
+ * pulled the full 1.6 MB language table into every markdown consumer, so the
+ * lookup is now fetched only when a fence requests a language it lacks.
+ */
+function loadBundledLangMap(): Promise<ReadonlyMap<string, BundledLangLoader>> {
+  if (bundledLangMapPromise === null) {
+    bundledLangMapPromise = import('shiki/langs')
+      .then((module) => new Map(Object.entries(module.bundledLanguages)))
+      .catch((error: unknown) => {
+        bundledLangMapPromise = null;
+        throw error;
+      });
+  }
+  return bundledLangMapPromise;
+}
 
 async function createCoreShikiHighlighter() {
   const [
@@ -142,7 +160,7 @@ export function resolveShikiLanguage(pathOrLang: string): string {
   if (aliased !== undefined) {
     return aliased;
   }
-  const fromPath = getFiletypeFromFileName(trimmed);
+  const fromPath = resolveFiletypeFromFileName(trimmed);
   if (fromPath !== 'text') {
     return fromPath;
   }
@@ -166,10 +184,6 @@ async function ensureShikiLanguage(
   if (highlighter.getLoadedLanguages().includes(target)) {
     return target;
   }
-  const loader = BUNDLED_LANG_MAP.get(target);
-  if (loader === undefined) {
-    return 'text';
-  }
   let perHighlighter = inflightLangLoads.get(highlighter);
   if (perHighlighter === undefined) {
     perHighlighter = new Map<string, Promise<string>>();
@@ -179,9 +193,11 @@ async function ensureShikiLanguage(
   if (pending !== undefined) {
     return pending;
   }
-  const job = highlighter
-    .loadLanguage(loader)
-    .then(() => target)
+  const job = loadBundledLangMap()
+    .then((map) => map.get(target))
+    .then((loader) =>
+      loader === undefined ? 'text' : highlighter.loadLanguage(loader).then(() => target),
+    )
     .catch(() => 'text')
     .finally(() => {
       perHighlighter?.delete(target);

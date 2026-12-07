@@ -39,6 +39,8 @@ export interface CommitDraftOptions {
   readonly debounceMs?: Accessor<number | undefined>;
   /** Model picked in the commit box. Changing it redrafts an AI message. */
   readonly model?: Accessor<CommitModelChoice>;
+  /** False while the workbench is mounted but hidden. No draft is generated while hidden. */
+  readonly active?: Accessor<boolean>;
 }
 
 function readAutoPref(): boolean {
@@ -123,7 +125,11 @@ export function createCommitDraft(
   };
 
   const autoAllowed = (): boolean =>
-    autoGenerate() && !amend() && origin() !== 'user' && signature() !== '';
+    autoGenerate() &&
+    !amend() &&
+    origin() !== 'user' &&
+    signature() !== '' &&
+    (opts.active?.() ?? true);
 
   /** Restarts the debounce; the draft runs once selection and model settle. */
   const scheduleAuto = (): void => {
@@ -186,6 +192,19 @@ export function createCommitDraft(
         setOrigin('empty');
         setAmendSignal(false);
         setAiError(null);
+      },
+      { defer: true },
+    ),
+  );
+
+  // Becoming visible again drafts the selection that settled while the workbench was hidden.
+  createEffect(
+    on(
+      () => opts.active?.() ?? true,
+      (isActive, wasActive) => {
+        if (isActive && wasActive === false) {
+          scheduleAuto();
+        }
       },
       { defer: true },
     ),

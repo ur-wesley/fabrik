@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import type { createGraphStore } from '../stores/graph-store';
 import type { QueueStore } from '../stores/queue-store';
 import type { CreateIssueInput } from '../types/issue';
+import { parseAssigneeType } from '../types/issue';
 import type { Screen } from '../types/workspace';
 
 export interface UseShellActionsOptions {
@@ -36,10 +37,21 @@ export function useShellActions(opts: UseShellActionsOptions) {
       return;
     }
     const res = await api.createIssue(repo, input);
-    if (res.isOk()) {
-      toast.success(`Created issue ${res.value.id}`);
-    } else {
+    if (res.isErr()) {
       toast.error(`Create failed: ${res.error.message}`);
+      return;
+    }
+    toast.success(`Created issue ${res.value.id}`);
+    if (input.assignee_type !== undefined && input.assignee_type !== '') {
+      const assigneeType = parseAssigneeType(input.assignee_type);
+      const assignRes = await api.assignIssue(repo, res.value.id, {
+        type: assigneeType === '' ? 'agent' : assigneeType,
+        id: input.assignee_id ?? '',
+        label: input.assignee_id ?? input.assignee_type,
+      });
+      if (assignRes.isErr()) {
+        toast.error(`Assign failed: ${assignRes.error.message}`);
+      }
     }
   };
 

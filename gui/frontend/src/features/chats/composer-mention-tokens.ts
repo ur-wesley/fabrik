@@ -1,8 +1,11 @@
+import { matchLeadingSlashCommand } from '../../lib/slash-commands';
 import { AGENT_MENTIONS } from './chat-mentions';
 
 export type MentionKind = 'agent' | 'mcp' | 'file';
 
-export type DraftToken = { readonly text: string; readonly kind: MentionKind | null };
+export type DraftTokenKind = MentionKind | 'slash';
+
+export type DraftToken = { readonly text: string; readonly kind: DraftTokenKind | null };
 
 const MENTION_PATTERN = /(^|\s)(@[a-z0-9_.:/\\-]+)/giu;
 const TRAILING_PUNCTUATION = /[.,;:]+$/u;
@@ -39,7 +42,7 @@ export function tokenizeMentions(
   knownPaths?: ReadonlySet<string>,
 ): readonly DraftToken[] {
   const out: DraftToken[] = [];
-  const push = (text: string, kind: MentionKind | null): void => {
+  const push = (text: string, kind: DraftTokenKind | null): void => {
     if (text === '') {
       return;
     }
@@ -52,7 +55,14 @@ export function tokenizeMentions(
   };
 
   const pattern = new RegExp(MENTION_PATTERN.source, MENTION_PATTERN.flags);
+  const leadingSlash = matchLeadingSlashCommand(draft);
   let cursor = 0;
+  if (leadingSlash !== null) {
+    push(draft.slice(0, leadingSlash.start), null);
+    push(draft.slice(leadingSlash.start, leadingSlash.end), 'slash');
+    cursor = leadingSlash.end;
+    pattern.lastIndex = cursor;
+  }
   for (let match = pattern.exec(draft); match !== null; match = pattern.exec(draft)) {
     const lead = match[1] ?? '';
     const handle = match[2] ?? '';

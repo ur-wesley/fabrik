@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { onMount } from 'solid-js';
 import { render } from 'solid-js/web';
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { AppProvider, useAppContext } from '../../context/app-context';
 import { MainLayoutPropsProvider } from '../../context/main-layout-props';
 import { api } from '../../lib/api';
-import { fabrikKeys } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import {
   emptyCanvasLink,
@@ -36,6 +35,8 @@ function makeSession(
     message_count: 2,
     queue_paused: false,
     replay_pending: false,
+    auto_continue: true,
+    auto_continue_count: 0,
     tokens_in: 0,
     tokens_out: 0,
     reasoning_tokens: 0,
@@ -99,6 +100,10 @@ function ScreenChatsInit(props: { readonly initialCanvasSessionId?: string }): n
 const activeSpies: { mockRestore: () => void }[] = [];
 const activeDisposers: (() => void)[] = [];
 
+beforeEach(() => {
+  queryClient.clear();
+});
+
 afterEach(() => {
   for (const dispose of activeDisposers.splice(0)) {
     dispose();
@@ -106,7 +111,7 @@ afterEach(() => {
   for (const spy of activeSpies.splice(0)) {
     spy.mockRestore();
   }
-  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
+  queryClient.clear();
 });
 
 describe('ChatsView route load regression', () => {
@@ -157,6 +162,8 @@ describe('ChatsView route load regression', () => {
       last_cache_write_tokens: 0,
       tools_config_json: '{}',
       archived_at: '',
+      auto_continue: false,
+      auto_continue_count: 0,
       created_at: '2026-11-24T18:30:00Z',
       last_message_at: '2026-11-24T19:00:00Z',
     };
@@ -235,6 +242,7 @@ describe('ChatsView route load regression', () => {
     const dispose = render(
       () => (
         <AppProvider>
+          <ScreenChatsInit />
           <MainLayoutPropsProvider
             activeBoardId={() => 'cb-1'}
             activeProjectId={() => 'cp-1'}

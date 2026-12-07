@@ -103,4 +103,94 @@ describe('Checkbox primitive', () => {
       host.remove();
     }
   });
+
+  test('keeps the mark mounted and scales it in and out with the checked state', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [checked, setChecked] = createSignal(false);
+    const dispose = render(() => <Checkbox checked={checked()} aria-label="Mark" />, host);
+    try {
+      const mark = host.querySelector('span[aria-hidden="true"]');
+      expect(mark?.classList.contains('i-mdi-check')).toBe(true);
+      expect(mark?.classList.contains('opacity-0')).toBe(true);
+      setChecked(true);
+      expect(host.querySelector('span[aria-hidden="true"]')).toBe(mark);
+      expect(mark?.classList.contains('opacity-100')).toBe(true);
+      expect(mark?.classList.contains('scale-100')).toBe(true);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('forwards accessibility and test attributes to the native input', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <Checkbox
+          aria-labelledby="heading-id"
+          aria-describedby="help-id"
+          data-testid="feature-toggle"
+        />
+      ),
+      host,
+    );
+    try {
+      const input = host.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+      expect(input?.getAttribute('aria-labelledby')).toBe('heading-id');
+      expect(input?.getAttribute('aria-describedby')).toBe('help-id');
+      expect(input?.getAttribute('data-testid')).toBe('feature-toggle');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('invokes a callback ref with the native input', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const refs: HTMLInputElement[] = [];
+    const dispose = render(
+      () => (
+        <Checkbox
+          aria-label="Ref target"
+          ref={(el) => {
+            refs.push(el);
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      expect(input).not.toBeNull();
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toBe(input as HTMLInputElement);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders label and description with the shared Switch text tokens', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <Checkbox label="Sync" description="Keeps tabs aligned" />, host);
+    try {
+      const label = Array.from(host.querySelectorAll('span')).find(
+        (el) => el.textContent === 'Sync',
+      );
+      const description = Array.from(host.querySelectorAll('span')).find(
+        (el) => el.textContent === 'Keeps tabs aligned',
+      );
+      expect(label?.classList.contains('text-body')).toBe(true);
+      expect(label?.classList.contains('text-xs')).toBe(false);
+      expect(description?.classList.contains('text-meta')).toBe(true);
+      expect(description?.classList.contains('text-xs')).toBe(false);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

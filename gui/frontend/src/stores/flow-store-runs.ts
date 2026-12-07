@@ -8,6 +8,7 @@ import {
   upsertActiveRun,
 } from './flow-store-active-runs';
 import { parseFlowDefinitionJson, stepRunsToStateMap } from './flow-store-helpers';
+import { createFlowLoadGuard } from './flow-store-loads';
 import {
   activeRunId,
   activeSlug,
@@ -45,6 +46,8 @@ export interface FlowRunStartOutcome {
 
 const MAX_STEP_LOG_CHARS = 256 * 1024;
 let sharedRunSubUnsub: (() => void) | null = null;
+const runsLoads = createFlowLoadGuard();
+const stepsLoads = createFlowLoadGuard();
 
 // The shared subscription lives for the window's lifetime. A test reset drops the stale handle so a test file
 // that ran earlier cannot leave the event bus subscribed for the next file.
@@ -125,29 +128,36 @@ export function subscribeFlowEvents(): () => void {
   });
 }
 
-export async function loadWorkflowRuns(workflowId: string, limit = 15): Promise<void> {
+export function loadWorkflowRuns(workflowId: string, limit = 15): Promise<void> {
   if (!workflowId) {
     setRecentRuns([]);
-    return;
+    return Promise.resolve();
   }
-  const res = await api.canvasListWorkflowRuns(workflowId, limit);
-  if (res.isErr()) {
-    return;
-  }
-  setRecentRuns(res.value);
+  return runsLoads.run(`${workflowId}|${limit}`, async (isStale) => {
+    const res = await api.canvasListWorkflowRuns(workflowId, limit);
+    if (isStale() || res.isErr()) {
+      return;
+    }
+    setRecentRuns(res.value);
+  });
 }
 
-export async function loadRunSteps(run: WorkflowRunRecord): Promise<void> {
-  const res = await api.canvasListWorkflowStepRuns(run.id);
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  setSelectedRunId(run.id);
-  setActiveRunId(run.id);
-  setRunStatus(run.status);
-  setStepLogs({});
-  setStepStates(stepRunsToStateMap(run, res.value));
+export function loadRunSteps(run: WorkflowRunRecord): Promise<void> {
+  return stepsLoads.run(run.id, async (isStale) => {
+    const res = await api.canvasListWorkflowStepRuns(run.id);
+    if (isStale()) {
+      return;
+    }
+    if (res.isErr()) {
+      setLoadError(res.error.message);
+      return;
+    }
+    setSelectedRunId(run.id);
+    setActiveRunId(run.id);
+    setRunStatus(run.status);
+    setStepLogs({});
+    setStepStates(stepRunsToStateMap(run, res.value));
+  });
 }
 
 export async function toggleWorkflowEnabled(

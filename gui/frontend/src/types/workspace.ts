@@ -2,6 +2,7 @@ export type Screen =
   | 'overview'
   | 'next'
   | 'tasks'
+  | 'team'
   | 'chats'
   | 'graph'
   | 'flows'
@@ -35,6 +36,7 @@ export const LOOP_SCREENS: readonly Screen[] = [
   'flows',
   'chats',
   'tasks',
+  'team',
   'tracker',
   'next',
   'improve',
@@ -47,6 +49,7 @@ export function isScreen(value: string): value is Screen {
     value === 'overview' ||
     value === 'next' ||
     value === 'tasks' ||
+    value === 'team' ||
     value === 'chats' ||
     value === 'graph' ||
     value === 'flows' ||
@@ -346,4 +349,30 @@ export interface AppUpdateStatus {
   readonly published_at?: string;
   readonly checked_at: string;
   readonly error?: string;
+  /** Authoritative only from a real check; absent means the install cannot self-update. */
+  readonly can_self_update?: boolean;
+  readonly unsupported_reason?: string;
+}
+
+export type AppUpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'applying'
+  | 'error'
+  | 'unsupported';
+
+/** Payload of the "app-update:progress" event and of GetAppUpdateState. */
+export interface AppUpdateProgress {
+  readonly phase: AppUpdatePhase;
+  readonly version?: string;
+  readonly percent: number;
+  readonly bytes_done: number;
+  readonly bytes_total: number;
+  readonly error?: string;
+  readonly unsupported_reason?: string;
+  readonly cli_notice?: string;
 }

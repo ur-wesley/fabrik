@@ -22,18 +22,19 @@ const sizeClasses: Record<DialogSize, string> = {
 
 /**
  * Modal dialog shell: scrim overlay plus the surface panel, rendered in a Portal.
- * Escape and outside-click dismissal come from Kobalte. Open/close fade and scale
- * use transition-base; under prefers-reduced-motion the transition is removed.
+ * Escape and outside-click dismissal come from Kobalte. Open/close fade (scrim) and
+ * fade + scale (panel) are keyframe recipes (`motion-fade`, `motion-pop`) so the exit
+ * plays before Kobalte unmounts; both are dropped under prefers-reduced-motion.
  */
 export function DialogContent(props: DialogContentProps): JSX.Element {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay class="scrim-blur fixed inset-0 z-50 transition-base motion-reduce:transition-none data-[closed]:opacity-0 data-[expanded]:opacity-100 starting:opacity-0" />
+      <DialogPrimitive.Overlay class="scrim-blur fixed inset-0 z-50 motion-fade" />
       <DialogPrimitive.Content
         as={GlassSurface}
         variant="dialog"
         class={cn(
-          'fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-fg outline-hidden transition-base motion-reduce:transition-none data-[closed]:scale-95 data-[closed]:opacity-0 data-[expanded]:scale-100 data-[expanded]:opacity-100 starting:scale-95 starting:opacity-0',
+          'fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-fg outline-hidden motion-pop',
           sizeClasses[props.size ?? 'md'],
           props.height,
           props.class,

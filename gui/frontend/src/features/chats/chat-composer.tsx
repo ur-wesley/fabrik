@@ -11,9 +11,11 @@ import type {
   CanvasChatAgentId,
   CanvasChatMCPStatus,
   CanvasProjectFile,
+  ProviderCapabilities,
 } from '../../types/canvas';
 import { AccessModePopover } from './access-mode-popover';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { TeammateStarterChips } from './teammate-starter-chips';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { CompressionPopover } from './compression-popover';
 import type { ChatAttachment } from './chat-attachments';
@@ -29,9 +31,11 @@ import {
   type ComposerMentionOption,
 } from './chats-types';
 import { ComposerContextTray, ComposerPopupMenus, composerOptionId } from './composer-overlays';
-import { ComposerMentionHighlight } from './composer-mention-highlight';
+import { ComposerDraftHighlight } from './composer-draft-highlight';
 import { ComposerPlusMenu } from './composer-plus-menu';
+import { ComposerQuotaChip } from './composer-quota-chip';
 import { ModelThinkingPicker } from './model-thinking-picker';
+import { getComposerPrefsStore } from '../../stores/composer-prefs';
 import { useComposerController } from './use-composer-controller';
 
 export {
@@ -68,6 +72,8 @@ export interface ChatComposerProps {
   readonly onAgentChange: (value: CanvasChatAgentId) => void;
   readonly accessMode: CanvasAccessMode;
   readonly onAccessModeChange: (value: CanvasAccessMode) => void;
+  /** Native capability matrix for the active provider; gates the Ask access mode. */
+  readonly accessModeCapabilities?: ProviderCapabilities | null;
   readonly provider: string;
   readonly onProviderChange: (value: string) => void;
   readonly providerOptions: readonly ChatComposerOption[];
@@ -120,6 +126,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [scrollTop, setScrollTop] = createSignal(0);
   // On a remote machine without the chat capability the composer cannot send.
   const perms = useRemotePermissions();
+  const composerPrefs = getComposerPrefsStore();
+  const markdownEnabled = (): boolean => composerPrefs.prefs().markdown;
   const chatAllowed = (): boolean => perms.can(Capability.CapChat);
   const sendAllowed = (): boolean => props.canSend && chatAllowed();
   /** While a turn runs, a non-empty draft is queued instead of sent. */
@@ -154,6 +162,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     onFlowCommand: (cmd) => props.onFlowCommand?.(cmd),
     onAddAttachments: (items) => props.onAddAttachments(items),
     focusInput,
+    markdownEnabled,
+    textarea: () => textareaRef,
   });
 
   // Slash and mention lists never mount together, so one listbox id serves both.
@@ -203,6 +213,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   });
 
   const composerBusy = (): boolean => props.allProvidersDisabled || props.sending;
+
+  /** Teammate/squad pick from the agent picker; starters fill the empty composer. */
+  const [teammateRef, setTeammateRef] = createSignal<string | null>(null);
+
+  const fillStarter = (text: string): void => {
+    const current = props.draft;
+    props.onDraftChange(current === '' ? text : `${current}\n${text}`);
+    focusInput();
+  };
 
   /** Backspace in an empty composer moves focus onto the last attachment chip. */
   const handleEditorKeyDown = (event: KeyboardEvent): void => {
@@ -316,10 +335,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
 
           <FormField label="Message" for={inputId} labelClass="sr-only" class="contents">
             <div class="relative">
-              <ComposerMentionHighlight
+              <ComposerDraftHighlight
                 draft={props.draft}
                 knownPaths={knownPaths()}
                 scrollTop={scrollTop()}
+                markdown={markdownEnabled()}
               />
               <Textarea
                 ref={(element) => {
@@ -357,6 +377,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             </div>
           </FormField>
 
+          <TeammateStarterChips
+            teammateRef={teammateRef()}
+            draftEmpty={props.draft === ''}
+            onFill={fillStarter}
+          />
           <div class="flex flex-nowrap items-center gap-1">
             <div class="flex shrink-0 items-center gap-0.5">
               <ComposerPlusMenu
@@ -383,11 +408,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 onAgentChange={props.onAgentChange}
                 disabled={composerBusy()}
                 onCloseFocusInput={focusInput}
+                teammateRef={teammateRef()}
+                onTeammateChange={setTeammateRef}
               />
               <AccessModePopover
                 accessMode={props.accessMode}
                 onAccessModeChange={props.onAccessModeChange}
                 disabled={composerBusy()}
+                capabilities={props.accessModeCapabilities}
+                provider={props.provider}
                 onCloseFocusInput={focusInput}
               />
               <CompressionPopover disabled={composerBusy()} onCloseFocusInput={focusInput} />
@@ -405,6 +434,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   ~{stats().tokens} tok
                 </span>
               </Show>
+              <ComposerQuotaChip provider={props.provider} model={props.model} />
               <ModelThinkingPicker
                 provider={props.provider}
                 onProviderChange={props.onProviderChange}

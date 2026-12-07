@@ -26,6 +26,7 @@ const EXPECTED_TONE_CLASS: Readonly<Record<AgentGlyphName, string>> = {
   discuss: 'text-purple',
   architect: 'text-muted',
   dispatch: 'text-success',
+  build: 'text-success',
   explore: 'text-accent',
   researcher: 'text-accent',
   planner: 'text-accent',
@@ -92,6 +93,8 @@ describe('AgentGlyph', () => {
 describe('agentGlyphName', () => {
   test('resolves exact names and prefixed handles', () => {
     expect(agentGlyphName('explore')).toBe('explore');
+    expect(agentGlyphName('build')).toBe('build');
+    expect(agentGlyphName('subagent.build')).toBe('build');
     expect(agentGlyphName('subagent.explore')).toBe('explore');
     expect(agentGlyphName('@Fabrik-Tester')).toBe('tester');
     expect(agentGlyphName('subagent.style-smells')).toBe('style-smells');
@@ -106,7 +109,7 @@ describe('agentGlyphName', () => {
 
   test('returns null for unknown or empty handles', () => {
     expect(agentGlyphName('canvas-planner')).toBeNull();
-    expect(agentGlyphName('subagent.build')).toBeNull();
+    expect(agentGlyphName('subagent.bogus')).toBeNull();
     expect(agentGlyphName('')).toBeNull();
     expect(agentGlyphName(undefined)).toBeNull();
     expect(agentGlyphName(null)).toBeNull();

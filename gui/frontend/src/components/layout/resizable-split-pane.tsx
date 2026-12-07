@@ -8,24 +8,64 @@ import {
   splitProps,
   untrack,
 } from 'solid-js';
-import { z } from 'zod';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from '../../lib/decision-machine';
+import { readJSON, writeJSON } from '../../core/storage';
 import { cn } from '../../lib/utils';
 import { ResizableHandle } from './resizable-handle';
 
-const SplitSizesSchema = z.array(z.number().finite()).min(1);
+interface SplitSizesEnvelope {
+  readonly version: 1;
+  readonly status: 'ready';
+  readonly context: readonly number[];
+  readonly savedAt: number;
+}
 
-function splitSizesConfig(key: string): PersistenceConfig<'ready', readonly number[]> {
-  return {
-    storageKey: key,
+function isSizeList(value: unknown): value is readonly number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => typeof item === 'number' && Number.isFinite(item))
+  );
+}
+
+function isSplitSizesValue(value: unknown): value is readonly number[] {
+  if (!isSizeList(value)) {
+    return false;
+  }
+  return value.every((item) => item > 0);
+}
+
+/**
+ * Plain-JS read of the persisted split distribution. Every split pane on screen
+ * reads this on mount, so it deliberately skips the Zod envelope validation and
+ * accepts both the `{ version, status, context }` envelope and the legacy raw
+ * `number[]` array written before the envelope existed.
+ */
+function readStoredSizes(storageKey: string, fallback: readonly number[]): readonly number[] {
+  const stored = readJSON(storageKey, null);
+  if (stored === null) {
+    return fallback;
+  }
+  if (Array.isArray(stored)) {
+    return isSplitSizesValue(stored) ? stored : fallback;
+  }
+  if (typeof stored !== 'object') {
+    return fallback;
+  }
+  const envelope = stored as Partial<SplitSizesEnvelope>;
+  if (envelope.version !== 1 || envelope.status !== 'ready') {
+    return fallback;
+  }
+  return isSplitSizesValue(envelope.context) ? envelope.context : fallback;
+}
+
+function writeStoredSizes(storageKey: string, sizes: readonly number[]): void {
+  const envelope: SplitSizesEnvelope = {
     version: 1,
-    statusSchema: z.literal('ready'),
-    contextSchema: SplitSizesSchema,
+    status: 'ready',
+    context: sizes,
+    savedAt: Date.now(),
   };
+  writeJSON(storageKey, envelope);
 }
 
 export interface ResizableSplitPaneProps {
@@ -96,14 +136,7 @@ export function ResizableSplitPane(props: ResizableSplitPaneProps): JSX.Element 
     if (local.storageKey === undefined || local.storageKey === '') {
       return fallback;
     }
-    return loadZodPersistedOrLegacy<readonly number[]>({
-      config: splitSizesConfig(local.storageKey),
-      fallback: () => fallback,
-      parseLegacy: (raw) =>
-        Array.isArray(raw) && raw.every((n) => typeof n === 'number' && Number.isFinite(n))
-          ? raw
-          : null,
-    });
+    return readStoredSizes(local.storageKey, fallback);
   };
 
   const [sizes, setSizes] = createSignal<number[]>(normalizeSizes(readStored(), count()));
@@ -124,7 +157,7 @@ export function ResizableSplitPane(props: ResizableSplitPaneProps): JSX.Element 
   createEffect(() => {
     const current = sizes();
     if (local.storageKey !== undefined && local.storageKey !== '') {
-      saveZodPersisted(splitSizesConfig(local.storageKey), current);
+      writeStoredSizes(local.storageKey, current);
     }
     local.onSizesChange?.(current);
   });

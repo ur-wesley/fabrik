@@ -13,10 +13,12 @@ import {
   type SubagentModelMap,
   type SubagentModelTierPresetId,
   buildSubagentModelSelectOptions,
+  parseSubagentModelSpec,
   type BuildOrchestratorId,
   type BuildSubagentId,
   type BuildSubagentOption,
 } from '../../lib/build-orchestration';
+import { acpProviderLabel } from '../../types/canvas';
 import { cn } from '../../lib/utils';
 import { shortModelLabel } from './queue-progress';
 
@@ -28,6 +30,8 @@ export interface OrchestratorSubagentSectionProps {
   readonly modelOptions: readonly SelectFieldOption[];
   readonly activePreset: string | null;
   readonly warnings: readonly string[];
+  /** The job/chat's own provider; a subagent routed elsewhere gets a cross-provider badge. */
+  readonly parentProvider?: string;
   readonly onApplyPreset: (subagents: readonly BuildSubagentId[]) => void;
   readonly onApplyTierPreset: (presetId: SubagentModelTierPresetId) => void;
   readonly onToggleSubagent: (entry: BuildSubagentOption) => void;
@@ -107,6 +111,14 @@ export function OrchestratorSubagentSection(props: OrchestratorSubagentSectionPr
                       allowedInMode() && props.currentSubagents.includes(entry.id);
                     const currentModelVal = (): string =>
                       props.currentSubagentModels[entry.id] ?? '';
+                    const crossProviderLabel = (): string | null => {
+                      const spec = parseSubagentModelSpec(currentModelVal());
+                      const parent = (props.parentProvider ?? '').trim().toLowerCase();
+                      if (spec.provider === '' || parent === '' || spec.provider === parent) {
+                        return null;
+                      }
+                      return acpProviderLabel(spec.provider);
+                    };
                     const modelChoices = (): readonly SelectFieldOption[] =>
                       buildSubagentModelSelectOptions({
                         entry,
@@ -169,6 +181,19 @@ export function OrchestratorSubagentSection(props: OrchestratorSubagentSectionPr
                           }
                           class="h-6 w-32 shrink-0 rounded-control px-1.5 py-0 text-meta"
                         />
+                        <Show when={crossProviderLabel() !== null}>
+                          <Tooltip
+                            content={`Runs on ${crossProviderLabel() ?? ''} over MCP`}
+                            triggerClass="inline-flex shrink-0"
+                          >
+                            <span
+                              data-cross-provider={crossProviderLabel() ?? undefined}
+                              class="rounded-control border border-line bg-base px-1 text-code text-muted"
+                            >
+                              via MCP
+                            </span>
+                          </Tooltip>
+                        </Show>
                       </div>
                     );
                   }}

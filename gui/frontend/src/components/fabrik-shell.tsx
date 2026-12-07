@@ -1,19 +1,19 @@
 import { Outlet } from '@tanstack/solid-router';
 import { localOnly } from '../lib/local-only';
-import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { Suspense, Show, createSignal, lazy, onCleanup, onMount, type JSX } from 'solid-js';
 import { useDropActions } from '../app/use-drop-actions';
 import { useShellActions } from '../app/use-shell-actions';
 import { useShellBoardSync } from '../app/use-shell-board-sync';
 import { useShellPaletteData } from '../app/use-shell-palette-data';
 import { useAppContext } from '../context/app-context';
 import { MainLayoutPropsProvider } from '../context/main-layout-props';
-import { CreateIssuePanel } from './issues/create-issue-modal';
-import { TerminalDock } from '../features/terminal/terminal-dock';
 import { EnvironmentOverlays } from '../features/environments/environment-overlays';
 import {
   ActiveEnvUncertainBanner,
   EnvStatusBanner,
 } from '../features/environments/env-status-banner';
+import { AppUpdateBanner } from '../features/app-update/app-update-banner';
+import { AppUpdateInstallDialog } from '../features/app-update/app-update-install-dialog';
 import { CliStatusBanner } from '../features/workspace/cli-status-banner';
 import { FooterBar } from '../features/workspace/footer-bar';
 import { HeaderBar } from '../features/workspace/header-bar';
@@ -33,13 +33,26 @@ import { createQueueStore } from '../stores/queue-store';
 import { useRuntimeErrorStore } from '../stores/runtime-error-store';
 import { useTerminalStore } from '../stores/terminal-store';
 import { useWorkbenchStore } from '../stores/workbench-prefs';
-import { DiffReviewPanel } from './diff-inspector/diff-fullscreen-dialog';
 import { DropScratchpadDrawer } from './drop-scratchpad/drop-scratchpad-drawer';
 import { FabrikShellOverlays } from './fabrik-shell-palette';
-import { FileViewerPanel } from './file-viewer/file-viewer-dialog';
 import { RightWorkbenchSidebar } from './right-sidebar/right-workbench-sidebar';
 import { RuntimeErrorsDialog } from './runtime-errors-dialog';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
+
+// Heavy overlays/docks are fetched only when they are actually opened, keeping
+// `@pierre/diffs`, `shiki`, `unpdf`/`pdfjs`, and `ghostty-web` out of the initial chunk.
+const LazyFileViewerPanel = lazy(() =>
+  import('./file-viewer/file-viewer-dialog').then((m) => ({ default: m.FileViewerPanel })),
+);
+const LazyDiffReviewPanel = lazy(() =>
+  import('./diff-inspector/diff-fullscreen-dialog').then((m) => ({ default: m.DiffReviewPanel })),
+);
+const LazyTerminalDock = lazy(() =>
+  import('../features/terminal/terminal-dock').then((m) => ({ default: m.TerminalDock })),
+);
+const LazyCreateIssuePanel = lazy(() =>
+  import('./issues/create-issue-modal').then((m) => ({ default: m.CreateIssuePanel })),
+);
 
 const UPDATE_POLL_MS = 6 * 60 * 60 * 1000;
 
@@ -51,6 +64,13 @@ export function FabrikShell(): JSX.Element {
   const appUpdatesStore = useAppUpdatesStore();
 
   onMount(() => {
+    // App-update checks run on the store's own schedule (10 s after start, then every 6 h).
+    onCleanup(appUpdatesStore.startAutoCheck());
+    const createIssueController = new AbortController();
+    window.addEventListener('fabrik:create-issue', () => setCreateIssueOpen(true), {
+      signal: createIssueController.signal,
+    });
+    onCleanup(() => createIssueController.abort());
     if (isWailsRuntime()) {
       void cliStatusStore.loadAppVersion();
       void appUpdatesStore.checkAll(false);
@@ -161,8 +181,10 @@ export function FabrikShell(): JSX.Element {
           <ActiveEnvUncertainBanner />
           <EnvStatusBanner />
           <EnvironmentOverlays />
+          <AppUpdateBanner />
           <CliStatusBanner />
           <ProjectSetupBanner />
+          <AppUpdateInstallDialog />
         </ScopedErrorBoundary>
 
         <main
@@ -215,12 +237,16 @@ export function FabrikShell(): JSX.Element {
             variant="panel"
             onDismiss={() => setCreateIssueOpen(false)}
           >
-            <CreateIssuePanel
-              open={createIssueOpen()}
-              onOpenChange={setCreateIssueOpen}
-              onSubmit={shellActions.handleCreateIssue}
-              issues={boardSync.issues()}
-            />
+            <Show when={createIssueOpen()}>
+              <Suspense>
+                <LazyCreateIssuePanel
+                  open={createIssueOpen()}
+                  onOpenChange={setCreateIssueOpen}
+                  onSubmit={shellActions.handleCreateIssue}
+                  issues={boardSync.issues()}
+                />
+              </Suspense>
+            </Show>
           </ScopedErrorBoundary>
           <ScopedErrorBoundary
             scope="panel:file-viewer"
@@ -228,14 +254,23 @@ export function FabrikShell(): JSX.Element {
             variant="panel"
             onDismiss={actions.closeFileViewer}
           >
-            <FileViewerPanel
-              fileRef={state.fileViewerRef}
-              artifactTarget={state.artifactViewerTarget}
-              repoPath={state.currentRepo}
-              onClose={actions.closeFileViewer}
-              onRevealInExplorer={localOnly((ref: string) => actions.revealFileInExplorer(ref))}
-              onOpenInEditor={localOnly((ref: string) => actions.openFileInExternalEditor(ref))}
-            />
+            <Show
+              when={
+                (state.fileViewerRef ?? null) !== null ||
+                (state.artifactViewerTarget ?? null) !== null
+              }
+            >
+              <Suspense>
+                <LazyFileViewerPanel
+                  fileRef={state.fileViewerRef}
+                  artifactTarget={state.artifactViewerTarget}
+                  repoPath={state.currentRepo}
+                  onClose={actions.closeFileViewer}
+                  onRevealInExplorer={localOnly((ref: string) => actions.revealFileInExplorer(ref))}
+                  onOpenInEditor={localOnly((ref: string) => actions.openFileInExternalEditor(ref))}
+                />
+              </Suspense>
+            </Show>
           </ScopedErrorBoundary>
           <ScopedErrorBoundary
             scope="panel:diff-review"
@@ -243,26 +278,30 @@ export function FabrikShell(): JSX.Element {
             variant="panel"
             onDismiss={() => actions.closeDiffReview?.()}
           >
-            <DiffReviewPanel
-              open={(state.diffReview ?? null) !== null}
-              onOpenChange={(open) => {
-                if (!open) {
-                  actions.closeDiffReview?.();
-                }
-              }}
-              title={state.diffReview?.title}
-              diff={state.diffReview?.diff ?? ''}
-              repoPath={state.diffReview?.repoPath ?? state.currentRepo ?? undefined}
-              defaultScope={state.diffReview?.defaultScope}
-              hasJob={state.diffReview?.hasJob}
-              onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
-              onRevealInExplorer={localOnly(
-                (ref: string) => void actions.revealFileInExplorer(ref),
-              )}
-              onOpenInEditor={localOnly(
-                (ref: string) => void actions.openFileInExternalEditor(ref),
-              )}
-            />
+            <Show when={(state.diffReview ?? null) !== null}>
+              <Suspense>
+                <LazyDiffReviewPanel
+                  open={(state.diffReview ?? null) !== null}
+                  onOpenChange={(open) => {
+                    if (!open) {
+                      actions.closeDiffReview?.();
+                    }
+                  }}
+                  title={state.diffReview?.title}
+                  diff={state.diffReview?.diff ?? ''}
+                  repoPath={state.diffReview?.repoPath ?? state.currentRepo ?? undefined}
+                  defaultScope={state.diffReview?.defaultScope}
+                  hasJob={state.diffReview?.hasJob}
+                  onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
+                  onRevealInExplorer={localOnly(
+                    (ref: string) => void actions.revealFileInExplorer(ref),
+                  )}
+                  onOpenInEditor={localOnly(
+                    (ref: string) => void actions.openFileInExternalEditor(ref),
+                  )}
+                />
+              </Suspense>
+            </Show>
           </ScopedErrorBoundary>
           <ScopedErrorBoundary
             scope="panel:right-sidebar"
@@ -291,11 +330,19 @@ export function FabrikShell(): JSX.Element {
           variant="compact"
           onDismiss={() => terminalStore.closeDock()}
         >
-          <TerminalDock
-            repoPath={state.currentRepo}
-            screen={state.screen}
-            onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
-          />
+          <Show
+            when={
+              terminalStore.dock().open && (terminalStore.dock().placement ?? 'bottom') === 'bottom'
+            }
+          >
+            <Suspense>
+              <LazyTerminalDock
+                repoPath={state.currentRepo}
+                screen={state.screen}
+                onOpenFile={(ref) => void actions.openEntity({ kind: 'file', id: ref })}
+              />
+            </Suspense>
+          </Show>
         </ScopedErrorBoundary>
 
         <ScopedErrorBoundary scope="chrome:footer" title="Footer bar error" variant="compact">

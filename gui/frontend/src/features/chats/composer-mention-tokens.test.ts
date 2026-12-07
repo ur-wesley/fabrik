@@ -73,4 +73,57 @@ describe('tokenizeMentions', () => {
       expect(join(tokenizeMentions(sample))).toBe(sample);
     }
   });
+
+  test('bare leading slash command is a slash token', () => {
+    expect(tokenizeMentions('/plan')).toEqual([{ text: '/plan', kind: 'slash' }]);
+  });
+
+  test('leading slash plus mentions are all highlighted', () => {
+    expect(tokenizeMentions('/plan dark mode @src/app.ts')).toEqual([
+      { text: '/plan', kind: 'slash' },
+      { text: ' dark mode ', kind: null },
+      { text: '@src/app.ts', kind: 'file' },
+    ]);
+  });
+
+  test('slash with agent and file mentions highlights each span', () => {
+    expect(tokenizeMentions('/plan @canvas-planner @src/app.ts')).toEqual([
+      { text: '/plan', kind: 'slash' },
+      { text: ' ', kind: null },
+      { text: '@canvas-planner', kind: 'agent' },
+      { text: ' ', kind: null },
+      { text: '@src/app.ts', kind: 'file' },
+    ]);
+  });
+
+  test('leading whitespace before a slash stays plain', () => {
+    expect(tokenizeMentions('  /build')).toEqual([
+      { text: '  ', kind: null },
+      { text: '/build', kind: 'slash' },
+    ]);
+  });
+
+  test('unknown leading slash stays plain', () => {
+    expect(tokenizeMentions('/unknown foo')).toEqual([{ text: '/unknown foo', kind: null }]);
+  });
+
+  test('mid-sentence slash stays plain', () => {
+    expect(tokenizeMentions('run /plan')).toEqual([{ text: 'run /plan', kind: null }]);
+  });
+
+  test('concatenating slash plus mention samples reproduces the input', () => {
+    const samples = [
+      '/plan',
+      '/plan dark mode @src/app.ts',
+      '/plan @canvas-planner @src/app.ts',
+      '  /build',
+      '  /build @src/app.ts',
+      '/unknown foo',
+      'run /plan',
+      '/plan, @mcp:github and @src/a.ts.',
+    ];
+    for (const sample of samples) {
+      expect(join(tokenizeMentions(sample))).toBe(sample);
+    }
+  });
 });

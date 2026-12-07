@@ -256,9 +256,13 @@ export function deriveThreadBuildState(input: ThreadBuildInput): ThreadBuildStat
   const failureScope = latest === null ? jobs : latestJobs;
   const activeCount = jobs.filter((job) => ACTIVE_STATUSES.has(job.status)).length;
   const failedCount = failureScope.filter((job) => FAILED_STATUSES.has(job.status)).length;
-  const taskCount = subtree.filter(
+  const childTaskCount = subtree.filter(
     (t) => t.id !== input.rootId && BUILDABLE_KINDS.has(t.kind) && !isArchived(t),
   ).length;
+  // A standalone task card roots its own build: with no child tasks it is the unit of work.
+  const rootIsBuildable =
+    rootThought !== undefined && BUILDABLE_KINDS.has(rootThought.kind) && !isArchived(rootThought);
+  const taskCount = rootIsBuildable && childTaskCount === 0 ? 1 : childTaskCount;
 
   const base = {
     rootId: input.rootId,

@@ -15,7 +15,7 @@ import {
   STORAGE_SETTINGS_SECTION_KEY,
 } from './core/constants';
 import { readString } from './core/storage';
-import { normalizeSettingsSection } from './features/settings/settings-ui';
+import { normalizeSettingsSection } from './features/settings/settings-sections';
 import { parseRootSearch, parseScreenSearch } from './lib/canvas-route-search';
 import { isScreen, normalizeOverviewSubroute } from './types/workspace';
 
@@ -79,7 +79,7 @@ const screenRoute = createRoute({
       if (screen !== undefined && isScreen(screen)) {
         return { screen };
       }
-      return { screen: 'overview' as const };
+      return { screen: DEFAULT_SCREEN };
     },
     stringify: (params) => ({ screen: params.screen }),
   },

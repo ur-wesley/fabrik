@@ -1,6 +1,3 @@
-import { HOTKEY_DEFINITION_MAP } from './hotkey-format';
-import { displayHotkey, formatHotkeyText } from './hotkey-display';
-
 /**
  * Shared search-input geometry: icon `absolute left-2.5 top-1/2
  * -translate-y-1/2 size-3.5 pointer-events-none
@@ -80,7 +77,8 @@ const SHORTCUT_SOURCES: readonly ShortcutEntry[] = [
   { group: 'Workspace', keys: 'Mod+D', action: 'Toggle Drop drawer' },
   {
     group: 'Workspace',
-    keys: displayHotkey(HOTKEY_DEFINITION_MAP['workspace.toggleWorkbench'].defaultBinding),
+    // guard-allow no-raw-kbd: literal default binding avoids circular chunk eval with hotkey-catalog
+    keys: 'Ctrl+Alt+B',
     action: 'Toggle right workbench sidebar',
   },
   { group: 'Workspace', keys: 'Mod+B', action: 'Toggle chats thread list (chats screen)' },
@@ -139,9 +137,15 @@ const SHORTCUT_SOURCES: readonly ShortcutEntry[] = [
   { group: 'Board', keys: 'Enter', action: 'Open the selected issue' },
 ];
 
+function formatPlatformMod(text: string): string {
+  const isMac =
+    typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/iu.test(navigator.platform ?? '');
+  return text.replace(/\bMod\b/gu, isMac ? 'Cmd' : 'Ctrl');
+}
+
 export const SHORTCUTS: readonly ShortcutEntry[] = SHORTCUT_SOURCES.map((entry) => ({
   ...entry,
-  keys: formatHotkeyText(entry.keys),
+  keys: formatPlatformMod(entry.keys),
 }));
 
 export const SEARCH_INPUT_SELECTOR = '[data-search-input]';
@@ -243,5 +247,5 @@ const BUILTIN_SHORTCUT_GROUP_SOURCES: readonly BuiltinShortcutGroup[] = [
 export const BUILTIN_SHORTCUT_GROUPS: readonly BuiltinShortcutGroup[] =
   BUILTIN_SHORTCUT_GROUP_SOURCES.map((group) => ({
     title: group.title,
-    entries: group.entries.map((entry) => ({ ...entry, keys: formatHotkeyText(entry.keys) })),
+    entries: group.entries.map((entry) => ({ ...entry, keys: formatPlatformMod(entry.keys) })),
   }));

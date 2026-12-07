@@ -24,7 +24,6 @@ export interface ModelPickerListProps {
   readonly currentKey: string;
   /** Row key cmdk currently highlights; arrow keys step this row's level. */
   readonly highlightedKey: string;
-  readonly providerIconClass: string;
   readonly visibleItems: readonly ParsedModelEntry[];
   readonly showExpandToggle: boolean;
   readonly expanded: boolean;
@@ -40,13 +39,17 @@ export interface ModelPickerListProps {
   readonly onStepLevel: (row: ParsedModelEntry, delta: number) => void;
 }
 
-const REASONING_COLUMN_CLASS = 'grid-cols-[auto_minmax(0,1fr)_auto_6.75rem_auto]';
-const PLAIN_COLUMN_CLASS = 'grid-cols-[auto_minmax(0,1fr)_auto_auto]';
+const REASONING_COLUMN_CLASS = 'grid-cols-[minmax(0,1fr)_6.75rem_auto]';
+const PLAIN_COLUMN_CLASS = 'grid-cols-[minmax(0,1fr)_auto]';
+// 9px token (--text-2xs) keeps the hint well below the 12px model name; the
+// font-mono and leading-none utilities are restored because cn() drops the
+// text-code base class when a font-size token overrides it.
+const HOTKEY_HINT_CLASS = 'text-2xs font-mono leading-none text-muted/70';
 
 export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
   return (
     <>
-      <CommandList class="max-h-72 min-h-0 p-1">
+      <CommandList class="max-h-none min-h-0 flex-1 p-0">
         <Show
           when={props.visibleItems.length > 0}
           fallback={
@@ -69,31 +72,25 @@ export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
                     value={item.value}
                     onSelect={() => props.onSelectRow(item)}
                     class={cn(
-                      'grid w-full cursor-pointer items-center gap-2 rounded-card px-2 py-1.5 text-left text-meta',
+                      'grid w-full cursor-pointer items-center gap-2 rounded-none px-2 py-1.5 text-left text-meta',
                       props.showReasoning ? REASONING_COLUMN_CLASS : PLAIN_COLUMN_CLASS,
                       selected() && 'bg-panel/80 text-fg',
                     )}
                   >
-                    <span
-                      class={cn(props.providerIconClass, 'size-3.5 shrink-0 text-muted')}
-                      aria-hidden="true"
-                    />
-                    <span class="min-w-0 truncate text-code text-fg">
-                      <TruncateTip
-                        title={item.label}
-                        placement="right"
-                        triggerClass="block truncate"
-                      >
-                        {item.shortName}
-                      </TruncateTip>
+                    <span class="flex min-w-0 flex-col gap-0.5">
+                      <span class="min-w-0 truncate text-code text-fg">
+                        <TruncateTip
+                          title={item.label}
+                          placement="right"
+                          triggerClass="block truncate"
+                        >
+                          {item.shortName}
+                        </TruncateTip>
+                      </span>
+                      <Show when={shortcut() !== null}>
+                        <Kbd variant="inline" combo={shortcut() ?? ''} class={HOTKEY_HINT_CLASS} />
+                      </Show>
                     </span>
-                    <Show when={shortcut() !== null} fallback={<span aria-hidden="true" />}>
-                      <Kbd
-                        variant="inline"
-                        combo={shortcut() ?? ''}
-                        class="justify-self-end text-muted/80"
-                      />
-                    </Show>
                     <Show when={props.showReasoning}>
                       <Show when={hasLevels()} fallback={<span aria-hidden="true" />}>
                         <div class="flex min-w-0 items-center justify-center gap-0.5">
@@ -187,7 +184,7 @@ export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
       <Show when={props.showExpandToggle}>
         <RowButton
           type="button"
-          class="cursor-pointer border-t border-line px-3 py-2 text-left text-code text-muted transition-colors hover:text-fg"
+          class="cursor-pointer rounded-none border-t border-line px-3 py-2 text-left text-code text-muted transition-colors hover:bg-transparent hover:text-fg"
           onClick={() => props.onToggleExpanded()}
         >
           {props.expanded ? 'Show less' : 'Show more'}

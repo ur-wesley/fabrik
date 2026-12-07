@@ -8,6 +8,20 @@ import type {
   LatticeZoomBreadcrumb,
 } from './lattice-types';
 
+/**
+ * Pure, UI-free lattice entry point. Consumers that only need tree shapes or
+ * helpers (route outlets, stores, tests) import from here so `lattice-workspace.tsx`
+ * and `@dnd-kit/*` stay out of the module graph until a lattice actually renders.
+ */
+export type {
+  LatticeNode,
+  LatticeSplitNode,
+  LatticeTabsNode,
+  LatticeViewDefinition,
+  LatticeViewRenderContext,
+  LatticeWorkspaceState,
+} from './lattice-types';
+
 let idCounter = 0;
 const instanceNonce = Math.random().toString(36).slice(2, 6);
 

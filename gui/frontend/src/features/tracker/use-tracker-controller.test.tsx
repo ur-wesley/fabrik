@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
-import { AppProvider } from '../../context/app-context';
+import { AppProvider, useAppContext } from '../../context/app-context';
 import { useQueueStore } from '../../stores/queue-store';
 import { createTrackerController } from './use-tracker-controller';
 
@@ -15,6 +15,9 @@ afterEach(() => {
 });
 
 function Harness() {
+  // The controller only hydrates while its screen is visible, so mount it on Tracker.
+  const [, actions] = useAppContext();
+  actions.setScreenState('tracker');
   createTrackerController({ boardId: 'cb-empty-loop', repoPath: '/tmp/repo-tracker-loop' });
   return <div data-testid="tracker-controller-harness" />;
 }

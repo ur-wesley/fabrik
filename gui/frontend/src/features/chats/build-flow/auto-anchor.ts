@@ -6,7 +6,7 @@ import { extractCreatedEntities } from '../../../lib/entity-links/created';
 import { anchorThread, parseMetaObject } from './anchor-thread';
 
 /** Card kinds that can root a plan, in preference order. */
-const ROOT_KINDS = ['feature', 'spec', 'root', 'idea', 'decision'] as const;
+const ROOT_KINDS = ['feature', 'spec', 'root', 'idea', 'decision', 'task'] as const;
 
 export interface AnchorCandidateThought {
   readonly id: string;
@@ -80,21 +80,47 @@ export function pickAutoAnchorRoot(input: PickAutoAnchorInput): string | null {
   return null;
 }
 
-const CANVAS_WRITE_TOOLS = ['canvas_patch', 'canvas_think', 'canvas_promote'] as const;
+const CANVAS_WRITE_TOOLS = [
+  'canvas_patch',
+  'canvas_think',
+  'canvas_promote',
+  'canvas_queue',
+] as const;
+
+/** True when an event carries a direct board-mutation marker. */
+function eventIsBoardDirty(event: AgentStreamEvent): boolean {
+  return event.kind === 'board_dirty' || event.board_dirty === true;
+}
+
+/** True when `body` mentions any canvas write tool (OpenCode Code Mode wrappers hide it there). */
+function bodyMentionsCanvasWrite(body: string): boolean {
+  const hay = body.toLowerCase();
+  return CANVAS_WRITE_TOOLS.some((tool) => hay.includes(tool));
+}
 
 /** True when the thread's tool calls include a canvas write (any provider's naming). */
 export function threadWroteCanvas(events: readonly AgentStreamEvent[]): boolean {
   return events.some((event) => {
+    if (eventIsBoardDirty(event)) {
+      return true;
+    }
     if (event.kind !== 'tool_start' && event.kind !== 'tool_end') {
       return false;
     }
     const name = `${event.tool ?? ''} ${event.label ?? ''}`.toLowerCase();
-    return CANVAS_WRITE_TOOLS.some((tool) => name.includes(tool));
+    if (CANVAS_WRITE_TOOLS.some((tool) => name.includes(tool))) {
+      return true;
+    }
+    // OpenCode Code Mode: one `execute` tool runs the real canvas call inside its body.
+    return name.includes('execute') && bodyMentionsCanvasWrite(event.body);
   });
 }
 
 /** Write tools only: a read such as `canvas_state` lists the whole board and must not count as creation. */
 function isCanvasWriteEvent(event: AgentStreamEvent): boolean {
+  if (eventIsBoardDirty(event)) {
+    return true;
+  }
   if (event.kind !== 'tool_end' && event.kind !== 'patch') {
     return false;
   }
@@ -104,7 +130,10 @@ function isCanvasWriteEvent(event: AgentStreamEvent): boolean {
     .replace(/^mcp__fabrik__/u, '')
     .replace(/^fabrik_/u, '')
     .replace(/^tools\.fabrik\./u, '');
-  return CANVAS_WRITE_TOOLS.some((tool) => name.includes(tool));
+  if (CANVAS_WRITE_TOOLS.some((tool) => name.includes(tool))) {
+    return true;
+  }
+  return name.includes('execute') && bodyMentionsCanvasWrite(event.body);
 }
 
 /** Ids of the cards a canvas_patch result reports as applied (`{"applied":[{"id":...}]}`). */

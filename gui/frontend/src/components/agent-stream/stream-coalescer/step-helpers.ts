@@ -1,8 +1,9 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
 import { parseStepBody } from '../stream-live-status';
-import { formatStepDuration } from '../work-summary';
+import { formatStepDuration, maxIsoTimestamp } from '../work-summary';
 import {
   isRunningStatus,
+  normalizeStatus,
   trimmed,
   type MutableStep,
   type StreamDisplayItem,
@@ -93,6 +94,16 @@ export function isStepFinishEvent(event: AgentStreamEvent): boolean {
   return event.kind === 'activity' && trimmed(event.status).toLowerCase() === 'finish';
 }
 
+/**
+ * True for labels the backend emits when an agent session starts, e.g.
+ * "Starting agent", "Claude Code session", "Cursor session", "Antigravity session".
+ * Must stay in sync with sessionStartTitle() in cli/internal/canvasacp/stream_decoder.go.
+ */
+export function isSessionLifecycleLabel(label: string | undefined): boolean {
+  const normalized = trimmed(label).toLowerCase();
+  return normalized === 'starting agent' || normalized.endsWith(' session');
+}
+
 export function isRedundantStepStart(event: AgentStreamEvent, hasSteps: boolean): boolean {
   if (!hasSteps || event.kind !== 'activity' || trimmed(event.status).toLowerCase() !== 'start') {
     return false;
@@ -103,6 +114,7 @@ export function isRedundantStepStart(event: AgentStreamEvent, hasSteps: boolean)
     label === 'step' ||
     label.includes('starting agent') ||
     body.includes('starting agent') ||
+    (isSessionLifecycleLabel(event.label) && body === '') ||
     (label === '' && body === '')
   );
 }
@@ -253,6 +265,7 @@ export function freezeStep(step: MutableStep): StreamWorkStep {
     locations: step.locations,
     status: step.status,
     timestamp: step.timestamp,
+    endTimestamp: step.endTimestamp,
     role: step.role,
     children: frozenChildren,
   };
@@ -289,12 +302,21 @@ export function toMutableStep(event: AgentStreamEvent, status: string): MutableS
   };
 }
 
+/** A status that closes a step, so its merging event time is the step's end. */
+function isTerminalStatus(status: string): boolean {
+  const normalized = normalizeStatus('', status);
+  return normalized === 'completed' || normalized === 'failed' || normalized === 'cancelled';
+}
+
 export function mergeIntoStep(
   target: MutableStep,
   incoming: AgentStreamEvent,
   nextStatus: string,
 ): void {
   target.status = nextStatus;
+  if (isTerminalStatus(nextStatus)) {
+    target.endTimestamp = maxIsoTimestamp(target.endTimestamp, incoming.timestamp);
+  }
   target.label = richerLabel(target.label, incoming.label ?? '', target.tool);
   target.body = combineBodies(target.body, incoming.body);
   if (trimmed(target.tool) === '' && trimmed(incoming.tool) !== '') {

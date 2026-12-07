@@ -25,6 +25,7 @@ import { EntityPortalProvidedContext } from '../entity-links/entity-hover-portal
 export interface RichMarkdownProps {
   readonly source: string;
   readonly streaming?: boolean;
+  readonly slashCommands?: boolean;
   readonly class?: string;
   readonly outlineScopeId?: string;
   readonly repoPath?: string | null;
@@ -229,6 +230,7 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
   const [local, others] = splitProps(props, [
     'source',
     'streaming',
+    'slashCommands',
     'class',
     'outlineScopeId',
     'repoPath',
@@ -248,10 +250,11 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
   const syncSegments = createMemo((): readonly RenderedSegment[] => {
     const source = local.source;
     const streaming = local.streaming === true;
+    const slashCommands = local.slashCommands === true;
     if (source.trim() === '') {
       return [];
     }
-    return renderBaseMarkdownSegmentsSync(source, streaming);
+    return renderBaseMarkdownSegmentsSync(source, streaming, { slashCommands });
   });
 
   const displaySegments = createMemo((): readonly RenderedSegment[] => {
@@ -265,7 +268,11 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
   let clearVersion = 0;
   let draining = false;
   let streamDelayTimer = 0;
-  let queued: { readonly source: string; readonly streaming: boolean } | null = null;
+  let queued: {
+    readonly source: string;
+    readonly streaming: boolean;
+    readonly slashCommands: boolean;
+  } | null = null;
 
   const drainQueue = async (): Promise<void> => {
     if (draining) {
@@ -277,7 +284,9 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
         const next = queued;
         queued = null;
         const version = clearVersion;
-        const list = await renderMarkdownSegments(next.source, next.streaming);
+        const list = await renderMarkdownSegments(next.source, next.streaming, {
+          slashCommands: next.slashCommands,
+        });
         if (version === clearVersion) {
           setHighlighted(list);
         }
@@ -309,6 +318,7 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
   createEffect(() => {
     const source = local.source;
     const streaming = local.streaming === true;
+    const slashCommands = local.slashCommands === true;
     if (source.trim() === '') {
       clearVersion += 1;
       queued = null;
@@ -319,7 +329,7 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
       setHighlighted(null);
       return;
     }
-    queued = { source, streaming };
+    queued = { source, streaming, slashCommands };
     void drainQueue();
   });
 

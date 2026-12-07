@@ -98,6 +98,45 @@ describe('OrchestratorPickerPopover', () => {
     }
   });
 
+  test('shows a cross-provider badge when a subagent routes to another provider', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <OrchestratorPickerPopover
+          agent="orchestrator"
+          allowedSubagents={['explore', 'builder']}
+          subagentModels={{ explore: 'opencode:deepseek-v4.1-flash' }}
+          parentProvider="claude"
+          modelOptions={[
+            { value: 'opencode:deepseek-v4.1-flash', label: 'OpenCode · DeepSeek V4.1 Flash' },
+            { value: 'claude:claude-opus-4-1', label: 'Claude Code · Opus 4.1' },
+          ]}
+          onChange={() => undefined}
+        />
+      ),
+      host,
+    );
+    try {
+      const trigger = host.querySelector(
+        'button[aria-label="Select build orchestrator and subagents"]',
+      ) as HTMLButtonElement | null;
+      trigger?.click();
+      await new Promise((r) => setTimeout(r, 20));
+      const dialog = document.querySelector(
+        '[role="dialog"][aria-label="Build orchestrator and usable subagents"]',
+      ) as HTMLElement | null;
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain('via MCP');
+      expect(
+        dialog?.querySelector('[data-cross-provider="OpenCode"]')?.textContent ?? '',
+      ).toContain('via MCP');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('bounds maxHeight to available window height and flips side when cramped', () => {
     const shortBelow = computeOrchestratorPopoverLayout({
       rect: { left: 40, top: 360, bottom: 384 },

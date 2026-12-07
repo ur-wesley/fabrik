@@ -13,6 +13,7 @@ import { useTerminalStore } from '../../stores/terminal-store';
 import { useWorkbenchStore } from '../../stores/workbench-prefs';
 import type { CanvasDeepLink } from '../../types/canvas';
 import type { Screen } from '../../types/workspace';
+import type { SectionId as SettingsSectionId } from '../../features/settings/settings-sections';
 import {
   buildRouterSearch,
   type FabrikRouterSearch,
@@ -33,7 +34,7 @@ export interface UseAppShortcutsOptions {
   readonly navigateScreenRoute: (
     nextScreen: Screen,
     opts?: { readonly replace?: boolean; readonly search?: FabrikRouterSearch },
-  ) => void;
+  ) => Promise<void> | void;
   readonly applyNavSnapshot: (snap: NavSnapshot) => void;
   readonly goBack: () => void;
   readonly goForward: () => void;
@@ -48,6 +49,7 @@ export interface UseAppShortcutsOptions {
   readonly requestNewRoot: () => void;
   readonly setSearchQuery: (query: string) => void;
   readonly setScreen: (screen: Screen) => void;
+  readonly openSettings: (section?: SettingsSectionId) => void;
 }
 
 function createPopStateHandler(opts: UseAppShortcutsOptions) {
@@ -114,7 +116,7 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     const loc = fabrikRouter.state.location;
     const firstSegment = loc.pathname.split('/').filter(Boolean)[0];
     if (loc.pathname === '/' || loc.pathname === '' || firstSegment === undefined) {
-      void withRouterSyncMuted(() => {
+      void withRouterSyncMuted(() =>
         opts.navigateScreenRoute(opts.screen(), {
           replace: true,
           search: buildRouterSearch({
@@ -124,8 +126,8 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
             screen: opts.screen(),
             prev: opts.currentRouterSearch(),
           }),
-        });
-      });
+        }),
+      );
     }
     const onPopState = createPopStateHandler(opts);
     const onMouseUp = createMouseUpHandler(opts);
@@ -143,6 +145,9 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
   });
   createAppHotkey('workspace.navForward', () => {
     opts.goForward();
+  });
+  createAppHotkey('workspace.openUsage', () => {
+    opts.openSettings('usage');
   });
 
   createTabHotkeys({

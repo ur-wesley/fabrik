@@ -6,7 +6,12 @@ import {
 } from '../../core/constants';
 import type { PersistenceConfig } from '../../lib/decision-machine';
 import { scoreFuzzy } from '../../lib/fuzzy';
-import { ACP_THINKING_OPTIONS, acpProviderIcon, acpProviderLabel } from '../../types/canvas';
+import {
+  ACP_THINKING_OPTIONS,
+  acpProviderIcon,
+  acpProviderIconColor,
+  acpProviderLabel,
+} from '../../types/canvas';
 
 /** One model offered by a provider, with its reasoning metadata (camelCase of ModelInfo). */
 export interface ModelPickerOption {
@@ -215,6 +220,10 @@ export function providerShortLabel(provider: string): string {
 
 export function providerIconClass(provider: string): string {
   return acpProviderIcon(provider);
+}
+
+export function providerIconColorClass(provider: string): string {
+  return acpProviderIconColor(provider);
 }
 
 export function favoriteKey(provider: string, modelId: string): string {

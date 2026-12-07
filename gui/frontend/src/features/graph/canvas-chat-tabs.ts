@@ -165,7 +165,7 @@ const CanvasChatTabSchema = z.object({
   sessionId: z.string().nullable(),
   title: z.string(),
   scopeThoughtIds: z.array(z.string()),
-  initialAgent: z.enum(['canvas', 'discuss', 'architect', 'dispatch']),
+  initialAgent: z.enum(['canvas', 'discuss', 'architect', 'dispatch', 'build']),
   seedPrompt: z.string().optional(),
 });
 

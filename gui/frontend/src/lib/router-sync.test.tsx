@@ -9,6 +9,8 @@ import { AppScreenOutlet } from '../app-screen-outlet';
 import { fabrikRouter } from '../router';
 import { RouterLocationSync } from './router-sync';
 import { isRouterSyncMuted, withRouterSyncMuted } from './router-sync-mute';
+import { createAppRouteNavigator } from '../context/app-context/use-app-route-nav';
+import { emptyCanvasLink } from '../types/canvas';
 import { api } from './api';
 import { fabrikKeys } from './queries';
 import { queryClient } from './query-client';
@@ -176,6 +178,8 @@ describe('RouterLocationSync regression', () => {
       message_count: 2,
       queue_paused: false,
       replay_pending: false,
+      auto_continue: true,
+      auto_continue_count: 0,
       tokens_in: 0,
       tokens_out: 0,
       reasoning_tokens: 0,
@@ -319,4 +323,51 @@ describe('RouterLocationSync regression', () => {
       queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
     }
   }, 15000);
+});
+
+function makeRouteNavigator() {
+  return createAppRouteNavigator({
+    getCurrentRepo: () => null,
+    dropDrawerOpen: () => false,
+    canvasLink: () => emptyCanvasLink(),
+    overviewSubroute: () => 'code',
+    settingsSection: () => 'workspace',
+  });
+}
+
+async function settleRouter(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+describe('route navigator mute span', () => {
+  it('stays muted until navigateScreenRoute resolves its async router commit', async () => {
+    const navigator = makeRouteNavigator();
+    await fabrikRouter.navigate({ to: '/$screen', params: { screen: 'chats' }, search: {} });
+    expect(isRouterSyncMuted()).toBe(false);
+
+    const pending = withRouterSyncMuted(() =>
+      navigator.navigateScreenRoute('tasks', { replace: true }),
+    );
+    expect(pending).toBeInstanceOf(Promise);
+    expect(isRouterSyncMuted()).toBe(true);
+
+    await pending;
+    expect(isRouterSyncMuted()).toBe(false);
+    await settleRouter();
+    expect(fabrikRouter.state.location.pathname).toBe('/tasks');
+  });
+
+  it('navigateFabrikRoute resolves only after the muted commit and leaves the mute balanced', async () => {
+    const navigator = makeRouteNavigator();
+    const pending = navigator.navigateFabrikRoute('memory', { replace: true });
+    expect(pending).toBeInstanceOf(Promise);
+    expect(isRouterSyncMuted()).toBe(true);
+
+    await pending;
+    await settleRouter();
+    expect(isRouterSyncMuted()).toBe(false);
+    expect(fabrikRouter.state.location.pathname).toBe('/memory');
+  });
 });

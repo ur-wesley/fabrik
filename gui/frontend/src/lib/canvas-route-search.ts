@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { SectionId as SettingsSectionId } from '../features/settings/settings-ui';
-import { normalizeSettingsSection } from '../features/settings/settings-ui';
+import type { SectionId as SettingsSectionId } from '../features/settings/settings-sections';
+import { normalizeSettingsSection } from '../features/settings/settings-sections';
 import type { CanvasNavPatch } from '../types/canvas';
 import type { OverviewSubroute, Screen } from '../types/workspace';
 import { isScreen, normalizeOverviewSubroute } from '../types/workspace';
@@ -15,6 +15,12 @@ const optionalStr = z.preprocess(
   emptyStr.optional(),
 );
 
+/**
+ * The Zod schemas stay exported for backwards compatibility (route `validateSearch`,
+ * tests, callers that build on `z.infer`). Hot route transitions go through the plain-JS
+ * `parseRootSearch` / `parseScreenSearch` below instead, which reproduce the schemas'
+ * output exactly without allocating a `safeParse` per navigation.
+ */
 export const dropSearchSchema = z.enum(['open', 'closed']);
 
 export const rootSearchSchema = z
@@ -56,14 +62,119 @@ export type FabrikRootSearch = z.infer<typeof rootSearchSchema>;
 export type FabrikScreenSearch = z.infer<typeof screenSearchSchema>;
 export type FabrikRouterSearch = FabrikRootSearch & FabrikScreenSearch;
 
+const ROOT_STRING_FIELDS = ['repo', 'boardId'] as const;
+
+const SCREEN_STRING_FIELDS = [
+  'nodeId',
+  'branchId',
+  'chatTab',
+  'itemId',
+  'outcomeId',
+  'issueId',
+  'view',
+  'status',
+  'q',
+  'sessionId',
+  'filter',
+  'jobId',
+  'category',
+  'obsId',
+  'kind',
+  'symbolId',
+  'pane',
+  'graph',
+  'wikiPage',
+] as const;
+
+type DropValue = 'open' | 'closed';
+
+/**
+ * Mirrors `optionalStr`: `null` means "the schema would reject this value" (which fails the
+ * whole object parse), `undefined` means "omit the key".
+ */
+function coerceOptionalString(value: unknown): string | undefined | null {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === 'boolean') {
+    return String(value);
+  }
+  return null;
+}
+
+/** Mirrors the `drop` preprocess + enum: `null` fails the parse, `undefined` omits the key. */
+function coerceDrop(value: unknown): DropValue | undefined | null {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (value === 'open' || value === 'closed') {
+    return value;
+  }
+  return null;
+}
+
+function isSearchRecord(input: unknown): input is Readonly<Record<string, unknown>> {
+  return typeof input === 'object' && input !== null && !Array.isArray(input);
+}
+
+function asSearchRecord(input: unknown): Readonly<Record<string, unknown>> | null {
+  return isSearchRecord(input) ? input : null;
+}
+
+function collectOptionalStrings<K extends string>(
+  source: Readonly<Record<string, unknown>>,
+  fields: readonly K[],
+): Partial<Record<K, string | undefined>> | null {
+  const out: Partial<Record<K, string | undefined>> = {};
+  for (const field of fields) {
+    if (!(field in source)) {
+      continue;
+    }
+    const coerced = coerceOptionalString(source[field]);
+    if (coerced === null) {
+      return null;
+    }
+    out[field] = coerced;
+  }
+  return out;
+}
+
 export function parseRootSearch(input: unknown): FabrikRootSearch {
-  const r = rootSearchSchema.safeParse(input ?? {});
-  return r.success ? r.data : {};
+  const source = asSearchRecord(input ?? {});
+  if (source === null) {
+    return {};
+  }
+  const strings = collectOptionalStrings(source, ROOT_STRING_FIELDS);
+  if (strings === null) {
+    return {};
+  }
+  const result: FabrikRootSearch = { ...strings };
+  if ('drop' in source) {
+    const drop = coerceDrop(source['drop']);
+    if (drop === null) {
+      return {};
+    }
+    result.drop = drop;
+  }
+  return result;
 }
 
 export function parseScreenSearch(input: unknown): FabrikScreenSearch {
-  const r = screenSearchSchema.safeParse(input ?? {});
-  return r.success ? r.data : {};
+  const source = asSearchRecord(input ?? {});
+  if (source === null) {
+    return {};
+  }
+  const strings = collectOptionalStrings(source, SCREEN_STRING_FIELDS);
+  if (strings === null) {
+    return {};
+  }
+  return { ...strings };
 }
 
 export function parseCanvasSearch(input: unknown): FabrikRouterSearch {

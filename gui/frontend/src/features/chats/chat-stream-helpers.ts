@@ -51,6 +51,34 @@ export function makeInlineErrorEvent(message: string): AgentStreamEvent {
   };
 }
 
+/**
+ * Emits the board-changed event every canvas/graph listener subscribes to.
+ * Guarded for SSR and non-window test environments.
+ */
+export function emitGraphChanged(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
+    }
+  } catch {
+    // Advisory event: a missing window must never break streaming.
+  }
+}
+
+/**
+ * Reports a canvas-mutating patch. Always refreshes graph listeners (`fabrik:graph-changed`)
+ * because panes such as ChatsView omit `onBoardMutated`; then calls the pane's own callback.
+ */
+export function reportBoardMutation(
+  event: { readonly board_dirty?: boolean; readonly op?: string },
+  onBoardMutated?: () => void,
+): void {
+  if (event.board_dirty === true || (event.op ?? '') !== '') {
+    emitGraphChanged();
+    onBoardMutated?.();
+  }
+}
+
 export function linkMentionedFilesToThought(
   linkedThoughtId: string,
   text: string,
@@ -107,9 +135,7 @@ export function replayAndDrainActiveTurn(opts: {
     }
     lastIdx = entry.index;
     opts.ingestPatch(entry.event);
-    if (entry.event.board_dirty === true || (entry.event.op ?? '') !== '') {
-      opts.onBoardMutated();
-    }
+    reportBoardMutation(entry.event, opts.onBoardMutated);
   }
   opts.flushPendingDeltas();
   return lastIdx;
@@ -189,9 +215,7 @@ export function acceptBufferedPatches(opts: {
       continue;
     }
     opts.ingestPatch(entry.event);
-    if (entry.event.board_dirty === true || (entry.event.op ?? '') !== '') {
-      opts.onBoardMutated();
-    }
+    reportBoardMutation(entry.event, opts.onBoardMutated);
   }
 }
 

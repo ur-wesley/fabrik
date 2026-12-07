@@ -1,5 +1,6 @@
 import {
   Show,
+  Suspense,
   createEffect,
   createMemo,
   createSignal,
@@ -44,14 +45,9 @@ import {
   updateWorkflowMeta,
   useFlowStore,
 } from '../../stores/flow-store';
-import { FlowCanvasStage } from './flow-canvas-stage';
 import { FlowDescriptionBar } from './flow-description-bar';
-import { FlowDispatchDialog } from './flow-dispatch-dialog';
 import { FlowEnabledView } from './flow-enabled-view';
-import { FlowInspectorDrawer } from './flow-inspector-drawer';
 import { FlowNewBar } from './flow-new-bar';
-import { FlowPaletteDrawer } from './flow-palette-drawer';
-import { FlowRunsView } from './flow-runs-view';
 import { FlowStudioHeader } from './flow-studio-header';
 import { FlowToolbar, type FlowEditorMode, type FlowViewTab } from './flow-toolbar';
 import {
@@ -65,8 +61,16 @@ import {
   toggleFlowSkillAction,
   uninstallFlowGitHooks,
 } from './flow-view-handlers';
-import { FlowYamlEditor } from './flow-yaml-editor';
+import { FlowDispatchDialogHost } from './flow-dispatch-dialog-host';
 import { useFlowsCanvas } from './use-flows-canvas';
+import { createFlowTriggerStatusSync } from './use-flow-trigger-status';
+import {
+  LazyFlowCanvasStage,
+  LazyFlowInspectorDrawer,
+  LazyFlowPaletteDrawer,
+  LazyFlowRunsView,
+  LazyFlowYamlEditor,
+} from './flow-lazy-panes';
 
 export interface FlowsViewProps {
   readonly repoPath?: string;
@@ -136,12 +140,7 @@ export function FlowsView(props: FlowsViewProps): JSX.Element {
     });
   });
 
-  createEffect(() => {
-    const r = repo();
-    if (r) {
-      void loadTriggerStatus(r);
-    }
-  });
+  createFlowTriggerStatusSync({ repo, visible: () => state.screen === 'flows' });
 
   createEffect(() => {
     const slug = store.activeSlug();
@@ -323,166 +322,172 @@ export function FlowsView(props: FlowsViewProps): JSX.Element {
 
       <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Show when={activeTab() === 'editor' && editorMode() === 'canvas'}>
-          <FlowPaletteDrawer
-            open={paletteOpen()}
-            agents={store.catalogAgents()}
-            nativeTools={store.catalogNativeTools()}
-            skills={store.catalogSkills()}
-            filter={filter()}
-            selectedNodeId={selectedId()}
-            selectedNodeSkills={selectedNode()?.skills}
-            onFilter={setFilter}
-            onAddNode={(kind, title, extra) => {
-              const created = addNode(kind, title, canvas.centerPoint(), extra);
-              if (created) {
-                setSelectedId(created.id);
-                setSelectedEdgeId(null);
-              }
-            }}
-            onToggleSkill={handleToggleSkill}
-          />
+          <Suspense>
+            <LazyFlowPaletteDrawer
+              open={paletteOpen()}
+              agents={store.catalogAgents()}
+              nativeTools={store.catalogNativeTools()}
+              skills={store.catalogSkills()}
+              filter={filter()}
+              selectedNodeId={selectedId()}
+              selectedNodeSkills={selectedNode()?.skills}
+              onFilter={setFilter}
+              onAddNode={(kind, title, extra) => {
+                const created = addNode(kind, title, canvas.centerPoint(), extra);
+                if (created) {
+                  setSelectedId(created.id);
+                  setSelectedEdgeId(null);
+                }
+              }}
+              onToggleSkill={handleToggleSkill}
+            />
 
-          <FlowCanvasStage
-            definition={def() ?? null}
-            stepStates={store.stepStates()}
-            selectedId={selectedId()}
-            selectedEdgeId={selectedEdgeId()}
-            pan={canvas.pan()}
-            zoom={canvas.zoom()}
-            draftWire={canvas.draftWire()}
-            setCanvasRef={canvas.setCanvasRef}
-            canvasPointFromClient={canvas.canvasPointFromClient}
-            nodeCatalogIcon={nodeCatalogIcon}
-            nodeCatalogDesc={nodeCatalogDesc}
-            onCanvasPointerDown={canvas.handleCanvasPointerDown}
-            onCanvasWheel={canvas.handleCanvasWheel}
-            onCancelDraftWire={canvas.cancelDraftWire}
-            onSelectNode={setSelectedId}
-            onSelectEdge={setSelectedEdgeId}
-            onInspectNode={(id) => {
-              setSelectedId(id);
-              setSelectedEdgeId(null);
-              setInspectorOpen(true);
-            }}
-            onAddDroppedNode={(kind, title, pos, desc) => {
-              const created = addNode(kind, title, pos, { description: desc });
-              if (created) {
-                setSelectedId(created.id);
+            <LazyFlowCanvasStage
+              definition={def() ?? null}
+              stepStates={store.stepStates()}
+              selectedId={selectedId()}
+              selectedEdgeId={selectedEdgeId()}
+              pan={canvas.pan()}
+              zoom={canvas.zoom()}
+              draftWire={canvas.draftWire()}
+              setCanvasRef={canvas.setCanvasRef}
+              canvasPointFromClient={canvas.canvasPointFromClient}
+              nodeCatalogIcon={nodeCatalogIcon}
+              nodeCatalogDesc={nodeCatalogDesc}
+              onCanvasPointerDown={canvas.handleCanvasPointerDown}
+              onCanvasWheel={canvas.handleCanvasWheel}
+              onCancelDraftWire={canvas.cancelDraftWire}
+              onSelectNode={setSelectedId}
+              onSelectEdge={setSelectedEdgeId}
+              onInspectNode={(id) => {
+                setSelectedId(id);
                 setSelectedEdgeId(null);
-              }
-            }}
-            onTestFire={(id) => void handleTestFire(id)}
-            onDuplicateNode={(id) => {
-              const cloned = duplicateNode(id);
-              if (cloned) {
-                setSelectedId(cloned.id);
+                setInspectorOpen(true);
+              }}
+              onAddDroppedNode={(kind, title, pos, desc) => {
+                const created = addNode(kind, title, pos, { description: desc });
+                if (created) {
+                  setSelectedId(created.id);
+                  setSelectedEdgeId(null);
+                }
+              }}
+              onTestFire={(id) => void handleTestFire(id)}
+              onDuplicateNode={(id) => {
+                const cloned = duplicateNode(id);
+                if (cloned) {
+                  setSelectedId(cloned.id);
+                  setSelectedEdgeId(null);
+                }
+              }}
+              onDisconnectNode={(id) => {
+                disconnectNode(id);
                 setSelectedEdgeId(null);
-              }
-            }}
-            onDisconnectNode={(id) => {
-              disconnectNode(id);
-              setSelectedEdgeId(null);
-            }}
-            onMoveNode={moveNode}
-            onDeleteNode={(id) => {
-              removeNode(id);
-              if (selectedId() === id) {
-                setSelectedId(null);
-              }
-            }}
-            onStartWire={canvas.handleStartWire}
-            onBeginClickWire={canvas.handleBeginClickWire}
-            onCompleteWire={canvas.handleCompleteWire}
-            onZoomOut={() => canvas.zoomBy(1 / 1.2)}
-            onZoomIn={() => canvas.zoomBy(1.2)}
-            onFit={canvas.fitToView}
-            onAutoLayout={() => void handleAutoLayout()}
-          />
+              }}
+              onMoveNode={moveNode}
+              onDeleteNode={(id) => {
+                removeNode(id);
+                if (selectedId() === id) {
+                  setSelectedId(null);
+                }
+              }}
+              onStartWire={canvas.handleStartWire}
+              onBeginClickWire={canvas.handleBeginClickWire}
+              onCompleteWire={canvas.handleCompleteWire}
+              onZoomOut={() => canvas.zoomBy(1 / 1.2)}
+              onZoomIn={() => canvas.zoomBy(1.2)}
+              onFit={canvas.fitToView}
+              onAutoLayout={() => void handleAutoLayout()}
+            />
 
-          <FlowInspectorDrawer
-            open={inspectorOpen()}
-            definition={def() ?? null}
-            workflowScope={store.activeWorkflow()?.scope}
-            repoPath={repo()}
-            triggerStatus={store.triggerStatus()}
-            triggerEvents={store.triggerEvents()}
-            validation={validation()}
-            node={selectedNode()}
-            selectedEdge={selectedEdge()}
-            nativeTools={store.catalogNativeTools()}
-            agentsCatalog={store.catalogAgents()}
-            skillsCatalog={store.catalogSkills()}
-            stepState={selectedStepState()}
-            activeRunId={store.activeRunId()}
-            recentRuns={store.recentRuns()}
-            selectedRunId={store.selectedRunId()}
-            onUpdateWorkflowMeta={updateWorkflowMeta}
-            onToggleEnabled={(enabled) => void toggleWorkflowEnabled(enabled, repo())}
-            onInstallGitHooks={() => void handleInstallGitHooks()}
-            onTestFire={(id) => void handleTestFire(id)}
-            onSelectRun={(run) => void loadRunSteps(run)}
-            onSelectNode={(id) => {
-              setSelectedId(id);
-              setSelectedEdgeId(null);
-            }}
-            onCloneFlow={handleClone}
-            onCopyJson={() => {
-              const cur = def();
-              if (cur) {
-                void writeClipboardText(JSON.stringify(cur, null, 2)).then(() =>
-                  toast.success('Copied blueprint JSON'),
-                );
-              }
-            }}
-            onImportJson={(raw) => {
-              const err = importWorkflowDefinition(raw);
-              if (!err) {
-                setSelectedId(null);
+            <LazyFlowInspectorDrawer
+              open={inspectorOpen()}
+              definition={def() ?? null}
+              workflowScope={store.activeWorkflow()?.scope}
+              repoPath={repo()}
+              triggerStatus={store.triggerStatus()}
+              triggerEvents={store.triggerEvents()}
+              validation={validation()}
+              node={selectedNode()}
+              selectedEdge={selectedEdge()}
+              nativeTools={store.catalogNativeTools()}
+              agentsCatalog={store.catalogAgents()}
+              skillsCatalog={store.catalogSkills()}
+              stepState={selectedStepState()}
+              activeRunId={store.activeRunId()}
+              recentRuns={store.recentRuns()}
+              selectedRunId={store.selectedRunId()}
+              onUpdateWorkflowMeta={updateWorkflowMeta}
+              onToggleEnabled={(enabled) => void toggleWorkflowEnabled(enabled, repo())}
+              onInstallGitHooks={() => void handleInstallGitHooks()}
+              onTestFire={(id) => void handleTestFire(id)}
+              onSelectRun={(run) => void loadRunSteps(run)}
+              onSelectNode={(id) => {
+                setSelectedId(id);
                 setSelectedEdgeId(null);
-                canvas.resetLastFittedSlug();
-                toast.success('Applied blueprint JSON — click Save to persist');
-              }
-              return err;
-            }}
-            onUpdateNode={updateNode}
-            onDeleteNode={(id) => {
-              removeNode(id);
-              setSelectedId(null);
-            }}
-            onDeleteEdge={(id) => {
-              removeEdge(id);
-              setSelectedEdgeId(null);
-            }}
-            onResumeRun={(runId, choice) => void resumeRun(runId, choice)}
-          />
+              }}
+              onCloneFlow={handleClone}
+              onCopyJson={() => {
+                const cur = def();
+                if (cur) {
+                  void writeClipboardText(JSON.stringify(cur, null, 2)).then(() =>
+                    toast.success('Copied blueprint JSON'),
+                  );
+                }
+              }}
+              onImportJson={(raw) => {
+                const err = importWorkflowDefinition(raw);
+                if (!err) {
+                  setSelectedId(null);
+                  setSelectedEdgeId(null);
+                  canvas.resetLastFittedSlug();
+                  toast.success('Applied blueprint JSON — click Save to persist');
+                }
+                return err;
+              }}
+              onUpdateNode={updateNode}
+              onDeleteNode={(id) => {
+                removeNode(id);
+                setSelectedId(null);
+              }}
+              onDeleteEdge={(id) => {
+                removeEdge(id);
+                setSelectedEdgeId(null);
+              }}
+              onResumeRun={(runId, choice) => void resumeRun(runId, choice)}
+            />
+          </Suspense>
         </Show>
 
         <Show when={activeTab() === 'editor' && editorMode() === 'yaml'}>
-          <FlowYamlEditor
-            definition={def() ?? null}
-            validation={validation()}
-            onApplyDefinition={(next) => {
-              applyParsedDefinition(next);
-              resetSelection();
-              canvas.resetLastFittedSlug();
-            }}
-          />
+          <Suspense>
+            <LazyFlowYamlEditor
+              definition={def() ?? null}
+              validation={validation()}
+              onApplyDefinition={(next) => {
+                applyParsedDefinition(next);
+                resetSelection();
+                canvas.resetLastFittedSlug();
+              }}
+            />
+          </Suspense>
         </Show>
 
         <Show when={activeTab() === 'runs'}>
-          <FlowRunsView
-            definition={def() ?? null}
-            recentRuns={store.recentRuns()}
-            selectedRunId={store.selectedRunId()}
-            activeRunId={store.activeRunId()}
-            runStatus={store.runStatus()}
-            stepStates={store.stepStates()}
-            stepLogs={store.stepLogs()}
-            onSelectRun={(run) => void loadRunSteps(run)}
-            onRerun={() => void handleRun()}
-            onCancelRun={(runId) => void cancelRun(runId)}
-            onResumeRun={(runId, choice) => void resumeRun(runId, choice)}
-          />
+          <Suspense>
+            <LazyFlowRunsView
+              definition={def() ?? null}
+              recentRuns={store.recentRuns()}
+              selectedRunId={store.selectedRunId()}
+              activeRunId={store.activeRunId()}
+              runStatus={store.runStatus()}
+              stepStates={store.stepStates()}
+              stepLogs={store.stepLogs()}
+              onSelectRun={(run) => void loadRunSteps(run)}
+              onRerun={() => void handleRun()}
+              onCancelRun={(runId) => void cancelRun(runId)}
+              onResumeRun={(runId, choice) => void resumeRun(runId, choice)}
+            />
+          </Suspense>
         </Show>
 
         <Show when={activeTab() === 'flows'}>
@@ -510,7 +515,7 @@ export function FlowsView(props: FlowsViewProps): JSX.Element {
         </Show>
       </div>
 
-      <FlowDispatchDialog
+      <FlowDispatchDialogHost
         open={dispatchOpen()}
         workflowTitle={def()?.title || store.activeSlug() || 'Workflow'}
         inputs={manualInputs()}

@@ -4,7 +4,9 @@ import {
   parseToolsConfigJSON,
   type ChatLiveUsageSnapshot,
 } from './context-sidebar/chat-context-helpers';
+import type { DelegatedTask } from '../../types/canvas';
 import type { ChatCenterModel } from './use-chat-center-state';
+import type { ChatWorkbenchTab } from './chat-center-header';
 import {
   ACP_THINKING_OPTIONS,
   acpProviderLabel,
@@ -64,6 +66,18 @@ export interface ChatCenterPaneProps {
   readonly onJumpAnchorReady?: (jump: (anchorId: string) => void) => void;
   readonly onActiveOutlineChange?: (anchorId: string | null) => void;
   readonly onInsertMentionReady?: (insert: (path: string) => void) => void;
+  /** Wave 5B cockpit strip hooks (optional; Wave 5B-2 wires them into the right workbench). */
+  readonly onAcceptPlan?: () => void | Promise<void>;
+  readonly onAcceptAndBuild?: () => void | Promise<void>;
+  readonly onFocusMiniCanvas?: () => void;
+  readonly onInspectDiff?: (jobId: string) => void;
+  readonly onInspectDelegate?: (task: DelegatedTask) => void;
+  /**
+   * Chat workbench mode (Wave 5B-2): when set, the header Canvas / Builds /
+   * Diff / Terminal shortcuts activate the chat right-workbench tab instead of
+   * navigating to the graph / tracker screens.
+   */
+  readonly onWorkbenchTab?: (tab: ChatWorkbenchTab) => void;
 }
 
 const TOKEN_K = 1000;

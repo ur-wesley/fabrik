@@ -100,6 +100,7 @@ export function AppProvider(props: ParentProps): JSX.Element {
     requestNewRoot,
     setSearchQuery,
     setScreen: nav.setScreen,
+    openSettings: nav.openSettings,
   });
 
   const state: AppState = {

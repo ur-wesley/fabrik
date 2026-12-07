@@ -80,6 +80,8 @@ export interface TrackerControlsBarProps {
   readonly providerOptions: readonly SelectFieldOption[];
   readonly model: string;
   readonly modelOptions: readonly SelectFieldOption[];
+  /** Multi-provider `provider:model` options for routing subagents outside the job provider. */
+  readonly subagentModelOptions?: readonly SelectFieldOption[];
   readonly orchestrator: BuildOrchestratorId;
   readonly allowedSubagents: readonly BuildSubagentId[];
   readonly subagentModels: SubagentModelMap;
@@ -119,6 +121,7 @@ export function TrackerControlsBar(props: TrackerControlsBarProps): JSX.Element 
     'providerOptions',
     'model',
     'modelOptions',
+    'subagentModelOptions',
     'orchestrator',
     'allowedSubagents',
     'subagentModels',
@@ -205,7 +208,8 @@ export function TrackerControlsBar(props: TrackerControlsBarProps): JSX.Element 
               allowedSubagents={local.allowedSubagents}
               subagentModels={local.subagentModels}
               fastSubagentModel={local.fastSubagentModel}
-              modelOptions={local.modelOptions}
+              modelOptions={local.subagentModelOptions ?? local.modelOptions}
+              parentProvider={local.provider}
               onChange={local.onOrchestrationChange}
               disabled={local.busy || local.allProvidersDisabled}
               placement="bottom"

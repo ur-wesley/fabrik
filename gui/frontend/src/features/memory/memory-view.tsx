@@ -1,16 +1,23 @@
-import { type JSX, For, Show } from 'solid-js';
+import { type JSX, For, lazy, Show, Suspense } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
-import { MemoryEditorPanel } from './create-memory-modal';
-import { MemoryDetail } from './memory-detail';
 import { MemoryList } from './memory-list';
 import { useMemoryController } from './use-memory-controller';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+
+// The editor carries `@tanstack/solid-form` and the detail pane `RichMarkdown`,
+// so both stay out of the `/memory` initial chunk.
+const LazyMemoryEditorPanel = lazy(() =>
+  import('./create-memory-modal').then((m) => ({ default: m.MemoryEditorPanel })),
+);
+const LazyMemoryDetail = lazy(() =>
+  import('./memory-detail').then((m) => ({ default: m.MemoryDetail })),
+);
 
 export interface MemoryViewProps {
   readonly createModalOpen: boolean;
@@ -215,27 +222,29 @@ export function MemoryView(props: MemoryViewProps): JSX.Element {
             }
           >
             {(obs) => (
-              <MemoryDetail
-                obs={obs()}
-                detailLoading={ctrl.detailLoading()}
-                timeline={ctrl.timeline()}
-                timelineGap={ctrl.timelineGap()}
-                timelineFallback={ctrl.timelineFallback()}
-                totalCount={ctrl.totalCount()}
-                sessionCount={ctrl.sessionCount()}
-                deleteConfirm={ctrl.deleteConfirm()}
-                writeBusy={ctrl.writeBusy()}
-                writeError={ctrl.writeError()}
-                onClose={ctrl.closeDetail}
-                onEdit={() => {
-                  props.onOpenChangeCreateModal(false);
-                  ctrl.setEditing(obs());
-                }}
-                onDeleteRequest={() => ctrl.setDeleteConfirm(obs().id)}
-                onDeleteCancel={() => ctrl.setDeleteConfirm(null)}
-                onDeleteConfirm={() => void ctrl.handleDelete(obs().id)}
-                onSelectObservation={ctrl.selectObservation}
-              />
+              <Suspense>
+                <LazyMemoryDetail
+                  obs={obs()}
+                  detailLoading={ctrl.detailLoading()}
+                  timeline={ctrl.timeline()}
+                  timelineGap={ctrl.timelineGap()}
+                  timelineFallback={ctrl.timelineFallback()}
+                  totalCount={ctrl.totalCount()}
+                  sessionCount={ctrl.sessionCount()}
+                  deleteConfirm={ctrl.deleteConfirm()}
+                  writeBusy={ctrl.writeBusy()}
+                  writeError={ctrl.writeError()}
+                  onClose={ctrl.closeDetail}
+                  onEdit={() => {
+                    props.onOpenChangeCreateModal(false);
+                    ctrl.setEditing(obs());
+                  }}
+                  onDeleteRequest={() => ctrl.setDeleteConfirm(obs().id)}
+                  onDeleteCancel={() => ctrl.setDeleteConfirm(null)}
+                  onDeleteConfirm={() => void ctrl.handleDelete(obs().id)}
+                  onSelectObservation={ctrl.selectObservation}
+                />
+              </Suspense>
             )}
           </Show>
         </div>
@@ -250,22 +259,26 @@ export function MemoryView(props: MemoryViewProps): JSX.Element {
         </Show>
       </p>
 
-      <MemoryEditorPanel
-        open={props.createModalOpen || ctrl.editing() !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            if (ctrl.editing() !== null) {
-              ctrl.setEditing(null);
-            } else {
-              props.onOpenChangeCreateModal(false);
-            }
-          }
-        }}
-        onSubmit={ctrl.handleCreate}
-        onUpdate={ctrl.handleUpdate}
-        editing={ctrl.editing()}
-        repoReady={ctrl.editing() !== null ? ctrl.repo() !== '' : undefined}
-      />
+      <Show when={props.createModalOpen || ctrl.editing() !== null}>
+        <Suspense>
+          <LazyMemoryEditorPanel
+            open={props.createModalOpen || ctrl.editing() !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                if (ctrl.editing() !== null) {
+                  ctrl.setEditing(null);
+                } else {
+                  props.onOpenChangeCreateModal(false);
+                }
+              }
+            }}
+            onSubmit={ctrl.handleCreate}
+            onUpdate={ctrl.handleUpdate}
+            editing={ctrl.editing()}
+            repoReady={ctrl.editing() !== null ? ctrl.repo() !== '' : undefined}
+          />
+        </Suspense>
+      </Show>
     </div>
   );
 }

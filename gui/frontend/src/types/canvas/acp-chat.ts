@@ -1,4 +1,7 @@
-import type { CanvasACPDiscovery as CanvasACPDiscoveryModel } from './bindings';
+import type {
+  CanvasACPDiscovery as CanvasACPDiscoveryModel,
+  CanvasProviderCapabilities as ProviderCapabilities,
+} from './bindings';
 
 export type CanvasACPProvider = 'opencode' | 'cursor' | 'antigravity' | 'claude' | 'acp';
 
@@ -55,6 +58,26 @@ export function acpProviderIcon(value: string): string {
   }
 }
 
+/**
+ * Brand text color for a provider icon. Uses Tailwind palette utilities because
+ * class-guard forbids arbitrary hex values; nearest palette steps are used for
+ * brands without an exact match (Claude, Antigravity).
+ */
+export function acpProviderIconColor(value: string): string {
+  switch (normalizeCanvasACPProvider(value)) {
+    case 'claude':
+      return 'text-orange-500';
+    case 'antigravity':
+      return 'text-blue-500';
+    case 'cursor':
+      return 'text-fg';
+    case 'acp':
+      return 'text-accent';
+    default:
+      return 'text-emerald-500';
+  }
+}
+
 export const CANVAS_ACP_CONFIG_CHANGED_EVENT = 'fabrik:acp-config-changed';
 
 export function dispatchCanvasACPConfigChanged(
@@ -100,7 +123,13 @@ export const ACP_THINKING_OPTIONS: readonly {
   { value: 'max', label: 'Max' },
 ] as const;
 
-export type CanvasChatAgentId = 'general' | 'canvas' | 'discuss' | 'architect' | 'dispatch';
+export type CanvasChatAgentId =
+  | 'general'
+  | 'canvas'
+  | 'discuss'
+  | 'architect'
+  | 'dispatch'
+  | 'build';
 
 export interface CanvasChatAgentOption {
   readonly id: CanvasChatAgentId;
@@ -146,6 +175,13 @@ export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
     scope: 'issues & queue',
     tone: 'success',
   },
+  {
+    id: 'build',
+    label: 'Build',
+    desc: 'Direct execution — edits files & runs commands per Access Mode',
+    scope: 'direct exec',
+    tone: 'success',
+  },
 ] as const;
 
 export function isCanvasChatAgentId(value: string): value is CanvasChatAgentId {
@@ -163,7 +199,7 @@ export function normalizeCanvasChatAgent(value: string | null | undefined): Canv
   if (clean === 'plan') {
     return 'architect';
   }
-  if (clean === 'build' || clean === 'queue') {
+  if (clean === 'queue') {
     return 'dispatch';
   }
   if (clean === 'explore' || clean === 'reviewer' || clean === 'researcher') {
@@ -226,4 +262,29 @@ export function normalizeCanvasAccessMode(value: string | null | undefined): Can
     return clean;
   }
   return 'full';
+}
+
+/**
+ * Capability-driven Ask support: when provider discovery info is present, Ask
+ * mode needs `interactive_ask`. A missing capabilities object means an older
+ * backend — preserve the legacy behavior and allow Ask.
+ */
+export function providerAskSupported(
+  capabilities: ProviderCapabilities | null | undefined,
+): boolean {
+  if (capabilities === null || capabilities === undefined) {
+    return true;
+  }
+  return capabilities.interactive_ask;
+}
+
+/** Ask support for one discovery card (back-compat: missing capabilities allow Ask). */
+export function discoveryAskSupported(
+  discovery: CanvasACPDiscoveryModel | null | undefined,
+): boolean {
+  if (discovery === null || discovery === undefined) {
+    return true;
+  }
+  const caps = (discovery as { capabilities?: ProviderCapabilities | null }).capabilities;
+  return providerAskSupported(caps ?? undefined);
 }

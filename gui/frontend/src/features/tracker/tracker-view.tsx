@@ -1,9 +1,10 @@
 import { runStatusTone, toneBadgeVariant } from '../../lib/status-tone';
-import { Show, splitProps, type JSX } from 'solid-js';
+import { Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { SectionLabel } from '../../components/ui/section-label';
+import { qualifiedProviderModelOptions } from '../../lib/build-orchestration';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { ParallelWorkersPane } from './parallel-workers-pane';
 import { resolveQueueJobTitle, shortModelLabel } from './queue-progress';
@@ -40,6 +41,12 @@ export function TrackerView(props: TrackerViewProps): JSX.Element {
   const [local] = splitProps(props, ['boardId', 'repoPath']);
   const ctrl = createTrackerController(local);
   const [, appActions] = useAppContext();
+  const subagentModelOptions = createMemo(() =>
+    qualifiedProviderModelOptions(
+      ctrl.modelSelection.providerOptions(),
+      ctrl.modelSelection.modelsForProvider,
+    ),
+  );
 
   return (
     <div class="flex h-full min-h-0 w-full flex-col bg-base text-fg">
@@ -108,6 +115,7 @@ export function TrackerView(props: TrackerViewProps): JSX.Element {
                 providerOptions={ctrl.modelSelection.providerOptions()}
                 model={ctrl.modelSelection.model()}
                 modelOptions={ctrl.modelSelection.modelOptions()}
+                subagentModelOptions={subagentModelOptions()}
                 orchestrator={ctrl.orchestration.agent()}
                 allowedSubagents={ctrl.orchestration.allowedSubagents()}
                 subagentModels={ctrl.orchestration.subagentModels()}

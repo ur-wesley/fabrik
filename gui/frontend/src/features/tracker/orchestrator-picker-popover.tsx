@@ -41,6 +41,8 @@ export interface OrchestratorPickerPopoverProps {
   readonly subagentModels?: Readonly<Record<string, string | null | undefined>> | null;
   readonly fastSubagentModel?: string;
   readonly modelOptions?: readonly SelectFieldOption[];
+  /** Provider of the job/chat owning the picker; flags subagents routed to another provider. */
+  readonly parentProvider?: string;
   readonly onChange: (
     agent: BuildOrchestratorId,
     allowedSubagents: readonly BuildSubagentId[],
@@ -60,6 +62,7 @@ export function OrchestratorPickerPopover(props: OrchestratorPickerPopoverProps)
     'subagentModels',
     'fastSubagentModel',
     'modelOptions',
+    'parentProvider',
     'onChange',
     'disabled',
     'placement',
@@ -241,6 +244,7 @@ export function OrchestratorPickerPopover(props: OrchestratorPickerPopoverProps)
             modelOptions={local.modelOptions ?? []}
             activePreset={activePreset()}
             warnings={warnings()}
+            parentProvider={local.parentProvider}
             onApplyPreset={applyPreset}
             onApplyTierPreset={applyTierPreset}
             onToggleSubagent={toggleSubagent}

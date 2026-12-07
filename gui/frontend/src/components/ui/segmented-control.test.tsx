@@ -108,7 +108,7 @@ describe('SegmentedControl', () => {
     }
   });
 
-  test('fullWidth stretches the root and every item, and the checked pill uses the segment token', () => {
+  test('fullWidth stretches the root and every item, and the sliding thumb uses the segment token', () => {
     const { host, dispose } = mount(() => (
       <SegmentedControl
         options={OPTIONS}
@@ -127,7 +127,26 @@ describe('SegmentedControl', () => {
       }
       const checked = host.querySelector('[data-checked]');
       expect(checked?.textContent).toBe('Board');
-      expect(itemFor(host, 'Board')?.className).toContain('bg-segment-active');
+      const thumb = root?.querySelector<HTMLElement>(':scope > [role="presentation"]');
+      expect(thumb?.className).toContain('bg-segment-active');
+      expect(itemFor(host, 'Board')?.className).not.toContain('bg-segment-active');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('omits the sliding thumb when no option matches the value', () => {
+    const { host, dispose } = mount(() => (
+      <SegmentedControl
+        options={OPTIONS}
+        value="missing"
+        onChange={() => undefined}
+        aria-label="View"
+      />
+    ));
+    try {
+      const root = host.querySelector<HTMLElement>('[role="radiogroup"], [role="group"]');
+      expect(root?.querySelector(':scope > [role="presentation"]')).toBeNull();
     } finally {
       dispose();
     }

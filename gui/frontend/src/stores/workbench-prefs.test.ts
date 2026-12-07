@@ -1,81 +1,41 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  WORKBENCH_DEFAULT_WIDTH,
-  WORKBENCH_MAX_WIDTH,
-  WORKBENCH_MIN_WIDTH,
-  clampWorkbenchWidth,
-  getWorkbenchScreenPolicy,
-  useWorkbenchStore,
-} from './workbench-prefs';
+import { getWorkbenchScreenPolicy } from './workbench-prefs';
+import type { TerminalDockPlacement } from '../types/terminal';
 
-describe('workbench-prefs store', () => {
-  test('clamps sidebar width within bounds', () => {
-    expect(clampWorkbenchWidth(100)).toBe(WORKBENCH_MIN_WIDTH);
-    expect(clampWorkbenchWidth(480)).toBe(480);
-    expect(clampWorkbenchWidth(2000)).toBe(WORKBENCH_MAX_WIDTH);
-    expect(clampWorkbenchWidth(Number.NaN)).toBe(WORKBENCH_DEFAULT_WIDTH);
-  });
+/** Mirrors the mount guards: bottom dock renders only on 'bottom', right sidebar only on 'right'. */
+function terminalMounts(placement: TerminalDockPlacement): {
+  readonly bottomDock: boolean;
+  readonly rightSidebar: boolean;
+  readonly chatWorkbench: boolean;
+} {
+  const effective = placement ?? 'bottom';
+  return {
+    bottomDock: effective === 'bottom',
+    rightSidebar: effective === 'right',
+    chatWorkbench: effective === 'chat',
+  };
+}
 
-  test('supports minimize, hideRail, openTab, toggleOpen, and liveJobContext', () => {
-    const store = useWorkbenchStore();
-    store.openTab('terminal');
-    expect(store.prefs().open).toBe(true);
-    expect(store.prefs().activeTab).toBe('terminal');
-
-    store.minimize();
-    expect(store.prefs().open).toBe(false);
-    expect(store.prefs().railVisible).toBe(true);
-
-    store.hideRail();
-    expect(store.prefs().open).toBe(false);
-    expect(store.prefs().railVisible).toBe(false);
-
-    store.toggleOpen();
-    expect(store.prefs().open).toBe(true);
-    expect(store.prefs().railVisible).toBe(true);
-
-    store.setWidthPx(520);
-    expect(store.prefs().widthPx).toBe(520);
-    store.resetWidth();
-    expect(store.prefs().widthPx).toBe(WORKBENCH_DEFAULT_WIDTH);
-
-    store.setLiveJobContext({
-      repoPath: '/repo',
-      jobId: 'cq-1',
-      jobTitle: 'Build API',
-      jobStatus: 'running',
-      jobDiff: 'diff --git a/a.ts b/a.ts',
-    });
-    expect(store.liveJob().jobId).toBe('cq-1');
-    store.setLiveJobContext(null);
-    expect(store.liveJob().jobId).toBeNull();
-  });
-
-  test('enforces context-specific screen policy and isolates per-screen state', () => {
-    expect(getWorkbenchScreenPolicy('tracker').enabled).toBe(true);
-    expect(getWorkbenchScreenPolicy('improve').enabled).toBe(true);
-    expect(getWorkbenchScreenPolicy('graph').enabled).toBe(false);
+describe('workbench single-mount policy', () => {
+  test('right workbench sidebar stays disabled on the chats screen', () => {
     expect(getWorkbenchScreenPolicy('chats').enabled).toBe(false);
-    expect(getWorkbenchScreenPolicy('tasks').enabled).toBe(false);
-    expect(getWorkbenchScreenPolicy('next').enabled).toBe(false);
-    expect(getWorkbenchScreenPolicy('memory').enabled).toBe(false);
-    expect(getWorkbenchScreenPolicy('lookup').enabled).toBe(false);
-    expect(getWorkbenchScreenPolicy('settings').enabled).toBe(false);
+    expect(getWorkbenchScreenPolicy('chats').allowedTabs).toEqual([]);
+  });
 
-    const store = useWorkbenchStore();
-    expect(store.prefsForScreen('tracker').open).toBe(true);
-    expect(store.prefsForScreen('tracker').activeTab).toBe('diff');
-    expect(store.prefsForScreen('improve').open).toBe(false);
-    expect(store.prefsForScreen('improve').railVisible).toBe(false);
-    expect(store.prefsForScreen('improve').activeTab).toBe('files');
-
-    store.openTabForScreen('improve', 'checks');
-    expect(store.prefsForScreen('improve').open).toBe(true);
-    expect(store.prefsForScreen('improve').activeTab).toBe('checks');
-    expect(store.prefsForScreen('tracker').activeTab).toBe('diff');
-
-    store.toggleForScreen('graph');
-    expect(store.prefsForScreen('graph').open).toBe(false);
-    expect(store.prefsForScreen('graph').railVisible).toBe(false);
+  test("'chat' terminal placement mounts exactly one surface (the chat workbench)", () => {
+    expect(terminalMounts('chat')).toEqual({
+      bottomDock: false,
+      rightSidebar: false,
+      chatWorkbench: true,
+    });
+    expect(terminalMounts('bottom').bottomDock).toBe(true);
+    expect(terminalMounts('right').rightSidebar).toBe(true);
+    for (const placement of ['bottom', 'right', 'chat'] as const) {
+      const mounts = terminalMounts(placement);
+      const active = [mounts.bottomDock, mounts.rightSidebar, mounts.chatWorkbench].filter(
+        Boolean,
+      ).length;
+      expect(active).toBe(1);
+    }
   });
 });

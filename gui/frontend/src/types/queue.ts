@@ -104,6 +104,23 @@ export interface QueueJobInput {
   readonly Agent?: string;
   readonly AllowedSubagents?: readonly string[] | null;
   readonly SubagentModels?: Readonly<Record<string, string>> | null;
+  readonly OriginSessionID?: string;
+  readonly OriginTurnID?: string;
+  readonly AgentProfileID?: string;
+  readonly SquadID?: string;
+  readonly IsLeaderRun?: boolean;
+  readonly TriggerKind?: string;
+  readonly TriggerRefID?: string;
+  readonly WorkflowStep?: string;
+  readonly SessionID?: string;
+  readonly ProviderSessionID?: string;
+  readonly FailureCode?: string;
+  readonly Attempt?: number;
+  readonly MaxAttempts?: number;
+  readonly RetryOfJobID?: string;
+  readonly CacheRead?: number;
+  readonly CacheWrite?: number;
+  readonly CostUSD?: number;
 }
 
 export interface QueueJobPatch {
@@ -140,6 +157,27 @@ export interface QueueJobPatch {
   readonly HasAllowedSubagents?: boolean;
   readonly SubagentModels?: Readonly<Record<string, string>> | null;
   readonly HasSubagentModels?: boolean;
+  readonly AgentProfileID?: string;
+  readonly HasAgentProfileID?: boolean;
+  readonly SquadID?: string;
+  readonly HasSquadID?: boolean;
+  readonly TriggerKind?: string;
+  readonly TriggerRefID?: string;
+  readonly WorkflowStep?: string;
+  readonly SessionID?: string;
+  readonly ProviderSessionID?: string;
+  readonly HasProviderSessionID?: boolean;
+  readonly FailureCode?: string;
+  readonly Attempt?: number;
+  readonly HasAttempt?: boolean;
+  readonly MaxAttempts?: number;
+  readonly HasMaxAttempts?: boolean;
+  readonly CacheRead?: number;
+  readonly HasCacheRead?: boolean;
+  readonly CacheWrite?: number;
+  readonly HasCacheWrite?: boolean;
+  readonly CostUSD?: number;
+  readonly HasCostUSD?: boolean;
 }
 
 export function defaultLaneForKind(kind: string): QueueLane {
@@ -177,8 +215,25 @@ export function normalizeQueueJobInput(input: Partial<BindingQueueJobInput>): Bi
     FailPolicy: input.FailPolicy ?? '',
     Isolation: input.Isolation ?? '',
     Agent: input.Agent ?? '',
+    OriginSessionID: input.OriginSessionID ?? '',
+    OriginTurnID: input.OriginTurnID ?? '',
     AllowedSubagents: input.AllowedSubagents ? [...input.AllowedSubagents] : null,
     SubagentModels: input.SubagentModels ? { ...input.SubagentModels } : null,
+    AgentProfileID: input.AgentProfileID ?? '',
+    SquadID: input.SquadID ?? '',
+    IsLeaderRun: input.IsLeaderRun ?? false,
+    TriggerKind: input.TriggerKind ?? '',
+    TriggerRefID: input.TriggerRefID ?? '',
+    WorkflowStep: input.WorkflowStep ?? '',
+    SessionID: input.SessionID ?? '',
+    ProviderSessionID: input.ProviderSessionID ?? '',
+    FailureCode: input.FailureCode ?? '',
+    Attempt: input.Attempt ?? 0,
+    MaxAttempts: input.MaxAttempts ?? 0,
+    RetryOfJobID: input.RetryOfJobID ?? '',
+    CacheRead: input.CacheRead ?? 0,
+    CacheWrite: input.CacheWrite ?? 0,
+    CostUSD: input.CostUSD ?? 0,
   };
 }
 
@@ -217,6 +272,27 @@ export function normalizeQueueJobUpdate(patch: Partial<BindingQueueUpdate>): Bin
     HasAllowedSubagents: patch.HasAllowedSubagents ?? false,
     SubagentModels: patch.SubagentModels ?? null,
     HasSubagentModels: patch.HasSubagentModels ?? false,
+    AgentProfileID: patch.AgentProfileID ?? '',
+    HasAgentProfileID: patch.HasAgentProfileID ?? false,
+    SquadID: patch.SquadID ?? '',
+    HasSquadID: patch.HasSquadID ?? false,
+    TriggerKind: patch.TriggerKind ?? '',
+    TriggerRefID: patch.TriggerRefID ?? '',
+    WorkflowStep: patch.WorkflowStep ?? '',
+    SessionID: patch.SessionID ?? '',
+    ProviderSessionID: patch.ProviderSessionID ?? '',
+    HasProviderSessionID: patch.HasProviderSessionID ?? false,
+    FailureCode: patch.FailureCode ?? '',
+    Attempt: patch.Attempt ?? 0,
+    HasAttempt: patch.HasAttempt ?? false,
+    MaxAttempts: patch.MaxAttempts ?? 0,
+    HasMaxAttempts: patch.HasMaxAttempts ?? false,
+    CacheRead: patch.CacheRead ?? 0,
+    HasCacheRead: patch.HasCacheRead ?? false,
+    CacheWrite: patch.CacheWrite ?? 0,
+    HasCacheWrite: patch.HasCacheWrite ?? false,
+    CostUSD: patch.CostUSD ?? 0,
+    HasCostUSD: patch.HasCostUSD ?? false,
   };
 }
 
@@ -369,6 +445,23 @@ export function toBindingInput(input: QueueJobInput): BindingQueueJobInput {
     Agent: input.Agent ?? '',
     AllowedSubagents: input.AllowedSubagents ? [...input.AllowedSubagents] : null,
     SubagentModels: input.SubagentModels ? { ...input.SubagentModels } : null,
+    OriginSessionID: input.OriginSessionID ?? '',
+    OriginTurnID: input.OriginTurnID ?? '',
+    AgentProfileID: input.AgentProfileID ?? '',
+    SquadID: input.SquadID ?? '',
+    IsLeaderRun: input.IsLeaderRun ?? false,
+    TriggerKind: input.TriggerKind ?? '',
+    TriggerRefID: input.TriggerRefID ?? '',
+    WorkflowStep: input.WorkflowStep ?? '',
+    SessionID: input.SessionID ?? '',
+    ProviderSessionID: input.ProviderSessionID ?? '',
+    FailureCode: input.FailureCode ?? '',
+    Attempt: input.Attempt ?? 0,
+    MaxAttempts: input.MaxAttempts ?? 0,
+    RetryOfJobID: input.RetryOfJobID ?? '',
+    CacheRead: input.CacheRead ?? 0,
+    CacheWrite: input.CacheWrite ?? 0,
+    CostUSD: input.CostUSD ?? 0,
   };
 }
 
@@ -407,5 +500,26 @@ export function toBindingPatch(patch: QueueJobPatch): BindingQueueUpdate {
     HasAllowedSubagents: patch.HasAllowedSubagents ?? false,
     SubagentModels: patch.SubagentModels ? { ...patch.SubagentModels } : null,
     HasSubagentModels: patch.HasSubagentModels ?? false,
+    AgentProfileID: patch.AgentProfileID ?? '',
+    HasAgentProfileID: patch.HasAgentProfileID ?? false,
+    SquadID: patch.SquadID ?? '',
+    HasSquadID: patch.HasSquadID ?? false,
+    TriggerKind: patch.TriggerKind ?? '',
+    TriggerRefID: patch.TriggerRefID ?? '',
+    WorkflowStep: patch.WorkflowStep ?? '',
+    SessionID: patch.SessionID ?? '',
+    ProviderSessionID: patch.ProviderSessionID ?? '',
+    HasProviderSessionID: patch.HasProviderSessionID ?? false,
+    FailureCode: patch.FailureCode ?? '',
+    Attempt: patch.Attempt ?? 0,
+    HasAttempt: patch.HasAttempt ?? false,
+    MaxAttempts: patch.MaxAttempts ?? 0,
+    HasMaxAttempts: patch.HasMaxAttempts ?? false,
+    CacheRead: patch.CacheRead ?? 0,
+    HasCacheRead: patch.HasCacheRead ?? false,
+    CacheWrite: patch.CacheWrite ?? 0,
+    HasCacheWrite: patch.HasCacheWrite ?? false,
+    CostUSD: patch.CostUSD ?? 0,
+    HasCostUSD: patch.HasCostUSD ?? false,
   };
 }

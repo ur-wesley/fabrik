@@ -37,6 +37,8 @@ function makeThread(
       message_count: 0,
       queue_paused: false,
       replay_pending: false,
+      auto_continue: true,
+      auto_continue_count: 0,
       tokens_in: 0,
       tokens_out: 0,
       reasoning_tokens: 0,

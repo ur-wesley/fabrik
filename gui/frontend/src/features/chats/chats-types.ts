@@ -336,6 +336,7 @@ export function thoughtKindIcon(kind: string): string {
 
 export {
   AGENT_MENTIONS,
+  HINT_MENTIONS,
   activeMentionQuery,
   extractMentionedAgents,
   extractMentionedFiles,
@@ -344,5 +345,6 @@ export {
   replaceActiveMention,
   type AgentMentionOption,
   type ComposerMentionOption,
+  type HintMentionOption,
   type MCPServerMention,
 } from './chat-mentions';

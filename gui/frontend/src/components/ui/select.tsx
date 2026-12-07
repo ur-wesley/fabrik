@@ -35,6 +35,7 @@ export interface SelectFieldProps {
   readonly title?: string;
   readonly disabled?: boolean;
   readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
   readonly 'data-testid'?: string;
 }
 
@@ -53,6 +54,7 @@ export function SelectField(props: SelectFieldProps): JSX.Element {
     'title',
     'disabled',
     'aria-label',
+    'aria-labelledby',
     'data-testid',
   ]);
   const size = (): FieldSize => local.size ?? 'md';
@@ -117,6 +119,7 @@ export function SelectField(props: SelectFieldProps): JSX.Element {
         <SelectPrimitive.Trigger
           id={local.id}
           aria-label={local['aria-label']}
+          aria-labelledby={local['aria-labelledby']}
           aria-invalid={local.invalid === true ? true : undefined}
           data-testid={local['data-testid']}
           class={triggerClass()}
@@ -125,7 +128,7 @@ export function SelectField(props: SelectFieldProps): JSX.Element {
             {(state) => state.selectedOption()?.label ?? local.placeholder ?? 'Select…'}
           </SelectPrimitive.Value>
           <SelectPrimitive.Icon
-            class="i-mdi-chevron-down size-4 shrink-0 text-muted transition-transform duration-200 group-data-[expanded]:rotate-180 group-data-[expanded]:text-accent"
+            class="i-mdi-chevron-down size-4 shrink-0 text-muted transition-base group-data-[expanded]:rotate-180 group-data-[expanded]:text-accent"
             aria-hidden="true"
           />
         </SelectPrimitive.Trigger>

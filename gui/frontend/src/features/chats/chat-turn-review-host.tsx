@@ -1,5 +1,10 @@
-import { createEffect, createSignal, on, type JSX } from 'solid-js';
-import { TurnReviewDialog } from './turn-review-dialog';
+import { createEffect, createSignal, lazy, on, Show, Suspense, type JSX } from 'solid-js';
+
+// `@pierre/diffs` is heavy and only needed once a turn review opens, so the
+// dialog is fetched on the first open instead of with the chat pane.
+const LazyTurnReviewDialog = lazy(() =>
+  import('./turn-review-dialog').then((m) => ({ default: m.TurnReviewDialog })),
+);
 
 export interface ChatTurnReviewHostProps {
   /** The focused chat session, or undefined while no thread is open. */
@@ -34,13 +39,19 @@ export function createChatTurnReviewHost(props: ChatTurnReviewHostProps): ChatTu
   };
 
   const Host = (): JSX.Element => (
-    <TurnReviewDialog
-      open={openId() !== null}
-      sessionId={sessionId()}
-      userMessageId={openId() ?? ''}
-      repoPath={props.repoPath() ?? ''}
-      onClose={() => setOpenId(null)}
-    />
+    <Show when={openId()}>
+      {(reviewedId) => (
+        <Suspense>
+          <LazyTurnReviewDialog
+            open={true}
+            sessionId={sessionId()}
+            userMessageId={reviewedId()}
+            repoPath={props.repoPath() ?? ''}
+            onClose={() => setOpenId(null)}
+          />
+        </Suspense>
+      )}
+    </Show>
   );
 
   return { openReview, Host };

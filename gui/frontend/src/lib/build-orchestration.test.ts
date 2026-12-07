@@ -4,11 +4,15 @@ import {
   DEFAULT_BUILD_ORCHESTRATION,
   applySubagentModelTierPreset,
   effectiveSubagentsForAgent,
+  formatQualifiedSubagentModel,
+  formatSubagentModelLabel,
   matchOrchestrationPreset,
   normalizeBuildOrchestrator,
   normalizeBuildSubagents,
   normalizeSubagentModels,
   orchestrationWarnings,
+  parseSubagentModelSpec,
+  qualifiedProviderModelOptions,
   readPreferredBuildOrchestration,
   shortOrchestratorLabel,
   subagentModelSummaryLabel,
@@ -132,5 +136,70 @@ describe('build-orchestration helpers', () => {
     );
     expect(subagentModelSummaryLabel(exploreMeta, 'inherit', 'gemini-flash')).toBe('inherit');
     expect(subagentModelSummaryLabel(exploreMeta, 'custom-m', 'gemini-flash')).toBe('custom-m');
+    expect(
+      subagentModelSummaryLabel(exploreMeta, 'opencode:deepseek-v4.1-flash', 'gemini-flash'),
+    ).toBe('OpenCode · deepseek-v4.1-flash');
+  });
+
+  test('parses and formats provider:model subagent specs', () => {
+    expect(parseSubagentModelSpec('opencode:deepseek-v4.1-flash')).toEqual({
+      provider: 'opencode',
+      model: 'deepseek-v4.1-flash',
+    });
+    expect(parseSubagentModelSpec('Claude:Claude-Opus-4-1')).toEqual({
+      provider: 'claude',
+      model: 'Claude-Opus-4-1',
+    });
+    expect(parseSubagentModelSpec('cursor:composer-1')).toEqual({
+      provider: 'cursor',
+      model: 'composer-1',
+    });
+    expect(parseSubagentModelSpec('anthropic/claude-sonnet-4-5')).toEqual({
+      provider: '',
+      model: 'anthropic/claude-sonnet-4-5',
+    });
+    expect(parseSubagentModelSpec('deepseek-v4.1-flash')).toEqual({
+      provider: '',
+      model: 'deepseek-v4.1-flash',
+    });
+    expect(formatQualifiedSubagentModel('opencode', 'deepseek-v4.1-flash')).toBe(
+      'opencode:deepseek-v4.1-flash',
+    );
+    expect(formatQualifiedSubagentModel('', 'deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash');
+    expect(formatSubagentModelLabel('opencode:deepseek-v4.1-flash')).toBe(
+      'OpenCode · deepseek-v4.1-flash',
+    );
+    expect(formatSubagentModelLabel('bare-model')).toBe('bare-model');
+  });
+
+  test('normalizes provider prefixes to lowercase while preserving model casing', () => {
+    expect(
+      normalizeSubagentModels({
+        Builder: 'OpenCode:DeepSeek-V4.1-Flash',
+        Tester: 'Cursor:Composer-1',
+        Reviewer: 'anthropic/Claude-Sonnet',
+      }),
+    ).toEqual({
+      builder: 'opencode:DeepSeek-V4.1-Flash',
+      tester: 'cursor:Composer-1',
+      reviewer: 'anthropic/Claude-Sonnet',
+    });
+  });
+
+  test('builds qualified multi-provider subagent options with provider labels', () => {
+    const options = qualifiedProviderModelOptions(
+      [
+        { value: 'claude', label: 'Claude Code' },
+        { value: 'opencode', label: 'OpenCode' },
+      ],
+      (provider) =>
+        provider === 'claude'
+          ? [{ value: 'claude-opus-4-1', label: 'Opus 4.1' }]
+          : [{ value: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash' }],
+    );
+    expect(options).toEqual([
+      { value: 'claude:claude-opus-4-1', label: 'Claude Code · Opus 4.1' },
+      { value: 'opencode:deepseek-v4.1-flash', label: 'OpenCode · DeepSeek V4.1 Flash' },
+    ]);
   });
 });

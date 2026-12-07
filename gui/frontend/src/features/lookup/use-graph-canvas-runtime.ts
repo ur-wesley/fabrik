@@ -8,6 +8,7 @@ import {
   buildClusterGraph,
   buildFocusedClusterGraph,
   buildFullGraph,
+  type GraphBuildOutput,
   type LayoutSeed,
 } from './graph-canvas-model';
 import { observeSigmaContainerResize, startLayoutRefineWorker } from './graph-canvas-sigma';
@@ -20,6 +21,33 @@ import {
 import { clampTicks, type LayoutEdgeInput, type LayoutNodeInput } from './graph-layout.worker';
 
 export const GRAPH_CANVAS_REFINE_LIMIT = 5000;
+
+/** Above this many nodes plus edges the model is built in frame-sized slices. */
+const BATCH_THRESHOLD = 400;
+/** Milliseconds of main-thread work before yielding to the next frame. */
+const FRAME_BUDGET_MS = 8;
+
+/** One in-flight mount. Cancelling it aborts the deferred build after the current slice. */
+interface BuildToken {
+  cancelled: boolean;
+}
+
+function nowMs(): number {
+  return typeof performance === 'undefined' ? Date.now() : performance.now();
+}
+
+/** Resolves after the next animation frame (or the next macrotask when rAF is unavailable). */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        resolve();
+      });
+      return;
+    }
+    setTimeout(resolve, 0);
+  });
+}
 
 function parseClusterNodeId(nodeId: string): number | null {
   if (!nodeId.startsWith('g:')) {
@@ -61,6 +89,8 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
   let currentLayout: { nodes: LayoutNodeInput[]; edges: LayoutEdgeInput[] } | null = null;
   let lastDatasetKey = '';
   let lastSelfSelectedId: string | null = null;
+  let resizeObserver: ResizeObserver | undefined;
+  let activeBuild: BuildToken | null = null;
 
   const highlightedClusterIds = createMemo(() => {
     const out = new Set<string>();
@@ -119,7 +149,19 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
     setRefining(false);
   };
 
+  const cancelBuild = (): void => {
+    if (activeBuild !== null) {
+      activeBuild.cancelled = true;
+      activeBuild = null;
+    }
+  };
+
   const teardown = (): void => {
+    cancelBuild();
+    if (resizeObserver !== undefined) {
+      resizeObserver.disconnect();
+      resizeObserver = undefined;
+    }
     if (sigma !== null) {
       try {
         sigma.kill();
@@ -195,36 +237,26 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
 
   onCleanup(teardown);
 
-  createEffect(() => {
-    const el = container();
-    const nodes = opts.nodes();
-    const edges = opts.edges();
-    const comms = opts.communities() ?? [];
-    const seeds = opts.layoutSeeds();
-    const mode = viewMode();
-    const cid = focusedCommId();
-    const groups = comms.length === 0 ? opts.groups() : [];
-
-    if (el === undefined || nodes.length === 0) {
-      teardown();
-      setRenderedCount(0);
-      return;
-    }
-    teardown();
-
-    const useClusters = mode === 'clusters' && (comms.length > 1 || groups.length > 1);
-    const built = (() => {
-      if (useClusters) {
-        return buildClusterGraph({ nodes, edges, groups, communities: comms, seeds });
-      }
-      if (mode === 'cluster' && cid !== null) {
-        return buildFocusedClusterGraph({ communityId: cid, nodes, edges, groups, seeds });
-      }
-      return buildFullGraph({ nodes, edges, groups, seeds });
-    })();
-
+  const buildGraphData = async (
+    token: BuildToken,
+    output: GraphBuildOutput,
+  ): Promise<Graphology | null> => {
     const graph = new Graphology({ multi: false });
-    for (const n of built.nodes) {
+    // Read the base edge color without tracking: theme flips are handled by the refresh effect
+    // below (reducers re-read palette()), so a System / Light / Dark switch must not tear down
+    // and rebuild the whole graph.
+    const baseEdgeColor = untrack(() => palette().edgeColor);
+    const batched = output.nodes.length + output.edges.length > BATCH_THRESHOLD;
+    let sliceStart = nowMs();
+    const yieldFrame = async (): Promise<boolean> => {
+      await nextFrame();
+      sliceStart = nowMs();
+      return !token.cancelled;
+    };
+    for (const n of output.nodes) {
+      if (token.cancelled) {
+        return null;
+      }
       if (!graph.hasNode(n.id)) {
         graph.addNode(n.id, {
           label: n.label,
@@ -235,15 +267,41 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
           kind: n.kind,
         });
       }
+      if (batched && nowMs() - sliceStart >= FRAME_BUDGET_MS && !(await yieldFrame())) {
+        return null;
+      }
     }
-    for (const e of built.edges) {
-      // Read the base edge color without tracking: theme flips are handled by
-      // the refresh effect below (reducers re-read palette()), so a System /
-      // Light / Dark switch must not tear down and rebuild the whole graph.
-      const baseEdgeColor = untrack(() => palette().edgeColor);
+    for (const e of output.edges) {
+      if (token.cancelled) {
+        return null;
+      }
       if (graph.hasNode(e.src) && graph.hasNode(e.dst) && !graph.hasEdge(e.src, e.dst)) {
         graph.addUndirectedEdge(e.src, e.dst, { size: e.size, color: baseEdgeColor });
       }
+      if (batched && nowMs() - sliceStart >= FRAME_BUDGET_MS && !(await yieldFrame())) {
+        return null;
+      }
+    }
+    return graph;
+  };
+
+  const mountGraph = async (mount: {
+    readonly el: HTMLDivElement;
+    readonly token: BuildToken;
+    readonly output: GraphBuildOutput;
+    readonly comms: readonly SnapshotCommunity[];
+    readonly seeds: ReadonlyMap<string, LayoutSeed> | undefined;
+    readonly useClusters: boolean;
+  }): Promise<void> => {
+    const { el, token, output, comms, seeds, useClusters } = mount;
+    // Let the toolbar, search bar and inspector paint before the WebGL stage is built.
+    await nextFrame();
+    if (token.cancelled) {
+      return;
+    }
+    const graph = await buildGraphData(token, output);
+    if (graph === null || token.cancelled) {
+      return;
     }
     const overlayState = (): ReducerOverlayState => ({
       theme: palette(),
@@ -257,7 +315,7 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
       areNeighbors: (a, b) => graph.areNeighbors(a, b),
       hasExtremity: (edge, node) => graph.hasExtremity(edge, node),
     });
-    sigma = new SigmaRenderer(graph, el, {
+    const renderer = new SigmaRenderer(graph, el, {
       settings: {
         allowInvalidContainer: true,
         renderLabels: true,
@@ -273,7 +331,16 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
       nodeReducer: (node, data) => reduceCanvasNode(node, data, overlayState()),
       edgeReducer: (edge, data) => reduceCanvasEdge(edge, data, overlayState()),
     });
-    sigma.on('clickNode', (payload) => {
+    if (token.cancelled) {
+      try {
+        renderer.kill();
+      } catch {
+        // Teardown beat this mount to the stage.
+      }
+      return;
+    }
+    sigma = renderer;
+    renderer.on('clickNode', (payload) => {
       const node = payload.node;
       if (node.startsWith('g:')) {
         const parsedId = parseClusterNodeId(node);
@@ -288,7 +355,7 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
       lastSelfSelectedId = node;
       opts.onSelect(node);
     });
-    sigma.on('enterNode', (payload) => {
+    renderer.on('enterNode', (payload) => {
       const node = payload.node;
       setHoveredId(node);
       el.style.cursor = 'pointer';
@@ -301,24 +368,62 @@ export function useGraphCanvasRuntime(opts: UseGraphCanvasRuntimeOptions) {
         kind: attrs.kind ?? (node.startsWith('g:') ? 'cluster' : 'symbol'),
         degree: graph.degree(node),
       });
-      sigma?.refresh({ skipIndexation: true });
+      renderer.refresh({ skipIndexation: true });
     });
-    sigma.on('leaveNode', () => {
+    renderer.on('leaveNode', () => {
       setHoveredId(null);
       setHoveredInfo(null);
       el.style.cursor = 'grab';
-      sigma?.refresh({ skipIndexation: true });
+      renderer.refresh({ skipIndexation: true });
     });
     el.style.cursor = 'grab';
     graphRef = graph;
-    currentLayout = { nodes: [...built.nodes], edges: [...built.edges] };
-    setRenderedCount(built.nodes.length);
-    setSigmaRef(sigma);
+    currentLayout = { nodes: [...output.nodes], edges: [...output.edges] };
+    setRenderedCount(output.nodes.length);
+    setSigmaRef(renderer);
     setLayoutNote(seeds !== undefined ? 'precomputed' : 'seeded');
-    const ro = observeSigmaContainerResize(el, () => sigma);
-    onCleanup(() => {
-      ro?.disconnect();
+    resizeObserver = observeSigmaContainerResize(el, () => sigma);
+  };
+
+  createEffect(() => {
+    const el = container();
+    const nodes = opts.nodes();
+    const edges = opts.edges();
+    const comms = opts.communities() ?? [];
+    const seeds = opts.layoutSeeds();
+    const mode = viewMode();
+    const cid = focusedCommId();
+    const groups = comms.length === 0 ? opts.groups() : [];
+
+    if (el === undefined || nodes.length === 0) {
       teardown();
+      setRenderedCount(0);
+      return;
+    }
+    // Any build still in flight belongs to the previous dataset; cancel it before starting.
+    teardown();
+
+    const useClusters = mode === 'clusters' && (comms.length > 1 || groups.length > 1);
+    const output = (() => {
+      if (useClusters) {
+        return buildClusterGraph({ nodes, edges, groups, communities: comms, seeds });
+      }
+      if (mode === 'cluster' && cid !== null) {
+        return buildFocusedClusterGraph({ communityId: cid, nodes, edges, groups, seeds });
+      }
+      return buildFullGraph({ nodes, edges, groups, seeds });
+    })();
+
+    const token: BuildToken = { cancelled: false };
+    activeBuild = token;
+    onCleanup(() => {
+      token.cancelled = true;
+    });
+    void mountGraph({ el, token, output, comms, seeds, useClusters }).catch(() => {
+      // A failed mount (WebGL gone, container detached mid-build) leaves the stage empty.
+      if (activeBuild === token) {
+        teardown();
+      }
     });
   });
 

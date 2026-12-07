@@ -10,6 +10,7 @@ import { resolveFileIconClass } from '../../lib/file-icons';
 import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import { OverviewFileContextTarget } from './overview-file-context-target';
+import { overviewDocsOutlineScope } from './overview-outline-model';
 import type { OverviewController } from './use-overview-controller';
 
 export interface OverviewMarkdownCardProps {
@@ -140,6 +141,9 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
         </div>
 
         <div class="ml-auto flex shrink-0 items-center gap-2">
+          <Show when={(props.ctrl.mdLoading() || props.ctrl.mdStale()) && doc() !== null}>
+            <Spinner size="xs" label="Loading document" />
+          </Show>
           <SegmentedControl
             size="sm"
             aria-label="Markdown render mode"
@@ -168,32 +172,38 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
           </div>
         }
       >
-        <Show
-          when={doc()?.exists === true && doc()?.binary === false}
-          fallback={
-            <EmptyState
-              variant="compact"
-              title={<>No markdown document found at {activePath()}</>}
-            />
-          }
+        <div
+          aria-busy={props.ctrl.mdStale() ? 'true' : undefined}
+          class={cn(props.ctrl.mdStale() && 'opacity-65 transition-fast')}
         >
           <Show
-            when={!rawMode()}
+            when={doc()?.exists === true && doc()?.binary === false}
             fallback={
-              <pre class="m-0 max-h-[68vh] overflow-auto p-5 text-code leading-relaxed text-fg">
-                {doc()?.content ?? ''}
-              </pre>
+              <EmptyState
+                variant="compact"
+                title={<>No markdown document found at {activePath()}</>}
+              />
             }
           >
-            <div class="px-6 py-5">
-              <RichMarkdown
-                source={doc()?.content ?? ''}
-                repoPath={props.ctrl.repo()}
-                allowWidgetActions={false}
-              />
-            </div>
+            <Show
+              when={!rawMode()}
+              fallback={
+                <pre class="m-0 max-h-[68vh] overflow-auto p-5 text-code leading-relaxed text-fg">
+                  {doc()?.content ?? ''}
+                </pre>
+              }
+            >
+              <div class="px-6 py-5">
+                <RichMarkdown
+                  source={doc()?.content ?? ''}
+                  repoPath={props.ctrl.repo()}
+                  allowWidgetActions={false}
+                  outlineScopeId={overviewDocsOutlineScope(activePath())}
+                />
+              </div>
+            </Show>
           </Show>
-        </Show>
+        </div>
       </Show>
     </section>
   );

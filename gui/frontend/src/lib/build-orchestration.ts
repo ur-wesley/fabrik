@@ -1,9 +1,10 @@
 import { createSignal, onCleanup, onMount } from 'solid-js';
-import { z } from 'zod';
 import { STORAGE_BUILD_ORCHESTRATION_PREFS_KEY } from '../core/constants';
-import { readString } from '../core/storage';
-import { CANVAS_ACP_CONFIG_CHANGED_EVENT } from '../types/canvas';
+import { readString, writeString } from '../core/storage';
+import { CANVAS_ACP_CONFIG_CHANGED_EVENT, acpProviderLabel } from '../types/canvas';
 import { api } from './api';
+import type { CanvasConfigPublic } from '../types/canvas';
+import { queryClient } from './query-client';
 import {
   BUILD_ORCHESTRATORS,
   BUILD_ORCHESTRATION_PRESETS,
@@ -20,11 +21,6 @@ import {
   type SubagentModelMap,
   type SubagentModelTierPresetId,
 } from './build-orchestration-catalog';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from './decision-machine';
 
 export * from './build-orchestration-catalog';
 
@@ -45,6 +41,55 @@ export function normalizeBuildOrchestrator(
 
 export function isBuildSubagentId(value: string): value is BuildSubagentId {
   return VALID_SUBAGENT_SET.has(value);
+}
+
+/** ACP provider prefixes a `provider:model` subagent spec may start with. */
+const ACP_MODEL_PROVIDER_PREFIXES: readonly string[] = [
+  'opencode',
+  'cursor',
+  'antigravity',
+  'claude',
+  'acp',
+];
+
+export interface ParsedSubagentModelSpec {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/**
+ * Splits a `provider:model` subagent spec. Only known ACP provider prefixes count as a
+ * provider; everything else (including bare `provider/model` ids) is treated as a model id.
+ */
+export function parseSubagentModelSpec(value: string): ParsedSubagentModelSpec {
+  const clean = value.trim();
+  const colon = clean.indexOf(':');
+  if (colon > 0) {
+    const prefix = clean.slice(0, colon).trim().toLowerCase();
+    if (ACP_MODEL_PROVIDER_PREFIXES.includes(prefix)) {
+      return { provider: prefix, model: clean.slice(colon + 1) };
+    }
+  }
+  return { provider: '', model: clean };
+}
+
+/** Joins a provider and model into the persisted `provider:model` form. */
+export function formatQualifiedSubagentModel(provider: string, model: string): string {
+  const cleanProvider = provider.trim().toLowerCase();
+  const cleanModel = model.trim();
+  if (cleanProvider === '') {
+    return cleanModel;
+  }
+  return `${cleanProvider}:${cleanModel}`;
+}
+
+/** Human label for a stored subagent model spec: `OpenCode · deepseek-v4.1-flash`. */
+export function formatSubagentModelLabel(value: string): string {
+  const spec = parseSubagentModelSpec(value);
+  if (spec.provider === '') {
+    return spec.model;
+  }
+  return `${acpProviderLabel(spec.provider)} · ${spec.model}`;
 }
 
 export function normalizeBuildSubagents(
@@ -88,7 +133,12 @@ export function normalizeSubagentModels(
     } else if (lower === SUBAGENT_MODEL_INHERIT) {
       out[key] = SUBAGENT_MODEL_INHERIT;
     } else {
-      out[key] = val;
+      const spec = parseSubagentModelSpec(val);
+      // Known provider prefixes are case-insensitive; the model id keeps its casing.
+      out[key] =
+        spec.provider !== '' && spec.model !== ''
+          ? formatQualifiedSubagentModel(spec.provider, spec.model)
+          : val;
     }
   }
   return out;
@@ -151,13 +201,13 @@ export function subagentModelSummaryLabel(
     return 'inherit';
   }
   if (ov === SUBAGENT_MODEL_FAST) {
-    return fastModel !== '' ? `fast (${fastModel})` : 'fast';
+    return fastModel !== '' ? `fast (${formatSubagentModelLabel(fastModel)})` : 'fast';
   }
   if (ov !== '') {
-    return ov;
+    return formatSubagentModelLabel(ov);
   }
   if (entry.fastTier && fastModel !== '') {
-    return `fast (${fastModel})`;
+    return `fast (${formatSubagentModelLabel(fastModel)})`;
   }
   return 'inherit';
 }
@@ -193,14 +243,51 @@ export function buildSubagentModelSelectOptions(
   for (const m of input.providerModels) {
     if (m.value !== '' && !seen.has(m.value)) {
       seen.add(m.value);
-      opts.push({ value: m.value, label: m.label || m.value });
+      opts.push({ value: m.value, label: m.label || formatSubagentModelLabel(m.value) });
     }
   }
   const cur = input.currentValue.trim();
   if (cur !== '' && !seen.has(cur)) {
-    opts.push({ value: cur, label: cur });
+    opts.push({ value: cur, label: formatSubagentModelLabel(cur) });
   }
   return opts;
+}
+
+export interface QualifiedProviderSource {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * Flattens every enabled provider's models into `provider:model` options so a subagent can
+ * route to a model from another provider than the job's default. Labels read `Provider · Model`.
+ */
+export function qualifiedProviderModelOptions(
+  providers: readonly QualifiedProviderSource[],
+  modelsForProvider: (provider: string) => readonly SubagentModelSelectOption[],
+): readonly SubagentModelSelectOption[] {
+  const out: SubagentModelSelectOption[] = [];
+  const seen = new Set<string>();
+  for (const entry of providers) {
+    const provider = entry.value.trim();
+    if (provider === '') {
+      continue;
+    }
+    const providerLabel = entry.label.trim() || acpProviderLabel(provider);
+    for (const model of modelsForProvider(provider)) {
+      const modelId = model.value.trim();
+      if (modelId === '') {
+        continue;
+      }
+      const value = formatQualifiedSubagentModel(provider, modelId);
+      if (seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      out.push({ value, label: `${providerLabel} · ${model.label || modelId}` });
+    }
+  }
+  return out;
 }
 
 export function effectiveSubagentsForAgent(
@@ -260,60 +347,98 @@ export function shortOrchestratorLabel(agent: string | null | undefined): string
   return orchestratorOptionOf(agent).shortLabel;
 }
 
-const UnknownRecordSchema = z.record(z.string(), z.unknown());
+/** Envelope shared with `saveZodPersisted`: `{version, status, context, savedAt}`. */
+const ORCHESTRATION_PERSIST_VERSION = 2;
+const ORCHESTRATION_PERSIST_KEY = STORAGE_BUILD_ORCHESTRATION_PREFS_KEY;
+const CONFIG_QUERY_KEY = ['canvas', 'config'] as const;
+const CONFIG_STALE_MS = 30_000;
 
-const OrchestrationSchema = z.object({
-  agent: z.string(),
-  allowedSubagents: z.array(z.string()),
-  subagentModels: z.record(z.string(), z.string()).optional(),
-});
+interface PersistedOrchestration {
+  readonly agent: string;
+  readonly allowedSubagents: readonly string[];
+  readonly subagentModels?: Readonly<Record<string, string | undefined>>;
+}
 
-const ORCHESTRATION_PERSIST_CONFIG: PersistenceConfig<
-  'ready',
-  {
-    readonly agent: string;
-    readonly allowedSubagents: readonly string[];
-    readonly subagentModels?: Readonly<Record<string, string>>;
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asStringRecord(raw: unknown): Readonly<Record<string, string>> | null {
+  if (!isRecord(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') return null;
+    out[key] = value;
   }
-> = {
-  storageKey: STORAGE_BUILD_ORCHESTRATION_PREFS_KEY,
-  version: 2,
-  statusSchema: z.literal('ready'),
-  contextSchema: OrchestrationSchema,
-};
+  return out;
+}
 
-function hasStoredBuildOrchestration(): boolean {
-  return readString(STORAGE_BUILD_ORCHESTRATION_PREFS_KEY, null) !== null;
+/** Plain-JS mirror of the former Zod schemas, dropping unknown keys like `z.object`. */
+function parseOrchestrationContext(
+  raw: Readonly<Record<string, unknown>>,
+): PersistedOrchestration | null {
+  const agent = raw['agent'];
+  const rawSubs = raw['allowedSubagents'];
+  if (typeof agent !== 'string' || !Array.isArray(rawSubs)) return null;
+  const allowedSubagents: string[] = [];
+  for (const entry of rawSubs) {
+    if (typeof entry !== 'string') return null;
+    allowedSubagents.push(entry);
+  }
+  const rawModels = raw['subagentModels'];
+  if (rawModels === undefined) return { agent, allowedSubagents };
+  const subagentModels = asStringRecord(rawModels);
+  return subagentModels === null ? null : { agent, allowedSubagents, subagentModels };
+}
+
+function parseLegacyOrchestration(
+  raw: unknown,
+  fallback: StoredBuildOrchestration,
+): PersistedOrchestration {
+  if (!isRecord(raw)) return fallback;
+  const agent = typeof raw['agent'] === 'string' ? raw['agent'] : fallback.agent;
+  const subs = Array.isArray(raw['allowedSubagents'])
+    ? raw['allowedSubagents'].filter((s): s is string => typeof s === 'string')
+    : [...fallback.allowedSubagents];
+  const models = asStringRecord(raw['subagentModels']);
+  return { agent, allowedSubagents: subs, subagentModels: models ?? {} };
+}
+
+/**
+ * Reads the persisted envelope in plain JS: same storage key, envelope shape and legacy
+ * fallback as `loadZodPersistedOrLegacy`, without building Zod schemas on hot mount.
+ */
+function readStoredOrchestration(fallback: StoredBuildOrchestration): PersistedOrchestration {
+  const raw = readString(ORCHESTRATION_PERSIST_KEY, null);
+  if (raw === null || raw.trim() === '') return fallback;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (!isRecord(parsed) || !('version' in parsed && 'context' in parsed)) {
+    return parseLegacyOrchestration(parsed, fallback);
+  }
+  const version = parsed['version'];
+  const savedAt = parsed['savedAt'];
+  const context = parsed['context'];
+  // No migration path is registered for v1, which matches the Zod loader's corrupt outcome.
+  if (version !== ORCHESTRATION_PERSIST_VERSION || parsed['status'] !== 'ready') return fallback;
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return fallback;
+  return isRecord(context) ? (parseOrchestrationContext(context) ?? fallback) : fallback;
+}
+
+function writeStoredOrchestration(context: PersistedOrchestration): void {
+  const savedAt = Date.now();
+  const envelope = { version: ORCHESTRATION_PERSIST_VERSION, status: 'ready', context, savedAt };
+  writeString(ORCHESTRATION_PERSIST_KEY, JSON.stringify(envelope));
 }
 
 export function readPreferredBuildOrchestration(
   fallback: StoredBuildOrchestration = DEFAULT_BUILD_ORCHESTRATION,
 ): StoredBuildOrchestration {
-  const loaded = loadZodPersistedOrLegacy({
-    config: ORCHESTRATION_PERSIST_CONFIG,
-    fallback: () => fallback,
-    parseLegacy: (raw) => {
-      const parsed = UnknownRecordSchema.safeParse(raw);
-      if (!parsed.success) {
-        return null;
-      }
-      const rec = parsed.data;
-      const agent = typeof rec['agent'] === 'string' ? rec['agent'] : fallback.agent;
-      const subs = Array.isArray(rec['allowedSubagents'])
-        ? rec['allowedSubagents'].filter((s): s is string => typeof s === 'string')
-        : [...fallback.allowedSubagents];
-      const rawModels = UnknownRecordSchema.safeParse(rec['subagentModels']);
-      const subagentModels: Record<string, string> = {};
-      if (rawModels.success) {
-        for (const [k, v] of Object.entries(rawModels.data)) {
-          if (typeof v === 'string') {
-            subagentModels[k] = v;
-          }
-        }
-      }
-      return { agent, allowedSubagents: subs, subagentModels };
-    },
-  });
+  const loaded = readStoredOrchestration(fallback);
   return {
     agent: normalizeBuildOrchestrator(loaded.agent, fallback.agent),
     allowedSubagents: normalizeBuildSubagents(loaded.allowedSubagents, fallback.allowedSubagents),
@@ -331,7 +456,7 @@ export function writePreferredBuildOrchestration(
     allowedSubagents: normalizeBuildSubagents(allowedSubagents),
     subagentModels: normalizeSubagentModels(subagentModels),
   };
-  saveZodPersisted(ORCHESTRATION_PERSIST_CONFIG, normalized);
+  writeStoredOrchestration(normalized);
   return normalized;
 }
 
@@ -347,6 +472,24 @@ export interface BuildOrchestrationSelection {
   ) => void;
 }
 
+async function fetchCanvasConfig(): Promise<CanvasConfigPublic | null> {
+  const config = await queryClient
+    .fetchQuery({
+      queryKey: CONFIG_QUERY_KEY,
+      queryFn: async (): Promise<CanvasConfigPublic> => {
+        const res = await api.canvasGetConfig();
+        if (res.isErr()) {
+          throw new Error(res.error.message);
+        }
+        return res.value;
+      },
+      staleTime: CONFIG_STALE_MS,
+      retry: false,
+    })
+    .catch(() => null);
+  return config;
+}
+
 export function createBuildOrchestrationSelection(): BuildOrchestrationSelection {
   const initial = readPreferredBuildOrchestration();
   const [agent, setAgent] = createSignal<BuildOrchestratorId>(initial.agent);
@@ -357,18 +500,23 @@ export function createBuildOrchestrationSelection(): BuildOrchestrationSelection
     initial.subagentModels,
   );
   const [fastSubagentModel, setFastSubagentModel] = createSignal<string>('');
+  let configSeq = 0;
+  let disposed = false;
 
   const hydrateFromConfig = async (forceWhenUnsetOnly: boolean): Promise<void> => {
-    const res = await api.canvasGetConfig();
-    if (!res.isOk()) {
+    configSeq += 1;
+    const seq = configSeq;
+    const config = await fetchCanvasConfig();
+    // A newer hydrate or an unmount before the config resolves must not commit.
+    if (config === null || disposed || seq !== configSeq) {
       return;
     }
-    const buildCfg = res.value.build;
+    const buildCfg = config.build;
     if (buildCfg === undefined || buildCfg === null) {
       return;
     }
     setFastSubagentModel(buildCfg.fast_subagent_model?.trim() ?? '');
-    if (forceWhenUnsetOnly && hasStoredBuildOrchestration()) {
+    if (forceWhenUnsetOnly && readString(ORCHESTRATION_PERSIST_KEY, null) !== null) {
       return;
     }
     setAgent(normalizeBuildOrchestrator(buildCfg.default_orchestrator));
@@ -379,10 +527,12 @@ export function createBuildOrchestrationSelection(): BuildOrchestrationSelection
   onMount(() => {
     void hydrateFromConfig(true);
     const onConfigChanged = (): void => {
+      void queryClient.invalidateQueries({ queryKey: CONFIG_QUERY_KEY });
       void hydrateFromConfig(true);
     };
     window.addEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, onConfigChanged);
     onCleanup(() => {
+      disposed = true;
       window.removeEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, onConfigChanged);
     });
   });

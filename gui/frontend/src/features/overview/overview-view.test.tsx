@@ -4,7 +4,11 @@ import { createStore } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
 import { api } from '../../lib/api';
-import { buildMockProjectOverview } from '../../lib/api/mock/mock-workspace-overview';
+import { buildMockRepoFileContent } from '../../lib/api/mock/mock-workspace-files';
+import {
+  buildMockProjectOverview,
+  buildMockRepoDirListing,
+} from '../../lib/api/mock/mock-workspace-overview';
 import { isMacPlatform } from '../../lib/hotkey-format';
 import { installNativeContextMenuSuppression } from '../../lib/native-context-menu';
 import { emptyNavTarget } from '../../lib/nav-history';
@@ -117,6 +121,8 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
+const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
+
 function fireContextMenu(target: EventTarget): MouseEvent {
   const event = new MouseEvent('contextmenu', {
     bubbles: true,
@@ -200,7 +206,8 @@ describe('OverviewView', () => {
       expect(heroHeader).not.toBeNull();
       expect(heroHeader?.classList.contains('surface-subheader')).toBe(true);
       expect(heroHeader?.classList.contains('chrome-header')).toBe(false);
-      expect(heroHeader?.classList.contains('sticky')).toBe(true);
+      expect(heroHeader?.classList.contains('shrink-0')).toBe(true);
+      expect(heroHeader?.classList.contains('sticky')).toBe(false);
       expect(heroHeader?.classList.contains('bg-base')).toBe(false);
 
       // GitHub-style vertical layout: Repository files appears before Markdown document reader in main column.
@@ -648,6 +655,198 @@ describe('OverviewView', () => {
       cleanupContextMenus();
       uninstallSuppression();
       restoreClipboard();
+      dispose();
+      host.remove();
+    }
+  });
+
+  it('keeps file list mounted without collapsing to spinner when drilling into an uncached directory, and caches directory revisits', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [state] = createStore<AppState>(createMockAppState());
+    const actions = createMockAppActions();
+
+    let resolveGuiDir!: (listing: ReturnType<typeof buildMockRepoDirListing>) => void;
+    const guiDirListing = new Promise<ReturnType<typeof buildMockRepoDirListing>>((resolve) => {
+      resolveGuiDir = resolve;
+    });
+    const dirSpy = spyOn(api, 'listRepoDir').mockImplementation((repo, relDir) => {
+      if (relDir === 'gui') {
+        return fromPromise(guiDirListing, toError);
+      }
+      return fromPromise(Promise.resolve(buildMockRepoDirListing([repo, relDir])), toError);
+    });
+
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={[state, actions]}>
+          <OverviewView />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    try {
+      await flushMicrotasks();
+      expect(host.textContent).toContain('README.md');
+      const filesSection = host.querySelector('[aria-label="Repository files"]');
+      expect(filesSection).not.toBeNull();
+      const filesList = filesSection?.querySelector('ul') ?? null;
+      expect(filesList).not.toBeNull();
+
+      const guiRow = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.includes('gui'));
+      expect(guiRow).toBeDefined();
+      guiRow?.click();
+
+      // The cached root listing stays mounted while the uncached child directory loads.
+      expect(host.querySelector('[aria-label="Repository files"] ul')).toBe(filesList);
+      expect(filesList?.isConnected).toBe(true);
+      expect(host.textContent ?? '').not.toContain('Loading files…');
+      expect(filesList?.getAttribute('aria-busy')).toBe('true');
+      expect(filesList?.classList.contains('opacity-65')).toBe(true);
+      expect(
+        host.querySelector('[aria-label="Repository files"] [aria-label="Refreshing files"]'),
+      ).not.toBeNull();
+
+      await flushMicrotasks();
+
+      // Still pending: the same list node is mounted and marked stale, never remounted.
+      expect(host.querySelector('[aria-label="Repository files"] ul')).toBe(filesList);
+      expect(filesList?.isConnected).toBe(true);
+      expect(host.textContent ?? '').not.toContain('Loading files…');
+      expect(filesList?.getAttribute('aria-busy')).toBe('true');
+      expect(filesList?.classList.contains('opacity-65')).toBe(true);
+      expect(
+        host.querySelector('[aria-label="Repository files"] [aria-label="Refreshing files"]'),
+      ).not.toBeNull();
+
+      resolveGuiDir(buildMockRepoDirListing(['C:\\Arbeit\\fabrik', 'gui']));
+      await flushMicrotasks();
+
+      expect(host.textContent).toContain('app.go');
+      expect(host.querySelector('[aria-label="Repository files"] ul')).toBe(filesList);
+      expect(filesList?.getAttribute('aria-busy')).toBeNull();
+      expect(filesList?.classList.contains('opacity-65')).toBe(false);
+      expect(
+        host.querySelector('[aria-label="Repository files"] [aria-label="Refreshing files"]'),
+      ).toBeNull();
+
+      // Returning up and re-entering uses both cached directories without new RPCs.
+      const upRow = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.trim() === '..');
+      expect(upRow).toBeDefined();
+      upRow?.click();
+      await flushMicrotasks();
+      expect(host.textContent).toContain('README.md');
+
+      const guiRowAgain = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.includes('gui'));
+      expect(guiRowAgain).toBeDefined();
+      guiRowAgain?.click();
+
+      expect(host.textContent).toContain('app.go');
+      expect(
+        host.querySelector('[aria-label="Repository files"] [aria-label="Refreshing files"]'),
+      ).toBeNull();
+      const rootCalls = dirSpy.mock.calls.filter((call) => (call[1] ?? '') === '').length;
+      const guiCalls = dirSpy.mock.calls.filter((call) => call[1] === 'gui').length;
+      expect(rootCalls).toBe(1);
+      expect(guiCalls).toBe(1);
+    } finally {
+      dirSpy.mockRestore();
+      dispose();
+      host.remove();
+    }
+  });
+
+  it('keeps Markdown reader mounted without flashing empty or spinner states when switching uncached Markdown files, and caches visited docs', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [state] = createStore<AppState>(createMockAppState());
+    const actions = createMockAppActions();
+
+    let resolveAgentsDoc!: (doc: ReturnType<typeof buildMockRepoFileContent>) => void;
+    const agentsDoc = new Promise<ReturnType<typeof buildMockRepoFileContent>>((resolve) => {
+      resolveAgentsDoc = resolve;
+    });
+    const readSpy = spyOn(api, 'readRepoFile').mockImplementation((_repo, fileRef) => {
+      if (fileRef === 'AGENTS.md') {
+        return fromPromise(agentsDoc, toError);
+      }
+      return fromPromise(Promise.resolve(buildMockRepoFileContent(fileRef)), toError);
+    });
+
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={[state, actions]}>
+          <OverviewView />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    try {
+      await flushMicrotasks();
+      const docsSection = host.querySelector('[aria-label="Markdown document reader"]');
+      expect(docsSection).not.toBeNull();
+      const readerProse = docsSection?.querySelector('.canvas-chat-prose') ?? null;
+      expect(readerProse).not.toBeNull();
+      expect(docsSection?.querySelector('.canvas-chat-prose h1')?.textContent).toContain('README');
+
+      const agentsRow = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.includes('AGENTS.md'));
+      expect(agentsRow).toBeDefined();
+      agentsRow?.click();
+
+      // The previous document stays mounted while the uncached file is read.
+      expect(docsSection?.querySelector('.canvas-chat-prose')).toBe(readerProse);
+      expect(readerProse?.isConnected).toBe(true);
+      expect(docsSection?.textContent ?? '').not.toContain('Rendering ');
+      expect(docsSection?.textContent ?? '').not.toContain('No markdown document found');
+      expect(docsSection?.querySelector('[aria-busy="true"]')).not.toBeNull();
+      expect(docsSection?.querySelector('[aria-label="Loading document"]')).not.toBeNull();
+
+      await flushMicrotasks();
+
+      // Still pending: reader keeps the old prose, stale marker, and inline spinner.
+      expect(docsSection?.querySelector('.canvas-chat-prose')).toBe(readerProse);
+      expect(readerProse?.isConnected).toBe(true);
+      expect(docsSection?.textContent ?? '').not.toContain('Rendering ');
+      expect(docsSection?.textContent ?? '').not.toContain('No markdown document found');
+      expect(docsSection?.querySelector('[aria-busy="true"]')).not.toBeNull();
+      expect(docsSection?.querySelector('[aria-label="Loading document"]')).not.toBeNull();
+
+      resolveAgentsDoc(buildMockRepoFileContent('AGENTS.md'));
+      await flushMicrotasks();
+
+      expect(docsSection?.querySelector('.canvas-chat-prose h1')?.textContent).toContain('AGENTS');
+      expect(docsSection?.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(docsSection?.querySelector('[aria-label="Loading document"]')).toBeNull();
+      expect(readSpy.mock.calls.length).toBe(2);
+
+      // Revisiting both docs while fresh must not trigger any further reads.
+      const readmeRow = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.includes('README.md'));
+      expect(readmeRow).toBeDefined();
+      readmeRow?.click();
+      await flushMicrotasks();
+      expect(readSpy.mock.calls.length).toBe(2);
+
+      const agentsRowAgain = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository files"] button'),
+      ).find((btn) => btn.textContent?.includes('AGENTS.md'));
+      expect(agentsRowAgain).toBeDefined();
+      agentsRowAgain?.click();
+      await flushMicrotasks();
+      expect(readSpy.mock.calls.length).toBe(2);
+    } finally {
+      readSpy.mockRestore();
       dispose();
       host.remove();
     }

@@ -114,20 +114,33 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
                     <Show
                       when={item.kind === 'mcp'}
                       fallback={
-                        <>
-                          <span
-                            class="i-mdi-file-code-outline size-3.5 shrink-0 text-accent"
-                            aria-hidden="true"
-                          />
-                          <span class="min-w-0 flex-1 truncate text-code font-medium text-fg">
-                            {item.kind === 'file' ? item.handle : ''}
+                        <Show
+                          when={item.kind === 'hint'}
+                          fallback={
+                            <>
+                              <span
+                                class="i-mdi-file-code-outline size-3.5 shrink-0 text-accent"
+                                aria-hidden="true"
+                              />
+                              <span class="min-w-0 flex-1 truncate text-code font-medium text-fg">
+                                {item.kind === 'file' ? item.handle : ''}
+                              </span>
+                              <span class="shrink-0 text-code text-muted">
+                                {item.kind === 'file' && item.file.dir !== ''
+                                  ? item.file.dir
+                                  : 'project file'}
+                              </span>
+                            </>
+                          }
+                        >
+                          <span class="i-mdi-at size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                          <span class="shrink-0 text-code font-medium text-accent-text">
+                            {item.kind === 'hint' ? item.handle : ''}
                           </span>
-                          <span class="shrink-0 text-code text-muted">
-                            {item.kind === 'file' && item.file.dir !== ''
-                              ? item.file.dir
-                              : 'project file'}
+                          <span class="min-w-0 flex-1 truncate text-meta text-fg">
+                            {item.kind === 'hint' ? item.hint.desc : ''}
                           </span>
-                        </>
+                        </Show>
                       }
                     >
                       <span

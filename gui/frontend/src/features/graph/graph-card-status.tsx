@@ -1,6 +1,6 @@
-import { Show, splitProps, type JSX } from 'solid-js';
+import { Show, Suspense, lazy, splitProps, type JSX } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
-import { MarkdownPreview } from '../../components/markdown';
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { RowButton } from '../../components/ui/row-button';
@@ -10,6 +10,40 @@ import type { CanvasThought } from '../../types/canvas';
 import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
 import type { DoneCandidate } from './done-candidates';
 import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-links';
+
+/**
+ * Cached lazy component: the module is fetched on the first mount, and every later mount reads the
+ * resolved component synchronously, so cards re-rendering after the first one do not flash.
+ */
+function createPreloadable<T, P extends object>(
+  loader: () => Promise<T>,
+  pick: (mod: T) => (props: P) => JSX.Element,
+): (props: P) => JSX.Element {
+  let resolved: ((props: P) => JSX.Element) | null = null;
+  let pending: Promise<{ readonly default: (props: P) => JSX.Element }> | null = null;
+  const load = (): Promise<{ readonly default: (props: P) => JSX.Element }> => {
+    if (resolved !== null) {
+      return Promise.resolve({ default: resolved });
+    }
+    if (pending === null) {
+      pending = loader().then((mod) => {
+        const comp = pick(mod);
+        resolved = comp;
+        return { default: comp };
+      });
+    }
+    return pending;
+  };
+  const Lazy = lazy(load);
+  return (props: P): JSX.Element => <Dynamic component={resolved ?? Lazy} {...props} />;
+}
+
+// The shared Markdown barrel carries the RichMarkdown pipeline (~268 KB), so it is fetched when a
+// card first renders a body instead of with the graph route chunk.
+const MarkdownPreview = createPreloadable(
+  () => import('../../components/markdown'),
+  (m) => m.MarkdownPreview,
+);
 
 /** Tinted chip for a status tone: the tint and text from status-tone, plus a tone-coloured border. */
 function toneChipClass(tone: Tone): string {
@@ -150,10 +184,12 @@ export function GraphCardStatus(props: GraphCardStatusProps): JSX.Element {
         )}
       </Show>
       <Show when={local.thought.body.trim() !== ''}>
-        <MarkdownPreview
-          source={local.thought.body}
-          class="graph-card-prose line-clamp-3 leading-relaxed"
-        />
+        <Suspense>
+          <MarkdownPreview
+            source={local.thought.body}
+            class="graph-card-prose line-clamp-3 leading-relaxed"
+          />
+        </Suspense>
       </Show>
       <Show when={local.doneCandidate}>
         {(cand) => (

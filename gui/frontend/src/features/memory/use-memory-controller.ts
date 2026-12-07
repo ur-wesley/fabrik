@@ -3,6 +3,7 @@ import {
   createSignal,
   onCleanup,
   onMount,
+  untrack,
   type Accessor,
   type Setter,
 } from 'solid-js';
@@ -10,7 +11,7 @@ import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { createAsyncDecisionPreset, createDebouncedSearchPreset } from '../../lib/decision-machine';
-import { invalidateMemoryQueries } from '../../lib/queries';
+import { fetchMemoryDetail, fetchMemoryTimeline, invalidateMemoryQueries } from '../../lib/queries';
 import { repoPathKey, shortName } from '../../lib/repo';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
 import type {
@@ -143,50 +144,61 @@ export function useMemoryController(): MemoryController {
   const kindScope = (): string => kindFilter() ?? '';
   const searchActive = (): boolean => debouncedQuery().trim().length > 0;
 
+  let dirty = false;
+
   createEffect(() => {
     const current = state.currentRepo ?? '';
-    if (current !== '') {
-      setKindFilter(null);
-      setSelectedId(null);
-      setDetail(null);
-      setTimeline(null);
-      setEditing(null);
-      setDeleteConfirm(null);
-      setWriteError(null);
+    if (current === '') return;
+    setKindFilter(null);
+    setSelectedId(null);
+    setDetail(null);
+    setTimeline(null);
+    setEditing(null);
+    setDeleteConfirm(null);
+    setWriteError(null);
+    if (untrack(() => state.screen) !== 'memory') {
+      dirty = true;
     }
   });
 
   createEffect(() => {
+    // Only the Memory search bar drives the debouncer; other screens reuse `searchQuery`.
+    if (state.screen !== 'memory') return;
     queryDebouncer.search(state.searchQuery);
   });
+
+  let detailSeq = 0;
 
   const selectObservation = (obs: Observation): void => {
     setSelectedId(obs.id);
     setDetail(obs);
     setDeleteConfirm(null);
     setWriteError(null);
-    if (repo() === '') {
+    const detailRepo = repo();
+    if (detailRepo === '') {
       return;
     }
+    const seq = ++detailSeq;
     setDetailLoading(true);
     setTimeline(null);
     setTimelineGap(false);
-    const detailRepo = repo();
     void (async () => {
-      const res = await api.memDetail(detailRepo, obs.id);
-      if (repo() !== detailRepo) {
+      const [detailValue, timelineValue] = await Promise.all([
+        fetchMemoryDetail(detailRepo, obs.id).catch(() => null),
+        fetchMemoryTimeline(detailRepo, obs.id, { window: 5 }).catch(() => null),
+      ]);
+      if (seq !== detailSeq || obs.id !== selectedId() || repo() !== detailRepo) {
         return;
       }
-      if (res.isOk()) {
-        setDetail(res.value);
+      if (detailValue !== null) {
+        setDetail(detailValue);
       }
       setDetailLoading(false);
-      const tRes = await api.memTimeline(detailRepo, obs.id, 5, '');
-      if (repo() !== detailRepo) {
-        return;
-      }
-      if (tRes.isOk() && (tRes.value.before.length > 0 || tRes.value.after.length > 0)) {
-        setTimeline(tRes.value);
+      if (
+        timelineValue !== null &&
+        (timelineValue.before.length > 0 || timelineValue.after.length > 0)
+      ) {
+        setTimeline(timelineValue);
         setTimelineGap(false);
       } else {
         setTimelineGap(true);
@@ -219,12 +231,19 @@ export function useMemoryController(): MemoryController {
     }
   });
 
+  let diagnosticsSeq = 0;
+
   const refreshDiagnostics = async (): Promise<void> => {
-    if (repo() === '') {
+    const current = repo();
+    if (current === '') {
       return;
     }
+    const seq = ++diagnosticsSeq;
     setDiagnosticsLoading(true);
-    const [checkRes, statsRes] = await Promise.all([api.memCheck(repo()), api.memStats(repo())]);
+    const [checkRes, statsRes] = await Promise.all([api.memCheck(current), api.memStats(current)]);
+    if (seq !== diagnosticsSeq || repo() !== current) {
+      return;
+    }
     if (checkRes.isOk()) {
       setCheck(checkRes.value);
     }
@@ -256,6 +275,13 @@ export function useMemoryController(): MemoryController {
     setListRevision((prev: number): number => prev + 1);
   };
 
+  createEffect(() => {
+    if (state.screen === 'memory' && dirty) {
+      dirty = false;
+      bumpList();
+    }
+  });
+
   const handleRepoInitialized = (event: Event): void => {
     const eventRepo: unknown = Reflect.get(event, 'detail');
     const current = repo();
@@ -267,6 +293,10 @@ export function useMemoryController(): MemoryController {
       eventRepo !== '' &&
       repoPathKey(eventRepo) !== repoPathKey(current)
     ) {
+      return;
+    }
+    if (untrack(() => state.screen) !== 'memory') {
+      dirty = true;
       return;
     }
     bumpList();

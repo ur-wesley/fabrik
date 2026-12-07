@@ -119,6 +119,10 @@ function mountHeaderBar(options?: {
   };
 }
 
+function isNavDivider(el: Element): boolean {
+  return el.tagName === 'SPAN' && el.classList.contains('bg-line-subtle');
+}
+
 describe('HeaderBar', () => {
   beforeEach(() => {
     resetMockNotifications();
@@ -215,6 +219,38 @@ describe('HeaderBar', () => {
       (newRootBtn as HTMLButtonElement).click();
       expect(drops).toBe(1);
       expect(newRoots).toBe(1);
+    } finally {
+      unmount();
+    }
+  });
+
+  test('keeps Chat in slot #1 with a divider before the Visualization & Control lenses', () => {
+    const { host, unmount } = mountHeaderBar();
+    try {
+      const primary = host.querySelector('nav[aria-label="Primary"]');
+      expect(primary).not.toBeNull();
+      const labels = Array.from(primary?.querySelectorAll('button') ?? []).map(
+        (btn) => btn.getAttribute('aria-label') ?? '',
+      );
+      expect(labels.slice(0, 4)).toEqual(['Navigate back', 'Navigate forward', 'Chat', 'Canvas']);
+      expect(labels).toEqual([
+        'Navigate back',
+        'Navigate forward',
+        'Chat',
+        'Canvas',
+        'Tasks',
+        'Team',
+        'Tracker',
+        'Flows',
+        'Overview',
+        'Next',
+        'Improve',
+      ]);
+      const chatBtn = primary?.querySelector('button[aria-label="Chat"]');
+      expect(chatBtn).not.toBeNull();
+      const afterChat = chatBtn?.nextElementSibling;
+      expect(afterChat?.getAttribute('aria-hidden')).toBe('true');
+      expect(afterChat?.classList.contains('bg-line-subtle')).toBe(true);
     } finally {
       unmount();
     }
@@ -354,6 +390,45 @@ describe('HeaderBar', () => {
       expect(settingsLabel).not.toBeUndefined();
       expect(settingsLabel?.classList.contains('hidden')).toBe(true);
       expect(settingsLabel?.classList.contains('min-[1440px]:inline')).toBe(true);
+    } finally {
+      unmount();
+    }
+  });
+
+  test('renders Chat in slot #1 with a divider before the Visualization lenses', () => {
+    const { host, unmount } = mountHeaderBar();
+    try {
+      const primary = host.querySelector('nav[aria-label="Primary"]');
+      expect(primary).not.toBeNull();
+      const labels = Array.from(primary?.querySelectorAll('button[aria-label]') ?? []).map((btn) =>
+        btn.getAttribute('aria-label'),
+      );
+      expect(labels).toEqual([
+        'Navigate back',
+        'Navigate forward',
+        'Chat',
+        'Canvas',
+        'Tasks',
+        'Team',
+        'Tracker',
+        'Flows',
+        'Overview',
+        'Next',
+        'Improve',
+      ]);
+
+      const kids = Array.from(primary?.children ?? []);
+      const indexOfLabel = (label: string): number =>
+        kids.findIndex(
+          (el) =>
+            el.querySelector(`button[aria-label="${label}"]`) !== null ||
+            (el.tagName === 'BUTTON' && el.getAttribute('aria-label') === label),
+        );
+      const chatIdx = indexOfLabel('Chat');
+      const canvasIdx = indexOfLabel('Canvas');
+      expect(chatIdx).toBeGreaterThanOrEqual(0);
+      expect(canvasIdx).toBeGreaterThan(chatIdx);
+      expect(kids.slice(chatIdx + 1, canvasIdx).filter(isNavDivider).length).toBe(1);
     } finally {
       unmount();
     }

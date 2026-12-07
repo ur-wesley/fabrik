@@ -52,6 +52,10 @@ export interface UseChatFlowOptions {
   readonly compact: () => boolean;
   /** The thread looks like build work and has at least one turn (see `flowBarTier`). */
   readonly intent: () => boolean;
+  /** Active chat provider; used when no explicit build model is configured. */
+  readonly chatProvider?: () => string;
+  /** Active chat model; used when no explicit build model is configured. */
+  readonly chatModel?: () => string;
 }
 
 /** Handlers for the stage bar's controls; each one writes the flow prefs or runs through the runner. */
@@ -188,6 +192,8 @@ export function useChatFlow(opts: UseChatFlowOptions): ChatFlow {
     appActions: opts.appActions,
     sendPrompt: opts.sendPrompt,
     acceptPlan,
+    chatProvider: opts.chatProvider,
+    chatModel: opts.chatModel,
   });
 
   const runFlow = (action: BuildFlowAction): void => {

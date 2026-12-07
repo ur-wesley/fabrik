@@ -1,11 +1,16 @@
-import { Show, splitProps, type JSX } from 'solid-js';
+import { Show, Suspense, lazy, splitProps, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
-import { FeatureGanttView } from './gantt/feature-gantt-view';
 import { GraphCanvasStage } from './graph-canvas-stage';
 import { GraphSideOverlays } from './graph-side-overlays';
 import { GraphToolbar } from './graph-toolbar';
 import type { GraphViewProps } from './graph-view-helpers';
 import { useGraphController } from './use-graph-controller';
+
+// The Gantt sub-view carries its own timeline, inspector and formatting; fetch it only
+// when the canvas is actually switched to `sub === 'gantt'`.
+const LazyFeatureGanttView = lazy(() =>
+  import('./gantt/feature-gantt-view').then((m) => ({ default: m.FeatureGanttView })),
+);
 
 export type { GraphViewProps };
 
@@ -251,25 +256,27 @@ export function GraphView(props: GraphViewProps): JSX.Element {
         </div>
       }
     >
-      <FeatureGanttView
-        boardId={ctrl.state.activeBoard()}
-        rootThoughtId={ctrl.derivations.ganttRootId()}
-        repoPath={ctrl.state.effectiveRepoPath()}
-        onBackToCanvas={(rootId) =>
-          ctrl.appActions.navigateCanvas({
-            sub: 'viewport',
-            boardId: ctrl.state.activeBoard() || null,
-            thoughtId: rootId ?? (ctrl.derivations.ganttRootId() || null),
-          })
-        }
-        onSelectRoot={(nextRootId) =>
-          ctrl.appActions.navigateCanvas({
-            sub: 'gantt',
-            boardId: ctrl.state.activeBoard() || null,
-            thoughtId: nextRootId,
-          })
-        }
-      />
+      <Suspense>
+        <LazyFeatureGanttView
+          boardId={ctrl.state.activeBoard()}
+          rootThoughtId={ctrl.derivations.ganttRootId()}
+          repoPath={ctrl.state.effectiveRepoPath()}
+          onBackToCanvas={(rootId) =>
+            ctrl.appActions.navigateCanvas({
+              sub: 'viewport',
+              boardId: ctrl.state.activeBoard() || null,
+              thoughtId: rootId ?? (ctrl.derivations.ganttRootId() || null),
+            })
+          }
+          onSelectRoot={(nextRootId) =>
+            ctrl.appActions.navigateCanvas({
+              sub: 'gantt',
+              boardId: ctrl.state.activeBoard() || null,
+              thoughtId: nextRootId,
+            })
+          }
+        />
+      </Suspense>
     </Show>
   );
 }

@@ -1,8 +1,7 @@
-import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
-import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'solid-js';
+import { For, createSignal, onCleanup, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
-import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
+import { FastTip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
 import { cn } from '../../lib/utils';
 import { RichMarkdown } from '../markdown';
@@ -14,7 +13,7 @@ import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
 import { TurnArtifactsCard } from './turn-artifacts-card';
 import { TurnChangesCard } from './turn-changes-card';
 import type { TurnActions } from './turn-actions';
-import { formatElapsedBetween, summarizeTurnWorkParts } from './work-summary';
+import { AssistantTurnWorkFold } from './assistant-turn-work-fold';
 
 export function CopyMessageButton(props: {
   readonly body: string;
@@ -252,6 +251,7 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                     : extractSuggestedActionsFromMarkdown(part.body).cleanedMarkdown
                 }
                 streaming={props.streaming}
+                slashCommands={true}
                 outlineScopeId={isStepGroup(part) ? undefined : part.id}
                 actionsDisabled={props.actionsDisabled}
                 chatActionsDisabled={props.chatActionsDisabled}
@@ -312,26 +312,6 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
   );
 }
 
-export function AssistantTurnLiveDuration(props: { readonly startedAt?: string }): JSX.Element {
-  const [nowIso, setNowIso] = createSignal(new Date().toISOString());
-  createEffect(() => {
-    if (props.startedAt === undefined) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setNowIso(new Date().toISOString());
-    }, 1000);
-    onCleanup(() => {
-      window.clearInterval(timer);
-    });
-  });
-  const label = (): string => {
-    const span = formatElapsedBetween(props.startedAt, nowIso());
-    return span === null ? 'Working' : `Working · ${span}`;
-  };
-  return <span class="tabular-nums">{label()}</span>;
-}
-
 /** The turn a changes card belongs to: a finished turn whose session is on screen. */
 interface TurnCardTarget {
   readonly sessionId: string;
@@ -354,49 +334,17 @@ export interface AssistantTurnPartsProps {
 }
 
 export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element {
-  const useWorkFold = (): boolean =>
-    !props.turn.isLive && props.turn.parts.some((part) => isStepGroup(part));
+  const hasStepGroup = (): boolean => props.turn.parts.some((part) => isStepGroup(part));
+  const showFold = (): boolean => props.turn.isLive || hasStepGroup();
   const workParts = (): readonly StreamDisplayItem[] =>
     props.turn.parts.filter((part) => isStreamWorkPart(part));
   const replyParts = (): readonly StreamDisplayItem[] =>
     props.turn.parts.filter((part) => !isStreamWorkPart(part));
-  const [workOpen, setWorkOpen] = createSignal(false);
-  let seenLive = false;
-  let userToggled = false;
-  let autoCloseRaf = 0;
+  // Stays undefined until the user toggles the fold, so the default is collapsed while
+  // live and after completion. A failed step only adds a count to the fold line.
+  const [userOpen, setUserOpen] = createSignal<boolean | undefined>(undefined);
+  const workOpen = (): boolean => userOpen() ?? false;
 
-  createEffect(() => {
-    if (props.turn.isLive) {
-      seenLive = true;
-      userToggled = false;
-      if (autoCloseRaf !== 0) {
-        window.cancelAnimationFrame(autoCloseRaf);
-        autoCloseRaf = 0;
-      }
-      return;
-    }
-    if (seenLive && !userToggled && useWorkFold()) {
-      seenLive = false;
-      // Mount open for 1 frame so Kobalte measures height and animates shut smoothly.
-      setWorkOpen(true);
-      autoCloseRaf = window.requestAnimationFrame(() => {
-        autoCloseRaf = 0;
-        if (!userToggled) {
-          setWorkOpen(false);
-        }
-      });
-    }
-  });
-
-  onCleanup(() => {
-    if (autoCloseRaf !== 0) {
-      window.cancelAnimationFrame(autoCloseRaf);
-      autoCloseRaf = 0;
-    }
-  });
-
-  const workFoldLabel = (): string =>
-    summarizeTurnWorkParts(props.turn.parts, props.turn.startedAt, props.turn.endedAt);
   const rowProps = (): Omit<AssistantTurnPartRowsProps, 'parts' | 'forceOpenGroups'> => ({
     provider: props.provider,
     streaming: props.streaming,
@@ -431,57 +379,32 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
 
   return (
     <>
-      <Show
-        when={useWorkFold()}
-        fallback={<AssistantTurnPartRows parts={props.turn.parts} {...rowProps()} />}
-      >
-        <div class="flex flex-col gap-2">
-          <CollapsibleRoot
-            defaultOpen={false}
+      <div class="flex flex-col gap-2">
+        {/* A live turn shows its timer line even before any step; a finished one shows it only with steps. */}
+        <Show when={showFold()}>
+          <AssistantTurnWorkFold
+            parts={props.turn.parts}
+            isLive={props.turn.isLive}
+            hasWork={workParts().length > 0}
+            startedAt={props.turn.startedAt}
+            endedAt={props.turn.endedAt}
             open={workOpen()}
-            onOpenChange={(next: boolean) => {
-              userToggled = true;
-              if (autoCloseRaf !== 0) {
-                window.cancelAnimationFrame(autoCloseRaf);
-                autoCloseRaf = 0;
-              }
-              setWorkOpen(next);
-            }}
+            onOpenChange={(next: boolean) => setUserOpen(next)}
           >
-            <FastTip label="Expand details" triggerClass="block w-full min-w-0">
-              <CollapsibleTrigger
-                class={cn(
-                  'group flex w-full cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-1 text-left text-meta outline-none transition-colors hover:bg-panel/60 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent',
-                )}
-              >
-                <span
-                  class={cn(
-                    'i-mdi-chevron-down size-3.5 shrink-0 transition-transform group-data-[expanded]:rotate-180',
-                  )}
-                  aria-hidden="true"
-                />
-                <TruncateTooltip
-                  title={workFoldLabel()}
-                  triggerClass="min-w-0 flex-1 truncate font-medium text-muted group-hover:text-fg"
-                >
-                  {workFoldLabel()}
-                </TruncateTooltip>
-              </CollapsibleTrigger>
-            </FastTip>
-            <CollapsibleContent class="stream-collapsible-content">
-              <div class="max-h-80 overflow-x-hidden overflow-y-auto overscroll-y-contain pt-1 [-ms-overflow-style:none] [scrollbar-width:thin]">
-                <AssistantTurnPartRows
-                  parts={workParts()}
-                  forceOpenGroups={workOpen()}
-                  containInParentScroll={true}
-                  {...rowProps()}
-                />
-              </div>
-            </CollapsibleContent>
-          </CollapsibleRoot>
-          <AssistantTurnPartRows parts={replyParts()} {...rowProps()} />
-        </div>
-      </Show>
+            <AssistantTurnPartRows
+              parts={workParts()}
+              forceOpenGroups={workOpen()}
+              containInParentScroll={true}
+              {...rowProps()}
+            />
+          </AssistantTurnWorkFold>
+        </Show>
+        {/* One rows instance either way, so reply text is not remounted when the fold appears or goes. */}
+        <AssistantTurnPartRows
+          parts={showFold() ? replyParts() : props.turn.parts}
+          {...rowProps()}
+        />
+      </div>
       <Show when={artifactsCard()}>
         {(card) => (
           <TurnArtifactsCard sessionId={card().sessionId} userMessageId={card().userMessageId} />

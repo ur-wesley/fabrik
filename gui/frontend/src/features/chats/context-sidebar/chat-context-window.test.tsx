@@ -34,6 +34,8 @@ function makeSession(overrides: Partial<CanvasACPSession> = {}): CanvasACPSessio
     message_count: 2,
     queue_paused: false,
     replay_pending: false,
+    auto_continue: true,
+    auto_continue_count: 0,
     ...overrides,
   };
 }

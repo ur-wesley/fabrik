@@ -108,3 +108,31 @@ describe('dropdown menu checkbox and radio items', () => {
     }
   });
 });
+
+describe('dropdown menu content prop forwarding', () => {
+  test('DropdownMenuContent forwards aria-label and data-testid to the menu element', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <DropdownMenuRoot>
+          <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+          <DropdownMenuContent aria-label="Row actions" data-testid="row-actions-menu">
+            <DropdownMenuCheckboxItem checked={false} onChange={() => {}}>
+              Pin
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenuRoot>
+      ),
+      host,
+    );
+    try {
+      openMenu(host.querySelector('button') as Element);
+      const menu = await waitForRole('menu');
+      expect(menu.getAttribute('aria-label')).toBe('Row actions');
+      expect(menu.getAttribute('data-testid')).toBe('row-actions-menu');
+    } finally {
+      cleanup(host, dispose);
+    }
+  });
+});

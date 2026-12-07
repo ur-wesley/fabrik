@@ -67,7 +67,11 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
       expect(workbench.prefsForScreen('tracker').activeTab).toBe('terminal');
 
       // Focus nested terminal scope: Ctrl+Shift+T creates a terminal tab, Ctrl+Tab stays in terminal
-      const termScope = host.querySelector<HTMLElement>('[data-tab-scope="terminal"]');
+      let termScope = host.querySelector<HTMLElement>('[data-tab-scope="terminal"]');
+      for (let i = 0; i < 20 && termScope === null; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        termScope = host.querySelector<HTMLElement>('[data-tab-scope="terminal"]');
+      }
       expect(termScope).not.toBeNull();
       termScope?.focus();
 

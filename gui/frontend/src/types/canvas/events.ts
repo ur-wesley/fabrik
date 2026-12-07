@@ -43,6 +43,8 @@ export const CANVAS_PATCH_KIND_ERROR = 'error';
 export const CANVAS_PATCH_KIND_TODOS = 'todos';
 export const CANVAS_PATCH_KIND_FOCUS = 'focus';
 export const CANVAS_PATCH_KIND_COMPACTION = 'compaction';
+/** Live-only session metadata (provider session id). Never rendered as a timeline row. */
+export const CANVAS_PATCH_KIND_SESSION = 'session';
 
 export type SuggestedActionKind = 'send' | 'draft' | 'slash' | 'confirm' | 'action';
 
@@ -97,4 +99,38 @@ export interface CanvasChatErrorEnvelope {
 export interface CanvasChatBoardChangedEnvelope {
   readonly session_id: string;
   readonly event: CanvasPatchEvent;
+}
+
+// Wave 4 control-plane service events (mirror cli/canvasapi/events.go).
+export const CANVAS_EVENT_CANVAS_CHANGED = 'canvas-changed';
+export const CANVAS_EVENT_CHAT_CONTINUATION = 'canvas-chat-continuation';
+export const CANVAS_EVENT_CHAT_PROMPT_FORWARDED = 'canvas-chat-prompt-forwarded';
+export const CANVAS_EVENT_DELEGATE_UPDATED = 'canvas-delegate-updated';
+
+export interface CanvasChangedEnvelope {
+  readonly board_id: string;
+  readonly session_id: string;
+}
+
+export interface CanvasChatContinuationEnvelope {
+  readonly board_id: string;
+  readonly session_id: string;
+  readonly auto_continue: boolean;
+  readonly auto_continue_count: number;
+}
+
+export interface CanvasChatPromptForwardedEnvelope {
+  readonly board_id: string;
+  readonly session_id: string;
+  readonly source_kind: string;
+  readonly source_id: string;
+  readonly kind: string;
+  readonly request_id: string;
+}
+
+export interface CanvasDelegateUpdatedEnvelope {
+  readonly board_id: string;
+  readonly task_id: string;
+  readonly parent_session_id: string;
+  readonly status: string;
 }

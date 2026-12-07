@@ -282,6 +282,12 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           onOpenAbout={() => {
             props.actions.openSettings('about');
           }}
+          onCreateIssue={() => {
+            window.dispatchEvent(new CustomEvent('fabrik:create-issue'));
+          }}
+          onOpenTeam={() => {
+            props.onNavigate('team');
+          }}
           onCheckUpdates={() => {
             void appUpdatesStore.checkAll(true).then((sum) => {
               if (sum.totalCount === 0) {

@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Thread list owns fetching, filtering, pinning, rename/archive/delete and hidden-screen quiescence in one lifecycle. */
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
@@ -172,6 +173,23 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
 
   const isLiveScreen = (): boolean => opts.screen() === 'chats';
 
+  // The list's relative timestamps only need to tick while the screen is visible:
+  // a hidden ChatsView keeps its state but spends no timer wake-ups.
+  let nowTickTimer: number | undefined;
+  const startNowTickTimer = (): void => {
+    if (nowTickTimer !== undefined) {
+      return;
+    }
+    nowTickTimer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+  };
+  const stopNowTickTimer = (): void => {
+    if (nowTickTimer === undefined) {
+      return;
+    }
+    window.clearInterval(nowTickTimer);
+    nowTickTimer = undefined;
+  };
+
   const markDirtyOrRefresh = (): void => {
     if (isLiveScreen()) {
       threadsDirty = false;
@@ -235,7 +253,6 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   onMount(() => {
     if (consumeNewHomeChatRequest()) void handleNewHomeThread();
     setPinnedIds(getPinned(pinProjectId()));
-    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
     window.addEventListener('fabrik:graph-changed', markDirtyOrRefresh);
     const offListEvents = subscribeChatListRefresh(markDirtyOrRefresh);
     const offPalette = onPaletteCommand((cmd) => {
@@ -259,9 +276,18 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       } catch {
         /* vite dev */
       }
-      window.clearInterval(timer);
+      stopNowTickTimer();
       offPalette();
     });
+  });
+
+  createEffect(() => {
+    if (isLiveScreen()) {
+      setNowTick(Date.now());
+      startNowTickTimer();
+      return;
+    }
+    stopNowTickTimer();
   });
 
   createEffect(() => {
@@ -325,7 +351,12 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setAwaitingProject(false);
     const cached = getCachedChatThreads({ wantProject: pid, wantRepo: repo, wantBoard: bid });
     if (cached !== undefined) untrack(() => applyLoadedThreads(cached));
-    untrack(() => void fetchThreads(false));
+    // Hidden screens keep the new scope but skip the network: the dirty flush resumes it once shown.
+    if (untrack(isLiveScreen)) {
+      untrack(() => void fetchThreads(false));
+    } else {
+      threadsDirty = true;
+    }
   });
 
   createEffect(

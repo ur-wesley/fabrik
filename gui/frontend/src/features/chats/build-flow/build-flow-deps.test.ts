@@ -4,6 +4,8 @@ import type { AppActions } from '../../../context/app-context/types';
 import { api } from '../../../lib/api';
 import { FABRIK_ISSUES_CHANGED } from '../../../lib/issue-events';
 import type { CanvasQueueJob } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { STORAGE_BUILD_QUEUE_PREFS_KEY } from '../../../core/constants';
+import { writePreferredBuildModel } from '../../../lib/use-acp-model-selection';
 import { createBuildFlowDeps, pickTrackerJob } from './build-flow-deps';
 
 function job(
@@ -76,6 +78,7 @@ function depsWith(
   appActions: FakeAppActions['appActions'],
   repoPath = '/repo',
   jobs: readonly CanvasQueueJob[] = [],
+  chat?: { readonly provider: () => string; readonly model: () => string },
 ) {
   return createBuildFlowDeps({
     boardId: () => 'b1',
@@ -86,6 +89,8 @@ function depsWith(
     appActions,
     sendPrompt: () => {},
     acceptPlan: () => Promise.resolve(),
+    chatProvider: chat?.provider,
+    chatModel: chat?.model,
   });
 }
 
@@ -162,6 +167,112 @@ describe('createBuildFlowDeps verify', () => {
       ThoughtID: 'root',
     });
     expect(start).toHaveBeenCalledWith('b1');
+  });
+});
+
+describe('createBuildFlowDeps build model resolution', () => {
+  const spies: Array<{ mockRestore: () => void }> = [];
+
+  afterEach(() => {
+    for (const spy of spies.splice(0)) {
+      spy.mockRestore();
+    }
+    localStorage.removeItem(STORAGE_BUILD_QUEUE_PREFS_KEY);
+  });
+
+  function stubEnqueue() {
+    const enqueue = spyOn(api, 'canvasSchedulerEnqueueSubtreeBuild').mockImplementation(
+      () => okAsync({ run_id: 'r1', jobs: [] }) as never,
+    );
+    spies.push(
+      enqueue,
+      spyOn(api, 'canvasSchedulerStartBoard').mockImplementation(() => okAsync(undefined) as never),
+      spyOn(api, 'canvasSchedulerGetBoardState').mockImplementation(
+        () => okAsync({ paused: false }) as never,
+      ),
+    );
+    return enqueue;
+  }
+
+  it('falls back to the active chat provider and model when no build model is saved', async () => {
+    localStorage.removeItem(STORAGE_BUILD_QUEUE_PREFS_KEY);
+    const enqueue = stubEnqueue();
+    const fake = fakeAppActions();
+    const error = await depsWith(fake.appActions, '/repo', [], {
+      provider: () => 'claude',
+      model: () => 'claude-opus-4-1',
+    }).enqueueSubtreeBuild('b1', 'root');
+    expect(error).toBeNull();
+    expect(enqueue.mock.calls[0]?.[1]).toMatchObject({
+      provider: 'claude',
+      model: 'claude-opus-4-1',
+    });
+  });
+
+  it('keeps an explicit cross-provider build model over the chat model', async () => {
+    writePreferredBuildModel('opencode', 'deepseek-v4.1-flash');
+    const enqueue = stubEnqueue();
+    const fake = fakeAppActions();
+    await depsWith(fake.appActions, '/repo', [], {
+      provider: () => 'claude',
+      model: () => 'claude-opus-4-1',
+    }).enqueueSubtreeBuild('b1', 'root');
+    expect(enqueue.mock.calls[0]?.[1]).toMatchObject({
+      provider: 'opencode',
+      model: 'deepseek-v4.1-flash',
+    });
+  });
+
+  it('defaults the provider to opencode when neither a build nor a chat provider is set', async () => {
+    localStorage.removeItem(STORAGE_BUILD_QUEUE_PREFS_KEY);
+    const enqueue = stubEnqueue();
+    const fake = fakeAppActions();
+    await depsWith(fake.appActions, '/repo', [], {
+      provider: () => '',
+      model: () => 'gemini-2.5-flash',
+    }).enqueueSubtreeBuild('b1', 'root');
+    expect(enqueue.mock.calls[0]?.[1]).toMatchObject({
+      provider: 'opencode',
+      model: 'gemini-2.5-flash',
+    });
+  });
+});
+
+describe('createBuildFlowDeps verify model resolution', () => {
+  const spies: Array<{ mockRestore: () => void }> = [];
+
+  afterEach(() => {
+    for (const spy of spies.splice(0)) {
+      spy.mockRestore();
+    }
+    localStorage.removeItem(STORAGE_BUILD_QUEUE_PREFS_KEY);
+  });
+
+  it('falls back to the active chat model for verify jobs', async () => {
+    localStorage.removeItem(STORAGE_BUILD_QUEUE_PREFS_KEY);
+    const enqueue = spyOn(api, 'canvasSchedulerEnqueue').mockImplementation(
+      () => okAsync({ id: 'v-1' }) as never,
+    );
+    spies.push(
+      enqueue,
+      spyOn(api, 'canvasSchedulerStartBoard').mockImplementation(() => okAsync(undefined) as never),
+      spyOn(api, 'canvasSchedulerGetBoardState').mockImplementation(
+        () => okAsync({ paused: false }) as never,
+      ),
+      spyOn(api, 'canvasGetThought').mockImplementation(
+        () => okAsync({ title: 'Feature', issue_id: null }) as never,
+      ),
+    );
+    const fake = fakeAppActions();
+    const error = await depsWith(fake.appActions, '/repo', [], {
+      provider: () => 'cursor',
+      model: () => 'composer-1',
+    }).enqueueVerify('b1', 'root');
+    expect(error).toBeNull();
+    expect(enqueue.mock.calls[0]?.[1]).toMatchObject({
+      Provider: 'cursor',
+      Model: 'composer-1',
+    });
   });
 });
 

@@ -16,9 +16,18 @@ export interface TabsTriggerProps {
   readonly children?: JSX.Element;
   readonly disabled?: boolean;
   readonly title?: string;
+  /** Optional shortcut hint shown next to the `title` tooltip, a raw combo such as `Mod+4`. */
+  readonly kbd?: string;
   readonly tipPlacement?: TooltipPlacement;
+  /** Classes for the tooltip wrapper span, which is the element a flex parent lays out. */
+  readonly tipTriggerClass?: string;
   /** Overrides the variant inherited from the enclosing TabsList. */
   readonly variant?: TabsVariant;
+  readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'data-testid'?: string;
+  /** Extra click handling for an already-selected trigger, which Kobalte never reports as a change. */
+  readonly onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
 }
 
 export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
@@ -28,14 +37,22 @@ export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
     'value',
     'disabled',
     'title',
+    'kbd',
     'tipPlacement',
+    'tipTriggerClass',
     'variant',
   ]);
   const inherited = useTabsVariant();
   const variant = (): TabsVariant => local.variant ?? inherited();
 
   return (
-    <FastTip label={local.title ?? ''} disabled={local.disabled} placement={local.tipPlacement}>
+    <FastTip
+      label={local.title ?? ''}
+      kbd={local.kbd}
+      disabled={local.disabled}
+      placement={local.tipPlacement}
+      triggerClass={local.tipTriggerClass}
+    >
       <TabsPrimitive.Trigger
         value={local.value}
         disabled={local.disabled}

@@ -3,8 +3,8 @@ import { Events } from '@wailsio/runtime';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import type { AppState } from '../../context/app-context';
-import { api } from '../../lib/api';
 import { onPaletteCommand } from '../../lib/palette-events';
+import { fetchCanvasChatHistory } from '../../lib/queries';
 import {
   CANVAS_EVENT_QUEUE_STREAM,
   CANVAS_EVENT_QUEUE_UPDATED,
@@ -137,6 +137,12 @@ export interface UseGraphEventsOptions {
 export function useGraphEvents(opts: UseGraphEventsOptions): void {
   // Write shortcuts (delete, create) do nothing on a remote machine without edit.
   const perms = useRemotePermissions();
+
+  // A hidden Graph screen stays mounted with its subscriptions: events are recorded as dirty
+  // and the board is reloaded once when the screen comes back.
+  const isLiveScreen = (): boolean => opts.appState.screen === 'graph';
+  let dirtyWhileHidden = false;
+
   createEffect(() => {
     const branchId = opts.appState.canvas.branchId;
     if (branchId !== null && branchId !== '') {
@@ -179,18 +185,17 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       cancelled = true;
     });
     void (async () => {
-      const res = await api.canvasChatHistory(sid, 100);
-      if (cancelled || opts.rollupId() !== id) {
+      // History unavailable leaves the rollup transcript empty.
+      const messages = await fetchCanvasChatHistory(sid, 100).catch(() => null);
+      if (messages === null || cancelled || opts.rollupId() !== id) {
         return;
       }
-      if (res.isOk()) {
-        opts.setRollupTranscript(
-          res.value.map((message) => ({
-            role: formatRollupRole(message.role),
-            body: message.body,
-          })),
-        );
-      }
+      opts.setRollupTranscript(
+        messages.map((message) => ({
+          role: formatRollupRole(message.role),
+          body: message.body,
+        })),
+      );
     })();
   });
 
@@ -224,7 +229,23 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       opts.resetBoardTransientState({ keepSelection: initial });
       opts.setBoardId(targetBoard);
       opts.restoreTabsForBoard(targetBoard);
-      void (opts.loadBoard ?? opts.refreshBoard)(targetBoard);
+      if (isLiveScreen()) {
+        void (opts.loadBoard ?? opts.refreshBoard)(targetBoard);
+      } else {
+        dirtyWhileHidden = true;
+      }
+    }
+  });
+
+  // One catch-up reload when the graph screen becomes visible again.
+  createEffect(() => {
+    if (!isLiveScreen() || !dirtyWhileHidden) {
+      return;
+    }
+    dirtyWhileHidden = false;
+    const board = untrack(opts.activeBoard);
+    if (board !== '') {
+      void opts.refreshBoard(board, false);
     }
   });
 
@@ -232,6 +253,10 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
     void opts.resolveBoard();
     const onGraphChanged = (): void => {
       const board = opts.activeBoard();
+      if (!isLiveScreen()) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (board !== '') {
         void opts.refreshBoard(board, true);
       }
@@ -241,6 +266,10 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
     try {
       offQueueUpdated = Events.On(CANVAS_EVENT_QUEUE_UPDATED, (payload) => {
         untrack(() => {
+          if (!isLiveScreen()) {
+            dirtyWhileHidden = true;
+            return;
+          }
           const data = readQueueEventData(payload.data);
           const board = opts.activeBoard();
           if (board === '' || (data.boardId !== '' && data.boardId !== board)) {
@@ -279,6 +308,10 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       });
       offQueueStream = Events.On(CANVAS_EVENT_QUEUE_STREAM, (payload) => {
         untrack(() => {
+          if (!isLiveScreen()) {
+            dirtyWhileHidden = true;
+            return;
+          }
           const data = readQueueEventData(payload.data);
           if (data.jobId === '') {
             return;
@@ -391,6 +424,9 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       }
     };
     const offPalette = onPaletteCommand((cmd) => {
+      if (!isLiveScreen()) {
+        return;
+      }
       if (cmd.type === 'graph-fit') {
         opts.fitToContent(opts.placedSnapshot());
       } else if (cmd.type === 'graph-toggle-minimap') {

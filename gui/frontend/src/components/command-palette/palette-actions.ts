@@ -65,6 +65,8 @@ export interface BuildPaletteActionsInput {
   readonly onOpenAbout?: () => void;
   readonly onCheckUpdates?: () => void;
   readonly onReload?: () => void;
+  readonly onCreateIssue?: () => void;
+  readonly onOpenTeam?: () => void;
   readonly quickReachItems?: readonly QuickReachItem[];
   readonly quickReachStacks?: readonly QuickReachStack[];
   readonly onFocusQuickReach?: () => void;
@@ -270,10 +272,40 @@ function appendCanvasActions(out: ActionEntry[], input: BuildPaletteActionsInput
   }
 }
 
+function appendIssueTeamActions(out: ActionEntry[], input: BuildPaletteActionsInput): void {
+  if (input.onCreateIssue !== undefined) {
+    out.push({
+      id: 'issue-create-new',
+      label: 'Issue: Create New',
+      keywords: ['issue', 'create', 'new', 'ticket', 'task', 'bug', 'feature'],
+      icon: 'i-mdi-plus-circle-outline',
+      group: 'action',
+      run: () => {
+        input.onCreateIssue?.();
+        input.commitPick('action:issue-create-new');
+      },
+    });
+  }
+  if (input.onOpenTeam !== undefined) {
+    out.push({
+      id: 'team-open',
+      label: 'Team: Agents & Squads',
+      keywords: ['team', 'agents', 'squads', 'skills', 'teammates', 'quick actions'],
+      icon: 'i-mdi-account-group-outline',
+      group: 'action',
+      run: () => {
+        input.onOpenTeam?.();
+        input.commitPick('action:team-open');
+      },
+    });
+  }
+}
+
 export function buildPaletteActions(input: BuildPaletteActionsInput): readonly ActionEntry[] {
   const out: ActionEntry[] = [];
   appendChatActions(out, input);
   appendCanvasActions(out, input);
+  appendIssueTeamActions(out, input);
 
   out.push({
     id: 'queue-toggle',

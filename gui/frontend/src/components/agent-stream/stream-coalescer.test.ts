@@ -5,6 +5,11 @@ import {
   isAssistantTurn,
   isStepGroup,
 } from './stream-coalescer';
+import { isBarePlaceholderStep } from './stream-coalescer/group-summary';
+import { isSessionLifecycleLabel } from './stream-coalescer/step-helpers';
+import { formatTimeLabel } from './stream-console-helpers';
+import { patchToStreamEvent } from '../../lib/chat-patch-events';
+import type { CanvasPatchEvent } from '../../types/canvas';
 import { parseStepBody } from './stream-live-status';
 import { formatWorkedDuration } from './work-summary';
 
@@ -533,5 +538,261 @@ describe('coalesceStreamItems phase 2', () => {
     expect(kinds).not.toContain('todos');
     expect(kinds).not.toContain('focus');
     expect(kinds).toContain('compaction');
+  });
+});
+
+describe('session lifecycle markers', () => {
+  it('recognizes start-marker labels for every provider and rejects real step labels', () => {
+    for (const label of [
+      'Starting agent',
+      'Claude Code session',
+      'Cursor session',
+      'Antigravity session',
+      'OpenCode session',
+      '  antigravity SESSION  ',
+    ]) {
+      expect(isSessionLifecycleLabel(label)).toBe(true);
+    }
+    for (const label of ['shell', 'read', 'session', 'Restore session state', '', undefined]) {
+      expect(isSessionLifecycleLabel(label)).toBe(false);
+    }
+  });
+
+  it('keeps a turn of only Starting agent and Antigravity session markers as bare placeholders', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'start-agent',
+          kind: 'activity',
+          label: 'Starting agent',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'session-start',
+          kind: 'activity',
+          label: 'Antigravity session',
+          status: 'start',
+          body: '',
+        },
+      ],
+      { streaming: true },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps.length).toBeGreaterThan(0);
+      expect(group.steps.every((step) => isBarePlaceholderStep(step))).toBe(true);
+      expect(group.steps.some((step) => step.label === 'Antigravity session')).toBe(false);
+    }
+  });
+
+  it('drops the Antigravity session marker from the step list once a tool step follows', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'session-start',
+          kind: 'activity',
+          label: 'Antigravity session',
+          status: 'start',
+          body: '',
+        },
+        {
+          id: 'read-start',
+          kind: 'tool_start',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'running',
+          body: '{"filePath":"README.md"}',
+        },
+        {
+          id: 'read-end',
+          kind: 'tool_end',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'completed',
+          body: '',
+        },
+      ],
+      { streaming: false },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps.map((step) => step.label)).toEqual(['Read']);
+      expect(group.steps.some((step) => step.label === 'Antigravity session')).toBe(false);
+      expect(group.summaryHeadline).toBe('Read · README.md');
+    }
+  });
+
+  it('keeps a failed session-lifecycle activity visible while cancelled and finished ones stay hidden', () => {
+    const base = { stepKind: 'activity' as const, label: 'Close session', body: '' };
+    expect(isBarePlaceholderStep({ ...base, status: 'failed' })).toBe(false);
+    expect(isBarePlaceholderStep({ ...base, status: 'cancelled' })).toBe(true);
+    expect(isBarePlaceholderStep({ ...base, status: 'finish' })).toBe(true);
+
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'read-start',
+          kind: 'tool_start',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'running',
+          body: '{"filePath":"README.md"}',
+        },
+        {
+          id: 'read-end',
+          kind: 'tool_end',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'completed',
+          body: '',
+        },
+        {
+          id: 'close-failed',
+          kind: 'activity',
+          label: 'Close session',
+          status: 'failed',
+          body: '',
+        },
+      ],
+      { streaming: false },
+    );
+
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps.map((step) => step.label)).toEqual(['Read', 'Close session']);
+      expect(group.steps.find((step) => step.label === 'Close session')?.status).toBe('failed');
+    }
+  });
+
+  it('treats a Claude Code session marker the same way as Antigravity', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'session-start',
+          kind: 'activity',
+          label: 'Claude Code session',
+          status: 'start',
+          body: '',
+        },
+        {
+          id: 'read-start',
+          kind: 'tool_start',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'running',
+          body: '{"filePath":"README.md"}',
+        },
+        {
+          id: 'read-end',
+          kind: 'tool_end',
+          tool: 'Read',
+          label: 'Read',
+          taskId: 'read-1',
+          status: 'completed',
+          body: '',
+        },
+      ],
+      { streaming: false },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps.map((step) => step.label)).toEqual(['Read']);
+      expect(group.steps.some((step) => step.label === 'Claude Code session')).toBe(false);
+    }
+  });
+});
+
+const liveEvent = (overrides: Record<string, unknown>, id: string) =>
+  patchToStreamEvent(overrides as unknown as CanvasPatchEvent, id);
+
+describe('thinking chunks with a shared taskId', () => {
+  it('merge into one thinking step with the concatenated body', () => {
+    const items = coalesceStreamItems(
+      [
+        { id: 'th-1', kind: 'thinking', label: 'Thinking', taskId: 'step-1', body: 'Planning ' },
+        { id: 'th-2', kind: 'thinking', label: 'Thinking', taskId: 'step-1', body: 'the change' },
+        { id: 'th-3', kind: 'thinking', label: 'Thinking', taskId: 'step-1', body: '.' },
+      ],
+      { streaming: true },
+    );
+
+    expect(items).toHaveLength(1);
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps).toHaveLength(1);
+      expect(group.steps[0]?.stepKind).toBe('thinking');
+      expect(group.steps[0]?.body).toBe('Planning the change.');
+      expect(group.thinkingCount).toBe(1);
+    }
+  });
+});
+
+describe('live turn header time', () => {
+  it('resolves a header time from live tool events carrying ts', () => {
+    const start = Date.parse('2026-12-01T10:15:30.000Z');
+    const events = [
+      liveEvent(
+        { kind: 'tool_start', tool: 'read', title: 'Read file', status: 'running', ts: start },
+        'l-1',
+      ),
+      liveEvent(
+        { kind: 'tool_end', tool: 'read', title: 'Read file', status: 'done', ts: start + 1_000 },
+        'l-2',
+      ),
+    ].filter((ev): ev is NonNullable<typeof ev> => ev !== null);
+    const turns = groupAssistantTurns(coalesceStreamItems(events, { streaming: true }), {
+      streaming: true,
+    });
+    const turn = turns.find((item) => isAssistantTurn(item));
+    expect(turn).toBeDefined();
+    expect(formatTimeLabel(turn?.kind === 'assistant_turn' ? turn.timestamp : undefined)).not.toBe(
+      '--:--',
+    );
+  });
+
+  it('resolves a header time from a live assistant text event carrying ts', () => {
+    const events = [
+      liveEvent(
+        {
+          kind: 'activity',
+          title: 'Build',
+          status: 'finish',
+          ts: Date.parse('2026-12-01T10:20:00.000Z'),
+        },
+        'l-3',
+      ),
+      {
+        id: 'l-4',
+        kind: 'text' as const,
+        label: 'Assistant',
+        role: 'assistant' as const,
+        body: 'Done.',
+        timestamp: '2026-12-01T10:20:05.000Z',
+      },
+    ].filter((ev): ev is NonNullable<typeof ev> => ev !== null);
+    const turns = groupAssistantTurns(coalesceStreamItems(events, { streaming: false }), {
+      streaming: false,
+    });
+    const turn = turns.find((item) => isAssistantTurn(item));
+    expect(turn?.kind === 'assistant_turn' ? formatTimeLabel(turn.timestamp) : '--:--').not.toBe(
+      '--:--',
+    );
   });
 });

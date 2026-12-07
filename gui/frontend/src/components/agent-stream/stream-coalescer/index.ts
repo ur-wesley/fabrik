@@ -327,6 +327,8 @@ export function groupAssistantTurns(
         endedAt = part.timestamp;
       }
     }
+    // A turn made only of step groups has no direct event timestamp; use its first step start.
+    timestamp ??= startedAt;
     startedAt ??= timestamp;
     endedAt ??= timestamp;
     if (lastUserPromptAt !== undefined) {

@@ -1,6 +1,6 @@
 import { IconButton } from '../ui/icon-button';
 import { Button } from '../ui/button';
-import { renderToString } from 'katex';
+import type { renderToString } from 'katex';
 import type { Mounted, MountOptions, MathResolver } from 'pele';
 import type * as PeleLazyModule from 'pele/lazy';
 import { createEffect, createSignal, onCleanup, Show, splitProps } from 'solid-js';
@@ -17,7 +17,11 @@ export interface MermaidBlockProps {
   readonly expandable?: boolean;
 }
 
+type KatexRenderToString = typeof renderToString;
+
 let pelePromise: Promise<typeof PeleLazyModule> | null = null;
+let katexPromise: Promise<void> | null = null;
+let katexRenderToString: KatexRenderToString | null = null;
 let mathResolver: MathResolver | undefined;
 
 function loadPele(): Promise<typeof PeleLazyModule> {
@@ -25,6 +29,24 @@ function loadPele(): Promise<typeof PeleLazyModule> {
     pelePromise = import('pele/lazy');
   }
   return pelePromise;
+}
+
+/**
+ * Lazily loads KaTeX and its stylesheet. Diagram math only appears in a slice of
+ * Mermaid blocks, so KaTeX stays out of the startup bundle.
+ */
+function loadKatex(): Promise<void> {
+  if (katexPromise === null) {
+    katexPromise = Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+      .then(([katex]) => {
+        katexRenderToString = katex.renderToString;
+      })
+      .catch((error: unknown) => {
+        katexPromise = null;
+        throw error;
+      });
+  }
+  return katexPromise;
 }
 
 function ensureMathResolver(): MathResolver {
@@ -36,8 +58,12 @@ function ensureMathResolver(): MathResolver {
     'position:absolute;left:-9999px;visibility:hidden;display:inline-block;white-space:nowrap';
   document.body.append(probe);
   mathResolver = (tex: string, size: number) => {
+    const render = katexRenderToString;
+    if (render === null) {
+      return null;
+    }
     try {
-      probe.innerHTML = renderToString(tex, { displayMode: true, output: 'mathml' });
+      probe.innerHTML = render(tex, { displayMode: true, output: 'mathml' });
     } catch {
       return null;
     }
@@ -100,7 +126,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
       return;
     }
 
-    void loadPele().then(async (pele) => {
+    void Promise.all([loadPele(), loadKatex().catch(() => undefined)]).then(async ([pele]) => {
       if (cancelled || hostEl === undefined) {
         return;
       }

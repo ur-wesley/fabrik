@@ -9,6 +9,7 @@ function item(id: string, body: string, position = 1): CanvasChatQueueItem {
     session_id: 's-1',
     body,
     attachments_json: '',
+    source: 'user',
     position,
     created_at: '2026-01-01T00:00:00Z',
   };

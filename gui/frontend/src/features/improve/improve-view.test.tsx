@@ -1,15 +1,23 @@
 import { QueryClientProvider } from '@tanstack/solid-query';
 import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { describe, expect, spyOn, test } from 'bun:test';
+import { onMount, type JSX, type ParentProps } from 'solid-js';
 import { render } from 'solid-js/web';
 import type { CanvasImproveItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
-import { AppProvider } from '../../context/app-context';
+import { AppProvider, useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { fabrikKeys } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import { ImproveDetailPane } from './improve-detail-pane';
 import { ImproveList } from './improve-list';
 import { ImproveView } from './improve-view';
+
+/** The controller only loads suggestions while the Improve screen is focused. */
+function FocusedOnImprove(props: ParentProps): JSX.Element {
+  const [, actions] = useAppContext();
+  onMount(() => actions.setScreenState('improve'));
+  return <>{props.children}</>;
+}
 
 function sampleItem(overrides: Partial<CanvasImproveItem> = {}): CanvasImproveItem {
   return {
@@ -248,7 +256,9 @@ describe('ImproveView', () => {
       () => (
         <QueryClientProvider client={queryClient}>
           <AppProvider>
-            <ImproveView boardId="cb-1" repoPath="/repo" />
+            <FocusedOnImprove>
+              <ImproveView boardId="cb-1" repoPath="/repo" />
+            </FocusedOnImprove>
           </AppProvider>
         </QueryClientProvider>
       ),

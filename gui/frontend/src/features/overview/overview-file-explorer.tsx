@@ -80,6 +80,9 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
+          <Show when={(props.ctrl.dirLoading() || props.ctrl.dirStale()) && entries().length > 0}>
+            <Spinner size="xs" label="Refreshing files" />
+          </Show>
           <Show when={(git()?.dirty_files ?? 0) > 0}>
             <FastTip label="Review working tree diff">
               <Button
@@ -183,7 +186,7 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
       </Show>
 
       <Show
-        when={!props.ctrl.dirLoading() || entries().length > 0}
+        when={entries().length > 0 || !props.ctrl.dirLoading()}
         fallback={
           <div class="flex items-center gap-2 px-4 py-6 text-meta text-muted">
             <Spinner size="md" />
@@ -195,7 +198,13 @@ export function OverviewFileExplorer(props: OverviewFileExplorerProps): JSX.Elem
           when={entries().length > 0 || props.ctrl.currentDir() !== ''}
           fallback={<EmptyState variant="compact" title="This directory is empty" />}
         >
-          <ul class="divide-y divide-line">
+          <ul
+            aria-busy={props.ctrl.dirStale() ? 'true' : undefined}
+            class={cn(
+              'divide-y divide-line',
+              props.ctrl.dirStale() && 'opacity-65 transition-fast',
+            )}
+          >
             <Show when={props.ctrl.currentDir() !== ''}>
               <li>
                 <RowButton

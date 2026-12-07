@@ -216,7 +216,7 @@ describe('OverviewGitPage', () => {
   });
 
   it('asks for confirmation before discarding a file', async () => {
-    const discard = spyOn(api, 'gitDiscardFile');
+    const discard = spyOn(api, 'gitDiscardEntry');
     spies.push(discard);
     const { host, dispose } = mount(REPO);
 
@@ -231,7 +231,77 @@ describe('OverviewGitPage', () => {
 
     confirmBtn.click();
     await waitFor(() => (discard.mock.calls.length > 0 ? true : null));
-    expect(discard.mock.calls[0]).toEqual([REPO, 'src/example.ts']);
+    expect(discard.mock.calls[0]).toEqual([REPO, 'src/example.ts', '']);
+    dispose();
+  });
+
+  it('discards a staged-only row through the entry API', async () => {
+    const discard = spyOn(api, 'gitDiscardEntry');
+    spies.push(discard);
+    const { host, dispose } = mount(REPO);
+
+    const r = await waitFor(() => row(host, 'src/staged.ts'));
+    const btn = r.querySelector<HTMLButtonElement>('button[aria-label="Discard changes"]');
+    expect(btn).not.toBeNull();
+    btn?.click();
+
+    const confirmBtn = await waitFor(() =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="git-confirm"]'),
+    );
+    expect(document.body.textContent).toContain('src/staged.ts');
+    expect(document.body.textContent).toContain('staged');
+
+    confirmBtn.click();
+    await waitFor(() => (discard.mock.calls.length > 0 ? true : null));
+    expect(discard.mock.calls[0]).toEqual([REPO, 'src/staged.ts', '']);
+    dispose();
+  });
+
+  it('discards all tracked changes without deleting untracked files', async () => {
+    const discardAll = spyOn(api, 'gitDiscardAll');
+    spies.push(discardAll);
+    const { host, dispose } = mount(REPO);
+
+    const discardBtn = await waitFor(() =>
+      host.querySelector<HTMLButtonElement>('[data-testid="git-discard-all"]'),
+    );
+    discardBtn.click();
+
+    const confirmBtn = await waitFor(() =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="git-confirm"]'),
+    );
+    await waitFor(() =>
+      document.body.textContent?.includes('Also delete untracked files') ? true : null,
+    );
+    expect(document.body.textContent).toContain('Discard all changes?');
+
+    confirmBtn.click();
+    await waitFor(() => (discardAll.mock.calls.length > 0 ? true : null));
+    expect(discardAll.mock.calls[0]).toEqual([REPO, false]);
+    dispose();
+  });
+
+  it('discards all changes including untracked files when checked', async () => {
+    const discardAll = spyOn(api, 'gitDiscardAll');
+    spies.push(discardAll);
+    const { host, dispose } = mount(REPO);
+
+    const discardBtn = await waitFor(() =>
+      host.querySelector<HTMLButtonElement>('[data-testid="git-discard-all"]'),
+    );
+    discardBtn.click();
+
+    await waitFor(() =>
+      document.body.textContent?.includes('Also delete untracked files') ? true : null,
+    );
+    const dialog = document.body.querySelector('[role="dialog"], [role="alertdialog"]');
+    const option = dialog?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(option).not.toBeNull();
+    option?.click();
+
+    document.body.querySelector<HTMLButtonElement>('[data-testid="git-confirm"]')?.click();
+    await waitFor(() => (discardAll.mock.calls.length > 0 ? true : null));
+    expect(discardAll.mock.calls[0]).toEqual([REPO, true]);
     dispose();
   });
 

@@ -17,6 +17,7 @@ export type HotkeyActionId =
   | 'workspace.navBack'
   | 'workspace.navForward'
   | 'workspace.notifications'
+  | 'workspace.openUsage'
   | 'workspace.toggleChatThreads'
   | 'workspace.toggleChatContext'
   | 'workspace.switchModel'
@@ -27,6 +28,7 @@ export type HotkeyActionId =
   | 'nav.flows'
   | 'nav.chats'
   | 'nav.tasks'
+  | 'nav.team'
   | 'nav.tracker'
   | 'nav.next'
   | 'nav.improve'
@@ -129,6 +131,13 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
     defaultBinding: 'Mod+Shift+N',
     scope: 'global',
   },
+  'workspace.openUsage': {
+    id: 'workspace.openUsage',
+    group: 'Workspace',
+    label: 'Open usage insights',
+    defaultBinding: 'Mod+Shift+U',
+    scope: 'global',
+  },
   'workspace.toggleChatThreads': {
     id: 'workspace.toggleChatThreads',
     group: 'Workspace',
@@ -199,6 +208,13 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
     defaultBinding: 'g t',
     scope: 'global',
   },
+  'nav.team': {
+    id: 'nav.team',
+    group: 'Navigation',
+    label: 'Go to Team',
+    defaultBinding: 'g e',
+    scope: 'global',
+  },
   'nav.tracker': {
     id: 'nav.tracker',
     group: 'Navigation',
@@ -258,6 +274,7 @@ export const DEFAULT_HOTKEYS: Readonly<Record<HotkeyActionId, string>> = {
   'workspace.navBack': HOTKEY_DEFINITION_MAP['workspace.navBack'].defaultBinding,
   'workspace.navForward': HOTKEY_DEFINITION_MAP['workspace.navForward'].defaultBinding,
   'workspace.notifications': HOTKEY_DEFINITION_MAP['workspace.notifications'].defaultBinding,
+  'workspace.openUsage': HOTKEY_DEFINITION_MAP['workspace.openUsage'].defaultBinding,
   'workspace.toggleChatThreads':
     HOTKEY_DEFINITION_MAP['workspace.toggleChatThreads'].defaultBinding,
   'workspace.toggleChatContext':
@@ -270,6 +287,7 @@ export const DEFAULT_HOTKEYS: Readonly<Record<HotkeyActionId, string>> = {
   'nav.flows': HOTKEY_DEFINITION_MAP['nav.flows'].defaultBinding,
   'nav.chats': HOTKEY_DEFINITION_MAP['nav.chats'].defaultBinding,
   'nav.tasks': HOTKEY_DEFINITION_MAP['nav.tasks'].defaultBinding,
+  'nav.team': HOTKEY_DEFINITION_MAP['nav.team'].defaultBinding,
   'nav.tracker': HOTKEY_DEFINITION_MAP['nav.tracker'].defaultBinding,
   'nav.next': HOTKEY_DEFINITION_MAP['nav.next'].defaultBinding,
   'nav.improve': HOTKEY_DEFINITION_MAP['nav.improve'].defaultBinding,
@@ -284,6 +302,7 @@ export const NAV_ACTION_FOR_SCREEN: Readonly<Record<Screen, HotkeyActionId>> = {
   flows: 'nav.flows',
   chats: 'nav.chats',
   tasks: 'nav.tasks',
+  team: 'nav.team',
   tracker: 'nav.tracker',
   next: 'nav.next',
   improve: 'nav.improve',
@@ -298,6 +317,7 @@ export const SCREEN_FOR_NAV_ACTION: Partial<Readonly<Record<HotkeyActionId, Scre
   'nav.flows': 'flows',
   'nav.chats': 'chats',
   'nav.tasks': 'tasks',
+  'nav.team': 'team',
   'nav.tracker': 'tracker',
   'nav.next': 'next',
   'nav.improve': 'improve',

@@ -31,6 +31,11 @@ export type ComposerMentionOption =
       readonly kind: 'file';
       readonly file: CanvasProjectFile;
       readonly handle: string;
+    }
+  | {
+      readonly kind: 'hint';
+      readonly hint: HintMentionOption;
+      readonly handle: string;
     };
 
 export const AGENT_MENTIONS: readonly AgentMentionOption[] = [
@@ -69,6 +74,41 @@ export const AGENT_MENTIONS: readonly AgentMentionOption[] = [
     handle: '@visualize',
     role: 'Inline visuals, diagrams & interactive MCP Apps',
     tools: 'mermaid · fabrik-widget · mcp_*',
+  },
+];
+
+export interface HintMentionOption {
+  readonly id: string;
+  readonly handle: string;
+  readonly title: string;
+  readonly desc: string;
+}
+
+/** Discoverable rich-context hints: type `@` to surface diff, issue, memory and symbol scopes. */
+export const HINT_MENTIONS: readonly HintMentionOption[] = [
+  {
+    id: 'diff',
+    handle: '@diff',
+    title: 'Working diff',
+    desc: 'Attach the current uncommitted diff as context',
+  },
+  {
+    id: 'issue',
+    handle: '@issue:',
+    title: 'Fabrik issue',
+    desc: 'Reference an issue by id, e.g. @issue:abc123',
+  },
+  {
+    id: 'memory',
+    handle: '@memory:',
+    title: 'Memory scope',
+    desc: 'Pin a memory scope, e.g. @memory:project',
+  },
+  {
+    id: 'symbol',
+    handle: '@symbol:',
+    title: 'Code symbol',
+    desc: 'Reference a symbol, e.g. @symbol:ChatCenterPane',
   },
 ];
 
@@ -200,6 +240,21 @@ export function filterMentionOptions(
       handle: `@mcp:${server.name}`,
     }));
 
+  const matchingHints: ComposerMentionOption[] = (
+    q === ''
+      ? HINT_MENTIONS
+      : HINT_MENTIONS.filter((hint) => {
+          // `@issue:abc` style queries match the `issue` head so the hint stays
+          // visible while the user keeps typing the reference.
+          const head = q.split(':')[0] ?? q;
+          return (
+            hint.id.toLowerCase().includes(head) ||
+            hint.handle.toLowerCase().includes(head) ||
+            hint.title.toLowerCase().includes(q)
+          );
+        })
+  ).map((hint) => ({ kind: 'hint', hint, handle: hint.handle }));
+
   const matchingFiles: ComposerMentionOption[] = (
     q === '' ? files : files.filter((file) => file.path.toLowerCase().includes(q))
   )
@@ -210,5 +265,5 @@ export function filterMentionOptions(
       handle: `@${file.path}`,
     }));
 
-  return [...matchingAgents, ...matchingMCPs, ...matchingFiles];
+  return [...matchingAgents, ...matchingMCPs, ...matchingHints, ...matchingFiles];
 }

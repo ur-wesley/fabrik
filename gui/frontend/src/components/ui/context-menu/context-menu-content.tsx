@@ -9,6 +9,9 @@ export interface ContextMenuContentProps {
   readonly as?: ValidComponent;
   readonly class?: string;
   readonly children?: JSX.Element;
+  readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'data-testid'?: string;
 }
 
 /**
@@ -16,12 +19,13 @@ export interface ContextMenuContentProps {
  * (`text-pop-fg`) for Cupertino translucent glass chrome.
  */
 export function ContextMenuContent(props: ContextMenuContentProps): JSX.Element {
-  const [local] = splitProps(props, ['as', 'class', 'children']);
+  const [local, others] = splitProps(props, ['as', 'class', 'children']);
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         as={GlassSurface}
         tag={local.as}
+        {...others}
         class={cn(MENU_CONTENT_CLASS, local.class)}
         onPointerDown={(event: PointerEvent) => event.stopPropagation()}
         onPointerUp={(event: PointerEvent) => event.stopPropagation()}

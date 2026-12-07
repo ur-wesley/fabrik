@@ -146,3 +146,56 @@ describe('SelectField and ComboboxField stability', () => {
     }
   });
 });
+
+describe('SelectField and ComboboxField trigger props', () => {
+  test('SelectField trigger forwards aria-labelledby and data-testid', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SelectField
+          value="auto"
+          options={[{ value: 'auto', label: 'Auto' }]}
+          onChange={() => {}}
+          aria-labelledby="effort-label"
+          data-testid="effort-select"
+        />
+      ),
+      host,
+    );
+    try {
+      const trigger = host.querySelector('[data-testid="effort-select"]');
+      // Kobalte appends its own value id to aria-labelledby, so assert containment.
+      expect(trigger?.getAttribute('aria-labelledby')).toContain('effort-label');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('ComboboxField forwards aria-labelledby to the input and data-testid to the trigger', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ComboboxField
+          value="auto"
+          options={[{ value: 'auto', label: 'Auto' }]}
+          onChange={() => {}}
+          aria-labelledby="model-label"
+          data-testid="model-combobox"
+        />
+      ),
+      host,
+    );
+    try {
+      expect(host.querySelector('[data-testid="model-combobox"]')?.tagName).toBe('BUTTON');
+      const input = host.querySelector('input[role="combobox"]');
+      // Kobalte appends its own part id to aria-labelledby, so assert containment.
+      expect(input?.getAttribute('aria-labelledby')).toContain('model-label');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});

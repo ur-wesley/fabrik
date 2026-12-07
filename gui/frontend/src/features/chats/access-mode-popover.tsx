@@ -1,10 +1,12 @@
-import { createSignal, type JSX } from 'solid-js';
+import { Show, createSignal, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { FastTip } from '../../components/ui/action-tooltip';
 import {
   CANVAS_ACCESS_MODES,
+  acpProviderLabel,
   type CanvasAccessMode,
   type CanvasAccessModeOption,
+  type ProviderCapabilities,
   normalizeCanvasAccessMode,
 } from '../../types/canvas';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
@@ -18,6 +20,39 @@ export interface AccessModePopoverProps {
   readonly onAccessModeChange: (value: CanvasAccessMode) => void;
   readonly disabled?: boolean;
   readonly onCloseFocusInput?: () => void;
+  /**
+   * Native capability matrix for the active provider. When provided, Ask mode
+   * is gated strictly on `capabilities.interactive_ask`. When omitted, every
+   * mode stays selectable (backwards compatible).
+   */
+  readonly capabilities?: ProviderCapabilities | null;
+  /** Human provider name used in the Ask-unavailable explanation. */
+  readonly provider?: string;
+}
+
+/**
+ * Whether Ask mode is natively supported: `true`/`false` when capabilities
+ * were provided, `null` when unknown (backwards compatible: enabled).
+ */
+export function askModeSupport(
+  capabilities: ProviderCapabilities | null | undefined,
+): boolean | null {
+  if (capabilities === undefined || capabilities === null) {
+    return null;
+  }
+  return capabilities.interactive_ask;
+}
+
+/** Explanation shown when Ask mode is unavailable for the active provider. */
+export function askUnavailableReason(
+  capabilities: ProviderCapabilities | null | undefined,
+  provider?: string,
+): string | null {
+  if (askModeSupport(capabilities) !== false) {
+    return null;
+  }
+  const name = (provider ?? '').trim() !== '' ? acpProviderLabel(provider ?? '') : 'This provider';
+  return `${name} does not support interactive Ask mode. Use Auto or Full access instead.`;
 }
 
 function toneIconClass(tone: CanvasAccessModeOption['tone']): string {
@@ -51,6 +86,14 @@ export function AccessModePopover(props: AccessModePopoverProps): JSX.Element {
 
   const currentOption = (): CanvasAccessModeOption => currentOptionOf(props.accessMode);
   const shownOption = (): CanvasAccessModeOption => currentOptionOf(preview() ?? props.accessMode);
+  const askDisabled = (): boolean => askModeSupport(props.capabilities) === false;
+  const askReason = (): string | null => askUnavailableReason(props.capabilities, props.provider);
+  const shownAskReason = (): string | null => (shownOption().id === 'ask' ? askReason() : null);
+  const triggerLabel = (): string => {
+    const reason = currentOption().id === 'ask' ? askReason() : null;
+    const base = `${currentOption().label}: ${currentOption().desc}`;
+    return reason === null ? base : `${base} ${reason}`;
+  };
 
   const handleOpenChange = (next: boolean): void => {
     if (next) {
@@ -63,6 +106,7 @@ export function AccessModePopover(props: AccessModePopoverProps): JSX.Element {
   const options = (): SegmentedControlOption[] =>
     CANVAS_ACCESS_MODES.map((entry) => ({
       value: entry.id,
+      disabled: entry.id === 'ask' && askDisabled(),
       label: (
         <span
           class="flex size-full items-center justify-center"
@@ -104,7 +148,7 @@ export function AccessModePopover(props: AccessModePopoverProps): JSX.Element {
     <div class="relative shrink-0">
       <PopoverRoot open={open()} onOpenChange={handleOpenChange} placement="top-start" gutter={8}>
         <FastTip
-          label={`${currentOption().label}: ${currentOption().desc}`}
+          label={triggerLabel()}
           disabled={props.disabled === true}
           triggerClass="inline-flex shrink-0"
         >
@@ -168,6 +212,9 @@ export function AccessModePopover(props: AccessModePopoverProps): JSX.Element {
           <div class="flex min-w-0 flex-col gap-0.5 px-0.5">
             <div class="text-body-strong text-fg">{shownOption().label}</div>
             <p class="text-meta text-muted">{shownOption().desc}</p>
+            <Show when={shownAskReason() !== null}>
+              <p class="text-meta font-medium text-warning">{shownAskReason() ?? ''}</p>
+            </Show>
           </div>
         </PopoverContent>
       </PopoverRoot>

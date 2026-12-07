@@ -8,16 +8,20 @@ export interface DropdownMenuContentProps {
   readonly as?: ValidComponent;
   readonly class?: string;
   readonly children?: JSX.Element;
+  readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'data-testid'?: string;
 }
 
 /** Themed floating panel for dropdown menus (`GlassSurface`). */
 export function DropdownMenuContent(props: DropdownMenuContentProps): JSX.Element {
-  const [local] = splitProps(props, ['as', 'class', 'children']);
+  const [local, others] = splitProps(props, ['as', 'class', 'children']);
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         as={GlassSurface}
         tag={local.as}
+        {...others}
         class={cn(MENU_CONTENT_CLASS, local.class)}
         onPointerDown={(event: PointerEvent) => event.stopPropagation()}
         onPointerUp={(event: PointerEvent) => event.stopPropagation()}

@@ -1,5 +1,6 @@
 import { type JSX, Show, splitProps } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { DISABLED_ARIA_CLASS, DISABLED_CLASS, FOCUS_RING_CLASS } from './field-classes';
 
 export type ButtonVariant = 'default' | 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
@@ -117,8 +118,9 @@ export function Button(props: ButtonProps): JSX.Element {
   const renderButton = (fillWidth: boolean): JSX.Element => {
     const sharedClass = (): string =>
       cn(
-        'inline-flex items-center justify-center font-medium select-none transition-fast outline-hidden focus-visible:ring-2 focus-visible:ring-accent aria-invalid:ring-2 aria-invalid:ring-danger/50 aria-invalid:border-danger disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer active:scale-[0.98]',
-        btnAttrs.disabled === true && 'cursor-not-allowed opacity-45',
+        'inline-flex items-center justify-center font-medium select-none transition-fast aria-invalid:ring-2 aria-invalid:ring-danger/50 aria-invalid:border-danger cursor-pointer active:scale-[0.98]',
+        FOCUS_RING_CLASS,
+        DISABLED_CLASS,
         variantClasses[local.variant ?? 'default'],
         sizeClasses[local.size ?? 'md'],
         fillWidth && 'w-full',
@@ -149,7 +151,7 @@ export function Button(props: ButtonProps): JSX.Element {
           tabIndex={btnAttrs.disabled === true ? -1 : (others.tabIndex ?? 0)}
           aria-disabled={btnAttrs.disabled === true ? 'true' : undefined}
           draggable={btnAttrs.disabled !== true}
-          class={sharedClass()}
+          class={cn(sharedClass(), DISABLED_ARIA_CLASS)}
           onClick={(e) => {
             if (btnAttrs.disabled === true) {
               e.preventDefault();

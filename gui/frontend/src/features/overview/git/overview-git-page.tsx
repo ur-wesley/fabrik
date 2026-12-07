@@ -58,6 +58,7 @@ export function OverviewGitPage(props: OverviewGitPageProps): JSX.Element {
                 onOpenFile={props.onOpenFile}
                 onReviewDiff={props.onReviewDiff}
                 draftDebounceMs={props.draftDebounceMs}
+                active={props.active ?? true}
               />
             </div>
             <div class="min-h-0 overflow-y-auto">

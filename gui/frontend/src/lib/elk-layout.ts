@@ -89,6 +89,15 @@ export function layoutOptionsFor(direction: LayoutDirection): Record<string, str
   };
 }
 
+// Bun's test runner does not define `import.meta.env.MODE` (it is `undefined`),
+// so fall back to `process.env.NODE_ENV` there. Vite replaces both expressions
+// with literals in production builds, letting Rolldown drop the elk.bundled.js
+// dynamic import chunk entirely.
+const usesBundledElk =
+  (import.meta.env.MODE === 'test' || process.env.NODE_ENV === 'test') &&
+  typeof globalThis !== 'undefined' &&
+  'Bun' in globalThis;
+
 let elkInstance: ELK | null = null;
 let elkInit: Promise<ELK> | null = null;
 
@@ -166,7 +175,7 @@ async function getElk(): Promise<ELK> {
   }
   if (elkInit === null) {
     elkInit = (async () => {
-      if (typeof globalThis !== 'undefined' && 'Bun' in globalThis) {
+      if (usesBundledElk) {
         const mod = await import('elkjs/lib/elk.bundled.js');
         const ElkCtor = mod.default;
         return new ElkCtor();

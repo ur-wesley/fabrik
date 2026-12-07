@@ -1,7 +1,7 @@
 import { createEffect, onCleanup, onMount } from 'solid-js';
 import { Events } from '@wailsio/runtime';
 import { api } from '../../../lib/api';
-import { fetchCanvasChatHistory } from '../../../lib/queries';
+import { fetchCanvasChatHistory, fetchCanvasThoughts } from '../../../lib/queries';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
 import { isPlainRecord, recordString } from '../../../lib/record-utils';
 import {
@@ -18,16 +18,16 @@ export function useChatContextData(input: {
   readonly sessionId: () => string | null;
   readonly session: () => CanvasACPSession | null;
   readonly collapsed: () => boolean;
+  /** False while the hosting screen is hidden; event-driven refreshes wait for the return. */
+  readonly active?: () => boolean;
 }) {
+  const isActive = (): boolean => input.active?.() ?? true;
+  let boardDirtyWhileHidden = false;
+  let artifactsDirtyWhileHidden = false;
+
   const boardDataMachine = createAsyncDecisionPreset<string, readonly CanvasThought[]>({
     id: 'chat-context-sidebar:board-thoughts',
-    run: async (bid) => {
-      const res = await api.canvasListThoughts(bid);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
+    run: (bid) => fetchCanvasThoughts(bid),
   });
 
   const messagesMachine = createAsyncDecisionPreset<
@@ -96,6 +96,10 @@ export function useChatContextData(input: {
   };
 
   const refreshBoard = (): void => {
+    if (!isActive()) {
+      boardDirtyWhileHidden = true;
+      return;
+    }
     const bid = input.boardId();
     if (!input.collapsed() && bid !== null && bid !== '') {
       fetchBoardData(bid, true);
@@ -103,6 +107,10 @@ export function useChatContextData(input: {
   };
 
   const refreshArtifactsForEvent = (ev: { readonly data?: unknown }): void => {
+    if (!isActive()) {
+      artifactsDirtyWhileHidden = true;
+      return;
+    }
     if (input.collapsed()) {
       return;
     }
@@ -117,6 +125,21 @@ export function useChatContextData(input: {
     const countKey = input.session()?.message_count ?? 0;
     fetchArtifacts(sid, countKey, true);
   };
+
+  // A hidden pane keeps its subscriptions but drops the work: one flush when it comes back.
+  createEffect(() => {
+    if (!isActive()) {
+      return;
+    }
+    if (boardDirtyWhileHidden) {
+      boardDirtyWhileHidden = false;
+      refreshBoard();
+    }
+    if (artifactsDirtyWhileHidden) {
+      artifactsDirtyWhileHidden = false;
+      refreshArtifactsForEvent({});
+    }
+  });
 
   onMount(() => {
     window.addEventListener('fabrik:graph-changed', refreshBoard);

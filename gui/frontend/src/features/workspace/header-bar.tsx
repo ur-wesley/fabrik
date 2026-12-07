@@ -1,4 +1,4 @@
-import { For, Show, splitProps } from 'solid-js';
+import { For, Show, onCleanup, splitProps } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { AppIcon } from '../../components/ui/app-icon';
 import { FastTip } from '../../components/ui/action-tooltip';
@@ -7,7 +7,8 @@ import { RowButton } from '../../components/ui/row-button';
 import { StatusDot } from '../../components/ui/status-dot';
 import { useAppContext } from '../../context/app-context';
 import { useOptionalMainLayoutProps } from '../../context/main-layout-props';
-import { prefetchScreen } from '../../lib/route-prefetch';
+import { preloadScreenModule } from '../../app-screen-outlet';
+import { pauseIdlePrefetch, prefetchScreen } from '../../lib/route-prefetch';
 import { createStoreStatus } from '../../lib/store-status';
 import { cn } from '../../lib/utils';
 import { NAV_ACTION_FOR_SCREEN } from '../../lib/hotkey-format';
@@ -32,6 +33,7 @@ export interface HeaderBarBadges {
   readonly overview?: number;
   readonly next?: number;
   readonly tasks?: number;
+  readonly team?: number;
   readonly chats?: number;
   readonly graph?: number;
   readonly flows?: number;
@@ -89,8 +91,12 @@ interface NavButtonProps {
   readonly badge?: number;
   readonly attention?: TabAttention;
   readonly onSelect: () => void;
+  readonly onWarm?: () => void;
   readonly onPrefetch?: () => void;
 }
+
+/** Data prefetch waits this long after hover/focus so a fast sweep across the navbar costs one or two warmups, not thirty. */
+const NAV_HOVER_PREFETCH_DELAY_MS = 60;
 
 /** Responsive screen switch: shows icon + label on wide widths and collapses to icon-only on narrow widths; tooltip keeps label + hotkey. */
 function NavButton(props: NavButtonProps): JSX.Element {
@@ -101,6 +107,7 @@ function NavButton(props: NavButtonProps): JSX.Element {
     'badge',
     'attention',
     'onSelect',
+    'onWarm',
     'onPrefetch',
   ]);
   const hotkeys = useHotkeyPrefs();
@@ -113,6 +120,28 @@ function NavButton(props: NavButtonProps): JSX.Element {
     }
     return local.item.label;
   };
+
+  let dataPrefetchTimer: number | undefined;
+
+  const cancelDataPrefetch = (): void => {
+    if (dataPrefetchTimer !== undefined) {
+      window.clearTimeout(dataPrefetchTimer);
+      dataPrefetchTimer = undefined;
+    }
+  };
+
+  /** Hover/focus warms the chunk now; the data prefetch settles behind a short debounce. */
+  const warmOnHover = (): void => {
+    cancelDataPrefetch();
+    local.onWarm?.();
+    dataPrefetchTimer = window.setTimeout(() => {
+      dataPrefetchTimer = undefined;
+      local.onPrefetch?.();
+    }, NAV_HOVER_PREFETCH_DELAY_MS);
+  };
+
+  onCleanup(cancelDataPrefetch);
+
   return (
     <IconButton
       icon={local.item.icon}
@@ -124,8 +153,10 @@ function NavButton(props: NavButtonProps): JSX.Element {
       active={local.active}
       aria-current={local.active ? 'page' : undefined}
       onClick={local.onSelect}
-      onPointerEnter={() => local.onPrefetch?.()}
-      onFocus={() => local.onPrefetch?.()}
+      onPointerEnter={warmOnHover}
+      onFocus={warmOnHover}
+      onPointerLeave={cancelDataPrefetch}
+      onBlur={cancelDataPrefetch}
       class={cn(
         'relative shrink-0 size-control-md',
         navButtonResponsiveClasses[local.labelBreakpoint],
@@ -168,15 +199,24 @@ function NavButton(props: NavButtonProps): JSX.Element {
 }
 
 const primaryNav: readonly PrimaryNavItem[] = [
-  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
+  { id: 'chats', label: 'Chat', icon: 'i-mdi-forum-outline' },
   { id: 'graph', label: 'Canvas', icon: 'i-mdi-graph-outline' },
-  { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
-  { id: 'chats', label: 'Chats', icon: 'i-mdi-forum-outline' },
   { id: 'tasks', label: 'Tasks', icon: 'i-mdi-checkbox-marked-outline' },
+  { id: 'team', label: 'Team', icon: 'i-mdi-account-group-outline' },
   { id: 'tracker', label: 'Tracker', icon: 'i-mdi-pulse' },
+  { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
+  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
 ];
+
+/** Chat stays in slot #1; the lenses after the divider mirror the Visualization & Control order. */
+const chatNavItem: PrimaryNavItem = primaryNav[0] ?? {
+  id: 'chats',
+  label: 'Chat',
+  icon: 'i-mdi-forum-outline',
+};
+const lensNavItems: readonly PrimaryNavItem[] = primaryNav.slice(1);
 
 const utilityNav: readonly PrimaryNavItem[] = [
   { id: 'memory', label: 'Memory', icon: 'i-mdi-brain' },
@@ -193,6 +233,11 @@ function badgeFor(tab: Screen, badges: HeaderBarBadges | undefined, tasksLive: n
     return tasksLive;
   }
   return 0;
+}
+
+/** Chunk warm only: idempotent and cheap, so sweeping the navbar never issues a duplicate fetch. */
+function warmScreenModule(targetScreen: Screen): void {
+  void preloadScreenModule(targetScreen);
 }
 
 export function HeaderBar(props: HeaderBarProps): JSX.Element {
@@ -215,6 +260,12 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       repoInitialized: state.repoInitialized,
       memFilterProject: state.memFilterProject,
     });
+  };
+
+  /** Any tab click pauses background idle prefetch so the transition is not competing with warmup work. */
+  const navigateTo = (targetScreen: Screen): void => {
+    pauseIdlePrefetch(400);
+    actions.setScreen(targetScreen);
   };
 
   const dropCount = (): number => local.badges?.drop ?? 0;
@@ -257,7 +308,22 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
             onClick={() => actions.goForward()}
           />
           <span class={headerDividerClass} aria-hidden="true" />
-          <For each={primaryNav}>
+          <NavButton
+            item={chatNavItem}
+            labelBreakpoint="primary"
+            active={state.screen === chatNavItem.id}
+            badge={badgeFor(chatNavItem.id, local.badges, tasksLive())}
+            attention={
+              state.screen === chatNavItem.id
+                ? undefined
+                : notificationCenter.screenAttentionForRepo(chatNavItem.id, state.currentRepo)
+            }
+            onSelect={() => navigateTo(chatNavItem.id)}
+            onWarm={() => warmScreenModule(chatNavItem.id)}
+            onPrefetch={() => prefetchNavTarget(chatNavItem.id)}
+          />
+          <span class={headerDividerClass} aria-hidden="true" />
+          <For each={lensNavItems}>
             {(item) => (
               <NavButton
                 item={item}
@@ -269,7 +335,8 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                     ? undefined
                     : notificationCenter.screenAttentionForRepo(item.id, state.currentRepo)
                 }
-                onSelect={() => actions.setScreen(item.id)}
+                onSelect={() => navigateTo(item.id)}
+                onWarm={() => warmScreenModule(item.id)}
                 onPrefetch={() => prefetchNavTarget(item.id)}
               />
             )}
@@ -291,7 +358,8 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                   labelBreakpoint="utility"
                   active={state.screen === item.id}
                   badge={badgeFor(item.id, local.badges, tasksLive())}
-                  onSelect={() => actions.setScreen(item.id)}
+                  onSelect={() => navigateTo(item.id)}
+                  onWarm={() => warmScreenModule(item.id)}
                   onPrefetch={() => prefetchNavTarget(item.id)}
                 />
               )}

@@ -5,13 +5,33 @@ import {
   fabrikKeys,
   fetchCanvasDecision,
   fetchGraphStatus,
+  fetchIssueDetail,
   fetchIssues,
+  fetchMemoryDetail,
   fetchMemoryPage,
+  fetchMemoryTimeline,
   invalidateCodegraphQueries,
+  invalidateIssueQueries,
   invalidateMemoryQueries,
   queryIssues,
 } from './queries';
 import { queryClient } from './query-client';
+import type { IssueDetail } from '../types/issue';
+
+const SAMPLE_DETAIL: IssueDetail = {
+  id: 'f-33334444',
+  title: 'Cached detail',
+  status: 'open',
+  priority: 2,
+  kind: 'task',
+  blocking: [],
+  dependencies: [],
+  dependents: [],
+  dependency_count: 0,
+  dependent_count: 0,
+  comment_count: 0,
+  comments: [],
+};
 
 describe('queries cache & queryFn separation', () => {
   test('queryIssues resolves inside queryClient.fetchQuery without self-deadlock and warms fetchIssues', async () => {
@@ -84,6 +104,56 @@ describe('queries cache & queryFn separation', () => {
       memorySpy.mockRestore();
       queryClient.removeQueries({ queryKey: fabrikKeys.codegraph.status(repo) });
       queryClient.removeQueries({ queryKey: fabrikKeys.canvas.decision('thought-1') });
+      queryClient.removeQueries({ queryKey: fabrikKeys.memory.all });
+    }
+  });
+
+  test('fetchIssueDetail caches per issue and refetches when fresh or invalidated', async () => {
+    const repo = 'c:/repo/test-issue-detail-cache';
+    const spy = spyOn(api, 'showIssue').mockReturnValue(okAsync(SAMPLE_DETAIL));
+
+    try {
+      expect(await fetchIssueDetail(repo, SAMPLE_DETAIL.id)).toEqual(SAMPLE_DETAIL);
+      expect(await fetchIssueDetail(repo, SAMPLE_DETAIL.id)).toEqual(SAMPLE_DETAIL);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      await fetchIssueDetail(repo, SAMPLE_DETAIL.id, { fresh: true });
+      expect(spy).toHaveBeenCalledTimes(2);
+
+      invalidateIssueQueries(repo);
+      await fetchIssueDetail(repo, SAMPLE_DETAIL.id);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.issueDetail(repo, SAMPLE_DETAIL.id) });
+    }
+  });
+
+  test('fetchMemoryDetail and fetchMemoryTimeline reuse cached results until invalidated', async () => {
+    const repo = 'c:/repo/test-memory-detail-cache';
+    const observation = { id: 'obs-1', title: 'Observation', body: 'body', kind: 'discovery' };
+    const timeline = { id: 'obs-1', before: [], after: [] };
+    const detailSpy = spyOn(api, 'memDetail').mockReturnValue(okAsync(observation));
+    const timelineSpy = spyOn(api, 'memTimeline').mockReturnValue(okAsync(timeline));
+
+    try {
+      await fetchMemoryDetail(repo, 'obs-1');
+      await fetchMemoryDetail(repo, 'obs-1');
+      expect(detailSpy).toHaveBeenCalledTimes(1);
+
+      await fetchMemoryTimeline(repo, 'obs-1');
+      await fetchMemoryTimeline(repo, 'obs-1');
+      expect(timelineSpy).toHaveBeenCalledTimes(1);
+
+      await fetchMemoryTimeline(repo, 'obs-1', { window: 3 });
+      expect(timelineSpy).toHaveBeenCalledTimes(2);
+
+      invalidateMemoryQueries(repo);
+      await fetchMemoryDetail(repo, 'obs-1');
+      expect(detailSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      detailSpy.mockRestore();
+      timelineSpy.mockRestore();
       queryClient.removeQueries({ queryKey: fabrikKeys.memory.all });
     }
   });

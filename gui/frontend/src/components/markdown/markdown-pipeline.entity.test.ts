@@ -93,6 +93,42 @@ describe('renderMarkdownHtml entity links', () => {
   });
 });
 
+describe('renderMarkdownHtml slash command badges', () => {
+  it('renders slash badges in prose and inline code when enabled', async () => {
+    const html = await renderMarkdownHtml('/plan dark mode', false, { slashCommands: true });
+    expect(html).toContain('fabrik-slash-badge');
+    expect(html).toContain('data-slash-command="plan"');
+    expect(html).toContain('/plan');
+
+    const codeHtml = await renderMarkdownHtml('Run `/plan` next', false, { slashCommands: true });
+    expect(codeHtml).toContain('fabrik-slash-badge');
+    expect(codeHtml).toContain('data-slash-command="plan"');
+    expect(codeHtml).toContain('data-origin-code="true"');
+  });
+
+  it('skips fenced code blocks and path-like prose', async () => {
+    const fenced = await renderMarkdownHtml('```\n/plan dark mode\n```', false, {
+      slashCommands: true,
+    });
+    expect(fenced).not.toContain('fabrik-slash-badge');
+
+    const etcHosts = await renderMarkdownHtml('Check /etc/hosts for entries', false, {
+      slashCommands: true,
+    });
+    expect(etcHosts).not.toContain('fabrik-slash-badge');
+
+    const filePath = await renderMarkdownHtml('Open src/plan/foo.ts today', false, {
+      slashCommands: true,
+    });
+    expect(filePath).not.toContain('fabrik-slash-badge');
+  });
+
+  it('leaves slash prose alone by default', async () => {
+    const html = await renderMarkdownHtml('/plan dark mode');
+    expect(html).not.toContain('fabrik-slash-badge');
+  });
+});
+
 describe('renderMarkdownSegments resilience', () => {
   it('degrades to formatted markdown HTML when Shiki fails once and retries automatically', async () => {
     let shouldFail = true;

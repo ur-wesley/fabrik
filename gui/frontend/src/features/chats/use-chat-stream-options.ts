@@ -12,6 +12,8 @@ export interface UseChatStreamOptions {
   readonly thoughtId: () => string | null | undefined;
   readonly sessionId: () => string | null;
   readonly sessionTitle: () => string | null | undefined;
+  /** The screen hosting the pane; anything but `'chats'` is hidden and does no background work. */
+  readonly screen?: () => string;
   readonly scopeThoughtIds: () => readonly string[] | undefined;
   readonly initialAgent: () => CanvasChatAgentId | undefined;
   readonly draftToolsConfigJSON?: () => string;

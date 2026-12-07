@@ -12,7 +12,6 @@ import { CreatedEntitiesStrip } from '../entity-links';
 import { extractCreatedEntities } from '../../lib/entity-links';
 import { RichMarkdown } from '../markdown';
 import {
-  AssistantTurnLiveDuration,
   AssistantTurnParts,
   CopyMessageButton,
   CopyTurnFooterButton,
@@ -35,19 +34,14 @@ import { StreamMessageContextMenu } from './stream-message-context-menu';
 import { SentTime } from './sent-time';
 import { userMessageMenuItems, type TurnActions } from './turn-actions';
 import { SuggestedActionChips } from './suggested-action-chips';
+import { UserTurnAgentBadges } from './user-turn-agent-badges';
 import { Badge, type BadgeVariant } from '../ui/badge';
 
 /** Tone for a stream kind badge; mirrors the tones previously in stream-console-helpers `kindBadge`. */
 function kindBadgeVariant(kind: AgentStreamKind): BadgeVariant {
-  if (kind === 'error') {
-    return 'danger';
-  }
-  if (kind === 'tool_end') {
-    return 'success';
-  }
-  if (kind === 'thinking') {
-    return 'purple';
-  }
+  if (kind === 'error') return 'danger';
+  if (kind === 'tool_end') return 'success';
+  if (kind === 'thinking') return 'purple';
   return 'neutral';
 }
 
@@ -191,9 +185,17 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
               </Show>
             </Show>
             <Show when={props.item.kind !== 'step_group' && props.item.kind === 'text'}>
+              {props.item.kind !== 'step_group' && props.item.role === 'user' ? (
+                <UserTurnAgentBadges
+                  text={props.item.body}
+                  agent={props.item.agent}
+                  class="mb-1.5"
+                />
+              ) : null}
               <RichMarkdown
                 source={props.item.kind === 'step_group' ? '' : props.item.body}
                 streaming={props.streaming}
+                slashCommands={true}
                 outlineScopeId={props.item.kind === 'step_group' ? undefined : props.item.id}
               />
             </Show>
@@ -336,7 +338,12 @@ export function CenteredUserTurnBubble(props: {
           </div>
         </Show>
         <Show when={props.event.body.trim() !== ''}>
-          <RichMarkdown class="text-body leading-relaxed" source={props.event.body} />
+          <UserTurnAgentBadges text={props.event.body} agent={props.event.agent} class="mb-1.5" />
+          <RichMarkdown
+            class="text-body leading-relaxed"
+            source={props.event.body}
+            slashCommands={true}
+          />
         </Show>
         <div class="mt-0.5 flex items-center justify-between gap-2 text-code text-muted">
           <SentTime timestamp={props.event.timestamp} />
@@ -420,12 +427,6 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
           </Show>
           <span>·</span>
           <span class="font-mono">{formatTimeLabel(props.turn.timestamp)}</span>
-          <Show when={props.turn.isLive}>
-            <Badge variant="info" class="ml-1 gap-1.5" data-testid="turn-live-indicator">
-              <span class="size-1.5 animate-pulse rounded-pill bg-accent" aria-hidden="true" />
-              <AssistantTurnLiveDuration startedAt={props.turn.startedAt} />
-            </Badge>
-          </Show>
         </div>
         <AssistantTurnParts
           turn={props.turn}

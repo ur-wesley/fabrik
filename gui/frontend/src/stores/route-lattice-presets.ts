@@ -7,7 +7,13 @@ import {
 } from '../components/lattice';
 import type { Screen } from '../types/workspace';
 
-export type RouteLatticePresetId = 'single' | 'studio' | 'cockpit' | 'review' | 'quad';
+export type RouteLatticePresetId =
+  | 'single'
+  | 'studio'
+  | 'cockpit'
+  | 'cockpit-chat'
+  | 'review'
+  | 'quad';
 
 export interface RouteScreenMeta {
   readonly id: Screen;
@@ -16,12 +22,13 @@ export interface RouteScreenMeta {
 }
 
 export const ROUTE_SCREEN_LIST: readonly RouteScreenMeta[] = [
-  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
+  { id: 'chats', label: 'Chat', icon: 'i-mdi-forum-outline' },
   { id: 'graph', label: 'Canvas', icon: 'i-mdi-graph-outline' },
-  { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
-  { id: 'chats', label: 'Chats', icon: 'i-mdi-forum-outline' },
   { id: 'tasks', label: 'Tasks', icon: 'i-mdi-checkbox-marked-outline' },
+  { id: 'team', label: 'Team', icon: 'i-mdi-account-group-outline' },
   { id: 'tracker', label: 'Tracker', icon: 'i-mdi-pulse' },
+  { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
+  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
   { id: 'memory', label: 'Memory', icon: 'i-mdi-brain' },
@@ -92,6 +99,30 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
           ],
           [56, 44],
           'split-cockpit-root',
+        ),
+      }),
+  },
+  {
+    id: 'cockpit-chat',
+    label: 'Chat Cockpit',
+    description: 'Chat primary beside Canvas & Tracker',
+    build: () =>
+      latticeLayout({
+        focusedNodeId: 'tabs-cockpit-chat-primary',
+        root: latticeRow(
+          [
+            latticeTabs(['chats'], { id: 'tabs-cockpit-chat-primary' }),
+            latticeCol(
+              [
+                latticeTabs(['graph'], { id: 'tabs-cockpit-chat-canvas' }),
+                latticeTabs(['tracker'], { id: 'tabs-cockpit-chat-tracker' }),
+              ],
+              [55, 45],
+              'split-cockpit-chat-side',
+            ),
+          ],
+          [64, 36],
+          'split-cockpit-chat-root',
         ),
       }),
   },

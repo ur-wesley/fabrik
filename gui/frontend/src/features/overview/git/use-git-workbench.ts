@@ -53,7 +53,14 @@ export interface GitWorkbench {
   readonly unstageFile: (path: string) => Promise<void>;
   readonly stageAll: () => Promise<void>;
   readonly unstageAll: () => Promise<void>;
-  readonly discardFile: (path: string) => void;
+  readonly discardEntry: (entry: {
+    readonly path: string;
+    readonly origPath: string;
+    readonly staged: boolean;
+    readonly unstaged: boolean;
+    readonly untracked: boolean;
+  }) => void;
+  readonly discardAll: () => void;
   readonly stageHunk: (file: GitDiffFile, hunk: GitDiffHunk) => Promise<void>;
   readonly unstageHunk: (file: GitDiffFile, hunk: GitDiffHunk) => Promise<void>;
   readonly discardHunk: (file: GitDiffFile, hunk: GitDiffHunk) => void;
@@ -147,6 +154,10 @@ export function createGitWorkbench(opts: GitWorkbenchOptions): GitWorkbench {
   createEffect(
     on(opts.repo, () => {
       loadMachine.send({ type: 'RESET', repo: opts.repo().trim() });
+      // A hidden workbench only resets; the active effect below reloads it once it is visible.
+      if (opts.active !== undefined && !opts.active()) {
+        return;
+      }
       void refresh();
     }),
   );
@@ -203,13 +214,42 @@ export function createGitWorkbench(opts: GitWorkbenchOptions): GitWorkbench {
     unstageAll: async () => {
       await run('Unstaging all', (r) => api.gitUnstageFile(r, '.'));
     },
-    discardFile: (path) => {
+    discardEntry: (entry) => {
+      const scope = entry.staged ? 'All staged and working-tree changes' : 'All local changes';
       ask({
         title: 'Discard changes?',
-        description: `All local changes to ${path} will be lost. Untracked files are deleted. This cannot be undone.`,
+        description: `${scope} to ${entry.path} will be lost. The file returns to HEAD. This cannot be undone.`,
         confirmLabel: 'Discard',
         run: async () => {
-          await run('Discarding', (r) => api.gitDiscardFile(r, path), `Discarded ${path}`);
+          await run(
+            'Discarding',
+            (r) => api.gitDiscardEntry(r, entry.path, entry.origPath),
+            `Discarded ${entry.path}`,
+          );
+        },
+      });
+    },
+    discardAll: () => {
+      const untrackedCount = status()?.untracked.length ?? 0;
+      ask({
+        title: 'Discard all changes?',
+        description:
+          'All staged and working-tree changes will be lost and files return to HEAD. This cannot be undone.',
+        confirmLabel: 'Discard all',
+        ...(untrackedCount > 0
+          ? {
+              option: {
+                label: 'Also delete untracked files',
+                hint: 'Removes new files that are not tracked by git.',
+              },
+            }
+          : {}),
+        run: async (includeUntracked) => {
+          await run(
+            'Discarding all',
+            (r) => api.gitDiscardAll(r, includeUntracked),
+            'Discarded all changes',
+          );
         },
       });
     },

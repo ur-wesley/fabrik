@@ -8,16 +8,20 @@ export interface ContextMenuSubContentProps {
   readonly as?: ValidComponent;
   readonly class?: string;
   readonly children?: JSX.Element;
+  readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'data-testid'?: string;
 }
 
 /** Themed floating panel for nested context submenus. */
 export function ContextMenuSubContent(props: ContextMenuSubContentProps): JSX.Element {
-  const [local] = splitProps(props, ['as', 'class', 'children']);
+  const [local, others] = splitProps(props, ['as', 'class', 'children']);
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.SubContent
         as={GlassSurface}
         tag={local.as}
+        {...others}
         class={cn(MENU_CONTENT_CLASS, local.class)}
         onPointerDown={(event: PointerEvent) => event.stopPropagation()}
         onPointerUp={(event: PointerEvent) => event.stopPropagation()}

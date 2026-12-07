@@ -20,8 +20,9 @@ export type PopoverContentProps = ComponentProps<typeof PopoverPrimitive.Content
 
 /**
  * Themed floating panel for popovers (`GlassSurface`). Compose with
- * PopoverHeader / PopoverBody / PopoverFooter. Open/close motion uses Kobalte's
- * `data-expanded` / `data-closed` attributes and is disabled under reduced motion.
+ * PopoverHeader / PopoverBody / PopoverFooter. Open/close motion is the `motion-pop`
+ * keyframe recipe keyed off Kobalte's `data-expanded` / `data-closed` attributes (a
+ * transition would be cut off by the unmount) and is dropped under reduced motion.
  */
 export function PopoverContent(props: PopoverContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ['size', 'class', 'children']);
@@ -32,9 +33,7 @@ export function PopoverContent(props: PopoverContentProps): JSX.Element {
         {...rest}
         class={cn(
           'z-50 flex flex-col p-2.5 text-pop-fg outline-hidden max-h-[var(--kb-popper-content-available-height)]',
-          'transition-[opacity,transform] duration-base ease-standard origin-(--kb-popover-content-transform-origin)',
-          'data-[closed]:scale-95 data-[closed]:opacity-0 data-[expanded]:scale-100 data-[expanded]:opacity-100',
-          'motion-reduce:transition-none',
+          'motion-pop',
           SIZE_CLASS[local.size ?? 'md'],
           local.class,
         )}

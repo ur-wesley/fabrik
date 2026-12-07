@@ -17,9 +17,33 @@ export interface CreateBuildFlowDepsInput {
   readonly appActions: Pick<AppActions, 'openEntity' | 'setScreen' | 'navigateCanvas'>;
   readonly sendPrompt: (prompt: string) => void;
   readonly acceptPlan: () => Promise<void>;
+  /** Active chat provider, used when no explicit build model is configured. */
+  readonly chatProvider?: () => string;
+  /** Active chat model, used when no explicit build model is configured. */
+  readonly chatModel?: () => string;
 }
 
 const RUN_ID_PREFIX = 'cqr-';
+
+interface ResolvedBuildModel {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/**
+ * Model a build job should run on. An explicit build-queue model wins (this preserves the
+ * cross-provider Plan-on-Claude -> Build-on-OpenCode split); otherwise fall back to the
+ * active chat model before the OpenCode default.
+ */
+function resolveBuildModel(input: CreateBuildFlowDepsInput): ResolvedBuildModel {
+  const pref = readPreferredBuildModel();
+  if (pref.provider !== '' && pref.model !== '') {
+    return { provider: pref.provider, model: pref.model };
+  }
+  const chatProvider = (input.chatProvider?.() ?? '').trim();
+  const chatModel = (input.chatModel?.() ?? '').trim();
+  return { provider: chatProvider !== '' ? chatProvider : 'opencode', model: chatModel };
+}
 
 function emitGraphChangedEvent(): void {
   window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
@@ -76,13 +100,13 @@ export function createBuildFlowDeps(input: CreateBuildFlowDepsInput): BuildFlowD
   const { appActions } = input;
 
   const enqueueSubtreeBuild = async (boardId: string, rootId: string): Promise<string | null> => {
-    const pref = readPreferredBuildModel();
+    const model = resolveBuildModel(input);
     const orch = readPreferredBuildOrchestration();
     const res = await api.canvasSchedulerEnqueueSubtreeBuild(boardId, {
       repo_path: input.repoPath() ?? '',
       thought_id: rootId,
-      provider: pref.provider !== '' ? pref.provider : 'opencode',
-      model: pref.model,
+      provider: model.provider,
+      model: model.model,
       agent: orch.agent,
       allowed_subagents: [...orch.allowedSubagents],
       subagent_models: { ...orch.subagentModels },
@@ -97,7 +121,7 @@ export function createBuildFlowDeps(input: CreateBuildFlowDepsInput): BuildFlowD
   };
 
   const enqueueVerify = async (boardId: string, rootId: string): Promise<string | null> => {
-    const pref = readPreferredBuildModel();
+    const model = resolveBuildModel(input);
     // Best effort: the title and linked issue are only used to label and link the verify job.
     const thought = await api.canvasGetThought(rootId);
     const title = thought.isOk() ? thought.value.title : '';
@@ -109,8 +133,8 @@ export function createBuildFlowDeps(input: CreateBuildFlowDepsInput): BuildFlowD
       Title: `Verify: ${title === '' ? rootId : title}`,
       Kind: 'verify',
       Lane: 'sequential',
-      Provider: pref.provider,
-      Model: pref.model,
+      Provider: model.provider,
+      Model: model.model,
       Status: 'queued',
       Position: 0,
       RunID: input.latestRunId() ?? '',

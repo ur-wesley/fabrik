@@ -116,6 +116,8 @@ export function createTrackerController(local: TrackerControllerInput) {
   });
 
   const streamEvents = createMemo((): readonly AgentStreamEvent[] => {
+    // Hidden screen: background queue chunks would otherwise re-run log parsing per chunk.
+    if (state.screen !== 'tracker') return [];
     const job = selectedJob();
     if (job === null) return [];
     const live = liveStreams()[job.id];
@@ -123,6 +125,7 @@ export function createTrackerController(local: TrackerControllerInput) {
   });
 
   const activeDiffText = createMemo((): string => {
+    if (state.screen !== 'tracker') return '';
     const job = selectedJob();
     if (job === null) return '';
     const streamed = liveDiffs()[job.id];
@@ -159,7 +162,10 @@ export function createTrackerController(local: TrackerControllerInput) {
     return (live === undefined || live.length === 0) && job.log_text.trim() === '';
   });
 
+  // While Tracker is hidden the elapsed labels are not visible, so the 1s clock stops and
+  // refreshes once on return.
   createEffect(() => {
+    if (state.screen !== 'tracker') return;
     if (runningJobs().length === 0) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => {
@@ -237,23 +243,48 @@ export function createTrackerController(local: TrackerControllerInput) {
   });
 
   let lastRepoKey: string | null = null;
+  let repoSwitchPending = false;
+
+  const applyRepoSwitch = (explicit: string): void => {
+    setSelectedId(null);
+    queueStore.actions.clearLiveForBoardSwitch();
+    workbenchStore.setLiveJobContext(null);
+    if (explicit === '') {
+      setAutoBoardId(null);
+      queueStore.actions.setBoardId(null);
+      queueStore.actions.setJobs([]);
+      void resolveBoard();
+    }
+  };
+
+  // Hidden screen: a repo switch only marks the queue dirty; the flush runs on return so a
+  // background repo change cannot clear the board the next visible Tracker will show.
   createEffect(() => {
     const currentRepo = repo();
     const explicit = (local.boardId ?? state.canvas.boardId ?? '').trim();
+    const visible = state.screen === 'tracker';
     const nextRepoKey = repoPathKey(currentRepo);
     if (lastRepoKey !== null && nextRepoKey !== lastRepoKey) {
-      setSelectedId(null);
-      queueStore.actions.clearLiveForBoardSwitch();
-      workbenchStore.setLiveJobContext(null);
-      if (explicit === '') {
-        setAutoBoardId(null);
-        queueStore.actions.setBoardId(null);
-        queueStore.actions.setJobs([]);
-        void resolveBoard();
+      lastRepoKey = nextRepoKey;
+      if (visible) {
+        applyRepoSwitch(explicit);
+      } else {
+        repoSwitchPending = true;
       }
+      return;
     }
     lastRepoKey = nextRepoKey;
+    if (visible && repoSwitchPending) {
+      repoSwitchPending = false;
+      applyRepoSwitch(explicit);
+    }
   });
+
+  const loadBoardQueueIfNeeded = (bid: string | null): void => {
+    if (bid === null || bid === '' || lastQueueLoadedBoardId === bid) return;
+    lastQueueLoadedBoardId = bid;
+    void untrack(() => ensureBoardQueueLoaded(bid));
+  };
 
   createEffect(
     on(boardId, (bid) => {
@@ -270,15 +301,22 @@ export function createTrackerController(local: TrackerControllerInput) {
         if (!sameBoard) {
           queueStore.actions.setBoardId(bid);
         }
-        if (lastQueueLoadedBoardId !== bid) {
-          lastQueueLoadedBoardId = bid;
-          void untrack(() => ensureBoardQueueLoaded(bid));
-        }
       } else {
         lastQueueLoadedBoardId = null;
       }
+      // Hidden screen: the queue load stays deferred so a background board change costs nothing.
+      if (state.screen === 'tracker') {
+        loadBoardQueueIfNeeded(bid);
+      }
     }),
   );
+
+  // `on(...)` untracks its callback, so returning to Tracker needs its own listener to hydrate
+  // the queue that was skipped while hidden.
+  createEffect(() => {
+    if (state.screen !== 'tracker') return;
+    loadBoardQueueIfNeeded(boardId());
+  });
 
   createEffect(() => {
     const jobId = state.navTarget.jobId;

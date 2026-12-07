@@ -112,4 +112,94 @@ describe('Switch primitive', () => {
       dispose();
     }
   });
+
+  test('centers the thumb symmetrically and animates via data-checked state', () => {
+    const [checked, setChecked] = createSignal(false);
+    const { host, dispose } = mount(() => (
+      <Switch checked={checked()} onChange={setChecked} aria-label="Animated switch" size="md" />
+    ));
+    try {
+      const control = host.querySelector('[id$="-control"]') as HTMLElement | null;
+      const thumb = host.querySelector('[id$="-thumb"]') as HTMLElement | null;
+      const input = host.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+      expect(control).not.toBeNull();
+      expect(thumb).not.toBeNull();
+
+      expect(control?.className).toContain('items-center');
+      expect(control?.className).toContain('p-px');
+      expect(control?.className).toContain('transition-base');
+      expect(control?.hasAttribute('data-checked')).toBe(false);
+
+      expect(thumb?.className).not.toContain('absolute');
+      expect(thumb?.className).not.toContain('top-0.5');
+      expect(thumb?.className).not.toContain('left-0.5');
+      expect(thumb?.className).toContain('translate-x-0');
+      expect(thumb?.className).toContain('data-[checked]:translate-x-4');
+      expect(thumb?.className).toContain('transition-base');
+      expect(thumb?.hasAttribute('data-checked')).toBe(false);
+
+      input?.click();
+      expect(control?.hasAttribute('data-checked')).toBe(true);
+      expect(thumb?.hasAttribute('data-checked')).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  test('forwards name, required, and invalid state to the form control', () => {
+    const [checked, setChecked] = createSignal(false);
+    const { host, dispose } = mount(() => (
+      <Switch
+        checked={checked()}
+        onChange={setChecked}
+        name="notifications"
+        required
+        invalid
+        aria-label="Required"
+      />
+    ));
+    try {
+      const input = host.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      expect(input.name).toBe('notifications');
+      expect(input.required).toBe(true);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      const control = host.querySelector('[id$="-control"]') as HTMLElement;
+      expect(control.className).toContain('border-danger');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('forwards aria relationships and data-testid to the input', () => {
+    const { host, dispose } = mount(() => (
+      <Switch
+        checked={false}
+        aria-labelledby="heading-id"
+        aria-describedby="help-id"
+        data-testid="sound-switch"
+      />
+    ));
+    try {
+      const input = host.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      expect(input.getAttribute('aria-labelledby')).toBe('heading-id');
+      expect(input.getAttribute('aria-describedby')).toBe('help-id');
+      expect(input.getAttribute('data-testid')).toBe('sound-switch');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('supports the lg size with matching track, thumb, and travel tokens', () => {
+    const { host, dispose } = mount(() => <Switch checked={false} aria-label="Large" size="lg" />);
+    try {
+      const control = host.querySelector('[id$="-control"]') as HTMLElement;
+      const thumb = host.querySelector('[id$="-thumb"]') as HTMLElement;
+      expect(control.className).toContain('h-6');
+      expect(control.className).toContain('w-11');
+      expect(thumb.className).toContain('size-5');
+      expect(thumb.className).toContain('data-[checked]:translate-x-5');
+    } finally {
+      dispose();
+    }
+  });
 });

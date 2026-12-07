@@ -99,7 +99,13 @@ describe('FooterLatticeControls & optional live route integration', () => {
 
       // Clicking Lattice toggle in Footer enables Fractal Workspace mode
       toggleBtn?.click();
-      await Promise.resolve();
+      for (
+        let i = 0;
+        i < 20 && host.querySelector('[data-testid="lattice-workspace"]') === null;
+        i += 1
+      ) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
       expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true');
       expect(host.querySelector('[data-testid="lattice-workspace"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="lattice-zoom-breadcrumbs"]')).toBeNull();

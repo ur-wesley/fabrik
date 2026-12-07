@@ -7,6 +7,7 @@ export type AgentGlyphName =
   | 'discuss'
   | 'architect'
   | 'dispatch'
+  | 'build'
   | 'explore'
   | 'researcher'
   | 'planner'
@@ -23,6 +24,7 @@ export const AGENT_GLYPH_NAMES: readonly AgentGlyphName[] = [
   'discuss',
   'architect',
   'dispatch',
+  'build',
   'explore',
   'researcher',
   'planner',
@@ -107,6 +109,11 @@ const PART_CLASS: Record<PartClass, string> = {
 // Shared outlines drawn twice (soft fill + stroke).
 const REVIEWER_EYE = 'M1.5 12C4 7 7.8 4.5 12 4.5S20 7 22.5 12C20 17 16.2 19.5 12 19.5S4 17 1.5 12Z';
 const SECURITY_SHIELD = 'M12 1.5l9 3.5v6c0 5.5-3.7 9.5-9 11.5c-5.3-2-9-6-9-11.5V5Z';
+// The Build primary agent reuses the Builder hammer glyph parts and tone.
+const BUILDER_PARTS: readonly Part[] = [
+  G('rotate(45 12 12)', [R('f', [10.1, 8, 3.8, 15, 1.6]), R('f', [4.5, 2, 15, 7.5, 2])]),
+  P('a', 'M18.5 14.5l1.3 2.7l2.7 1.3l-2.7 1.3l-1.3 2.7l-1.3-2.7l-2.7-1.3l2.7-1.3Z'),
+];
 
 const GLYPHS: Record<AgentGlyphName, { readonly tone: Tone; readonly parts: readonly Part[] }> = {
   general: {
@@ -160,6 +167,10 @@ const GLYPHS: Record<AgentGlyphName, { readonly tone: Tone; readonly parts: read
       C('f', 19, 19.25, 1.5),
     ],
   },
+  build: {
+    tone: 'success',
+    parts: BUILDER_PARTS,
+  },
   explore: {
     tone: 'accent',
     parts: [
@@ -197,10 +208,7 @@ const GLYPHS: Record<AgentGlyphName, { readonly tone: Tone; readonly parts: read
   },
   builder: {
     tone: 'success',
-    parts: [
-      G('rotate(45 12 12)', [R('f', [10.1, 8, 3.8, 15, 1.6]), R('f', [4.5, 2, 15, 7.5, 2])]),
-      P('a', 'M18.5 14.5l1.3 2.7l2.7 1.3l-2.7 1.3l-1.3 2.7l-1.3-2.7l-2.7-1.3l2.7-1.3Z'),
-    ],
+    parts: BUILDER_PARTS,
   },
   tester: {
     tone: 'success',

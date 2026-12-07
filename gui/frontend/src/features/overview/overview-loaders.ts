@@ -19,8 +19,10 @@ import {
   fetchCanvasOutcomes,
   fetchCanvasThoughts,
   fetchDropItems,
+  fetchGraphStatus,
   fetchImproveItems,
   fetchIssues,
+  fetchMemoryPage,
   fetchQueueJobs,
   fetchReadyIssueIds,
 } from '../../lib/queries';
@@ -93,15 +95,15 @@ export async function loadCanvasSnapshot(repo: string): Promise<{
 }
 
 export async function loadOverviewMeta(targetRepo: string): Promise<OverviewWorkspaceMeta> {
-  const [issuesRes, readyRes, graphRes, memStatsRes, memListRes, canvasSnap] = await Promise.all([
+  const [issuesRes, readyRes, graphStatus, memPage, memStatsRes, canvasSnap] = await Promise.all([
     fetchIssues(targetRepo).catch(() => [] as readonly Issue[]),
     fetchReadyIssueIds(targetRepo).catch(() => [] as readonly string[]),
-    api.getGraphStatus(targetRepo),
+    fetchGraphStatus(targetRepo).catch(() => null),
+    fetchMemoryPage(targetRepo, { limit: 6, offset: 0, project: targetRepo }).catch(() => null),
     api.memStats(targetRepo),
-    api.listMemory(targetRepo, { limit: 6, offset: 0, project: targetRepo }),
     loadCanvasSnapshot(targetRepo),
   ]);
-  const recentObservations = memListRes.isOk() ? memListRes.value.observations : [];
+  const recentObservations = memPage?.observations ?? [];
   let memContext: MemContext | null = null;
   if (recentObservations.length === 0) {
     const memCtxRes = await api.getMemContext(targetRepo);
@@ -110,7 +112,7 @@ export async function loadOverviewMeta(targetRepo: string): Promise<OverviewWork
   return {
     issues: issuesRes,
     readyIds: readyRes,
-    graphStatus: graphRes.isOk() ? graphRes.value : null,
+    graphStatus,
     memStats: memStatsRes.isOk() ? memStatsRes.value : null,
     memContext,
     recentObservations,

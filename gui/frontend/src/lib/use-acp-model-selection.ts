@@ -4,14 +4,9 @@
  * discovery/model loading logic.
  */
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
-import { z } from 'zod';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { STORAGE_BUILD_QUEUE_PREFS_KEY } from '../core/constants';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from './decision-machine';
+import { readString, writeString } from '../core/storage';
 import type { ModelPickerOption } from '../features/chats/model-picker-popover';
 import {
   CANVAS_ACP_CONFIG_CHANGED_EVENT,
@@ -23,6 +18,7 @@ import {
   type CanvasACPProvider,
 } from '../types/canvas';
 import { api } from './api';
+import { queryClient } from './query-client';
 
 export interface StoredACPModelSelection {
   readonly provider: string;
@@ -50,46 +46,145 @@ function providerLabel(value: CanvasACPProvider): string {
   return acpProviderLabel(value);
 }
 
-const ACPSelectionSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
-});
+/** Persisted envelope written by `saveZodPersisted`: `{version, status, context, savedAt}`. */
+const ACP_SELECTION_VERSION = 1;
+const ACP_DISCOVERY_STALE_MS = 30_000;
+const ACP_DISCOVERY_QUERY_KEY = ['canvas', 'acpDiscovery'] as const;
+const ACP_MODELS_QUERY_ROOT = ['canvas', 'models'] as const;
 
-function acpSelectionConfig(
-  storageKey: string,
-): PersistenceConfig<'ready', StoredACPModelSelection> {
-  return {
-    storageKey,
-    version: 1,
-    statusSchema: z.literal('ready'),
-    contextSchema: ACPSelectionSchema,
-  };
+function modelsQueryKey(provider: CanvasACPProvider): readonly [string, string, CanvasACPProvider] {
+  return ['canvas', 'models', provider];
 }
 
-const UnknownRecordSchema = z.record(z.string(), z.unknown());
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-function parseLegacyACPSelection(
-  raw: unknown,
-  fallbackProvider: CanvasACPProvider | '',
+/**
+ * Plain-JS read of the persisted selection. Same storage key, same envelope shape and same
+ * legacy fallback as `loadZodPersistedOrLegacy`, without building Zod schemas on hot mount.
+ */
+function parseACPSelectionEnvelope(
+  parsed: Readonly<Record<string, unknown>>,
 ): StoredACPModelSelection | null {
-  const parsed = UnknownRecordSchema.safeParse(raw);
-  if (!parsed.success) {
+  const version = parsed['version'];
+  const savedAt = parsed['savedAt'];
+  const context = parsed['context'];
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     return null;
   }
-  const rec = parsed.data;
-  const provider =
-    typeof rec['provider'] === 'string' && isCanvasACPProvider(rec['provider'])
-      ? rec['provider']
-      : fallbackProvider;
-  const model = typeof rec['model'] === 'string' ? rec['model'].trim() : '';
+  // Unknown versions have no migration path on this key, matching the Zod loader.
+  if (version !== ACP_SELECTION_VERSION || parsed['status'] !== 'ready') {
+    return null;
+  }
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt) || !isRecord(context)) {
+    return null;
+  }
+  const provider = context['provider'];
+  const model = context['model'];
+  if (typeof provider !== 'string' || typeof model !== 'string') {
+    return null;
+  }
   return { provider, model };
 }
 
+function parseLegacyACPSelection(
+  raw: unknown,
+  fallbackProvider: string,
+): StoredACPModelSelection | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const provider =
+    typeof raw['provider'] === 'string' && isCanvasACPProvider(raw['provider'])
+      ? raw['provider']
+      : fallbackProvider;
+  const model = typeof raw['model'] === 'string' ? raw['model'].trim() : '';
+  return { provider, model };
+}
+
+function readStoredACPSelection(
+  storageKey: string,
+  fallback: StoredACPModelSelection,
+): StoredACPModelSelection {
+  const raw = readString(storageKey, null);
+  if (raw === null || raw.trim() === '') {
+    return fallback;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (isRecord(parsed) && 'version' in parsed && 'context' in parsed) {
+    return parseACPSelectionEnvelope(parsed) ?? fallback;
+  }
+  return parseLegacyACPSelection(parsed, fallback.provider) ?? fallback;
+}
+
+function writeStoredACPSelection(storageKey: string, value: StoredACPModelSelection): void {
+  writeString(
+    storageKey,
+    JSON.stringify({
+      version: ACP_SELECTION_VERSION,
+      status: 'ready',
+      context: value,
+      savedAt: Date.now(),
+    }),
+  );
+}
+
+async function fetchDiscovery(): Promise<readonly CanvasACPDiscovery[]> {
+  return queryClient.fetchQuery({
+    queryKey: ACP_DISCOVERY_QUERY_KEY,
+    queryFn: async (): Promise<readonly CanvasACPDiscovery[]> => {
+      const res = await api.canvasACPDiscovery();
+      if (res.isErr()) {
+        throw new Error(res.error.message);
+      }
+      return res.value;
+    },
+    staleTime: ACP_DISCOVERY_STALE_MS,
+    retry: false,
+  });
+}
+
+async function fetchProviderModels(
+  provider: CanvasACPProvider,
+): Promise<readonly ModelPickerOption[]> {
+  return queryClient.fetchQuery({
+    queryKey: modelsQueryKey(provider),
+    queryFn: async (): Promise<readonly ModelPickerOption[]> => {
+      const res = await api.canvasListModels(provider);
+      if (res.isErr()) {
+        throw new Error(res.error.message);
+      }
+      return res.value.map((entry) => ({
+        value: entry.id,
+        label: entry.label,
+        reasoningMode: entry.reasoning_mode,
+        reasoningLevels: entry.reasoning_levels ?? undefined,
+        family: entry.family,
+        familyLabel: entry.family_label,
+        reasoning: entry.reasoning,
+      }));
+    },
+    staleTime: ACP_DISCOVERY_STALE_MS,
+    retry: false,
+  });
+}
+
+/** Drops cached discovery/models so the next `fetchQuery` re-reads the ACP config. */
+function invalidateACPQueries(): void {
+  void queryClient.invalidateQueries({ queryKey: ACP_DISCOVERY_QUERY_KEY });
+  void queryClient.invalidateQueries({ queryKey: ACP_MODELS_QUERY_ROOT });
+}
+
 export function readPreferredBuildModel(): StoredACPModelSelection {
-  const loaded = loadZodPersistedOrLegacy<StoredACPModelSelection>({
-    config: acpSelectionConfig(STORAGE_BUILD_QUEUE_PREFS_KEY),
-    fallback: () => ({ provider: '', model: '' }),
-    parseLegacy: (raw) => parseLegacyACPSelection(raw, ''),
+  const loaded = readStoredACPSelection(STORAGE_BUILD_QUEUE_PREFS_KEY, {
+    provider: '',
+    model: '',
   });
   return {
     provider: isCanvasACPProvider(loaded.provider) ? loaded.provider : '',
@@ -98,7 +193,7 @@ export function readPreferredBuildModel(): StoredACPModelSelection {
 }
 
 export function writePreferredBuildModel(provider: string, model: string): void {
-  saveZodPersisted(acpSelectionConfig(STORAGE_BUILD_QUEUE_PREFS_KEY), {
+  writeStoredACPSelection(STORAGE_BUILD_QUEUE_PREFS_KEY, {
     provider: normalizeProvider(provider),
     model: model.trim(),
   });
@@ -110,11 +205,7 @@ export function createACPModelSelection(options?: {
   const storageKey = options?.storageKey ?? STORAGE_BUILD_QUEUE_PREFS_KEY;
   const saved =
     storageKey !== ''
-      ? loadZodPersistedOrLegacy<StoredACPModelSelection>({
-          config: acpSelectionConfig(storageKey),
-          fallback: () => ({ provider: 'opencode', model: '' }),
-          parseLegacy: (raw) => parseLegacyACPSelection(raw, 'opencode'),
-        })
+      ? readStoredACPSelection(storageKey, { provider: 'opencode', model: '' })
       : { provider: 'opencode', model: '' };
   const initialProvider: CanvasACPProvider = isCanvasACPProvider(saved.provider)
     ? saved.provider
@@ -128,9 +219,19 @@ export function createACPModelSelection(options?: {
     Readonly<Record<string, readonly ModelPickerOption[]>>
   >({});
 
+  // Per-provider sequence: a fetch a newer one superseded can never commit its models.
+  const modelsSeq = new Map<string, number>();
+  const nextModelsSeq = (target: CanvasACPProvider): number => {
+    const seq = (modelsSeq.get(target) ?? 0) + 1;
+    modelsSeq.set(target, seq);
+    return seq;
+  };
+  const isModelsStale = (target: CanvasACPProvider, seq: number): boolean =>
+    (modelsSeq.get(target) ?? 0) !== seq;
+
   const persist = (prov: CanvasACPProvider, mod: string): void => {
     if (storageKey !== '') {
-      saveZodPersisted(acpSelectionConfig(storageKey), { provider: prov, model: mod });
+      writeStoredACPSelection(storageKey, { provider: prov, model: mod });
     }
   };
 
@@ -167,28 +268,27 @@ export function createACPModelSelection(options?: {
   const noModels = createMemo<boolean>(() => modelOptions().length === 0);
 
   const fetchModels = async (target: CanvasACPProvider): Promise<void> => {
+    const seq = nextModelsSeq(target);
     const card = discovery().find((entry) => entry.provider === target);
     if (card !== undefined && !card.enabled) {
+      if (isModelsStale(target, seq)) {
+        return;
+      }
       setModelsByProvider((prev) => ({ ...prev, [target]: [] }));
       if (provider() === target) {
         setModelSignal('');
       }
       return;
     }
-    const res = await api.canvasListModels(target);
-    if (!res.isOk()) {
+    const listed = await fetchProviderModels(target).catch(() => null);
+    if (isModelsStale(target, seq)) {
+      return;
+    }
+    if (listed === null) {
       setModelsByProvider((prev) => ({ ...prev, [target]: [] }));
       return;
     }
-    const mapped: readonly ModelPickerOption[] = res.value.map((entry) => ({
-      value: entry.id,
-      label: entry.label,
-      reasoningMode: entry.reasoning_mode,
-      reasoningLevels: entry.reasoning_levels ?? undefined,
-      family: entry.family,
-      familyLabel: entry.family_label,
-      reasoning: entry.reasoning,
-    }));
+    const mapped = listed;
     setModelsByProvider((prev) => ({ ...prev, [target]: mapped }));
     if (provider() === target) {
       const current = model();
@@ -218,14 +318,14 @@ export function createACPModelSelection(options?: {
   };
 
   const refreshAll = async (): Promise<void> => {
-    const res = await api.canvasACPDiscovery();
-    if (res.isOk()) {
-      applyDiscovery(res.value);
+    const discovered = await fetchDiscovery().catch(() => null);
+    if (discovered !== null) {
+      applyDiscovery(discovered);
     }
-    await Promise.all([
-      fetchModels(provider()),
-      ...CANVAS_ACP_PROVIDERS.map((entry) => fetchModels(entry)),
-    ]);
+    const active = provider();
+    // The active provider is fetched once: it is filtered out of the full provider sweep.
+    const rest = CANVAS_ACP_PROVIDERS.filter((entry) => entry !== active);
+    await Promise.all([fetchModels(active), ...rest.map((entry) => fetchModels(entry))]);
   };
 
   onMount(() => {
@@ -237,9 +337,11 @@ export function createACPModelSelection(options?: {
             typeof entry === 'object' && entry !== null && 'provider' in entry,
         );
         applyDiscovery(entries);
+        invalidateACPQueries();
         void Promise.all(CANVAS_ACP_PROVIDERS.map((entry) => fetchModels(entry)));
         return;
       }
+      invalidateACPQueries();
       void refreshAll();
     };
     window.addEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, onConfigChanged);
@@ -248,12 +350,19 @@ export function createACPModelSelection(options?: {
     });
   });
 
-  createEffect(() => {
-    const active = provider();
-    if ((modelsByProvider()[active] ?? []).length === 0) {
-      void fetchModels(active);
-    }
-  });
+  // `onMount` -> `refreshAll` owns the initial model load; this only reacts to later provider
+  // changes, so a mount no longer fetches the active provider a second time.
+  createEffect(
+    on(
+      provider,
+      (active) => {
+        if ((modelsByProvider()[active] ?? []).length === 0) {
+          void fetchModels(active);
+        }
+      },
+      { defer: true },
+    ),
+  );
 
   const setProvider = (next: string): void => {
     if (!isCanvasACPProvider(next)) {

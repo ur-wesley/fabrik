@@ -1,10 +1,14 @@
 import { batch } from 'solid-js';
 import { joinThinkingBlocks } from '../../components/agent-stream/stream-coalescer';
 import { api } from '../../lib/api';
-import type { CanvasPatchEvent, CanvasQuestionRequest } from '../../types/canvas';
+import {
+  CANVAS_PATCH_KIND_SESSION,
+  type CanvasPatchEvent,
+  type CanvasQuestionRequest,
+} from '../../types/canvas';
 import { patchToStreamEvent } from './canvas-chat-text';
 import { applyTodosEvent } from './chat-todos';
-import { isPatchReplyChunk } from './chats-types';
+import { canvasPatchKindOf, isPatchReplyChunk } from './chats-types';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 
 /**
@@ -123,6 +127,10 @@ export function createLiveStreamIngestor(
   };
 
   const ingestPatch = (event: CanvasPatchEvent, turnId?: string): void => {
+    // Session metadata is live-only and never a timeline row, usage, or pending-state change.
+    if (canvasPatchKindOf(event) === CANVAS_PATCH_KIND_SESSION) {
+      return;
+    }
     const tokIn = event.tokens_in ?? 0;
     const tokOut = event.tokens_out ?? 0;
     const ctxTok = event.context_tokens ?? tokIn;

@@ -52,6 +52,10 @@ const RouteLatticePrefsSchema = z.object({
   presetId: z.enum(['single', 'studio', 'cockpit', 'review', 'quad']),
 });
 
+// Hoisted once: `latticePersistenceConfig` builds a fresh Zod schema on every call, and both
+// `loadInitialWorkspace` and every `commitWorkspace` used to pay for it.
+const WORKSPACE_PERSIST_CONFIG = latticePersistenceConfig(STORAGE_ROUTE_LATTICE_KEY);
+
 const PREFS_CONFIG: PersistenceConfig<'ready', RouteLatticePrefs> = {
   storageKey: STORAGE_ROUTE_LATTICE_PREFS_KEY,
   version: 1,
@@ -70,7 +74,7 @@ function loadInitialPrefs(): RouteLatticePrefs {
 function loadInitialWorkspace(): LatticeWorkspaceState {
   return normalizeWorkspace(
     loadZodPersistedOrLegacy<LatticeWorkspaceState>({
-      config: latticePersistenceConfig(STORAGE_ROUTE_LATTICE_KEY),
+      config: WORKSPACE_PERSIST_CONFIG,
       fallback: () => buildRoutePreset('single', 'overview'),
       parseLegacy: () => null,
     }),
@@ -86,8 +90,10 @@ function countTreeLeaves(node: LatticeNode): number {
 
 const initialPrefs = loadInitialPrefs();
 const [enabled, setEnabledSignal] = createSignal<boolean>(initialPrefs.enabled);
-const [workspaceState, setWorkspaceState] =
-  createSignal<LatticeWorkspaceState>(loadInitialWorkspace());
+const initialWorkspace = loadInitialWorkspace();
+const [workspaceState, setWorkspaceState] = createSignal<LatticeWorkspaceState>(initialWorkspace);
+/** Serialized form of the workspace currently on disk; `''` forces the next commit to persist. */
+let persistedWorkspaceJson = JSON.stringify(initialWorkspace);
 const [zoomMode, setZoomModeSignal] = createSignal<LatticeZoomMode>(initialPrefs.zoomMode);
 const [hideSingleHeader, setHideSingleHeaderSignal] = createSignal<boolean>(
   initialPrefs.hideSingleHeader,
@@ -110,7 +116,13 @@ function commitWorkspace(nextRaw: LatticeWorkspaceState): void {
     return;
   }
   setWorkspaceState(clean);
-  saveZodPersisted(latticePersistenceConfig(STORAGE_ROUTE_LATTICE_KEY), clean);
+  const serialized = JSON.stringify(clean);
+  if (serialized === persistedWorkspaceJson) {
+    // Same layout as the last persisted snapshot: skip the redundant Zod re-encode + write.
+    return;
+  }
+  persistedWorkspaceJson = serialized;
+  saveZodPersisted(WORKSPACE_PERSIST_CONFIG, clean);
 }
 
 const getCamera = (): LatticeCameraFrame => mountedContext()?.camera() ?? ROOT_CAMERA_FRAME;
@@ -285,6 +297,7 @@ export function resetRouteLatticeStoreForTest(initialScreen: Screen = 'overview'
   setHideSingleHeaderSignal(DEFAULT_PREFS.hideSingleHeader);
   setPresetIdSignal(DEFAULT_PREFS.presetId);
   setMountedContext(null);
+  persistedWorkspaceJson = '';
   setWorkspaceState(buildRoutePreset('single', initialScreen));
 }
 

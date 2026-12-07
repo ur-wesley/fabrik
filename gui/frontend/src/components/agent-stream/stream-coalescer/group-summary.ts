@@ -1,6 +1,11 @@
 import { cleanPreviewLine, latestPreviewLine } from '../stream-live-status';
 import { collectStepTimestamps, summarizeWorkSteps } from '../work-summary';
-import { freezeStep, isSubagentLike, isSubagentToolName } from './step-helpers';
+import {
+  freezeStep,
+  isSessionLifecycleLabel,
+  isSubagentLike,
+  isSubagentToolName,
+} from './step-helpers';
 import {
   isErrorStatus,
   isRunningStatus,
@@ -116,19 +121,41 @@ export function isBarePlaceholderStep(
   if (step.stepKind !== 'activity') {
     return false;
   }
+  const label = step.label.trim().toLowerCase();
+  const body = step.body.trim().toLowerCase();
+  // Lifecycle markers are placeholders unless they failed, so a failed "Close session"
+  // stays visible. Cancelled stays hidden: finalizeRunningSteps turns an open "start"
+  // marker into "cancelled" when streaming ends.
+  if (isSessionLifecycleLabel(label)) {
+    return body === '' && !isErrorStatus(step.status, step.stepKind);
+  }
   const s = trimmed(step.status).toLowerCase();
   if (s !== 'start' && s !== 'running' && s !== 'activity') {
     return false;
   }
-  const label = step.label.trim().toLowerCase();
-  const body = step.body.trim().toLowerCase();
   if (label === 'cancelled') {
     return body === '' || body === 'cancelled' || body === 'canceled';
   }
+  return (label === 'step' && body === '') || (label === '' && body === '');
+}
+
+/**
+ * True for a lone step with no expandable content whose label already is the header
+ * title. Rendering it as a row would print the same text twice, so the flat header
+ * shows it instead.
+ */
+export function isLoneStepTitledLikeHeader(
+  step: StreamWorkStep | undefined,
+  title: string,
+): boolean {
   return (
-    (label === 'step' && body === '') ||
-    (label === 'starting agent' && body === '') ||
-    (label === '' && body === '')
+    step !== undefined &&
+    step.children.length === 0 &&
+    step.edit === undefined &&
+    step.exec === undefined &&
+    step.body.trim() === '' &&
+    step.outputBody.trim() === '' &&
+    step.label.trim() === title.trim()
   );
 }
 

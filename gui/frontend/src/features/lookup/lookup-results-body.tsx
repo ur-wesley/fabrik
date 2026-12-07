@@ -1,11 +1,10 @@
 import { EmptyState } from '../../components/ui/empty-state';
-import { For, Show, type JSX } from 'solid-js';
+import { For, Show, Suspense, lazy, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { SectionLabel } from '../../components/ui/section-label';
 import { GRAPH_BUDGET_MAX, GRAPH_CYPHER_LIMIT_MAX, GRAPH_NODES_MAX } from '../../types/graph';
-import { GraphCanvas } from './graph-canvas';
 import { edgeDst, edgeSrc } from './lookup-columns';
 import { GodsPanel, RoutesPanel, SmartGroupsPanel } from './lookup-panels';
 import { BuildBanner, OverviewErrorCard, StatusErrorCard } from './lookup-status';
@@ -13,6 +12,11 @@ import type { LookupController } from './use-lookup-controller';
 import { Spinner } from '../../components/ui/spinner';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { SkeletonList } from '../../components/ui/skeleton';
+
+// The canvas pulls `sigma` + `graphology`; the toolbar, search and inspector paint without them.
+const LazyGraphCanvas = lazy(() =>
+  import('./graph-canvas').then((m) => ({ default: m.GraphCanvas })),
+);
 
 function smartListEmptyText(query: string, smartLoading: boolean, c360Loading: boolean): string {
   if (query !== '') {
@@ -165,17 +169,26 @@ export function LookupResultsBody(props: { readonly ctrl: LookupController }): J
 
       <Show when={c().tab() === 'smart'}>
         <Show when={c().graphCanvas() && (c().snapshot() !== null || c().canvasNodes().length > 0)}>
-          <GraphCanvas
-            nodes={c().canvasNodes()}
-            edges={c().canvasEdges()}
-            groups={c().smartGroups()}
-            communities={c().snapshot()?.communities ?? []}
-            layoutSeeds={c().layoutSeeds()}
-            highlightIds={c().overlayHighlight()}
-            selectedId={c().anchor()}
-            fullBleed
-            onSelect={c().selectNode}
-          />
+          <Suspense
+            fallback={
+              <div class="flex min-h-[260px] flex-1 items-center justify-center gap-2 text-meta">
+                <Spinner size="md" />
+                <span>Loading graph canvas…</span>
+              </div>
+            }
+          >
+            <LazyGraphCanvas
+              nodes={c().canvasNodes()}
+              edges={c().canvasEdges()}
+              groups={c().smartGroups()}
+              communities={c().snapshot()?.communities ?? []}
+              layoutSeeds={c().layoutSeeds()}
+              highlightIds={c().overlayHighlight()}
+              selectedId={c().anchor()}
+              fullBleed
+              onSelect={c().selectNode}
+            />
+          </Suspense>
         </Show>
         <Show when={c().graphCanvas() && c().snapshot() === null && c().snapshotLoading()}>
           <div class="flex min-h-[260px] flex-1 items-center justify-center gap-2 text-meta">

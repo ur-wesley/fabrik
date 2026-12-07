@@ -61,6 +61,11 @@ export function createChatHandoff(deps: {
       }
       return;
     }
+    // Control commands run inside the composer controller via the typed `api`
+    // (worktree/ship/queue/delegate); the handoff never sends their raw text.
+    if (decision.kind === 'control') {
+      return;
+    }
     if (text !== '') {
       await deps.sendMessage(text);
     }

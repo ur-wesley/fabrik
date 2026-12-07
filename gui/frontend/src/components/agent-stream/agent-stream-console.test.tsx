@@ -74,6 +74,15 @@ function spacerHeight(host: HTMLElement): number {
   return Number.parseFloat(spacer.style.height);
 }
 
+/** Text a sighted user reads: screen-reader-only live regions repeat it, so they are dropped. */
+function visibleText(host: HTMLElement): string {
+  const clone = host.cloneNode(true) as HTMLElement;
+  for (const node of clone.querySelectorAll('.sr-only')) {
+    node.remove();
+  }
+  return clone.textContent ?? '';
+}
+
 function scrollerOf(host: HTMLElement): HTMLDivElement | null {
   return host.querySelector<HTMLDivElement>('[aria-label="Agent stream"]');
 }
@@ -133,11 +142,13 @@ describe('AgentStreamConsole live working view', () => {
       host,
     );
     try {
-      expect(host.textContent).toContain('shell');
-      expect(host.textContent).toContain('git status --short');
-      const liveIndicator = host.querySelector('[data-testid="turn-live-indicator"]');
-      expect(liveIndicator).not.toBeNull();
-      expect(liveIndicator?.textContent).toContain('Working');
+      // The work log folds into one live line; its steps stay hidden until expanded.
+      const fold = host.querySelector<HTMLElement>('[aria-expanded]');
+      expect(fold?.textContent).toContain('Working for');
+      expect(fold?.textContent).toContain('shell');
+      expect(fold?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent).not.toContain('git status --short');
+      expect(host.querySelector('[data-testid="turn-live-indicator"]')).toBeNull();
       expect(host.querySelectorAll('.animate-spin').length).toBe(0);
       expect(host.querySelector('[data-testid="live-activity-bar"]')).toBeNull();
     } finally {
@@ -184,9 +195,65 @@ describe('AgentStreamConsole live working view', () => {
       host,
     );
     try {
-      const text = host.textContent ?? '';
-      expect(text.split('Starting agent').length - 1).toBe(1);
+      // The fold label names the running activity; the collapsed row stays unrendered.
+      expect(visibleText(host).split('Starting agent').length - 1).toBe(1);
       // bare placeholder group renders no collapsible step list
+      expect(host.querySelectorAll('.stream-collapsible-content').length).toBe(0);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders the Antigravity session marker at most once while the turn runs', () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'user-1',
+        kind: 'text',
+        label: 'You',
+        body: 'Kick off the run',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+      {
+        id: 'start-agent-1',
+        kind: 'activity',
+        label: 'Starting agent',
+        status: 'running',
+        body: '',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:01Z',
+      },
+      {
+        id: 'session-1',
+        kind: 'activity',
+        label: 'Antigravity session',
+        status: 'start',
+        body: '',
+        role: 'assistant',
+        timestamp: '2026-11-24T16:20:02Z',
+      },
+    ];
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events}
+            streaming={true}
+            centeredLayout={true}
+            modelLabel="antigravity"
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const text = host.textContent ?? '';
+      expect(text.split('Antigravity session').length - 1).toBeLessThanOrEqual(1);
       expect(host.querySelectorAll('.stream-collapsible-content').length).toBe(0);
     } finally {
       dispose();
@@ -281,15 +348,20 @@ describe('AgentStreamConsole live working view', () => {
     );
     try {
       expect(host.querySelectorAll('.animate-spin').length).toBe(0);
-      expect(host.querySelectorAll('[data-testid="turn-live-indicator"]').length).toBe(1);
+      expect(host.querySelector('[data-testid="turn-live-indicator"]')).toBeNull();
+      // Steps stay folded while live; expanding the fold reveals them.
+      expect(host.textContent).not.toContain('fabrik.canvas_state(cb-211596fd)');
+      const fold = host.querySelector<HTMLElement>('[aria-expanded]');
+      expect(fold?.getAttribute('aria-expanded')).toBe('false');
+      fold?.click();
       expect(host.textContent).toContain('fabrik.canvas_state(cb-211596fd)');
       expect(host.textContent).not.toContain('{"code":');
 
+      // Fold trigger first, then the step groups, which an open fold forces open.
       const triggers = [...host.querySelectorAll<HTMLElement>('[aria-expanded]')];
-      expect(triggers.length).toBe(3);
-      expect(triggers[0]?.getAttribute('aria-expanded')).toBe('false');
-      expect(triggers[1]?.getAttribute('aria-expanded')).toBe('false');
-      expect(triggers[2]?.getAttribute('aria-expanded')).toBe('true');
+      expect(triggers.length).toBe(4);
+      expect(triggers[0]?.getAttribute('aria-expanded')).toBe('true');
+      expect(triggers.slice(1).every((t) => t.getAttribute('aria-expanded') === 'true')).toBe(true);
     } finally {
       dispose();
       host.remove();
@@ -309,8 +381,9 @@ describe('AgentStreamConsole live working view', () => {
       host,
     );
     try {
+      // Terminal rows share StreamStepGroupView, so a running group also starts collapsed here.
       expect(host.textContent).toContain('shell');
-      expect(host.textContent).toContain('git status --short');
+      expect(host.textContent).not.toContain('git status --short');
       expect(host.querySelector('[data-testid="live-activity-bar"]')).toBeNull();
     } finally {
       dispose();
@@ -975,6 +1048,75 @@ describe('AgentStreamConsole live working view', () => {
       scroller.dispatchEvent(new window.Event('scroll'));
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(spacerHeight(host)).toBe(afterSwitch);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders slash badges and used-agent badges for user slash messages', async () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-slash',
+        kind: 'text',
+        label: 'You',
+        body: '/plan dark mode',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+    ];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={events} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const slashBadge = host.querySelector('.fabrik-slash-badge[data-slash-command="plan"]');
+      expect(slashBadge).not.toBeNull();
+      const badgeStrip = host.querySelector('[data-testid="user-turn-agent-badges"]');
+      expect(badgeStrip).not.toBeNull();
+      expect(badgeStrip?.textContent).toContain('Architect');
+      expect(badgeStrip?.querySelector('[data-agent-glyph="architect"]')).not.toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders used-agent badges for user @mention messages', async () => {
+    const events: readonly AgentStreamEvent[] = [
+      {
+        id: 'u-mention',
+        kind: 'text',
+        label: 'You',
+        body: '@explore check the repo layout',
+        role: 'user',
+        timestamp: '2026-11-24T16:20:00Z',
+      },
+    ];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={events} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const badgeStrip = host.querySelector('[data-testid="user-turn-agent-badges"]');
+      expect(badgeStrip).not.toBeNull();
+      expect(badgeStrip?.querySelector('[data-agent-glyph="explore"]')).not.toBeNull();
     } finally {
       dispose();
       host.remove();

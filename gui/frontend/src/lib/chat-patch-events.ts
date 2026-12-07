@@ -7,6 +7,7 @@ import {
   CANVAS_PATCH_KIND_ERROR,
   CANVAS_PATCH_KIND_FOCUS,
   CANVAS_PATCH_KIND_PATCH,
+  CANVAS_PATCH_KIND_SESSION,
   CANVAS_PATCH_KIND_SUGGESTED_ACTIONS,
   CANVAS_PATCH_KIND_TEXT,
   CANVAS_PATCH_KIND_THINKING,
@@ -58,7 +59,8 @@ export function isPatchReplyChunk(event: CanvasPatchEvent): boolean {
     kind === CANVAS_PATCH_KIND_SUGGESTED_ACTIONS ||
     kind === CANVAS_PATCH_KIND_TODOS ||
     kind === CANVAS_PATCH_KIND_FOCUS ||
-    kind === CANVAS_PATCH_KIND_COMPACTION
+    kind === CANVAS_PATCH_KIND_COMPACTION ||
+    kind === CANVAS_PATCH_KIND_SESSION
   ) {
     return false;
   }
@@ -151,8 +153,31 @@ function summarizePatchPayload(payload: unknown): string {
   return '';
 }
 
+/** Converts the backend `ts` (unix milliseconds) to the ISO string the stream timeline expects. */
+export function patchEventTimestamp(event: CanvasPatchEvent): string | undefined {
+  const ts = event.ts;
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) {
+    return undefined;
+  }
+  const date = new Date(ts);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentStreamEvent | null {
   const kind = canvasPatchKindOf(event);
+  // Session metadata is not a timeline row; it must never produce a step or activity.
+  if (kind === CANVAS_PATCH_KIND_SESSION) {
+    return null;
+  }
+  const mapped = mapPatchEvent(event, id, kind);
+  if (mapped === null) {
+    return null;
+  }
+  const timestamp = patchEventTimestamp(event);
+  return timestamp === undefined ? mapped : { ...mapped, timestamp };
+}
+
+function mapPatchEvent(event: CanvasPatchEvent, id: string, kind: string): AgentStreamEvent | null {
   if (kind === 'thinking') {
     const body = event.detail ?? event.reply ?? '';
     if (body.trim() === '') {
@@ -334,6 +359,7 @@ export function patchToStreamEvent(event: CanvasPatchEvent, id: string): AgentSt
       taskId: event.task_id,
       agent: event.agent,
       status: event.status,
+      ...(event.board_dirty === true ? { board_dirty: true } : {}),
     };
   }
   if (isPatchReplyChunk(event)) {

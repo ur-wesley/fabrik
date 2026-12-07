@@ -11,7 +11,11 @@ import { formatTaskElapsed } from '../../stores/terminal-prefs';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { useNotificationCenter } from '../../stores/notification-center-store';
 import { useTerminalStore } from '../../stores/terminal-store';
-import { MAX_TERMINAL_PANES, type TerminalTab } from '../../types/terminal';
+import {
+  MAX_TERMINAL_PANES,
+  type TerminalDockPlacement,
+  type TerminalTab,
+} from '../../types/terminal';
 import { TerminalSettingsMenu } from './terminal-settings-menu';
 import { TerminalShellMenu } from './terminal-shell-menu';
 import { TerminalTabContextMenu } from './terminal-tab-context-menu';
@@ -34,7 +38,7 @@ export interface TerminalTabBarProps {
   readonly onSendInterrupt: () => void;
   readonly onRestartFocused: () => void;
   readonly compact?: boolean;
-  readonly placement?: 'bottom' | 'right';
+  readonly placement?: TerminalDockPlacement;
   readonly onTogglePlacement?: () => void;
 }
 
@@ -259,10 +263,7 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                           e.stopPropagation();
                           local.onCloseTab(tab.id);
                         }}
-                        class={cn(
-                          DOC_TAB_CLASS.closeButton,
-                          'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
-                        )}
+                        class={DOC_TAB_CLASS.closeButton}
                         data-selected={isSelected() ? '' : undefined}
                       />
                     </FastTip>

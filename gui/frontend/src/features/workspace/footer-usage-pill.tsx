@@ -7,24 +7,30 @@ import {
   PopoverRoot,
   PopoverTrigger,
 } from '../../components/ui/popover';
-import { For, Show, createMemo, onMount, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, on, onMount, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Badge, type BadgeVariant } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useAppContext } from '../../context/app-context';
 import { cn } from '../../lib/utils';
 import {
+  computeQuotaAlert,
   summarizeQuotaLeftByProvider,
   useProviderUsageStore,
   type ProviderQuotaLeftSummary,
   type ProviderUsageStore,
 } from '../../stores/provider-usage-store';
+import {
+  useProviderQuotaHistoryStore,
+  type ProviderQuotaHistoryStore,
+} from '../../stores/provider-quota-history-store';
 import type { CanvasQuotaProvider } from '../../types/canvas';
 import { UsageQuotaBar } from './usage-quota-bar';
 import { Spinner } from '../../components/ui/spinner';
 
 export interface FooterUsagePillProps {
   readonly usageStore?: ProviderUsageStore;
+  readonly quotaHistoryStore?: ProviderQuotaHistoryStore;
   readonly onOpenSettings?: () => void;
 }
 
@@ -42,6 +48,9 @@ function quotaPercentTextClass(level: 'ok' | 'warn' | 'over' | 'muted'): string 
 }
 
 function summaryBadgeVariant(item: ProviderQuotaLeftSummary): BadgeVariant {
+  if (item.authExpired) {
+    return 'warning';
+  }
   if (!item.supported || item.percentLeft === null) {
     return 'neutral';
   }
@@ -55,6 +64,9 @@ function summaryBadgeVariant(item: ProviderQuotaLeftSummary): BadgeVariant {
 }
 
 function summaryDotClass(item: ProviderQuotaLeftSummary): string {
+  if (item.authExpired) {
+    return 'bg-warning';
+  }
   if (!item.supported || item.percentLeft === null) {
     return 'bg-muted';
   }
@@ -68,6 +80,9 @@ function summaryDotClass(item: ProviderQuotaLeftSummary): string {
 }
 
 function summaryBadgeText(item: ProviderQuotaLeftSummary): string {
+  if (item.authExpired) {
+    return 'session expired';
+  }
   if (!item.supported) {
     return 'not supported';
   }
@@ -78,9 +93,12 @@ function summaryBadgeText(item: ProviderQuotaLeftSummary): string {
 }
 
 export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
-  const [local] = splitProps(props, ['usageStore', 'onOpenSettings']);
+  const [local] = splitProps(props, ['usageStore', 'quotaHistoryStore', 'onOpenSettings']);
   const [, actions] = useAppContext();
   const defaultUsageStore = useProviderUsageStore();
+  const defaultHistoryStore = useProviderQuotaHistoryStore();
+  const historyStore = (): ProviderQuotaHistoryStore =>
+    local.quotaHistoryStore ?? defaultHistoryStore;
 
   const openSettingsFromQuota = (): void => {
     if (local.onOpenSettings !== undefined) {
@@ -89,11 +107,14 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
     }
     actions.openSettings('provider');
   };
+  const openUsageInsights = (): void => {
+    actions.openSettings('usage');
+  };
   const usageStore = (): ProviderUsageStore => local.usageStore ?? defaultUsageStore;
 
   onMount(() => {
     const store = usageStore();
-    if (store.report() === null) {
+    if (store.report() === null || !store.quotaLoaded()) {
       void store.refresh(false, true);
     }
   });
@@ -147,16 +168,15 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
     }),
   );
 
-  const overallAlert = createMemo((): 'ok' | 'warn' | 'over' => {
-    const list = pillSummaries();
-    if (list.some((item) => item.level === 'over')) {
-      return 'over';
-    }
-    if (list.some((item) => item.level === 'warn')) {
-      return 'warn';
-    }
-    return 'ok';
+  // Pill providers, plus expired sessions even when they have no windows to show.
+  const alertSummaries = createMemo(() => {
+    const pillIds = new Set(pillSummaries().map((item) => item.id));
+    return supportedSummaries().filter((item) => pillIds.has(item.id) || item.authExpired);
   });
+
+  const overallAlert = createMemo(
+    (): 'ok' | 'warn' | 'over' => computeQuotaAlert(alertSummaries()).level,
+  );
 
   const triggerText = createMemo((): string => (usageStore().loading() ? 'Quota…' : 'Quota'));
 
@@ -173,6 +193,16 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
     }
     return 'bg-muted';
   });
+
+  // Quota history is only needed while the popover is open, so it is fetched per
+  // provider card, and each card re-checks freshness when a usage refresh lands.
+  createEffect(
+    on(
+      () => usageStore().report(),
+      () => historyStore().invalidate(),
+      { defer: true },
+    ),
+  );
 
   return (
     <PopoverRoot placement="top-start" gutter={6} flip fitViewport overflowPadding={8}>
@@ -197,7 +227,10 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
         </PopoverTrigger>
       </FastTip>
 
-      <PopoverContent size="lg">
+      <PopoverContent
+        size="lg"
+        class="max-h-[min(32rem,var(--kb-popper-content-available-height))]"
+      >
         <PopoverHeader
           title="Live quota"
           actions={
@@ -221,7 +254,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
             </FastTip>
           }
         />
-        <PopoverBody>
+        <PopoverBody class="overscroll-contain">
           <Show
             when={pillSummaries().length > 0 || noteSummaries().length > 0}
             fallback={
@@ -232,18 +265,20 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
               </p>
             }
           >
-            <div
-              data-testid="footer-quota-popover-list"
-              class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
-            >
+            <div data-testid="footer-quota-popover-list" class="flex flex-col gap-2">
               <For each={pillSummaries()}>
                 {(summary) => {
                   const qp = () => windowsByProviderId().get(summary.id);
                   const windows = () => qp()?.windows ?? [];
+                  const snapshots = () => historyStore().snapshotsFor(summary.id);
+                  createEffect(() => {
+                    historyStore().generation();
+                    historyStore().ensure(summary.id);
+                  });
                   return (
                     <div
                       data-testid={`quota-popover-provider-${summary.id}`}
-                      class="flex flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
+                      class="flex shrink-0 flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
                     >
                       <div class="flex items-center justify-between gap-2 border-b border-line-subtle bg-sunken px-3 py-1.5">
                         <div class="flex min-w-0 items-center gap-2">
@@ -258,8 +293,24 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
                         </Badge>
                       </div>
                       <Show when={windows().length > 0}>
-                        <div class="flex flex-col gap-1.5 px-3 py-2">
-                          <For each={windows()}>{(w) => <UsageQuotaBar window={w} />}</For>
+                        <div class="flex flex-col gap-3 px-3 py-2">
+                          <For each={windows()}>
+                            {(w) => (
+                              <UsageQuotaBar
+                                window={w}
+                                history={snapshots()}
+                                stale={summary.stale}
+                                authExpired={summary.authExpired}
+                              />
+                            )}
+                          </For>
+                          <Show when={summary.stale}>
+                            <p class="text-meta text-muted">
+                              {summary.authExpired && (summary.note ?? '') !== ''
+                                ? `${summary.note} · last known data`
+                                : 'last known data'}
+                            </p>
+                          </Show>
                         </div>
                       </Show>
                     </div>
@@ -270,7 +321,7 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
                 {(summary) => (
                   <div
                     data-testid={`quota-popover-provider-${summary.id}`}
-                    class="flex flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
+                    class="flex shrink-0 flex-col overflow-hidden rounded-card border border-line-subtle bg-card"
                   >
                     <div class="flex items-center justify-between gap-2 border-b border-line-subtle bg-sunken px-3 py-1.5">
                       <div class="flex min-w-0 items-center gap-2">
@@ -302,6 +353,17 @@ export function FooterUsagePill(props: FooterUsagePillProps): JSX.Element {
             class="h-6 px-2 text-body"
           >
             Settings
+          </PopoverCloseButton>
+          <PopoverCloseButton
+            as={Button}
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="footer-quota-open-usage"
+            onClick={openUsageInsights}
+            class="h-6 px-2 text-body"
+          >
+            Open usage insights
           </PopoverCloseButton>
         </PopoverFooter>
       </PopoverContent>

@@ -2,14 +2,18 @@ import { Button } from '../ui/button';
 import {
   For,
   Show,
+  Suspense,
+  createComputed,
   createEffect,
   createMemo,
   createSignal,
+  lazy,
+  onCleanup,
   onMount,
   splitProps,
+  untrack,
   type JSX,
 } from 'solid-js';
-import { api } from '../../lib/api';
 import { createTabHotkeys, isDeepestTabScope, slotToIndex, stepIndex } from '../../lib/tab-hotkeys';
 import { cn } from '../../lib/utils';
 import { useTerminalStore } from '../../stores/terminal-store';
@@ -22,17 +26,39 @@ import {
   type WorkbenchTab,
 } from '../../stores/workbench-prefs';
 import type { Screen } from '../../types/workspace';
-import { DiffInspector } from '../diff-inspector/diff-inspector';
 import { Sidebar } from '../layout/sidebar';
 import { FastTip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
 import { ScopedErrorBoundary } from '../scoped-error-boundary';
-import { TerminalSurfaceArea } from '../../features/terminal/terminal-surface-area';
-import { WorkbenchChecksPanel } from './workbench-checks-panel';
-import { WorkbenchFilesPanel } from './workbench-files-panel';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { PaneHeader } from '../ui/pane-header';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import {
+  TAB_ITEM_BY_ID,
+  fetchWorkingDiffStat,
+  formatCompactCount,
+  scheduleAfterRouteShellPaint,
+  type WorkbenchTabItem,
+} from './right-workbench-helpers';
+
+// Each tab body is fetched only when the sidebar is open and that tab is active,
+// which keeps `@pierre/diffs` and `ghostty-web` out of the initial shell chunk.
+const LazyDiffInspector = lazy(() =>
+  import('../diff-inspector/diff-inspector').then((m) => ({ default: m.DiffInspector })),
+);
+const LazyTerminalSurfaceArea = lazy(() =>
+  import('../../features/terminal/terminal-surface-area').then((m) => ({
+    default: m.TerminalSurfaceArea,
+  })),
+);
+const LazyWorkbenchFilesPanel = lazy(() =>
+  import('./workbench-files-panel').then((m) => ({ default: m.WorkbenchFilesPanel })),
+);
+const LazyWorkbenchChecksPanel = lazy(() =>
+  import('./workbench-checks-panel').then((m) => ({ default: m.WorkbenchChecksPanel })),
+);
+
+const PANEL_FALLBACK = 'flex flex-1 items-center justify-center text-meta';
 
 export interface RightWorkbenchSidebarProps {
   readonly screen: Screen;
@@ -42,18 +68,6 @@ export interface RightWorkbenchSidebarProps {
   readonly onOpenInEditor?: (fileRef: string) => void;
   readonly onToggleFullscreenDiff: () => void;
   readonly class?: string;
-}
-
-const TAB_META: Readonly<Record<WorkbenchTab, { readonly label: string; readonly icon: string }>> =
-  {
-    diff: { label: 'Diff', icon: 'i-mdi-file-compare' },
-    terminal: { label: 'Terminal', icon: 'i-mdi-console' },
-    files: { label: 'Files', icon: 'i-mdi-file-tree-outline' },
-    checks: { label: 'Checks', icon: 'i-mdi-check-circle-outline' },
-  };
-
-function formatCompactCount(count: number): string {
-  return count > 99 ? '99+' : String(count);
 }
 
 export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.Element {
@@ -75,13 +89,23 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
   const repo = (): string => (local.repoPath ?? '').trim();
   const policy = createMemo(() => getWorkbenchScreenPolicy(local.screen));
   const screenPrefs = createMemo(() => workbench.prefsForScreen(local.screen));
-  const allowedTabs = createMemo(() => policy().allowedTabs.map((id) => ({ id, ...TAB_META[id] })));
+  const allowedTabs = createMemo<readonly WorkbenchTabItem[]>(
+    () => policy().allowedTabs.map((id) => TAB_ITEM_BY_ID[id]),
+    [],
+    {
+      equals: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
+    },
+  );
 
-  // Keep working-tree changed file badge fresh on eligible screens.
+  // Keep the working-tree changed-file badge fresh on eligible screens. Only the
+  // repo and the screen policy are tracked: tab or screen switches reuse the
+  // cached stat while it is fresh, so navigation never fires a redundant IPC.
   createEffect(() => {
     const r = repo();
     const isEnabled = policy().enabled;
-    const isDiffActive = isEnabled && screenPrefs().open && screenPrefs().activeTab === 'diff';
+    const isDiffActive = untrack(
+      () => isEnabled && screenPrefs().open && screenPrefs().activeTab === 'diff',
+    );
     if (!isEnabled || isDiffActive) {
       return;
     }
@@ -90,13 +114,11 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
       return;
     }
     const token = ++diffStatToken;
-    void api.gitGetDiff(r, 'working', false).then((res) => {
-      if (token !== diffStatToken) {
+    void fetchWorkingDiffStat(r).then((count) => {
+      if (token !== diffStatToken || count === null) {
         return;
       }
-      if (res.isOk()) {
-        workbench.setChangedFileCount(res.value.files?.length ?? 0);
-      }
+      workbench.setChangedFileCount(count);
     });
   });
 
@@ -140,7 +162,31 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
   };
 
   const isRailVisible = (): boolean => policy().enabled && screenPrefs().railVisible;
+  const isSidebarOpen = (): boolean => isRailVisible() && screenPrefs().open;
+  const railAllowedTabs = createMemo<readonly WorkbenchTabItem[]>(
+    (prev) => (isRailVisible() ? allowedTabs() : (prev ?? allowedTabs())),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]) },
+  );
+  const renderedAllowedTabs = createMemo<readonly WorkbenchTabItem[]>(
+    (prev) => (isSidebarOpen() ? allowedTabs() : (prev ?? allowedTabs())),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]) },
+  );
+  const renderedTab = createMemo<WorkbenchTab | null>((prev) =>
+    isSidebarOpen() ? screenPrefs().activeTab : (prev ?? null),
+  );
   const [hasMounted, setHasMounted] = createSignal(isRailVisible());
+  const [diffMountReady, setDiffMountReady] = createSignal(
+    typeof navigator !== 'undefined' && /happy-dom|jsdom/iu.test(navigator.userAgent),
+  );
+
+  createEffect(() => {
+    if (diffMountReady() || !isSidebarOpen() || screenPrefs().activeTab !== 'diff') {
+      return;
+    }
+    onCleanup(scheduleAfterRouteShellPaint(local.screen, () => setDiffMountReady(true)));
+  });
 
   createTabHotkeys({
     mode: 'browser',
@@ -172,12 +218,33 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
     }
   });
 
+  // A screen switch already repaints the whole route, so `<Sidebar>` opens without a
+  // transition: `createSidebarPresence` would otherwise read `getComputedStyle` to resolve
+  // the duration, forcing a style recalc inside the new route's paint frame. Manual
+  // toggles on the same screen keep animating.
+  let prevScreen: Screen = untrack(() => local.screen);
+  const [animateSidebar, setAnimateSidebar] = createSignal(true);
+
+  // `createComputed` (pure phase) settles before any effect in the same flush, so
+  // `createSidebarPresence` already reads `false` on the screen-switch run.
+  createComputed(() => {
+    const current = local.screen;
+    if (current === prevScreen) {
+      return;
+    }
+    prevScreen = current;
+    setAnimateSidebar(false);
+    queueMicrotask(() => setAnimateSidebar(true));
+  });
+
   const renderRail = (): JSX.Element => (
     <div
       data-testid="right-workbench-rail"
       aria-label="Right Workbench Rail"
+      aria-hidden={!isRailVisible()}
       class={cn(
         'flex h-full w-9 shrink-0 flex-col items-center gap-1 bg-panel/60 py-1.5',
+        !isRailVisible() && 'hidden',
         local.class,
       )}
     >
@@ -193,7 +260,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
 
       <div class="my-0.5 h-px w-5 bg-line" />
 
-      <For each={allowedTabs()}>
+      <For each={railAllowedTabs()}>
         {(tab) => {
           const isLastActive = (): boolean => screenPrefs().activeTab === tab.id;
           const badgeCount = (): number => {
@@ -239,12 +306,17 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
     </div>
   );
 
+  // Built once: re-creating the rail on every `isRailVisible()` toggle rebuilt its Kobalte
+  // tooltips and icon buttons. Visibility rides on `railWidth` and the `hidden` class instead.
+  const railElement = renderRail();
+
   return (
     <Show when={hasMounted()}>
       <Sidebar
         side="right"
         mode="docked"
-        open={isRailVisible() && screenPrefs().open}
+        open={isSidebarOpen()}
+        keepMounted
         resizable
         widthPx={workbench.prefs().widthPx}
         defaultSize={WORKBENCH_DEFAULT_WIDTH}
@@ -252,7 +324,8 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
         maxSize={WORKBENCH_MAX_WIDTH}
         onWidthChange={(next) => workbench.setWidthPx(next)}
         railWidth={isRailVisible() ? 36 : 0}
-        rail={isRailVisible() ? renderRail() : undefined}
+        rail={railElement}
+        animate={animateSidebar()}
         ariaLabel="Right Workbench Sidebar"
         tabScope="right-workbench"
         data-testid="right-workbench-sidebar"
@@ -263,7 +336,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
             <PaneHeader divider="subtle" class="gap-1 bg-transparent px-1.5">
               <Tabs
                 class="flex min-w-0 flex-1 items-stretch"
-                value={screenPrefs().activeTab}
+                value={renderedTab() ?? screenPrefs().activeTab}
                 onChange={(next) => {
                   const target = allowedTabs().find((tab) => tab.id === next);
                   if (target !== undefined) {
@@ -272,7 +345,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                 }}
               >
                 <TabsList class="h-full min-w-0 flex-nowrap items-end overflow-x-auto border-b-0 no-scrollbar">
-                  <For each={allowedTabs()}>
+                  <For each={renderedAllowedTabs()}>
                     {(tab) => {
                       const count = (): number => {
                         if (tab.id === 'diff') {
@@ -333,31 +406,38 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
             </PaneHeader>
 
             <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <Show when={screenPrefs().activeTab === 'diff'}>
+              <Show when={renderedTab() === 'diff'}>
                 <ScopedErrorBoundary
                   scope="sidebar:diff"
                   title="Diff inspector failed"
                   variant="panel"
                 >
-                  <DiffInspector
-                    diff={workbench.liveJob().jobDiff}
-                    repoPath={repo()}
-                    hasJob={workbench.liveJob().jobId !== null}
-                    defaultScope={workbench.liveJob().jobId !== null ? 'job' : 'working'}
-                    onFileCountChange={(n) => workbench.setChangedFileCount(n)}
-                    onOpenFile={local.onOpenFile}
-                    onRevealInExplorer={local.onRevealInExplorer}
-                    onOpenInEditor={local.onOpenInEditor}
-                    onToggleFullscreen={local.onToggleFullscreenDiff}
-                    class="min-h-0 flex-1"
-                  />
+                  <Show
+                    when={diffMountReady()}
+                    fallback={<div class={PANEL_FALLBACK}>Loading diff…</div>}
+                  >
+                    <Suspense fallback={<div class={PANEL_FALLBACK}>Loading diff…</div>}>
+                      <LazyDiffInspector
+                        diff={workbench.liveJob().jobDiff}
+                        repoPath={repo()}
+                        hasJob={workbench.liveJob().jobId !== null}
+                        defaultScope={workbench.liveJob().jobId !== null ? 'job' : 'working'}
+                        onFileCountChange={(n) => workbench.setChangedFileCount(n)}
+                        onOpenFile={local.onOpenFile}
+                        onRevealInExplorer={local.onRevealInExplorer}
+                        onOpenInEditor={local.onOpenInEditor}
+                        onToggleFullscreen={local.onToggleFullscreenDiff}
+                        class="min-h-0 flex-1"
+                      />
+                    </Suspense>
+                  </Show>
                 </ScopedErrorBoundary>
               </Show>
 
               <Show
                 when={
                   ctx.mounted &&
-                  screenPrefs().activeTab === 'terminal' &&
+                  renderedTab() === 'terminal' &&
                   (terminal.dock().placement ?? 'bottom') === 'right'
                 }
               >
@@ -366,43 +446,49 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                   title="Sidebar terminal failed"
                   variant="panel"
                 >
-                  <TerminalSurfaceArea
-                    repoPath={local.repoPath}
-                    compact
-                    placement="right"
-                    onTogglePlacement={handleDockTerminalBottom}
-                    onOpenFile={local.onOpenFile}
-                  />
+                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading terminal…</div>}>
+                    <LazyTerminalSurfaceArea
+                      repoPath={local.repoPath}
+                      compact
+                      placement="right"
+                      onTogglePlacement={handleDockTerminalBottom}
+                      onOpenFile={local.onOpenFile}
+                    />
+                  </Suspense>
                 </ScopedErrorBoundary>
               </Show>
 
-              <Show when={screenPrefs().activeTab === 'files'}>
+              <Show when={renderedTab() === 'files'}>
                 <ScopedErrorBoundary
                   scope="sidebar:files"
                   title="Files panel failed"
                   variant="panel"
                 >
-                  <WorkbenchFilesPanel
-                    repoPath={local.repoPath}
-                    onOpenFile={local.onOpenFile}
-                    onRevealInExplorer={local.onRevealInExplorer}
-                    onOpenInEditor={local.onOpenInEditor}
-                  />
+                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading files…</div>}>
+                    <LazyWorkbenchFilesPanel
+                      repoPath={local.repoPath}
+                      onOpenFile={local.onOpenFile}
+                      onRevealInExplorer={local.onRevealInExplorer}
+                      onOpenInEditor={local.onOpenInEditor}
+                    />
+                  </Suspense>
                 </ScopedErrorBoundary>
               </Show>
 
-              <Show when={screenPrefs().activeTab === 'checks'}>
+              <Show when={renderedTab() === 'checks'}>
                 <ScopedErrorBoundary
                   scope="sidebar:checks"
                   title="Checks panel failed"
                   variant="panel"
                 >
-                  <WorkbenchChecksPanel
-                    repoPath={local.repoPath}
-                    onRunInTerminal={handleRunInTerminal}
-                    onOpenDiffReview={local.onToggleFullscreenDiff}
-                    onOpenTab={(tab) => workbench.openTabForScreen(local.screen, tab)}
-                  />
+                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading checks…</div>}>
+                    <LazyWorkbenchChecksPanel
+                      repoPath={local.repoPath}
+                      onRunInTerminal={handleRunInTerminal}
+                      onOpenDiffReview={local.onToggleFullscreenDiff}
+                      onOpenTab={(tab) => workbench.openTabForScreen(local.screen, tab)}
+                    />
+                  </Suspense>
                 </ScopedErrorBoundary>
               </Show>
             </div>

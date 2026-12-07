@@ -10,7 +10,10 @@ import { McpAppResourceBlock } from '../markdown/mcp-app-resource-block';
 import { useAppContext } from '../../context/app-context';
 import { createSmoothScrollController } from './smooth-auto-scroll';
 import type { StreamStepGroup, StreamWorkStep } from './stream-coalescer';
-import { isBarePlaceholderStep } from './stream-coalescer/group-summary';
+import {
+  isBarePlaceholderStep,
+  isLoneStepTitledLikeHeader,
+} from './stream-coalescer/group-summary';
 import { InlineEditStepView } from './inline-edit-step';
 import { InlineExecStepView } from './inline-exec-step';
 import { InlineReadSearchStepView } from './inline-read-search-step';
@@ -180,14 +183,12 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
   };
 
   const rendersFlatHeader = (): boolean =>
-    (isSingleTool() && !singleToolHasBody()) || allStepsAreBarePlaceholders();
+    (isSingleTool() && !singleToolHasBody()) ||
+    allStepsAreBarePlaceholders() ||
+    isLoneStepTitledLikeHeader(singleStep(), headerTitle());
 
-  const autoOpen = (): boolean => {
-    if (props.group.running || props.group.hasError) {
-      return true;
-    }
-    return false;
-  };
+  // Running groups stay collapsed; only a failed group opens by itself.
+  const autoOpen = (): boolean => props.group.hasError;
 
   const isOpen = (): boolean => {
     if (props.forceOpen === true) {

@@ -52,3 +52,34 @@ describe('themed collapsible primitives', () => {
     }
   });
 });
+
+describe('collapsible prop forwarding', () => {
+  test('root, trigger and content forward aria-label and data-testid to the DOM', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CollapsibleRoot defaultOpen data-testid="root-node" aria-label="Root region">
+          <CollapsibleTrigger data-testid="trigger-node" aria-label="Toggle region">
+            Details
+          </CollapsibleTrigger>
+          <CollapsibleContent data-testid="content-node" aria-labelledby="content-label">
+            Body
+          </CollapsibleContent>
+        </CollapsibleRoot>
+      ),
+      host,
+    );
+    try {
+      const root = host.querySelector('[data-testid="root-node"]');
+      const trigger = host.querySelector('[data-testid="trigger-node"]');
+      const content = host.querySelector('[data-testid="content-node"]');
+      expect(root?.getAttribute('aria-label')).toBe('Root region');
+      expect(trigger?.getAttribute('aria-label')).toBe('Toggle region');
+      expect(content?.getAttribute('aria-labelledby')).toBe('content-label');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});

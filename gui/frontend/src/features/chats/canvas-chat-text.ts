@@ -84,7 +84,12 @@ export function toStreamEvents(
     if (mapped.kind === 'thinking' && mapped.body.trim() === '') {
       continue;
     }
-    const stamped: AgentStreamEvent = { ...mapped, role, timestamp, messageId };
+    const stamped: AgentStreamEvent = {
+      ...mapped,
+      role,
+      timestamp: mapped.timestamp ?? timestamp,
+      messageId,
+    };
     if (stamped.kind === 'text') {
       hasActivityText = true;
     }
@@ -126,7 +131,7 @@ export function toStreamEvents(
       }
       const mapped = patchToStreamEvent(patch, `hist-${message.id}-patch-${i}`);
       if (mapped !== null) {
-        out.push({ ...mapped, role, timestamp, messageId });
+        out.push({ ...mapped, role, timestamp: mapped.timestamp ?? timestamp, messageId });
       }
     }
   }

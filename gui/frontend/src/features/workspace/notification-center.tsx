@@ -122,6 +122,10 @@ export function NotificationCenter(): JSX.Element {
 
   const openNotificationTarget = (item: NotificationItem): void => {
     setOpen(false);
+    if (item.kind === 'quota') {
+      actions.openSettings('usage');
+      return;
+    }
     navigateToNotificationTarget(item, {
       getCurrentRepo: () => state.currentRepo,
       setCurrentRepo: (repoPath) => actions.setCurrentRepo(repoPath),
@@ -277,10 +281,21 @@ export function NotificationCenter(): JSX.Element {
                       class="h-auto min-w-0 flex-1 items-start gap-2 px-0 py-0 text-left hover:bg-transparent"
                     >
                       <span class="mt-1.5 flex shrink-0 items-center">
-                        <StatusDot
-                          tone={tone()}
-                          pulse={item.kind === 'inputRequired' && !item.resolved}
-                        />
+                        <Show
+                          when={item.kind !== 'quota'}
+                          fallback={
+                            <span
+                              class="i-mdi-gauge size-3.5 text-warning"
+                              aria-hidden="true"
+                              data-testid="notification-quota-icon"
+                            />
+                          }
+                        >
+                          <StatusDot
+                            tone={tone()}
+                            pulse={item.kind === 'inputRequired' && !item.resolved}
+                          />
+                        </Show>
                       </span>
                       <span class="min-w-0 flex-1">
                         <span class="flex items-center justify-between gap-2">

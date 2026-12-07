@@ -1,9 +1,16 @@
-import { For, type JSX } from 'solid-js';
+import { createMemo, For, type JSX } from 'solid-js';
 import { cn } from '../../lib/utils';
-import { tokenizeMentions } from './composer-mention-tokens';
+import { type MdKind, tokenizeDraft } from './composer-draft-tokens';
+
+const ZERO_WIDTH_SPACE = '\u200B';
+
+function markdownAttribute(kinds: ReadonlySet<MdKind>): string | undefined {
+  return kinds.size === 0 ? undefined : [...kinds].join(' ');
+}
 
 /**
- * Read-only mirror of a composer draft that colours mentions inline.
+ * Read-only mirror of a composer draft that colours mentions and inline
+ * markdown markers inline.
  *
  * It must sit directly behind a `<textarea>` that uses `text-transparent
  * caret-fg` (so only the mirror's glyphs show), with identical font, line
@@ -12,13 +19,16 @@ import { tokenizeMentions } from './composer-mention-tokens';
  * `scrollTop` mirrors the textarea's scroll offset so the layers stay aligned
  * when the draft overflows.
  */
-export function ComposerMentionHighlight(props: {
+export function ComposerDraftHighlight(props: {
   readonly draft: string;
   readonly knownPaths?: ReadonlySet<string>;
   readonly scrollTop: number;
+  readonly markdown?: boolean;
   readonly class?: string;
 }): JSX.Element {
-  const tokens = () => tokenizeMentions(props.draft, props.knownPaths);
+  const spans = createMemo(() =>
+    tokenizeDraft(props.draft, props.knownPaths, { markdown: props.markdown ?? true }),
+  );
   return (
     <div
       aria-hidden="true"
@@ -29,18 +39,22 @@ export function ComposerMentionHighlight(props: {
       )}
     >
       <div style={{ transform: `translateY(-${props.scrollTop}px)` }}>
-        <For each={tokens()}>
-          {(token) =>
-            token.kind === null ? (
-              <span>{token.text}</span>
+        <For each={spans()}>
+          {(span) =>
+            span.mention === null ? (
+              <span data-md={markdownAttribute(span.md)}>{span.text}</span>
             ) : (
-              <mark class="composer-mention" data-kind={token.kind}>
-                {token.text}
+              <mark
+                class="composer-mention"
+                data-kind={span.mention}
+                data-md={markdownAttribute(span.md)}
+              >
+                {span.text}
               </mark>
             )
           }
         </For>
-        {'​'}
+        {ZERO_WIDTH_SPACE}
       </div>
     </div>
   );

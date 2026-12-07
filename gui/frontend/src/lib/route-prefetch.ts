@@ -202,12 +202,41 @@ const IDLE_PREFETCH_ORDER: readonly Screen[] = [
   'flows',
   'memory',
   'overview',
-  'lookup',
   'settings',
 ];
 
+const IDLE_STEP_GAP_MS = 120;
+const IDLE_MIN_TIME_REMAINING_MS = 8;
+const IDLE_TIMEOUT_MS = 2000;
+const IDLE_RESUME_SLACK_MS = 50;
+
+let pausedUntil = 0;
+
+interface IdleDeadlineLike {
+  readonly didTimeout: boolean;
+  readonly timeRemaining: () => number;
+}
+
+interface IdleCapableWindow {
+  readonly requestIdleCallback?: (
+    cb: (deadline: IdleDeadlineLike) => void,
+    opts?: { readonly timeout: number },
+  ) => number;
+  readonly cancelIdleCallback?: (handle: number) => void;
+}
+
 /**
- * Schedules background data warmup for adjacent routes after initial board sync settles.
+ * Defers idle prefetch steps for `ms` so background warmup never contends with a
+ * route transition that is still settling.
+ */
+export function pauseIdlePrefetch(ms = 400): void {
+  pausedUntil = Date.now() + ms;
+}
+
+/**
+ * Schedules background warmup for adjacent routes after initial board sync settles.
+ * One route per idle slice, module chunk before its data queries, `lookup` never
+ * warmed automatically (Sigma/Graphology warmup belongs to hover or visit).
  */
 export function scheduleIdleRoutePrefetch(
   activeScreen: Screen,
@@ -222,49 +251,85 @@ export function scheduleIdleRoutePrefetch(
   let timer: number | undefined;
   let idleHandle: number | undefined;
 
-  const win = window as Window & {
-    readonly requestIdleCallback?: (cb: () => void, opts?: { readonly timeout: number }) => number;
-    readonly cancelIdleCallback?: (handle: number) => void;
+  const win = window as Window & IdleCapableWindow;
+
+  const clearHandles = (): void => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
+    }
+    if (idleHandle !== undefined) {
+      win.cancelIdleCallback?.(idleHandle);
+      idleHandle = undefined;
+    }
   };
 
-  const step = (): void => {
+  const step = (target: Screen): void => {
+    void preloadScreenModule(target).then(() => {
+      if (cancelled) {
+        return;
+      }
+      const ctx = getCtx();
+      if (shouldSkipPrefetch(target, ctx)) {
+        return;
+      }
+      prefetchScreenData(target, ctx);
+    });
+  };
+
+  const runNextStep = (): void => {
     if (cancelled || idx >= targets.length) {
       return;
     }
     const target = targets[idx];
     idx += 1;
-    if (target !== undefined) {
-      prefetchScreen(target, getCtx());
+    if (target === undefined) {
+      return;
     }
-    if (!cancelled && idx < targets.length) {
-      timer = window.setTimeout(scheduleNext, 40);
+    step(target);
+    if (idx < targets.length) {
+      timer = window.setTimeout(scheduleNext, IDLE_STEP_GAP_MS);
     }
   };
 
-  const scheduleNext = (): void => {
+  function runIdleStep(deadline?: IdleDeadlineLike): void {
+    idleHandle = undefined;
     if (cancelled) {
       return;
     }
-    if (typeof win.requestIdleCallback === 'function') {
-      idleHandle = win.requestIdleCallback(step, { timeout: 250 });
+    const remaining = typeof deadline?.timeRemaining === 'function' ? deadline.timeRemaining() : 0;
+    if (remaining < IDLE_MIN_TIME_REMAINING_MS) {
+      scheduleNext();
       return;
     }
-    timer = window.setTimeout(step, 40);
-  };
+    runNextStep();
+  }
 
-  timer = window.setTimeout(scheduleNext, 120);
+  function scheduleNext(): void {
+    if (cancelled) {
+      return;
+    }
+    const now = Date.now();
+    if (now < pausedUntil) {
+      timer = window.setTimeout(scheduleNext, pausedUntil - now + IDLE_RESUME_SLACK_MS);
+      return;
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      idleHandle = win.requestIdleCallback(runIdleStep, { timeout: IDLE_TIMEOUT_MS });
+      return;
+    }
+    timer = window.setTimeout(runNextStep, IDLE_STEP_GAP_MS);
+  }
+
+  timer = window.setTimeout(scheduleNext, IDLE_STEP_GAP_MS);
 
   return () => {
     cancelled = true;
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-    }
-    if (idleHandle !== undefined) {
-      win.cancelIdleCallback?.(idleHandle);
-    }
+    clearHandles();
   };
 }
 
 export function resetRoutePrefetchForTest(): void {
   recentPrefetchAt.clear();
+  pausedUntil = 0;
 }

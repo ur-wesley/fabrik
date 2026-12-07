@@ -1,7 +1,12 @@
 import { For, type JSX } from 'solid-js';
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { cn } from '../../lib/utils';
-import { providerIconClass, providerShortLabel, type ModelPickerOption } from './model-picker-data';
+import {
+  providerIconClass,
+  providerIconColorClass,
+  providerShortLabel,
+  type ModelPickerOption,
+} from './model-picker-data';
 
 export type ModelPickerRailTab = 'favorites' | 'provider';
 
@@ -9,10 +14,13 @@ export type ModelPickerRailTab = 'favorites' | 'provider';
 const FAVORITES_TAB_VALUE = '__model-picker-favorites__';
 
 const RAIL_LIST_CLASS =
-  'flex w-10 shrink-0 flex-col items-stretch gap-1 border-b-0 border-r border-line bg-panel/40 p-1';
+  'flex w-10 shrink-0 flex-col items-stretch gap-0 border-b-0 border-r border-line bg-panel/40 p-0';
+
+/** The tooltip wrapper is the flex item: it stretches border to border and overlaps the divider by 1px. */
+const RAIL_TIP_CLASS = 'flex -mr-px';
 
 const RAIL_TRIGGER_CLASS =
-  'mb-0 h-8 w-full rounded-control border-b-0 border-l-2 border-transparent px-0 text-muted hover:bg-panel hover:text-fg data-[selected]:border-accent data-[selected]:bg-field data-[selected]:text-fg disabled:opacity-40';
+  'mb-0 h-9 w-full rounded-none border-b-0 border-r-2 border-transparent px-0 text-muted opacity-60 hover:bg-panel hover:text-fg hover:opacity-100 data-[selected]:border-accent data-[selected]:bg-field data-[selected]:text-fg data-[selected]:opacity-100 disabled:opacity-30';
 
 export interface ModelPickerProviderTabsProps {
   readonly railTab: ModelPickerRailTab;
@@ -62,9 +70,10 @@ export function ModelPickerProviderTabs(props: ModelPickerProviderTabsProps): JS
           value={FAVORITES_TAB_VALUE}
           title="Favorites"
           tipPlacement="right"
+          tipTriggerClass={RAIL_TIP_CLASS}
           class={RAIL_TRIGGER_CLASS}
         >
-          <span class="i-mdi-star size-4" aria-hidden="true" />
+          <span class="i-mdi-star size-4 text-warning" aria-hidden="true" />
           <span class="sr-only">Favorites</span>
         </TabsTrigger>
         <For each={props.providerOptions}>
@@ -78,9 +87,17 @@ export function ModelPickerProviderTabs(props: ModelPickerProviderTabsProps): JS
                   : opt.label
               }
               tipPlacement="right"
+              tipTriggerClass={RAIL_TIP_CLASS}
               class={RAIL_TRIGGER_CLASS}
             >
-              <span class={cn(providerIconClass(opt.value), 'size-4')} aria-hidden="true" />
+              <span
+                class={cn(
+                  providerIconClass(opt.value),
+                  providerIconColorClass(opt.value),
+                  'size-4',
+                )}
+                aria-hidden="true"
+              />
               <span class="sr-only">{opt.label}</span>
             </TabsTrigger>
           )}

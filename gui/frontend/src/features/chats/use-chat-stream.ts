@@ -1,5 +1,5 @@
 /* oxlint-disable eslint/max-lines -- Stream orchestrator owns session startup, history, live patches and queue handoffs in one lifecycle. */
-import { createEffect, onCleanup, onMount } from 'solid-js';
+import { createEffect, onCleanup, onMount, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { subscribeCanvasChatSession } from '../../ai/client';
 import { api } from '../../lib/api';
@@ -24,6 +24,7 @@ import {
   makeInlineErrorEvent,
   mergeOptimisticUserEvents,
   replayAndDrainActiveTurn,
+  reportBoardMutation,
   showRejectedSend,
   type BufferedLivePatch,
 } from './chat-stream-helpers';
@@ -49,6 +50,12 @@ export function useChatStream(opts: UseChatStreamOptions) {
   let pendingLoadLiveBuffer: BufferedLivePatch[] = [];
   // Queues a message typed while a turn runs; it owns the double-Enter guard and the composer bookkeeping.
   const queueWhileTurnRuns = createComposerQueueing(state, opts.onQueueWhileSending);
+
+  // A hidden ChatsView stays mounted: config and resync events are recorded, not run,
+  // and flushed once when the screen comes back.
+  const isLiveScreen = (): boolean => (opts.screen?.() ?? 'chats') === 'chats';
+  let configDirtyWhileHidden = false;
+  let resyncDirtyWhileHidden = false;
 
   const loadHistory = async (id: string, options?: { readonly force?: boolean }): Promise<void> => {
     // Never touch the shared load state for a session the user is not looking at.
@@ -363,9 +370,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
   };
 
-  const handleConfigChanged = (event: Event): void => {
+  const applyConfigChanged = (detail: unknown): void => {
     void catalog.fetchDefaultsConfig();
-    const detail = event instanceof CustomEvent ? (event.detail as unknown) : null;
     if (Array.isArray(detail)) {
       catalog.applyDiscovery(detail as readonly CanvasACPDiscovery[]);
       void catalog.fetchModels(state.provider());
@@ -374,11 +380,23 @@ export function useChatStream(opts: UseChatStreamOptions) {
     void catalog.fetchDiscovery().then(() => catalog.fetchModels(state.provider()));
   };
 
+  const handleConfigChanged = (event: Event): void => {
+    if (!isLiveScreen()) {
+      configDirtyWhileHidden = true;
+      return;
+    }
+    applyConfigChanged(event instanceof CustomEvent ? event.detail : null);
+  };
+
   onMount(() => {
     void catalog.fetchDefaultsConfig();
     void catalog.fetchDiscovery().then(() => catalog.fetchModels(state.provider()));
     window.addEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, handleConfigChanged);
     const offResync = subscribeEnvResync(() => {
+      if (!isLiveScreen()) {
+        resyncDirtyWhileHidden = true;
+        return;
+      }
       const id = opts.sessionId();
       if (id !== null) void loadHistory(id);
     });
@@ -398,9 +416,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
           return;
         }
         live.ingestPatch(event, envelope.turn_id ?? '');
-        if (event.board_dirty === true || (event.op ?? '') !== '') {
-          opts.onBoardMutated()?.();
-        }
+        reportBoardMutation(event, () => opts.onBoardMutated()?.());
       },
       onDone: (data) => {
         guard.end(data.turn_id ?? '');
@@ -450,6 +466,9 @@ export function useChatStream(opts: UseChatStreamOptions) {
       },
     });
     const offPalette = onPaletteCommand((cmd) => {
+      if (!isLiveScreen()) {
+        return;
+      }
       if (cmd.type === 'chats-switch-model') {
         state.setModel(cmd.model);
       } else if (cmd.type === 'chats-switch-agent') {
@@ -467,10 +486,26 @@ export function useChatStream(opts: UseChatStreamOptions) {
     });
   });
 
+  // One catch-up pass when the screen comes back, so nothing a hidden pane recorded is lost.
+  createEffect(() => {
+    if (!isLiveScreen()) {
+      return;
+    }
+    if (resyncDirtyWhileHidden) {
+      resyncDirtyWhileHidden = false;
+      const id = untrack(opts.sessionId);
+      if (id !== null) void loadHistory(id);
+    }
+    if (configDirtyWhileHidden) {
+      configDirtyWhileHidden = false;
+      untrack(() => applyConfigChanged(null));
+    }
+  });
+
   createEffect(() => {
     const bid = opts.boardId();
     const prov = state.provider();
-    if (bid !== null && prov === 'opencode') {
+    if (bid !== null && prov === 'opencode' && isLiveScreen()) {
       void api.canvasChatWarmup(bid, prov);
     }
   });

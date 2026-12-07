@@ -64,6 +64,9 @@ function attentionIconClass(kind: NotificationKind): string {
   if (kind === 'error') {
     return 'i-mdi-alert-circle-outline';
   }
+  if (kind === 'quota') {
+    return 'i-mdi-gauge';
+  }
   return 'i-mdi-check-circle-outline';
 }
 

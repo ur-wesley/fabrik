@@ -1,6 +1,7 @@
 import { type JSX, Show, splitProps } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { forwardDivButtonKeyDown, isDraggableProp } from './button';
+import { DISABLED_ARIA_CLASS, DISABLED_CLASS, FOCUS_RING_CLASS } from './field-classes';
 
 export interface RowButtonProps extends Omit<JSX.HTMLAttributes<HTMLElement>, 'ref'> {
   readonly type?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['type'];
@@ -27,7 +28,8 @@ export function RowButton(props: RowButtonProps): JSX.Element {
   const sharedClass = (): string =>
     cn(
       'flex w-full items-center text-left rounded-control transition-fast hover:bg-fg/6',
-      btnAttrs.disabled === true && 'cursor-not-allowed opacity-45',
+      FOCUS_RING_CLASS,
+      DISABLED_CLASS,
       local.class,
     );
 
@@ -55,7 +57,7 @@ export function RowButton(props: RowButtonProps): JSX.Element {
         tabIndex={btnAttrs.disabled === true ? -1 : (others.tabIndex ?? 0)}
         aria-disabled={btnAttrs.disabled === true ? 'true' : undefined}
         draggable={btnAttrs.disabled !== true}
-        class={cn('select-none', sharedClass())}
+        class={cn('select-none', sharedClass(), DISABLED_ARIA_CLASS)}
         onClick={(e) => {
           if (btnAttrs.disabled === true) {
             e.preventDefault();

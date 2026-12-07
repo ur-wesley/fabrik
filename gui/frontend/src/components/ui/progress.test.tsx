@@ -39,6 +39,7 @@ describe('themed progress primitive', () => {
       expect(bar?.hasAttribute('aria-valuenow')).toBe(false);
       const fill = bar?.firstElementChild;
       expect(fill?.className.split(/\s+/)).toContain('animate-pulse');
+      expect(fill?.className.split(/\s+/)).toContain('motion-reduce:animate-none');
       expect(fill?.className.split(/\s+/)).toContain('bg-accent');
     } finally {
       dispose();

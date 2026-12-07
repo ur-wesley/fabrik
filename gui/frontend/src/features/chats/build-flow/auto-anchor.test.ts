@@ -140,7 +140,7 @@ describe('pickAutoAnchorRoot', () => {
     ).toBe('ct-next');
   });
 
-  it('returns null when only tasks were created', () => {
+  it('anchors to a standalone task card when it is the only created root-kind card', () => {
     expect(
       pickAutoAnchorRoot({
         sessionId: 'cas-1',
@@ -149,7 +149,7 @@ describe('pickAutoAnchorRoot', () => {
         sessionCreatedAt: null,
         wroteCanvas: true,
       }),
-    ).toBeNull();
+    ).toBe('ct-3ebcc422');
   });
 });
 
@@ -157,8 +157,35 @@ describe('threadWroteCanvas', () => {
   it('detects canvas writes under any provider naming', () => {
     expect(threadWroteCanvas([tool('mcp__fabrik__canvas_patch')])).toBe(true);
     expect(threadWroteCanvas([tool('fabrik_canvas_think')])).toBe(true);
+    expect(threadWroteCanvas([tool('mcp__fabrik__canvas_queue')])).toBe(true);
     expect(threadWroteCanvas([tool('mcp__fabrik__canvas_state')])).toBe(false);
     expect(threadWroteCanvas([])).toBe(false);
+  });
+
+  it('detects an OpenCode Code Mode execute that calls a canvas write tool', () => {
+    const execute: AgentStreamEvent = {
+      id: 'exec-1',
+      kind: 'tool_end',
+      tool: 'execute',
+      body: 'await tools.fabrik.canvas_patch({ thoughts: [] })',
+    };
+    expect(threadWroteCanvas([execute])).toBe(true);
+    const readOnly: AgentStreamEvent = {
+      id: 'exec-2',
+      kind: 'tool_end',
+      tool: 'execute',
+      body: 'await tools.fabrik.canvas_state({ board: "cb-1" })',
+    };
+    expect(threadWroteCanvas([readOnly])).toBe(false);
+  });
+
+  it('treats a board_dirty event as a canvas write', () => {
+    expect(
+      threadWroteCanvas([{ id: 'dirty-1', kind: 'board_dirty', body: '', board_dirty: true }]),
+    ).toBe(true);
+    expect(
+      threadWroteCanvas([{ id: 'dirty-2', kind: 'activity', body: '', board_dirty: true }]),
+    ).toBe(true);
   });
 });
 
@@ -181,5 +208,22 @@ describe('createdThoughtIds', () => {
       body: '{"applied":[{"id":"ct-new1","op":"create"}]}',
     };
     expect(createdThoughtIds([write])).toEqual(['ct-new1']);
+  });
+
+  it('reads ids from an OpenCode Code Mode execute that ran canvas_patch', () => {
+    const applied: AgentStreamEvent = {
+      id: 'exec-1',
+      kind: 'tool_end',
+      tool: 'execute',
+      body: '{"canvas_patch":true,"applied":[{"id":"ct-c0de1234","op":"create"}]}',
+    };
+    expect(createdThoughtIds([applied])).toEqual(['ct-c0de1234']);
+    const refs: AgentStreamEvent = {
+      id: 'exec-2',
+      kind: 'tool_end',
+      tool: 'execute',
+      body: 'canvas_patch created {"thought_id":"ct-c0de5678"}',
+    };
+    expect(createdThoughtIds([refs])).toEqual(['ct-c0de5678']);
   });
 });

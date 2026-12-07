@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, splitProps, untrack, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { z } from 'zod';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { ResizableSplitPane } from '../../components/layout';
 import { useAppContext } from '../../context/app-context';
@@ -10,16 +9,13 @@ import {
   splitPaneKey,
 } from '../../core/constants';
 import { api } from '../../lib/api';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from '../../lib/decision-machine';
 import { createAppHotkey } from '../../lib/hotkeys';
 import { cn } from '../../lib/utils';
 import type { CanvasChatMCPStatus } from '../../types/canvas';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
+import type { ContextTab } from './context-sidebar/chat-context-tabs';
+import type { DelegatedTask } from '../../types/canvas';
 import {
   applyToolsConfigOverride,
   type ChatLiveUsageSnapshot,
@@ -33,6 +29,7 @@ import {
   type ChatSidebarsState,
 } from './chat-sidebars';
 import { ChatThreadList } from './chat-thread-list';
+import { readPersistedEnvelope, writePersistedEnvelope } from './persisted-envelope';
 import { useChatsThreads } from './use-chats-threads';
 
 export interface ChatsViewProps {
@@ -43,15 +40,18 @@ export interface ChatsViewProps {
   readonly class?: string;
 }
 
-const CHAT_SIDEBARS_CONFIG: PersistenceConfig<'ready', ChatSidebarsState> = {
-  storageKey: STORAGE_CHAT_SIDEBARS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: z.object({
-    leftCollapsed: z.boolean(),
-    rightCollapsed: z.boolean(),
-  }),
-};
+/** Both the current envelope and the legacy flat payload land in `normalizeChatSidebars`. */
+function loadChatSidebars(): ChatSidebarsState | null {
+  const stored = readPersistedEnvelope(STORAGE_CHAT_SIDEBARS_KEY);
+  return normalizeChatSidebars(stored.found ? stored.context : stored.raw);
+}
+
+function saveChatSidebars(state: ChatSidebarsState): void {
+  writePersistedEnvelope(STORAGE_CHAT_SIDEBARS_KEY, {
+    leftCollapsed: state.leftCollapsed,
+    rightCollapsed: state.rightCollapsed,
+  });
+}
 
 /**
  * Full-screen Chats workbench: thread list, ACP chat center pane, and mini-context sidebar.
@@ -66,11 +66,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     'class',
   ]);
 
-  const storedSidebars = loadZodPersistedOrLegacy<ChatSidebarsState | null>({
-    config: CHAT_SIDEBARS_CONFIG,
-    fallback: () => null,
-    parseLegacy: (raw) => normalizeChatSidebars(raw),
-  });
+  const storedSidebars = loadChatSidebars();
   const initialSidebars = resolveInitialChatSidebars(
     storedSidebars,
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -84,6 +80,12 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   const [activeStreaming, setActiveStreaming] = createSignal(false);
   const [activeLiveUsage, setActiveLiveUsage] = createSignal<ChatLiveUsageSnapshot | null>(null);
   const [activeLiveUsageSessionId, setActiveLiveUsageSessionId] = createSignal<string | null>(null);
+  // Chat right-workbench wiring (Wave 5B-2): cockpit strip / header shortcuts
+  // expand the right sidebar and activate the requested tab or delegate peer.
+  const [requestedTab, setRequestedTab] = createSignal<ContextTab | null>(null);
+  const [requestedTabNonce, setRequestedTabNonce] = createSignal(0);
+  const [inspectedDelegates, setInspectedDelegates] = createSignal<readonly DelegatedTask[]>([]);
+  const [activePeerTabId, setActivePeerTabId] = createSignal<string | null>(null);
   const [activeModels, setActiveModels] = createSignal<readonly ChatCenterModel[]>([]);
   const [draftToolsConfigJSON, setDraftToolsConfigJSON] = createSignal('{}');
   const [sessionMcpServers, setSessionMcpServers] = createSignal<readonly CanvasChatMCPStatus[]>(
@@ -104,7 +106,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   });
 
   createEffect(() => {
-    saveZodPersisted(CHAT_SIDEBARS_CONFIG, {
+    saveChatSidebars({
       leftCollapsed: leftCollapsed(),
       rightCollapsed: rightCollapsed(),
     });
@@ -115,6 +117,31 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
   };
   const handleToggleRightCollapsed = (): void => {
     setRightCollapsed((prev) => !prev);
+  };
+
+  const openWorkbenchTab = (tab: ContextTab): void => {
+    if (rightCollapsed()) {
+      setRightCollapsed(false);
+    }
+    setRequestedTab(tab);
+    setRequestedTabNonce((n) => n + 1);
+  };
+
+  const handleInspectDelegate = (task: DelegatedTask): void => {
+    setInspectedDelegates((prev) =>
+      prev.some((entry) => entry.id === task.id) ? prev : [...prev, task],
+    );
+    setActivePeerTabId(task.id);
+    if (rightCollapsed()) {
+      setRightCollapsed(false);
+    }
+  };
+
+  const handleClosePeerTab = (taskId: string): void => {
+    setInspectedDelegates((prev) => prev.filter((entry) => entry.id !== taskId));
+    if (activePeerTabId() === taskId) {
+      setActivePeerTabId(null);
+    }
   };
 
   const vm = useChatsThreads({
@@ -210,7 +237,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
         storageKey={splitPaneKey('chats')}
         defaultSizes={[20, 56, 24]}
         minSize={220}
-        minSizes={[200, 320, 220]}
+        minSizes={[200, 320, 240]}
         collapsedIndices={collapsedIndices()}
         class="min-h-0 flex-1 px-1.5 pb-1.5 pt-1"
       >
@@ -286,6 +313,10 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onJumpAnchorReady={(jump) => {
               jumpToChatAnchor = jump;
             }}
+            onWorkbenchTab={openWorkbenchTab}
+            onFocusMiniCanvas={() => openWorkbenchTab('canvas')}
+            onInspectDiff={() => openWorkbenchTab('diff')}
+            onInspectDelegate={handleInspectDelegate}
             onInsertMentionReady={(insert) => {
               insertMentionIntoComposer = insert;
             }}
@@ -316,9 +347,16 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onJumpToOutline={(anchorId) => jumpToChatAnchor?.(anchorId)}
             onInsertMention={(path) => insertMentionIntoComposer?.(path)}
             collapsed={rightCollapsed()}
+            active={() => state.screen === 'chats'}
             onToggleCollapse={handleToggleRightCollapsed}
             onSessionUpdated={vm.handleSessionUpdated}
             onSessionCompacted={() => void vm.fetchThreads()}
+            requestedTab={requestedTab()}
+            requestedTabNonce={requestedTabNonce()}
+            inspectedDelegates={inspectedDelegates()}
+            activePeerTabId={activePeerTabId()}
+            onSelectPeerTab={setActivePeerTabId}
+            onClosePeerTab={handleClosePeerTab}
           />
         </div>
       </ResizableSplitPane>

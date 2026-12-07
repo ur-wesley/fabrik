@@ -216,6 +216,11 @@ function liveHarness(sessionId: string, snapshot: () => unknown) {
       data: { session_id: sessionId, turn_id: turnId, index, event: text(reply) },
     });
   };
+  const raw = (turnId: string, index: number, event: unknown): void => {
+    handlers.get(CANVAS_EVENT_CHAT_PATCH)?.({
+      data: { session_id: sessionId, turn_id: turnId, index, event },
+    });
+  };
   const done = (turnId: string): void => {
     handlers.get(CANVAS_EVENT_CHAT_DONE)?.({
       data: { session_id: sessionId, turn_id: turnId, replies: [] },
@@ -234,7 +239,7 @@ function liveHarness(sessionId: string, snapshot: () => unknown) {
       .events()
       .map((ev) => ev.body ?? '')
       .join('\n');
-  return { h, patch, done, fail, resync, bodies };
+  return { h, patch, raw, done, fail, resync, bodies };
 }
 
 function countOf(haystack: string, word: string): number {
@@ -833,5 +838,41 @@ describe('useChatStream attachments in a new chat', () => {
     historySpy.mockClear();
     await h.stream.loadHistory('cas-flag-clear');
     expect(historySpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useChatStream board mutations refresh graph listeners', () => {
+  it('dispatches fabrik:graph-changed for a board_dirty live patch even without onBoardMutated', async () => {
+    const live = liveHarness('cas-graph-dirty', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    let changed = 0;
+    const onGraph = (): void => {
+      changed += 1;
+    };
+    window.addEventListener('fabrik:graph-changed', onGraph);
+    try {
+      live.raw(T1, 0, { kind: 'board_dirty', board_dirty: true });
+      await flushMicrotasks();
+      expect(changed).toBe(1);
+    } finally {
+      window.removeEventListener('fabrik:graph-changed', onGraph);
+    }
+  });
+
+  it('dispatches fabrik:graph-changed for a patch carrying an op', async () => {
+    const live = liveHarness('cas-graph-op', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    let changed = 0;
+    const onGraph = (): void => {
+      changed += 1;
+    };
+    window.addEventListener('fabrik:graph-changed', onGraph);
+    try {
+      live.raw(T1, 0, { kind: 'patch', op: 'create', payload: { kind: 'note' } });
+      await flushMicrotasks();
+      expect(changed).toBe(1);
+    } finally {
+      window.removeEventListener('fabrik:graph-changed', onGraph);
+    }
   });
 });

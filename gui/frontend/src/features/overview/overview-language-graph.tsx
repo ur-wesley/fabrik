@@ -29,6 +29,7 @@ export type LanguageScope = 'code' | 'all' | 'loc';
 export interface OverviewLanguageGraphProps {
   readonly overview: ProjectOverview | null | undefined;
   readonly loading?: boolean;
+  readonly class?: string;
 }
 
 interface BarSegment {
@@ -206,7 +207,7 @@ export function OverviewLanguageGraph(props: OverviewLanguageGraphProps): JSX.El
   );
 
   return (
-    <section class="flex flex-col gap-2.5 py-4" aria-label="Languages breakdown">
+    <section class={cn('flex flex-col gap-2.5 py-4', props.class)} aria-label="Languages breakdown">
       <div class="flex items-center justify-between gap-2">
         <SectionLabel as="h2">Languages</SectionLabel>
         <Show when={showScopeToggle()}>

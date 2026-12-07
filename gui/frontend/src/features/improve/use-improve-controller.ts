@@ -154,7 +154,7 @@ export function useImproveController(props: {
     const bid = boardId() ?? '';
     return {
       queryKey: fabrikKeys.canvas.improve(bid),
-      enabled: bid !== '',
+      enabled: bid !== '' && state.screen === 'improve',
       queryFn: () => queryImproveItems(boardId() ?? ''),
     };
   });
@@ -228,15 +228,16 @@ export function useImproveController(props: {
     }
   };
 
+  let resolveSeq = 0;
+
   const resolveBoard = async (): Promise<void> => {
     const explicit = props.boardId ?? state.canvas.boardId ?? null;
     if (explicit !== null && explicit !== '') return;
-    const resolved = await ensureProjectBoardForRepo(repo(), explicit);
-    if (resolved === null) {
-      setAutoBoardId(null);
-      return;
-    }
-    setAutoBoardId(resolved.boardId);
+    const seq = ++resolveSeq;
+    const currentRepo = repo();
+    const resolved = await ensureProjectBoardForRepo(currentRepo, explicit);
+    if (seq !== resolveSeq || repo() !== currentRepo) return;
+    setAutoBoardId(resolved === null ? null : resolved.boardId);
   };
 
   const handleOpenInGraph = (thoughtId: string): void => {
@@ -467,24 +468,28 @@ export function useImproveController(props: {
 
   const workbenchStore = useWorkbenchStore();
   let previousBoardKey = '';
+  let dirty = false;
 
   createEffect(() => {
-    const bid = boardId() ?? '';
+    const explicitBid = (props.boardId ?? state.canvas.boardId ?? '').trim();
     const r = repo();
-    const key = `${bid}::${r}`;
+    const visible = state.screen === 'improve';
+    const key = `${explicitBid}::${r}`;
     if (previousBoardKey !== '' && key !== previousBoardKey) {
       opMachine.send({ type: 'RESET' });
       setSelectedId(null);
       setFilter('all');
       setStatusFilter('open');
       setSearch('');
-      if ((props.boardId ?? '').trim() === '' && (state.canvas.boardId ?? '').trim() === '') {
-        setAutoBoardId(null);
-        void resolveBoard();
-      }
+      setAutoBoardId(null);
+      dirty = true;
     }
-    if (bid !== '' || r !== '') {
+    if (key !== '::') {
       previousBoardKey = key;
+    }
+    if (visible && dirty) {
+      dirty = false;
+      void resolveBoard();
     }
   });
 

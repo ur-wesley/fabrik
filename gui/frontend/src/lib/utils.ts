@@ -5,11 +5,14 @@ import { extendTailwindMerge } from 'tailwind-merge';
  * Custom @utility classes from src/index.css that tailwind-merge cannot know about.
  * Register them here so cn() resolves conflicts between them and built-in classes:
  * text styles belong to the font-size group (so `text-meta text-fg` keeps the color
- * class), and role radii belong to the rounded group.
+ * class), role radii belong to the rounded group, transition presets belong to the
+ * transition group, and motion-* recipes belong to the animate group.
  */
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
+      transition: ['transition-fast', 'transition-base'],
+      animate: ['motion-pop', 'motion-fade', 'motion-panel', 'motion-collapse'],
       'font-size': [
         'text-2xs',
         'text-body',

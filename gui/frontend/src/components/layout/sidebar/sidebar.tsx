@@ -214,6 +214,17 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const shouldRenderBody = (): boolean => local.keepMounted === true || presence.mounted();
   const isExpanded = (): boolean => presence.expandedVisual();
   const isBodyInert = (): boolean => !local.open || !isExpanded();
+  // Expose `mounted` and `phase` via getters so calling `local.children(renderCtx)` does
+  // not track those signals at the outer JSX insertion point and remount the entire subtree
+  // on every phase transition (`closed -> entering -> open -> closing -> closed`).
+  const renderCtx: SidebarRenderContext = {
+    get mounted() {
+      return presence.mounted();
+    },
+    get phase() {
+      return presence.phase();
+    },
+  };
 
   const renderHandle = (): JSX.Element => (
     <ResizableHandle
@@ -265,10 +276,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       >
         <Show when={handleBefore()}>{renderHandle()}</Show>
         <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {resolveChildren(local.children, {
-            mounted: presence.mounted(),
-            phase: presence.phase(),
-          })}
+          {resolveChildren(local.children, renderCtx)}
         </div>
         <Show when={handleAfter()}>{renderHandle()}</Show>
       </div>
@@ -318,10 +326,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             local.bodyClass,
           )}
         >
-          {resolveChildren(local.children, {
-            mounted: presence.mounted(),
-            phase: presence.phase(),
-          })}
+          {resolveChildren(local.children, renderCtx)}
         </div>
       </Show>
     </Dynamic>
@@ -431,10 +436,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         >
           <Show when={resizable() && local.side === 'right'}>{renderHandle()}</Show>
           <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {resolveChildren(local.children, {
-              mounted: presence.mounted(),
-              phase: presence.phase(),
-            })}
+            {resolveChildren(local.children, renderCtx)}
           </div>
           <Show when={resizable() && local.side === 'left'}>{renderHandle()}</Show>
         </GlassSurface>

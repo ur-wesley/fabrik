@@ -18,3 +18,26 @@ describe('cn custom @theme token merging', () => {
     expect(cn('text-meta', 'text-fg')).toBe('text-meta text-fg');
   });
 });
+
+describe('cn motion and transition token merging', () => {
+  test('a later transition utility replaces a preset transition token', () => {
+    expect(cn('transition-fast', 'transition-[width]')).toBe('transition-[width]');
+    expect(cn('transition-base', 'transition-fast')).toBe('transition-fast');
+  });
+
+  test('keeps unrelated classes next to transition presets', () => {
+    expect(cn('transition-fast', 'text-fg')).toBe('transition-fast text-fg');
+  });
+
+  test('motion-* recipes replace each other and standard animate-* utilities', () => {
+    expect(cn('motion-pop', 'motion-fade')).toBe('motion-fade');
+    expect(cn('animate-pulse', 'motion-collapse')).toBe('motion-collapse');
+    expect(cn('motion-panel', 'animate-spin')).toBe('animate-spin');
+  });
+
+  test('motion-* recipes coexist with unrelated classes', () => {
+    expect(cn('overflow-hidden motion-collapse', 'outline-hidden')).toBe(
+      'overflow-hidden motion-collapse outline-hidden',
+    );
+  });
+});

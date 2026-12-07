@@ -39,6 +39,7 @@ const AGENT_ROLES: Readonly<Record<CanvasChatAgentId, string>> = {
   discuss: 'Socratic tangent exploration & trade-offs',
   architect: 'System structure, contracts & risk review',
   dispatch: 'Task breakdown & queue execution prep',
+  build: 'Direct execution — edits files & runs commands per Access Mode',
 };
 
 export function PaletteSubpages(props: PaletteSubpagesProps): JSX.Element {

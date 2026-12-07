@@ -1,10 +1,12 @@
 import { Events } from '@wailsio/runtime';
+// Imported from the gui-state module directly: the `../lib/api` barrel drags in the mocks and
+// `@tanstack/solid-query` module graph before first render.
 import {
-  api,
   createDefaultUserSettings,
   GUI_EVENT_SETTINGS_CHANGED,
+  guiStateApi,
   type UserSettings,
-} from '../lib/api';
+} from '../lib/api/gui-state';
 import {
   applyEntryToSettings,
   parseUserSettingsPayload,
@@ -112,7 +114,7 @@ export async function flushGuiPersistence(): Promise<void> {
     const snapshot = structuredClone(currentSettings);
     tasks.push(
       (async () => {
-        await api.guiSaveSettings(snapshot);
+        await guiStateApi.guiSaveSettings(snapshot);
       })(),
     );
   }
@@ -121,7 +123,7 @@ export async function flushGuiPersistence(): Promise<void> {
     pendingUpserts.clear();
     tasks.push(
       (async () => {
-        await api.guiSetStateEntries(entries);
+        await guiStateApi.guiSetStateEntries(entries);
       })(),
     );
   }
@@ -130,7 +132,7 @@ export async function flushGuiPersistence(): Promise<void> {
     pendingDeletes.clear();
     tasks.push(
       (async () => {
-        await api.guiDeleteStateKeys(keys);
+        await guiStateApi.guiDeleteStateKeys(keys);
       })(),
     );
   }
@@ -180,7 +182,7 @@ function bindLifecycleHooks(): void {
 /** Hydrates settings.toml + SQLite gui_state before first render. */
 export async function hydrateGuiPersistence(): Promise<void> {
   bindLifecycleHooks();
-  const res = await api.guiBootstrap();
+  const res = await guiStateApi.guiBootstrap();
   if (res.isErr()) {
     hydrated = true;
     return;
@@ -193,7 +195,7 @@ export async function hydrateGuiPersistence(): Promise<void> {
   if (!boot.initialized) {
     const legacy = collectLegacyLocalStorage();
     if (legacy.settings !== null || Object.keys(legacy.stateEntries).length > 0) {
-      const imp = await api.guiImportLegacy({
+      const imp = await guiStateApi.guiImportLegacy({
         settings: legacy.settings ?? undefined,
         state_entries: legacy.stateEntries,
       });
@@ -226,6 +228,10 @@ export function readCachedString(key: string): string | null {
 }
 
 export function writeCachedString(key: string, value: string): void {
+  if (cache.get(key) === value) {
+    // Same value already cached: no dirty mark, no pending upsert, no 150ms flush timer.
+    return;
+  }
   cache.set(key, value);
   if (SETTINGS_KEYS.has(key)) {
     currentSettings = applyEntryToSettings(currentSettings, key, value);

@@ -64,12 +64,15 @@ export interface OverviewWikiReaderProps {
   readonly acp: ACPModelSelection;
   readonly onOpenFile?: (path: string) => void;
   readonly fullHeight?: boolean;
+  /** False while the wiki tab is mounted but hidden; a deferred load replays when it turns true. */
+  readonly active?: boolean;
 }
 
 // The wiki body: navigation, the page, the build panel and the Ask section. The header
 // (search, status, Generate) lives in the wiki subroute header and talks to this reader through wiki-ui-store.
 export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element {
-  const [local] = splitProps(props, ['repo', 'acp', 'onOpenFile', 'fullHeight']);
+  const [local] = splitProps(props, ['repo', 'acp', 'onOpenFile', 'fullHeight', 'active']);
+  const active = (): boolean => local.active !== false;
   const [activeSlug, setActiveSlug] = createSignal('index');
   const [activeAnchor, setActiveAnchor] = createSignal('');
   const [page, setPage] = createSignal<WikiPageContent | null>(null);
@@ -209,13 +212,35 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
     }
   };
 
+  // A repo switch while the tab is hidden only resets state; its page load waits for visibility.
+  let wikiDirty = false;
+
   createEffect(
     on(
       () => local.repo,
       () => {
         resetForRepo();
+        if (!untrack(active)) {
+          wikiDirty = true;
+          return;
+        }
+        wikiDirty = false;
         void loadWiki('index');
       },
+    ),
+  );
+
+  createEffect(
+    on(
+      active,
+      (isActive, wasActive) => {
+        if (!isActive || wasActive !== false || !wikiDirty) {
+          return;
+        }
+        wikiDirty = false;
+        void loadWiki('index');
+      },
+      { defer: true },
     ),
   );
 

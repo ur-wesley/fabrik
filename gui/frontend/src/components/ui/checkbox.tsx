@@ -44,6 +44,9 @@ export interface CheckboxProps {
   readonly value?: string;
   readonly title?: string;
   readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
+  readonly 'aria-describedby'?: string;
+  readonly 'data-testid'?: string;
   readonly size?: CheckboxSize;
   readonly shape?: CheckboxShape;
   readonly class?: string;
@@ -51,7 +54,8 @@ export interface CheckboxProps {
   readonly label?: JSX.Element;
   readonly description?: JSX.Element;
   readonly children?: JSX.Element;
-  readonly ref?: HTMLInputElement | ((el: HTMLInputElement) => void);
+  /** Callback ref to the native input. Same contract as Button/IconButton. */
+  readonly ref?: (el: HTMLInputElement) => void;
 }
 
 /**
@@ -72,6 +76,9 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
     'value',
     'title',
     'aria-label',
+    'aria-labelledby',
+    'aria-describedby',
+    'data-testid',
     'size',
     'shape',
     'class',
@@ -148,9 +155,7 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
         <input
           ref={(el) => {
             setInputEl(el);
-            if (typeof local.ref === 'function') {
-              local.ref(el);
-            }
+            local.ref?.(el);
           }}
           type="checkbox"
           id={inputId()}
@@ -160,23 +165,24 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
           disabled={local.disabled}
           required={local.required}
           aria-label={local['aria-label'] ?? local.title}
+          aria-labelledby={local['aria-labelledby']}
+          aria-describedby={local['aria-describedby']}
           aria-invalid={local.invalid}
+          data-testid={local['data-testid']}
           class="absolute inset-0 z-10 m-0 size-full cursor-pointer p-0 opacity-0 disabled:cursor-not-allowed"
           onChange={handleChange}
           onClick={(e) => local.onClick?.(e)}
         />
-        <Show when={isIndeterminate()}>
-          <span
-            class={cn('i-mdi-minus pointer-events-none font-semibold', SIZE_ICON[size()])}
-            aria-hidden="true"
-          />
-        </Show>
-        <Show when={!isIndeterminate() && isChecked()}>
-          <span
-            class={cn('i-mdi-check pointer-events-none font-semibold', SIZE_ICON[size()])}
-            aria-hidden="true"
-          />
-        </Show>
+        {/* Always mounted so the mark scales/fades on toggle instead of popping in. */}
+        <span
+          class={cn(
+            'pointer-events-none font-semibold transition-base',
+            isIndeterminate() ? 'i-mdi-minus' : 'i-mdi-check',
+            isActive() ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+            SIZE_ICON[size()],
+          )}
+          aria-hidden="true"
+        />
       </span>
       <Show
         when={
@@ -187,12 +193,10 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
       >
         <span class="pointer-events-none flex min-w-0 flex-col">
           <Show when={local.label !== undefined || local.children !== undefined}>
-            <span class="text-xs leading-snug font-medium text-fg">
-              {local.label ?? local.children}
-            </span>
+            <span class="text-body text-fg">{local.label ?? local.children}</span>
           </Show>
           <Show when={local.description !== undefined}>
-            <span class="text-xs leading-tight text-muted">{local.description}</span>
+            <span class="text-meta text-muted">{local.description}</span>
           </Show>
         </span>
       </Show>

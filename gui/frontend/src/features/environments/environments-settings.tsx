@@ -1,5 +1,5 @@
 import { messageOf } from '../../lib/error-message';
-import { For, Show, createSignal, onMount, type JSX } from 'solid-js';
+import { For, Show, createSignal, onMount, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { EnvironmentView } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { Badge } from '../../components/ui/badge';
@@ -143,8 +143,14 @@ function EnvironmentRow(props: EnvRowProps): JSX.Element {
   );
 }
 
+export interface EnvironmentsPaneProps {
+  /** False stops LAN/Tailscale discovery while another screen is shown. Defaults to true. */
+  readonly active?: boolean;
+}
+
 /** Settings → Environments: paired servers, the local engine, and adding a new pairing. */
-export function EnvironmentsPane(): JSX.Element {
+export function EnvironmentsPane(props: EnvironmentsPaneProps): JSX.Element {
+  const [local] = splitProps(props, ['active']);
   const store = useEnvironmentsStore();
   const [renameTarget, setRenameTarget] = createSignal<string | null>(null);
   const [renameDraft, setRenameDraft] = createSignal('');
@@ -229,7 +235,7 @@ export function EnvironmentsPane(): JSX.Element {
         </For>
       </SettingCard>
 
-      <DiscoveredList />
+      <DiscoveredList active={local.active !== false} />
 
       <GroupLabel>Add environment</GroupLabel>
       <SettingCard>

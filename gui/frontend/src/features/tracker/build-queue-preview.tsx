@@ -27,6 +27,7 @@ import {
   normalizeBuildSubagents,
   normalizeSubagentModels,
   orchestrationWarnings,
+  qualifiedProviderModelOptions,
   shortOrchestratorLabel,
   type BuildOrchestratorId,
   type BuildSubagentId,
@@ -165,6 +166,10 @@ export function BuildQueuePreview(props: BuildQueuePreviewProps): JSX.Element {
   const modelOptions = (): readonly ModelPickerOption[] =>
     props.modelsForProvider(activeProvider());
 
+  const subagentModelOptions = createMemo(() =>
+    qualifiedProviderModelOptions(props.providerOptions, props.modelsForProvider),
+  );
+
   const handleProviderChange = (nextProvider: string): void => {
     const list = props.modelsForProvider(nextProvider);
     const firstModel = list[0]?.value ?? '';
@@ -253,7 +258,8 @@ export function BuildQueuePreview(props: BuildQueuePreviewProps): JSX.Element {
               allowedSubagents={activeSubagents()}
               subagentModels={activeSubagentModels()}
               fastSubagentModel={preview()?.fast_subagent_model ?? ''}
-              modelOptions={modelOptions()}
+              modelOptions={subagentModelOptions()}
+              parentProvider={activeProvider()}
               onChange={handleOrchestrationChange}
               disabled={props.busy}
               placement="bottom"

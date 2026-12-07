@@ -1,10 +1,6 @@
-import type { JSX } from 'solid-js';
+import { Show, Suspense, lazy, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
-import { DiffReviewPanel } from '../../components/diff-inspector/diff-fullscreen-dialog';
-import {
-  RollupPreviewPanel,
-  type RollupTranscriptEntry,
-} from '../../components/graph/rollup-preview-modal';
+import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import type { NewRootForm } from '../../schemas/forms';
 import type {
   CanvasACPSession,
@@ -17,9 +13,27 @@ import {
   type CanvasChatTab,
   type CanvasSidePanelTabId,
 } from './canvas-chat-tabs';
-import { CanvasSidePanel } from './canvas-side-panel';
-import { NewRootPanel } from './new-root-dialog';
 import type { WorldPos } from './node-geometry-store';
+
+// Every overlay here is heavy and closed most of the time: `ghostty-web` and the chat pane
+// ride with CanvasSidePanel, `@pierre/diffs` with the diff panel, `@tanstack/solid-form`
+// with the root and rollup forms. None of them belong in the `/graph` shell chunk.
+const LazyCanvasSidePanel = lazy(() =>
+  import('./canvas-side-panel').then((m) => ({ default: m.CanvasSidePanel })),
+);
+const LazyNewRootPanel = lazy(() =>
+  import('./new-root-dialog').then((m) => ({ default: m.NewRootPanel })),
+);
+const LazyRollupPreviewPanel = lazy(() =>
+  import('../../components/graph/rollup-preview-modal').then((m) => ({
+    default: m.RollupPreviewPanel,
+  })),
+);
+const LazyDiffReviewPanel = lazy(() =>
+  import('../../components/diff-inspector/diff-fullscreen-dialog').then((m) => ({
+    default: m.DiffReviewPanel,
+  })),
+);
 
 export interface GraphSideOverlaysProps {
   readonly boardId: string;
@@ -107,104 +121,122 @@ export interface GraphSideOverlaysProps {
 export function GraphSideOverlays(props: GraphSideOverlaysProps): JSX.Element {
   return (
     <>
-      <CanvasSidePanel
-        boardId={props.boardId}
-        repoPath={props.repoPath}
-        selectedThought={props.selectedThought}
-        thoughtsById={props.thoughtsById}
-        edges={props.edges}
-        sessions={props.sessions}
-        selectedJobs={props.selectedJobs}
-        chatTabs={props.chatTabs}
-        activeTabId={props.activeTabId}
-        splitOpen={props.splitOpen}
-        hasChildren={props.hasChildren}
-        foldedCount={props.foldedCount}
-        isFolded={props.foldedCount > 0}
-        onSelectTab={(tabId) => {
-          props.onSetActiveTab(tabId);
-          savePersistedChatTabs(props.boardId, props.chatTabs, tabId);
-        }}
-        onCloseTab={props.onCloseTab}
-        onReopenTab={props.onReopenTab}
-        onNewBoardChat={() => {
-          if (props.selectedThought !== null) {
-            props.onOpenChatForThoughts([props.selectedThought.id], { sessionId: null });
-          } else {
-            props.onOpenBoardChat();
-          }
-        }}
-        onOpenChatForThought={(thoughtId, opts) => props.onOpenChatForThoughts([thoughtId], opts)}
-        onSessionCreated={props.onSessionCreated}
-        onAutoTitle={props.onAutoTitle}
-        onPopOutChat={props.onPopOutChat}
-        onSplitOpenChange={props.onSplitOpenChange}
-        onCloseNode={() => props.onSelectSingle(null)}
-        onCloseAll={() => {
-          props.onSelectSingle(null);
-          props.onSetChatTabs([]);
-          props.onSetActiveTab('node');
-          savePersistedChatTabs(props.boardId, [], 'node');
-        }}
-        onSelectThought={(id) => props.onSelectSingle(id)}
-        onSpinDiscuss={(id) => props.onSpawnChild(id, 'discuss')}
-        onConvertKind={props.onConvertKind}
-        onMaterialize={props.onMaterialize}
-        onEnqueue={props.onEnqueue}
-        onVerify={props.onVerify}
-        onInspectDiff={(job) => props.onInspectDiff(job)}
-        onAddFollowUp={(id) => props.onSpawnChild(id, 'task')}
-        onDebugFailed={props.onDebugFailed}
-        onToggleFold={props.onToggleFold}
-        onArchive={props.onArchive}
-        onOpenJob={props.onOpenJob}
-        onOpenIssue={props.onOpenIssue}
-        onOpenGantt={props.onOpenGantt}
-        onDeleteThought={props.onDeleteThought}
-        onUpdateThought={props.onUpdateThought}
-        onDeleteEdge={props.onDeleteEdge}
-        onBoardMutated={props.onBoardMutated}
-        onAfterTaskSplit={props.onAfterTaskSplit}
-      />
-      <NewRootPanel
-        open={props.rootOpen}
-        defaultKind={props.newRootKind}
-        onCancel={props.onCancelRoot}
-        onCreate={(title, body, kind) => {
-          const at = props.newRootPos ?? {
-            x: -props.pan.x / props.zoom + 120,
-            y: -props.pan.y / props.zoom + 120,
-          };
-          props.onCreateRoot(title, body, at, kind);
-        }}
-      />
-      <RollupPreviewPanel
-        open={props.rollupId !== null}
-        onOpenChange={(open: boolean) => {
-          if (!open) {
-            props.onRollupClose();
-          }
-        }}
-        transcript={props.rollupTranscript}
-        outcome={props.rollupText}
-        onOutcomeChange={props.onRollupTextChange}
-        saveToMemory={props.rollupMemory}
-        onSaveToMemoryChange={props.onRollupMemoryChange}
-        isRollingUp={props.rolling}
-        onRollup={props.onSubmitRollup}
-      />
-      <DiffReviewPanel
-        open={props.diffJob !== null}
-        onOpenChange={(open: boolean) => {
-          if (!open) {
-            props.onInspectDiff(null);
-          }
-        }}
-        title={props.diffJob?.title || `Diff · ${props.diffJob?.id ?? ''}`}
-        diff={props.diffJob?.diff_text ?? ''}
-        repoPath={props.repoPath}
-        hasJob={props.diffJob !== null}
-      />
+      <Show when={props.selectedThought !== null || props.chatTabs.length > 0}>
+        <Suspense>
+          <LazyCanvasSidePanel
+            boardId={props.boardId}
+            repoPath={props.repoPath}
+            selectedThought={props.selectedThought}
+            thoughtsById={props.thoughtsById}
+            edges={props.edges}
+            sessions={props.sessions}
+            selectedJobs={props.selectedJobs}
+            chatTabs={props.chatTabs}
+            activeTabId={props.activeTabId}
+            splitOpen={props.splitOpen}
+            hasChildren={props.hasChildren}
+            foldedCount={props.foldedCount}
+            isFolded={props.foldedCount > 0}
+            onSelectTab={(tabId) => {
+              props.onSetActiveTab(tabId);
+              savePersistedChatTabs(props.boardId, props.chatTabs, tabId);
+            }}
+            onCloseTab={props.onCloseTab}
+            onReopenTab={props.onReopenTab}
+            onNewBoardChat={() => {
+              if (props.selectedThought !== null) {
+                props.onOpenChatForThoughts([props.selectedThought.id], { sessionId: null });
+              } else {
+                props.onOpenBoardChat();
+              }
+            }}
+            onOpenChatForThought={(thoughtId, opts) =>
+              props.onOpenChatForThoughts([thoughtId], opts)
+            }
+            onSessionCreated={props.onSessionCreated}
+            onAutoTitle={props.onAutoTitle}
+            onPopOutChat={props.onPopOutChat}
+            onSplitOpenChange={props.onSplitOpenChange}
+            onCloseNode={() => props.onSelectSingle(null)}
+            onCloseAll={() => {
+              props.onSelectSingle(null);
+              props.onSetChatTabs([]);
+              props.onSetActiveTab('node');
+              savePersistedChatTabs(props.boardId, [], 'node');
+            }}
+            onSelectThought={(id) => props.onSelectSingle(id)}
+            onSpinDiscuss={(id) => props.onSpawnChild(id, 'discuss')}
+            onConvertKind={props.onConvertKind}
+            onMaterialize={props.onMaterialize}
+            onEnqueue={props.onEnqueue}
+            onVerify={props.onVerify}
+            onInspectDiff={(job) => props.onInspectDiff(job)}
+            onAddFollowUp={(id) => props.onSpawnChild(id, 'task')}
+            onDebugFailed={props.onDebugFailed}
+            onToggleFold={props.onToggleFold}
+            onArchive={props.onArchive}
+            onOpenJob={props.onOpenJob}
+            onOpenIssue={props.onOpenIssue}
+            onOpenGantt={props.onOpenGantt}
+            onDeleteThought={props.onDeleteThought}
+            onUpdateThought={props.onUpdateThought}
+            onDeleteEdge={props.onDeleteEdge}
+            onBoardMutated={props.onBoardMutated}
+            onAfterTaskSplit={props.onAfterTaskSplit}
+          />
+        </Suspense>
+      </Show>
+      <Show when={props.rootOpen}>
+        <Suspense>
+          <LazyNewRootPanel
+            open={true}
+            defaultKind={props.newRootKind}
+            onCancel={props.onCancelRoot}
+            onCreate={(title, body, kind) => {
+              const at = props.newRootPos ?? {
+                x: -props.pan.x / props.zoom + 120,
+                y: -props.pan.y / props.zoom + 120,
+              };
+              props.onCreateRoot(title, body, at, kind);
+            }}
+          />
+        </Suspense>
+      </Show>
+      <Show when={props.rollupId !== null}>
+        <Suspense>
+          <LazyRollupPreviewPanel
+            open={true}
+            onOpenChange={(open: boolean) => {
+              if (!open) {
+                props.onRollupClose();
+              }
+            }}
+            transcript={props.rollupTranscript}
+            outcome={props.rollupText}
+            onOutcomeChange={props.onRollupTextChange}
+            saveToMemory={props.rollupMemory}
+            onSaveToMemoryChange={props.onRollupMemoryChange}
+            isRollingUp={props.rolling}
+            onRollup={props.onSubmitRollup}
+          />
+        </Suspense>
+      </Show>
+      <Show when={props.diffJob !== null}>
+        <Suspense>
+          <LazyDiffReviewPanel
+            open={true}
+            onOpenChange={(open: boolean) => {
+              if (!open) {
+                props.onInspectDiff(null);
+              }
+            }}
+            title={props.diffJob?.title || `Diff · ${props.diffJob?.id ?? ''}`}
+            diff={props.diffJob?.diff_text ?? ''}
+            repoPath={props.repoPath}
+            hasJob={true}
+          />
+        </Suspense>
+      </Show>
     </>
   );
 }

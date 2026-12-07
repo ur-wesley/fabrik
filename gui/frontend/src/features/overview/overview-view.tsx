@@ -1,8 +1,15 @@
-import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Show,
+  Suspense,
+  type JSX,
+} from 'solid-js';
 import { isLocalEnv } from '../../lib/api/env-runtime';
 import { localOnly } from '../../lib/local-only';
-import { DiffReviewPanel } from '../../components/diff-inspector/diff-fullscreen-dialog';
-import { LatticeWorkspace } from '../../components/lattice';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -11,17 +18,36 @@ import { SectionLabel } from '../../components/ui/section-label';
 import { cn } from '../../lib/utils';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import type { OverviewSubroute } from '../../types/workspace';
-import { OverviewGitPage } from './git/overview-git-page';
 import { OverviewHero } from './overview-hero';
 import { useOverviewLayoutStore } from './overview-layout-store';
+import { isOverviewSectionRenderedInClassic } from './overview-outline-model';
+import { OverviewOutlineSidebar } from './overview-outline-sidebar';
 import { createOverviewLatticeViews, renderOverviewSection } from './overview-sections';
-import { OverviewWikiPage } from './overview-wiki-page';
 import { useOverviewController } from './use-overview-controller';
+import { useOverviewOutline } from './use-overview-outline';
+
+// The diff review, the wiki, the git workbench and the lattice are only needed once the user
+// asks for them; loading them up front made the first Overview paint wait for all of them.
+const LazyDiffReviewPanel = lazy(() =>
+  import('../../components/diff-inspector/diff-fullscreen-dialog').then((m) => ({
+    default: m.DiffReviewPanel,
+  })),
+);
+const LazyLatticeWorkspace = lazy(() =>
+  import('../../components/lattice').then((m) => ({ default: m.LatticeWorkspace })),
+);
+const LazyOverviewWikiPage = lazy(() =>
+  import('./overview-wiki-page').then((m) => ({ default: m.OverviewWikiPage })),
+);
+const LazyOverviewGitPage = lazy(() =>
+  import('./git/overview-git-page').then((m) => ({ default: m.OverviewGitPage })),
+);
 
 export function OverviewView(): JSX.Element {
   const ctrl = useOverviewController();
   const hotkeys = useHotkeyPrefs();
   const layout = useOverviewLayoutStore();
+  const outline = useOverviewOutline(ctrl, layout);
   const overviewViews = createOverviewLatticeViews(ctrl);
   const dir = () => ctrl.directorySummary();
   const activeSubroute = (): OverviewSubroute => ctrl.state.overviewSubroute ?? 'code';
@@ -37,17 +63,34 @@ export function OverviewView(): JSX.Element {
       setGitVisited(true);
     }
   });
+
+  const sectionAvailability = outline.sectionAvailability;
+
   const mainSections = createMemo(() =>
-    layout.classicSections().filter((item) => item.visible && item.column === 'main'),
+    layout
+      .classicSections()
+      .filter(
+        (item) =>
+          item.visible &&
+          item.column === 'main' &&
+          isOverviewSectionRenderedInClassic(item.id, sectionAvailability()),
+      ),
   );
   const sideSections = createMemo(() =>
-    layout.classicSections().filter((item) => item.visible && item.column === 'side'),
+    layout
+      .classicSections()
+      .filter(
+        (item) =>
+          item.visible &&
+          item.column === 'side' &&
+          isOverviewSectionRenderedInClassic(item.id, sectionAvailability()),
+      ),
   );
+
   const openProjectLabel = (): string => {
     const kbd = hotkeys.format('workspace.projectPicker', { emptyAsBlank: true });
     return kbd !== '' ? `Open Project (${kbd})` : 'Open Project';
   };
-  const isClassicCode = (): boolean => activeSubroute() === 'code' && layout.mode() === 'classic';
 
   return (
     <div class="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-base text-fg">
@@ -118,76 +161,133 @@ export function OverviewView(): JSX.Element {
           </div>
         }
       >
-        <div
-          class={cn(
-            'min-h-0 flex-1',
-            isClassicCode() ? 'overflow-y-auto' : 'flex flex-col overflow-hidden',
-          )}
-        >
-          <OverviewHero ctrl={ctrl} class={isClassicCode() ? 'sticky top-0 z-20' : 'shrink-0'} />
-          <Show when={activeSubroute() === 'code'}>
+        <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <OverviewHero ctrl={ctrl} class="shrink-0" />
+          <div
+            class={cn(
+              'flex min-h-0 flex-1 flex-row overflow-hidden',
+              activeSubroute() !== 'code' && 'hidden',
+            )}
+            aria-hidden={activeSubroute() !== 'code'}
+            inert={activeSubroute() !== 'code' ? true : undefined}
+          >
+            <OverviewOutlineSidebar
+              open={layout.outlineOpen()}
+              onOpenChange={layout.setOutlineOpen}
+              model={outline.outlineModel()}
+              activeSectionId={outline.activeSectionId()}
+              activeHeadingId={outline.activeHeadingId()}
+              visibleSectionIds={outline.visibleSectionIds()}
+              visibleHeadingIds={outline.visibleHeadingIds()}
+              activeDocLabel={outline.activeDocLabel()}
+              onSelectSection={outline.handleJumpSection}
+              onSelectHeading={outline.handleJumpHeading}
+            />
             <Show
               when={layout.mode() === 'classic'}
               fallback={
-                <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <LatticeWorkspace
-                    views={overviewViews}
-                    controlledState={layout.latticeState()}
-                    onStateChange={layout.setLatticeState}
-                    persist={false}
-                    class="h-full w-full"
-                  />
+                <div
+                  ref={(el) => {
+                    outline.setLatticeHostEl(el);
+                  }}
+                  class="flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
+                  <Suspense fallback={null}>
+                    <LazyLatticeWorkspace
+                      views={overviewViews}
+                      controlledState={layout.latticeState()}
+                      onStateChange={layout.setLatticeState}
+                      persist={false}
+                      class="h-full w-full"
+                    />
+                  </Suspense>
                 </div>
               }
             >
-              <Show
-                when={mainSections().length > 0 || sideSections().length > 0}
-                fallback={
-                  <div class="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 px-6 py-12 text-center">
-                    <p class="m-0 text-body text-muted">
-                      All overview sections are currently hidden.
-                    </p>
-                    <Button variant="secondary" size="sm" onClick={() => layout.resetConfig()}>
-                      Restore default sections
-                    </Button>
-                  </div>
-                }
+              <div
+                ref={(el) => {
+                  outline.setClassicScrollEl(el);
+                }}
+                class="min-h-0 flex-1 overflow-y-auto"
               >
-                <div class="mx-auto flex w-full max-w-[1680px] flex-col gap-5 px-4 py-5 sm:px-6">
-                  <div
-                    class={cn(
-                      'grid grid-cols-1 items-start gap-6',
-                      mainSections().length > 0 &&
-                        sideSections().length > 0 &&
-                        'lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_21rem]',
-                    )}
-                  >
-                    <Show when={mainSections().length > 0}>
-                      <div class="flex min-w-0 flex-col gap-5">
-                        <For each={mainSections()}>
-                          {(entry) => renderOverviewSection(entry.id, ctrl, { scrollable: false })}
-                        </For>
-                      </div>
-                    </Show>
-                    <Show when={sideSections().length > 0}>
-                      <div class="min-w-0">
-                        <aside
-                          aria-label="About repository"
-                          class="flex flex-col divide-y divide-line-subtle"
-                        >
-                          <For each={sideSections()}>
-                            {(entry) =>
-                              renderOverviewSection(entry.id, ctrl, { scrollable: false })
-                            }
+                <Show
+                  when={mainSections().length > 0 || sideSections().length > 0}
+                  fallback={
+                    <div class="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 px-6 py-12 text-center">
+                      <p class="m-0 text-body text-muted">
+                        All overview sections are currently hidden.
+                      </p>
+                      <Button variant="secondary" size="sm" onClick={() => layout.resetConfig()}>
+                        Restore default sections
+                      </Button>
+                    </div>
+                  }
+                >
+                  <div class="mx-auto flex w-full max-w-[1680px] flex-col gap-5 px-4 py-5 sm:px-6">
+                    <div
+                      class={cn(
+                        'grid grid-cols-1 items-start gap-6',
+                        mainSections().length > 0 &&
+                          sideSections().length > 0 &&
+                          'lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_21rem]',
+                      )}
+                    >
+                      <Show when={mainSections().length > 0}>
+                        <div class="flex min-w-0 flex-col gap-5">
+                          <For each={mainSections()}>
+                            {(entry) => (
+                              <div
+                                data-overview-section={entry.id}
+                                data-overview-highlighted={
+                                  outline.highlightedSectionId() === entry.id ? 'true' : undefined
+                                }
+                                class={cn(
+                                  'scroll-mt-4 rounded-card transition-base',
+                                  outline.highlightedSectionId() === entry.id &&
+                                    'ring-1 ring-accent/60',
+                                )}
+                              >
+                                {renderOverviewSection(entry.id, ctrl, { scrollable: false })}
+                              </div>
+                            )}
                           </For>
-                        </aside>
-                      </div>
-                    </Show>
+                        </div>
+                      </Show>
+                      <Show when={sideSections().length > 0}>
+                        <div class="min-w-0">
+                          <aside
+                            aria-label="About repository"
+                            class="flex flex-col divide-y divide-line-subtle"
+                          >
+                            <For each={sideSections()}>
+                              {(entry) => (
+                                <div
+                                  data-overview-section={entry.id}
+                                  data-overview-highlighted={
+                                    outline.highlightedSectionId() === entry.id ? 'true' : undefined
+                                  }
+                                  class={cn(
+                                    'scroll-mt-4 py-4 first:pt-0 transition-base',
+                                    outline.highlightedSectionId() === entry.id &&
+                                      'rounded-card ring-1 ring-accent/60',
+                                  )}
+                                >
+                                  {renderOverviewSection(entry.id, ctrl, {
+                                    scrollable: false,
+                                    compactPadding: true,
+                                  })}
+                                </div>
+                              )}
+                            </For>
+                          </aside>
+                        </div>
+                      </Show>
+                    </div>
                   </div>
-                </div>
-              </Show>
+                </Show>
+              </div>
             </Show>
-          </Show>
+          </div>
 
           <Show when={wikiVisited()}>
             <div
@@ -198,10 +298,13 @@ export function OverviewView(): JSX.Element {
               aria-hidden={activeSubroute() !== 'wiki'}
               inert={activeSubroute() !== 'wiki' ? true : undefined}
             >
-              <OverviewWikiPage
-                repo={ctrl.repo()}
-                onOpenFile={(path) => ctrl.handleOpenFile(path)}
-              />
+              <Suspense fallback={null}>
+                <LazyOverviewWikiPage
+                  repo={ctrl.repo()}
+                  active={ctrl.state.screen === 'overview' && activeSubroute() === 'wiki'}
+                  onOpenFile={(path) => ctrl.handleOpenFile(path)}
+                />
+              </Suspense>
             </div>
           </Show>
 
@@ -214,29 +317,39 @@ export function OverviewView(): JSX.Element {
               aria-hidden={activeSubroute() !== 'git'}
               inert={activeSubroute() !== 'git' ? true : undefined}
             >
-              <OverviewGitPage
-                repo={ctrl.repo()}
-                active={activeSubroute() === 'git'}
-                onOpenFile={(path) => ctrl.handleOpenFile(path)}
-                onReviewDiff={() => ctrl.setReviewDiffOpen(true)}
-              />
+              <Suspense fallback={null}>
+                <LazyOverviewGitPage
+                  repo={ctrl.repo()}
+                  active={ctrl.state.screen === 'overview' && activeSubroute() === 'git'}
+                  onOpenFile={(path) => ctrl.handleOpenFile(path)}
+                  onReviewDiff={() => ctrl.setReviewDiffOpen(true)}
+                />
+              </Suspense>
             </div>
           </Show>
         </div>
       </Show>
 
-      <DiffReviewPanel
-        open={ctrl.reviewDiffOpen()}
-        onOpenChange={ctrl.setReviewDiffOpen}
-        title="Working Tree Diff Review"
-        diff=""
-        repoPath={ctrl.repo()}
-        defaultScope="working"
-        hasJob={false}
-        onOpenFile={(ref) => ctrl.handleOpenFile(ref)}
-        onRevealInExplorer={localOnly((ref: string) => void ctrl.actions.revealFileInExplorer(ref))}
-        onOpenInEditor={localOnly((ref: string) => void ctrl.actions.openFileInExternalEditor(ref))}
-      />
+      <Show when={ctrl.reviewDiffOpen()}>
+        <Suspense fallback={null}>
+          <LazyDiffReviewPanel
+            open={ctrl.reviewDiffOpen()}
+            onOpenChange={ctrl.setReviewDiffOpen}
+            title="Working Tree Diff Review"
+            diff=""
+            repoPath={ctrl.repo()}
+            defaultScope="working"
+            hasJob={false}
+            onOpenFile={(ref) => ctrl.handleOpenFile(ref)}
+            onRevealInExplorer={localOnly(
+              (ref: string) => void ctrl.actions.revealFileInExplorer(ref),
+            )}
+            onOpenInEditor={localOnly(
+              (ref: string) => void ctrl.actions.openFileInExternalEditor(ref),
+            )}
+          />
+        </Suspense>
+      </Show>
     </div>
   );
 }

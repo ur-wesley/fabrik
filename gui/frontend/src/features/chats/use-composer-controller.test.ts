@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { createRoot, createSignal } from 'solid-js';
 import { BUILD_FLOW_ACTION_NAMES } from './build-flow/build-flow-actions';
 import {
   SLASH_AGENT,
@@ -9,6 +10,7 @@ import {
   slashArgument,
   slashMenuQuery,
   slashSubmitDecision,
+  useComposerController,
 } from './use-composer-controller';
 
 describe('build-flow slash commands', () => {
@@ -83,6 +85,12 @@ describe('build-flow slash commands', () => {
       agent: 'canvas',
       message: '/idea offline mode',
     });
+    expect(slashSubmitDecision('/build do this')).toEqual({
+      kind: 'agent',
+      id: 'build',
+      agent: 'build',
+      message: '/build do this',
+    });
   });
 
   it('switches agent only for bare agent commands, except visualize which asks for a diagram', () => {
@@ -121,5 +129,180 @@ describe('build-flow slash commands', () => {
     expect(slashArgument('  /verify  ')).toBe('');
     expect(slashArgument('/plan something extra')).toBe('something extra');
     expect(slashArgument('  hello  ')).toBe('hello');
+  });
+});
+
+/**
+ * Builds a controller over a real textarea. `|` in `marked` is the caret.
+ * Returns the controller plus read-only probes for the draft and side effects.
+ */
+function harness(marked: string, options: { markdown?: boolean; forceSlash?: boolean } = {}) {
+  const caret = marked.indexOf('|');
+  const initial = marked.replace('|', '');
+  const el = document.createElement('textarea');
+  document.body.appendChild(el);
+  el.value = initial;
+  el.setSelectionRange(caret, caret);
+  const counts = { agent: 0, sent: 0 };
+  let readDraft!: () => string;
+  let ctrl!: ReturnType<typeof useComposerController>;
+  const dispose = createRoot((d) => {
+    const [draft, setDraft] = createSignal(initial);
+    readDraft = draft;
+    ctrl = useComposerController({
+      boardId: () => 'b-1',
+      repoPath: () => 'C:\repo',
+      projectFiles: () => [],
+      draft,
+      onDraftChange: setDraft,
+      agent: () => 'canvas',
+      onAgentChange: () => {
+        counts.agent += 1;
+      },
+      sending: () => false,
+      canSend: () => true,
+      onSend: () => {
+        counts.sent += 1;
+      },
+      onCancel: () => {},
+      onSpinDiscuss: () => {},
+      onCopyTranscript: () => {},
+      onCommitRename: () => {},
+      onAddAttachments: () => {},
+      focusInput: () => {},
+      textarea: () => el,
+      markdownEnabled: () => options.markdown ?? true,
+    });
+    if (options.forceSlash === true) {
+      ctrl.setForceSlash(true);
+    }
+    return d;
+  });
+  return {
+    ctrl,
+    counts,
+    draft: () => readDraft(),
+    el,
+    dispose: () => {
+      dispose();
+      el.remove();
+    },
+  };
+}
+
+function keyEvent(
+  key: string,
+  init: { shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean } = {},
+): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+  if (init.isComposing === true) {
+    Object.defineProperty(event, 'isComposing', { value: true });
+  }
+  return event;
+}
+
+describe('smart list keys', () => {
+  it('continues a list item on Shift+Enter', () => {
+    const h = harness('- a|');
+    try {
+      const event = keyEvent('Enter', { shiftKey: true });
+      h.ctrl.handleComposerKeyDown(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(h.draft()).toBe('- a\n- ');
+      expect(h.el.value).toBe('- a\n- ');
+      expect(h.counts.sent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('still submits on plain Enter over a list line', () => {
+    const h = harness('- a|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(h.counts.sent).toBe(1);
+      expect(h.draft()).toBe('- a');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('leaves Shift+Tab on a non-list line to cycle the agent', () => {
+    const h = harness('hello|');
+    try {
+      const event = keyEvent('Tab', { shiftKey: true });
+      h.ctrl.handleComposerKeyDown(event);
+      expect(h.counts.agent).toBe(1);
+      expect(h.draft()).toBe('hello');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('outdents an indented list line on Shift+Tab without cycling the agent', () => {
+    const h = harness('  - a|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Tab', { shiftKey: true }));
+      expect(h.draft()).toBe('- a');
+      expect(h.counts.agent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('indents a list line on Tab', () => {
+    const h = harness('- a|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Tab'));
+      expect(h.draft()).toBe('  - a');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('lets an open slash menu take Tab before list handling', () => {
+    const h = harness('- a|', { forceSlash: true });
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Tab'));
+      expect(h.draft()).toBe(completeSlashDraft(SLASH_COMMANDS[0]?.id ?? '', '- a'));
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('does not intercept Shift+Enter when markdown is off', () => {
+    const h = harness('- a|', { markdown: false });
+    try {
+      const event = keyEvent('Enter', { shiftKey: true });
+      h.ctrl.handleComposerKeyDown(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(h.draft()).toBe('- a');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('does not intercept keys during IME composition', () => {
+    const h = harness('- a|');
+    try {
+      const event = keyEvent('Enter', { shiftKey: true, isComposing: true });
+      h.ctrl.handleComposerKeyDown(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(h.draft()).toBe('- a');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('does not intercept Shift+Enter with Ctrl held', () => {
+    const h = harness('- a|');
+    try {
+      const event = keyEvent('Enter', { shiftKey: true, ctrlKey: true });
+      h.ctrl.handleComposerKeyDown(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(h.draft()).toBe('- a');
+    } finally {
+      h.dispose();
+    }
   });
 });

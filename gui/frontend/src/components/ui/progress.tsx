@@ -69,9 +69,9 @@ export function Progress(props: ProgressProps): JSX.Element {
     >
       <div
         class={cn(
-          'h-full rounded-pill transition-[width] duration-base motion-reduce:transition-none',
+          'h-full rounded-pill transition-[width] duration-base ease-standard motion-reduce:transition-none',
           TONE_BAR[local.tone ?? 'accent'],
-          indeterminate() && 'animate-pulse',
+          indeterminate() && 'animate-pulse motion-reduce:animate-none',
           local.barClass,
         )}
         style={{ width: indeterminate() ? '40%' : `${percent()}%` }}

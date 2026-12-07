@@ -35,11 +35,12 @@ export interface ComboboxFieldProps {
   readonly placeholder?: string;
   readonly title?: string;
   readonly 'aria-label'?: string;
+  readonly 'aria-labelledby'?: string;
   readonly 'data-testid'?: string;
 }
 
 const controlGhostClass =
-  'flex h-7 w-full min-w-0 items-center gap-0.5 rounded-control border border-transparent bg-transparent px-1 text-xs text-field-fg outline-hidden transition-colors hover:bg-fg/6 focus-within:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+  'flex h-control-md w-full min-w-0 items-center gap-0.5 rounded-control border border-transparent bg-transparent px-1 text-xs text-field-fg outline-hidden transition-fast hover:bg-fg/6 focus-within:outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
 const inputDefaultClass =
   'min-w-0 flex-1 bg-transparent py-0.5 text-inherit text-field-fg outline-hidden placeholder:text-field-ph disabled:cursor-not-allowed';
@@ -69,6 +70,7 @@ export function ComboboxField(props: ComboboxFieldProps): JSX.Element {
     'placeholder',
     'title',
     'aria-label',
+    'aria-labelledby',
     'data-testid',
   ]);
 
@@ -131,12 +133,10 @@ export function ComboboxField(props: ComboboxFieldProps): JSX.Element {
         </ComboboxPrimitive.Item>
       )}
     >
-      <ComboboxPrimitive.Control
-        id={local.id}
-        aria-label={local['aria-label']}
-        class={cn(controlClass(), local.class)}
-      >
+      <ComboboxPrimitive.Control id={local.id} class={cn(controlClass(), local.class)}>
         <ComboboxPrimitive.Input
+          aria-label={local['aria-label']}
+          aria-labelledby={local['aria-labelledby']}
           aria-invalid={local.invalid === true ? true : undefined}
           class={inputClass()}
         />
@@ -160,13 +160,13 @@ export function ComboboxField(props: ComboboxFieldProps): JSX.Element {
             aria-label={local['aria-label'] ?? local.title ?? 'Open options'}
             data-testid={local['data-testid']}
             class={cn(
-              'group flex shrink-0 cursor-pointer items-center justify-center rounded-control p-0.5 text-muted outline-hidden transition-colors hover:text-fg',
+              'group flex shrink-0 cursor-pointer items-center justify-center rounded-control p-0.5 text-muted outline-hidden transition-fast hover:text-fg',
               variant() === 'default' && 'focus-visible:ring-2 focus-visible:ring-accent',
               variant() === 'ghost' && 'focus-visible:outline-none',
             )}
           >
             <ComboboxPrimitive.Icon
-              class="i-mdi-chevron-down size-4 shrink-0 transition-transform duration-200 group-data-[expanded]:rotate-180 group-data-[expanded]:text-accent"
+              class="i-mdi-chevron-down size-4 shrink-0 transition-base group-data-[expanded]:rotate-180 group-data-[expanded]:text-accent"
               aria-hidden="true"
             />
           </ComboboxPrimitive.Trigger>

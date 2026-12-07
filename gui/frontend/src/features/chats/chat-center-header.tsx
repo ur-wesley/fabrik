@@ -14,10 +14,15 @@ import { RowButton } from '../../components/ui/row-button';
 import { Button } from '../../components/ui/button';
 import { formatTokens, type ScopedThoughtSummary } from './chat-center-helpers';
 import { PaneHeader } from '../../components/ui/pane-header';
+import { ChatShipMenu } from './chat-ship-menu';
+import { ChatWorktreeMenu } from './chat-worktree-menu';
 import { FlowSuggestChip } from './build-flow/flow-suggest-chip';
+
+export type ChatWorkbenchTab = 'canvas' | 'builds' | 'diff' | 'terminal';
 
 export interface ChatCenterHeaderProps {
   readonly compact?: boolean;
+  readonly boardId?: string | null;
   readonly sessionId: string | null;
   readonly headerTitle: string;
   readonly archived?: boolean;
@@ -49,6 +54,10 @@ export interface ChatCenterHeaderProps {
   readonly onStartFlow?: () => void;
   readonly onDismissFlowSuggest?: () => void;
   readonly onToggleFlowBar?: () => void;
+  /** Compact workbench shortcuts: jump to Canvas, Builds (Tracker), Diff or Terminal. */
+  readonly onOpenCanvas?: () => void;
+  readonly onOpenBuilds?: () => void;
+  readonly onOpenWorkbenchTab?: (tab: ChatWorkbenchTab) => void;
 }
 
 /**
@@ -166,6 +175,38 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                   <FlowSuggestChip
                     onStart={() => props.onStartFlow?.()}
                     onDismiss={() => props.onDismissFlowSuggest?.()}
+                  />
+                </Show>
+                <ChatWorktreeMenu boardId={props.boardId ?? null} sessionId={sid()} />
+                <ChatShipMenu boardId={props.boardId ?? null} sessionId={sid()} />
+                <Show when={props.onOpenCanvas !== undefined}>
+                  <IconButton
+                    icon="i-mdi-graph-outline"
+                    label="Open Canvas"
+                    aria-label="Open Canvas"
+                    onClick={() => props.onOpenCanvas?.()}
+                  />
+                </Show>
+                <Show when={props.onOpenBuilds !== undefined}>
+                  <IconButton
+                    icon="i-mdi-hammer-wrench"
+                    label="Open Builds"
+                    aria-label="Open Builds"
+                    onClick={() => props.onOpenBuilds?.()}
+                  />
+                </Show>
+                <Show when={props.onOpenWorkbenchTab !== undefined}>
+                  <IconButton
+                    icon="i-mdi-file-compare"
+                    label="Open Diff workbench"
+                    aria-label="Open Diff workbench"
+                    onClick={() => props.onOpenWorkbenchTab?.('diff')}
+                  />
+                  <IconButton
+                    icon="i-mdi-console"
+                    label="Open Terminal workbench"
+                    aria-label="Open Terminal workbench"
+                    onClick={() => props.onOpenWorkbenchTab?.('terminal')}
                   />
                 </Show>
                 <Show when={props.confirmDelete}>

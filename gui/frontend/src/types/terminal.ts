@@ -67,7 +67,7 @@ export interface TerminalPrefs {
   readonly defaultShellId: string;
 }
 
-export type TerminalDockPlacement = 'bottom' | 'right';
+export type TerminalDockPlacement = 'bottom' | 'right' | 'chat';
 
 export interface TerminalDockLayout {
   readonly open: boolean;

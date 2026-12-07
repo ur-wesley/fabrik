@@ -7,6 +7,7 @@ import {
   createIsolatedProviderUsageStore,
   summarizeQuotaLeftByProvider,
 } from '../../stores/provider-usage-store';
+import { createIsolatedProviderQuotaHistoryStore } from '../../stores/provider-quota-history-store';
 import { emptyCanvasLink } from '../../types/canvas';
 import type { CanvasProviderUsage, CanvasProviderUsageReport } from '../../types/canvas';
 import { FooterUsagePill } from './footer-usage-pill';
@@ -224,6 +225,49 @@ describe('summarizeQuotaLeftByProvider', () => {
     expect(freeCursor).toEqual([]);
   });
 
+  test('marks an expired session without windows as warn with no percentage', () => {
+    const out = summarizeQuotaLeftByProvider([
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        supported: true,
+        windows: null,
+        note: 'Session expired — open Claude Code to refresh',
+        auth_expired: true,
+      },
+    ]);
+
+    expect(out).toHaveLength(1);
+    expect(out[0]?.supported).toBe(true);
+    expect(out[0]?.authExpired).toBe(true);
+    expect(out[0]?.stale).toBe(false);
+    expect(out[0]?.level).toBe('warn');
+    expect(out[0]?.percentLeft).toBeNull();
+  });
+
+  test('keeps percentLeft from stale windows when the session expired', () => {
+    const out = summarizeQuotaLeftByProvider([
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        supported: true,
+        windows: [
+          { label: '5h', percent_left: 40 },
+          { label: 'Weekly', percent_left: 65 },
+        ],
+        note: 'Session expired — open Claude Code to refresh',
+        auth_expired: true,
+        stale: true,
+      },
+    ]);
+
+    expect(out[0]?.percentLeft).toBe(40);
+    expect(out[0]?.windowLabel).toBe('5h');
+    expect(out[0]?.authExpired).toBe(true);
+    expect(out[0]?.stale).toBe(true);
+    expect(out[0]?.level).toBe('warn');
+  });
+
   test('hides cursor quota when providers marks cursor as disabled', async () => {
     const report: CanvasProviderUsageReport = {
       checked_at: '2026-11-26T18:00:00Z',
@@ -437,7 +481,7 @@ describe('FooterUsagePill', () => {
     }
   });
 
-  test('shows anthropic failure notes instead of hiding the card', async () => {
+  test('shows an expired anthropic session as a warning, not as not supported', async () => {
     const report: CanvasProviderUsageReport = {
       checked_at: '2026-11-24T21:00:00Z',
       providers: [],
@@ -445,9 +489,10 @@ describe('FooterUsagePill', () => {
         {
           id: 'anthropic',
           name: 'Anthropic',
-          supported: false,
+          supported: true,
           windows: null,
-          note: 'HTTP 401: token expired, run `claude`',
+          note: 'Session expired — open Claude Code to refresh',
+          auth_expired: true,
         },
       ],
     };
@@ -473,10 +518,13 @@ describe('FooterUsagePill', () => {
       );
       triggerBtn?.click();
 
-      expect(
-        document.body.querySelector('[data-testid="quota-popover-provider-anthropic"]')
-          ?.textContent,
-      ).toContain('token expired');
+      const card = document.body.querySelector(
+        '[data-testid="quota-popover-provider-anthropic"]',
+      )?.textContent;
+      expect(card).toContain('session expired');
+      expect(card).toContain('Session expired — open Claude Code to refresh');
+      expect(card).not.toContain('not supported');
+      expect(card).not.toContain('no data');
     } finally {
       dispose();
       host.remove();
@@ -526,6 +574,187 @@ describe('FooterUsagePill', () => {
       settingsBtn?.click();
 
       expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('refetches quota on mount when report was populated without quota', async () => {
+    const noQuotaReport: CanvasProviderUsageReport = {
+      checked_at: '2026-11-24T21:00:00Z',
+      providers: [],
+      quota_providers: [],
+    };
+    const quotaReport: CanvasProviderUsageReport = {
+      checked_at: '2026-11-24T21:01:00Z',
+      providers: [],
+      quota_providers: [
+        {
+          id: 'opencode-go',
+          name: 'OpenCode Go',
+          supported: true,
+          windows: [{ label: '5h', percent_left: 88 }],
+        },
+      ],
+    };
+    const calls: Array<{ readonly force: boolean; readonly includeQuota: boolean }> = [];
+    const store = createIsolatedProviderUsageStore({
+      fetchUsage: async (force: boolean, includeQuota: boolean) => {
+        calls.push({ force, includeQuota });
+        return includeQuota ? quotaReport : noQuotaReport;
+      },
+    });
+    await store.refresh(true, false);
+    expect(store.report()).not.toBeNull();
+    expect(store.report()?.quota_providers ?? []).toEqual([]);
+    expect(store.quotaLoaded()).toBe(false);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <FooterPillTestRoot>
+          <FooterUsagePill usageStore={store} onOpenSettings={() => undefined} />
+        </FooterPillTestRoot>
+      ),
+      host,
+    );
+    try {
+      const start = Date.now();
+      while (!store.quotaLoaded() && Date.now() - start < 3000) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(store.quotaLoaded()).toBe(true);
+      expect(calls.some((call) => call.includeQuota)).toBe(true);
+      expect(store.report()?.quota_providers?.length).toBe(1);
+
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Live quota per provider"]')
+        ?.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(
+        document.body.querySelector('[data-testid="quota-popover-provider-opencode-go"]')
+          ?.textContent,
+      ).toContain('88% left');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});
+
+describe('FooterUsagePill alert and quota history', () => {
+  test('an expired session with no windows turns the trigger dot to warning', async () => {
+    const report: CanvasProviderUsageReport = {
+      checked_at: '2026-11-24T21:00:00Z',
+      providers: [],
+      quota_providers: [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          supported: true,
+          windows: null,
+          note: 'Session expired',
+          auth_expired: true,
+        },
+      ],
+    };
+    const store = createIsolatedProviderUsageStore({ fetchUsage: async () => report });
+    await store.refresh(true, true);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <FooterPillTestRoot>
+          <FooterUsagePill usageStore={store} onOpenSettings={() => undefined} />
+        </FooterPillTestRoot>
+      ),
+      host,
+    );
+    try {
+      const dot = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Live quota per provider"] span.rounded-pill',
+      );
+      expect(dot?.className).toContain('bg-warning');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('opening the popover loads quota history for the provider and renders last cycle usage', async () => {
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const report: CanvasProviderUsageReport = {
+      checked_at: '2026-11-24T21:00:00Z',
+      providers: [],
+      quota_providers: [
+        {
+          id: 'opencode-go',
+          name: 'OpenCode Go',
+          supported: true,
+          windows: [{ label: '5h', percent_left: 60, resets_at: resetsAt, window_seconds: 18000 }],
+        },
+      ],
+    };
+    const store = createIsolatedProviderUsageStore({ fetchUsage: async () => report });
+    await store.refresh(true, true);
+
+    const fetched: string[] = [];
+    const historyStore = createIsolatedProviderQuotaHistoryStore({
+      fetchHistory: async (providerId) => {
+        fetched.push(providerId);
+        return [
+          {
+            id: 1,
+            provider_id: providerId,
+            window_label: '5h',
+            percent_left: 13,
+            resets_at: new Date(Date.now() - 4 * 60 * 60_000).toISOString(),
+            window_seconds: 18000,
+            captured_at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+          },
+          {
+            id: 2,
+            provider_id: providerId,
+            window_label: '5h',
+            percent_left: 60,
+            resets_at: resetsAt,
+            window_seconds: 18000,
+            captured_at: new Date(Date.now() - 60_000).toISOString(),
+          },
+        ];
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <FooterPillTestRoot>
+          <FooterUsagePill
+            usageStore={store}
+            quotaHistoryStore={historyStore}
+            onOpenSettings={() => undefined}
+          />
+        </FooterPillTestRoot>
+      ),
+      host,
+    );
+    try {
+      expect(fetched).toEqual([]);
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Live quota per provider"]')
+        ?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetched).toEqual(['opencode-go']);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Last cycle usage moved from visible text into the row tooltip.
+      const rowTitle = document.body
+        .querySelector('[data-testid="quota-popover-provider-opencode-go"] [title*="Last cycle"]')
+        ?.getAttribute('title');
+      expect(rowTitle).toContain('Last cycle: 87% used');
     } finally {
       dispose();
       host.remove();

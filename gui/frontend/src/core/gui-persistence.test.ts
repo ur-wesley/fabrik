@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
-import { api, createDefaultUserSettings, type GuiBootstrapPayload } from '../lib/api';
+import {
+  createDefaultUserSettings,
+  guiStateApi,
+  type GuiBootstrapPayload,
+} from '../lib/api/gui-state';
 import {
   STORAGE_ACTIVE_SCREEN_KEY,
   STORAGE_EDITOR_PREFS_KEY,
@@ -40,7 +44,7 @@ describe('gui-persistence (settings.toml + SQLite gui_state, zero runtime localS
     const setStateCalls: Record<string, string>[] = [];
 
     const defSettings = createDefaultUserSettings();
-    const bootSpy = spyOn(api, 'guiBootstrap').mockImplementation(() =>
+    const bootSpy = spyOn(guiStateApi, 'guiBootstrap').mockImplementation(() =>
       ok<GuiBootstrapPayload>({
         settings: defSettings,
         settings_path: 'C:\\Users\\test\\AppData\\Roaming\\io.w4y.fabrik\\settings.toml',
@@ -49,7 +53,7 @@ describe('gui-persistence (settings.toml + SQLite gui_state, zero runtime localS
         initialized: false,
       }),
     );
-    const importSpy = spyOn(api, 'guiImportLegacy').mockImplementation((payload) => {
+    const importSpy = spyOn(guiStateApi, 'guiImportLegacy').mockImplementation((payload) => {
       const merged = payload.settings ?? defSettings;
       const cleanEntries: Record<string, string> = {};
       for (const [k, v] of Object.entries(payload.state_entries ?? {})) {
@@ -65,11 +69,11 @@ describe('gui-persistence (settings.toml + SQLite gui_state, zero runtime localS
         initialized: true,
       });
     });
-    const saveSettingsSpy = spyOn(api, 'guiSaveSettings').mockImplementation((next) => {
+    const saveSettingsSpy = spyOn(guiStateApi, 'guiSaveSettings').mockImplementation((next) => {
       savedSettingsCalls.push(next);
       return ok(next);
     });
-    const setStateSpy = spyOn(api, 'guiSetStateEntries').mockImplementation((entries) => {
+    const setStateSpy = spyOn(guiStateApi, 'guiSetStateEntries').mockImplementation((entries) => {
       setStateCalls.push({ ...entries });
       return ok(undefined);
     });

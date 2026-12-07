@@ -24,6 +24,7 @@ export type AgentStreamKind =
   | 'tool_end'
   | 'activity'
   | 'patch'
+  | 'board_dirty'
   | 'suggested_actions'
   | 'todos'
   | 'focus'
@@ -44,6 +45,8 @@ export interface AgentStreamEvent {
   readonly status?: string;
   readonly rawPatchJSON?: string;
   readonly patchOp?: string;
+  /** True when the stream event carried a `board_dirty` marker (canvas write happened). */
+  readonly board_dirty?: boolean;
   readonly suggestedActions?: readonly CanvasSuggestedAction[];
   readonly attachments?: readonly ChatAttachment[];
   readonly artifact?: CanvasArtifactEvent;
@@ -319,11 +322,15 @@ export function findOutlineTarget(root: HTMLElement, anchorId: string): HTMLElem
   return null;
 }
 
+/**
+ * Parts folded into a turn's work log. Errors stay outside the fold so they remain
+ * visible while the fold is collapsed.
+ */
 export function isStreamWorkPart(part: StreamDisplayItem): boolean {
   if (isStepGroup(part)) {
     return true;
   }
-  return part.kind === 'activity' || part.kind === 'error';
+  return part.kind === 'activity';
 }
 
 /**

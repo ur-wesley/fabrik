@@ -1,10 +1,9 @@
-import { Show, type JSX } from 'solid-js';
+import { Show, Suspense, lazy, type JSX } from 'solid-js';
 import type { LatticeViewDefinition } from '../../components/lattice';
 import { OverviewGitSummary } from './git/overview-git-summary';
 import { OverviewFileExplorer } from './overview-file-explorer';
 import { OverviewLanguageGraph } from './overview-language-graph';
 import type { OverviewSectionId } from './overview-layout-store';
-import { OverviewMarkdownCard } from './overview-markdown-card';
 import { OverviewTasksCard } from './overview-tasks-card';
 import {
   OverviewAboutSection,
@@ -15,6 +14,12 @@ import {
 } from './overview-workspace-sections';
 import type { OverviewController } from './use-overview-controller';
 import { EmptyState } from '../../components/ui/empty-state';
+
+// The Docs section pulls `rich-markdown` (~268 KB), so it stays out of the overview route
+// chunk and is fetched only when a Docs section actually renders.
+const LazyOverviewMarkdownCard = lazy(() =>
+  import('./overview-markdown-card').then((m) => ({ default: m.OverviewMarkdownCard })),
+);
 
 export interface OverviewSectionMeta {
   readonly id: OverviewSectionId;
@@ -48,12 +53,30 @@ export const OVERVIEW_SECTION_META: readonly OverviewSectionMeta[] = [
 
 export interface RenderOverviewSectionOptions {
   readonly scrollable?: boolean;
+  readonly compactPadding?: boolean;
+}
+
+const OVERVIEW_SECTION_META_BY_ID = new Map<OverviewSectionId, OverviewSectionMeta>(
+  OVERVIEW_SECTION_META.map((item) => [item.id, item]),
+);
+
+export function getOverviewSectionMeta(id: OverviewSectionId): OverviewSectionMeta {
+  const found = OVERVIEW_SECTION_META_BY_ID.get(id);
+  if (found !== undefined) {
+    return found;
+  }
+  const fallback = OVERVIEW_SECTION_META[0];
+  if (fallback !== undefined) {
+    return fallback;
+  }
+  return { id: 'files', title: 'Files', icon: 'i-mdi-folder-outline', defaultColumn: 'main' };
 }
 
 function renderSectionBody(
   id: OverviewSectionId,
   ctrl: OverviewController,
   scrollable: boolean,
+  compact: boolean,
 ): JSX.Element {
   const ov = () => ctrl.overview();
 
@@ -74,25 +97,39 @@ function renderSectionBody(
         </Show>
       );
     case 'docs':
-      return <OverviewMarkdownCard ctrl={ctrl} />;
+      return (
+        <Suspense
+          fallback={
+            <div class="flex min-h-0 flex-1 items-center justify-center text-meta">
+              Loading docs…
+            </div>
+          }
+        >
+          <LazyOverviewMarkdownCard ctrl={ctrl} />
+        </Suspense>
+      );
     case 'about':
-      return <OverviewAboutSection ctrl={ctrl} class={scrollable ? 'py-0' : undefined} />;
+      return <OverviewAboutSection ctrl={ctrl} class={compact ? 'py-0' : undefined} />;
     case 'languages':
       return (
-        <OverviewLanguageGraph overview={ov()} loading={ctrl.overviewLoading() && ov() === null} />
+        <OverviewLanguageGraph
+          overview={ov()}
+          loading={ctrl.overviewLoading() && ov() === null}
+          class={compact ? 'py-0' : undefined}
+        />
       );
     case 'issues':
-      return <OverviewIssuesSection ctrl={ctrl} class={scrollable ? 'py-0' : undefined} />;
+      return <OverviewIssuesSection ctrl={ctrl} class={compact ? 'py-0' : undefined} />;
     case 'graph':
-      return <OverviewGraphSection ctrl={ctrl} class={scrollable ? 'py-0' : undefined} />;
+      return <OverviewGraphSection ctrl={ctrl} class={compact ? 'py-0' : undefined} />;
     case 'projects':
-      return <OverviewProjectsSection ctrl={ctrl} class={scrollable ? 'py-0' : undefined} />;
+      return <OverviewProjectsSection ctrl={ctrl} class={compact ? 'py-0' : undefined} />;
     case 'git':
       return (
         <OverviewGitSummary
           ctrl={ctrl}
           onOpenWorkbench={() => ctrl.openGitWorkbench()}
-          class={scrollable ? 'py-0' : undefined}
+          class={compact ? 'py-0' : undefined}
         />
       );
     case 'activity':
@@ -100,7 +137,7 @@ function renderSectionBody(
         <OverviewActivitySection
           ctrl={ctrl}
           showEmpty={scrollable}
-          class={scrollable ? 'py-0' : undefined}
+          class={compact ? 'py-0' : undefined}
         />
       );
     default:
@@ -114,12 +151,13 @@ export function renderOverviewSection(
   options?: RenderOverviewSectionOptions,
 ): JSX.Element {
   const scrollable = options?.scrollable ?? false;
+  const compact = scrollable || (options?.compactPadding ?? false);
   if (!scrollable) {
-    return renderSectionBody(id, ctrl, false);
+    return renderSectionBody(id, ctrl, false, compact);
   }
   return (
     <div class="h-full min-h-0 w-full flex-1 overflow-y-auto p-3">
-      {renderSectionBody(id, ctrl, true)}
+      {renderSectionBody(id, ctrl, true, true)}
     </div>
   );
 }

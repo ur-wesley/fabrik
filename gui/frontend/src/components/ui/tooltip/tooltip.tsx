@@ -21,9 +21,11 @@ export type TooltipTriggerAttrs = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElemen
   readonly [data: `data-${string}`]: string | undefined;
 };
 
-export const TOOLTIP_CONTENT_CLASS = glassSurfaceClass({
-  class: 'z-50 flex max-w-xs items-center gap-1.5 px-2 py-1 text-meta text-fg outline-hidden',
-});
+/** Layout + motion for the tooltip panel; the glass surface comes from GlassSurface. */
+const TOOLTIP_PANEL_CLASS =
+  'z-50 flex max-w-xs items-center gap-1.5 px-2 py-1 text-meta text-fg outline-hidden motion-fade';
+
+export const TOOLTIP_CONTENT_CLASS = glassSurfaceClass({ class: TOOLTIP_PANEL_CLASS });
 
 export interface TooltipProps {
   /** Hint text (or rich content). Wrappers skip the tooltip entirely when this is empty. */
@@ -153,7 +155,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
       <KobalteTooltip.Portal>
         <KobalteTooltip.Content
           as={GlassSurface}
-          class="z-50 flex max-w-xs items-center gap-1.5 px-2 py-1 text-meta text-fg outline-hidden"
+          class={TOOLTIP_PANEL_CLASS}
           style={{ 'max-width': 'min(20rem, calc(100vw - 1rem))' }}
         >
           <span class="min-w-0 break-words">{props.content}</span>

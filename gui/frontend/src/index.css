@@ -14,9 +14,38 @@
 @import '@fontsource/ibm-plex-sans-condensed/latin-ext-600.css';
 @import '@fontsource/ibm-plex-serif/latin-600.css';
 @import '@fontsource/ibm-plex-serif/latin-ext-600.css';
-@import '@fontsource-variable/jetbrains-mono/index.css';
-@import 'katex/dist/katex.min.css';
-@import 'tailwindcss';
+@import 'tailwindcss' source('../src');
+@source not "../src/**/*.test.*";
+
+/*
+ * JetBrains Mono Variable: only the `latin` and `latin-ext` subsets used by the
+ * UI. Importing `@fontsource-variable/jetbrains-mono/index.css` also pulled in
+ * cyrillic, cyrillic-ext, greek, and vietnamese, which the IBM Plex faces never
+ * load. Ranges and font metadata below match the package's index.css.
+ */
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 /*
  * Fabrik Ligatures: IBM Plex punctuation plus Fira Code's programming
@@ -173,18 +202,158 @@
   --duration-fast: 100ms;
   --duration-base: 160ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* Exit curve: accelerates out so closing popups get out of the way. */
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  /* Tailwind resolves `duration-*` from --transition-duration-*; map them to the motion tokens. */
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
 }
 
 @utility transition-fast {
-  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-property:
+    color, background-color, border-color, box-shadow, opacity, transform, translate, scale, rotate;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-standard);
 }
 
 @utility transition-base {
-  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-property:
+    color, background-color, border-color, box-shadow, opacity, transform, translate, scale, rotate;
   transition-duration: var(--duration-base);
   transition-timing-function: var(--ease-standard);
+}
+
+/* Global reduced-motion guard: zeroing the tokens makes every transition-fast,
+   transition-base, duration-fast/base and motion-* recipe snap instead of move.
+   Same selector Tailwind emits @theme variables on. */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :host {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
+}
+
+/* State-change recipes for Kobalte parts. Enter uses --duration-base, exit --duration-fast.
+   Kobalte keeps a closing node mounted until `animationend`, so exits must be keyframe
+   animations (a CSS transition would be cut off by the unmount). Under reduced motion the
+   animation is dropped entirely, which also lets Kobalte unmount at once. */
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes motion-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes motion-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes motion-pop-out {
+  to {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+@keyframes motion-collapse-down {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--kb-collapsible-content-height);
+  }
+}
+
+@keyframes motion-collapse-up {
+  from {
+    height: var(--kb-collapsible-content-height);
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+/* Floating panels (menus, popovers, listboxes, dialogs): fade + slight scale from the
+   popper's transform origin (centre when there is no popper, e.g. dialogs). */
+@utility motion-pop {
+  transform-origin: var(--kb-popper-content-transform-origin, center);
+
+  &[data-expanded] {
+    animation: motion-pop-in var(--duration-base) var(--ease-standard);
+  }
+
+  &[data-closed] {
+    animation: motion-pop-out var(--duration-fast) var(--ease-exit) forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-expanded],
+    &[data-closed] {
+      animation: none;
+    }
+  }
+}
+
+/* Opacity-only enter/exit: tooltips and dialog scrims. */
+@utility motion-fade {
+  &[data-expanded] {
+    animation: motion-fade-in var(--duration-base) var(--ease-standard);
+  }
+
+  &[data-closed] {
+    animation: motion-fade-out var(--duration-fast) var(--ease-exit) forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-expanded],
+    &[data-closed] {
+      animation: none;
+    }
+  }
+}
+
+/* Tab panel fade-in on selection. Entry only: the outgoing panel unmounts immediately. */
+@utility motion-panel {
+  &[data-selected] {
+    animation: motion-fade-in var(--duration-base) var(--ease-standard);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-selected] {
+      animation: none;
+    }
+  }
+}
+
+/* Collapsible height expand/collapse driven by Kobalte's measured content height.
+   Kobalte suppresses the expand animation for content that mounts already open.
+   Pair with `overflow-hidden` (kept as a class so cn() can still merge overflow utilities). */
+@utility motion-collapse {
+  &[data-expanded] {
+    animation: motion-collapse-down var(--duration-base) var(--ease-standard);
+  }
+
+  &[data-closed] {
+    animation: motion-collapse-up var(--duration-base) var(--ease-exit) forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-expanded],
+    &[data-closed] {
+      animation: none;
+    }
+  }
 }
 
 @theme inline {
@@ -946,7 +1115,7 @@ body.fabrik-pointer-dragging * {
 
 /*
  * Inline mention highlighting. .composer-highlight is a read-only mirror
- * layered behind a transparent-text textarea (see composer-mention-highlight.tsx).
+ * layered behind a transparent-text textarea (see composer-draft-highlight.tsx).
  * Marks may only change background/color: no padding, border, font weight,
  * size or letter-spacing, so glyph metrics stay identical to the textarea.
  */
@@ -967,6 +1136,53 @@ body.fabrik-pointer-dragging * {
   display: none;
 }
 
+/*
+ * Inline markdown kinds (data-md). Wrapped in :where() so they have zero
+ * specificity and mention colouring still wins on a mention inside them.
+ * Same rule as above: no font-weight, font-size, font-style, font-family,
+ * padding, margin or border, so every glyph keeps the textarea's advance width.
+ */
+:where(.composer-highlight [data-md~='bold']),
+:where(.composer-highlight [data-md~='heading']) {
+  -webkit-text-stroke: 0.35px currentColor;
+}
+
+:where(.composer-highlight [data-md~='italic']) {
+  color: var(--color-info);
+}
+
+:where(.composer-highlight [data-md~='strike']) {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+:where(.composer-highlight [data-md~='code']) {
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--color-fg) 9%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-fg) 10%, transparent);
+}
+
+:where(.composer-highlight [data-md~='codeFence']) {
+  background: color-mix(in oklch, var(--color-fg) 6%, transparent);
+}
+
+:where(.composer-highlight [data-md~='quote']) {
+  color: var(--color-muted);
+}
+
+:where(.composer-highlight [data-md~='marker']),
+:where(.composer-highlight [data-md~='listMarker']),
+:where(.composer-highlight [data-md~='linkUrl']) {
+  opacity: 0.5;
+}
+
+:where(.composer-highlight [data-md~='link']) {
+  color: var(--color-accent-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 .composer-mention {
   border-radius: 3px;
   color: var(--color-accent-text);
@@ -985,6 +1201,12 @@ body.fabrik-pointer-dragging * {
   color: var(--color-accent-text);
   background: color-mix(in oklch, var(--color-accent) 14%, transparent);
   box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-accent) 14%, transparent);
+}
+
+.composer-mention[data-kind='slash'] {
+  color: var(--color-accent-text);
+  background: color-mix(in oklch, var(--color-accent) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-accent) 24%, transparent);
 }
 
 .composer-surface textarea:focus-visible,
@@ -1069,34 +1291,14 @@ body {
   overflow: hidden;
 }
 
+/* Same height keyframes and motion tokens as the motion-collapse utility; kept as a class
+   because the agent-stream components compose it with their own spacing classes. */
 .stream-collapsible-content[data-expanded] {
-  animation: stream-collapsible-down 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: motion-collapse-down var(--duration-base) var(--ease-standard);
 }
 
 .stream-collapsible-content[data-closed] {
-  animation: stream-collapsible-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes stream-collapsible-down {
-  from {
-    height: 0;
-    opacity: 0;
-  }
-  to {
-    height: var(--kb-collapsible-content-height);
-    opacity: 1;
-  }
-}
-
-@keyframes stream-collapsible-up {
-  from {
-    height: var(--kb-collapsible-content-height);
-    opacity: 1;
-  }
-  to {
-    height: 0;
-    opacity: 0;
-  }
+  animation: motion-collapse-up var(--duration-base) var(--ease-exit) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1236,6 +1438,24 @@ body {
 .canvas-chat-prose a.fabrik-entity-link[data-entity-kind='agent']:focus-visible {
   color: var(--color-purple);
   text-decoration-color: var(--color-purple);
+}
+
+.canvas-chat-prose .fabrik-slash-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--color-accent-text);
+  background: color-mix(in oklch, var(--color-accent) 16%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 28%, transparent);
 }
 
 .canvas-chat-prose hr {

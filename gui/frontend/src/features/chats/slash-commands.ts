@@ -1,37 +1,15 @@
+import {
+  SLASH_AGENT,
+  SLASH_COMMANDS,
+  agentForSlashId,
+  type SlashCommand,
+} from '../../lib/slash-commands';
 import type { CanvasChatAgentId } from '../../types/canvas';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import { GATE_ORDER, type FlowMode, type GateId } from './build-flow/flow-gates';
 
-export interface SlashCommand {
-  readonly id: string;
-  readonly hint: string;
-  readonly desc: string;
-}
-
-/** Ordered like the workflow: idea → discuss/visualize → plan → build → ship, then utilities. */
-export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { id: 'general', hint: '/general [question]', desc: 'General partner & auto-routing · General' },
-  { id: 'idea', hint: '/idea [text]', desc: 'Capture an idea · Canvas' },
-  { id: 'discuss', hint: '/discuss [topic]', desc: 'Explore trade-offs · Discuss' },
-  { id: 'visualize', hint: '/visualize [what]', desc: 'Diagram the idea or plan · Canvas' },
-  { id: 'plan', hint: '/plan [topic]', desc: 'Draft a buildable plan · Architect' },
-  { id: 'accept', hint: '/accept', desc: 'Accept pending plan changes' },
-  { id: 'build', hint: '/build', desc: 'Build the plan · Dispatch' },
-  { id: 'status', hint: '/status', desc: 'Build status · Dispatch' },
-  { id: 'verify', hint: '/verify', desc: 'Queue a verify run · Dispatch' },
-  { id: 'ship', hint: '/ship', desc: 'Ship & archive the plan · Dispatch' },
-  { id: 'canvas', hint: '/canvas', desc: 'Show plan on Canvas' },
-  { id: 'tracker', hint: '/tracker', desc: 'Open Tracker' },
-  { id: 'skip', hint: '/skip [stage]', desc: 'Skip the current (or named) stage' },
-  { id: 'mode', hint: '/mode manual|guided|autopilot', desc: 'Set this thread’s workflow mode' },
-  { id: 'why', hint: '/why', desc: 'Why is the flow waiting?' },
-  { id: 'flow', hint: '/flow on|off|auto', desc: 'Show or hide this thread’s build flow bar' },
-  { id: 'spec', hint: '/spec [topic]', desc: 'Same as /plan' },
-  { id: 'tangent', hint: '/tangent <topic>', desc: 'Spin off a Discuss tangent thread' },
-  { id: 'rename', hint: '/rename <title>', desc: 'Rename this thread' },
-  { id: 'copy', hint: '/copy', desc: 'Copy transcript' },
-  { id: 'clear', hint: '/clear', desc: 'Clear draft' },
-];
+export { SLASH_AGENT, SLASH_COMMANDS, agentForSlashId };
+export type { SlashCommand };
 
 /** Slash ids that run a build-flow action in the app when typed bare. */
 export const SLASH_BUILD_FLOW: Readonly<Record<string, BuildFlowActionName>> = {
@@ -46,27 +24,26 @@ export const SLASH_BUILD_FLOW: Readonly<Record<string, BuildFlowActionName>> = {
   tracker: 'open_tracker',
 };
 
-/** The primary agent each command hands the thread to. */
-export const SLASH_AGENT: Readonly<Record<string, CanvasChatAgentId>> = {
-  general: 'general',
-  idea: 'canvas',
-  discuss: 'discuss',
-  visualize: 'canvas',
-  plan: 'architect',
-  spec: 'architect',
-  accept: 'architect',
-  build: 'dispatch',
-  status: 'dispatch',
-  verify: 'dispatch',
-  ship: 'dispatch',
-};
-
 /** Message sent for a bare agent command that needs a turn (others only switch the agent). */
 export const BARE_AGENT_MESSAGES: Readonly<Record<string, string>> = {
   visualize: '/visualize the current idea or plan',
 };
 
-const LOCAL_SLASH_IDS: ReadonlySet<string> = new Set(['tangent', 'rename', 'copy', 'clear']);
+const LOCAL_SLASH_IDS: ReadonlySet<string> = new Set([
+  'tangent',
+  'rename',
+  'copy',
+  'clear',
+  // Chat control-plane commands: the composer controller runs them via the
+  // typed control-plane APIs (worktree/ship/delegate/scheduler) with toast
+  // feedback instead of sending them to the agent.
+  'delegate',
+  'worktree',
+  'ship',
+  'pause',
+  'resume',
+  'retry',
+]);
 
 function own<T>(map: Readonly<Record<string, T>>, key: string): T | null {
   return Object.prototype.hasOwnProperty.call(map, key) ? (map[key] ?? null) : null;
@@ -74,10 +51,6 @@ function own<T>(map: Readonly<Record<string, T>>, key: string): T | null {
 
 export function buildFlowForSlashId(id: string): BuildFlowActionName | null {
   return own(SLASH_BUILD_FLOW, id);
-}
-
-export function agentForSlashId(id: string): CanvasChatAgentId | null {
-  return own(SLASH_AGENT, id);
 }
 
 /** Returns the slash id when the draft is exactly `/<id>` for a build-flow command. */
@@ -124,6 +97,38 @@ export function completeSlashDraft(id: string, draft: string): string {
   return rest === '' ? `/${id} ` : `/${id} ${rest}`;
 }
 
+/** Slash ids that run as control-plane actions in the composer (never sent as chat). */
+export const SLASH_CONTROL_IDS: ReadonlySet<string> = new Set([
+  'delegate',
+  'worktree',
+  'ship',
+  'pause',
+  'resume',
+  'retry',
+]);
+
+export type ControlSlashAction = 'delegate' | 'worktree' | 'ship' | 'pause' | 'resume' | 'retry';
+
+/** Control action for a slash id, or null when it is not a control command. */
+export function controlSlashForId(id: string): ControlSlashAction | null {
+  switch (id.toLowerCase()) {
+    case 'delegate':
+      return 'delegate';
+    case 'worktree':
+      return 'worktree';
+    case 'ship':
+      return 'ship';
+    case 'pause':
+      return 'pause';
+    case 'resume':
+      return 'resume';
+    case 'retry':
+      return 'retry';
+    default:
+      return null;
+  }
+}
+
 export type SlashSubmitDecision =
   /** Bare build-flow command: hand the thread to `agent` (if any), then run the flow in the app. */
   | { readonly kind: 'flow'; readonly id: string; readonly agent: CanvasChatAgentId | null }
@@ -136,6 +141,13 @@ export type SlashSubmitDecision =
     }
   /** App-local utility command (`/rename x`, `/copy`, `/tangent x`). */
   | { readonly kind: 'local'; readonly id: string }
+  /** Control-plane command (`/worktree`, `/ship`, `/pause`, …) handled via typed api methods. */
+  | {
+      readonly kind: 'control';
+      readonly id: string;
+      readonly action: ControlSlashAction;
+      readonly args: string;
+    }
   | { readonly kind: 'send' };
 
 /**
@@ -153,15 +165,26 @@ export function slashSubmitDecision(draft: string): SlashSubmitDecision {
   }
   const id = (trimmed.slice(1).split(/\s/u)[0] ?? '').toLowerCase();
   const bare = slashArgument(trimmed) === '';
+  const control = controlSlashForId(id);
+  if (control !== null) {
+    // A bare `/ship` keeps the legacy archive flow; only `/ship <commit|push|pr|merge>`
+    // is a control-plane action.
+    if (id !== 'ship' || !bare) {
+      return { kind: 'control', id, action: control, args: slashArgument(trimmed) };
+    }
+  }
   const agent = agentForSlashId(id);
   if (bare && buildFlowForSlashId(id) !== null) {
     return { kind: 'flow', id, agent };
   }
-  if (agent !== null) {
+  // `/build <text>` hands the thread to the execution-capable Build agent. The bare
+  // `/build` above stays a Dispatch queue action so it keeps enqueuing the subtree.
+  const routeAgent: CanvasChatAgentId | null = id === 'build' ? 'build' : agent;
+  if (routeAgent !== null) {
     if (bare) {
-      return { kind: 'agent', id, agent, message: own(BARE_AGENT_MESSAGES, id) };
+      return { kind: 'agent', id, agent: routeAgent, message: own(BARE_AGENT_MESSAGES, id) };
     }
-    return { kind: 'agent', id, agent, message: trimmed };
+    return { kind: 'agent', id, agent: routeAgent, message: trimmed };
   }
   if (LOCAL_SLASH_IDS.has(id)) {
     return { kind: 'local', id };

@@ -3,6 +3,7 @@ import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { repoPathKey } from '../../lib/repo';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
+import { withRouterSyncMuted } from '../../lib/router-sync-mute';
 import { fabrikRouter } from '../../router';
 import type {
   BuildCheckResult,
@@ -320,12 +321,20 @@ export function useLookupController() {
 
   const syncGraphParam = (canvas: boolean): void => {
     try {
-      void fabrikRouter.navigate({
-        to: '/$screen',
-        params: { screen: state.screen },
-        replace: true,
-        search: (prev) => ({ ...prev, graph: canvas ? 'canvas' : 'lists' }),
-      });
+      // Muted: this is a bookkeeping param, so RouterLocationSync must not re-enter navigation.
+      const pending = withRouterSyncMuted(() =>
+        fabrikRouter.navigate({
+          to: '/$screen',
+          params: { screen: state.screen },
+          replace: true,
+          search: (prev) => ({ ...prev, graph: canvas ? 'canvas' : 'lists' }),
+        }),
+      );
+      if (pending instanceof Promise) {
+        pending.catch(() => {
+          // Non-browser shell.
+        });
+      }
     } catch {
       // Non-browser shell.
     }

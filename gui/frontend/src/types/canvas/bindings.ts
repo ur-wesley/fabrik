@@ -1,10 +1,11 @@
-import type {
+import type { PatchEvent as GeneratedPatchEvent } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasacp/models';
+
+export type {
   ActiveChatTurn as CanvasActiveChatTurn,
   ChatMCPStatus as CanvasChatMCPStatus,
   ChatSessionToolsState as CanvasChatSessionToolsState,
   ChatSkillStatus as CanvasChatSkillStatus,
   ModelUsageStat as CanvasModelUsageStat,
-  PatchEvent as CanvasPatchEvent,
   PromoteResult as CanvasPromoteResult,
   ProviderUsage as CanvasProviderUsage,
   QuotaProvider as CanvasQuotaProvider,
@@ -13,7 +14,16 @@ import type {
   ThinkClusterGroup as CanvasThinkClusterGroup,
   ThinkMergeResult as CanvasThinkMergeResult,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
-import type { ActiveChatSession as CanvasActiveChatSession } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+
+export type { ActiveChatSession as CanvasActiveChatSession } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+
+/**
+ * Chat patch event as streamed by the backend. The generated binding predates the `ts` field
+ * (Go `PatchEvent.TS`, unix milliseconds), so it is extended here until bindings are regenerated.
+ */
+export type CanvasPatchEvent = GeneratedPatchEvent & {
+  readonly ts?: number;
+};
 
 export type {
   FeatureGanttBar,
@@ -48,35 +58,43 @@ export type {
   CanvasPosition,
   CanvasProject,
   CanvasProviderActionResult,
+  CanvasProviderAuthActionResult,
+  CanvasProviderAuthStatus,
   CanvasProviderUsageReport,
   CanvasProviderVersion,
   CanvasThinkClusterOut,
   CanvasThinkSplitOut,
   CanvasThinkSplitPart,
   CanvasThought,
+  DelegateTranscriptResult as CanvasDelegateTranscriptResult,
+  ProviderAuthSessionInfo,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 
 export type {
   ACPConfig as CanvasACPConfig,
   ACPProviderConfig as CanvasACPProviderConfig,
+  QuotaSnapshot as CanvasQuotaSnapshot,
+  UsageDailyPoint as CanvasUsageDailyPoint,
+  UsageInsights as CanvasUsageInsights,
+  UsageModelStat as CanvasUsageModelStat,
+  UsageSourceStat as CanvasUsageSourceStat,
+  UsageTotals as CanvasUsageTotals,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasstore/models';
 
 export type {
-  CanvasActiveChatSession,
-  CanvasActiveChatTurn,
-  CanvasChatMCPStatus,
-  CanvasChatSessionToolsState,
-  CanvasChatSkillStatus,
-  CanvasModelUsageStat,
-  CanvasPatchEvent,
-  CanvasPromoteResult,
-  CanvasProviderUsage,
-  CanvasQuotaProvider,
-  CanvasQuotaWindow,
-  CanvasThinkBranchDiff,
-  CanvasThinkClusterGroup,
-  CanvasThinkMergeResult,
-};
+  DelegatedTask as CanvasDelegatedTask,
+  ForwardedPrompt as CanvasForwardedPrompt,
+  ShipCapabilities as CanvasShipCapabilities,
+  ShipCommitResult as CanvasShipCommitResult,
+  ShipMergeResult as CanvasShipMergeResult,
+  ShipPRResult as CanvasShipPRResult,
+  ShipPushResult as CanvasShipPushResult,
+  StartDelegatedTaskInput as CanvasStartDelegatedTaskInput,
+  ThreadWorktreeInfo as CanvasThreadWorktreeInfo,
+  ThreadWorktreeStatus as CanvasThreadWorktreeStatus,
+} from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
+
+export type { ProviderCapabilities as CanvasProviderCapabilities } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/canvasacp/models';
 
 export type {
   ArtifactEvent as CanvasArtifactEvent,

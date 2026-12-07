@@ -1,12 +1,13 @@
-import { Match, Show, Switch, splitProps, type JSX } from 'solid-js';
+import { Match, Show, Suspense, Switch, lazy, splitProps, type JSX } from 'solid-js';
 import type { PreviewKind } from '../../lib/file-preview-kind';
 import { RichMarkdown } from '../markdown/rich-markdown';
 import { ImagePreview } from './image-preview';
 import { JsonPreview } from './json-preview';
-import { PdfPreview } from './pdf-preview';
 import { TabularPreview } from './tabular-preview';
 import { VirtualizedCodeViewer } from './virtualized-code-viewer';
 import { Spinner } from '../ui/spinner';
+
+const LazyPdfPreview = lazy(() => import('./pdf-preview').then((m) => ({ default: m.PdfPreview })));
 
 export interface RichFileViewerProps {
   readonly path: string;
@@ -180,14 +181,23 @@ export function RichFileViewer(props: RichFileViewerProps): JSX.Element {
                 />
               }
             >
-              <PdfPreview
-                path={local.path}
-                dataBase64={local.binaryBase64}
-                sizeBytes={local.sizeBytes}
-                tooLarge={local.binaryTooLarge}
-                compact={local.compact}
-                onRevealInExplorer={local.onRevealInExplorer}
-              />
+              <Suspense
+                fallback={
+                  <div class="flex flex-1 items-center justify-center gap-2 p-6 text-meta">
+                    <Spinner size="md" />
+                    <span>Loading PDF viewer…</span>
+                  </div>
+                }
+              >
+                <LazyPdfPreview
+                  path={local.path}
+                  dataBase64={local.binaryBase64}
+                  sizeBytes={local.sizeBytes}
+                  tooLarge={local.binaryTooLarge}
+                  compact={local.compact}
+                  onRevealInExplorer={local.onRevealInExplorer}
+                />
+              </Suspense>
             </Show>
           </Show>
         </Show>

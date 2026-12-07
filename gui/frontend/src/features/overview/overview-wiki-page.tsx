@@ -8,6 +8,8 @@ import { activePage } from './wiki-ui-store';
 export interface OverviewWikiPageProps {
   readonly repo: string;
   readonly onOpenFile: (path: string) => void;
+  /** False while the wiki tab is mounted but hidden; a deferred page load replays when true. */
+  readonly active?: boolean;
 }
 
 function WikiBreadcrumb(): JSX.Element {
@@ -40,7 +42,7 @@ function WikiBreadcrumb(): JSX.Element {
 }
 
 export function OverviewWikiPage(props: OverviewWikiPageProps): JSX.Element {
-  const [local] = splitProps(props, ['repo', 'onOpenFile']);
+  const [local] = splitProps(props, ['repo', 'onOpenFile', 'active']);
   const acp = createACPModelSelection({ storageKey: STORAGE_WIKI_MODEL_PREFS_KEY });
 
   return (
@@ -62,7 +64,13 @@ export function OverviewWikiPage(props: OverviewWikiPageProps): JSX.Element {
       </div>
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <OverviewWikiReader repo={local.repo} acp={acp} onOpenFile={local.onOpenFile} fullHeight />
+        <OverviewWikiReader
+          repo={local.repo}
+          acp={acp}
+          active={local.active}
+          onOpenFile={local.onOpenFile}
+          fullHeight
+        />
       </div>
     </section>
   );

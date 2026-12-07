@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { api } from '../lib/api';
 import type { FlowTriggerStatusInfo, WorkflowTriggerEventItem } from '../types/flow';
+import { createFlowLoadGuard } from './flow-store-loads';
 
 const TRIGGER_CACHE_TTL_MS = 30_000;
 const [triggerStatus, setTriggerStatus] = createSignal<FlowTriggerStatusInfo | null>(null);
@@ -9,39 +10,49 @@ let lastTriggerStatusRepo: string | null = null;
 let lastTriggerStatusAt = 0;
 let lastTriggerEventsKey: string | null = null;
 let lastTriggerEventsAt = 0;
+const triggerStatusLoads = createFlowLoadGuard();
+const triggerEventsLoads = createFlowLoadGuard();
 
 export { triggerEvents, triggerStatus, setTriggerStatus };
 
-export async function loadTriggerStatus(repoPath: string, force = false): Promise<void> {
-  const now = Date.now();
+export function loadTriggerStatus(repoPath: string, force = false): Promise<void> {
   if (
     !force &&
     lastTriggerStatusRepo === repoPath &&
     triggerStatus() !== null &&
-    now - lastTriggerStatusAt < TRIGGER_CACHE_TTL_MS
+    Date.now() - lastTriggerStatusAt < TRIGGER_CACHE_TTL_MS
   ) {
-    return;
+    return Promise.resolve();
   }
-  const res = await api.canvasFlowTriggerStatus(repoPath);
-  if (res.isOk()) {
+  return triggerStatusLoads.run(repoPath, async (isStale) => {
+    const res = await api.canvasFlowTriggerStatus(repoPath);
+    if (isStale() || res.isErr()) {
+      return;
+    }
     lastTriggerStatusRepo = repoPath;
     lastTriggerStatusAt = Date.now();
     setTriggerStatus(res.value);
-  }
+  });
 }
 
-export async function loadTriggerEvents(workflowID = '', limit = 25, force = false): Promise<void> {
+export function loadTriggerEvents(workflowID = '', limit = 25, force = false): Promise<void> {
   const key = `${workflowID}:${limit}`;
-  const now = Date.now();
-  if (!force && lastTriggerEventsKey === key && now - lastTriggerEventsAt < TRIGGER_CACHE_TTL_MS) {
-    return;
+  if (
+    !force &&
+    lastTriggerEventsKey === key &&
+    Date.now() - lastTriggerEventsAt < TRIGGER_CACHE_TTL_MS
+  ) {
+    return Promise.resolve();
   }
-  const res = await api.canvasListTriggerEvents(workflowID, limit);
-  if (res.isOk()) {
+  return triggerEventsLoads.run(key, async (isStale) => {
+    const res = await api.canvasListTriggerEvents(workflowID, limit);
+    if (isStale() || res.isErr()) {
+      return;
+    }
     lastTriggerEventsKey = key;
     lastTriggerEventsAt = Date.now();
     setTriggerEvents(res.value);
-  }
+  });
 }
 
 export async function installGitHooks(

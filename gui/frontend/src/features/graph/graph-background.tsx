@@ -1,11 +1,7 @@
 import { Show, splitProps, type JSX } from 'solid-js';
-import { z } from 'zod';
 import { STORAGE_GRAPH_COLLAPSED_KEY, STORAGE_GRAPH_PREFS_KEY } from '../../core/constants';
-import {
-  loadZodPersistedOrLegacy,
-  saveZodPersisted,
-  type PersistenceConfig,
-} from '../../lib/decision-machine';
+import { readJSON, writeJSON } from '../../core/storage';
+import { isPlainRecord, isUnknownArray, recordNumber, recordString } from '../../lib/record-utils';
 import { cn } from '../../lib/utils';
 import type { LayoutDirection } from './elk-layout';
 
@@ -41,63 +37,68 @@ export const DEFAULT_GRAPH_PREFS: GraphPrefs = {
   showAutoLinks: true,
 } as const;
 
-const GraphPrefsSchema: z.ZodType<GraphPrefs> = z.object({
-  background: z.enum(['dots', 'grid', 'cross', 'none']),
-  spacing: z.union([z.literal(16), z.literal(24), z.literal(36)]),
-  intensity: z.enum(['subtle', 'medium', 'strong']),
-  edgeStyle: z.enum(['curved', 'straight']),
-  layoutDirection: z.enum(['RIGHT', 'DOWN']),
-  snapToGrid: z.boolean(),
-  showMinimap: z.boolean(),
-  minimapMinimized: z.boolean().default(false),
-  showAutoLinks: z.boolean(),
-});
+const GRAPH_PREFS_ENVELOPE_VERSION = 1;
 
-const GRAPH_PREFS_CONFIG: PersistenceConfig<'ready', GraphPrefs> = {
-  storageKey: STORAGE_GRAPH_PREFS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: GraphPrefsSchema,
-};
-
-function graphCollapsedConfig(board: string): PersistenceConfig<'ready', readonly string[]> {
-  return {
-    storageKey: `${STORAGE_GRAPH_COLLAPSED_KEY}:${board}`,
-    version: 1,
-    statusSchema: z.literal('ready'),
-    contextSchema: z.array(z.string()),
-  };
+/**
+ * The `{ version, status, context, savedAt }` envelope the decision machine persists, read as
+ * plain JS: `loadGraphPrefs` runs on every mount of the graph screen, where a Zod `safeParse`
+ * is measurable hot-path cost.
+ */
+function readEnvelope(storageKey: string): {
+  readonly found: boolean;
+  readonly context: unknown;
+  readonly raw: unknown;
+} {
+  const raw = readJSON(storageKey, null);
+  if (!isPlainRecord(raw) || !('version' in raw) || !('context' in raw)) {
+    return { found: false, context: null, raw };
+  }
+  const usable =
+    recordNumber(raw, 'version', 0) === GRAPH_PREFS_ENVELOPE_VERSION &&
+    recordString(raw, 'status') === 'ready';
+  return { found: true, context: usable ? raw['context'] : null, raw };
 }
 
-export function loadGraphPrefs(): GraphPrefs {
-  return loadZodPersistedOrLegacy({
-    config: GRAPH_PREFS_CONFIG,
-    fallback: () => ({ ...DEFAULT_GRAPH_PREFS }),
-    parseLegacy: (raw) => normalizeGraphPrefs(raw),
+function writeEnvelope(storageKey: string, context: unknown): void {
+  writeJSON(storageKey, {
+    version: GRAPH_PREFS_ENVELOPE_VERSION,
+    status: 'ready',
+    context,
+    savedAt: Date.now(),
   });
 }
 
+export function loadGraphPrefs(): GraphPrefs {
+  const stored = readEnvelope(STORAGE_GRAPH_PREFS_KEY);
+  if (!stored.found) {
+    return normalizeGraphPrefs(stored.raw);
+  }
+  return isPlainRecord(stored.context)
+    ? normalizeGraphPrefs(stored.context)
+    : { ...DEFAULT_GRAPH_PREFS };
+}
+
 export function saveGraphPrefs(next: GraphPrefs): void {
-  saveZodPersisted(GRAPH_PREFS_CONFIG, next);
+  writeEnvelope(STORAGE_GRAPH_PREFS_KEY, next);
 }
 
 export function loadGraphCollapsedIds(board: string): readonly string[] {
   if (board === '') {
     return [];
   }
-  return loadZodPersistedOrLegacy<readonly string[]>({
-    config: graphCollapsedConfig(board),
-    fallback: () => [],
-    parseLegacy: (raw) =>
-      Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : null,
-  });
+  const stored = readEnvelope(`${STORAGE_GRAPH_COLLAPSED_KEY}:${board}`);
+  const candidate = stored.found ? stored.context : stored.raw;
+  if (!isUnknownArray(candidate)) {
+    return [];
+  }
+  return candidate.filter((value): value is string => typeof value === 'string');
 }
 
 export function saveGraphCollapsedIds(board: string, ids: readonly string[]): void {
   if (board === '') {
     return;
   }
-  saveZodPersisted(graphCollapsedConfig(board), [...ids]);
+  writeEnvelope(`${STORAGE_GRAPH_COLLAPSED_KEY}:${board}`, [...ids]);
 }
 
 function asPattern(raw: unknown): GraphBackgroundPattern {

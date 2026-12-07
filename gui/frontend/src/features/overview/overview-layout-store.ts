@@ -9,13 +9,17 @@ import {
   normalizeWorkspace,
   type LatticeWorkspaceState,
 } from '../../components/lattice';
-import { STORAGE_OVERVIEW_LAYOUT_KEY } from '../../core/constants';
+import {
+  STORAGE_OVERVIEW_LAYOUT_KEY,
+  STORAGE_OVERVIEW_OUTLINE_OPEN_KEY,
+} from '../../core/constants';
 import {
   clearPersistedStorage,
   loadZodPersistedOrLegacy,
   saveZodPersisted,
   type PersistenceConfig,
 } from '../../lib/decision-machine';
+import { focusLatticeOverviewSection } from './overview-outline-model';
 
 export type OverviewSectionId =
   | 'files'
@@ -219,6 +223,13 @@ const PERSIST_CONFIG: PersistenceConfig<'ready', OverviewLayoutConfig> = {
   },
 };
 
+const OUTLINE_OPEN_PERSIST_CONFIG: PersistenceConfig<'ready', boolean> = {
+  storageKey: STORAGE_OVERVIEW_OUTLINE_OPEN_KEY,
+  version: 1,
+  statusSchema: z.literal('ready'),
+  contextSchema: z.boolean(),
+};
+
 function mergeMissingSections(
   sections: readonly OverviewClassicSectionEntry[],
 ): readonly OverviewClassicSectionEntry[] {
@@ -243,6 +254,27 @@ function loadInitialOverviewConfig(): OverviewLayoutConfig {
 const [overviewConfig, setOverviewConfig] = createSignal<OverviewLayoutConfig>(
   loadInitialOverviewConfig(),
 );
+
+const [outlineOpenSignal, setOutlineOpenSignal] = createSignal<boolean>(
+  loadZodPersistedOrLegacy<boolean>({
+    config: OUTLINE_OPEN_PERSIST_CONFIG,
+    fallback: () => true,
+    parseLegacy: () => null,
+  }),
+);
+
+function setOutlineOpen(open: boolean): void {
+  setOutlineOpenSignal(open);
+  saveZodPersisted(OUTLINE_OPEN_PERSIST_CONFIG, open);
+}
+
+function toggleOutlineOpen(): void {
+  setOutlineOpen(!outlineOpenSignal());
+}
+
+function focusLatticeSection(id: OverviewSectionId): void {
+  setOverviewLatticeState(focusLatticeOverviewSection(overviewConfig().latticeState, id));
+}
 
 function commitOverviewConfig(next: OverviewLayoutConfig): void {
   setOverviewConfig(next);
@@ -310,6 +342,8 @@ function resetOverviewConfig(): void {
 
 export function resetOverviewLayoutStoreForTest(): void {
   resetOverviewConfig();
+  clearPersistedStorage(STORAGE_OVERVIEW_OUTLINE_OPEN_KEY);
+  setOutlineOpenSignal(true);
 }
 
 const storeApi = {
@@ -317,6 +351,10 @@ const storeApi = {
   mode: () => overviewConfig().mode,
   classicSections: () => overviewConfig().classicSections,
   latticeState: () => overviewConfig().latticeState,
+  outlineOpen: outlineOpenSignal,
+  setOutlineOpen,
+  toggleOutlineOpen,
+  focusLatticeSection,
   setMode: setOverviewMode,
   setLatticeState: setOverviewLatticeState,
   toggleSectionVisibility,

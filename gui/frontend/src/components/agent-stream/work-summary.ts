@@ -448,7 +448,11 @@ export function collectStepTimestamps(steps: readonly StreamWorkStep[]): {
         if (startedAt === undefined) {
           startedAt = step.timestamp;
         }
-        endedAt = step.timestamp;
+        endedAt = maxIsoTimestamp(endedAt, step.timestamp);
+      }
+      // A merged step ends when its terminal event arrived, not when it started.
+      if (step.endTimestamp !== undefined && step.endTimestamp.trim() !== '') {
+        endedAt = maxIsoTimestamp(endedAt, step.endTimestamp);
       }
       if (step.children.length > 0) {
         visit(step.children);

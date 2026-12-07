@@ -1,5 +1,16 @@
 /* oxlint-disable eslint/max-lines -- Chat context sidebar owns tab badges, outline, artifacts and plan wiring; splitting would scatter one tightly coupled lifecycle. */
-import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import {
+  For,
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  onCleanup,
+  splitProps,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import {
@@ -7,22 +18,25 @@ import {
   countOutlineHeadings,
 } from '../../../components/agent-stream/chat-outline';
 import { Button } from '../../../components/ui/button';
-import { Tabs, TabsList, TabsTrigger } from '../../../components/ui/tabs';
+import { RowButton } from '../../../components/ui/row-button';
 import { SectionLabel } from '../../../components/ui/section-label';
 import { useAppContext } from '../../../context/app-context';
 import { api } from '../../../lib/api';
+import { cn } from '../../../lib/utils';
 import {
   createTabHotkeys,
   isDeepestTabScope,
   slotToIndex,
   stepIndex,
 } from '../../../lib/tab-hotkeys';
-import { loadZodPersistedOrLegacy, saveZodPersisted } from '../../../lib/decision-machine';
 import { useHotkeyPrefs } from '../../../stores/hotkey-prefs';
-import type { CanvasACPSession, CanvasChatMCPStatus } from '../../../types/canvas';
+import { useTerminalStore } from '../../../stores/terminal-store';
+import type { CanvasACPSession, CanvasChatMCPStatus, DelegatedTask } from '../../../types/canvas';
+import { sessionAutoContinue, sessionWorktreePath } from '../../../types/canvas';
 import { IconButton } from '../../../components/ui/icon-button';
 import { ChatSidebar, ChatSidebarToggle } from '../chat-sidebar-shell';
 import { toStreamEvents } from '../canvas-chat-text';
+import { parseFileRefs } from '../chats-types';
 import { CHAT_CONTEXT_PANE_ID } from '../chat-sidebars';
 import { todosFromHistory } from '../chat-todos';
 import { type ChatThreadItem, chatSessionTitle } from '../chats-types';
@@ -31,6 +45,7 @@ import { buildContextArtifacts, selectPlanArtifacts } from './chat-artifacts-mod
 import type { ContextArtifactItem } from './chat-artifacts-model';
 import { ChatContextArtifacts } from './chat-context-artifacts';
 import { ChatContextBuilds } from './chat-context-builds';
+import { ChatContextDelegate } from './chat-context-delegate';
 import { ChatContextDiff } from './chat-context-diff';
 import { ChatContextFiles } from './chat-context-files';
 import {
@@ -43,20 +58,31 @@ import {
   type ContextModelMeta,
 } from './chat-context-helpers';
 import { ChatContextLinks } from './chat-context-links';
+import { ChatContextMiniCanvas } from './chat-context-mini-canvas';
 import { ChatContextOutline } from './chat-context-outline';
 import { ChatContextPlan } from './chat-context-plan';
 import { ChatContextScope } from './chat-context-scope';
 import {
+  CONTEXT_TAB_BY_ID,
   CONTEXT_TABS,
-  CONTEXT_TAB_PERSISTENCE,
-  ContextTabSchema,
+  formatContextBadgeCount,
+  loadContextTab,
+  saveContextTab,
   type ContextTab,
 } from './chat-context-tabs';
+import { ChatContextCollapsedActions } from './chat-context-collapsed-actions';
+import { ChatContextTabRail } from './chat-context-tab-rail';
 import { ChatContextTools } from './chat-context-tools';
 import { ChatContextWindow } from './chat-context-window';
 import { useChatContextData } from './use-chat-context-data';
 import { Spinner } from '../../../components/ui/spinner';
 import { PaneHeader } from '../../../components/ui/pane-header';
+
+// `ghostty-web` is ~667 KB, so the terminal surface is fetched only once the
+// Terminal tab is actually selected.
+const LazyTerminalSurfaceArea = lazy(() =>
+  import('../../terminal/terminal-surface-area').then((m) => ({ default: m.TerminalSurfaceArea })),
+);
 
 export interface ChatContextSidebarProps {
   readonly boardId: string | null;
@@ -74,10 +100,20 @@ export interface ChatContextSidebarProps {
   readonly onJumpToOutline?: (anchorId: string) => void;
   readonly compact?: boolean;
   readonly collapsed?: boolean;
+  /** False while the hosting screen is hidden: event-driven refreshes pause until it returns. */
+  readonly active?: () => boolean;
   readonly onToggleCollapse?: () => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
   readonly onInsertMention?: (filePath: string) => void;
   readonly onSessionCompacted?: () => void;
+  /** Controlled external tab activation from the chat cockpit strip / header. */
+  readonly requestedTab?: ContextTab | null;
+  readonly requestedTabNonce?: number;
+  /** Closeable delegate peer tabs opened from the cockpit strip. */
+  readonly inspectedDelegates?: readonly DelegatedTask[];
+  readonly activePeerTabId?: string | null;
+  readonly onSelectPeerTab?: (taskId: string | null) => void;
+  readonly onClosePeerTab?: (taskId: string) => void;
 }
 
 export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element {
@@ -97,10 +133,17 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'onJumpToOutline',
     'compact',
     'collapsed',
+    'active',
     'onToggleCollapse',
     'onSessionUpdated',
     'onInsertMention',
     'onSessionCompacted',
+    'requestedTab',
+    'requestedTabNonce',
+    'inspectedDelegates',
+    'activePeerTabId',
+    'onSelectPeerTab',
+    'onClosePeerTab',
   ]);
   const [, actions] = useAppContext();
   const [toolsRefreshNonce] = createSignal(0);
@@ -111,15 +154,13 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     overrideCount: 0,
   });
 
-  const initialTab = loadZodPersistedOrLegacy<ContextTab>({
-    config: CONTEXT_TAB_PERSISTENCE,
-    fallback: () => 'context',
-    parseLegacy: (raw) => {
-      const parsed = ContextTabSchema.safeParse(raw);
-      return parsed.success ? parsed.data : null;
-    },
-  });
-  const [tab, setTab] = createSignal<ContextTab>(initialTab);
+  const [tab, setTab] = createSignal<ContextTab>(loadContextTab());
+
+  /** Every fixed-section switch releases an inspected delegate peer, so the body shows the tab. */
+  const handleSelectTab = (next: ContextTab): void => {
+    setTab(next);
+    local.onSelectPeerTab?.(null);
+  };
 
   createTabHotkeys({
     mode: 'browser',
@@ -130,21 +171,99 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
       const nextIdx = stepIndex(idx, CONTEXT_TABS.length, delta);
       const target = nextIdx >= 0 ? CONTEXT_TABS[nextIdx] : undefined;
       if (target !== undefined) {
-        setTab(target.id);
+        handleSelectTab(target.id);
       }
     },
     onSelectSlot: (slot) => {
       const idx = slotToIndex(slot, CONTEXT_TABS.length);
       const target = idx >= 0 ? CONTEXT_TABS[idx] : undefined;
       if (target !== undefined) {
-        setTab(target.id);
+        handleSelectTab(target.id);
       }
     },
   });
 
   createEffect(() => {
-    saveZodPersisted(CONTEXT_TAB_PERSISTENCE, tab());
+    saveContextTab(tab());
   });
+
+  // Controlled external tab activation (cockpit strip / header toggles): a new
+  // nonce selects the requested tab and releases any active delegate peer tab.
+  let handledTabNonce = 0;
+  createEffect(() => {
+    const nonce = local.requestedTabNonce ?? 0;
+    const requested = local.requestedTab ?? null;
+    if (nonce !== 0 && nonce !== handledTabNonce && requested !== null) {
+      handledTabNonce = nonce;
+      setTab(requested);
+      local.onSelectPeerTab?.(null);
+    }
+  });
+
+  const terminalStore = useTerminalStore();
+
+  // Single-mount terminal: while the Chat Workbench Terminal tab is open, the
+  // only live terminal surface lives here (`placement: 'chat'`). Leaving the
+  // tab (or collapsing / unmounting) restores the bottom dock placement.
+  let chatTerminalActive = false;
+  createEffect(() => {
+    const active =
+      !collapsed() &&
+      tab() === 'terminal' &&
+      (local.activePeerTabId ?? null) === null &&
+      (terminalRepo() ?? '').trim() !== '';
+    if (active && !chatTerminalActive) {
+      chatTerminalActive = true;
+      void terminalStore.ensureRepoTab(terminalRepo() ?? '');
+      if ((terminalStore.dock().placement ?? 'bottom') !== 'chat') {
+        terminalStore.setPlacement('chat');
+      } else {
+        terminalStore.requestFocus();
+      }
+    } else if (!active && chatTerminalActive) {
+      chatTerminalActive = false;
+      if ((terminalStore.dock().placement ?? 'bottom') === 'chat') {
+        terminalStore.setPlacement('bottom');
+      }
+    }
+  });
+  onCleanup(() => {
+    if ((terminalStore.dock().placement ?? 'bottom') === 'chat') {
+      terminalStore.setPlacement('bottom');
+    }
+  });
+
+  const peerTabs = createMemo(() => local.inspectedDelegates ?? []);
+  const activePeer = createMemo(() => {
+    const id = local.activePeerTabId ?? null;
+    if (id === null || id === '') {
+      return null;
+    }
+    return peerTabs().find((task) => task.id === id) ?? null;
+  });
+
+  const handleOpenCanvasNode = (thoughtId: string | null): void => {
+    const bid = boardId();
+    if (bid === null || bid === '') {
+      return;
+    }
+    actions.setScreen('graph');
+    actions.navigateCanvas(
+      thoughtId === null || thoughtId === ''
+        ? { boardId: bid, sessionId: sessionId() }
+        : { boardId: bid, thoughtId, sessionId: sessionId() },
+    );
+  };
+
+  const handleMentionNode = (thoughtId: string, title: string, fileRefsJSON: string): void => {
+    const insert = local.onInsertMention;
+    if (insert === undefined) {
+      return;
+    }
+    const refs = parseFileRefs(fileRefsJSON);
+    const first = refs[0];
+    insert(first !== undefined && first !== '' ? first : `@${thoughtId || title}`);
+  };
 
   const boardId = (): string | null => local.boardId;
   const sessionId = (): string | null => local.sessionId;
@@ -165,6 +284,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     sessionId,
     session,
     collapsed,
+    active: () => local.active?.() ?? true,
   });
 
   const buildFlow = useThreadBuildFlow({
@@ -177,6 +297,16 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const scopedThoughts = createMemo(() =>
     resolveScopedThoughts(session(), local.thread?.thoughtId ?? null, thoughts()),
   );
+
+  const scopedThoughtIds = createMemo(() => scopedThoughts().map((thought) => thought.id));
+
+  const terminalRepo = createMemo(() => {
+    const isolated = sessionWorktreePath(session());
+    if (isolated !== '') {
+      return isolated;
+    }
+    return local.repoPath ?? null;
+  });
 
   const constraints = createMemo(() => resolveBranchConstraints(scopedThoughts(), thoughts()));
 
@@ -260,6 +390,29 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const agentTodos = createMemo(
     () => todosFromHistory(outlineEvents(), local.streaming === true).items,
   );
+
+  /** One count per fixed section, shared by the rail badges and the collapsed rail actions. */
+  const tabBadges = createMemo<Readonly<Record<ContextTab, number>>>(() => {
+    const repo = (terminalRepo() ?? '').trim();
+    return {
+      canvas: scopedThoughts().length,
+      builds: buildState().activeCount,
+      diff: sessionEditedPaths().length,
+      files: unifiedFiles().length,
+      terminal:
+        repo !== '' ? terminalStore.runningCountForRepo(repo) : terminalStore.totalRunningTasks(),
+      context: scopedThoughts().length + constraints().length + contextArtifacts().length,
+      plan: buildState().taskCount + planArtifacts().length + agentTodos().length,
+      outline: outlineBadgeCount(),
+    };
+  });
+
+  const activeSectionMeta = () => CONTEXT_TAB_BY_ID[tab()];
+  const headerIcon = (): string =>
+    activePeer() !== null ? 'i-mdi-account-group-outline' : activeSectionMeta().icon;
+  const headerTitle = (): string =>
+    activePeer() !== null ? (activePeer()?.agent ?? 'Delegate') : activeSectionMeta().label;
+  const headerBadgeCount = (): number => (activePeer() !== null ? 0 : tabBadges()[tab()]);
 
   const handleOpenArtifact = (item: ContextArtifactItem): void => {
     if (item.source === 'persisted') {
@@ -378,234 +531,285 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
       shortcut={
         useHotkeyPrefs().format('workspace.toggleChatContext', { emptyAsBlank: true }) || undefined
       }
-      railIcon="i-mdi-graph-outline"
+      railIcon=""
       railActions={
-        <IconButton
-          label="Open chat outline"
-          aria-label="Open chat outline"
-          onClick={() => {
-            setTab('outline');
+        <ChatContextCollapsedActions
+          activeTab={tab()}
+          badges={tabBadges()}
+          onOpenTab={(next) => {
+            handleSelectTab(next);
             local.onToggleCollapse?.();
           }}
-          class="inline-flex size-8 cursor-pointer items-center justify-center rounded-control border border-transparent bg-transparent p-0 font-medium text-muted outline-hidden transition-colors hover:bg-panel hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <span class="i-mdi-format-list-bulleted size-4" aria-hidden="true" />
-        </IconButton>
+        />
       }
     >
-      <PaneHeader divider="none">
-        <span class="i-mdi-layers-outline size-4 shrink-0 text-muted" aria-hidden="true" />
-        <SectionLabel class="min-w-0 flex-1 truncate">Chat context</SectionLabel>
-        <Show when={loading()}>
-          <Spinner size="sm" class="text-muted" />
-        </Show>
-        <IconButton
-          label="Refresh context"
-          aria-label="Refresh context"
-          onClick={() => {
-            const bid = boardId();
-            const sid = sessionId();
-            if (bid !== null && bid !== '') {
-              fetchBoardData(bid, true);
-            }
-            if (sid !== null && sid !== '') {
-              fetchMessages(sid, session()?.message_count ?? 0, true);
-              fetchArtifacts(sid, session()?.message_count ?? 0, true);
-            }
-            setToolsRecheckNonce((n) => n + 1);
-          }}
-          class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
-        >
-          <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-        </IconButton>
-        <Show when={local.onToggleCollapse !== undefined}>
-          <ChatSidebarToggle
-            collapsed={false}
-            side="right"
-            paneId={CHAT_CONTEXT_PANE_ID}
-            expandLabel="Expand chat context"
-            collapseLabel="Collapse chat context"
-            shortcut={
-              useHotkeyPrefs().format('workspace.toggleChatContext', { emptyAsBlank: true }) ||
-              undefined
-            }
-            variant="header"
-            onToggle={local.onToggleCollapse}
-          />
-        </Show>
-      </PaneHeader>
+      <div class="flex min-h-0 flex-1 flex-row overflow-hidden">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <PaneHeader divider="subtle">
+            <span class={cn(headerIcon(), 'size-4 shrink-0 text-muted')} aria-hidden="true" />
+            <SectionLabel class="min-w-0 truncate">{headerTitle()}</SectionLabel>
+            <Show when={headerBadgeCount() > 0}>
+              <span class="shrink-0 rounded-pill bg-base px-1.5 py-0.5 text-code leading-tight tabular-nums text-muted">
+                {formatContextBadgeCount(headerBadgeCount())}
+              </span>
+            </Show>
+            <span class="flex-1" />
+            <Show when={loading()}>
+              <Spinner size="sm" class="text-muted" />
+            </Show>
+            <IconButton
+              label="Refresh context"
+              aria-label="Refresh context"
+              onClick={() => {
+                const bid = boardId();
+                const sid = sessionId();
+                if (bid !== null && bid !== '') {
+                  fetchBoardData(bid, true);
+                }
+                if (sid !== null && sid !== '') {
+                  fetchMessages(sid, session()?.message_count ?? 0, true);
+                  fetchArtifacts(sid, session()?.message_count ?? 0, true);
+                }
+                setToolsRecheckNonce((n) => n + 1);
+              }}
+              class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
+            >
+              <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
+            </IconButton>
+            <Show when={local.onToggleCollapse !== undefined}>
+              <ChatSidebarToggle
+                collapsed={false}
+                side="right"
+                paneId={CHAT_CONTEXT_PANE_ID}
+                expandLabel="Expand chat context"
+                collapseLabel="Collapse chat context"
+                shortcut={
+                  useHotkeyPrefs().format('workspace.toggleChatContext', { emptyAsBlank: true }) ||
+                  undefined
+                }
+                variant="header"
+                onToggle={local.onToggleCollapse}
+              />
+            </Show>
+          </PaneHeader>
 
-      <Tabs
-        value={tab()}
-        onChange={(next) => {
-          const target = CONTEXT_TABS.find((entry) => entry.id === next);
-          if (target !== undefined) {
-            setTab(target.id);
-          }
-        }}
-      >
-        <TabsList
-          aria-label="Chat context sections"
-          class="flex w-full shrink-0 items-end px-1.5 pt-0.5"
-        >
-          <For each={CONTEXT_TABS}>
-            {(entry) => {
-              const badgeCount = () => {
-                if (entry.id === 'outline') {
-                  return outlineBadgeCount();
-                }
-                if (entry.id === 'files') {
-                  return unifiedFiles().length;
-                }
-                if (entry.id === 'diff') {
-                  return sessionEditedPaths().length;
-                }
-                if (entry.id === 'context') {
-                  return scopedThoughts().length + constraints().length + contextArtifacts().length;
-                }
-                if (entry.id === 'plan') {
-                  return buildState().taskCount + planArtifacts().length + agentTodos().length;
-                }
-                if (entry.id === 'builds') {
-                  return buildState().activeCount;
-                }
-                return 0;
-              };
-              return (
-                <TabsTrigger value={entry.id} class="min-w-0 flex-1 gap-1 px-1.5">
-                  <span class="truncate">{entry.label}</span>
-                  <Show when={badgeCount() > 0}>
-                    <span class="shrink-0 text-code tabular-nums text-muted">{badgeCount()}</span>
-                  </Show>
-                </TabsTrigger>
-              );
-            }}
-          </For>
-        </TabsList>
-      </Tabs>
+          <Show when={peerTabs().length > 0}>
+            <div
+              aria-label="Delegate peer tabs"
+              class="flex w-full shrink-0 flex-wrap items-center gap-1 border-b border-line-subtle bg-panel/30 px-1.5 py-1"
+            >
+              <For each={peerTabs()}>
+                {(task) => {
+                  const isActive = (): boolean => activePeer()?.id === task.id;
+                  return (
+                    <span
+                      class={cn(
+                        'inline-flex max-w-44 items-center gap-0.5 rounded-pill border',
+                        isActive()
+                          ? 'border-accent bg-accent-bg text-accent-text'
+                          : 'border-line bg-card text-muted hover:text-fg',
+                      )}
+                    >
+                      <RowButton
+                        type="button"
+                        onClick={() => local.onSelectPeerTab?.(task.id)}
+                        aria-label={`Inspect delegated task ${task.agent}`}
+                        aria-pressed={isActive()}
+                        class="min-w-0 flex-1 cursor-pointer items-center gap-1 px-2 py-0.5 text-meta"
+                      >
+                        <span
+                          class="i-mdi-account-group-outline size-3 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span class="min-w-0 flex-1 truncate font-medium">{task.agent}</span>
+                      </RowButton>
+                      <IconButton
+                        label={`Close delegate tab ${task.agent}`}
+                        aria-label={`Close delegate tab ${task.agent}`}
+                        onClick={() => local.onClosePeerTab?.(task.id)}
+                        class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted transition-colors hover:bg-panel hover:text-fg"
+                      >
+                        <span class="i-mdi-close size-3" aria-hidden="true" />
+                      </IconButton>
+                    </span>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
 
-      <div class="min-h-0 flex-1 overflow-y-auto p-2.5">
-        <Show when={loadError() !== null}>
-          <p
-            role="alert"
-            class="mb-2 rounded-card border border-card-line bg-card px-2.5 py-2 text-meta text-danger"
-          >
-            {loadError() ?? ''}
-          </p>
-        </Show>
-
-        <Show when={tab() === 'context'}>
-          <div class="flex flex-col gap-3">
-            <ChatContextWindow
-              session={session()}
-              messages={messages()}
-              scopedThoughts={scopedThoughts()}
-              constraints={constraints()}
-              models={local.models}
-              liveUsage={local.liveUsage}
-              filesCount={unifiedFiles().length}
-              toolEventsCount={toolEventsCount()}
-              activeSkillsCount={toolsSummary().activeSkills}
-              activeMCPCount={toolsSummary().activeMCP}
-              estimatedPromptTokens={estimatedPromptTokens()}
-              messageCount={messages().length || session()?.message_count || 0}
-              onCompact={handleCompact}
-              compacting={compacting()}
-            />
-            <ChatContextArtifacts
-              artifacts={contextArtifacts()}
-              onOpenArtifact={handleOpenArtifact}
-            />
-            <ChatContextTools
-              sessionId={sessionId()}
-              repoPath={local.repoPath ?? null}
-              toolsConfigJSON={
-                sessionId() !== null && sessionId() !== ''
-                  ? (session()?.tools_config_json ?? '{}')
-                  : (local.draftToolsConfigJSON ?? '{}')
-              }
-              refreshNonce={toolsRefreshNonce()}
-              recheckNonce={toolsRecheckNonce()}
-              onDraftToolsConfigChange={local.onDraftToolsConfigChange}
-              onSessionUpdated={local.onSessionUpdated}
-              onMcpServersChange={local.onMcpServersChange}
-              onSummaryChange={setToolsSummary}
-            />
-            <ChatContextScope
-              scopedThoughts={scopedThoughts()}
-              allThoughts={thoughts()}
-              constraints={constraints()}
-              canEditScope={sessionId() !== null && sessionId() !== ''}
-              onUpdateScope={handleUpdateScope}
-              onOpenThought={handleOpenThought}
-            />
-            <ChatContextLinks
-              scopedThoughts={scopedThoughts()}
-              seedQuery={seedQuery()}
-              repoPath={local.repoPath ?? null}
-            />
-            <Show when={local.compact !== true}>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                class="h-8 w-full"
-                disabled={scopedThoughts().length === 0}
-                onClick={handleJump}
+          <div class="min-h-0 flex-1 overflow-y-auto p-2.5">
+            <Show when={loadError() !== null}>
+              <p
+                role="alert"
+                class="mb-2 rounded-card border border-card-line bg-card px-2.5 py-2 text-meta text-danger"
               >
-                <span class="i-mdi-graph-outline size-4" aria-hidden="true" />
-                <span>Open in Canvas</span>
-              </Button>
+                {loadError() ?? ''}
+              </p>
+            </Show>
+
+            <Show when={activePeer()} keyed>
+              {(peer) => (
+                <ChatContextDelegate
+                  boardId={boardId() ?? ''}
+                  task={peer}
+                  onClose={() => local.onClosePeerTab?.(peer.id)}
+                  onCancelled={() => buildFlow.refresh()}
+                />
+              )}
+            </Show>
+
+            <Show when={activePeer() === null}>
+              <Show when={tab() === 'canvas'}>
+                <ChatContextMiniCanvas
+                  boardId={boardId()}
+                  thoughts={buildFlow.thoughts()}
+                  edges={buildFlow.edges()}
+                  scopedThoughtIds={scopedThoughtIds()}
+                  rootThoughtId={buildState().rootId}
+                  onBoardChanged={() => buildFlow.refresh()}
+                  onOpenCanvas={handleOpenCanvasNode}
+                  onMentionNode={(thought) =>
+                    handleMentionNode(thought.id, thought.title, thought.file_refs_json)
+                  }
+                />
+              </Show>
+
+              <Show when={tab() === 'terminal'}>
+                <div class="flex h-96 flex-col overflow-hidden rounded-card border border-card-line">
+                  <Suspense>
+                    <LazyTerminalSurfaceArea repoPath={terminalRepo()} placement="chat" />
+                  </Suspense>
+                </div>
+              </Show>
+
+              <Show when={tab() === 'context'}>
+                <div class="flex flex-col gap-3">
+                  <ChatContextWindow
+                    session={session()}
+                    messages={messages()}
+                    scopedThoughts={scopedThoughts()}
+                    constraints={constraints()}
+                    models={local.models}
+                    liveUsage={local.liveUsage}
+                    filesCount={unifiedFiles().length}
+                    toolEventsCount={toolEventsCount()}
+                    activeSkillsCount={toolsSummary().activeSkills}
+                    activeMCPCount={toolsSummary().activeMCP}
+                    estimatedPromptTokens={estimatedPromptTokens()}
+                    messageCount={messages().length || session()?.message_count || 0}
+                    onCompact={handleCompact}
+                    compacting={compacting()}
+                  />
+                  <ChatContextArtifacts
+                    artifacts={contextArtifacts()}
+                    onOpenArtifact={handleOpenArtifact}
+                  />
+                  <ChatContextTools
+                    sessionId={sessionId()}
+                    repoPath={local.repoPath ?? null}
+                    toolsConfigJSON={
+                      sessionId() !== null && sessionId() !== ''
+                        ? (session()?.tools_config_json ?? '{}')
+                        : (local.draftToolsConfigJSON ?? '{}')
+                    }
+                    refreshNonce={toolsRefreshNonce()}
+                    recheckNonce={toolsRecheckNonce()}
+                    onDraftToolsConfigChange={local.onDraftToolsConfigChange}
+                    onSessionUpdated={local.onSessionUpdated}
+                    onMcpServersChange={local.onMcpServersChange}
+                    onSummaryChange={setToolsSummary}
+                  />
+                  <ChatContextScope
+                    scopedThoughts={scopedThoughts()}
+                    allThoughts={thoughts()}
+                    constraints={constraints()}
+                    canEditScope={sessionId() !== null && sessionId() !== ''}
+                    onUpdateScope={handleUpdateScope}
+                    onOpenThought={handleOpenThought}
+                  />
+                  <ChatContextLinks
+                    scopedThoughts={scopedThoughts()}
+                    seedQuery={seedQuery()}
+                    repoPath={local.repoPath ?? null}
+                  />
+                  <Show when={local.compact !== true}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      class="h-8 w-full"
+                      disabled={scopedThoughts().length === 0}
+                      onClick={handleJump}
+                    >
+                      <span class="i-mdi-graph-outline size-4" aria-hidden="true" />
+                      <span>Open in Canvas</span>
+                    </Button>
+                  </Show>
+                </div>
+              </Show>
+
+              <Show when={tab() === 'plan'}>
+                <ChatContextPlan
+                  state={buildState()}
+                  onOpenThought={handleOpenThought}
+                  onOpenGantt={handleOpenGantt}
+                  planArtifacts={planArtifacts()}
+                  onOpenArtifact={handleOpenArtifact}
+                  agentTodos={agentTodos()}
+                  streaming={local.streaming}
+                />
+              </Show>
+
+              <Show when={tab() === 'builds'}>
+                <ChatContextBuilds
+                  state={buildState()}
+                  boardId={boardId()}
+                  sessionId={sessionId()}
+                  autoContinue={sessionAutoContinue(session())}
+                  onOpenJob={(jobId) => void actions.openEntity({ kind: 'queue', id: jobId })}
+                  onRetry={() => void handleRetryFailed()}
+                  onRefresh={() => buildFlow.refresh()}
+                  onAutoContinueChange={(updated) => local.onSessionUpdated?.(updated)}
+                />
+              </Show>
+
+              <Show when={tab() === 'outline'}>
+                <ChatContextOutline
+                  turns={outlineTurns()}
+                  activeAnchorId={local.activeOutlineAnchorId}
+                  onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
+                />
+              </Show>
+
+              <Show when={tab() === 'files'}>
+                <ChatContextFiles
+                  boardId={boardId()}
+                  repoPath={local.repoPath ?? null}
+                  files={unifiedFiles()}
+                  onInsertMention={local.onInsertMention}
+                />
+              </Show>
+
+              <Show when={tab() === 'diff'}>
+                <ChatContextDiff
+                  repoPath={local.repoPath ?? null}
+                  sessionId={sessionId()}
+                  sessionTouchedPaths={sessionEditedPaths()}
+                  streaming={local.streaming}
+                  editRevision={editRevision()}
+                />
+              </Show>
             </Show>
           </div>
-        </Show>
+        </div>
 
-        <Show when={tab() === 'plan'}>
-          <ChatContextPlan
-            state={buildState()}
-            onOpenThought={handleOpenThought}
-            onOpenGantt={handleOpenGantt}
-            planArtifacts={planArtifacts()}
-            onOpenArtifact={handleOpenArtifact}
-            agentTodos={agentTodos()}
-            streaming={local.streaming}
-          />
-        </Show>
-
-        <Show when={tab() === 'builds'}>
-          <ChatContextBuilds
-            state={buildState()}
-            onOpenJob={(jobId) => void actions.openEntity({ kind: 'queue', id: jobId })}
-            onRetry={() => void handleRetryFailed()}
-          />
-        </Show>
-
-        <Show when={tab() === 'outline'}>
-          <ChatContextOutline
-            turns={outlineTurns()}
-            activeAnchorId={local.activeOutlineAnchorId}
-            onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
-          />
-        </Show>
-
-        <Show when={tab() === 'files'}>
-          <ChatContextFiles
-            boardId={boardId()}
-            repoPath={local.repoPath ?? null}
-            files={unifiedFiles()}
-            onInsertMention={local.onInsertMention}
-          />
-        </Show>
-
-        <Show when={tab() === 'diff'}>
-          <ChatContextDiff
-            repoPath={local.repoPath ?? null}
-            sessionId={sessionId()}
-            sessionTouchedPaths={sessionEditedPaths()}
-            streaming={local.streaming}
-            editRevision={editRevision()}
-          />
-        </Show>
+        <ChatContextTabRail
+          selectedTab={tab()}
+          peerActive={activePeer() !== null}
+          badges={tabBadges()}
+          onSelectTab={handleSelectTab}
+        />
       </div>
     </ChatSidebar>
   );

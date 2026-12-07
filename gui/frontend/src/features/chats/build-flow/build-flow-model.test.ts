@@ -380,6 +380,43 @@ describe('deriveThreadBuildState', () => {
     expect(state.next).toEqual({ id: 'build_subtree', label: 'Build it' });
   });
 
+  it('rule 6: a standalone task root builds itself instead of splitting into tasks', () => {
+    const state = deriveThreadBuildState(
+      baseInput({
+        rootId: 't1',
+        thoughts: [makeThought('t1'), makeThought('note', { kind: 'note' })],
+        edges: [makeEdge('t1', 'note')],
+      }),
+    );
+    expect(state.taskCount).toBe(1);
+    expect(state.stage).toBe('build');
+    expect(state.next).toEqual({ id: 'build_subtree', label: 'Build it' });
+  });
+
+  it('rule 6: a todo-draft root also builds itself', () => {
+    const state = deriveThreadBuildState(
+      baseInput({
+        rootId: 'd1',
+        thoughts: [makeThought('d1', { kind: 'todo-draft' })],
+        edges: [],
+      }),
+    );
+    expect(state.taskCount).toBe(1);
+    expect(state.next).toEqual({ id: 'build_subtree', label: 'Build it' });
+  });
+
+  it('rule 5: an archived task root stays done, not buildable', () => {
+    const state = deriveThreadBuildState(
+      baseInput({
+        rootId: 't1',
+        thoughts: [makeThought('t1', { archivedAt: '2026-01-02T00:00:00Z' })],
+        edges: [],
+      }),
+    );
+    expect(state.taskCount).toBe(0);
+    expect(state.stage).toBe('done');
+  });
+
   it('rule 7: failed or cancelled jobs in the latest run mean verify with retry', () => {
     const state = deriveThreadBuildState(
       baseInput({

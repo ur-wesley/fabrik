@@ -5,6 +5,8 @@ import { toast } from 'solid-sonner';
 import { errAsync, ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import type { CanvasRewindResult, CanvasTurnChanges } from '../../lib/api/canvas-chat-turns';
 import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
 import type { ChatAttachment } from '../../lib/chat-attachments';
@@ -16,13 +18,17 @@ import { useChatStream } from './use-chat-stream';
 const activeSpies: { mockRestore: () => void }[] = [];
 const activeDisposers: (() => void)[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const dispose of activeDisposers.splice(0)) {
     dispose();
   }
   for (const spy of activeSpies.splice(0)) {
     spy.mockRestore();
   }
+  // The ACP catalog reads config, discovery and models through the query cache. Cancel first:
+  // a fetch still in flight from this test would otherwise land in the next test's cache.
+  await queryClient.cancelQueries({ queryKey: fabrikKeys.canvas.all });
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
 });
 
 function makeSession(id: string, overrides: Partial<CanvasACPSession> = {}): CanvasACPSession {
@@ -39,6 +45,8 @@ function makeSession(id: string, overrides: Partial<CanvasACPSession> = {}): Can
     message_count: 2,
     queue_paused: false,
     replay_pending: false,
+    auto_continue: true,
+    auto_continue_count: 0,
     tokens_in: 0,
     tokens_out: 0,
     reasoning_tokens: 0,

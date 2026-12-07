@@ -1,4 +1,5 @@
 import { api } from '../../lib/api';
+import { cachedFetchQuery, fabrikKeys } from '../../lib/queries';
 import {
   isCanvasACPProvider,
   normalizeCanvasACPProvider,
@@ -14,12 +15,21 @@ import type { ChatCenterStateStore } from './use-chat-center-state';
 
 /**
  * ACP provider discovery, model list fetching, and default agent/access sync for ChatCenterPane.
+ *
+ * The three reads go through the query cache (30 s stale), so the pane's mount path and its
+ * provider effect share one in-flight call instead of firing the same request twice. Each read
+ * also carries a monotonic sequence: rapid provider switches (`opencode -> claude -> cursor`)
+ * commit only the newest answer, never a slower earlier one.
  */
 export function createChatAcpCatalog(
   state: ChatCenterStateStore,
   sessionId: () => string | null,
   initialAgent: () => CanvasChatAgentId | undefined,
 ) {
+  let configSeq = 0;
+  let discoverySeq = 0;
+  let modelsSeq = 0;
+
   const syncThinkingFromCard = (
     list: readonly CanvasACPDiscovery[],
     active: CanvasACPProvider,
@@ -47,12 +57,19 @@ export function createChatAcpCatalog(
   };
 
   const fetchDefaultsConfig = async (): Promise<void> => {
-    const res = await api.canvasGetConfig();
-    if (!res.isOk()) {
+    const seq = (configSeq += 1);
+    const config = await cachedFetchQuery(['canvas', 'config'], async () => {
+      const res = await api.canvasGetConfig();
+      if (!res.isOk()) {
+        throw new Error(res.error.message);
+      }
+      return res.value;
+    }).catch(() => null);
+    if (config === null || seq !== configSeq) {
       return;
     }
-    const cfgAgent = normalizeCanvasChatAgent(res.value.acp?.default_agent);
-    const cfgAccess = normalizeCanvasAccessMode(res.value.acp?.default_access_mode);
+    const cfgAgent = normalizeCanvasChatAgent(config.acp?.default_agent);
+    const cfgAccess = normalizeCanvasAccessMode(config.acp?.default_access_mode);
     state.setDefaultAgent(cfgAgent);
     state.setDefaultAccessMode(cfgAccess);
     if (sessionId() === null) {
@@ -66,26 +83,46 @@ export function createChatAcpCatalog(
   };
 
   const fetchDiscovery = async (): Promise<void> => {
-    const res = await api.canvasACPDiscovery();
-    if (res.isOk()) {
-      applyDiscovery(res.value);
+    const seq = (discoverySeq += 1);
+    const list = await cachedFetchQuery(fabrikKeys.canvas.acpDiscovery(), async () => {
+      const res = await api.canvasACPDiscovery();
+      if (!res.isOk()) {
+        throw new Error(res.error.message);
+      }
+      return res.value;
+    }).catch(() => null);
+    if (list === null || seq !== discoverySeq) {
+      return;
     }
+    applyDiscovery(list);
   };
 
   const fetchModels = async (next: CanvasACPProvider): Promise<void> => {
+    const seq = (modelsSeq += 1);
     const card = state.discovery().find((entry) => entry.provider === next);
     if (card !== undefined && !card.enabled) {
-      state.setModels([]);
-      state.setModel('');
+      if (seq === modelsSeq) {
+        state.setModels([]);
+        state.setModel('');
+      }
       return;
     }
-    const res = await api.canvasListModels(next);
-    if (!res.isOk()) {
+    const list = await cachedFetchQuery(['canvas', 'models', next], async () => {
+      const res = await api.canvasListModels(next);
+      if (!res.isOk()) {
+        throw new Error(res.error.message);
+      }
+      return res.value;
+    }).catch(() => null);
+    if (seq !== modelsSeq) {
+      return;
+    }
+    if (list === null) {
       state.setModels([]);
       return;
     }
     state.setModels(
-      res.value.map((entry) => ({
+      list.map((entry) => ({
         id: entry.id,
         label: entry.label,
         reasoningMode: entry.reasoning_mode,
@@ -98,7 +135,7 @@ export function createChatAcpCatalog(
       })),
     );
     const current = state.model();
-    const resolved = resolveModelForProvider(res.value, current, card?.default_model ?? '');
+    const resolved = resolveModelForProvider(list, current, card?.default_model ?? '');
     if (resolved !== current) {
       state.setModel(resolved ?? '');
     }

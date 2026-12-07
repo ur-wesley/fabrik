@@ -1,4 +1,12 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  untrack,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { RepoFileContent } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { useAppContext } from '../../context/app-context';
@@ -12,10 +20,21 @@ import { normalizeProjectKey, useQuickReachStore } from '../../stores/quick-reac
 import { useTerminalStore } from '../../stores/terminal-store';
 import type { ProjectOverview, RepoDirListing } from '../../types/workspace';
 import {
+  buildOverviewBundle,
   getOverviewCache,
   invalidateOverviewCache,
+  isDirCacheFresh,
+  isDocCacheFresh,
   isOverviewFresh,
+  isPendingStatus,
+  isRequestInFlight,
   patchOverviewCache,
+  patchOverviewDirCache,
+  patchOverviewDocCache,
+  resolveCachedMeta,
+  resolveCachedOverview,
+  resolveDirListing,
+  resolveMarkdownDoc,
   type OverviewWorkspaceMeta,
   type RepoOverviewCacheEntry,
 } from './overview-cache';
@@ -42,11 +61,22 @@ export function useOverviewController() {
   const [reviewDiffOpen, setReviewDiffOpen] = createSignal(false);
   const [currentDir, setCurrentDir] = createSignal('');
   const [selectedMdPath, setSelectedMdPath] = createSignal<string | null>(null);
-  const [cacheVersion, setCacheVersion] = createSignal(0);
+  const [overviewCacheVersion, setOverviewCacheVersion] = createSignal(0);
+  const [dirCacheVersion, setDirCacheVersion] = createSignal(0);
+  const [mdCacheVersion, setMdCacheVersion] = createSignal(0);
 
-  const updateCache = (targetRepo: string, patch: Partial<RepoOverviewCacheEntry>): void => {
+  const bumpAllCacheVersions = (): void => {
+    setOverviewCacheVersion((v) => v + 1);
+    setDirCacheVersion((v) => v + 1);
+    setMdCacheVersion((v) => v + 1);
+  };
+
+  const updateOverviewCache = (
+    targetRepo: string,
+    patch: Partial<RepoOverviewCacheEntry>,
+  ): void => {
     patchOverviewCache(targetRepo, patch);
-    setCacheVersion((v) => v + 1);
+    setOverviewCacheVersion((v) => v + 1);
   };
 
   const overviewMachine = createAsyncDecisionPreset<
@@ -58,7 +88,7 @@ export function useOverviewController() {
       const res = await api.projectOverview(targetRepo);
       const ov = res.isOk() ? res.value : null;
       if (ov !== null) {
-        updateCache(targetRepo, { overview: ov, overviewUpdatedAt: Date.now() });
+        updateOverviewCache(targetRepo, { overview: ov, overviewUpdatedAt: Date.now() });
       }
       return { repo: targetRepo, overview: ov };
     },
@@ -71,7 +101,7 @@ export function useOverviewController() {
     id: 'overview:meta',
     run: async (targetRepo) => {
       const nextMeta = await loadOverviewMeta(targetRepo);
-      updateCache(targetRepo, { meta: nextMeta, metaUpdatedAt: Date.now() });
+      updateOverviewCache(targetRepo, { meta: nextMeta, metaUpdatedAt: Date.now() });
       return { repo: targetRepo, meta: nextMeta };
     },
   });
@@ -86,9 +116,8 @@ export function useOverviewController() {
       if (res.isErr()) {
         throw res.error;
       }
-      if (target.relDir === '') {
-        updateCache(target.repo, { rootDir: res.value });
-      }
+      patchOverviewDirCache(target.repo, target.relDir, res.value);
+      setDirCacheVersion((v) => v + 1);
       return { repo: target.repo, listing: res.value };
     },
   });
@@ -104,12 +133,11 @@ export function useOverviewController() {
         throw res.error;
       }
       const ovReadme = getOverviewCache(target.repo)?.overview?.readme_path;
-      if (
+      const isReadme =
         target.path === ovReadme ||
-        (ovReadme === undefined && /^readme\.(?:md|mdx|markdown)$/iu.test(target.path))
-      ) {
-        updateCache(target.repo, { readmePath: target.path, readmeDoc: res.value });
-      }
+        (ovReadme === undefined && /^readme\.(?:md|mdx|markdown)$/iu.test(target.path));
+      patchOverviewDocCache(target.repo, target.path, res.value, isReadme);
+      setMdCacheVersion((v) => v + 1);
       return { repo: target.repo, path: target.path, doc: res.value };
     },
   });
@@ -129,62 +157,44 @@ export function useOverviewController() {
   const repo = (): string => (state.currentRepo ?? '').trim();
   const isOverviewActive = (): boolean => state.screen === 'overview';
 
-  const cachedEntry = (): RepoOverviewCacheEntry | null => {
-    cacheVersion();
-    const r = repo();
-    return r === '' ? null : getOverviewCache(r);
+  const dirInFlight = (r: string, relDir: string): boolean => {
+    const key = repoPathKey(r);
+    return untrack(() =>
+      isRequestInFlight(
+        dirMachine.status(),
+        dirMachine.context().input,
+        (input) => repoPathKey(input.repo) === key && input.relDir === relDir,
+      ),
+    );
+  };
+  const mdInFlight = (r: string, mdPath: string): boolean => {
+    const key = repoPathKey(r);
+    return untrack(() =>
+      isRequestInFlight(
+        mdMachine.status(),
+        mdMachine.context().input,
+        (input) => repoPathKey(input.repo) === key && input.path === mdPath,
+      ),
+    );
   };
 
   const overview = (): ProjectOverview | null => {
-    const r = repo();
-    if (r === '') {
-      return null;
-    }
-    const key = repoPathKey(r);
-    const data = overviewMachine.context().data;
-    if (data !== null && repoPathKey(data.repo) === key && data.overview !== null) {
-      return data.overview;
-    }
-    return cachedEntry()?.overview ?? null;
+    overviewCacheVersion();
+    return resolveCachedOverview(repo(), overviewMachine.context().data);
   };
 
   const meta = (): OverviewWorkspaceMeta | null => {
-    const r = repo();
-    if (r === '') {
-      return null;
-    }
-    const key = repoPathKey(r);
-    const data = metaMachine.context().data;
-    if (data !== null && repoPathKey(data.repo) === key) {
-      return data.meta;
-    }
-    return cachedEntry()?.meta ?? null;
+    overviewCacheVersion();
+    return resolveCachedMeta(repo(), metaMachine.context().data);
   };
 
-  const bundle = (): OverviewBundle | null => {
-    const r = repo();
-    if (r === '') {
-      return null;
-    }
-    const ov = overview();
-    const m = meta();
-    if (ov === null && m === null) {
-      return null;
-    }
-    return {
-      repo: r,
-      overview: ov,
-      issues: m?.issues ?? [],
-      readyIds: m?.readyIds ?? [],
-      graphStatus: m?.graphStatus ?? null,
-      memStats: m?.memStats ?? null,
-      memContext: m?.memContext ?? null,
-      recentObservations: m?.recentObservations ?? [],
-      boards: m?.boards ?? [],
-      activeBoardId: m?.activeBoardId ?? null,
-      canvasSummary: m?.canvasSummary ?? EMPTY_CANVAS_SUMMARY,
-    };
-  };
+  const bundle = (): OverviewBundle | null =>
+    buildOverviewBundle({
+      repo: repo(),
+      overview: overview(),
+      meta: meta(),
+      emptySummary: EMPTY_CANVAS_SUMMARY,
+    });
 
   const dirListing = (): RepoDirListing | null => {
     const r = repo();
@@ -192,39 +202,44 @@ export function useOverviewController() {
     if (r === '') {
       return null;
     }
-    const key = repoPathKey(r);
-    const data = dirMachine.context().data;
-    if (data !== null && repoPathKey(data.repo) === key && data.listing.rel_dir === relDir) {
-      return data.listing;
-    }
-    return relDir === '' ? (cachedEntry()?.rootDir ?? null) : null;
+    dirCacheVersion();
+    return resolveDirListing({
+      cached: getOverviewCache(r),
+      repoKey: repoPathKey(r),
+      relDir,
+      data: dirMachine.context().data,
+      loading: isPendingStatus(dirMachine.status()),
+    });
   };
 
-  const activeMdPath = createMemo((): string =>
-    resolveActiveMdPath({
+  const activeMdPath = createMemo((): string => {
+    const listing = dirListing();
+    return resolveActiveMdPath({
       selectedMdPath: selectedMdPath(),
       overview: overview(),
       currentDir: currentDir(),
-      dirListing: dirListing(),
-    }),
-  );
+      dirListing: listing !== null && listing.rel_dir === currentDir() ? listing : null,
+    });
+  });
 
-  const markdownDoc = (): RepoFileContent | null => {
+  const markdownDocState = createMemo(() => {
     const r = repo();
     const mdPath = activeMdPath();
     if (r === '' || mdPath === '') {
-      return null;
+      return { doc: null, path: '' };
     }
-    const key = repoPathKey(r);
-    const data = mdMachine.context().data;
-    if (data !== null && repoPathKey(data.repo) === key && data.path === mdPath) {
-      return data.doc;
-    }
-    const cached = cachedEntry();
-    return cached !== null && cached.readmeDoc !== null && cached.readmePath === mdPath
-      ? cached.readmeDoc
-      : null;
-  };
+    mdCacheVersion();
+    return resolveMarkdownDoc({
+      cached: getOverviewCache(r),
+      repoKey: repoPathKey(r),
+      mdPath,
+      data: mdMachine.context().data,
+      loading: isPendingStatus(mdMachine.status()),
+    });
+  });
+
+  const markdownDoc = (): RepoFileContent | null => markdownDocState().doc;
+  const loadedMdPath = (): string => markdownDocState().path;
 
   const refresh = (): void => {
     const r = repo();
@@ -237,7 +252,7 @@ export function useOverviewController() {
     }
     invalidateIssueQueries(r);
     invalidateOverviewCache(r, 'all');
-    setCacheVersion((v) => v + 1);
+    bumpAllCacheVersions();
     overviewMachine.send({ type: 'LOAD', input: r });
     metaMachine.send({ type: 'LOAD', input: r });
     dirMachine.send({ type: 'LOAD', input: { repo: r, relDir: currentDir() } });
@@ -291,13 +306,10 @@ export function useOverviewController() {
     if (r === '') {
       return;
     }
-    if (relDir === '') {
-      const cached = getOverviewCache(r);
-      if (cached !== null && cached.rootDir !== null && isOverviewFresh(cached.overviewUpdatedAt)) {
-        return;
-      }
+    dirCacheVersion();
+    if (!isDirCacheFresh(getOverviewCache(r), relDir) && !dirInFlight(r, relDir)) {
+      dirMachine.send({ type: 'LOAD', input: { repo: r, relDir } });
     }
-    dirMachine.send({ type: 'LOAD', input: { repo: r, relDir } });
   });
 
   createEffect(() => {
@@ -309,16 +321,10 @@ export function useOverviewController() {
     if (r === '' || mdPath === '') {
       return;
     }
-    const cached = getOverviewCache(r);
-    if (
-      cached !== null &&
-      cached.readmeDoc !== null &&
-      cached.readmePath === mdPath &&
-      isOverviewFresh(cached.overviewUpdatedAt)
-    ) {
-      return;
+    mdCacheVersion();
+    if (!isDocCacheFresh(getOverviewCache(r), mdPath) && !mdInFlight(r, mdPath)) {
+      mdMachine.send({ type: 'LOAD', input: { repo: r, path: mdPath } });
     }
-    mdMachine.send({ type: 'LOAD', input: { repo: r, path: mdPath } });
   });
 
   const handleIssuesRefresh = (event: Event): void => {
@@ -331,6 +337,7 @@ export function useOverviewController() {
       return;
     }
     invalidateOverviewCache(r, 'meta');
+    setOverviewCacheVersion((v) => v + 1);
     if (isOverviewActive()) {
       metaMachine.send({ type: 'LOAD', input: r });
     }
@@ -343,6 +350,7 @@ export function useOverviewController() {
     }
     const hadGraph = overview()?.has_graph_db === true;
     invalidateOverviewCache(r, hadGraph ? 'meta' : 'all');
+    bumpAllCacheVersions();
     if (isOverviewActive()) {
       metaMachine.send({ type: 'LOAD', input: r });
       if (!hadGraph) {
@@ -361,7 +369,7 @@ export function useOverviewController() {
       return;
     }
     invalidateOverviewCache(r, 'all');
-    setCacheVersion((v) => v + 1);
+    bumpAllCacheVersions();
     if (isOverviewActive()) {
       refresh();
     }
@@ -378,17 +386,20 @@ export function useOverviewController() {
     });
   });
 
-  const overviewLoading = (): boolean =>
-    overviewMachine.status() === 'loading' || overviewMachine.status() === 'revalidating';
-  const metaLoading = (): boolean =>
-    metaMachine.status() === 'loading' || metaMachine.status() === 'revalidating';
+  const overviewLoading = (): boolean => isPendingStatus(overviewMachine.status());
+  const metaLoading = (): boolean => isPendingStatus(metaMachine.status());
   const loading = (): boolean => overviewLoading() || metaLoading();
-  const dirLoading = (): boolean =>
-    dirMachine.status() === 'loading' || dirMachine.status() === 'revalidating';
-  const mdLoading = (): boolean =>
-    mdMachine.status() === 'loading' || mdMachine.status() === 'revalidating';
-  const buildingGraph = (): boolean =>
-    graphBuildMachine.status() === 'loading' || graphBuildMachine.status() === 'revalidating';
+  const dirLoading = (): boolean => isPendingStatus(dirMachine.status());
+  const mdLoading = (): boolean => isPendingStatus(mdMachine.status());
+  const buildingGraph = (): boolean => isPendingStatus(graphBuildMachine.status());
+  const dirStale = (): boolean => {
+    const listing = dirListing();
+    return dirLoading() && listing !== null && listing.rel_dir !== currentDir();
+  };
+  const mdStale = (): boolean => {
+    const doc = markdownDoc();
+    return mdLoading() && doc !== null && loadedMdPath() !== activeMdPath();
+  };
 
   const issueSummary = createMemo((): IssueOverviewSummary => {
     const b = bundle();
@@ -405,20 +416,36 @@ export function useOverviewController() {
   );
 
   const openDir = (relPath: string): void => {
-    setCurrentDir(relPath);
+    const r = repo();
+    batch(() => {
+      setCurrentDir(relPath);
+      if (r === '') {
+        return;
+      }
+      if (!isDirCacheFresh(getOverviewCache(r), relPath)) {
+        dirMachine.send({ type: 'LOAD', input: { repo: r, relDir: relPath } });
+      }
+    });
   };
 
   const navigateUpDir = (): void => {
     const cur = currentDir();
-    if (cur === '') {
-      return;
-    }
+    if (cur === '') return;
     const idx = cur.lastIndexOf('/');
-    setCurrentDir(idx < 0 ? '' : cur.slice(0, idx));
+    openDir(idx < 0 ? '' : cur.slice(0, idx));
   };
 
   const selectMarkdownFile = (relPath: string): void => {
-    setSelectedMdPath(relPath);
+    const r = repo();
+    batch(() => {
+      setSelectedMdPath(relPath);
+      if (r === '' || relPath === '') {
+        return;
+      }
+      if (!isDocCacheFresh(getOverviewCache(r), relPath)) {
+        mdMachine.send({ type: 'LOAD', input: { repo: r, path: relPath } });
+      }
+    });
   };
 
   const handleBuildGraph = (): void => {
@@ -485,10 +512,13 @@ export function useOverviewController() {
     loading,
     dirLoading,
     mdLoading,
+    dirStale,
+    mdStale,
     buildingGraph,
     currentDir,
     dirListing,
     activeMdPath,
+    loadedMdPath,
     markdownDoc,
     issueSummary,
     directorySummary,

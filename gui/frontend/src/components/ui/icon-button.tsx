@@ -1,6 +1,7 @@
 import { type JSX, Show, splitProps } from 'solid-js';
 import { cn } from '../../lib/utils';
 import { useActionBarContext } from './action-bar/action-bar-context';
+import { DISABLED_CLASS, FOCUS_RING_CLASS } from './field-classes';
 import { type TooltipPlacement, type TooltipTriggerAttrs, Tooltip } from './tooltip';
 
 export type IconButtonSize = 'sm' | 'md';
@@ -48,8 +49,7 @@ const variantClasses: Record<IconButtonVariant, string> = {
   danger: 'text-danger hover:bg-danger/12',
 };
 
-const BASE_CLASS =
-  'inline-flex items-center justify-center rounded-control transition-fast cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-45';
+const BASE_CLASS = `inline-flex items-center justify-center rounded-control transition-fast cursor-pointer select-none active:scale-95 ${FOCUS_RING_CLASS} ${DISABLED_CLASS}`;
 
 /** Icon-only button with a required label (aria-label + tooltip). One primitive for every icon action. */
 export function IconButton(props: IconButtonProps): JSX.Element {
@@ -80,7 +80,7 @@ export function IconButton(props: IconButtonProps): JSX.Element {
       callerSetsSize() ? undefined : sizeClasses[size()],
       variantClasses[local.variant ?? 'ghost'],
       local.variant === 'toolbar' && local.active === true && 'bg-accent/14 text-accent-text',
-      attached() && 'rounded-none focus-visible:ring-inset',
+      attached() && 'rounded-none focus-visible:ring-inset active:scale-100',
       local.class,
     );
 

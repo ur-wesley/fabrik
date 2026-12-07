@@ -166,7 +166,8 @@ describe('Overview configurable sections & layout modes', () => {
       );
       expect(latticeModeBtn).not.toBeNull();
       latticeModeBtn?.click();
-      await flushUi();
+      // The lattice is code-split, so its workspace appears once the module has loaded.
+      await waitUntil(() => host.querySelector('[data-testid="lattice-workspace"]') !== null);
       expect(host.querySelector('[data-testid="lattice-workspace"]') !== null).toBe(true);
       const latticeHeader = host.querySelector('header');
       expect(latticeHeader?.classList.contains('surface-subheader')).toBe(true);
@@ -256,14 +257,17 @@ describe('Overview configurable sections & layout modes', () => {
 
       // Switch to Wiki subroute
       capturedCtx?.[1].openOverview?.('wiki');
-      await flushUi();
+      await waitUntil(() => host.querySelector('section[aria-label="Repository wiki"]') !== null);
 
       const wikiSection = host.querySelector<HTMLElement>('section[aria-label="Repository wiki"]');
       expect(wikiSection).not.toBeNull();
       expect(wikiSection?.classList.contains('flex-1')).toBe(true);
       expect(wikiSection?.closest('.hidden')).toBeNull();
       expect(host.querySelector('[data-testid="overview-customize-trigger"]')).toBeNull();
-      expect(host.querySelector('[aria-label="Repository files"]')).toBeNull();
+      // The Code sub-route stays mounted, so returning to it never rebuilds the outline and reader.
+      const filesPane = host.querySelector<HTMLElement>('[aria-label="Repository files"]');
+      expect(filesPane).not.toBeNull();
+      expect(filesPane?.closest('.hidden')?.getAttribute('aria-hidden')).toBe('true');
       expect(host.querySelector('header')?.classList.contains('shrink-0')).toBe(true);
       expect(host.querySelector('header')?.classList.contains('sticky')).toBe(false);
 

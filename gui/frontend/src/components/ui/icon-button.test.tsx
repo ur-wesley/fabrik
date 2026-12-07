@@ -129,7 +129,9 @@ describe('IconButton', () => {
         'transition-fast',
         'cursor-pointer',
         'disabled:cursor-not-allowed',
-        'disabled:opacity-45',
+        'disabled:opacity-50',
+        'focus-visible:ring-2',
+        'focus-visible:ring-accent/45',
       ]) {
         expect(btn?.classList.contains(token)).toBe(true);
       }

@@ -14,23 +14,8 @@ import {
   useOverviewLayoutStore,
   type OverviewClassicSectionEntry,
   type OverviewPresetId,
-  type OverviewSectionId,
 } from './overview-layout-store';
-import { OVERVIEW_SECTION_META } from './overview-sections';
-
-const FALLBACK_META: (typeof OVERVIEW_SECTION_META)[number] = {
-  id: 'files',
-  title: 'Files',
-  icon: 'i-mdi-folder-outline',
-  defaultColumn: 'main',
-};
-const SECTION_META_BY_ID = new Map<OverviewSectionId, (typeof OVERVIEW_SECTION_META)[number]>(
-  OVERVIEW_SECTION_META.map((item) => [item.id, item]),
-);
-
-function getSectionMeta(id: OverviewSectionId): (typeof OVERVIEW_SECTION_META)[number] {
-  return SECTION_META_BY_ID.get(id) ?? FALLBACK_META;
-}
+import { getOverviewSectionMeta } from './overview-sections';
 
 interface PresetOption {
   readonly id: OverviewPresetId;
@@ -136,7 +121,7 @@ export function OverviewConfigPopover(): JSX.Element {
             <ul class="flex max-h-64 flex-col gap-1 overflow-y-auto pr-0.5">
               <Index each={layout.classicSections()}>
                 {(entry, index) => {
-                  const meta = () => getSectionMeta(entry().id);
+                  const meta = () => getOverviewSectionMeta(entry().id);
                   const isFirst = () => index === 0;
                   const isLast = () => index === layout.classicSections().length - 1;
 

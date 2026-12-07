@@ -1,5 +1,5 @@
 import { messageOf } from '../../lib/error-message';
-import { createSignal, For, onMount, Show, type JSX } from 'solid-js';
+import { Suspense, createSignal, For, lazy, onCleanup, onMount, Show, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { ShareState } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { PublicDevice } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -31,8 +31,12 @@ import { copyToClipboard } from './env-clipboard';
 import { formatRelativeTime, shortFingerprint } from './env-format';
 import { DevicePermissionsDialog } from './device-permissions-dialog';
 import { presetLabel, presetOf } from './permission-presets';
-import { PairDeviceDialog } from './pair-device-dialog';
 import { useEnvironmentsStore } from './use-environments';
+
+// The pairing dialog pulls `qrcode`; only fetch it once the user asks to pair a device.
+const LazyPairDeviceDialog = lazy(() =>
+  import('./pair-device-dialog').then((m) => ({ default: m.PairDeviceDialog })),
+);
 
 /** Settings → This machine: share this engine, its folders and terminal access, and paired devices. */
 export function ShareSettingsPane(): JSX.Element {
@@ -58,11 +62,27 @@ export function ShareSettingsPane(): JSX.Element {
   const addrOptions = (): { value: string; label: string }[] =>
     suggested().map((addr) => ({ value: addr, label: addr }));
 
+  // Late replies from an earlier request (or from an unmounted pane) must not overwrite state.
+  let disposed = false;
+  let devicesSeq = 0;
+  let addrsSeq = 0;
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
   const refreshDevices = async (): Promise<void> => {
+    const seq = ++devicesSeq;
     try {
       const list = await ShareService.ListDevices();
+      if (disposed || seq !== devicesSeq) {
+        return;
+      }
       setDevices(list ?? []);
     } catch (error) {
+      if (disposed || seq !== devicesSeq) {
+        return;
+      }
       toast.error(`Could not load paired devices: ${messageOf(error)}`);
     }
   };
@@ -70,8 +90,12 @@ export function ShareSettingsPane(): JSX.Element {
   onMount(() => {
     void store.refreshShare();
     void refreshDevices();
+    const seq = ++addrsSeq;
     ShareService.SuggestedAddrs()
       .then((addrs) => {
+        if (disposed || seq !== addrsSeq) {
+          return;
+        }
         const list = addrs ?? [];
         setSuggested(list);
         if (chosenAddr() === '' && list.length > 0) {
@@ -369,7 +393,11 @@ export function ShareSettingsPane(): JSX.Element {
         </Show>
       </SettingCard>
 
-      <PairDeviceDialog open={pairOpen()} onOpenChange={setPairOpen} />
+      <Show when={pairOpen()}>
+        <Suspense fallback={null}>
+          <LazyPairDeviceDialog open={pairOpen()} onOpenChange={setPairOpen} />
+        </Suspense>
+      </Show>
 
       <DevicePermissionsDialog
         device={permissionsTarget()}

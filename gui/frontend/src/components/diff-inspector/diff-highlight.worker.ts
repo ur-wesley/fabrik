@@ -1,1 +1,1 @@
-void import('@pierre/diffs/worker/worker.js');
+void import('@pierre/diffs/worker/worker-portable.js');

@@ -1,6 +1,7 @@
 import { Popover as PopoverPrimitive } from '@kobalte/core/popover';
 import { type JSX, Show } from 'solid-js';
 import { cn } from '../../../lib/utils';
+import { FOCUS_RING_CLASS } from '../field-classes';
 
 export interface PopoverHeaderProps {
   readonly title: JSX.Element;
@@ -32,7 +33,10 @@ export function PopoverHeader(props: PopoverHeaderProps): JSX.Element {
       <Show when={props.showClose === true}>
         <PopoverPrimitive.CloseButton
           aria-label="Close"
-          class="inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-fast outline-hidden hover:bg-fg/10 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50"
+          class={cn(
+            'inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-fast hover:bg-fg/10 hover:text-fg',
+            FOCUS_RING_CLASS,
+          )}
         >
           <span class="i-mdi-close size-4" aria-hidden="true" />
         </PopoverPrimitive.CloseButton>

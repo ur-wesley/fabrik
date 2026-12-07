@@ -143,9 +143,13 @@ export function createSidebarPresence(options: SidebarPresenceOptions): SidebarP
     if (currentPhase === 'closed') {
       return;
     }
+    if (!animateEnabled || prefersReducedMotion()) {
+      setPhase('closed');
+      return;
+    }
     const el = options.element();
     const activeDuration = maxTransitionDurationMs(el);
-    if (!animateEnabled || prefersReducedMotion() || el === undefined || activeDuration <= 0) {
+    if (el === undefined || activeDuration <= 0) {
       setPhase('closed');
       return;
     }

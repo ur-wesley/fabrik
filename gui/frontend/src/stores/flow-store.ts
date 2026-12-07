@@ -22,6 +22,7 @@ import {
   parseFlowDefinitionJson,
   slugifyTitle,
 } from './flow-store-helpers';
+import { createFlowLoadGuard } from './flow-store-loads';
 import {
   cancelRun,
   installGitHooks,
@@ -166,53 +167,64 @@ let lastCatalogRepo: string | null = null;
 let lastCatalogAt = 0;
 let lastWorkflowsProject: string | null = null;
 let lastWorkflowsAt = 0;
+const catalogLoads = createFlowLoadGuard();
+const workflowsLoads = createFlowLoadGuard();
+const workflowLoads = createFlowLoadGuard();
 
-export async function loadCatalog(repoPath?: string, force = false): Promise<void> {
+export function loadCatalog(repoPath?: string, force = false): Promise<void> {
   const key = repoPath ?? '';
-  const now = Date.now();
   if (
     !force &&
     lastCatalogRepo === key &&
     catalogPresets().length + catalogNativeTools().length + catalogAgents().length > 0 &&
-    now - lastCatalogAt < FLOW_CACHE_TTL_MS
+    Date.now() - lastCatalogAt < FLOW_CACHE_TTL_MS
   ) {
-    return;
+    return Promise.resolve();
   }
-  const res = await api.canvasGetFlowCatalog(key);
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  const cat = res.value;
-  lastCatalogRepo = key;
-  lastCatalogAt = Date.now();
-  setCatalogAgents(cat.agents ?? []);
-  setCatalogSkills(cat.skills ?? []);
-  setCatalogNativeTools(cat.native_tools ?? []);
-  setCatalogPresets(cat.presets ?? []);
-  setLoadError(null);
+  return catalogLoads.run(key, async (isStale) => {
+    const res = await api.canvasGetFlowCatalog(key);
+    if (isStale()) {
+      return;
+    }
+    if (res.isErr()) {
+      setLoadError(res.error.message);
+      return;
+    }
+    const cat = res.value;
+    lastCatalogRepo = key;
+    lastCatalogAt = Date.now();
+    setCatalogAgents(cat.agents ?? []);
+    setCatalogSkills(cat.skills ?? []);
+    setCatalogNativeTools(cat.native_tools ?? []);
+    setCatalogPresets(cat.presets ?? []);
+    setLoadError(null);
+  });
 }
 
-export async function loadWorkflows(projectId?: string, force = false): Promise<void> {
+export function loadWorkflows(projectId?: string, force = false): Promise<void> {
   const key = projectId ?? '';
-  const now = Date.now();
   if (
     !force &&
     lastWorkflowsProject === key &&
     workflows().length > 0 &&
-    now - lastWorkflowsAt < FLOW_CACHE_TTL_MS
+    Date.now() - lastWorkflowsAt < FLOW_CACHE_TTL_MS
   ) {
-    return;
+    return Promise.resolve();
   }
-  const res = await api.canvasListWorkflows(key);
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  lastWorkflowsProject = key;
-  lastWorkflowsAt = Date.now();
-  setWorkflows(res.value);
-  setLoadError(null);
+  return workflowsLoads.run(key, async (isStale) => {
+    const res = await api.canvasListWorkflows(key);
+    if (isStale()) {
+      return;
+    }
+    if (res.isErr()) {
+      setLoadError(res.error.message);
+      return;
+    }
+    lastWorkflowsProject = key;
+    lastWorkflowsAt = Date.now();
+    setWorkflows(res.value);
+    setLoadError(null);
+  });
 }
 
 export async function ensureFlowsLoaded(repoPath?: string): Promise<void> {
@@ -225,25 +237,30 @@ export async function ensureFlowsLoaded(repoPath?: string): Promise<void> {
   ]);
 }
 
-export async function loadWorkflowBySlug(slug: string, projectId?: string): Promise<void> {
-  const res = await api.canvasGetWorkflow(slug, projectId ?? '');
-  if (res.isErr()) {
-    setLoadError(res.error.message);
-    return;
-  }
-  const w = res.value;
-  setActiveSlug(slug);
-  setActiveWorkflow(w);
-  setDefinition(parseFlowDefinitionJson(w.definition_json));
-  setDirty(false);
-  setStepStates({});
-  setStepLogs({});
-  setRunStatus(null);
-  setActiveRunId(null);
-  setSelectedRunId(null);
-  setLoadError(null);
-  void loadWorkflowRuns(w.id);
-  void loadTriggerEvents(w.id);
+export function loadWorkflowBySlug(slug: string, projectId?: string): Promise<void> {
+  return workflowLoads.run(`${projectId ?? ''}|${slug}`, async (isStale) => {
+    const res = await api.canvasGetWorkflow(slug, projectId ?? '');
+    if (isStale()) {
+      return;
+    }
+    if (res.isErr()) {
+      setLoadError(res.error.message);
+      return;
+    }
+    const w = res.value;
+    setActiveSlug(slug);
+    setActiveWorkflow(w);
+    setDefinition(parseFlowDefinitionJson(w.definition_json));
+    setDirty(false);
+    setStepStates({});
+    setStepLogs({});
+    setRunStatus(null);
+    setActiveRunId(null);
+    setSelectedRunId(null);
+    setLoadError(null);
+    void loadWorkflowRuns(w.id);
+    void loadTriggerEvents(w.id);
+  });
 }
 
 export function applyParsedDefinition(nextDef: FlowDefinition): void {

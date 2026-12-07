@@ -26,6 +26,7 @@ import {
   parseLegacyThinkingMap,
   pickerShortcutBinding,
   providerIconClass,
+  providerIconColorClass,
   providerShortLabel,
   reasoningLevelLabel,
   resolveRowThinkingLevel,
@@ -382,7 +383,11 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
           >
             <span class="flex min-w-0 flex-1 items-center gap-1.5">
               <span
-                class={cn(providerIconClass(props.provider), 'size-3.5 shrink-0 text-muted')}
+                class={cn(
+                  providerIconClass(props.provider),
+                  providerIconColorClass(props.provider),
+                  'size-3.5 shrink-0',
+                )}
                 aria-hidden="true"
               />
               <span class="min-w-0 truncate text-left font-mono font-medium">{triggerLabel()}</span>
@@ -404,7 +409,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
 
         <PopoverContent
           aria-label="Model picker"
-          class="w-[28rem] max-w-[92vw] flex-row overflow-hidden p-0 text-pop-fg"
+          class="h-96 w-[28rem] max-w-[92vw] flex-row overflow-hidden p-0 text-pop-fg"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             searchRef?.focus();
@@ -427,9 +432,10 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
             onResetQuery={() => setQuery('')}
           />
 
-          <div class="flex min-w-0 flex-1 flex-col" onKeyDown={handlePickerKeyDown}>
+          <div class="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={handlePickerKeyDown}>
             <Command
               label="Models"
+              class="min-h-0 flex-1"
               shouldFilter={false}
               value={highlightedKey()}
               onValueChange={setHighlightedKey}
@@ -455,7 +461,6 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
                 query={query()}
                 currentKey={currentRow()?.value ?? ''}
                 highlightedKey={highlightedKey()}
-                providerIconClass={providerIconClass(props.provider)}
                 visibleItems={visibleItems()}
                 showExpandToggle={showExpandToggle()}
                 expanded={listExpanded()}

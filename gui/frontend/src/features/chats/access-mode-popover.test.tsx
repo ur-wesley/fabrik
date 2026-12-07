@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
-import { AccessModePopover } from './access-mode-popover';
+import type { ProviderCapabilities } from '../../types/canvas';
+import { AccessModePopover, askModeSupport, askUnavailableReason } from './access-mode-popover';
 
 async function waitFor<T>(find: () => T | null, timeoutMs = 3000): Promise<T> {
   const started = Date.now();
@@ -28,6 +29,23 @@ function segmentFor(input: HTMLInputElement): HTMLElement {
 }
 
 describe('AccessModePopover', () => {
+  const FULL_CAPS: ProviderCapabilities = {
+    queued_messages: true,
+    active_steering: true,
+    interrupt_turn: true,
+    interactive_ask: true,
+    interactive_questions: true,
+    native_fork: false,
+    compact: true,
+    non_code_tool_boundary: true,
+    strong_terminal_status: false,
+    resume_session: true,
+  };
+  const NO_ASK_CAPS: ProviderCapabilities = {
+    ...FULL_CAPS,
+    interactive_ask: false,
+    interactive_questions: false,
+  };
   test('opens a Permissions panel with four segments in restrictive-to-permissive order', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -117,6 +135,115 @@ describe('AccessModePopover', () => {
       );
       segmentFor(readOnly).click();
       expect(picked).toEqual([]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('classifies Ask support from provider capabilities', () => {
+    expect(askModeSupport(undefined)).toBeNull();
+    expect(askModeSupport(null)).toBeNull();
+    expect(askModeSupport({ ...FULL_CAPS, interactive_ask: true })).toBe(true);
+    expect(askModeSupport({ ...FULL_CAPS, interactive_ask: false })).toBe(false);
+    expect(askUnavailableReason(undefined, 'cursor')).toBeNull();
+    expect(askUnavailableReason(FULL_CAPS, 'cursor')).toBeNull();
+    expect(askUnavailableReason(NO_ASK_CAPS, 'cursor')).toBe(
+      'Cursor does not support interactive Ask mode. Use Auto or Full access instead.',
+    );
+  });
+
+  test('keeps every mode selectable when capabilities are omitted', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <AccessModePopover accessMode="full" onAccessModeChange={() => undefined} />,
+      host,
+    );
+    try {
+      const trigger = await waitFor(() =>
+        host.querySelector<HTMLButtonElement>('button[aria-label="Directory access mode"]'),
+      );
+      trigger.click();
+      const ask = await waitFor(() =>
+        document.body.querySelector<HTMLInputElement>('input[type="radio"][value="ask"]'),
+      );
+      expect(ask.disabled).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('disables Ask with an explanatory tooltip when the provider lacks interactive_ask', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const picked: string[] = [];
+    const dispose = render(
+      () => (
+        <AccessModePopover
+          accessMode="full"
+          onAccessModeChange={(value) => {
+            picked.push(value);
+          }}
+          capabilities={NO_ASK_CAPS}
+          provider="cursor"
+        />
+      ),
+      host,
+    );
+    try {
+      const trigger = await waitFor(() =>
+        host.querySelector<HTMLButtonElement>('button[aria-label="Directory access mode"]'),
+      );
+      trigger.click();
+      const ask = await waitFor(() =>
+        document.body.querySelector<HTMLInputElement>('input[type="radio"][value="ask"]'),
+      );
+      expect(ask.disabled).toBe(true);
+      const auto = await waitFor(() =>
+        document.body.querySelector<HTMLInputElement>('input[type="radio"][value="auto"]'),
+      );
+      segmentFor(auto).click();
+      expect(picked).toEqual(['auto']);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('explains the Ask gate inline when the current mode is unavailable', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AccessModePopover
+          accessMode="ask"
+          onAccessModeChange={() => undefined}
+          capabilities={NO_ASK_CAPS}
+          provider="cursor"
+        />
+      ),
+      host,
+    );
+    try {
+      const trigger = await waitFor(() =>
+        host.querySelector<HTMLButtonElement>('button[aria-label="Directory access mode"]'),
+      );
+      trigger.click();
+      const panel = await waitFor(
+        () =>
+          Array.from(document.body.querySelectorAll<HTMLElement>('div')).find((el) =>
+            el.textContent?.includes('does not support interactive Ask mode'),
+          ) ?? null,
+      );
+      expect(panel).not.toBeNull();
+      expect(panel?.querySelector('p.text-warning')?.textContent).toContain(
+        'Cursor does not support interactive Ask mode',
+      );
       await new Promise((resolve) => setTimeout(resolve, 100));
     } finally {
       dispose();

@@ -19,7 +19,7 @@ import { api } from './api';
 import type { ListMemoryOptions } from './api/issues-memory';
 import type { GraphStatus, SnapshotResult } from '../types/graph';
 import type { Issue, IssueDetail } from '../types/issue';
-import type { MemListPage } from '../types/memory';
+import type { MemListPage, MemTimeline, Observation } from '../types/memory';
 import { queryClient } from './query-client';
 
 const CANVAS_STALE_MS = 30_000;
@@ -47,6 +47,9 @@ export const fabrikKeys = {
         opts.limit,
         opts.offset,
       ] as const,
+    detail: (repo: string, id: string) => [...fabrikKeys.memory.all, 'detail', repo, id] as const,
+    timeline: (repo: string, id: string, window: number, query: string) =>
+      [...fabrikKeys.memory.all, 'timeline', repo, id, window, query] as const,
   },
   canvas: {
     all: ['canvas'] as const,
@@ -96,8 +99,16 @@ export async function fetchReadyIssueIds(repo: string): Promise<readonly string[
   return cachedFetchQuery(fabrikKeys.readyIssues(repo), () => queryReadyIssueIds(repo));
 }
 
-export async function fetchIssueDetail(repo: string, id: string): Promise<IssueDetail> {
-  return unwrapResult(api.showIssue(repo, id));
+export async function fetchIssueDetail(
+  repo: string,
+  id: string,
+  options?: { readonly fresh?: boolean },
+): Promise<IssueDetail> {
+  return cachedFetchQuery(
+    fabrikKeys.issueDetail(repo, id),
+    () => unwrapResult(api.showIssue(repo, id)),
+    options,
+  );
 }
 
 export async function cachedFetchQuery<T>(
@@ -269,6 +280,38 @@ export async function fetchMemoryPage(repo: string, opts: ListMemoryOptions): Pr
   );
 }
 
+export async function fetchMemoryDetail(
+  repo: string,
+  id: string,
+  options?: { readonly fresh?: boolean },
+): Promise<Observation> {
+  return cachedFetchQuery(
+    fabrikKeys.memory.detail(repo, id),
+    () => unwrapResult(api.memDetail(repo, id)),
+    options,
+  );
+}
+
+export interface MemoryTimelineOptions {
+  readonly window?: number;
+  readonly query?: string;
+  readonly fresh?: boolean;
+}
+
+export async function fetchMemoryTimeline(
+  repo: string,
+  id: string,
+  options?: MemoryTimelineOptions,
+): Promise<MemTimeline> {
+  const window = options?.window ?? 5;
+  const query = options?.query ?? '';
+  return cachedFetchQuery(
+    fabrikKeys.memory.timeline(repo, id, window, query),
+    () => unwrapResult(api.memTimeline(repo, id, window, query)),
+    options,
+  );
+}
+
 export async function fetchCanvasChatHistory(
   sessionId: string,
   limit = 150,
@@ -374,13 +417,11 @@ export function invalidateIssueQueries(repo?: string): void {
       if (query.queryKey[0] !== 'fabrik') {
         return false;
       }
-      if (repo === undefined) {
-        return query.queryKey[1] === 'issues' || query.queryKey[1] === 'readyIssues';
+      const segment = query.queryKey[1];
+      if (segment !== 'issues' && segment !== 'readyIssues' && segment !== 'issue') {
+        return false;
       }
-      return (
-        (query.queryKey[1] === 'issues' || query.queryKey[1] === 'readyIssues') &&
-        query.queryKey[2] === repo
-      );
+      return repo === undefined || query.queryKey[2] === repo;
     },
   });
 }

@@ -1,4 +1,5 @@
 import { type Accessor, createContext, useContext } from 'solid-js';
+import { DISABLED_CLASS, FOCUS_RING_CLASS } from '../field-classes';
 
 /**
  * `underline` (default) for content tabs: flat triggers with a 2px accent rule under the
@@ -22,9 +23,22 @@ export const TABS_LIST_CLASS: Record<TabsVariant, string> = {
 
 export const TABS_TRIGGER_CLASS: Record<TabsVariant, string> = {
   underline:
-    '-mb-px h-control-lg border-b-2 border-transparent px-2.5 text-body-strong text-muted hover:text-fg data-[selected]:border-accent data-[selected]:text-fg',
-  pill: 'h-control-md rounded-control px-2.5 text-meta text-muted hover:text-fg data-[selected]:bg-segment-active data-[selected]:text-fg data-[selected]:shadow-xs data-[selected]:ring-1 data-[selected]:ring-line',
+    '-mb-px h-control-lg border-b-2 border-transparent px-2.5 text-body-strong text-muted hover:text-fg data-[selected]:text-fg',
+  pill: 'h-control-md rounded-control px-2.5 text-meta text-muted hover:text-fg data-[selected]:text-fg',
 };
 
-export const TABS_TRIGGER_BASE_CLASS =
-  'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap transition-fast focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50';
+/**
+ * The selected-tab marker is one sliding `Tabs.Indicator` per list (accent rule or segment
+ * pill), positioned by Kobalte from the selected trigger. It is hidden for vertical lists,
+ * whose triggers carry their own `data-[selected]` styling.
+ */
+export const TABS_INDICATOR_BASE_CLASS =
+  'pointer-events-none absolute left-0 transition-[transform,width] duration-base ease-standard data-[resizing=true]:transition-none data-[orientation=vertical]:hidden';
+
+export const TABS_INDICATOR_CLASS: Record<TabsVariant, string> = {
+  underline: '-bottom-px h-0.5 bg-accent',
+  pill: 'inset-y-0.5 rounded-control bg-segment-active shadow-xs ring-1 ring-line',
+};
+
+/** `relative` keeps triggers painted above the indicator that precedes them in the list. */
+export const TABS_TRIGGER_BASE_CLASS = `relative inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap transition-fast ${FOCUS_RING_CLASS} ${DISABLED_CLASS}`;

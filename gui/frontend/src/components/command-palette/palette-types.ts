@@ -130,10 +130,12 @@ export const PALETTE_MODE_CHIPS: readonly PaletteModeChip[] = [
 ] as const;
 
 export const PALETTE_AGENT_IDS: readonly CanvasChatAgentId[] = [
+  'general',
   'canvas',
   'discuss',
   'architect',
   'dispatch',
+  'build',
 ];
 
 export const PALETTE_THINKING_LEVELS: readonly ThinkingLevel[] = [
@@ -216,4 +218,6 @@ export interface CommandPaletteProps {
   readonly onOpenAbout?: () => void;
   readonly onCheckUpdates?: () => void;
   readonly onReload?: () => void;
+  readonly onCreateIssue?: () => void;
+  readonly onOpenTeam?: () => void;
 }

@@ -19,16 +19,21 @@ describe('canvas chat agents and access modes', () => {
       'discuss',
       'architect',
       'dispatch',
+      'build',
     ]);
     expect(CANVAS_CHAT_AGENTS[0]?.id).toBe('general');
     expect(CANVAS_CHAT_AGENTS[0]?.label).toBe('General');
+    expect(CANVAS_CHAT_AGENTS[5]?.id).toBe('build');
+    expect(CANVAS_CHAT_AGENTS[5]?.label).toBe('Build');
     expect(normalizeCanvasChatAgent(undefined)).toBe('general');
     expect(normalizeCanvasChatAgent('')).toBe('general');
     expect(normalizeCanvasChatAgent('unknown')).toBe('general');
     expect(normalizeCanvasChatAgent('agent')).toBe('general');
     expect(normalizeCanvasChatAgent('general')).toBe('general');
     expect(normalizeCanvasChatAgent('plan')).toBe('architect');
-    expect(normalizeCanvasChatAgent('build')).toBe('dispatch');
+    expect(normalizeCanvasChatAgent('build')).toBe('build');
+    expect(normalizeCanvasChatAgent(' Build ')).toBe('build');
+    expect(normalizeCanvasChatAgent('queue')).toBe('dispatch');
     expect(normalizeCanvasChatAgent('explore')).toBe('discuss');
     expect(normalizeCanvasChatAgent('canvas')).toBe('canvas');
   });

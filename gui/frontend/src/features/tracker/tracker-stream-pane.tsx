@@ -1,8 +1,6 @@
-import { Show, createMemo, splitProps, type JSX } from 'solid-js';
-import {
-  AgentStreamConsole,
-  type AgentStreamEvent,
-} from '../../components/agent-stream/agent-stream-console';
+import { Show, Suspense, createMemo, lazy, splitProps, type JSX } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
+import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
 import { Button } from '../../components/ui/button';
@@ -16,7 +14,6 @@ import {
 } from '../../lib/build-orchestration';
 import { cn } from '../../lib/utils';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
-import { BuildQueuePreview } from './build-queue-preview';
 import {
   formatTokenCount,
   resolveJobFailureReason,
@@ -27,6 +24,44 @@ import { writeClipboardText } from '../../lib/clipboard';
 import { getBlockedDownstreamJobs, type JobDependencyState } from './tracker-model';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
+
+/**
+ * Cached lazy component: the module is fetched on the first mount, and every later mount reads the
+ * resolved component synchronously, so a warm revisit renders with no Suspense flash.
+ */
+function createPreloadable<T, P extends object>(
+  loader: () => Promise<T>,
+  pick: (mod: T) => (props: P) => JSX.Element,
+): (props: P) => JSX.Element {
+  let resolved: ((props: P) => JSX.Element) | null = null;
+  let pending: Promise<{ readonly default: (props: P) => JSX.Element }> | null = null;
+  const load = (): Promise<{ readonly default: (props: P) => JSX.Element }> => {
+    if (resolved !== null) {
+      return Promise.resolve({ default: resolved });
+    }
+    if (pending === null) {
+      pending = loader().then((mod) => {
+        const comp = pick(mod);
+        resolved = comp;
+        return { default: comp };
+      });
+    }
+    return pending;
+  };
+  const Lazy = lazy(load);
+  return (props: P): JSX.Element => <Dynamic component={resolved ?? Lazy} {...props} />;
+}
+
+// The stream console and the pre-run preview pull in the Markdown pipeline (~380 KB together),
+// so both are fetched on first use instead of with the tracker route chunk.
+const AgentStreamConsole = createPreloadable(
+  () => import('../../components/agent-stream/agent-stream-console'),
+  (m) => m.AgentStreamConsole,
+);
+const BuildQueuePreview = createPreloadable(
+  () => import('./build-queue-preview'),
+  (m) => m.BuildQueuePreview,
+);
 
 function isDangerBanner(job: CanvasQueueJob): boolean {
   return job.status === 'failed';
@@ -335,31 +370,35 @@ export function TrackerStreamPane(props: TrackerStreamPaneProps): JSX.Element {
           <Show
             when={local.showPreRunPreview}
             fallback={
-              <AgentStreamConsole
-                scrollKey={job().id}
-                events={local.streamEvents}
-                streaming={job().status === 'running'}
-                modelLabel={job().model}
-                provider={job().provider}
-                variant="terminal"
-                class="min-h-0 flex-1 border-0"
-              />
+              <Suspense fallback={<div class="min-h-0 flex-1" />}>
+                <AgentStreamConsole
+                  scrollKey={job().id}
+                  events={local.streamEvents}
+                  streaming={job().status === 'running'}
+                  modelLabel={job().model}
+                  provider={job().provider}
+                  variant="terminal"
+                  class="min-h-0 flex-1 border-0"
+                />
+              </Suspense>
             }
           >
-            <BuildQueuePreview
-              job={job()}
-              allJobs={local.allJobs}
-              providerOptions={local.providerOptions}
-              modelsForProvider={local.modelsForProvider}
-              busy={local.busy}
-              onUpdateModel={local.onUpdateModel}
-              onUpdateOrchestration={local.onUpdateOrchestration}
-              onRunQueue={local.onRunQueue}
-              onCancelJob={local.onCancelJob}
-              onSelectJob={local.onSelectJob}
-              onOpenIssue={local.onOpenIssue}
-              onOpenThought={local.onOpenThought}
-            />
+            <Suspense fallback={<div class="min-h-0 flex-1" />}>
+              <BuildQueuePreview
+                job={job()}
+                allJobs={local.allJobs}
+                providerOptions={local.providerOptions}
+                modelsForProvider={local.modelsForProvider}
+                busy={local.busy}
+                onUpdateModel={local.onUpdateModel}
+                onUpdateOrchestration={local.onUpdateOrchestration}
+                onRunQueue={local.onRunQueue}
+                onCancelJob={local.onCancelJob}
+                onSelectJob={local.onSelectJob}
+                onOpenIssue={local.onOpenIssue}
+                onOpenThought={local.onOpenThought}
+              />
+            </Suspense>
           </Show>
         )}
       </Show>

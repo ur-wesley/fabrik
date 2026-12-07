@@ -104,3 +104,84 @@ describe('canvas-chat-text message ids', () => {
     expect(patch?.messageId).toBe('m1');
   });
 });
+
+const activityJSON = (events: unknown[]): string => JSON.stringify(events);
+
+describe('canvas-chat-text timestamps', () => {
+  test('per-event ts is used when present', () => {
+    const msg = {
+      id: 'ccm-ts',
+      session_id: 'cas-1',
+      role: 'assistant',
+      body: '',
+      patch_json: null,
+      activity_json: activityJSON([
+        {
+          kind: 'tool_start',
+          tool: 'read',
+          title: 'Read',
+          status: 'running',
+          ts: Date.parse('2026-11-22T12:05:00Z'),
+        },
+        {
+          kind: 'tool_end',
+          tool: 'read',
+          title: 'Read',
+          status: 'done',
+          ts: Date.parse('2026-11-22T12:06:30Z'),
+        },
+      ]),
+      attachments_json: '[]',
+      created_at: '2026-11-22T12:00:00Z',
+    } as unknown as CanvasChatMessage;
+    const events = toStreamEvents(msg, 0);
+    expect(events.map((e) => e.timestamp)).toEqual([
+      '2026-11-22T12:05:00.000Z',
+      '2026-11-22T12:06:30.000Z',
+    ]);
+  });
+
+  test('created_at is the fallback for events without ts', () => {
+    const msg = {
+      id: 'ccm-fb',
+      session_id: 'cas-1',
+      role: 'assistant',
+      body: '',
+      patch_json: null,
+      activity_json: activityJSON([
+        { kind: 'tool_start', tool: 'read', title: 'Read', status: 'running' },
+      ]),
+      attachments_json: '[]',
+      created_at: '2026-11-22T12:00:00Z',
+    } as unknown as CanvasChatMessage;
+    const events = toStreamEvents(msg, 0);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.timestamp).toBe('2026-11-22T12:00:00Z');
+  });
+
+  test('patch_json replay uses per-event ts before created_at', () => {
+    const msg = {
+      id: 'ccm-patch',
+      session_id: 'cas-1',
+      role: 'assistant',
+      body: '',
+      patch_json: activityJSON([
+        {
+          kind: 'patch',
+          op: 'create',
+          payload: { kind: 'feature', title: 'Queue' },
+          ts: Date.parse('2026-11-22T12:03:00Z'),
+        },
+        { kind: 'patch', op: 'update', payload: { kind: 'feature', title: 'Queue 2' } },
+      ]),
+      activity_json: '[]',
+      attachments_json: '[]',
+      created_at: '2026-11-22T12:00:00Z',
+    } as unknown as CanvasChatMessage;
+    const patches = toStreamEvents(msg, 0).filter((e) => e.kind === 'patch');
+    expect(patches.map((e) => e.timestamp)).toEqual([
+      '2026-11-22T12:03:00.000Z',
+      '2026-11-22T12:00:00Z',
+    ]);
+  });
+});

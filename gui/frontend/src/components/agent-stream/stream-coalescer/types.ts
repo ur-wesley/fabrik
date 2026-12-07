@@ -27,6 +27,8 @@ export interface StreamWorkStep {
   readonly todos?: readonly CanvasTodoItem[];
   readonly status: string;
   readonly timestamp?: string;
+  /** When a terminal event (tool end, failure, cancel) merged into this step. */
+  readonly endTimestamp?: string;
   readonly role?: 'user' | 'assistant';
   readonly children: readonly StreamWorkStep[];
 }
@@ -92,6 +94,7 @@ export interface MutableStep {
   taskId?: string;
   status: string;
   timestamp?: string;
+  endTimestamp?: string;
   role?: 'user' | 'assistant';
   children: MutableStep[];
 }
@@ -112,19 +115,76 @@ export function trimmed(value: string | undefined): string {
   return value === undefined ? '' : value.trim();
 }
 
-export function isRunningStatus(status: string | undefined): boolean {
+export type NormalizedStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'info';
+
+/**
+ * Canonical status for a stream event. Mirrors Go `canvasacp.NormalizeStatus`
+ * (cli/internal/canvasacp/provider.go); keep the two tables in sync.
+ */
+export function normalizeStatus(
+  kind: string | undefined,
+  status: string | undefined,
+): NormalizedStatus {
+  const k = trimmed(kind).toLowerCase();
+  if (k === 'error') {
+    return 'failed';
+  }
   const s = trimmed(status).toLowerCase();
-  return (
-    s === 'running' || s === 'start' || s === 'pending' || s === 'in_progress' || s === 'progress'
-  );
+  if (s === '') {
+    if (k === 'tool_start') {
+      return 'running';
+    }
+    if (k === 'tool_end') {
+      return 'completed';
+    }
+    return 'info';
+  }
+  switch (s) {
+    case 'start':
+    case 'running':
+    case 'in_progress':
+    case 'progress':
+      return 'running';
+    case 'finish':
+    case 'done':
+    case 'completed':
+    case 'compacted':
+      return 'completed';
+    case 'error':
+    case 'failed':
+    case 'failure':
+      return 'failed';
+    case 'cancelled':
+    case 'canceled':
+      return 'cancelled';
+    case 'pending':
+      return 'pending';
+    default:
+      // "updated", "info", "unknown", and anything unrecognized.
+      return 'info';
+  }
+}
+
+/**
+ * Running in the UI sense: the canonical `running` state, plus `pending`, which the
+ * UI has always treated as in-flight even though the canonical table keeps it separate.
+ */
+export function isRunningStatus(status: string | undefined): boolean {
+  const normalized = normalizeStatus('', status);
+  return normalized === 'running' || normalized === 'pending';
 }
 
 export function isErrorStatus(status: string | undefined, stepKind: string): boolean {
   if (stepKind === 'error') {
     return true;
   }
-  const s = trimmed(status).toLowerCase();
-  return s === 'error' || s === 'failed' || s === 'failure';
+  return normalizeStatus('', status) === 'failed';
 }
 
 export function joinThinkingBlocks(prevBody: string, nextBody: string): string {
