@@ -123,3 +123,38 @@ export function DetailSubtasks(props: DetailSubtasksProps): JSX.Element {
     </div>
   );
 }
+
+export interface StageBarrierChipProps {
+  readonly assigneeLabel: string;
+  readonly assigneeType: string;
+  readonly subtaskCount: number;
+}
+
+/**
+ * Subtle System stage-barrier chip: shown when an issue has subtasks and an
+ * Agent/Squad assignee, noting the system wakes the owner as stages finish.
+ */
+export function StageBarrierChip(props: StageBarrierChipProps): JSX.Element {
+  return (
+    <Show
+      when={
+        props.subtaskCount > 0 &&
+        (props.assigneeType === 'agent' || props.assigneeType === 'squad') &&
+        props.assigneeLabel.trim() !== ''
+      }
+    >
+      <p
+        data-testid="stage-barrier-chip"
+        class="flex items-center gap-1.5 rounded-control border border-line-subtle bg-raised px-2 py-1 text-meta text-muted"
+      >
+        <span
+          class="i-mdi-shield-check-outline size-3.5 shrink-0 text-accent-text"
+          aria-hidden="true"
+        />
+        <span class="min-w-0 flex-1 truncate">
+          System wakes {props.assigneeLabel} when a stage finishes
+        </span>
+      </p>
+    </Show>
+  );
+}

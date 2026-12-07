@@ -4,9 +4,11 @@
  */
 
 import { Button } from '../../components/ui/button';
+import { Badge } from '../../components/ui/badge';
 import { For, Show, createMemo, createSignal, onMount, onCleanup, type JSX } from 'solid-js';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
+import { failureClassVariant } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { isEditable } from '../../lib/shortcuts';
 import { Input } from '../../components/ui/input';
@@ -31,6 +33,7 @@ const SOURCE_FILTERS: readonly { readonly key: SourceFilter; readonly label: str
   { key: 'all', label: 'All' },
   { key: 'outcome', label: 'Outcomes' },
   { key: 'decision', label: 'Decisions' },
+  { key: 'alert', label: 'Alerts' },
   { key: 'queue', label: 'Gates' },
   { key: 'issue', label: 'Issues' },
   { key: 'improve', label: 'Improve' },
@@ -40,6 +43,7 @@ const SOURCE_FILTERS: readonly { readonly key: SourceFilter; readonly label: str
 const KIND_META: Record<TriageKind, { readonly label: string; readonly icon: string }> = {
   outcome: { label: 'Outcomes ready for roll-up', icon: 'i-mdi-call-merge' },
   decision: { label: 'Open Decisions', icon: 'i-mdi-scale-balance' },
+  alert: { label: 'Escalations & failed runs', icon: 'i-mdi-alert-decagram-outline' },
   queue: { label: 'Verify / Build Gates', icon: 'i-mdi-check-decagram-outline' },
   issue: { label: 'Ready Fabrik Issues', icon: 'i-mdi-checkbox-marked-outline' },
   improve: { label: 'Improve Suggestions', icon: 'i-mdi-wrench-outline' },
@@ -49,11 +53,18 @@ const KIND_META: Record<TriageKind, { readonly label: string; readonly icon: str
 const KIND_ORDER: readonly TriageKind[] = [
   'outcome',
   'decision',
+  'alert',
   'queue',
   'issue',
   'improve',
   'drop',
 ];
+
+function alertFailureClass(row: TriageRow): string | null {
+  if (row.selection.kind !== 'alert') return null;
+  const failureClass = row.selection.alert.failure_class.trim();
+  return failureClass !== '' ? failureClass : null;
+}
 
 function rowIcon(kind: TriageKind): string {
   return KIND_META[kind].icon;
@@ -256,12 +267,24 @@ export function TriageList(props: TriageListProps): JSX.Element {
                 aria-hidden="true"
               />
               <span class="min-w-0 flex-1">
-                <TruncateTooltip
-                  title={row.title}
-                  triggerClass="block truncate text-body-strong text-fg"
-                >
-                  {row.title}
-                </TruncateTooltip>
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <TruncateTooltip
+                    title={row.title}
+                    triggerClass="block min-w-0 flex-1 truncate text-body-strong text-fg"
+                  >
+                    {row.title}
+                  </TruncateTooltip>
+                  <Show when={alertFailureClass(row)}>
+                    {(failureClass) => (
+                      <Badge
+                        variant={failureClassVariant(failureClass())}
+                        class="shrink-0 capitalize"
+                      >
+                        {failureClass()}
+                      </Badge>
+                    )}
+                  </Show>
+                </span>
                 <TruncateTooltip
                   title={row.detail}
                   triggerClass="mt-0.5 block truncate text-code text-muted"

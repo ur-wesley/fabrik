@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Settings search catalog owns the index rows for every settings section in one cohesive module. */
 import {
   BUILD_ORCHESTRATION_PRESETS,
   BUILD_ORCHESTRATORS,
@@ -117,6 +118,67 @@ function buildCliEntries(cliStatus: CLIStatus | null): SettingsSearchEntry[] {
   return mapRows('cli', buildCliSearchRows(cliStatus));
 }
 
+function buildUsageEntries(): SettingsSearchEntry[] {
+  return mapRows('usage', [
+    [
+      'usage:range',
+      'Time range',
+      'Usage range',
+      'Switch the usage insights window between 24 hours, 7, 30, and 90 days',
+      ['24h', '7d', '30d', '90d', 'period'],
+    ],
+    [
+      'usage:tokens',
+      'Totals',
+      'Tokens in and out',
+      'Tokens in include cache reads; cache hit rate is cache reads over tokens in',
+      ['cache', 'input', 'output', 'tokens'],
+    ],
+    [
+      'usage:cost',
+      'Totals',
+      'Estimated cost',
+      'Estimated at API rates, not the subscription bill',
+      ['price', 'spend', 'usd', 'api rates'],
+    ],
+    [
+      'usage:daily',
+      'Daily tokens',
+      'Daily tokens by provider',
+      'Stacked per UTC day; history starts when this build first ran',
+      ['chart', 'bars', 'table view'],
+    ],
+    [
+      'usage:quota-history',
+      'Quota history',
+      'Quota history',
+      'Percent used per quota window over the selected range',
+      ['quota', 'window', 'limit', 'reset'],
+    ],
+    [
+      'usage:quota-alerts',
+      'Quota alerts',
+      'Quota alerts',
+      'Notify when a quota window drops to 20% or 5% left, and when a provider session expires',
+      ['quota', 'warning', 'critical', 'expired', 'notification'],
+    ],
+    [
+      'usage:models',
+      'Models',
+      'Models',
+      'Tokens, cache hit rate, estimated cost, and events per provider and model',
+      ['model', 'table'],
+    ],
+    [
+      'usage:fabrik-share',
+      'Fabrik share',
+      'Chat and queue split',
+      'Per provider share of tokens from chat threads and queued jobs',
+      ['queue jobs', 'chat', 'share'],
+    ],
+  ]);
+}
+
 function buildProviderEntries(
   config: CanvasConfigPublic,
   discovery: readonly CanvasACPDiscovery[] | null,
@@ -169,6 +231,34 @@ function buildProviderEntries(
             [title, provider, 'version', 'update', 'upgrade', 'install', 'latest', 'check updates'],
           ],
           [
+            `provider:${provider}:auth`,
+            `${title} Account & Authentication`,
+            'Account & Authentication',
+            'Signed-in account, Start login, Log out',
+            [title, provider, 'account', 'authentication', 'signed in', 'login', 'logout'],
+          ],
+          [
+            `provider:${provider}:auth-account`,
+            title,
+            'Signed-in account',
+            'Active session email or connected integrations',
+            [title, provider, 'account', 'signed in', 'session'],
+          ],
+          [
+            `provider:${provider}:auth-login`,
+            title,
+            'Start login',
+            'Interactive terminal login, Add account, Re-authenticate',
+            [title, provider, 'login', 'authenticate', 'add account'],
+          ],
+          [
+            `provider:${provider}:auth-logout`,
+            title,
+            'Log out',
+            'Sign out via CLI or interactive logout session',
+            [title, provider, 'logout', 'log out', 'sign out'],
+          ],
+          [
             `provider:${provider}:enabled`,
             title,
             'Provider enabled',
@@ -195,6 +285,13 @@ function buildProviderEntries(
             'Thinking level',
             'Reasoning depth for new sessions',
             [title, provider, ...ACP_THINKING_OPTIONS.map((o) => o.label)],
+          ],
+          [
+            `provider:${provider}:quota-guard`,
+            title,
+            'Pause queue below quota',
+            'Queued jobs wait for quota reset when a window drops below this level',
+            [title, provider, 'quota', 'guard', 'queue', 'pause', 'limit'],
           ],
           [
             `provider:${provider}:models`,
@@ -489,6 +586,7 @@ export function buildSettingsSearchCatalog(
     ...buildEnvironmentAndMachineEntries(),
     ...buildCliEntries(input.cliStatus),
     ...buildProviderEntries(input.config, input.discovery),
+    ...buildUsageEntries(),
     ...buildOrchestrationAndDecisionEntries(),
     ...buildNotificationAndShortcutEntries(input.hotkeyFormat),
     ...buildAboutSearchEntries(input.cliStatus),

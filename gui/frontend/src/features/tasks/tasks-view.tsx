@@ -4,16 +4,27 @@
  * tonal status board — backed 1:1 by `.fabrik/issues.db`.
  */
 
-import { Show, splitProps, type JSX } from 'solid-js';
+import { lazy, Show, splitProps, Suspense, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
-import { IssueDetailPanel } from '../../components/issues/issue-detail-modal';
-import { CreateIssuePanel } from '../../components/issues/create-issue-modal';
 import { TaskList } from './task-list';
 import { TaskBoard } from './task-board';
 import { TasksToolbar } from './tasks-toolbar';
 import { useTasksController } from './use-tasks-controller';
 import { HotkeyKbd } from '../../components/hotkey-kbd';
+
+// Detail/create panels carry `@tanstack/solid-form` + `RichMarkdown`, so they load
+// only when a panel is actually opened.
+const LazyIssueDetailPanel = lazy(() =>
+  import('../../components/issues/issue-detail-modal').then((m) => ({
+    default: m.IssueDetailPanel,
+  })),
+);
+const LazyCreateIssuePanel = lazy(() =>
+  import('../../components/issues/create-issue-modal').then((m) => ({
+    default: m.CreateIssuePanel,
+  })),
+);
 
 export interface TasksViewProps {
   readonly projectId?: string;
@@ -118,40 +129,48 @@ export function TasksView(props: TasksViewProps): JSX.Element {
           />
         </Show>
       </Show>
-      <IssueDetailPanel
-        open={ctrl.detailOpen()}
-        onOpenChange={ctrl.setDetailOpen}
-        issue={ctrl.detail()}
-        linkedJobs={ctrl.detailLinkedJobs()}
-        linkedThoughts={ctrl.detailLinkedThoughts()}
-        onOpenJob={(jobId) => {
-          ctrl.setDetailOpen(false);
-          void ctrl.actions.openEntity({ kind: 'queue', id: jobId });
-        }}
-        onOpenThought={(thoughtId) => {
-          ctrl.setDetailOpen(false);
-          void ctrl.actions.openEntity({ kind: 'thought', id: thoughtId });
-        }}
-        onEnqueueBuild={(id) => void ctrl.handleEnqueue(id)}
-        onOpenRoot={(id) => {
-          ctrl.setDetailOpen(false);
-          void ctrl.handleOpenRoot(id);
-        }}
-        onClaim={ctrl.handleClaim}
-        onUnclaim={ctrl.handleUnclaim}
-        onCloseIssue={ctrl.handleCloseIssue}
-        onTransition={ctrl.handleTransition}
-        onUpdateIssue={ctrl.handleUpdateIssue}
-        onCreateSubtask={ctrl.handleCreateSubtask}
-        onAddComment={ctrl.handleAddComment}
-        onAddDep={ctrl.handleAddDep}
-      />
-      <CreateIssuePanel
-        open={ctrl.createOpen()}
-        onOpenChange={ctrl.setCreateOpen}
-        onSubmit={ctrl.handleCreate}
-        issues={ctrl.issues()}
-      />
+      <Show when={ctrl.detailOpen()}>
+        <Suspense>
+          <LazyIssueDetailPanel
+            open={ctrl.detailOpen()}
+            onOpenChange={ctrl.setDetailOpen}
+            issue={ctrl.detail()}
+            linkedJobs={ctrl.detailLinkedJobs()}
+            linkedThoughts={ctrl.detailLinkedThoughts()}
+            onOpenJob={(jobId) => {
+              ctrl.setDetailOpen(false);
+              void ctrl.actions.openEntity({ kind: 'queue', id: jobId });
+            }}
+            onOpenThought={(thoughtId) => {
+              ctrl.setDetailOpen(false);
+              void ctrl.actions.openEntity({ kind: 'thought', id: thoughtId });
+            }}
+            onEnqueueBuild={(id) => void ctrl.handleEnqueue(id)}
+            onOpenRoot={(id) => {
+              ctrl.setDetailOpen(false);
+              void ctrl.handleOpenRoot(id);
+            }}
+            onClaim={ctrl.handleClaim}
+            onUnclaim={ctrl.handleUnclaim}
+            onCloseIssue={ctrl.handleCloseIssue}
+            onTransition={ctrl.handleTransition}
+            onUpdateIssue={ctrl.handleUpdateIssue}
+            onCreateSubtask={ctrl.handleCreateSubtask}
+            onAddComment={ctrl.handleAddComment}
+            onAddDep={ctrl.handleAddDep}
+          />
+        </Suspense>
+      </Show>
+      <Show when={ctrl.createOpen()}>
+        <Suspense>
+          <LazyCreateIssuePanel
+            open={ctrl.createOpen()}
+            onOpenChange={ctrl.setCreateOpen}
+            onSubmit={ctrl.handleCreate}
+            issues={ctrl.issues()}
+          />
+        </Suspense>
+      </Show>
     </div>
   );
 }

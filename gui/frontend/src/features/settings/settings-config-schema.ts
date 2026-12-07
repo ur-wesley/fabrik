@@ -10,7 +10,7 @@ import {
   type CanvasACPProviderConfig,
   type CanvasConfigPublic,
 } from '../../types/canvas';
-import { providerConfigOf, type ProviderId } from './provider-card';
+import { providerConfigOf, type ProviderId } from './provider-config-helpers';
 
 export const PROVIDERS: readonly { readonly id: ProviderId; readonly title: string }[] = [
   { id: 'opencode', title: 'OpenCode' },

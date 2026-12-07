@@ -299,6 +299,7 @@ export function useIssueDetailController(props: IssueDetailModalProps) {
     subtaskTitle,
     setSubtaskTitle,
     navigateTo,
+    refresh: refreshLocal,
     handleOpenChange,
     handleCopyId,
     handleClaim,

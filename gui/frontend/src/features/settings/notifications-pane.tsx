@@ -8,6 +8,7 @@ import { SelectField, type SelectFieldOption } from '../../components/ui/select'
 import { Switch } from '../../components/ui/switch';
 import { api, type DesktopOSNotificationStatus } from '../../lib/api';
 import { CALM_SOUND_PRESETS, isCalmSoundId, playCalmSound } from '../../lib/calm-sounds';
+import { queryClient } from '../../lib/query-client';
 import {
   ALERT_EVENT_META,
   useNotificationPrefs,
@@ -21,6 +22,9 @@ const PRESET_OPTIONS: readonly SelectFieldOption[] = CALM_SOUND_PRESETS.map((pre
 }));
 
 const PRESET_KEYWORDS = CALM_SOUND_PRESETS.map((preset) => preset.label).join(' ');
+
+/** Read-only OS probe: cached so revisiting the pane does not re-ask the desktop. */
+const OS_STATUS_STALE_MS = 30_000;
 
 function statusBadgeMeta(status: DesktopOSNotificationStatus | null | undefined): {
   readonly variant: BadgeVariant;
@@ -49,13 +53,28 @@ function handleOpenOSSettings(): void {
   });
 }
 
+/** Read-only probe: cached for half a minute, but permission and test-banner actions force a
+ * fresh read because the OS state has just changed. */
+async function loadOSStatus(fresh = false): Promise<DesktopOSNotificationStatus | null> {
+  const res = await queryClient.fetchQuery({
+    queryKey: ['settings', 'os-notification-status'] as const,
+    queryFn: () => api.getOSNotificationStatus(),
+    staleTime: fresh ? 0 : OS_STATUS_STALE_MS,
+  });
+  return res.isOk() ? res.value : null;
+}
+
 export function NotificationsPane(): JSX.Element {
   const store = useNotificationPrefs();
   const prefs = (): ReturnType<typeof store.prefs> => store.prefs();
-  const [osStatus, { refetch: refetchOSStatus }] = createResource(async () => {
-    const res = await api.getOSNotificationStatus();
-    return res.isOk() ? res.value : null;
-  });
+
+  const [osStatus, { mutate: setOSStatus }] = createResource(() => loadOSStatus());
+
+  const refetchOSStatus = async (): Promise<DesktopOSNotificationStatus | null> => {
+    const next = await loadOSStatus(true);
+    setOSStatus(next);
+    return next;
+  };
 
   const handleVolumeInput = (raw: string): void => {
     const pct = Number(raw);

@@ -1,7 +1,8 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { render } from 'solid-js/web';
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { api, type DesktopOSNotificationStatus } from '../../lib/api';
+import { queryClient } from '../../lib/query-client';
 import { NotificationsPane } from './notifications-pane';
 
 function okResult<T>(value: T) {
@@ -16,6 +17,10 @@ const flush = async (): Promise<void> => {
 };
 
 describe('NotificationsPane', () => {
+  beforeEach(() => {
+    queryClient.clear();
+  });
+
   it('displays Ready badge, OS settings action on Windows, and fires Test banner', async () => {
     const statusPayload: DesktopOSNotificationStatus = {
       available: true,

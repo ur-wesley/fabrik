@@ -27,6 +27,7 @@ import type {
   RepoTaskDiscovery,
   RepoTaskItem,
 } from '../../types/workspace';
+import { appUpdateApi } from './app-update-api';
 import { gitApi } from './git';
 import { WORKSPACE_MOCK_HANDLERS } from './mock/mock-workspace';
 import {
@@ -526,4 +527,5 @@ export const workspaceApi = {
 
   ...wikiApi,
   ...gitApi,
+  ...appUpdateApi,
 };

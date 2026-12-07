@@ -137,6 +137,7 @@ describe('Settings subroutes and UX cleanup', () => {
       const initialNavButtons = [
         ...host.querySelectorAll('nav[aria-label="Settings sections"] button'),
       ];
+      const workspacePane = host.querySelector('[data-testid="settings-workspace"]');
       const projectNav = initialNavButtons.find((btn) => btn.textContent?.trim() === 'Project') as
         | HTMLButtonElement
         | undefined;
@@ -163,6 +164,9 @@ describe('Settings subroutes and UX cleanup', () => {
       findNav('CLI & MCP')?.click();
       expect(await waitForSelector(host, '[data-testid="settings-cli"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/cli');
+      // A visited pane stays mounted (hidden), so returning to it never rebuilds its subtrees.
+      expect(host.querySelector('[data-testid="settings-workspace"]')).toBe(workspacePane);
+      expect(host.querySelector('[data-testid="settings-project"]')).not.toBeNull();
 
       findNav('Build & Agents')?.click();
       expect(await waitForSelector(host, '[data-testid="settings-orchestration"]')).not.toBeNull();

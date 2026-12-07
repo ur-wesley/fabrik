@@ -6,6 +6,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  splitProps,
   type JSX,
 } from 'solid-js';
 import { useKeyDownEvent, useKeyDownList } from '@solid-primitives/keyboard';
@@ -62,7 +63,13 @@ function notifyIfOverlaps(overlaps: readonly HotkeyOverlap[]): void {
   toast.warning(`Shortcut overlaps with ${names}`);
 }
 
-export function ShortcutsPane(): JSX.Element {
+export interface ShortcutsPaneProps {
+  /** False mutes the recording key listeners while another screen or section is shown. */
+  readonly active?: boolean;
+}
+
+export function ShortcutsPane(props: ShortcutsPaneProps): JSX.Element {
+  const [local] = splitProps(props, ['active']);
   const hotkeyStore = useHotkeyPrefs();
   const search = useSettingsSearch();
   const keyDownEvent = useKeyDownEvent();
@@ -71,6 +78,8 @@ export function ShortcutsPane(): JSX.Element {
   const [onlyOverlaps, setOnlyOverlaps] = createSignal(false);
   const [recordingId, setRecordingId] = createSignal<HotkeyActionId | null>(null);
   const [pendingFirstKey, setPendingFirstKey] = createSignal<string | null>(null);
+
+  const active = (): boolean => local.active !== false;
 
   const recordingPreview = createMemo((): string => {
     if (recordingId() === null) return '';
@@ -81,7 +90,7 @@ export function ShortcutsPane(): JSX.Element {
   });
 
   createEffect(() => {
-    setHotkeyRecording(recordingId() !== null);
+    setHotkeyRecording(active() && recordingId() !== null);
   });
 
   createEffect(() => {
@@ -93,6 +102,16 @@ export function ShortcutsPane(): JSX.Element {
   onCleanup(() => {
     setHotkeyRecording(false);
   });
+
+  // A hidden pane must never capture keys: stop recording as soon as it goes inactive.
+  createEffect(
+    on(active, (isActive) => {
+      if (!isActive) {
+        setPendingFirstKey(null);
+        setRecordingId(null);
+      }
+    }),
+  );
 
   const stopRecording = (): void => {
     setPendingFirstKey(null);
@@ -121,7 +140,13 @@ export function ShortcutsPane(): JSX.Element {
   createEffect(
     on(keyDownEvent, (event) => {
       const activeId = recordingId();
-      if (activeId === null || event === null || event.repeat || isHotkeyEventConsumed(event)) {
+      if (
+        !active() ||
+        activeId === null ||
+        event === null ||
+        event.repeat ||
+        isHotkeyEventConsumed(event)
+      ) {
         return;
       }
 
@@ -178,12 +203,12 @@ export function ShortcutsPane(): JSX.Element {
   );
 
   const normalizedFilter = createMemo(() => {
-    const local = filterText().trim().toLowerCase();
+    const localFilter = filterText().trim().toLowerCase();
     const global = search.query().trim().toLowerCase();
-    if (local !== '' && global !== '') {
-      return `${local} ${global}`;
+    if (localFilter !== '' && global !== '') {
+      return `${localFilter} ${global}`;
     }
-    return local !== '' ? local : global;
+    return localFilter !== '' ? localFilter : global;
   });
 
   const matchesCustom = (def: HotkeyDefinition): boolean => {

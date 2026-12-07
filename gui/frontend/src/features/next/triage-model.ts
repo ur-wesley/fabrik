@@ -12,9 +12,10 @@ import type {
   CanvasQueueJob,
   CanvasThought,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { NextAlert } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
 import type { Issue } from '../../types/issue';
 
-export type TriageKind = 'outcome' | 'decision' | 'queue' | 'issue' | 'improve' | 'drop';
+export type TriageKind = 'outcome' | 'decision' | 'alert' | 'queue' | 'issue' | 'improve' | 'drop';
 
 export interface TriageDecisionEntry {
   readonly thought: CanvasThought;
@@ -28,6 +29,7 @@ export type TriageSelection =
       readonly thought: CanvasThought;
       readonly decision: CanvasDecision | null;
     }
+  | { readonly kind: 'alert'; readonly alert: NextAlert }
   | { readonly kind: 'queue'; readonly job: CanvasQueueJob }
   | { readonly kind: 'issue'; readonly issue: Issue }
   | { readonly kind: 'improve'; readonly item: CanvasImproveItem }
@@ -44,6 +46,7 @@ export interface TriageRow {
 export interface TriageSource {
   readonly outcomes: readonly CanvasOutcome[];
   readonly decisions?: readonly TriageDecisionEntry[];
+  readonly alerts?: readonly NextAlert[];
   readonly jobs: readonly CanvasQueueJob[];
   readonly issues: readonly Issue[];
   readonly readyIds: ReadonlySet<string>;
@@ -51,6 +54,7 @@ export interface TriageSource {
   readonly drops: readonly CanvasDropItem[];
   readonly dismissedIssueIds: ReadonlySet<string>;
   readonly dismissedDecisionIds?: ReadonlySet<string>;
+  readonly dismissedAlertKeys?: ReadonlySet<string>;
 }
 
 export interface BoardContext {
@@ -92,6 +96,26 @@ function decisionRow(entry: TriageDecisionEntry): TriageRow {
     title: firstLine(entry.thought.title, `Decision ${entry.thought.id}`),
     detail: `decision · ${rev} · ${entry.thought.id}`,
     selection: { kind: 'decision', thought: entry.thought, decision: entry.decision },
+  };
+}
+
+function alertScope(alert: NextAlert): string {
+  if (alert.issue_id !== '') {
+    return alert.issue_id;
+  }
+  if (alert.job_id !== '') {
+    return alert.job_id;
+  }
+  return alert.key;
+}
+
+function alertRow(alert: NextAlert): TriageRow {
+  return {
+    id: triageRowId('alert', alert.key),
+    kind: 'alert',
+    title: alert.title !== '' ? alert.title : `Alert ${alert.key}`,
+    detail: `${alert.kind} · ${alert.failure_class}${alert.failure_code !== '' ? ` · ${alert.failure_code}` : ''} · ${alertScope(alert)}`,
+    selection: { kind: 'alert', alert },
   };
 }
 
@@ -157,10 +181,11 @@ function isReviewJob(job: CanvasQueueJob): boolean {
 const KIND_RANK: Record<TriageKind, number> = {
   outcome: 0,
   decision: 1,
-  queue: 2,
-  issue: 3,
-  improve: 4,
-  drop: 5,
+  alert: 2,
+  queue: 3,
+  issue: 4,
+  improve: 5,
+  drop: 6,
 };
 
 const IMPROVE_CATEGORY_RANK: Readonly<Record<string, number>> = {
@@ -196,8 +221,8 @@ function compareTriageRows(a: TriageRow, b: TriageRow): number {
 
 /**
  * Prioritized flat triage list: pending roll-up outcomes, uncommitted
- * decisions, verify/build gates, ready Fabrik issues, open improve items,
- * and unsorted drop thoughts.
+ * decisions, squad escalations and non-retryable failed runs, verify/build
+ * gates, ready Fabrik issues, open improve items, and unsorted drop thoughts.
  */
 export function buildTriageEntries(source: TriageSource): readonly TriageRow[] {
   const rows: TriageRow[] = [];
@@ -223,6 +248,13 @@ export function buildTriageEntries(source: TriageSource): readonly TriageRow[] {
     if (isReviewJob(job)) {
       rows.push(queueRow(job));
     }
+  }
+  const dismissedAlerts = source.dismissedAlertKeys ?? new Set<string>();
+  for (const alert of source.alerts ?? []) {
+    if (dismissedAlerts.has(alert.key)) {
+      continue;
+    }
+    rows.push(alertRow(alert));
   }
   const ready = source.issues
     .filter((issue) => source.readyIds.has(issue.id))

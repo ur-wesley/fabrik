@@ -2,6 +2,7 @@ import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { api } from '../../lib/api';
+import { queryClient } from '../../lib/query-client';
 import { McpServersCard } from './mcp-servers-card';
 
 async function flushTicks(): Promise<void> {
@@ -15,6 +16,7 @@ describe('McpServersCard', () => {
   const spies: { mockRestore: () => void }[] = [];
 
   beforeEach(() => {
+    queryClient.clear();
     document.body.innerHTML = '';
     container = document.createElement('div');
     document.body.appendChild(container);

@@ -45,6 +45,32 @@ export function normalizeThinkingLevel(value: string | undefined): ThinkingLevel
   return 'auto';
 }
 
+export const QUOTA_GUARD_MAX_PERCENT = 50;
+
+const QUOTA_GUARD_PRESETS: readonly number[] = [0, 5, 10, 15, 20, 25, 30, 40, 50];
+
+/** Clamps a stored guard threshold to 0..50. Missing or non-finite values mean Off. */
+export function normalizeQuotaGuardPercent(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(QUOTA_GUARD_MAX_PERCENT, Math.max(0, Math.round(value)));
+}
+
+/**
+ * Select options for the queue quota guard. A stored value outside the presets is kept
+ * as its own option so the control never shows a blank value.
+ */
+export function quotaGuardOptions(current: number): { value: string; label: string }[] {
+  const values = QUOTA_GUARD_PRESETS.includes(current)
+    ? QUOTA_GUARD_PRESETS
+    : [...QUOTA_GUARD_PRESETS, current].toSorted((a, b) => a - b);
+  return values.map((percent) => ({
+    value: String(percent),
+    label: percent === 0 ? 'Off' : `${percent}%`,
+  }));
+}
+
 export function emptyProviderConfig(): CanvasACPProviderConfig {
   return {
     enabled: true,

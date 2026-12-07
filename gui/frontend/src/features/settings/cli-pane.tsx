@@ -258,7 +258,7 @@ export function CliPane(): JSX.Element {
 
       <RtkSettingsCard />
 
-      <McpServersCard repoPath={appState.currentRepo} />
+      <McpServersCard repoPath={appState.currentRepo} active={appState.screen === 'settings'} />
 
       <div class="mt-6">
         <GroupLabel>Standalone CLI + MCP Install</GroupLabel>

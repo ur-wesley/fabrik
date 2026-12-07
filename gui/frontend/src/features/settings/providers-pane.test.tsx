@@ -1,15 +1,26 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
+import { EnvironmentService as BindingEnvironmentService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { api } from '../../lib/api';
+import { resetEnvRuntimeForTest, setActiveEnvForTest } from '../../lib/api/env-runtime';
+import { EnvironmentService } from '../../lib/api/services.gen';
 import type {
   CanvasACPDiscovery,
   CanvasConfigPublic,
   CanvasProviderActionResult,
+  CanvasProviderAuthStatus,
   CanvasProviderVersion,
 } from '../../types/canvas';
+import {
+  resetRemotePermissionsForTest,
+  refreshRemotePermissions,
+} from '../environments/use-remote-permissions';
+import { makeRemoteActive, resolvedCall } from '../environments/env-test-support';
 import { DecisionPane } from './decision-pane';
 import { OrchestrationPane } from './orchestration-pane';
+import { resetProviderAuthStoreForTest } from './provider-auth-store';
 import { resetProviderVersionsStoreForTest } from './provider-versions-store';
 import { ProvidersPane } from './providers-pane';
 import { resetSettingsConfigStoreForTest } from './settings-config-store';
@@ -18,6 +29,81 @@ function okResult<T>(value: T) {
   return fromPromise(Promise.resolve(value), (err) =>
     err instanceof Error ? err : new Error(String(err)),
   );
+}
+
+function makeAuthStatuses(): CanvasProviderAuthStatus[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      provider: 'opencode',
+      binary: 'opencode',
+      installed: true,
+      enabled: true,
+      authenticated: true,
+      account_label: 'OpenCode, GitHub Copilot',
+      auth_method: 'oauth',
+      auth_providers: ['OpenCode', 'GitHub Copilot'],
+      can_login: true,
+      can_logout: true,
+      login_interactive: true,
+      logout_interactive: true,
+      checked_at: now,
+    },
+    {
+      provider: 'cursor',
+      binary: 'cursor-agent',
+      installed: true,
+      enabled: true,
+      authenticated: true,
+      account_label: 'dev@example.com',
+      display_name: 'Dev',
+      auth_method: 'token',
+      plan_tier: 'Pro',
+      can_login: true,
+      can_logout: true,
+      login_interactive: true,
+      logout_interactive: false,
+      checked_at: now,
+    },
+    {
+      provider: 'claude',
+      binary: 'claude',
+      installed: true,
+      enabled: true,
+      authenticated: false,
+      can_login: true,
+      can_logout: true,
+      login_interactive: true,
+      logout_interactive: false,
+      checked_at: now,
+    },
+    {
+      provider: 'antigravity',
+      binary: 'agy',
+      installed: false,
+      enabled: true,
+      authenticated: false,
+      can_login: false,
+      can_logout: false,
+      login_interactive: false,
+      logout_interactive: false,
+      note: 'Not installed',
+      checked_at: now,
+    },
+    {
+      provider: 'acp',
+      binary: '',
+      installed: false,
+      enabled: false,
+      authenticated: false,
+      can_login: false,
+      can_logout: false,
+      login_interactive: false,
+      logout_interactive: false,
+      note: 'Generic ACP agents manage their own credentials via environment variables.',
+      checked_at: now,
+    },
+  ];
 }
 
 function makeConfig(): CanvasConfigPublic {
@@ -88,6 +174,18 @@ function makeDiscovery(): CanvasACPDiscovery[] {
       version: '1.0',
       models_count: 1,
       fallback: false,
+      capabilities: {
+        queued_messages: true,
+        active_steering: true,
+        interrupt_turn: true,
+        interactive_ask: true,
+        interactive_questions: true,
+        native_fork: false,
+        compact: true,
+        non_code_tool_boundary: true,
+        strong_terminal_status: false,
+        resume_session: true,
+      },
     },
   ];
 }
@@ -130,11 +228,16 @@ describe('Providers, Orchestration, and Decision panes', () => {
   beforeEach(() => {
     resetSettingsConfigStoreForTest();
     resetProviderVersionsStoreForTest();
+    resetProviderAuthStoreForTest();
+    resetRemotePermissionsForTest();
+    setActiveEnvForTest('local');
   });
 
   afterEach(() => {
     resetSettingsConfigStoreForTest();
     resetProviderVersionsStoreForTest();
+    resetProviderAuthStoreForTest();
+    resetRemotePermissionsForTest();
   });
 
   test('ProvidersPane mounts cleanly without auto-save or duplicate controls', async () => {
@@ -147,6 +250,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
       okResult({ checked_at: '', providers: [] }),
     );
     const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -181,6 +285,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sSave.mockRestore();
       sUsage.mockRestore();
       sVer.mockRestore();
+      sAuth.mockRestore();
     }
   });
 
@@ -218,6 +323,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
     const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() =>
       okResult(versionList),
     );
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
     const sAct = spyOn(api, 'canvasInstallOrUpdateProvider').mockImplementation(() => {
       versionList = [updatedOpencode, ...versions.slice(1)];
       return okResult(actionOut);
@@ -291,6 +397,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sDisc.mockRestore();
       sUsage.mockRestore();
       sVer.mockRestore();
+      sAuth.mockRestore();
       sAct.mockRestore();
     }
   });
@@ -334,6 +441,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
     const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() =>
       okResult([claudeVer]),
     );
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
     const sAct = spyOn(api, 'canvasInstallOrUpdateProvider').mockImplementation(() =>
       okResult(failedAction),
     );
@@ -374,7 +482,288 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sDisc.mockRestore();
       sUsage.mockRestore();
       sVer.mockRestore();
+      sAuth.mockRestore();
       sAct.mockRestore();
+    }
+  });
+
+  test('ProvidersPane renders logged-in and logged-out auth states', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const auth = makeAuthStatuses();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult(auth));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      expect(sAuth.mock.calls.length).toBeGreaterThan(0);
+      // OpenCode signed in with integrations and manage-logout affordance.
+      expect(host.querySelector('[data-testid="provider-auth-badge"]')?.textContent).toContain(
+        'Signed in',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-account"]')?.textContent).toContain(
+        'OpenCode, GitHub Copilot',
+      );
+      expect(host.textContent).toContain('OpenCode');
+      expect(host.textContent).toContain('GitHub Copilot');
+      expect(host.querySelector('[data-testid="provider-auth-login-btn"]')?.textContent).toContain(
+        'Add account',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-logout-btn"]')?.textContent).toContain(
+        'Manage logout',
+      );
+
+      // Cursor tab shows email and plan tier.
+      const cursorTab = host.querySelector(
+        '[role="tab"][aria-label="Grok Build"]',
+      ) as HTMLButtonElement | null;
+      cursorTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[data-testid="provider-auth-account"]')?.textContent).toContain(
+        'dev@example.com',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-plan-badge"]')?.textContent).toBe(
+        'Pro',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-login-btn"]')?.textContent).toContain(
+        'Re-authenticate',
+      );
+
+      // Claude tab is signed out.
+      const claudeTab = host.querySelector(
+        '[role="tab"][aria-label="Claude Code"]',
+      ) as HTMLButtonElement | null;
+      claudeTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[data-testid="provider-auth-badge"]')?.textContent).toContain(
+        'Not signed in',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-account"]')?.textContent).toContain(
+        'Not signed in',
+      );
+      expect(host.querySelector('[data-testid="provider-auth-login-btn"]')?.textContent).toContain(
+        'Start login',
+      );
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('ProvidersPane two-click logout confirmation calls canvasLogoutProvider', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const auth = makeAuthStatuses();
+    const cursor = auth.find((a) => a.provider === 'cursor');
+    if (cursor === undefined) {
+      throw new Error('expected cursor auth entry');
+    }
+    const loggedOutCursor: CanvasProviderAuthStatus = {
+      ...cursor,
+      authenticated: false,
+      account_label: undefined,
+      checked_at: new Date().toISOString(),
+    };
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult(auth));
+    const sLogout = spyOn(api, 'canvasLogoutProvider').mockImplementation(() =>
+      okResult({
+        provider: 'cursor',
+        action: 'logout',
+        success: true,
+        output: 'Logged out cursor',
+        status: loggedOutCursor,
+      }),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const cursorTab = host.querySelector(
+        '[role="tab"][aria-label="Grok Build"]',
+      ) as HTMLButtonElement | null;
+      cursorTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const logoutBtn = host.querySelector(
+        '[data-testid="provider-auth-logout-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(logoutBtn).not.toBeNull();
+      expect(logoutBtn?.textContent).toContain('Log out');
+      logoutBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sLogout.mock.calls.length).toBe(0);
+      expect(logoutBtn?.textContent).toContain('Confirm log out');
+
+      logoutBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(sLogout.mock.calls.length).toBe(1);
+      expect(sLogout.mock.calls[0]?.[0]).toBe('cursor');
+      expect(sLogout.mock.calls[0]?.[1]).toBe('');
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+      sLogout.mockRestore();
+    }
+  });
+
+  test('ProvidersPane Start login opens the auth dialog and starts a session', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const auth = makeAuthStatuses();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult(auth));
+    const sStart = spyOn(api, 'canvasStartProviderAuthSession').mockImplementation(() =>
+      okResult({
+        id: 'pauth-test-1',
+        provider: 'claude',
+        mode: 'login',
+        status: 'running',
+        cols: 80,
+        rows: 24,
+        created_at: new Date().toISOString(),
+      }),
+    );
+    const sWrite = spyOn(api, 'canvasWriteProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+    const sResize = spyOn(api, 'canvasResizeProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+    const sClose = spyOn(api, 'canvasCloseProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const claudeTab = host.querySelector(
+        '[role="tab"][aria-label="Claude Code"]',
+      ) as HTMLButtonElement | null;
+      claudeTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const loginBtn = host.querySelector(
+        '[data-testid="provider-auth-login-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(loginBtn).not.toBeNull();
+      loginBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(sStart.mock.calls.length).toBe(1);
+      expect(sStart.mock.calls[0]?.[0]).toBe('claude');
+      expect(sStart.mock.calls[0]?.[1]).toBe('login');
+      expect(document.body.querySelector('[data-testid="provider-auth-terminal"]')).not.toBeNull();
+      expect(sWrite).not.toBeUndefined();
+      expect(sResize).not.toBeUndefined();
+      expect(sClose).not.toBeUndefined();
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+      sStart.mockRestore();
+      sWrite.mockRestore();
+      sResize.mockRestore();
+      sClose.mockRestore();
+    }
+  });
+
+  test('ProvidersPane disables login/logout without CapMachineSetup', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    await makeRemoteActive('office');
+    const invoke = spyOn(BindingEnvironmentService, 'Invoke').mockImplementation(
+      () =>
+        resolvedCall(
+          JSON.stringify({
+            preset: 'view',
+            all_projects: true,
+            projects: [],
+            caps: [Capability.CapView],
+            roots: [],
+            terminal: false,
+            device_id: 'dev-1',
+            device_name: 'Laptop',
+          }),
+        ) as never,
+    );
+    await refreshRemotePermissions();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() =>
+      okResult(makeAuthStatuses()),
+    );
+    const sActive = spyOn(EnvironmentService, 'Active').mockImplementation(() =>
+      resolvedCall('office'),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const loginBtn = host.querySelector(
+        '[data-testid="provider-auth-login-btn"]',
+      ) as HTMLButtonElement | null;
+      const logoutBtn = host.querySelector(
+        '[data-testid="provider-auth-logout-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(loginBtn).not.toBeNull();
+      expect(logoutBtn).not.toBeNull();
+      expect(loginBtn?.hasAttribute('disabled')).toBe(true);
+      expect(logoutBtn?.hasAttribute('disabled')).toBe(true);
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+      sActive.mockRestore();
+      invoke.mockRestore();
+      resetRemotePermissionsForTest();
+      resetEnvRuntimeForTest();
+      setActiveEnvForTest('local');
     }
   });
 

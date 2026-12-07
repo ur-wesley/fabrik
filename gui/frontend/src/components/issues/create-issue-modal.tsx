@@ -35,6 +35,7 @@ import {
   type TicketSectionSpec,
 } from './ticket-templates';
 import { useCreateIssueController } from './use-create-issue-controller';
+import { AssigneePicker } from './assignee-picker';
 import { Kbd } from '../../components/ui/kbd';
 import { Spinner } from '../../components/ui/spinner';
 
@@ -184,6 +185,38 @@ export function CreateIssuePanel(props: CreateIssueModalProps): JSX.Element {
                 </FormField>
               )}
             </form.Field>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <p class="text-label" id="create-issue-assignee-label">
+              Assignee
+            </p>
+            <AssigneePicker
+              value={ctrl.assignee()}
+              agents={ctrl.dirAgents().map((a) => ({ id: a.id, slug: a.slug, name: a.name }))}
+              squads={ctrl.dirSquads().map((s) => ({
+                id: s.id,
+                slug: s.slug,
+                name: s.name,
+                leaderName: ctrl.dirAgents().find((a) => a.id === s.leader_id)?.name ?? s.leader_id,
+              }))}
+              workloads={[...ctrl.dirWorkloads()]}
+              onSelect={ctrl.setAssignee}
+            />
+            <form.Subscribe selector={(formState) => formState.values.status}>
+              {(status) => (
+                <Show
+                  when={
+                    status() === 'backlog' &&
+                    (ctrl.assignee().type === 'agent' || ctrl.assignee().type === 'squad')
+                  }
+                >
+                  <p class="text-meta italic text-muted">
+                    Backlog — {ctrl.assignee().label} starts when the issue moves to Open.
+                  </p>
+                </Show>
+              )}
+            </form.Subscribe>
           </div>
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

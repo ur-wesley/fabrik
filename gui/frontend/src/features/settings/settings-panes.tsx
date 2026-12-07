@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { isLocalEnv } from '../../lib/api/env-runtime';
 import type { EditorInfo } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
@@ -10,11 +10,13 @@ import { SelectField } from '../../components/ui/select';
 import { useAppContext } from '../../context/app-context';
 import { getGuiPathsInfo } from '../../core/gui-persistence';
 import { api, type GlobalSyncStatusView } from '../../lib/api';
+import { readDetectedEditors, readGlobalSyncStatus } from './settings-reads';
 import { tabLabel } from '../../lib/repo';
 import { isThemePref, setThemePref, themePref, type ThemePref } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { editorDisplayLabel, useEditorPrefs, type EditorPresetId } from '../../stores/editor-prefs';
 import { getPathDisplayPrefsStore, pathDisplayStyleLabel } from '../../stores/path-display-prefs';
+import { ComposerPrefsCard } from './composer-prefs-card';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
@@ -56,8 +58,20 @@ export function WorkspacePane(): JSX.Element {
   const [globalDir, setGlobalDir] = createSignal('');
   const [globalBusy, setGlobalBusy] = createSignal(false);
 
-  const loadGlobalSync = async (): Promise<void> => {
-    const result = await api.syncGlobalStatus();
+  // Late replies from an earlier probe (or from an unmounted pane) must not overwrite state.
+  let disposed = false;
+  let syncSeq = 0;
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  const loadGlobalSync = async (fresh = false): Promise<void> => {
+    const seq = ++syncSeq;
+    const result = await readGlobalSyncStatus(fresh);
+    if (disposed || seq !== syncSeq) {
+      return;
+    }
     if (result.isOk()) {
       setGlobalSync(result.value);
       setGlobalRemote(result.value.remote);
@@ -69,9 +83,7 @@ export function WorkspacePane(): JSX.Element {
     setGlobalBusy(true);
     const result = await api.syncGlobalInit(globalRemote().trim(), globalDir().trim());
     if (result.isOk()) {
-      setGlobalSync(result.value);
-      setGlobalRemote(result.value.remote);
-      setGlobalDir(result.value.dir);
+      await loadGlobalSync(true);
     }
     setGlobalBusy(false);
   };
@@ -80,7 +92,7 @@ export function WorkspacePane(): JSX.Element {
     setGlobalBusy(true);
     const result = await api.syncGlobalNow();
     if (result.isOk()) {
-      await loadGlobalSync();
+      await loadGlobalSync(true);
     }
     setGlobalBusy(false);
   };
@@ -91,9 +103,9 @@ export function WorkspacePane(): JSX.Element {
     if (!isLocalEnv()) {
       return;
     }
-    void api.detectEditors().then((res) => {
-      if (res.isOk()) {
-        setDetected(res.value);
+    void readDetectedEditors().then((result) => {
+      if (!disposed && result.isOk()) {
+        setDetected(result.value);
       }
     });
   });
@@ -159,6 +171,10 @@ export function WorkspacePane(): JSX.Element {
             />
           </SettingRow>
         </SettingCard>
+      </div>
+
+      <div class="mt-6">
+        <ComposerPrefsCard />
       </div>
 
       <div class="mt-6">

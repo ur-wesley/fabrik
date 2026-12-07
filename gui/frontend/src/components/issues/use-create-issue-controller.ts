@@ -2,6 +2,8 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { createForm } from '@tanstack/solid-form';
 import type { ComboboxFieldOption } from '../../components/ui/combobox';
 import { useAppContext } from '../../context/app-context';
+import { api, EMPTY_ASSIGNEE, type AgentWorkload, type AssigneeSelection } from '../../lib/api';
+import type { TeamAgent, TeamSquad } from '../../lib/api/team-api';
 import type { CreateIssueInput, Issue } from '../../types/issue';
 import { createIssueSchema, type CreateIssueForm } from '../../schemas/forms';
 import { zodFormValidator } from '../../lib/form-zod';
@@ -48,6 +50,21 @@ export function useCreateIssueController(opts: CreateIssueControllerOptions) {
   const [editorTab, setEditorTab] = createSignal<TicketEditorTab>('guided');
   const [rawBody, setRawBody] = createSignal('');
   const [rawAcceptance, setRawAcceptance] = createSignal('');
+  const [assignee, setAssignee] = createSignal<AssigneeSelection>(EMPTY_ASSIGNEE);
+  const [dirAgents, setDirAgents] = createSignal<readonly TeamAgent[]>([]);
+  const [dirSquads, setDirSquads] = createSignal<readonly TeamSquad[]>([]);
+  const [dirWorkloads, setDirWorkloads] = createSignal<readonly AgentWorkload[]>([]);
+
+  const loadDirectory = async (): Promise<void> => {
+    const [aRes, sRes, wRes] = await Promise.all([
+      api.listAgents(false),
+      api.listSquads(false),
+      api.listAgentWorkloads(),
+    ]);
+    if (aRes.isOk()) setDirAgents(aRes.value);
+    if (sRes.isOk()) setDirSquads(sRes.value);
+    if (wRes.isOk()) setDirWorkloads(wRes.value);
+  };
 
   const activeTemplate = createMemo(() => getTicketTemplate(draft().templateId));
 
@@ -66,6 +83,7 @@ export function useCreateIssueController(opts: CreateIssueControllerOptions) {
     setEditorTab('guided');
     setRawBody('');
     setRawAcceptance('');
+    setAssignee(EMPTY_ASSIGNEE);
     setSubmitError(null);
   };
 
@@ -100,6 +118,8 @@ export function useCreateIssueController(opts: CreateIssueControllerOptions) {
           priority: value.priority,
           parent_id: parentId === '' ? undefined : parentId,
           labels: currentLabels.length > 0 ? [...currentLabels] : undefined,
+          assignee_type: assignee().type === '' ? undefined : assignee().type,
+          assignee_id: assignee().id === '' ? undefined : assignee().id,
         });
         form.reset();
         resetAll();
@@ -112,6 +132,7 @@ export function useCreateIssueController(opts: CreateIssueControllerOptions) {
 
   createEffect(() => {
     if (opts.open()) {
+      void loadDirectory();
       return;
     }
     form.reset();
@@ -198,6 +219,11 @@ export function useCreateIssueController(opts: CreateIssueControllerOptions) {
     setRawBody,
     rawAcceptance,
     setRawAcceptance,
+    assignee,
+    setAssignee,
+    dirAgents,
+    dirSquads,
+    dirWorkloads,
     activeTemplate,
     parentOptions,
     labelSuggestions,

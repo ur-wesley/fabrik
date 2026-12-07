@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { Events } from '@wailsio/runtime';
 import { toast } from 'solid-sonner';
 import { createQuery } from '@tanstack/solid-query';
@@ -9,6 +9,7 @@ import { api } from '../../lib/api';
 import {
   fabrikKeys,
   fetchCanvasThoughts,
+  fetchIssueDetail,
   fetchQueueJobs,
   queryIssues,
   queryReadyIssueIds,
@@ -76,7 +77,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
     const current = repo() ?? '';
     return {
       queryKey: fabrikKeys.issues(current),
-      enabled: current !== '' && state.repoInitialized,
+      enabled: current !== '' && state.repoInitialized && state.screen === 'tasks',
       queryFn: () => queryIssues(current),
     };
   });
@@ -85,7 +86,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
     const current = repo() ?? '';
     return {
       queryKey: fabrikKeys.readyIssues(current),
-      enabled: current !== '' && state.repoInitialized,
+      enabled: current !== '' && state.repoInitialized && state.screen === 'tasks',
       queryFn: () => queryReadyIssueIds(current),
     };
   });
@@ -107,6 +108,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
   });
 
   let fetchAllSeq = 0;
+  let dirty = false;
 
   const clearTasksForRepoSwitch = (): void => {
     setQueuedIds(new Set<string>());
@@ -168,16 +170,29 @@ export function useTasksController(opts?: TasksControllerOptions) {
     setLoading(false);
   };
 
+  let detailSeq = 0;
+
   const refreshDetail = async (id: string): Promise<void> => {
     const current = repo() ?? '';
-    const res = await api.showIssue(current, id);
-    if (res.isOk()) setDetail(res.value);
+    if (current === '') return;
+    const seq = ++detailSeq;
+    try {
+      const value = await fetchIssueDetail(current, id, { fresh: true });
+      if (seq !== detailSeq) return;
+      setDetail(value);
+    } catch {
+      /* keep the currently rendered detail */
+    }
   };
 
   const onQueueUpdate = (payload: { readonly data?: unknown }): void => {
     const activeBoard = boardCtx()?.boardId ?? '';
     const eventBoard = extractEventBoardId(payload.data);
     if (eventBoard !== '' && activeBoard !== '' && eventBoard !== activeBoard) return;
+    if (untrack(() => state.screen) !== 'tasks') {
+      dirty = true;
+      return;
+    }
     void fetchAll(true);
     const activeDetail = detail();
     if (detailOpen() && activeDetail !== null) {
@@ -187,14 +202,20 @@ export function useTasksController(opts?: TasksControllerOptions) {
 
   onMount(() => {
     let offQueue: (() => void) | undefined;
+    let offIssue: (() => void) | undefined;
+    let offComment: (() => void) | undefined;
     try {
       offQueue = Events.On(CANVAS_EVENT_QUEUE_UPDATED, onQueueUpdate);
+      offIssue = Events.On('issue-updated', onQueueUpdate);
+      offComment = Events.On('issue-comment-added', onQueueUpdate);
     } catch {
       /* vite dev: no Wails event bus */
     }
     onCleanup(() => {
       try {
         offQueue?.();
+        offIssue?.();
+        offComment?.();
       } catch {
         /* ignore */
       }
@@ -208,7 +229,17 @@ export function useTasksController(opts?: TasksControllerOptions) {
   createEffect(() => {
     const current = state.currentRepo;
     clearTasksForRepoSwitch();
-    if (current !== null && current !== '' && state.repoInitialized) {
+    if (current === null || current === '' || !state.repoInitialized) return;
+    if (untrack(() => state.screen) !== 'tasks') {
+      dirty = true;
+      return;
+    }
+    void fetchAll(false);
+  });
+
+  createEffect(() => {
+    if (state.screen === 'tasks' && dirty) {
+      dirty = false;
       void fetchAll(false);
     }
   });
@@ -219,7 +250,8 @@ export function useTasksController(opts?: TasksControllerOptions) {
   const allLabels = createMemo((): readonly string[] => collectLabels(issues()));
 
   const filtered = createMemo(() => {
-    const query = state.searchQuery;
+    // Only the Tasks search bar drives this memo; other screens reuse `searchQuery`.
+    const query = state.screen === 'tasks' ? state.searchQuery : '';
     const activeFilters = filters();
     return issues().filter(
       (issue) =>
@@ -237,13 +269,19 @@ export function useTasksController(opts?: TasksControllerOptions) {
   const handleSelectIssue = async (id: string): Promise<void> => {
     setSelectedId(id);
     const current = repo() ?? '';
-    const res = await api.showIssue(current, id);
-    if (res.isOk()) {
+    if (current === '') return;
+    const seq = ++detailSeq;
+    try {
+      const value = await fetchIssueDetail(current, id);
+      if (seq !== detailSeq) return;
       setCreateOpen(false);
-      setDetail(res.value);
+      setDetail(value);
       setDetailOpen(true);
-    } else {
-      toast.error('Failed to load issue: '.concat(res.error.message));
+    } catch (err: unknown) {
+      if (seq !== detailSeq) return;
+      toast.error(
+        'Failed to load issue: '.concat(err instanceof Error ? err.message : String(err)),
+      );
     }
   };
 
@@ -286,6 +324,20 @@ export function useTasksController(opts?: TasksControllerOptions) {
     onOpenRoot: (id) => void issueOps.handleOpenRoot(id),
     onTransition: (id, status) => void issueOps.handleTransition(id, status).catch(() => {}),
     onClose: (id) => void issueOps.handleCloseIssue(id, 'Done'),
+    onDiscuss: (id) => void handleDiscussInChat(id),
+  };
+
+  const handleDiscussInChat = async (id: string): Promise<void> => {
+    const current = repo() ?? '';
+    if (current === '') return;
+    const target = issues().find((item) => item.id === id);
+    const res = await api.openOrCreateIssueChat(current, id, target?.assignee ?? '');
+    if (res.isErr()) {
+      toast.error('Chat failed: '.concat(res.error.message));
+      return;
+    }
+    actions.navigateCanvas({ sessionId: res.value.session_id });
+    actions.setScreen('chats');
   };
 
   const detailLinkedJobs = createMemo(() => {

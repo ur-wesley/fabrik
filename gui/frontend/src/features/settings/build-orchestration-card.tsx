@@ -23,6 +23,7 @@ import {
 } from '../../lib/build-orchestration';
 import { cn } from '../../lib/utils';
 import type { CanvasACPDiscovery, CanvasConfigPublic } from '../../types/canvas';
+import { acpProviderLabel } from '../../types/canvas';
 import { shortModelLabel } from '../tracker/queue-progress';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
@@ -112,11 +113,22 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
       ...list.filter((entry) => entry.provider !== defProv),
     ];
     for (const card of ordered) {
+      if (!card.enabled) {
+        continue;
+      }
+      const provider = (card.provider ?? '').trim();
+      const providerLabel = acpProviderLabel(provider);
       for (const m of card.available_models ?? []) {
-        if (m.id !== '' && !seen.has(m.id)) {
-          seen.add(m.id);
-          opts.push({ value: m.id, label: m.label || m.id });
+        if (m.id === '') {
+          continue;
         }
+        // Qualified so picking an OpenCode model while Claude is the default keeps its provider.
+        const value = `${provider}:${m.id}`;
+        if (seen.has(value)) {
+          continue;
+        }
+        seen.add(value);
+        opts.push({ value, label: `${providerLabel} · ${m.label || m.id}` });
       }
     }
     return opts;
@@ -374,6 +386,24 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
             aria-label="Max wave retries"
             class="w-64"
           />
+        </SettingRow>
+        <SettingRow
+          label="Team squads and agents"
+          hint="Delivery squads, teammate defaults, and skills live in one place"
+          searchKeywords="team squad agents teammates skills"
+        >
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={local.saving}
+            onClick={() => {
+              window.location.hash = '#/team';
+            }}
+          >
+            <span class="i-mdi-account-group-outline size-3.5" aria-hidden="true" />
+            <span>Open Team</span>
+          </Button>
         </SettingRow>
       </SettingCard>
     </div>

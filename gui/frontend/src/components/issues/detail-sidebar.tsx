@@ -1,5 +1,7 @@
 import { createSignal, For, type JSX, Show } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { AgentWorkload, AssigneeSelection, QuickAction } from '../../lib/api';
+import { EMPTY_ASSIGNEE } from '../../lib/api';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
@@ -11,6 +13,7 @@ import type { CanvasThought } from '../../types/canvas';
 import { formatTokenCount, shortModelLabel } from '../../lib/token-format';
 import { MetaRow, SectionTitle } from './detail-sections';
 import { formatDateTime } from './detail-helpers';
+import { parseAssigneeType } from '../../types/issue';
 import {
   ISSUE_KIND_OPTIONS,
   ISSUE_PRIORITY_OPTIONS,
@@ -21,6 +24,10 @@ import {
 } from './issue-form-model';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
 import { EmptyState } from '../../components/ui/empty-state';
+import { AssigneePicker, type PickerAgent, type PickerSquad } from './assignee-picker';
+import { IssueExecutionLog } from './issue-execution-log';
+import { IssueWakeupsPanel } from './issue-wakeups-panel';
+import { QuickActionsStrip } from './quick-actions-strip';
 
 function jobBadgeVariant(status: string): 'info' | 'success' | 'danger' | 'neutral' {
   if (status === 'running') return 'info';
@@ -42,6 +49,23 @@ export interface DetailSidebarProps {
   readonly onOpenJob?: (jobId: string) => void;
   readonly onEnqueueBuild?: (issueId: string) => void;
   readonly onOpenRoot?: (issueId: string) => void;
+  readonly assigneeValue?: AssigneeSelection;
+  readonly agents?: readonly PickerAgent[];
+  readonly squads?: readonly PickerSquad[];
+  readonly workloads?: readonly AgentWorkload[];
+  readonly projectLeadLabel?: string;
+  readonly onAssign?: (next: AssigneeSelection) => void;
+  readonly onDiscussInChat?: () => void;
+  readonly runs?: readonly CanvasQueueJob[];
+  readonly runsLoading?: boolean;
+  readonly busyJobId?: string | null;
+  readonly onStopRun?: (jobId: string) => void;
+  readonly onRetryRun?: (jobId: string, fresh: boolean) => void;
+  readonly quickActions?: readonly QuickAction[];
+  readonly quickActionsLoading?: boolean;
+  readonly busyQuickActionId?: string | null;
+  readonly onRunQuickAction?: (actionId: string) => void;
+  readonly repo?: string;
 }
 
 /** Sidebar properties: inline status/priority/kind/labels + relationships + timeline. */
@@ -135,8 +159,57 @@ export function DetailSidebar(props: DetailSidebarProps): JSX.Element {
           </Show>
         </MetaRow>
         <MetaRow label="Assignee">
-          <span>{props.detail.assignee ?? props.detail.owner ?? 'Unassigned'}</span>
+          <Show
+            when={props.onAssign !== undefined}
+            fallback={<span>{props.detail.assignee ?? props.detail.owner ?? 'Unassigned'}</span>}
+          >
+            <AssigneePicker
+              value={
+                props.assigneeValue ??
+                (props.detail.assignee !== undefined && props.detail.assignee !== ''
+                  ? {
+                      type: parseAssigneeType(props.detail.assignee_type),
+                      id: props.detail.assignee,
+                      label: props.detail.assignee,
+                    }
+                  : EMPTY_ASSIGNEE)
+              }
+              agents={props.agents ?? []}
+              squads={props.squads ?? []}
+              workloads={props.workloads}
+              projectLeadLabel={props.projectLeadLabel}
+              disabled={props.busy}
+              onSelect={(next) => props.onAssign?.(next)}
+            />
+          </Show>
         </MetaRow>
+        <Show
+          when={
+            props.detail.status === 'backlog' &&
+            ((props.assigneeValue?.type ?? props.detail.assignee_type ?? '') === 'agent' ||
+              (props.assigneeValue?.type ?? props.detail.assignee_type ?? '') === 'squad')
+          }
+        >
+          <p class="mt-1 text-meta italic text-muted">
+            Backlog — move to Open to start{' '}
+            {props.assigneeValue?.label ?? props.detail.assignee ?? 'the assignee'}
+          </p>
+        </Show>
+        <Show when={props.onDiscussInChat !== undefined}>
+          <div class="mt-1.5">
+            <FastTip label="Open or create the issue chat" triggerClass="w-full">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => props.onDiscussInChat?.()}
+                class="w-full justify-center"
+              >
+                <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
+                <span>Discuss in Chat</span>
+              </Button>
+            </FastTip>
+          </div>
+        </Show>
         <Show when={props.detail.reporter !== undefined && props.detail.reporter !== ''}>
           <MetaRow label="Reporter">
             <span>{props.detail.reporter ?? ''}</span>
@@ -331,6 +404,36 @@ export function DetailSidebar(props: DetailSidebarProps): JSX.Element {
           </div>
         </Show>
       </div>
+
+      <Show when={props.runs !== undefined || props.runsLoading === true}>
+        <IssueExecutionLog
+          issueId={props.detail.id}
+          runs={props.runs ?? []}
+          loading={props.runsLoading}
+          busyJobId={props.busyJobId}
+          onOpenJob={props.onOpenJob}
+          onStop={props.onStopRun}
+          onRetry={props.onRetryRun}
+        />
+      </Show>
+
+      <Show
+        when={
+          props.onRunQuickAction !== undefined &&
+          (props.quickActionsLoading === true || (props.quickActions ?? []).length > 0)
+        }
+      >
+        <QuickActionsStrip
+          actions={props.quickActions ?? []}
+          loading={props.quickActionsLoading}
+          busyActionId={props.busyQuickActionId}
+          onRun={(id) => props.onRunQuickAction?.(id)}
+        />
+      </Show>
+
+      <Show when={(props.repo ?? '').trim() !== ''}>
+        <IssueWakeupsPanel repo={props.repo ?? ''} issueId={props.detail.id} />
+      </Show>
 
       <div>
         <SectionTitle

@@ -1,3 +1,4 @@
+import { MOCK_APP_UPDATE_VERSION } from './mock-app-update';
 import type {
   AppUpdateStatus,
   ProjectOverview,
@@ -93,16 +94,18 @@ export const MOCK_REPO_TASKS: readonly RepoTaskItem[] = [
 
 export function buildMockAppUpdateStatus(): AppUpdateStatus {
   return {
-    status: 'up_to_date',
+    status: 'update_available',
     current_version: '2.1.0',
-    latest_version: '2.1.0',
-    update_available: false,
-    release_url: '',
+    latest_version: MOCK_APP_UPDATE_VERSION,
+    update_available: true,
+    release_url: `https://github.com/ur-wesley/fabrik/releases/tag/v${MOCK_APP_UPDATE_VERSION}`,
     download_url: '',
     asset_name: '',
     published_at: '',
     checked_at: new Date().toISOString(),
     error: '',
+    can_self_update: true,
+    unsupported_reason: '',
   };
 }
 

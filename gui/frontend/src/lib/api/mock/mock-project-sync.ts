@@ -45,6 +45,14 @@ export function defaultProjectConfig(): ProjectConfig {
       models: {},
       tools: {},
     },
+    lead: {
+      type: '',
+      id: '',
+      auto_triage_unassigned: false,
+    },
+    workflow: {
+      handoffs: [],
+    },
   };
 }
 

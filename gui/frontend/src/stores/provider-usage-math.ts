@@ -34,6 +34,10 @@ export interface ProviderQuotaLeftSummary {
   readonly level: 'ok' | 'warn' | 'over' | 'muted';
   readonly windowLabel: string | null;
   readonly note: string | null;
+  /** Provider session expired; windows (if any) are not fresh. */
+  readonly authExpired: boolean;
+  /** Windows are the last successful snapshot, not a fresh probe. */
+  readonly stale: boolean;
 }
 
 export function tightestQuotaLeft(
@@ -75,6 +79,8 @@ export function summarizeQuotaLeftByProvider(
     if (qp.id === 'cursor') {
       hasCursor = true;
     }
+    const authExpired = qp.auth_expired === true;
+    const stale = qp.stale === true;
     if (!qp.supported) {
       summaries.push({
         id: qp.id,
@@ -84,6 +90,8 @@ export function summarizeQuotaLeftByProvider(
         level: 'muted',
         windowLabel: null,
         note: qp.note ?? 'not supported',
+        authExpired,
+        stale,
       });
       continue;
     }
@@ -94,9 +102,11 @@ export function summarizeQuotaLeftByProvider(
         name: qp.name,
         supported: true,
         percentLeft: null,
-        level: 'muted',
+        level: authExpired ? 'warn' : 'muted',
         windowLabel: null,
         note: qp.note ?? 'no data',
+        authExpired,
+        stale,
       });
       continue;
     }
@@ -118,21 +128,27 @@ export function summarizeQuotaLeftByProvider(
         name: qp.name,
         supported: true,
         percentLeft: null,
-        level: 'muted',
+        level: authExpired ? 'warn' : 'muted',
         windowLabel: windows[0]?.label ?? null,
-        note: null,
+        note: authExpired ? (qp.note ?? null) : null,
+        authExpired,
+        stale,
       });
       continue;
     }
     const used = 100 - minLeft;
+    const alertLevel = quotaAlertLevel(used);
     summaries.push({
       id: qp.id,
       name: qp.name,
       supported: true,
       percentLeft: Math.round(minLeft),
-      level: quotaAlertLevel(used),
+      // An expired session is at least a warning; never mask a known overage.
+      level: authExpired && alertLevel === 'ok' ? 'warn' : alertLevel,
       windowLabel: minLabel,
-      note: null,
+      note: authExpired ? (qp.note ?? null) : null,
+      authExpired,
+      stale,
     });
   }
 
@@ -158,6 +174,8 @@ export function summarizeQuotaLeftByProvider(
           level: quotaAlertLevel(used),
           windowLabel: 'Included usage',
           note: null,
+          authExpired: false,
+          stale: false,
         });
       }
     }
@@ -166,29 +184,30 @@ export function summarizeQuotaLeftByProvider(
   return summaries;
 }
 
-export function computeQuotaAlert(providers: readonly CanvasQuotaProvider[]): UsageAlertState {
-  let maxUsed = -1;
-  let reason: string | null = null;
-  for (const qp of providers) {
-    for (const w of qp.windows ?? []) {
-      const used = quotaWindowUsedPercent(w);
-      if (used > maxUsed) {
-        maxUsed = used;
-        reason = `${qp.name}: ${w.label}`;
-      }
+/**
+ * Worst alert level across the given summaries. Callers decide which summaries count;
+ * the footer passes the pill providers plus expired sessions. Summaries without a
+ * percentage (percentLeft null) do not contribute a ratio.
+ */
+export function computeQuotaAlert(summaries: readonly ProviderQuotaLeftSummary[]): UsageAlertState {
+  let worst: ProviderQuotaLeftSummary | null = null;
+  let minLeft = Number.POSITIVE_INFINITY;
+  for (const item of summaries) {
+    if (item.percentLeft !== null && item.percentLeft < minLeft) {
+      minLeft = item.percentLeft;
+    }
+    if (item.level === 'over' && worst?.level !== 'over') {
+      worst = item;
+    } else if (item.level === 'warn' && worst === null) {
+      worst = item;
     }
   }
-  if (maxUsed < 0) {
-    return { ratio: null, level: 'ok', reason: null };
+  const ratio = Number.isFinite(minLeft) ? (100 - minLeft) / 100 : null;
+  if (worst === null) {
+    return { ratio, level: 'ok', reason: null };
   }
-  const ratio = maxUsed / 100;
-  if (maxUsed >= 90) {
-    return { ratio, level: 'over', reason };
-  }
-  if (maxUsed >= 70) {
-    return { ratio, level: 'warn', reason };
-  }
-  return { ratio, level: 'ok', reason: null };
+  const reason = worst.windowLabel !== null ? `${worst.name}: ${worst.windowLabel}` : worst.name;
+  return { ratio, level: worst.level === 'over' ? 'over' : 'warn', reason };
 }
 
 export function formatCompactTokens(total: number): string {

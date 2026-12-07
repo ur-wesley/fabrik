@@ -1,5 +1,8 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { Events } from '@wailsio/runtime';
+import { toast } from 'solid-sonner';
+import type { NextAlert } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
+import { api, snoozeUntilForPreset } from '../../lib/api';
 import { useAppContext } from '../../context/app-context';
 import { trackSignals } from '../../lib/utils';
 import { FABRIK_ISSUES_CHANGED } from '../../lib/issue-events';
@@ -59,6 +62,10 @@ export function useNextController(opts?: NextControllerOptions) {
     new Set<string>(),
   );
   const [jobs, setJobs] = createSignal<readonly CanvasQueueJob[]>([]);
+  const [alerts, setAlerts] = createSignal<readonly NextAlert[]>([]);
+  const [dismissedAlertKeys, setDismissedAlertKeys] = createSignal<ReadonlySet<string>>(
+    new Set<string>(),
+  );
   const [issues, setIssues] = createSignal<readonly Issue[]>([]);
   const [readyIds, setReadyIds] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [improveItems, setImproveItems] = createSignal<readonly CanvasImproveItem[]>([]);
@@ -134,6 +141,7 @@ export function useNextController(opts?: NextControllerOptions) {
       setOutcomes([]);
       setDecisions([]);
       setJobs([]);
+      setAlerts([]);
       setIssues([]);
       setReadyIds(new Set<string>());
       setImproveItems([]);
@@ -171,6 +179,10 @@ export function useNextController(opts?: NextControllerOptions) {
 
     const [ctx, issueOutcome] = await Promise.all([boardPromise, issuesPromise]);
     if (token !== fetchAllSeq || repo() !== current) return;
+
+    const alertsRes = await api.listNextAlerts(current);
+    if (token !== fetchAllSeq || repo() !== current) return;
+    setAlerts(alertsRes.isOk() ? [...alertsRes.value] : []);
 
     if (issueOutcome.ok) {
       setIssues(issueOutcome.issueList);
@@ -267,12 +279,17 @@ export function useNextController(opts?: NextControllerOptions) {
 
   createEffect(() => {
     const current = state.currentRepo;
-    dirty = false;
     setSelectedId(null);
     issueDetailMachine.send({ type: 'RESET' });
     setDismissedIds(new Set<string>());
-    void fetchAll();
+    setDismissedAlertKeys(new Set<string>());
     trackSignals(current);
+    if (untrack(() => state.screen) !== 'next') {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    void fetchAll();
   });
 
   createEffect(() => {
@@ -286,6 +303,7 @@ export function useNextController(opts?: NextControllerOptions) {
     buildTriageEntries({
       outcomes: outcomes(),
       decisions: decisions(),
+      alerts: alerts(),
       jobs: jobs(),
       issues: issues(),
       readyIds: readyIds(),
@@ -293,6 +311,7 @@ export function useNextController(opts?: NextControllerOptions) {
       drops: drops(),
       dismissedIssueIds: dismissedIds(),
       dismissedDecisionIds: dismissedDecisionIds(),
+      dismissedAlertKeys: dismissedAlertKeys(),
     }),
   );
 
@@ -312,6 +331,9 @@ export function useNextController(opts?: NextControllerOptions) {
   });
 
   createEffect(() => {
+    if (state.screen !== 'next') {
+      return;
+    }
     const sel = selected();
     if (sel?.kind !== 'issue') {
       issueDetailMachine.send({ type: 'RESET' });
@@ -360,6 +382,80 @@ export function useNextController(opts?: NextControllerOptions) {
     fetchAll,
   });
 
+  const refreshAlerts = async (): Promise<void> => {
+    const current = repo();
+    if (current === null || current === '') return;
+    const res = await api.listNextAlerts(current);
+    if (res.isOk()) setAlerts([...res.value]);
+  };
+
+  const unsnoozeAlert = async (key: string): Promise<void> => {
+    const current = repo();
+    if (current === null || current === '') return;
+    setPreviewBusy(true);
+    const res = await api.unsnoozeTriageItem(current, key);
+    setPreviewBusy(false);
+    if (res.isErr()) {
+      toast.error('Unsnooze failed: '.concat(res.error.message));
+      return;
+    }
+    await refreshAlerts();
+  };
+
+  const snoozeAlert = async (key: string, preset: string): Promise<void> => {
+    const current = repo();
+    if (current === null || current === '') {
+      toast.error('Repo required to snooze.');
+      return;
+    }
+    setPreviewBusy(true);
+    const res = await api.snoozeTriageItem(current, key, snoozeUntilForPreset(preset));
+    setPreviewBusy(false);
+    if (res.isErr()) {
+      toast.error('Snooze failed: '.concat(res.error.message));
+      return;
+    }
+    setAlerts((prev) => prev.filter((alert) => alert.key !== key));
+    setSelectedId(null);
+    toast.success('Snoozed', {
+      action: {
+        label: 'Undo',
+        onClick: () => void unsnoozeAlert(key),
+      },
+    });
+  };
+
+  const retryAlertRun = async (alert: NextAlert): Promise<void> => {
+    if (alert.job_id.trim() === '') {
+      toast.error('Alert has no run to retry.');
+      return;
+    }
+    setPreviewBusy(true);
+    const res = await api.retryIssueRun(alert.job_id, false);
+    setPreviewBusy(false);
+    if (res.isErr()) {
+      toast.error('Retry failed: '.concat(res.error.message));
+      return;
+    }
+    toast.success('Retry queued');
+    await refreshAlerts();
+  };
+
+  const handleDismissSelection = (selection: TriageSelection): void => {
+    if (selection.kind === 'alert') {
+      setDismissedAlertKeys((prev) => new Set(prev).add(selection.alert.key));
+      setSelectedId(null);
+      toast.success('Alert hidden from inbox');
+      return;
+    }
+    triageActions.handleDismiss(selection);
+  };
+
+  const handleResetAllDismissed = (): void => {
+    setDismissedAlertKeys(new Set<string>());
+    triageActions.handleResetDismissed();
+  };
+
   return {
     screen: () => state.screen,
     repo,
@@ -377,8 +473,14 @@ export function useNextController(opts?: NextControllerOptions) {
     selectedSuggestion,
     selectedDecisionClassification,
     total: () => rows().length,
-    dismissedTotal: () => dismissedIds().size + dismissedDecisionIds().size,
+    dismissedTotal: () =>
+      dismissedIds().size + dismissedDecisionIds().size + dismissedAlertKeys().size,
     fetchAll,
     ...triageActions,
+    handleDismiss: handleDismissSelection,
+    handleResetDismissed: handleResetAllDismissed,
+    snoozeAlert,
+    unsnoozeAlert,
+    retryAlertRun,
   };
 }

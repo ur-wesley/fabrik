@@ -120,6 +120,8 @@ function mockSession(id: string, provider: string, model: string, title = ''): C
     message_count: 0,
     queue_paused: false,
     replay_pending: false,
+    auto_continue: true,
+    auto_continue_count: 0,
   };
 }
 

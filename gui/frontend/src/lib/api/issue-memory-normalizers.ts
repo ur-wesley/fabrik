@@ -3,7 +3,6 @@
  */
 
 import type {
-  Comment as BindingComment,
   DepNode as BindingDepNode,
   Issue as BindingIssue,
   IssueDetail as BindingIssueDetail,
@@ -17,7 +16,14 @@ import type {
   MemStats as BindingMemStats,
   MemTimeline as BindingMemTimeline,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/memory/models';
-import type { DepNode, Issue, IssueDetail, IssueKind, IssuePriority } from '../../types/issue';
+import type {
+  Comment,
+  DepNode,
+  Issue,
+  IssueDetail,
+  IssueKind,
+  IssuePriority,
+} from '../../types/issue';
 import type {
   MemCheck,
   MemContext,
@@ -57,6 +63,34 @@ function normalizeDepNode(dep: BindingDepNode): DepNode {
   };
 }
 
+function normalizeComment(raw: {
+  readonly author?: string;
+  readonly body: string;
+  readonly created_at?: string;
+  readonly id?: string;
+  readonly issue_id?: string;
+  readonly author_type?: string;
+  readonly author_id?: string;
+  readonly mentions?: readonly string[] | null;
+  readonly delivery_mode?: string;
+  readonly steer_status?: string;
+  readonly is_note?: boolean;
+}): Comment {
+  return {
+    author: raw.author,
+    body: raw.body,
+    created_at: raw.created_at,
+    id: raw.id,
+    issue_id: raw.issue_id,
+    author_type: raw.author_type,
+    author_id: raw.author_id,
+    mentions: raw.mentions ?? undefined,
+    delivery_mode: raw.delivery_mode,
+    steer_status: raw.steer_status,
+    is_note: raw.is_note,
+  };
+}
+
 export function normalizeIssue(raw: BindingIssue): Issue {
   return {
     id: raw.id,
@@ -65,6 +99,7 @@ export function normalizeIssue(raw: BindingIssue): Issue {
     priority: clampIssuePriority(raw.priority),
     kind: normalizeIssueKind(raw.kind),
     assignee: raw.assignee,
+    assignee_type: raw.assignee_type,
     parent_id: raw.parent_id,
     labels: raw.labels ?? undefined,
     reporter: raw.reporter,
@@ -80,7 +115,7 @@ export function normalizeIssue(raw: BindingIssue): Issue {
 }
 
 export function normalizeIssueDetail(raw: BindingIssueDetail): IssueDetail {
-  const comments: readonly BindingComment[] = raw.comments ?? [];
+  const comments: readonly Comment[] = (raw.comments ?? []).map(normalizeComment);
   return {
     id: raw.id,
     title: raw.title,
@@ -92,6 +127,7 @@ export function normalizeIssueDetail(raw: BindingIssueDetail): IssueDetail {
     priority: clampIssuePriority(raw.priority),
     kind: normalizeIssueKind(raw.kind),
     assignee: raw.assignee,
+    assignee_type: raw.assignee_type,
     owner: raw.owner,
     parent: raw.parent,
     parent_id: raw.parent_id,

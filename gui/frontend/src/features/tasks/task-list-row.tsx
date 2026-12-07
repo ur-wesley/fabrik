@@ -89,6 +89,12 @@ export function TaskListRow(props: TaskListRowProps): JSX.Element {
     const status = props.latestJob?.status;
     return status === 'running' || status === 'failed' || status === 'error';
   };
+  const jobAgentName = (): string => {
+    const job = props.latestJob;
+    if (!job) return '';
+    const raw = (job.agent_profile_id ?? job.agent ?? '').trim().replace(/^agent:/, '');
+    return raw !== '' ? raw : job.kind;
+  };
 
   const isCurrentStatus = (status: string): boolean =>
     status === DONE_OPTION.status
@@ -214,11 +220,14 @@ export function TaskListRow(props: TaskListRowProps): JSX.Element {
                   }}
                   class={cn(
                     'h-5 gap-1 border border-line px-1.5 text-dense capitalize',
+                    job().status === 'running' && 'animate-pulse',
                     toneTintClass(runStatusTone(job().status)),
                   )}
                 >
-                  <span class="i-mdi-pulse size-3" aria-hidden="true" />
-                  <span>{job().status}</span>
+                  <span class="size-1.5 shrink-0 rounded-pill bg-current" aria-hidden="true" />
+                  <span>
+                    {job().status === 'running' ? `${jobAgentName()} is working` : job().status}
+                  </span>
                 </Button>
               </FastTip>
             )}

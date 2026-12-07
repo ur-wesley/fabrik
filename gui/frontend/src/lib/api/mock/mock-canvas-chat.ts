@@ -1,13 +1,16 @@
+/* oxlint-disable eslint/max-lines -- Canvas chat mocks cover discovery, sessions, turns, queue, artifacts and control-plane fixtures in one module. */
 import { boolArg, rawStrArg, strArg } from './helpers';
 import { buildMockRepoBinaryContent, buildMockRepoFileContent } from './mock-workspace-files';
 import { CANVAS_CHAT_QUEUE_MOCK_HANDLERS } from './mock-canvas-chat-queue';
 import { CANVAS_CHAT_TURNS_MOCK_HANDLERS } from './mock-canvas-chat-turns';
 import {
+  MOCK_PROVIDER_AUTH_STATE,
   MOCK_PROVIDER_VERSIONS_STATE,
   mockSessionToolsResponse,
   runMockProviderAction,
 } from './mock-canvas-chat-tools';
 import { GATE_ORDER, type GateVerdict } from '../../../features/chats/build-flow/flow-gates';
+import type { CanvasStartDelegatedTaskInput } from '../../../types/canvas';
 
 function mockProviderDefaults() {
   const emptyStrings: string[] = [];
@@ -120,6 +123,19 @@ const MOCK_CODEX = {
   family_label: 'Mock Codex',
 };
 
+const MOCK_PROVIDER_CAPABILITIES = {
+  queued_messages: true,
+  active_steering: true,
+  interrupt_turn: true,
+  interactive_ask: true,
+  interactive_questions: true,
+  native_fork: false,
+  compact: true,
+  non_code_tool_boundary: true,
+  strong_terminal_status: false,
+  resume_session: true,
+};
+
 const MOCK_MODELS = [
   { id: 'mock-default', label: 'Mock Default' },
   { id: 'mock-reasoner', label: 'Mock Reasoner' },
@@ -156,6 +172,11 @@ function mockSessionFields(overrides: {
   readonly access_mode?: string;
   readonly archived_at?: string;
   readonly tools_config_json?: string;
+  readonly worktree_path?: string;
+  readonly worktree_branch?: string;
+  readonly base_branch?: string;
+  readonly auto_continue?: boolean;
+  readonly auto_continue_count?: number;
 }) {
   const now = new Date().toISOString();
   return {
@@ -188,6 +209,11 @@ function mockSessionFields(overrides: {
     message_count: 0,
     queue_paused: false,
     replay_pending: false,
+    worktree_path: overrides.worktree_path ?? '',
+    worktree_branch: overrides.worktree_branch ?? '',
+    base_branch: overrides.base_branch ?? '',
+    auto_continue: overrides.auto_continue ?? true,
+    auto_continue_count: overrides.auto_continue_count ?? 0,
   };
 }
 
@@ -240,6 +266,20 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     }),
   CanvasChatGetFlow: () => '{}',
   CanvasChatSetFlow: (args: readonly unknown[]) => strArg(args, 1, '{}'),
+  CanvasQuotaHistory: () => [],
+  CanvasUsageInsights: () => ({
+    daily: [],
+    models: [],
+    sources: [],
+    totals: {
+      tokens_in: 0,
+      tokens_out: 0,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 0,
+      cache_hit_rate: 0,
+    },
+  }),
   CanvasACPUsage: () => ({
     checked_at: new Date().toISOString(),
     providers: [
@@ -364,10 +404,70 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
       thinking_enabled: true,
       thinking_level: 'auto',
       model_access: 'all',
+      capabilities: { ...MOCK_PROVIDER_CAPABILITIES },
       available_models: [...MOCK_MODELS],
     })),
   CanvasCheckProviderVersions: (_args: readonly unknown[]) =>
     MOCK_PROVIDER_VERSIONS_STATE.map((item) => ({ ...item, checked_at: new Date().toISOString() })),
+  CanvasCheckProviderAuth: (_args: readonly unknown[]) => [...MOCK_PROVIDER_AUTH_STATE],
+  CanvasLogoutProvider: (args: readonly unknown[]) => {
+    const provider = strArg(args, 0, 'opencode');
+    const target = rawStrArg(args, 1);
+    const prev = MOCK_PROVIDER_AUTH_STATE.find((item) => item.provider === provider);
+    if (prev === undefined) {
+      return {
+        provider,
+        action: 'logout',
+        success: false,
+        error: `Unknown provider ${provider}`,
+        status: {
+          provider,
+          binary: provider,
+          installed: false,
+          enabled: false,
+          authenticated: false,
+          can_login: false,
+          can_logout: false,
+          login_interactive: false,
+          logout_interactive: false,
+          checked_at: new Date().toISOString(),
+        },
+      };
+    }
+    const next = {
+      ...prev,
+      authenticated: false,
+      account_label: undefined,
+      display_name: undefined,
+      auth_method: undefined,
+      plan_tier: undefined,
+      auth_providers: [],
+      checked_at: new Date().toISOString(),
+    };
+    const idx = MOCK_PROVIDER_AUTH_STATE.findIndex((item) => item.provider === provider);
+    if (idx >= 0) {
+      MOCK_PROVIDER_AUTH_STATE[idx] = next;
+    }
+    return {
+      provider,
+      action: 'logout',
+      success: true,
+      output: target !== '' ? `Logged out ${target}` : `Logged out ${provider}`,
+      status: next,
+    };
+  },
+  CanvasStartProviderAuthSession: (args: readonly unknown[]) => ({
+    id: `pauth-mock-${Math.floor(Math.random() * 1000)}`,
+    provider: strArg(args, 0, 'opencode'),
+    mode: strArg(args, 1, 'login'),
+    status: 'running',
+    cols: Number(args[2] ?? 80),
+    rows: Number(args[3] ?? 24),
+    created_at: new Date().toISOString(),
+  }),
+  CanvasWriteProviderAuthSession: (_args: readonly unknown[]) => true,
+  CanvasResizeProviderAuthSession: (_args: readonly unknown[]) => true,
+  CanvasCloseProviderAuthSession: (_args: readonly unknown[]) => true,
   CanvasInstallOrUpdateProvider: (args: readonly unknown[]) =>
     runMockProviderAction(strArg(args, 0, 'opencode')),
   CanvasUpdateAllProviders: () =>
@@ -412,6 +512,97 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
       tools_config_json: strArg(args, 2, '{}'),
     }),
   CanvasChatWarmup: () => undefined,
+  CanvasSetAutoContinue: (args: readonly unknown[]) =>
+    mockSessionFields({
+      id: strArg(args, 1, 'cas-mock'),
+      auto_continue: boolArg(args, 2),
+    }),
+  CanvasCreateWorktree: (args: readonly unknown[]) => ({
+    path: `/mock-worktree/${strArg(args, 2, 'thread')}`,
+    branch: `fabrik/chat-${strArg(args, 2, 'thread')}-mock`,
+    base_branch: 'main',
+  }),
+  CanvasGetWorktreeStatus: (_args: readonly unknown[]) => ({
+    path: '',
+    branch: '',
+    base_branch: 'main',
+    ahead_count: 0,
+    behind_count: 0,
+    changed_files: 0,
+    dirty: false,
+  }),
+  CanvasRemoveWorktree: (_args: readonly unknown[]) => undefined,
+  CanvasShipCapabilities: (_args: readonly unknown[]) => ({
+    has_repo: true,
+    has_worktree: false,
+    gh_available: false,
+    dirty: false,
+    branch: 'main',
+    base_branch: 'main',
+    ahead_count: 0,
+  }),
+  CanvasShipCommit: (args: readonly unknown[]) => ({
+    commit_sha: 'mock-sha',
+    subject: rawStrArg(args, 2, 'mock commit'),
+    branch: 'main',
+  }),
+  CanvasShipPush: (_args: readonly unknown[]) => ({ pushed_branch: 'main' }),
+  CanvasShipCreatePR: (_args: readonly unknown[]) => ({ url: 'https://example.test/pr/1' }),
+  CanvasShipMergeWorktree: (_args: readonly unknown[]) => ({
+    merged: true,
+    commit_sha: 'mock-sha',
+  }),
+  CanvasStartDelegate: (args: readonly unknown[]) => {
+    const input = (args[0] ?? {}) as Partial<CanvasStartDelegatedTaskInput>;
+    const now = new Date().toISOString();
+    return {
+      id: 'cdt-mock-1',
+      parent_session_id: input.parent_session_id ?? 'cas-mock',
+      parent_turn_id: input.parent_turn_id ?? '',
+      child_session_id: 'cas-mock-child',
+      board_id: input.board_id ?? 'cb-mock',
+      agent: input.agent ?? 'general',
+      provider: input.provider ?? 'opencode',
+      model: input.model ?? 'mock-default',
+      isolation: input.isolation ?? 'shared',
+      worktree_path: '',
+      worktree_branch: '',
+      status: 'running',
+      summary: input.task ?? '',
+      error_text: '',
+      delivered_generation: 0,
+      created_at: now,
+      updated_at: now,
+    };
+  },
+  CanvasListDelegates: (_args: readonly unknown[]) => [],
+  CanvasGetDelegate: (args: readonly unknown[]) => {
+    const now = new Date().toISOString();
+    return {
+      id: strArg(args, 1, 'cdt-mock-1'),
+      parent_session_id: 'cas-mock',
+      parent_turn_id: '',
+      child_session_id: 'cas-mock-child',
+      board_id: strArg(args, 0, 'cb-mock'),
+      agent: 'general',
+      provider: 'opencode',
+      model: 'mock-default',
+      isolation: 'shared',
+      worktree_path: '',
+      worktree_branch: '',
+      status: 'running',
+      summary: '',
+      error_text: '',
+      delivered_generation: 0,
+      created_at: now,
+      updated_at: now,
+    };
+  },
+  CanvasCancelDelegate: (_args: readonly unknown[]) => undefined,
+  CanvasReadDelegateTranscript: (_args: readonly unknown[]) => ({ messages: [], summary: '' }),
+  CanvasListForwardedPrompts: (_args: readonly unknown[]) => [],
+  CanvasReplyForwardedQuestion: (_args: readonly unknown[]) => undefined,
+  CanvasReplyForwardedPermission: (_args: readonly unknown[]) => undefined,
   CanvasChatListArtifacts: () => [],
   CanvasChatReadArtifact: (args: readonly unknown[]) =>
     buildMockRepoFileContent(rawStrArg(args, 1, 'artifact.md')),

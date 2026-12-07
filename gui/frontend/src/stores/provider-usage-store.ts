@@ -1,4 +1,4 @@
-import { createRoot } from 'solid-js';
+import { createRoot, createSignal } from 'solid-js';
 import { api } from '../lib/api';
 import { createAsyncDecisionPreset } from '../lib/decision-machine';
 import type { CanvasProviderUsageReport, CanvasQuotaProvider } from '../types/canvas';
@@ -19,6 +19,7 @@ export interface ProviderUsageStore {
   readonly report: () => CanvasProviderUsageReport | null;
   readonly loading: () => boolean;
   readonly error: () => string | null;
+  readonly quotaLoaded: () => boolean;
   readonly refresh: (force?: boolean, includeQuota?: boolean) => Promise<void>;
 }
 
@@ -42,6 +43,8 @@ export function createIsolatedProviderUsageStore(
       return res.value;
     });
 
+  const [quotaLoaded, setQuotaLoaded] = createSignal(false);
+
   const usageMachine = createAsyncDecisionPreset<
     {
       readonly force: boolean;
@@ -53,6 +56,9 @@ export function createIsolatedProviderUsageStore(
     id: 'provider-usage:refresh',
     run: async ({ force, includeQuota, prevQuota }): Promise<CanvasProviderUsageReport> => {
       const next = await fetchUsageFn(force, includeQuota);
+      if (includeQuota) {
+        setQuotaLoaded(true);
+      }
       if (
         !includeQuota &&
         (next.quota_providers?.length ?? 0) === 0 &&
@@ -97,6 +103,7 @@ export function createIsolatedProviderUsageStore(
     report,
     loading,
     error,
+    quotaLoaded,
     refresh,
   };
 }

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { MCPToolInfo } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
 import { TruncateTip } from '../../components/ui/action-tooltip';
@@ -8,6 +8,7 @@ import { Checkbox } from '../../components/ui/checkbox';
 import { IconButton } from '../../components/ui/icon-button';
 import { Spinner } from '../../components/ui/spinner';
 import { api } from '../../lib/api';
+import { queryClient } from '../../lib/query-client';
 import { cn } from '../../lib/utils';
 import type { CanvasChatMCPStatus } from '../../types/canvas';
 import type { MCPHostRegistration } from '../../types/workspace';
@@ -19,6 +20,8 @@ import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/in
 
 export interface McpServersCardProps {
   readonly repoPath?: string | null;
+  /** False pauses the repo probes while Settings is not on screen. Defaults to true. */
+  readonly active?: boolean;
 }
 
 function serverStatusBadge(server: CanvasChatMCPStatus): {
@@ -39,7 +42,7 @@ function serverStatusBadge(server: CanvasChatMCPStatus): {
 
 export function McpServersCard(props: McpServersCardProps): JSX.Element {
   const perms = useRemotePermissions();
-  const [local] = splitProps(props, ['repoPath']);
+  const [local] = splitProps(props, ['repoPath', 'active']);
   const search = useSettingsSearch();
 
   const [servers, setServers] = createSignal<readonly CanvasChatMCPStatus[]>([]);
@@ -62,11 +65,32 @@ export function McpServersCard(props: McpServersCardProps): JSX.Element {
   const [registering, setRegistering] = createSignal(false);
 
   const repo = (): string => (local.repoPath ?? '').trim();
+  const visible = (): boolean => local.active !== false;
+
+  // Read-only probes: cached for half a minute so a hidden or revisited pane does not re-ask.
+  const READ_STALE_MS = 30_000;
+
+  // Late replies from an earlier probe (or from an unmounted card) must not overwrite state.
+  let disposed = false;
+  let serversSeq = 0;
+  let hostsSeq = 0;
+
+  onCleanup(() => {
+    disposed = true;
+  });
 
   const loadServers = async (): Promise<void> => {
+    const seq = ++serversSeq;
     setServersLoading(true);
     setServersError(null);
-    const res = await api.canvasChatGetSessionTools('', repo());
+    const res = await queryClient.fetchQuery({
+      queryKey: ['settings', 'mcp-session-tools', repo()] as const,
+      queryFn: () => api.canvasChatGetSessionTools('', repo()),
+      staleTime: READ_STALE_MS,
+    });
+    if (disposed || seq !== serversSeq) {
+      return;
+    }
     setServersLoading(false);
     if (res.isErr()) {
       setServersError(res.error.message);
@@ -79,9 +103,17 @@ export function McpServersCard(props: McpServersCardProps): JSX.Element {
   };
 
   const loadHosts = async (): Promise<void> => {
+    const seq = ++hostsSeq;
     setHostsLoading(true);
     setHostsError(null);
-    const res = await api.getMCPHostStatus(repo());
+    const res = await queryClient.fetchQuery({
+      queryKey: ['settings', 'mcp-host-status', repo()] as const,
+      queryFn: () => api.getMCPHostStatus(repo()),
+      staleTime: READ_STALE_MS,
+    });
+    if (disposed || seq !== hostsSeq) {
+      return;
+    }
     setHostsLoading(false);
     if (res.isErr()) {
       setHostsError(res.error.message);
@@ -103,8 +135,13 @@ export function McpServersCard(props: McpServersCardProps): JSX.Element {
     });
   };
 
+  // Repo switches are deferred while Settings is hidden: the tracked `active` flag re-runs this
+  // effect when the pane is shown again, so the newest repo still loads then.
   createEffect(() => {
     repo();
+    if (!visible()) {
+      return;
+    }
     void loadServers();
     void loadHosts();
   });

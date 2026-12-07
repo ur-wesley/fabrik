@@ -68,6 +68,19 @@ function createSettingsConfigStore(): SettingsConfigStore {
     setConfigSignal(next);
   };
 
+  // The backend can mutate the config on its own (e.g. seeding model_access on first
+  // model listing), so every full-config save must start from the backend's current
+  // state rather than the cache. Falls back to the cache when the fetch fails
+  // (offline / mock mode). Must be called inside saveMachine.enqueue.
+  const freshConfigForSave = async (): Promise<CanvasConfigPublic> => {
+    const res = await api.canvasGetConfig();
+    if (res.isErr()) {
+      return latestConfig;
+    }
+    setConfig(res.value);
+    return res.value;
+  };
+
   const configLoadMachine = createAsyncDecisionPreset<void, CanvasConfigPublic>({
     id: 'settings-config:load',
     run: async () => {
@@ -125,7 +138,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
 
   const persistAcp: SettingsConfigStore['persistAcp'] = (mutate) =>
     saveMachine.enqueue(async () => {
-      const base = toSaveRequest(latestConfig);
+      const base = toSaveRequest(await freshConfigForSave());
       const nextAcp = mutate(base.config.acp);
       const req = {
         config: {
@@ -163,7 +176,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
 
   const persistDecision: SettingsConfigStore['persistDecision'] = (patch) =>
     saveMachine.enqueue(async () => {
-      const base = toSaveRequest(latestConfig);
+      const base = toSaveRequest(await freshConfigForSave());
       const models = { ...base.config.decision.models };
       if (patch.modelUpdate !== undefined) {
         const upd = patch.modelUpdate;
@@ -216,7 +229,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
 
   const persistBuild: SettingsConfigStore['persistBuild'] = (patch) =>
     saveMachine.enqueue(async () => {
-      const base = toSaveRequest(latestConfig);
+      const base = toSaveRequest(await freshConfigForSave());
       const req = {
         config: {
           ...base.config,
@@ -241,7 +254,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
 
   const persistCompression: SettingsConfigStore['persistCompression'] = (patch) =>
     saveMachine.enqueue(async () => {
-      const base = toSaveRequest(latestConfig);
+      const base = toSaveRequest(await freshConfigForSave());
       const req = {
         config: {
           ...base.config,
@@ -264,7 +277,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
 
   const persistRtk: SettingsConfigStore['persistRtk'] = (patch) =>
     saveMachine.enqueue(async () => {
-      const base = toSaveRequest(latestConfig);
+      const base = toSaveRequest(await freshConfigForSave());
       const req = {
         config: {
           ...base.config,

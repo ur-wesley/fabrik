@@ -7,15 +7,19 @@ import type { Tone } from '../../lib/status-tone';
 import type { Screen } from '../../types/workspace';
 import type { NotificationItem, NotificationKind, TabAttention } from './notification-types';
 
+// Quota notifications rank with errors so they stay visible in the tab and header
+// attention, but they use the warning tone because nothing has failed yet.
 const KIND_SEVERITY: Readonly<Record<NotificationKind, number>> = {
   inputRequired: 3,
   error: 2,
+  quota: 2,
   taskDone: 1,
 };
 
 const KIND_TONE: Readonly<Record<NotificationKind, Tone>> = {
   inputRequired: 'warning',
   error: 'danger',
+  quota: 'warning',
   taskDone: 'success',
 };
 
@@ -42,6 +46,8 @@ function formatAttentionLabel(kind: NotificationKind, count: number): string {
     prefix = 'Awaiting input';
   } else if (kind === 'error') {
     prefix = 'Failed task';
+  } else if (kind === 'quota') {
+    prefix = 'Quota warning';
   }
   return count > 1 ? `${prefix} (${count} unread)` : prefix;
 }

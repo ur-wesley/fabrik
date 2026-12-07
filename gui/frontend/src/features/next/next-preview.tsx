@@ -17,9 +17,11 @@ import type {
   CanvasQueueJob,
   CanvasTriageSuggestion,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { NextAlert } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models';
 import type { CanvasDecideClassifyOut } from '../../types/canvas';
 import type { IssueDetail } from '../../types/issue';
 import { DecisionPreview } from './decision-preview';
+import { AlertPreview } from './alert-preview';
 import { ImprovePreview } from './next-preview-improve';
 import { ActionBar, copyText, DismissButton, OutcomePreview } from './next-preview-outcome';
 import type { TriageSelection } from './triage-model';
@@ -41,6 +43,9 @@ export interface NextPreviewActions {
   readonly onDismiss: (selection: TriageSelection) => void;
   readonly onCopyLogs: (job: CanvasQueueJob) => void;
   readonly onOpenTracker: () => void;
+  readonly onRetryAlert: (alert: NextAlert) => void;
+  readonly onOpenAlertIssue: (issueId: string) => void;
+  readonly onSnoozeAlert: (key: string, preset: string) => void;
 }
 
 export interface NextPreviewProps {
@@ -365,6 +370,9 @@ export function NextPreview(props: NextPreviewProps): JSX.Element {
               onDismiss={props.actions.onDismiss}
             />
           )}
+        </Show>
+        <Show when={props.selection?.kind === 'alert' ? props.selection : null}>
+          {(sel) => <AlertPreview selection={sel()} busy={props.busy} actions={props.actions} />}
         </Show>
         <Show when={props.selection?.kind === 'queue' ? props.selection : null}>
           {(sel) => <QueuePreview selection={sel()} busy={props.busy} actions={props.actions} />}

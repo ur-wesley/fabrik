@@ -16,6 +16,7 @@ import {
   type CanvasACPProviderConfig,
   type CanvasConfigPublic,
   type CanvasModel,
+  type CanvasProviderAuthStatus,
   type CanvasProviderVersion,
   type ThinkingLevel,
 } from '../../types/canvas';
@@ -36,6 +37,8 @@ import {
   isModelEnabled,
 } from './provider-models-card';
 import { ProviderVersionCard, versionStatusBadge } from './provider-version-card';
+import { ProviderAuthCard } from './provider-auth-card';
+import { ProviderQuotaGuardRow } from './provider-quota-guard-row';
 import type { ProviderActionOutput } from './provider-versions-store';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
@@ -65,6 +68,14 @@ export function ProviderCard(props: {
   readonly onCheckVersion?: () => void;
   readonly onInstallOrUpdate?: (provider: ProviderId) => void;
   readonly onDismissVersionOutput?: () => void;
+  readonly authInfo?: CanvasProviderAuthStatus | null;
+  readonly authChecking?: boolean;
+  readonly authActionBusy?: boolean;
+  readonly authActionOutput?: ProviderActionOutput | null;
+  readonly onCheckAuth?: () => void;
+  readonly onStartLogin?: (mode: 'login' | 'logout') => void;
+  readonly onLogout?: (target: string) => void;
+  readonly onDismissAuthOutput?: () => void;
   readonly saving: boolean;
   readonly onSaveProvider: (provider: ProviderId, next: CanvasACPProviderConfig) => void;
   readonly onToggleModel: (provider: ProviderId, modelId: string) => void;
@@ -89,6 +100,14 @@ export function ProviderCard(props: {
     'onCheckVersion',
     'onInstallOrUpdate',
     'onDismissVersionOutput',
+    'authInfo',
+    'authChecking',
+    'authActionBusy',
+    'authActionOutput',
+    'onCheckAuth',
+    'onStartLogin',
+    'onLogout',
+    'onDismissAuthOutput',
     'saving',
     'onSaveProvider',
     'onToggleModel',
@@ -228,6 +247,18 @@ export function ProviderCard(props: {
         onInstallOrUpdate={(p) => local.onInstallOrUpdate?.(p)}
         onDismissOutput={() => local.onDismissVersionOutput?.()}
       />
+      <ProviderAuthCard
+        provider={local.provider}
+        title={local.title}
+        authInfo={local.authInfo ?? null}
+        checking={local.authChecking === true}
+        busy={local.authActionBusy === true}
+        actionOutput={local.authActionOutput ?? null}
+        onCheck={() => local.onCheckAuth?.()}
+        onStartLogin={(mode) => local.onStartLogin?.(mode)}
+        onLogout={(target) => local.onLogout?.(target)}
+        onDismissOutput={() => local.onDismissAuthOutput?.()}
+      />
       <SettingCard>
         <SettingRow label="Provider enabled" hint="Turn this ACP backend on or off">
           <Switch
@@ -305,6 +336,14 @@ export function ProviderCard(props: {
             class="w-64"
           />
         </SettingRow>
+        <ProviderQuotaGuardRow
+          title={local.title}
+          cfg={cfg()}
+          saving={local.saving}
+          onChange={(percent) => {
+            local.onSaveProvider(local.provider, { ...cfg(), quota_guard_min_percent: percent });
+          }}
+        />
       </SettingCard>
       <SettingCard>
         <RowButton

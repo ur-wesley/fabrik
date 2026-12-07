@@ -158,12 +158,22 @@ export const ChatService: typeof Bindings.ChatService = {
   ActiveTurn: routed('ChatService.ActiveTurn', () => Bindings.ChatService.ActiveTurn),
   Archive: routed('ChatService.Archive', () => Bindings.ChatService.Archive),
   Cancel: routed('ChatService.Cancel', () => Bindings.ChatService.Cancel),
+  CancelDelegate: routed('ChatService.CancelDelegate', () => Bindings.ChatService.CancelDelegate),
+  CheckProviderAuth: routed(
+    'ChatService.CheckProviderAuth',
+    () => Bindings.ChatService.CheckProviderAuth,
+  ),
   CheckProviderVersions: routed(
     'ChatService.CheckProviderVersions',
     () => Bindings.ChatService.CheckProviderVersions,
   ),
   Close: routed('ChatService.Close', () => Bindings.ChatService.Close),
+  CloseProviderAuthSession: routed(
+    'ChatService.CloseProviderAuthSession',
+    () => Bindings.ChatService.CloseProviderAuthSession,
+  ),
   Compact: routed('ChatService.Compact', () => Bindings.ChatService.Compact),
+  CreateWorktree: routed('ChatService.CreateWorktree', () => Bindings.ChatService.CreateWorktree),
   EditQueued: routed('ChatService.EditQueued', () => Bindings.ChatService.EditQueued),
   Enqueue: routed('ChatService.Enqueue', () => Bindings.ChatService.Enqueue),
   FlowEvaluateGate: routed(
@@ -172,11 +182,16 @@ export const ChatService: typeof Bindings.ChatService = {
   ),
   Fork: routed('ChatService.Fork', () => Bindings.ChatService.Fork),
   GenerateTitle: routed('ChatService.GenerateTitle', () => Bindings.ChatService.GenerateTitle),
+  GetDelegate: routed('ChatService.GetDelegate', () => Bindings.ChatService.GetDelegate),
   GetFlow: routed('ChatService.GetFlow', () => Bindings.ChatService.GetFlow),
   GetSession: routed('ChatService.GetSession', () => Bindings.ChatService.GetSession),
   GetSessionTools: routed(
     'ChatService.GetSessionTools',
     () => Bindings.ChatService.GetSessionTools,
+  ),
+  GetWorktreeStatus: routed(
+    'ChatService.GetWorktreeStatus',
+    () => Bindings.ChatService.GetWorktreeStatus,
   ),
   History: routed('ChatService.History', () => Bindings.ChatService.History),
   InstallOrUpdateProvider: routed(
@@ -189,13 +204,24 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.ListActiveSessions,
   ),
   ListArtifacts: routed('ChatService.ListArtifacts', () => Bindings.ChatService.ListArtifacts),
+  ListDelegates: routed('ChatService.ListDelegates', () => Bindings.ChatService.ListDelegates),
+  ListForwardedPrompts: routed(
+    'ChatService.ListForwardedPrompts',
+    () => Bindings.ChatService.ListForwardedPrompts,
+  ),
   ListModels: routed('ChatService.ListModels', () => Bindings.ChatService.ListModels),
   ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
+  LogoutProvider: routed('ChatService.LogoutProvider', () => Bindings.ChatService.LogoutProvider),
+  QuotaHistory: routed('ChatService.QuotaHistory', () => Bindings.ChatService.QuotaHistory),
   ReadArtifact: routed('ChatService.ReadArtifact', () => Bindings.ChatService.ReadArtifact),
   ReadArtifactBinary: routed(
     'ChatService.ReadArtifactBinary',
     () => Bindings.ChatService.ReadArtifactBinary,
+  ),
+  ReadDelegateTranscript: routed(
+    'ChatService.ReadDelegateTranscript',
+    () => Bindings.ChatService.ReadDelegateTranscript,
   ),
   RecheckSessionMCP: routed(
     'ChatService.RecheckSessionMCP',
@@ -207,12 +233,25 @@ export const ChatService: typeof Bindings.ChatService = {
   ),
   RejectQuestion: routed('ChatService.RejectQuestion', () => Bindings.ChatService.RejectQuestion),
   RemoveQueued: routed('ChatService.RemoveQueued', () => Bindings.ChatService.RemoveQueued),
+  RemoveWorktree: routed('ChatService.RemoveWorktree', () => Bindings.ChatService.RemoveWorktree),
   Rename: routed('ChatService.Rename', () => Bindings.ChatService.Rename),
+  ReplyForwardedPermission: routed(
+    'ChatService.ReplyForwardedPermission',
+    () => Bindings.ChatService.ReplyForwardedPermission,
+  ),
+  ReplyForwardedQuestion: routed(
+    'ChatService.ReplyForwardedQuestion',
+    () => Bindings.ChatService.ReplyForwardedQuestion,
+  ),
   ReplyPermission: routed(
     'ChatService.ReplyPermission',
     () => Bindings.ChatService.ReplyPermission,
   ),
   ReplyQuestion: routed('ChatService.ReplyQuestion', () => Bindings.ChatService.ReplyQuestion),
+  ResizeProviderAuthSession: routed(
+    'ChatService.ResizeProviderAuthSession',
+    () => Bindings.ChatService.ResizeProviderAuthSession,
+  ),
   ResumeQueue: routed('ChatService.ResumeQueue', () => Bindings.ChatService.ResumeQueue),
   Rewind: routed('ChatService.Rewind', () => Bindings.ChatService.Rewind),
   Send: routed('ChatService.Send', () => Bindings.ChatService.Send),
@@ -223,6 +262,10 @@ export const ChatService: typeof Bindings.ChatService = {
   ),
   SetAccessMode: routed('ChatService.SetAccessMode', () => Bindings.ChatService.SetAccessMode),
   SetAgent: routed('ChatService.SetAgent', () => Bindings.ChatService.SetAgent),
+  SetAutoContinue: routed(
+    'ChatService.SetAutoContinue',
+    () => Bindings.ChatService.SetAutoContinue,
+  ),
   SetFlow: routed('ChatService.SetFlow', () => Bindings.ChatService.SetFlow),
   SetProvider: routed('ChatService.SetProvider', () => Bindings.ChatService.SetProvider),
   SetScope: routed('ChatService.SetScope', () => Bindings.ChatService.SetScope),
@@ -231,7 +274,23 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.SetSessionTools,
   ),
   SetThinking: routed('ChatService.SetThinking', () => Bindings.ChatService.SetThinking),
+  ShipCapabilities: routed(
+    'ChatService.ShipCapabilities',
+    () => Bindings.ChatService.ShipCapabilities,
+  ),
+  ShipCommit: routed('ChatService.ShipCommit', () => Bindings.ChatService.ShipCommit),
+  ShipCreatePR: routed('ChatService.ShipCreatePR', () => Bindings.ChatService.ShipCreatePR),
+  ShipMergeWorktree: routed(
+    'ChatService.ShipMergeWorktree',
+    () => Bindings.ChatService.ShipMergeWorktree,
+  ),
+  ShipPush: routed('ChatService.ShipPush', () => Bindings.ChatService.ShipPush),
   Start: routed('ChatService.Start', () => Bindings.ChatService.Start),
+  StartDelegate: routed('ChatService.StartDelegate', () => Bindings.ChatService.StartDelegate),
+  StartProviderAuthSession: routed(
+    'ChatService.StartProviderAuthSession',
+    () => Bindings.ChatService.StartProviderAuthSession,
+  ),
   StartWithOptions: routed(
     'ChatService.StartWithOptions',
     () => Bindings.ChatService.StartWithOptions,
@@ -247,7 +306,16 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.UpdateAllProviders',
     () => Bindings.ChatService.UpdateAllProviders,
   ),
+  UsageAndErrorAnalytics: routed(
+    'ChatService.UsageAndErrorAnalytics',
+    () => Bindings.ChatService.UsageAndErrorAnalytics,
+  ),
+  UsageInsights: routed('ChatService.UsageInsights', () => Bindings.ChatService.UsageInsights),
   Warmup: routed('ChatService.Warmup', () => Bindings.ChatService.Warmup),
+  WriteProviderAuthSession: routed(
+    'ChatService.WriteProviderAuthSession',
+    () => Bindings.ChatService.WriteProviderAuthSession,
+  ),
 };
 
 export const DesktopService = Bindings.DesktopService;
@@ -275,6 +343,8 @@ export const GitService: typeof Bindings.GitService = {
   Commit: routed('GitService.Commit', () => Bindings.GitService.Commit),
   CreateBranch: routed('GitService.CreateBranch', () => Bindings.GitService.CreateBranch),
   DeleteBranch: routed('GitService.DeleteBranch', () => Bindings.GitService.DeleteBranch),
+  DiscardAll: routed('GitService.DiscardAll', () => Bindings.GitService.DiscardAll),
+  DiscardEntry: routed('GitService.DiscardEntry', () => Bindings.GitService.DiscardEntry),
   DiscardFile: routed('GitService.DiscardFile', () => Bindings.GitService.DiscardFile),
   Fetch: routed('GitService.Fetch', () => Bindings.GitService.Fetch),
   GenerateCommitMessage: routed(
@@ -336,14 +406,44 @@ export const HomeService: typeof Bindings.HomeService = {
 export const IssueService: typeof Bindings.IssueService = {
   AddComment: routed('IssueService.AddComment', () => Bindings.IssueService.AddComment),
   AddDependency: routed('IssueService.AddDependency', () => Bindings.IssueService.AddDependency),
+  Assign: routed('IssueService.Assign', () => Bindings.IssueService.Assign),
   Claim: routed('IssueService.Claim', () => Bindings.IssueService.Claim),
   Close: routed('IssueService.Close', () => Bindings.IssueService.Close),
   Create: routed('IssueService.Create', () => Bindings.IssueService.Create),
   CreateTicket: routed('IssueService.CreateTicket', () => Bindings.IssueService.CreateTicket),
+  CreateWakeup: routed('IssueService.CreateWakeup', () => Bindings.IssueService.CreateWakeup),
+  DeleteWakeup: routed('IssueService.DeleteWakeup', () => Bindings.IssueService.DeleteWakeup),
+  GetRunContextReceipt: routed(
+    'IssueService.GetRunContextReceipt',
+    () => Bindings.IssueService.GetRunContextReceipt,
+  ),
   List: routed('IssueService.List', () => Bindings.IssueService.List),
+  ListIssueRuns: routed('IssueService.ListIssueRuns', () => Bindings.IssueService.ListIssueRuns),
+  ListWakeupRuns: routed('IssueService.ListWakeupRuns', () => Bindings.IssueService.ListWakeupRuns),
+  ListWakeups: routed('IssueService.ListWakeups', () => Bindings.IssueService.ListWakeups),
+  OpenOrCreateIssueChat: routed(
+    'IssueService.OpenOrCreateIssueChat',
+    () => Bindings.IssueService.OpenOrCreateIssueChat,
+  ),
+  PostComment: routed('IssueService.PostComment', () => Bindings.IssueService.PostComment),
+  PreviewCommentTriggers: routed(
+    'IssueService.PreviewCommentTriggers',
+    () => Bindings.IssueService.PreviewCommentTriggers,
+  ),
   Ready: routed('IssueService.Ready', () => Bindings.IssueService.Ready),
+  RetryIssueRun: routed('IssueService.RetryIssueRun', () => Bindings.IssueService.RetryIssueRun),
   Show: routed('IssueService.Show', () => Bindings.IssueService.Show),
+  SteerIssueRun: routed('IssueService.SteerIssueRun', () => Bindings.IssueService.SteerIssueRun),
+  ToggleWakeup: routed('IssueService.ToggleWakeup', () => Bindings.IssueService.ToggleWakeup),
   Transition: routed('IssueService.Transition', () => Bindings.IssueService.Transition),
+  TriggerColumnHandoff: routed(
+    'IssueService.TriggerColumnHandoff',
+    () => Bindings.IssueService.TriggerColumnHandoff,
+  ),
+  TriggerWakeupNow: routed(
+    'IssueService.TriggerWakeupNow',
+    () => Bindings.IssueService.TriggerWakeupNow,
+  ),
   Unclaim: routed('IssueService.Unclaim', () => Bindings.IssueService.Unclaim),
   Update: routed('IssueService.Update', () => Bindings.IssueService.Update),
 };
@@ -450,6 +550,10 @@ export const SchedulerService: typeof Bindings.SchedulerService = {
     'SchedulerService.ListImproveItems',
     () => Bindings.SchedulerService.ListImproveItems,
   ),
+  ListNextAlerts: routed(
+    'SchedulerService.ListNextAlerts',
+    () => Bindings.SchedulerService.ListNextAlerts,
+  ),
   ListOutcomes: routed(
     'SchedulerService.ListOutcomes',
     () => Bindings.SchedulerService.ListOutcomes,
@@ -484,8 +588,16 @@ export const SchedulerService: typeof Bindings.SchedulerService = {
   RetryRun: routed('SchedulerService.RetryRun', () => Bindings.SchedulerService.RetryRun),
   Rollup: routed('SchedulerService.Rollup', () => Bindings.SchedulerService.Rollup),
   ScanImprove: routed('SchedulerService.ScanImprove', () => Bindings.SchedulerService.ScanImprove),
+  SnoozeTriageItem: routed(
+    'SchedulerService.SnoozeTriageItem',
+    () => Bindings.SchedulerService.SnoozeTriageItem,
+  ),
   StartBoard: routed('SchedulerService.StartBoard', () => Bindings.SchedulerService.StartBoard),
   Triage: routed('SchedulerService.Triage', () => Bindings.SchedulerService.Triage),
+  UnsnoozeTriageItem: routed(
+    'SchedulerService.UnsnoozeTriageItem',
+    () => Bindings.SchedulerService.UnsnoozeTriageItem,
+  ),
   UpdateDropItem: routed(
     'SchedulerService.UpdateDropItem',
     () => Bindings.SchedulerService.UpdateDropItem,
@@ -518,6 +630,107 @@ export const SyncService: typeof Bindings.SyncService = {
   Push: routed('SyncService.Push', () => Bindings.SyncService.Push),
   Status: routed('SyncService.Status', () => Bindings.SyncService.Status),
   Sync: routed('SyncService.Sync', () => Bindings.SyncService.Sync),
+};
+
+export const TeamService: typeof Bindings.TeamService = {
+  AddSquadMember: routed('TeamService.AddSquadMember', () => Bindings.TeamService.AddSquadMember),
+  ArchiveAgent: routed('TeamService.ArchiveAgent', () => Bindings.TeamService.ArchiveAgent),
+  ArchiveQuickAction: routed(
+    'TeamService.ArchiveQuickAction',
+    () => Bindings.TeamService.ArchiveQuickAction,
+  ),
+  ArchiveSquad: routed('TeamService.ArchiveSquad', () => Bindings.TeamService.ArchiveSquad),
+  CreateAgent: routed('TeamService.CreateAgent', () => Bindings.TeamService.CreateAgent),
+  CreateQuickAction: routed(
+    'TeamService.CreateQuickAction',
+    () => Bindings.TeamService.CreateQuickAction,
+  ),
+  CreateSkill: routed('TeamService.CreateSkill', () => Bindings.TeamService.CreateSkill),
+  CreateSquad: routed('TeamService.CreateSquad', () => Bindings.TeamService.CreateSquad),
+  DeleteSkill: routed('TeamService.DeleteSkill', () => Bindings.TeamService.DeleteSkill),
+  DeleteSkillFile: routed(
+    'TeamService.DeleteSkillFile',
+    () => Bindings.TeamService.DeleteSkillFile,
+  ),
+  DraftAgentWithAI: routed(
+    'TeamService.DraftAgentWithAI',
+    () => Bindings.TeamService.DraftAgentWithAI,
+  ),
+  DuplicateAgent: routed('TeamService.DuplicateAgent', () => Bindings.TeamService.DuplicateAgent),
+  GetAgent: routed('TeamService.GetAgent', () => Bindings.TeamService.GetAgent),
+  GetSkill: routed('TeamService.GetSkill', () => Bindings.TeamService.GetSkill),
+  GetSquad: routed('TeamService.GetSquad', () => Bindings.TeamService.GetSquad),
+  ImportLocalSkillDir: routed(
+    'TeamService.ImportLocalSkillDir',
+    () => Bindings.TeamService.ImportLocalSkillDir,
+  ),
+  ImportSkillURL: routed('TeamService.ImportSkillURL', () => Bindings.TeamService.ImportSkillURL),
+  ListAgentSkills: routed(
+    'TeamService.ListAgentSkills',
+    () => Bindings.TeamService.ListAgentSkills,
+  ),
+  ListAgentWorkloads: routed(
+    'TeamService.ListAgentWorkloads',
+    () => Bindings.TeamService.ListAgentWorkloads,
+  ),
+  ListAgents: routed('TeamService.ListAgents', () => Bindings.TeamService.ListAgents),
+  ListQuickActions: routed(
+    'TeamService.ListQuickActions',
+    () => Bindings.TeamService.ListQuickActions,
+  ),
+  ListSkillAgents: routed(
+    'TeamService.ListSkillAgents',
+    () => Bindings.TeamService.ListSkillAgents,
+  ),
+  ListSkillFiles: routed('TeamService.ListSkillFiles', () => Bindings.TeamService.ListSkillFiles),
+  ListSkills: routed('TeamService.ListSkills', () => Bindings.TeamService.ListSkills),
+  ListSquadActivity: routed(
+    'TeamService.ListSquadActivity',
+    () => Bindings.TeamService.ListSquadActivity,
+  ),
+  ListSquadMembers: routed(
+    'TeamService.ListSquadMembers',
+    () => Bindings.TeamService.ListSquadMembers,
+  ),
+  ListSquads: routed('TeamService.ListSquads', () => Bindings.TeamService.ListSquads),
+  PreviewSquadBriefs: routed(
+    'TeamService.PreviewSquadBriefs',
+    () => Bindings.TeamService.PreviewSquadBriefs,
+  ),
+  RefreshSkillFromSource: routed(
+    'TeamService.RefreshSkillFromSource',
+    () => Bindings.TeamService.RefreshSkillFromSource,
+  ),
+  RemoveSquadMember: routed(
+    'TeamService.RemoveSquadMember',
+    () => Bindings.TeamService.RemoveSquadMember,
+  ),
+  RestoreAgent: routed('TeamService.RestoreAgent', () => Bindings.TeamService.RestoreAgent),
+  RestoreQuickAction: routed(
+    'TeamService.RestoreQuickAction',
+    () => Bindings.TeamService.RestoreQuickAction,
+  ),
+  RunQuickAction: routed('TeamService.RunQuickAction', () => Bindings.TeamService.RunQuickAction),
+  ScanLocalRuntimeSkills: routed(
+    'TeamService.ScanLocalRuntimeSkills',
+    () => Bindings.TeamService.ScanLocalRuntimeSkills,
+  ),
+  SetAgentSkillEnabled: routed(
+    'TeamService.SetAgentSkillEnabled',
+    () => Bindings.TeamService.SetAgentSkillEnabled,
+  ),
+  SetSquadLeader: routed('TeamService.SetSquadLeader', () => Bindings.TeamService.SetSquadLeader),
+  UpdateAgent: routed('TeamService.UpdateAgent', () => Bindings.TeamService.UpdateAgent),
+  UpdateQuickAction: routed(
+    'TeamService.UpdateQuickAction',
+    () => Bindings.TeamService.UpdateQuickAction,
+  ),
+  UpdateSkill: routed('TeamService.UpdateSkill', () => Bindings.TeamService.UpdateSkill),
+  UpdateSquad: routed('TeamService.UpdateSquad', () => Bindings.TeamService.UpdateSquad),
+  UpsertSkillFile: routed(
+    'TeamService.UpsertSkillFile',
+    () => Bindings.TeamService.UpsertSkillFile,
+  ),
 };
 
 export const TerminalService: typeof Bindings.TerminalService = {

@@ -4,7 +4,7 @@
  * Actions live in a right-click context menu and a non-overlapping `⋯` menu.
  */
 
-import { createSignal, For, Show, type JSX } from 'solid-js';
+import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { runStatusTone, toneBadgeVariant, toneTintClass } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
@@ -14,7 +14,9 @@ import { Input } from '../../components/ui/input';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { CanvasThought } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
+import { getHandoffForStatus, type ColumnHandoffRule } from '../../lib/api';
 import { boardCardDomId, IssueCard } from '../../components/issues/issue-card';
+import { ColumnHandoffTrigger, laneHandoffStatus } from './column-handoff-popover';
 import { isEditable } from '../../lib/shortcuts';
 import { TaskActionsButton, TaskContextMenu } from './task-action-menu';
 import type { TaskTableActions } from './task-menu-model';
@@ -34,6 +36,15 @@ export interface TaskBoardProps {
   readonly onOpenThought?: (thoughtId: string) => void;
   readonly onQuickCreate?: (lane: 'backlog' | 'ready', title: string) => Promise<void>;
   readonly actions: TaskTableActions;
+  readonly handoffs?: readonly ColumnHandoffRule[];
+  readonly handoffsSaving?: boolean;
+  readonly onSaveHandoff?: (rule: ColumnHandoffRule | null, status: string) => void;
+  readonly onTriggerHandoff?: (status: string) => void;
+}
+
+function jobAgentName(job: CanvasQueueJob): string {
+  const raw = (job.agent_profile_id ?? job.agent ?? '').trim().replace(/^agent:/, '');
+  return raw !== '' ? raw : job.kind;
 }
 
 function JobPill(props: {
@@ -63,12 +74,15 @@ function JobPill(props: {
               }}
               class={cn(
                 'h-5 shrink-0 gap-1 border border-line px-1.5 text-dense capitalize',
+                job().status === 'running' && 'animate-pulse',
                 toneTintClass(runStatusTone(job().status)),
               )}
               data-toned={toneBadgeVariant(runStatusTone(job().status))}
             >
-              <span class="i-mdi-pulse size-3" aria-hidden="true" />
-              <span>{job().status}</span>
+              <span class="size-1.5 shrink-0 rounded-pill bg-current" aria-hidden="true" />
+              <span>
+                {job().status === 'running' ? `${jobAgentName(job())} is working` : job().status}
+              </span>
             </Button>
           </FastTip>
         </Show>
@@ -82,18 +96,31 @@ export function TaskBoard(props: TaskBoardProps): JSX.Element {
   const [quickReady, setQuickReady] = createSignal('');
   const [quickBusy, setQuickBusy] = createSignal<'backlog' | 'ready' | null>(null);
 
-  const laneIssues = (lane: TaskLane): readonly Issue[] =>
-    props.issues
-      .filter(
-        (issue) =>
-          taskLaneOf(
-            issue.status,
-            issue.assignee,
-            props.queuedIds.has(issue.id),
-            props.readyIds.has(issue.id),
-          ) === lane,
-      )
-      .toSorted(compareIssues);
+  const issuesByLane = createMemo((): ReadonlyMap<TaskLane, readonly Issue[]> => {
+    const buckets = new Map<TaskLane, Issue[]>();
+    for (const lane of TASK_LANES) {
+      buckets.set(lane.key, []);
+    }
+    for (const issue of props.issues) {
+      const bucket = buckets.get(
+        taskLaneOf(
+          issue.status,
+          issue.assignee,
+          props.queuedIds.has(issue.id),
+          props.readyIds.has(issue.id),
+        ),
+      );
+      if (bucket !== undefined) {
+        bucket.push(issue);
+      }
+    }
+    for (const bucket of buckets.values()) {
+      bucket.sort(compareIssues);
+    }
+    return buckets;
+  });
+
+  const laneIssues = (lane: TaskLane): readonly Issue[] => issuesByLane().get(lane) ?? [];
 
   const submitQuick = async (lane: 'backlog' | 'ready'): Promise<void> => {
     const fn = props.onQuickCreate;
@@ -170,13 +197,22 @@ export function TaskBoard(props: TaskBoardProps): JSX.Element {
         <For each={TASK_LANES}>
           {(lane) => (
             <div class="flex min-h-0 min-w-0 flex-col rounded-floating border border-line-subtle bg-sunken p-2">
-              <div class="flex h-7 shrink-0 items-center gap-1.5 px-1">
+              <div class="group flex h-7 shrink-0 items-center gap-1.5 px-1">
                 <span class={cn('size-1.5 rounded-pill', lane.dot)} aria-hidden="true" />
                 <span class={cn(lane.icon, 'size-4 text-muted')} aria-hidden="true" />
                 <h3 class="m-0 min-w-0 flex-1 truncate text-label">{lane.label}</h3>
                 <span class="tnum rounded-control bg-raised px-1.5 text-meta tabular-nums">
                   {laneIssues(lane.key).length}
                 </span>
+                <Show when={props.onSaveHandoff !== undefined}>
+                  <ColumnHandoffTrigger
+                    lane={lane.key}
+                    rule={getHandoffForStatus(props.handoffs, laneHandoffStatus(lane.key))}
+                    saving={props.handoffsSaving}
+                    onSave={(rule) => props.onSaveHandoff?.(rule, laneHandoffStatus(lane.key))}
+                    onTriggerHandoff={props.onTriggerHandoff}
+                  />
+                </Show>
               </div>
               <Show
                 when={

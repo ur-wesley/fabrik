@@ -1,4 +1,4 @@
-import { type JSX, Show } from 'solid-js';
+import { createEffect, type JSX, Show } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import {
   DockedPanel,
@@ -7,11 +7,13 @@ import {
 } from '../../components/layout/docked-panel';
 import { DEFAULT_SPLIT_WIDTHS, SPLIT_MIN_WIDTH, splitPaneKey } from '../../core/constants';
 import type { CanvasThought } from '../../types/canvas';
+import { EMPTY_ASSIGNEE } from '../../lib/api';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
+import { parseAssigneeType } from '../../types/issue';
 import { MarkdownText } from './detail-markdown';
 import { SectionTitle } from './detail-sections';
 import { DetailComments } from './detail-comments';
-import { DetailEditForm, DetailSubtasks } from './detail-edit';
+import { DetailEditForm, DetailSubtasks, StageBarrierChip } from './detail-edit';
 import { DetailModalHeader } from './detail-header';
 import { DetailOpsForm } from './detail-ops';
 import { DetailDeps } from './detail-deps';
@@ -23,6 +25,8 @@ import {
   splitDescriptionAcceptance,
 } from './detail-helpers';
 import { useIssueDetailController } from './use-issue-detail-controller';
+import { useIssuePhase3 } from './use-issue-phase3';
+import { useAppContext } from '../../context/app-context';
 import { EmptyState } from '../../components/ui/empty-state';
 
 export interface TransitionOpts {
@@ -59,6 +63,52 @@ export interface IssueDetailModalProps {
 
 export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
   const ctrl = useIssueDetailController(props);
+  const [appState] = useAppContext();
+  const panelRepo = (): string => appState.currentRepo ?? '';
+  const phase3 = useIssuePhase3({
+    issueId: () => props.issue?.id ?? ctrl.displayed()?.id ?? null,
+    status: () => ctrl.displayed()?.status ?? props.issue?.status ?? '',
+    assigneeLabel: () => ctrl.displayed()?.assignee ?? ctrl.displayed()?.owner ?? '',
+    draft: ctrl.commentText,
+    onDetailRefresh: () => void ctrl.refresh(),
+  });
+
+  // Seed the picker from the loaded detail; keep the user's pick afterwards.
+  createEffect(() => {
+    const detail = ctrl.displayed();
+    if (detail === undefined || detail === null) return;
+    if (detail.assignee === undefined || detail.assignee === '') {
+      phase3.setAssignee(EMPTY_ASSIGNEE);
+      return;
+    }
+    const parsed = parseAssigneeType(detail.assignee_type);
+    phase3.setAssignee({
+      type: parsed === '' ? 'human' : parsed,
+      id: detail.assignee,
+      label: detail.assignee,
+    });
+  });
+
+  const handlePostComment = async (): Promise<void> => {
+    const draft = ctrl.commentText();
+    const ok = await phase3.postRichComment(draft);
+    if (ok) {
+      ctrl.setCommentText('');
+      return;
+    }
+    await ctrl.handlePostComment();
+  };
+
+  const activeRunName = (): string | null => {
+    const active = phase3.runs().find((r) => r.status === 'running' || r.status === 'queued');
+    if (!active) return null;
+    return (
+      active.agent_profile_id ||
+      (active.agent ?? '').replace(/^agent:/, '') ||
+      phase3.assignee().label ||
+      'Agent'
+    );
+  };
 
   return (
     <DockedPanel
@@ -109,6 +159,14 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                 draftTitle={ctrl.draftTitle()}
                 navBusy={ctrl.navBusy()}
                 navError={ctrl.navError()}
+                workingName={activeRunName()}
+                workingRunning
+                onOpenRun={() => {
+                  const run = phase3
+                    .runs()
+                    .find((r) => r.status === 'running' || r.status === 'queued');
+                  if (run !== undefined) props.onOpenJob?.(run.id);
+                }}
                 onNavigate={(id) => void ctrl.navigateTo(id)}
                 onCopyId={(id) => void ctrl.handleCopyId(id)}
                 onBeginEdit={() => ctrl.beginEdit(detail())}
@@ -174,6 +232,12 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                       onOpen={(id) => void ctrl.navigateTo(id)}
                     />
 
+                    <StageBarrierChip
+                      assigneeLabel={detail().assignee ?? detail().owner ?? ''}
+                      assigneeType={detail().assignee_type ?? ''}
+                      subtaskCount={children().length}
+                    />
+
                     <DetailDeps
                       blockers={blockerNodes(detail())}
                       dependents={detail().dependents}
@@ -194,7 +258,18 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                       posting={ctrl.postingComment()}
                       error={ctrl.commentError()}
                       onDraftChange={ctrl.setCommentText}
-                      onPost={() => void ctrl.handlePostComment()}
+                      onPost={() => void handlePostComment()}
+                      issueId={detail().id}
+                      agents={phase3.pickerAgents().map((a) => ({ slug: a.slug, name: a.name }))}
+                      squads={phase3.pickerSquads().map((s) => ({ slug: s.slug, name: s.name }))}
+                      quickActions={[...phase3.quickActions()]}
+                      skills={phase3.skillOptions()}
+                      preview={phase3.preview()}
+                      previewLoading={phase3.previewLoading()}
+                      triggerStates={phase3.triggerStates()}
+                      onToggleSkip={phase3.toggleSkip}
+                      onDeliveryChange={phase3.setDelivery}
+                      squadActivity={[...phase3.squadActivity()]}
                     />
                   </div>
 
@@ -202,7 +277,7 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                     <DetailSidebar
                       detail={detail()}
                       blockersCount={blockerNodes(detail()).length}
-                      busy={ctrl.writeBusy()}
+                      busy={ctrl.writeBusy() || phase3.assigning()}
                       onOpen={(id) => void ctrl.navigateTo(id)}
                       onTransition={(s) => void ctrl.handleTransition(s)}
                       onUpdate={(u) => void ctrl.handleUpdate(u)}
@@ -212,6 +287,22 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                       onOpenJob={props.onOpenJob}
                       onEnqueueBuild={props.onEnqueueBuild}
                       onOpenRoot={props.onOpenRoot}
+                      assigneeValue={phase3.assignee()}
+                      agents={phase3.pickerAgents()}
+                      squads={phase3.pickerSquads()}
+                      workloads={[...phase3.workloads()]}
+                      onAssign={(next) => void phase3.assign(next)}
+                      onDiscussInChat={() => void phase3.discussInChat()}
+                      runs={[...phase3.runs()]}
+                      runsLoading={phase3.runsLoading()}
+                      busyJobId={phase3.busyJobId()}
+                      onStopRun={(id) => void phase3.stopRun(id)}
+                      onRetryRun={(id, fresh) => void phase3.retryRun(id, fresh)}
+                      quickActions={[...phase3.quickActions()]}
+                      quickActionsLoading={phase3.quickLoading()}
+                      busyQuickActionId={phase3.busyQuickActionId()}
+                      onRunQuickAction={(id) => void phase3.runQuickAction(id)}
+                      repo={panelRepo()}
                     />
                     <DetailOpsForm
                       status={detail().status}

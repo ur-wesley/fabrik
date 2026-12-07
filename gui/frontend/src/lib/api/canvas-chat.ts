@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Canvas chat API owns ACP discovery, versions, auth sessions, turns and artifacts in one cohesive module. */
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { ChatService } from './services.gen';
 import type {
@@ -10,9 +11,14 @@ import type {
   CanvasChatSessionToolsState,
   CanvasModel,
   CanvasProviderActionResult,
+  CanvasProviderAuthActionResult,
+  CanvasProviderAuthStatus,
   CanvasProviderUsageReport,
   CanvasProviderVersion,
   CanvasQuestionRecommendation,
+  CanvasQuotaSnapshot,
+  CanvasUsageInsights,
+  ProviderAuthSessionInfo,
 } from '../../types/canvas';
 import type { FlowVerdict } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/flow-gates';
@@ -73,6 +79,22 @@ function toGateVerdict(raw: FlowVerdict): GateVerdict {
   };
 }
 
+function emptyUsageInsights(): CanvasUsageInsights {
+  return {
+    daily: [],
+    models: [],
+    sources: [],
+    totals: {
+      tokens_in: 0,
+      tokens_out: 0,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 0,
+      cache_hit_rate: 0,
+    },
+  };
+}
+
 export const canvasChatApi = {
   ...canvasChatQueueApi,
   ...canvasChatTurnsApi,
@@ -97,6 +119,22 @@ export const canvasChatApi = {
         },
       'CanvasACPUsage',
       CANVAS_CHAT_MOCK_HANDLERS.CanvasACPUsage,
+    );
+  },
+
+  canvasQuotaHistory(providerId = '', sinceHours = 168): ResultAsync<CanvasQuotaSnapshot[], Error> {
+    return callResult<CanvasQuotaSnapshot[]>(
+      async () => (await ChatService.QuotaHistory(providerId, sinceHours)) ?? [],
+      'CanvasQuotaHistory',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasQuotaHistory,
+    );
+  },
+
+  canvasUsageInsights(rangeHours = 168): ResultAsync<CanvasUsageInsights, Error> {
+    return callResult<CanvasUsageInsights>(
+      async () => (await ChatService.UsageInsights(rangeHours)) ?? emptyUsageInsights(),
+      'CanvasUsageInsights',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasUsageInsights,
     );
   },
 
@@ -125,6 +163,80 @@ export const canvasChatApi = {
       async () => (await ChatService.UpdateAllProviders()) ?? [],
       'CanvasUpdateAllProviders',
       CANVAS_CHAT_MOCK_HANDLERS.CanvasUpdateAllProviders,
+    );
+  },
+
+  canvasCheckProviderAuth(force = false): ResultAsync<readonly CanvasProviderAuthStatus[], Error> {
+    return callResult<readonly CanvasProviderAuthStatus[]>(
+      async () => (await ChatService.CheckProviderAuth(force)) ?? [],
+      'CanvasCheckProviderAuth',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasCheckProviderAuth([force]),
+    );
+  },
+
+  canvasLogoutProvider(
+    provider: string,
+    target = '',
+  ): ResultAsync<CanvasProviderAuthActionResult, Error> {
+    return callResult<CanvasProviderAuthActionResult>(
+      async () =>
+        requireNonNull(await ChatService.LogoutProvider(provider, target), 'CanvasLogoutProvider'),
+      'CanvasLogoutProvider',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasLogoutProvider([provider, target]),
+    );
+  },
+
+  canvasStartProviderAuthSession(
+    provider: string,
+    mode: 'login' | 'logout',
+    cols = 80,
+    rows = 24,
+  ): ResultAsync<ProviderAuthSessionInfo, Error> {
+    return callResult<ProviderAuthSessionInfo>(
+      async () =>
+        requireNonNull(
+          await ChatService.StartProviderAuthSession(provider, mode, cols, rows),
+          'CanvasStartProviderAuthSession',
+        ),
+      'CanvasStartProviderAuthSession',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasStartProviderAuthSession([provider, mode, cols, rows]),
+    );
+  },
+
+  canvasWriteProviderAuthSession(sessionID: string, data: string): ResultAsync<boolean, Error> {
+    return callResult<boolean>(
+      async () => {
+        await ChatService.WriteProviderAuthSession(sessionID, data);
+        return true;
+      },
+      'CanvasWriteProviderAuthSession',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasWriteProviderAuthSession([sessionID, data]),
+    );
+  },
+
+  canvasResizeProviderAuthSession(
+    sessionID: string,
+    cols: number,
+    rows: number,
+  ): ResultAsync<boolean, Error> {
+    return callResult<boolean>(
+      async () => {
+        await ChatService.ResizeProviderAuthSession(sessionID, cols, rows);
+        return true;
+      },
+      'CanvasResizeProviderAuthSession',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasResizeProviderAuthSession([sessionID, cols, rows]),
+    );
+  },
+
+  canvasCloseProviderAuthSession(sessionID: string): ResultAsync<boolean, Error> {
+    return callResult<boolean>(
+      async () => {
+        await ChatService.CloseProviderAuthSession(sessionID);
+        return true;
+      },
+      'CanvasCloseProviderAuthSession',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasCloseProviderAuthSession([sessionID]),
     );
   },
 

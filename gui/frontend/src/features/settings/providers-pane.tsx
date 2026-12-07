@@ -1,4 +1,13 @@
-import { Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import {
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  onMount,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -16,6 +25,7 @@ import {
   type CanvasACPProviderConfig,
 } from '../../types/canvas';
 import { ProviderCard, isModelEnabled, providerConfigOf, type ProviderId } from './provider-card';
+import { useProviderAuthStore } from './provider-auth-store';
 import { useProviderVersionsStore } from './provider-versions-store';
 import { ProvidersSegmentedTabs, parseArgsText, parseEnvText } from './providers-pane-tabs';
 import { PROVIDERS, discoveryFor, useSettingsConfigStore } from './settings-config-store';
@@ -24,10 +34,16 @@ import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
 import { Spinner } from '../../components/ui/spinner';
 
+// The auth dialog pulls `ghostty-web`; only fetch it once a login or logout is actually requested.
+const LazyProviderAuthDialog = lazy(() =>
+  import('./provider-auth-dialog').then((m) => ({ default: m.ProviderAuthDialog })),
+);
+
 export function ProvidersPane(): JSX.Element {
   const store = useSettingsConfigStore();
   const usageStore = useProviderUsageStore();
   const versionStore = useProviderVersionsStore();
+  const authStore = useProviderAuthStore();
   const search = useSettingsSearch();
   const [timeoutDraft, setTimeoutDraft] = createSignal(
     String(store.config().acp?.timeout_seconds ?? 600),
@@ -35,6 +51,10 @@ export function ProvidersPane(): JSX.Element {
   const [activeProvider, setActiveProvider] = createSignal<ProviderId>(
     normalizeCanvasACPProvider(store.config().acp?.default_provider),
   );
+  const [authDialog, setAuthDialog] = createSignal<{
+    readonly provider: ProviderId;
+    readonly mode: 'login' | 'logout';
+  } | null>(null);
 
   const matchingProviders = createMemo(() => {
     const q = search.query().trim();
@@ -45,6 +65,7 @@ export function ProvidersPane(): JSX.Element {
     for (const p of PROVIDERS) {
       const disc = discoveryFor(store.discovery(), p.id);
       const cfg = providerConfigOf(store.config(), p.id);
+      const auth = authStore.authFor(p.id);
       const modelTerms = [
         ...(disc?.available_models ?? []).flatMap((m) => [m.id, m.label]),
         ...(cfg.enabled_models ?? []),
@@ -57,6 +78,10 @@ export function ProvidersPane(): JSX.Element {
           p.title,
           p.id,
           'Version & Installation Installed version Latest release Update CLI Install CLI Check version',
+          'Account & Authentication Signed-in account Start login Log out Add account Re-authenticate',
+          auth?.account_label ?? '',
+          (auth?.auth_providers ?? []).join(' '),
+          auth?.plan_tier ?? '',
           'Provider enabled Default model Auto-titles Thinking level',
           'CLI & Environment Binary path Extra CLI args Environment variables KEY=VALUE',
           'Filter models Enabled only Enable all Disable all',
@@ -88,12 +113,14 @@ export function ProvidersPane(): JSX.Element {
     void store.refreshConfig();
     void store.refreshDiscovery();
     void versionStore.checkVersions(true);
+    void authStore.checkAuth(true);
     void usageStore.refresh(true, true);
   };
 
   onMount(() => {
     store.ensureLoaded();
     void versionStore.checkVersions(false);
+    void authStore.checkAuth(false);
   });
 
   const resetGate = createConfirmGatePreset<'reset'>({
@@ -359,6 +386,31 @@ export function ProvidersPane(): JSX.Element {
             onDismissVersionOutput={() => {
               versionStore.clearOutput(activeEntry().id);
             }}
+            authInfo={authStore.authFor(activeEntry().id)}
+            authChecking={authStore.checking()}
+            authActionBusy={authStore.busyProvider(activeEntry().id)}
+            authActionOutput={authStore.lastOutputFor(activeEntry().id)}
+            onCheckAuth={() => {
+              void authStore.checkAuth(true);
+            }}
+            onStartLogin={(mode) => {
+              setAuthDialog({ provider: activeEntry().id, mode });
+            }}
+            onLogout={(target) => {
+              const info = authStore.authFor(activeEntry().id);
+              if (
+                target === '' &&
+                activeEntry().id === 'opencode' &&
+                info?.logout_interactive === true
+              ) {
+                setAuthDialog({ provider: activeEntry().id, mode: 'logout' });
+                return;
+              }
+              void authStore.logout(activeEntry().id, target);
+            }}
+            onDismissAuthOutput={() => {
+              authStore.clearOutput(activeEntry().id);
+            }}
             saving={store.saving()}
             onSaveProvider={(provider, next) => {
               const prevEnabled = providerConfigOf(store.config(), provider).enabled;
@@ -440,6 +492,20 @@ export function ProvidersPane(): JSX.Element {
           />
         </div>
       </div>
+      <Show when={authDialog() !== null}>
+        <Suspense fallback={null}>
+          <LazyProviderAuthDialog
+            open={authDialog() !== null}
+            provider={authDialog()?.provider ?? 'opencode'}
+            title={acpProviderLabel(authDialog()?.provider ?? 'opencode')}
+            mode={authDialog()?.mode ?? 'login'}
+            onClose={() => setAuthDialog(null)}
+            onCompleted={() => {
+              void authStore.refreshAfterSession();
+            }}
+          />
+        </Suspense>
+      </Show>
     </section>
   );
 }

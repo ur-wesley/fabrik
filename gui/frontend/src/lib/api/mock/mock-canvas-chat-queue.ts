@@ -44,6 +44,7 @@ export const CANVAS_CHAT_QUEUE_MOCK_HANDLERS = {
       session_id: sessionID,
       body: rawStrArg(args, 1),
       attachments_json: rawStrArg(args, 2),
+      source: 'user',
       position: items.length + 1,
       created_at: new Date().toISOString(),
     };
@@ -63,6 +64,7 @@ export const CANVAS_CHAT_QUEUE_MOCK_HANDLERS = {
         session_id: sessionID,
         body: rawStrArg(args, 2),
         attachments_json: '',
+        source: 'user',
         position: items.length + 1,
         created_at: new Date().toISOString(),
       };

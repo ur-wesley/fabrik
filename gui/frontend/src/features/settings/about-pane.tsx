@@ -1,13 +1,22 @@
-import { For, Show, onMount, type JSX } from 'solid-js';
+import { createSignal, For, Show, onMount, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { AppIcon } from '../../components/ui/app-icon';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
 import { Spinner } from '../../components/ui/spinner';
+import { Switch } from '../../components/ui/switch';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
-import { useAppUpdatesStore } from '../../stores/app-updates-store';
+import { canInstallAppUpdate, useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { ABOUT_USAGE_GROUPS, FABRIK_APP_META, type AboutUsageEntry } from './about-credits';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
@@ -118,7 +127,32 @@ export function AboutPane(): JSX.Element {
     if (updatesStore.appUpdate() === null) {
       void updatesStore.checkAppUpdate(false);
     }
+    void updatesStore.refreshRestorePrevious();
   });
+
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = createSignal(false);
+  const canInstall = (): boolean =>
+    canInstallAppUpdate(updates().app.status, updatesStore.appUpdateProgress().phase);
+  const unsupportedReason = (): string | undefined =>
+    updates().app.status?.unsupported_reason || undefined;
+
+  const checkedText = (): string => {
+    const checkedAt = updates().app.checkedAt;
+    if (checkedAt === null || checkedAt === '') {
+      return 'Never';
+    }
+    const date = new Date(checkedAt);
+    return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  };
+
+  const handleRestore = (): void => {
+    setRestoreConfirmOpen(false);
+    void updatesStore.restorePrevious().then((message) => {
+      if (message !== null) {
+        toast.error(message);
+      }
+    });
+  };
 
   const guiVersion = (): string => cliStore.status()?.gui_version || cliStore.appVersion();
   const cliVersion = (): string | undefined => {
@@ -304,7 +338,11 @@ export function AboutPane(): JSX.Element {
 
           <SettingRow
             label="Latest release"
-            hint={updates().app.error ?? 'Checks GitHub releases for ur-wesley/fabrik'}
+            hint={
+              updates().app.error ??
+              (updates().app.updateAvailable && !canInstall() ? unsupportedReason() : undefined) ??
+              'Checks GitHub releases for ur-wesley/fabrik'
+            }
             searchKeywords="about update release latest version download"
           >
             <div class="flex flex-wrap items-center justify-end gap-2">
@@ -313,15 +351,30 @@ export function AboutPane(): JSX.Element {
                 {latestBadgeLabel()}
               </Badge>
               <Show when={updates().app.updateAvailable}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  onClick={handleDownload}
-                  data-testid="about-download-update"
+                <Show
+                  when={canInstall()}
+                  fallback={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      onClick={handleDownload}
+                      data-testid="about-download-update"
+                    >
+                      <span>Download</span>
+                    </Button>
+                  }
                 >
-                  <span>Download</span>
-                </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={() => updatesStore.openInstallDialog()}
+                    data-testid="about-install-update"
+                  >
+                    <span>Install</span>
+                  </Button>
+                </Show>
                 <Button
                   type="button"
                   size="sm"
@@ -334,6 +387,46 @@ export function AboutPane(): JSX.Element {
               </Show>
             </div>
           </SettingRow>
+
+          <SettingRow
+            label="Last checked"
+            hint="Time of the most recent GitHub release check"
+            searchKeywords="about update last checked time"
+          >
+            <span class="text-code text-muted" data-testid="about-last-checked">
+              {checkedText()}
+            </span>
+          </SettingRow>
+
+          <SettingRow
+            label="Check for updates automatically"
+            hint="Checks 10 seconds after launch, then every 6 hours"
+            searchKeywords="about update automatic auto check toggle"
+          >
+            <Switch
+              checked={updatesStore.autoCheckEnabled()}
+              onChange={(next) => updatesStore.setAutoCheckEnabled(next)}
+              aria-label="Check for updates automatically"
+            />
+          </SettingRow>
+
+          <Show when={updatesStore.canRestorePrevious()}>
+            <SettingRow
+              label="Previous version"
+              hint="Restores the Fabrik copy kept from before the last update"
+              searchKeywords="about restore previous version rollback"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setRestoreConfirmOpen(true)}
+                data-testid="about-restore-previous"
+              >
+                <span>Restore previous version</span>
+              </Button>
+            </SettingRow>
+          </Show>
 
           <SettingRow
             label="Source repository"
@@ -353,6 +446,31 @@ export function AboutPane(): JSX.Element {
           </SettingRow>
         </SettingCard>
       </div>
+
+      <Dialog open={restoreConfirmOpen()} onOpenChange={setRestoreConfirmOpen}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>Restore the previous version?</DialogTitle>
+            <DialogDescription>
+              Fabrik will restart with the copy kept from before the last update. Running agent work
+              will be interrupted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter class="justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setRestoreConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              data-testid="about-restore-confirm"
+              onClick={handleRestore}
+            >
+              Restore and restart
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <For each={ABOUT_USAGE_GROUPS}>
         {(group) => (

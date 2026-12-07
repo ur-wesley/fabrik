@@ -1,13 +1,18 @@
 import { Show, createEffect, createSignal, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { useAppContext } from '../../context/app-context';
-import { api, type ProjectConfig } from '../../lib/api';
+import {
+  api,
+  removeHandoffRule,
+  upsertHandoffRule,
+  type ColumnHandoffRule,
+  type ProjectConfig,
+} from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { getPathDisplayPrefsStore } from '../../stores/path-display-prefs';
 import {
@@ -18,7 +23,6 @@ import {
   parseApps,
   repoName,
   SYNC_SUCCESS_MESSAGES,
-  syncBadge,
   WIKI_MODES,
   type ProjectSection,
   type SessionSection,
@@ -26,6 +30,9 @@ import {
   type WikiConfig,
 } from './project-settings-helpers';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
+import { ProjectLeadFields } from './project-lead-fields';
+import { ProjectHandoffsSection } from './project-handoffs-section';
+import { ProjectSyncSection } from './project-sync-section';
 
 export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Element {
   const [state] = useAppContext();
@@ -49,8 +56,16 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
     machine.send({ type: 'LOAD', repo: target });
   };
 
+  // The first run covers mount. Repo switches are deferred while another screen is shown: the
+  // tracked screen re-runs this effect on return, so the newest repo still loads then.
+  let primed = false;
   createEffect(() => {
-    load(repo());
+    const target = repo();
+    if (primed && state.screen !== 'settings') {
+      return;
+    }
+    primed = true;
+    load(target);
   });
 
   const refreshStatus = (): void => {
@@ -146,6 +161,23 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
 
   const appsValue = (): string => (project().apps ?? []).join(', ');
 
+  const handoffs = (): readonly ColumnHandoffRule[] => cfg()?.workflow?.handoffs ?? [];
+
+  const saveHandoff = (rule: ColumnHandoffRule | null, laneStatus: string): void => {
+    void persist((current) => {
+      const currentHandoffs = current.workflow?.handoffs ?? [];
+      return {
+        ...current,
+        workflow: {
+          handoffs:
+            rule === null
+              ? removeHandoffRule(currentHandoffs, laneStatus)
+              : upsertHandoffRule(currentHandoffs, rule),
+        },
+      };
+    });
+  };
+
   return (
     <section data-testid="settings-project">
       <PaneTitle
@@ -194,152 +226,31 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
           </p>
         </Show>
 
-        <div>
-          <div class="mb-2 flex items-center justify-between gap-2">
-            <GroupLabel>Git Data Sharing</GroupLabel>
-            <Badge
-              variant={syncBadge(status()).variant}
-              data-testid="project-sync-status"
-              class="shrink-0"
-            >
-              {syncBadge(status()).label}
-            </Badge>
-          </div>
-          <SettingCard>
-            <SettingRow
-              label="Sync issues"
-              hint="Share this repository issue tracker through the Fabrik snapshot"
-              searchKeywords="issues tracker sync git"
-            >
-              <Switch
-                aria-label="Sync issues"
-                checked={cfg()?.sync.issues ?? false}
-                disabled={saving()}
-                onChange={(checked) => setSyncFlag('issues', checked)}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Sync memory"
-              hint="Share project memory observations through the Fabrik snapshot"
-              searchKeywords="memory observations sync git"
-            >
-              <Switch
-                aria-label="Sync memory"
-                checked={cfg()?.sync.memory ?? false}
-                disabled={saving()}
-                onChange={(checked) => setSyncFlag('memory', checked)}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Sync canvas"
-              hint="Share boards and thoughts through the Fabrik snapshot"
-              searchKeywords="canvas boards thoughts sync git"
-            >
-              <Switch
-                aria-label="Sync canvas"
-                checked={cfg()?.sync.canvas ?? false}
-                disabled={saving()}
-                onChange={(checked) => setSyncFlag('canvas', checked)}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Auto-import after pull"
-              hint="Hash-gated import of changed .fabrik/export snapshots"
-              searchKeywords="import pull auto hash"
-            >
-              <Switch
-                aria-label="Auto-import after pull"
-                checked={cfg()?.sync.auto_import ?? false}
-                disabled={saving()}
-                onChange={(checked) => setSyncFlag('auto_import', checked)}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Auto-export before push"
-              hint="Export enabled stores before committing the snapshot"
-              searchKeywords="export push commit auto"
-            >
-              <Switch
-                aria-label="Auto-export before push"
-                checked={cfg()?.sync.auto_export ?? false}
-                disabled={saving()}
-                onChange={(checked) => setSyncFlag('auto_export', checked)}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Sync branch"
-              hint="Optional orphan branch for the snapshot; empty uses the current branch"
-              searchKeywords="branch orphan ref sync"
-            >
-              <Input
-                aria-label="Sync branch"
-                value={cfg()?.sync.branch ?? ''}
-                placeholder="current branch"
-                disabled={saving()}
-                onChange={(event) => {
-                  const value = event.currentTarget.value.trim();
-                  void persist((current) => ({
-                    ...current,
-                    sync: { ...current.sync, branch: value },
-                  }));
-                }}
-                class="h-8 w-full max-w-48 text-code"
-              />
-            </SettingRow>
-            <SettingRow
-              label="Sync now"
-              hint={
-                status()?.remote
-                  ? `${status()?.remote} · ${status()?.branch ?? 'current branch'} · ${status()?.mode ?? 'current_branch'}`
-                  : 'Run the repository snapshot sync'
-              }
-              searchKeywords="sync now pull push status remote branch"
-            >
-              <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={saving() || busy() !== ''}
-                  onClick={() => {
-                    void runSync('pull');
-                  }}
-                  data-testid="project-pull"
-                >
-                  <span class="i-mdi-arrow-down size-3.5" aria-hidden="true" />
-                  <span>{busy() === 'pull' ? 'Pulling…' : 'Pull'}</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={saving() || busy() !== ''}
-                  onClick={() => {
-                    void runSync('push');
-                  }}
-                  data-testid="project-push"
-                >
-                  <span class="i-mdi-arrow-up size-3.5" aria-hidden="true" />
-                  <span>{busy() === 'push' ? 'Pushing…' : 'Push'}</span>
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={saving() || busy() !== ''}
-                  onClick={() => {
-                    void runSync('sync');
-                  }}
-                  data-testid="project-sync-now"
-                >
-                  <span class="i-mdi-sync size-3.5" aria-hidden="true" />
-                  <span>{busy() === 'sync' ? 'Syncing…' : 'Sync now'}</span>
-                </Button>
-              </div>
-            </SettingRow>
-          </SettingCard>
-          <p class="mt-2 px-1 text-meta text-muted" data-testid="project-quickreach-note">
-            <span class="i-mdi-lock-outline mr-1 align-[-2px] size-3.5" aria-hidden="true" />
-            Quick Reach is local-only and is never synced.
-          </p>
-        </div>
+        <ProjectSyncSection
+          status={status()}
+          sync={
+            cfg()?.sync ?? {
+              issues: false,
+              memory: false,
+              canvas: false,
+              auto_import: false,
+              auto_export: false,
+              branch: '',
+            }
+          }
+          saving={saving()}
+          busy={busy()}
+          onToggleFlag={setSyncFlag}
+          onBranchChange={(value) => {
+            void persist((current) => ({
+              ...current,
+              sync: { ...current.sync, branch: value },
+            }));
+          }}
+          onRunSync={(action) => {
+            void runSync(action);
+          }}
+        />
 
         <div class="mt-6">
           <GroupLabel>Project Defaults</GroupLabel>
@@ -400,26 +311,43 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
                 onChange={(checked) => setWiki({ root_llms_txt: checked })}
               />
             </SettingRow>
-            <SettingRow
-              label="Default agent"
-              hint="Agent used when starting sessions in this project"
-              searchKeywords="agent default"
-            >
-              <Input
-                aria-label="Default agent"
-                value={project().agent ?? ''}
-                placeholder="build"
-                disabled={saving()}
-                onChange={(event) => {
-                  const value = event.currentTarget.value.trim();
-                  void persist((current) => ({
-                    ...current,
-                    project: { ...current.project, agent: value },
-                  }));
-                }}
-                class="h-8 w-full max-w-48 text-code"
-              />
-            </SettingRow>
+            <ProjectLeadFields
+              repo={repo()}
+              saving={saving()}
+              leadType={cfg()?.lead?.type ?? ''}
+              leadID={cfg()?.lead?.id ?? ''}
+              autoTriage={cfg()?.lead?.auto_triage_unassigned ?? false}
+              defaultAgent={project().agent ?? ''}
+              onLeadChange={(value) => {
+                const [kind, ...rest] = value.split(':');
+                const id = rest.join(':').trim();
+                const type = kind === 'agent' || kind === 'squad' ? kind : '';
+                void persist((current) => ({
+                  ...current,
+                  lead: {
+                    type,
+                    id: type === '' ? '' : id,
+                    auto_triage_unassigned: current.lead?.auto_triage_unassigned ?? false,
+                  },
+                }));
+              }}
+              onAutoTriage={(value) => {
+                void persist((current) => ({
+                  ...current,
+                  lead: {
+                    type: current.lead?.type ?? '',
+                    id: current.lead?.id ?? '',
+                    auto_triage_unassigned: value,
+                  },
+                }));
+              }}
+              onDefaultAgent={(value) => {
+                void persist((current) => ({
+                  ...current,
+                  project: { ...current.project, agent: value.trim() },
+                }));
+              }}
+            />
             <SettingRow
               label="Project apps"
               hint="Comma-separated app names this project exposes"
@@ -466,6 +394,8 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
             </SettingRow>
           </SettingCard>
         </div>
+
+        <ProjectHandoffsSection handoffs={handoffs()} saving={saving()} onSave={saveHandoff} />
 
         <Show when={loading()}>
           <p class="mt-4 text-meta text-muted" data-testid="project-loading">

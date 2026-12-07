@@ -1,4 +1,15 @@
-import { For, Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import {
+  For,
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  onMount,
+  type JSX,
+} from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
@@ -10,22 +21,13 @@ import { useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { useEnvironmentsStore } from '../environments/use-environments';
-import { AboutPane } from './about-pane';
-import { EnvironmentsPane } from '../environments/environments-settings';
-import { ShareSettingsPane } from '../environments/share-settings';
-import { CliPane } from './cli-pane';
-import { DecisionPane } from './decision-pane';
-import { NotificationsPane } from './notifications-pane';
-import { OrchestrationPane } from './orchestration-pane';
-import { ProjectSettingsPane } from './project-settings-pane';
-import { ProvidersPane } from './providers-pane';
-import { WorkspacePane } from './settings-panes';
 import { useSettingsConfigStore } from './settings-config-store';
 import { HighlightText, SettingsSearchProvider, useSettingsSearch } from './settings-highlight';
 import {
   buildSettingsSearchCatalog,
   countMatchesBySection,
   totalSearchMatches,
+  type SettingsSearchEntry,
 } from './settings-search';
 import { SECTIONS, sectionById, type SectionId, type SectionMeta } from './settings-ui';
 import {
@@ -33,8 +35,127 @@ import {
   SettingsInstanceCard,
   SettingsScopeBanner,
 } from './settings-scope';
-import { ShortcutsPane } from './shortcuts-pane';
 import { EmptyState } from '../../components/ui/empty-state';
+
+/**
+ * A lazily loaded settings pane. The module is cached once resolved, so a revisited section
+ * renders synchronously and never suspends again.
+ */
+interface PreloadablePane<P extends object> {
+  readonly preload: () => Promise<void>;
+  readonly Pane: (props: P) => JSX.Element;
+}
+
+function createPreloadablePane<P extends object>(
+  loader: () => Promise<{ readonly default: (props: P) => JSX.Element }>,
+): PreloadablePane<P> {
+  let resolved: ((props: P) => JSX.Element) | null = null;
+  let pending: Promise<{ readonly default: (props: P) => JSX.Element }> | null = null;
+  const load = (): Promise<{ readonly default: (props: P) => JSX.Element }> => {
+    if (resolved !== null) {
+      return Promise.resolve({ default: resolved });
+    }
+    if (pending === null) {
+      pending = loader().then((mod) => {
+        resolved = mod.default;
+        return mod;
+      });
+    }
+    return pending;
+  };
+  const Lazy = lazy(load);
+  return {
+    preload: (): Promise<void> => load().then(() => undefined),
+    Pane: (props: P): JSX.Element => <Dynamic component={resolved ?? Lazy} {...props} />,
+  };
+}
+
+type NoProps = Record<string, never>;
+
+const WorkspaceEntry = createPreloadablePane<NoProps>(() =>
+  import('./settings-panes').then((m) => ({ default: m.WorkspacePane })),
+);
+const ProjectEntry = createPreloadablePane<{ readonly repo?: string }>(() =>
+  import('./project-settings-pane').then((m) => ({ default: m.ProjectSettingsPane })),
+);
+const ShareEntry = createPreloadablePane<NoProps>(() =>
+  import('../environments/share-settings').then((m) => ({ default: m.ShareSettingsPane })),
+);
+const CliEntry = createPreloadablePane<NoProps>(() =>
+  import('./cli-pane').then((m) => ({ default: m.CliPane })),
+);
+const ProvidersEntry = createPreloadablePane<NoProps>(() =>
+  import('./providers-pane').then((m) => ({ default: m.ProvidersPane })),
+);
+const UsageEntry = createPreloadablePane<NoProps>(() =>
+  import('./usage-pane').then((m) => ({ default: m.UsagePane })),
+);
+const OrchestrationEntry = createPreloadablePane<NoProps>(() =>
+  import('./orchestration-pane').then((m) => ({ default: m.OrchestrationPane })),
+);
+const DecisionEntry = createPreloadablePane<NoProps>(() =>
+  import('./decision-pane').then((m) => ({ default: m.DecisionPane })),
+);
+const NotificationsEntry = createPreloadablePane<NoProps>(() =>
+  import('./notifications-pane').then((m) => ({ default: m.NotificationsPane })),
+);
+const AboutEntry = createPreloadablePane<NoProps>(() =>
+  import('./about-pane').then((m) => ({ default: m.AboutPane })),
+);
+
+interface ActivePaneProps {
+  readonly active?: boolean;
+}
+
+const EnvironmentsEntry = createPreloadablePane<ActivePaneProps>(() =>
+  import('../environments/environments-settings').then((m) => ({ default: m.EnvironmentsPane })),
+);
+const ShortcutsEntry = createPreloadablePane<ActivePaneProps>(() =>
+  import('./shortcuts-pane').then((m) => ({ default: m.ShortcutsPane })),
+);
+
+interface PaneEntry {
+  readonly preload: () => Promise<void>;
+  /** `active` is an accessor so the pane is never rebuilt when the visible section changes. */
+  readonly render: (active: () => boolean) => JSX.Element;
+}
+
+const PANE_ENTRIES: Readonly<Record<SectionId, PaneEntry>> = {
+  workspace: { preload: WorkspaceEntry.preload, render: () => <WorkspaceEntry.Pane /> },
+  project: { preload: ProjectEntry.preload, render: () => <ProjectEntry.Pane /> },
+  environments: {
+    preload: EnvironmentsEntry.preload,
+    render: (active) => <EnvironmentsEntry.Pane active={active()} />,
+  },
+  'this-machine': { preload: ShareEntry.preload, render: () => <ShareEntry.Pane /> },
+  cli: { preload: CliEntry.preload, render: () => <CliEntry.Pane /> },
+  provider: { preload: ProvidersEntry.preload, render: () => <ProvidersEntry.Pane /> },
+  usage: { preload: UsageEntry.preload, render: () => <UsageEntry.Pane /> },
+  orchestration: {
+    preload: OrchestrationEntry.preload,
+    render: () => <OrchestrationEntry.Pane />,
+  },
+  decision: { preload: DecisionEntry.preload, render: () => <DecisionEntry.Pane /> },
+  notifications: {
+    preload: NotificationsEntry.preload,
+    render: () => <NotificationsEntry.Pane />,
+  },
+  shortcuts: {
+    preload: ShortcutsEntry.preload,
+    render: (active) => <ShortcutsEntry.Pane active={active()} />,
+  },
+  about: { preload: AboutEntry.preload, render: () => <AboutEntry.Pane /> },
+};
+
+/**
+ * Sections that must not stay mounted when another section is shown: `environments` runs LAN
+ * discovery and `shortcuts` owns global key listeners. Both take an `active` flag instead.
+ */
+const COLD_WHEN_HIDDEN: ReadonlySet<SectionId> = new Set<SectionId>(['environments', 'shortcuts']);
+
+function preloadSection(id: SectionId): void {
+  void PANE_ENTRIES[id].preload();
+}
 
 const environmentSections = (): readonly SectionMeta[] =>
   SECTIONS.filter((item) => item.scope === 'environment');
@@ -54,6 +175,9 @@ function SettingsShell(): JSX.Element {
   const hotkeyStore = useHotkeyPrefs();
   const envStore = useEnvironmentsStore();
   const [scrollContainer, setScrollContainer] = createSignal<HTMLDivElement | undefined>(undefined);
+  const [visitedSections, setVisitedSections] = createSignal<ReadonlySet<SectionId>>(
+    new Set<SectionId>([state.settingsSection]),
+  );
 
   onMount(() => {
     configStore.ensureLoaded();
@@ -70,6 +194,18 @@ function SettingsShell(): JSX.Element {
   const query = (): string => search.query().trim();
   const hasQuery = (): boolean => query() !== '';
 
+  // Panes stay mounted after the first visit so switching back paints without a reload.
+  createEffect(() => {
+    const current = section();
+    setVisitedSections((prev) => (prev.has(current) ? prev : new Set([...prev, current])));
+  });
+
+  const mountedSections = createMemo((): readonly SectionId[] => {
+    const current = section();
+    const warm = [...visitedSections()].filter((id) => id !== current && !COLD_WHEN_HIDDEN.has(id));
+    return [current, ...warm];
+  });
+
   const renderSectionButton = (item: SectionMeta): JSX.Element => {
     const count = (): number => matchCounts()[item.id];
     const dimmed = (): boolean => hasQuery() && count() === 0;
@@ -78,6 +214,8 @@ function SettingsShell(): JSX.Element {
         variant={section() === item.id ? 'secondary' : 'ghost'}
         size="sm"
         aria-current={section() === item.id ? 'page' : undefined}
+        onPointerEnter={() => preloadSection(item.id)}
+        onFocus={() => preloadSection(item.id)}
         onClick={() => {
           actions.openSettings(item.id);
         }}
@@ -130,16 +268,20 @@ function SettingsShell(): JSX.Element {
     );
   };
 
-  const catalog = createMemo(() =>
-    buildSettingsSearchCatalog({
+  // Indexing every section costs ~55 ms cold. Only build it while the search box has text.
+  const catalog = createMemo((): readonly SettingsSearchEntry[] => {
+    if (state.screen !== 'settings' || !hasQuery()) {
+      return [];
+    }
+    return buildSettingsSearchCatalog({
       config: configStore.config(),
       discovery: configStore.discovery(),
       cliStatus: cliStore.status(),
       openTabs: state.openTabs,
       recentRepos: state.recentRepos,
       hotkeyFormat: (id) => hotkeyStore.format(id),
-    }),
-  );
+    });
+  });
 
   const matchCounts = createMemo(() => countMatchesBySection(catalog(), query()));
   const totalMatches = createMemo(() => totalSearchMatches(matchCounts()));
@@ -301,39 +443,21 @@ function SettingsShell(): JSX.Element {
             </div>
           </Show>
 
-          <Show when={section() === 'workspace'}>
-            <WorkspacePane />
-          </Show>
-          <Show when={section() === 'project'}>
-            <ProjectSettingsPane />
-          </Show>
-          <Show when={section() === 'environments'}>
-            <EnvironmentsPane />
-          </Show>
-          <Show when={section() === 'this-machine'}>
-            <ShareSettingsPane />
-          </Show>
-          <Show when={section() === 'cli'}>
-            <CliPane />
-          </Show>
-          <Show when={section() === 'provider'}>
-            <ProvidersPane />
-          </Show>
-          <Show when={section() === 'orchestration'}>
-            <OrchestrationPane />
-          </Show>
-          <Show when={section() === 'decision'}>
-            <DecisionPane />
-          </Show>
-          <Show when={section() === 'notifications'}>
-            <NotificationsPane />
-          </Show>
-          <Show when={section() === 'shortcuts'}>
-            <ShortcutsPane />
-          </Show>
-          <Show when={section() === 'about'}>
-            <AboutPane />
-          </Show>
+          <For each={mountedSections()}>
+            {(id) => (
+              <div
+                class={section() === id ? undefined : 'hidden'}
+                aria-hidden={section() !== id}
+                inert={section() !== id ? true : undefined}
+              >
+                <Suspense
+                  fallback={<p class="px-1 py-6 text-meta text-muted">Loading settings…</p>}
+                >
+                  {PANE_ENTRIES[id].render(() => section() === id)}
+                </Suspense>
+              </div>
+            )}
+          </For>
         </div>
       </div>
     </div>

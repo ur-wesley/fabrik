@@ -5,6 +5,7 @@ import { invalidateIssueQueries } from '../../lib/queries';
 import { readPreferredBuildOrchestration } from '../../lib/build-orchestration';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import type { CreateIssueInput, Issue, UpdateIssueInput } from '../../types/issue';
+import { parseAssigneeType } from '../../types/issue';
 import type { TransitionOpts } from '../../components/issues/issue-detail-modal';
 import type { BoardContext } from './task-model';
 import { makeBuildJobInput } from './tasks-mutations';
@@ -136,6 +137,17 @@ export function createTasksIssueOps(deps: TasksIssueOpsDeps) {
     const res = await api.createIssue(current, input);
     if (res.isErr()) throw new Error(res.error.message);
     toast.success(res.value.id.concat(' created'));
+    if (input.assignee_type !== undefined && input.assignee_type !== '' && current !== '') {
+      const assigneeType = parseAssigneeType(input.assignee_type);
+      const assignRes = await api.assignIssue(current, res.value.id, {
+        type: assigneeType === '' ? 'agent' : assigneeType,
+        id: input.assignee_id ?? '',
+        label: input.assignee_id ?? input.assignee_type,
+      });
+      if (assignRes.isErr()) {
+        toast.error('Assign failed: '.concat(assignRes.error.message));
+      }
+    }
     if (current !== '') invalidateIssueQueries(current);
     await deps.fetchAll(true);
   };

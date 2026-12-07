@@ -12,6 +12,7 @@ export interface TaskTableActions {
   readonly onOpenRoot: (id: string) => void;
   readonly onTransition: (id: string, status: string) => void;
   readonly onClose: (id: string) => void;
+  readonly onDiscuss?: (id: string) => void;
 }
 
 export interface TaskMenuContext {
@@ -173,6 +174,16 @@ export function buildTaskMenuEntries(
       label: `Open ${latestJob.kind} build (${latestJob.status})`,
       iconClass: 'i-mdi-pulse',
       onSelect: () => handlers.onOpenJob?.(latestJob.id),
+    });
+  }
+
+  if (handlers.actions.onDiscuss !== undefined) {
+    entries.push({
+      kind: 'item',
+      id: 'discuss',
+      label: 'Discuss in Chat',
+      iconClass: 'i-mdi-forum-outline',
+      onSelect: () => handlers.actions.onDiscuss?.(issue.id),
     });
   }
 

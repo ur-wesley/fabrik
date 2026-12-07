@@ -259,4 +259,20 @@ export const gitApi = {
   gitPush(repoPath: string, force: boolean): ResultAsync<void, Error> {
     return callResult<void>(() => GitService.Push(repoPath, force), 'GitPush', voidMock);
   },
+
+  gitDiscardEntry(repoPath: string, filePath: string, origPath: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.DiscardEntry(repoPath, filePath, origPath),
+      'GitDiscardEntry',
+      voidMock,
+    );
+  },
+
+  gitDiscardAll(repoPath: string, includeUntracked: boolean): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => GitService.DiscardAll(repoPath, includeUntracked),
+      'GitDiscardAll',
+      voidMock,
+    );
+  },
 };

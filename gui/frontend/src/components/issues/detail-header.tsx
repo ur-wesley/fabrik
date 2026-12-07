@@ -9,6 +9,7 @@ import { formatIssueStatusLabel } from './issue-form-model';
 import type { IssueDetail } from '../../types/issue';
 import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { WorkingChip } from './working-chip';
 
 export interface DetailModalHeaderProps {
   readonly detail: IssueDetail;
@@ -19,6 +20,9 @@ export interface DetailModalHeaderProps {
   readonly draftTitle: string;
   readonly navBusy: boolean;
   readonly navError: string | null;
+  readonly workingName?: string | null;
+  readonly workingRunning?: boolean;
+  readonly onOpenRun?: () => void;
   readonly onNavigate: (id: string) => void;
   readonly onCopyId: (id: string) => void;
   readonly onBeginEdit: () => void;
@@ -68,6 +72,14 @@ export function DetailModalHeader(props: DetailModalHeaderProps): JSX.Element {
         </Badge>
         <Show when={props.detail.ready === true}>
           <Badge variant="success">Ready</Badge>
+        </Show>
+        <Show when={props.workingName !== undefined && props.workingName !== null}>
+          <WorkingChip
+            name={props.workingName ?? ''}
+            running={props.workingRunning ?? true}
+            detail="Open live run in Tracker"
+            onOpen={props.onOpenRun}
+          />
         </Show>
         <div class="ml-auto">
           <Show

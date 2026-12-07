@@ -58,9 +58,11 @@ export function RtkSettingsCard(): JSX.Element {
     if (rtkStore.status() === null) {
       void rtkStore.check();
     }
-    void rtkStore.refreshGain(targetRepo());
   });
 
+  // The first run covers mount. Later repo or scope changes are skipped while another screen is
+  // shown; the screen flip re-runs this effect, which then reads the newest repo.
+  let primed = false;
   createEffect(() => {
     const nextScope = scope();
     const repo = nextScope === 'project' ? currentRepo() : '';
@@ -68,6 +70,10 @@ export function RtkSettingsCard(): JSX.Element {
       setScope('global');
       return;
     }
+    if (primed && state.screen !== 'settings') {
+      return;
+    }
+    primed = true;
     void rtkStore.refreshGain(repo);
   });
 

@@ -261,6 +261,10 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
   };
 
   const handleDismiss = (selection: TriageSelection): void => {
+    if (selection.kind === 'alert') {
+      toast.success('Alert hidden from inbox');
+      return;
+    }
     if (selection.kind === 'decision') {
       const id = selection.thought.id;
       deps.setDismissedDecisionIds((prev) => new Set(prev).add(id));

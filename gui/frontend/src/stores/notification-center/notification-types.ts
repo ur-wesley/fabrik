@@ -6,7 +6,7 @@
 
 import type { Screen } from '../../types/workspace';
 
-export type NotificationKind = 'inputRequired' | 'taskDone' | 'error';
+export type NotificationKind = 'inputRequired' | 'taskDone' | 'error' | 'quota';
 export type NotificationSource = 'chat' | 'queue' | 'flow' | 'terminal';
 export type NotificationTargetScreen = Extract<
   Screen,
@@ -89,7 +89,7 @@ export interface NotificationCenterStore {
 }
 
 export function normalizeKind(raw: string): NotificationKind {
-  if (raw === 'inputRequired' || raw === 'error' || raw === 'taskDone') {
+  if (raw === 'inputRequired' || raw === 'error' || raw === 'taskDone' || raw === 'quota') {
     return raw;
   }
   return 'taskDone';
