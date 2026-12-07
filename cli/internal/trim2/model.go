@@ -2,26 +2,29 @@ package trim2
 
 import (
 	"bytes"
+	"compress/gzip"
 	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sync"
 )
 
-// model.bin holds the embedded gradient-boosted tree ensemble.
-// KEEP v1 layout, little endian: "KEEP", version uint32 (1), features, trees,
-// nodes, leaves (uint32 each); then each feature name as uint16 length + bytes;
-// tree roots []int32; node feature []int32, threshold []float64, left []int32,
-// right []int32; leaf values []float64.
+// model.bin.gz holds the embedded gradient-boosted tree ensemble, compressed
+// with compress/gzip BestCompression. KEEP v1 layout, little endian: "KEEP",
+// version uint32 (1), features, trees, nodes, leaves (uint32 each); then each
+// feature name as uint16 length + bytes; tree roots []int32; node feature
+// []int32, threshold []float64, left []int32, right []int32; leaf values
+// []float64.
 // KEEP v2 layout (2-stage contextual stacking): "KEEP", version uint32 (2),
 // stage1Bytes uint32, stage2Bytes uint32, followed by the KEEP v1 stage-1
 // forest and KEEP v1 stage-2 forest.
 // A child or root below zero is the leaf ^index. A node sends a row left when
 // float64(row[feature]) <= threshold (inputs carry no missing values).
 //
-//go:embed model.bin
+//go:embed model.bin.gz
 var modelBytes []byte
 
 // Forest is a loaded gradient-boosted tree ensemble. When stage2 is non-nil
@@ -60,13 +63,23 @@ func model() (*forest, error) {
 	return loaded, loadError
 }
 
-// ParseModel decodes a KEEP v1 binary model so callers (such as offline eval
-// harnesses) can compare candidate models without relinking.
+// ParseModel decodes a KEEP v1 binary model, raw or gzip compressed, so
+// callers (such as offline eval harnesses) can compare candidate models
+// without relinking.
 func ParseModel(b []byte) (*Forest, error) {
 	return parseModel(b)
 }
 
+// parseModel decodes a KEEP model, transparently decompressing a gzip-
+// compressed copy of the bytes (the embedded model ships as model.bin.gz).
 func parseModel(b []byte) (*forest, error) {
+	if isGzipModel(b) {
+		raw, err := gunzipModel(b)
+		if err != nil {
+			return nil, fmt.Errorf("trim model gzip: %w", err)
+		}
+		b = raw
+	}
 	r := bytes.NewReader(b)
 	var magic [4]byte
 	var version uint32
@@ -83,6 +96,21 @@ func parseModel(b []byte) (*forest, error) {
 		return parseModelV2(b)
 	}
 	return parseSingleForest(b, FeatureNames)
+}
+
+// isGzipModel reports whether b starts with the two-byte gzip magic.
+func isGzipModel(b []byte) bool {
+	return len(b) >= 2 && b[0] == 0x1f && b[1] == 0x8b
+}
+
+// gunzipModel decompresses a gzip stream of KEEP model bytes.
+func gunzipModel(b []byte) ([]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = zr.Close() }()
+	return io.ReadAll(zr)
 }
 
 // parseModelV2 decodes the v2 container (header + two length-prefixed

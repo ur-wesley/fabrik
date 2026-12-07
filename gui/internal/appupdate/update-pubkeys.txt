@@ -1,0 +1,17 @@
+# Trusted ed25519 public keys for GUI update manifests (gui-update.json.sig).
+#
+# Format:
+#   - Lines starting with "#" are comments.
+#   - Every other non-empty line is one base64-encoded RAW 32-byte ed25519 public key.
+#   - The app accepts a manifest if its signature verifies against ANY key listed here.
+#
+# Generate a key pair with: node scripts/gen-update-key.mjs
+# The matching private key lives only in the GitHub secret FABRIK_UPDATE_SIGNING_KEY.
+#
+# Rotation (keep old and new keys during the transition):
+#   1. Release N:   add the NEW public key here, keep the OLD one. Clients learn both keys.
+#   2. Release N:   switch the FABRIK_UPDATE_SIGNING_KEY secret to the NEW private key.
+#   3. Release N+1: remove the OLD public key once no supported client needs it.
+#
+# Losing the private key means installed clients can no longer auto-update.
+kPWn2hzuxEU/Fhf7Fl9q26vhMwPV91aUeGhXTQGl49M=

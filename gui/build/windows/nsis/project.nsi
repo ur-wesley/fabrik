@@ -33,9 +33,17 @@ SetCompressorDictSize 32
 ## !define REQUEST_EXECUTION_LEVEL "admin"            # Default "admin"  see also https://nsis.sourceforge.io/Docs/Chapter4.html
 ## !define WAILS_INSTALL_SCOPE     "user"             # Default "machine" - set to "user" for per-user install ($LOCALAPPDATA) without UAC prompt
 ####
+## Per-user install by default (no UAC prompt, required for silent in-app updates).
+## Guarded so an explicit -DWAILS_INSTALL_SCOPE=machine on the makensis command line still wins.
+####
+!ifndef WAILS_INSTALL_SCOPE
+    !define WAILS_INSTALL_SCOPE "user"
+!endif
+####
 ## Include the wails tools
 ####
 !include "wails_tools.nsh"
+!include "FileFunc.nsh"
 
 # The version information for this two must consist of 4 parts
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -82,8 +90,101 @@ OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the i
 !endif
 ShowInstDetails show # This will always show the installation details.
 
+Var IsUpdate              # "1" when launched by the in-app updater with /UPDATE
+Var CmdLineParams
+Var LegacyUninstallString # UninstallString of an old per-machine (HKLM) install
+Var LegacyInstallDir
+
 Function .onInit
-   !insertmacro wails.checkArchitecture
+    !insertmacro wails.checkArchitecture
+
+    # Detect /UPDATE (used by the GUI self-updater)
+    StrCpy $IsUpdate "0"
+    ${GetParameters} $CmdLineParams
+    ClearErrors
+    ${GetOptions} $CmdLineParams "/UPDATE" $0
+    IfErrors wails_skip_update_flag
+    StrCpy $IsUpdate "1"
+wails_skip_update_flag:
+
+    ${If} $IsUpdate == "1"
+        # Updater mode: the old GUI must be closed before its exe can be overwritten
+        Call WaitForAppExit
+    ${Else}
+        Call MigrateLegacyMachineInstall
+    ${EndIf}
+FunctionEnd
+
+# Waits until $INSTDIR\${PRODUCT_EXECUTABLE} can be opened for writing (i.e. the running GUI has exited).
+# Tries up to 60 times, 500 ms apart. Silent: exit code 2. Interactive: asks the user to close Fabrik and retry.
+Function WaitForAppExit
+    StrCpy $2 0
+    IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" wfae_try_open wfae_released
+
+wfae_try_open:
+    ClearErrors
+    FileOpen $1 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
+    IfErrors wfae_locked
+    FileClose $1
+    Goto wfae_released
+
+wfae_locked:
+    IntOp $2 $2 + 1
+    IntCmp $2 60 0 wfae_give_up wfae_give_up
+    Sleep 500
+    Goto wfae_try_open
+
+wfae_give_up:
+    IfSilent wfae_silent wfae_interactive
+wfae_silent:
+    SetErrorLevel 2
+    Abort
+wfae_interactive:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Fabrik is still running. Close Fabrik, then click Retry to continue the update." IDRETRY wfae_retry
+    Quit
+wfae_retry:
+    StrCpy $2 0
+    Goto wfae_try_open
+
+wfae_released:
+FunctionEnd
+
+# Finds an old per-machine install (HKLM, written by the pre-user-scope installer) and offers to remove it.
+# The uninstall key name is the same as the current build's ${UNINST_KEY} (same INFO_* defines).
+# Skipped for silent installs. Failure or cancellation never blocks the install.
+Function MigrateLegacyMachineInstall
+    IfSilent wfmi_done wfmi_check
+
+wfmi_check:
+    SetRegView 64
+    ReadRegStr $LegacyUninstallString HKLM "${UNINST_KEY}" "UninstallString"
+    ${If} $LegacyUninstallString == ""
+        SetRegView 32
+        ReadRegStr $LegacyUninstallString HKLM "${UNINST_KEY}" "UninstallString"
+    ${EndIf}
+    ${If} $LegacyUninstallString == ""
+        Goto wfmi_done
+    ${EndIf}
+
+    MessageBox MB_YESNO|MB_ICONQUESTION "An older Fabrik installation for all users was found. Remove it now? (Recommended, otherwise two copies will be installed.)" IDNO wfmi_done
+
+    # UninstallString is "<path>\uninstall.exe" (quoted). The parent dir is the old INSTDIR;
+    # _?= tells the uninstaller to run in place so ShellExecute waits for it to finish.
+    ${GetParent} $LegacyUninstallString $LegacyInstallDir
+    StrCpy $LegacyInstallDir $LegacyInstallDir "" 1
+    # The old uninstaller requires admin, so run it with the "runas" verb (UAC prompt).
+    ExecShellWait "runas" '$LegacyUninstallString _?=$LegacyInstallDir'
+    Goto wfmi_done
+
+wfmi_done:
+    SetRegView 64
+FunctionEnd
+
+Function .onInstSuccess
+    # Relaunch the GUI only after an in-app update; normal (including silent deployment) installs stay quiet.
+    ${If} $IsUpdate == "1"
+        Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}"'
+    ${EndIf}
 FunctionEnd
 
 Section

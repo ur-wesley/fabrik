@@ -702,3 +702,55 @@ func TestIsNewerSemver(t *testing.T) {
 	assert.False(t, IsNewerSemver("v1.0.0", "nonsense"), "invalid want is not newer")
 	assert.False(t, IsNewerSemver("dev", "dev"))
 }
+
+func TestUpdateExpectedSHA256Pinning(t *testing.T) {
+	srv, wantBody := stubRelease(t, "v1.1.0", "fabrik-linux-amd64", false, false)
+	goodSum := sha256.Sum256([]byte(wantBody))
+	goodHex := hex.EncodeToString(goodSum[:])
+	deps := func(exe string, out *bytes.Buffer) Deps {
+		return Deps{
+			Out:         out,
+			APIBase:     srv.URL,
+			Client:      srv.Client(),
+			ExecPath:    exe,
+			PlatformKey: func() (string, error) { return "linux_amd64", nil },
+			Current:     "1.0.0",
+			VerifyRun:   verifyReporting("1.1.0"),
+		}
+	}
+
+	t.Run("matching pin installs, case-insensitive", func(t *testing.T) {
+		var out bytes.Buffer
+		exe := fakeExe(t, "old-binary")
+		cfg := Config{Yes: true, ExpectedSHA256: strings.ToUpper(goodHex)}
+		require.NoError(t, Update(context.Background(), cfg, deps(exe, &out)))
+		got, err := os.ReadFile(exe)
+		require.NoError(t, err)
+		assert.Equal(t, wantBody, string(got))
+	})
+
+	t.Run("mismatched pin fails before swap", func(t *testing.T) {
+		var out bytes.Buffer
+		exe := fakeExe(t, "old-binary")
+		wrong := strings.Repeat("ab", sha256.Size)
+		err := Update(context.Background(), Config{Yes: true, ExpectedSHA256: wrong}, deps(exe, &out))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pinned sha256 mismatch")
+		got, readErr := os.ReadFile(exe)
+		require.NoError(t, readErr)
+		assert.Equal(t, "old-binary", string(got))
+		_, statErr := os.Stat(exe + ".old")
+		assert.True(t, os.IsNotExist(statErr), "no swap may happen on pin mismatch")
+	})
+
+	t.Run("malformed pin is refused", func(t *testing.T) {
+		var out bytes.Buffer
+		exe := fakeExe(t, "old-binary")
+		err := Update(context.Background(), Config{Yes: true, ExpectedSHA256: "not-hex"}, deps(exe, &out))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "malformed pinned sha256")
+		got, readErr := os.ReadFile(exe)
+		require.NoError(t, readErr)
+		assert.Equal(t, "old-binary", string(got))
+	})
+}

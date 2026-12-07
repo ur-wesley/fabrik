@@ -181,8 +181,54 @@ func TestModelLoads(t *testing.T) {
 	if m.stage2 == nil || len(m.stage2.roots) < 10 {
 		t.Fatalf("embedded KEEP v2 model missing stage-2 forest")
 	}
-	if _, err := parseModel(modelBytes[:len(modelBytes)-1]); err == nil {
+	raw, err := gunzipModel(modelBytes)
+	if err != nil {
+		t.Fatalf("decompress embedded model: %v", err)
+	}
+	if _, err := parseModel(raw[:len(raw)-1]); err == nil {
 		t.Fatal("a truncated model parsed")
+	}
+}
+
+// ParseModel accepts both the raw KEEP bytes and their gzip compression, and
+// the embedded model ships gzipped.
+func TestParseModelRawAndGzip(t *testing.T) {
+	if !isGzipModel(modelBytes) {
+		t.Fatal("embedded model.bin.gz is not gzip")
+	}
+	raw, err := gunzipModel(modelBytes)
+	if err != nil {
+		t.Fatalf("decompress embedded model: %v", err)
+	}
+	if got := string(raw[:4]); got != "KEEP" {
+		t.Fatalf("decompressed model magic = %q, want KEEP", got)
+	}
+	plain, err := ParseModel(raw)
+	if err != nil {
+		t.Fatalf("parse raw model: %v", err)
+	}
+	packed, err := ParseModel(modelBytes)
+	if err != nil {
+		t.Fatalf("parse gzipped model: %v", err)
+	}
+	if !slices.Equal(plain.roots, packed.roots) || !slices.Equal(plain.leaf, packed.leaf) {
+		t.Fatal("raw and gzipped models parsed differently")
+	}
+	if plain.stage2 == nil || packed.stage2 == nil {
+		t.Fatal("stage-2 forest missing")
+	}
+}
+
+// Corrupt gzip streams fail to parse instead of panicking or parsing garbage.
+func TestParseModelRejectsBadGzip(t *testing.T) {
+	for name, b := range map[string][]byte{
+		"gzip header only": modelBytes[:10],
+		"truncated gzip":   modelBytes[:len(modelBytes)-1],
+		"half gzip":        modelBytes[:len(modelBytes)/2],
+	} {
+		if _, err := ParseModel(b); err == nil {
+			t.Errorf("%s parsed", name)
+		}
 	}
 }
 
@@ -292,16 +338,20 @@ func TestClassifyShapeAndSafetyGuards(t *testing.T) {
 // A header that does not match the model's size fails before anything it
 // sizes is allocated.
 func TestModelHeaderBounds(t *testing.T) {
-	hugeOuter := slices.Clone(modelBytes)
+	raw, err := gunzipModel(modelBytes)
+	if err != nil {
+		t.Fatalf("decompress embedded model: %v", err)
+	}
+	hugeOuter := slices.Clone(raw)
 	binary.LittleEndian.PutUint32(hugeOuter[8:], 0xFFFFFFF0) // huge stage1 len
-	hugeInner := slices.Clone(modelBytes)
+	hugeInner := slices.Clone(raw)
 	// Stage-1 KEEP v1 header starts at byte 16; trees field is at offset 16+12=28.
 	binary.LittleEndian.PutUint32(hugeInner[28:], 0xFFFFFFF0)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for name, b := range map[string][]byte{
-		"truncated header": modelBytes[:12],
-		"header only":      modelBytes[:16],
+		"truncated header": raw[:12],
+		"header only":      raw[:16],
 		"huge outer len":   hugeOuter,
 		"huge inner trees": hugeInner,
 	} {

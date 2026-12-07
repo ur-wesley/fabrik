@@ -8,6 +8,7 @@ package appupdate
 
 import (
 	"context"
+	"crypto/ed25519"
 	"net/http"
 	"os"
 	"runtime"
@@ -38,13 +39,20 @@ type AppUpdateStatus struct {
 	PublishedAt     string `json:"published_at,omitempty"`
 	CheckedAt       string `json:"checked_at"`
 	Error           string `json:"error,omitempty"`
+	// CanSelfUpdate is authoritative only from Updater.Check; the plain
+	// CheckWithOptions path sets it solely in FABRIK_CANVAS_FAKE mode.
+	CanSelfUpdate bool `json:"can_self_update"`
+	// UnsupportedReason explains why this install cannot self-update.
+	UnsupportedReason string `json:"unsupported_reason,omitempty"`
 }
 
-// Options provides injectable seams for unit tests.
+// Options provides injectable seams for unit tests and local e2e runs.
 type Options struct {
 	// APIBase overrides the GitHub API (tests). Default https://api.github.com.
 	APIBase string
-	// HTTPClient for the release probe. Defaults to a 6s-timeout client.
+	// HTTPClient for the release probe, manifest and asset downloads.
+	// Defaults to a 6s-timeout client for the probe, 30s for the manifest, and
+	// an untimed client (context-bound) for asset downloads.
 	HTTPClient *http.Client
 	// GOOS/GOARCH override runtime.GOOS/runtime.GOARCH (tests).
 	GOOS   string
@@ -53,10 +61,61 @@ type Options struct {
 	Now func() time.Time
 	// BypassCache skips the process-wide cache (tests).
 	BypassCache bool
+	// TrustedKeys replaces the embedded ed25519 update keys (tests). Empty means embedded.
+	TrustedKeys []ed25519.PublicKey
+	// StagingRoot replaces <UserCacheDir>/fabrik/updates (tests).
+	StagingRoot string
+	// Getenv replaces os.Getenv (tests, e.g. to fake APPIMAGE).
+	Getenv func(string) string
+	// Executable replaces os.Executable (tests).
+	Executable func() (string, error)
+	// Spawn starts a detached process (tests must not spawn real processes).
+	// rawCmdLine is the exact Windows command line; it is empty elsewhere.
+	// Nil means the platform default.
+	Spawn func(name string, args []string, rawCmdLine string) error
+	// UpdateCLI brings the GUI-managed CLI to exactly version, verified by
+	// sha256 from the signed manifest. Apply requires it to be set.
+	UpdateCLI func(ctx context.Context, version, sha256 string) (CLIUpdate, error)
+}
+
+// CLIUpdate reports the outcome of the CLI step of an app update.
+type CLIUpdate struct {
+	// Managed is true when the CLI is the GUI-managed binary and was updated.
+	Managed bool
+	// Path is the CLI binary that was found, for user-facing notices. May be empty.
+	Path string
+}
+
+// platform returns the effective GOOS and GOARCH.
+func (o Options) platform() (string, string) {
+	goos, goarch := o.GOOS, o.GOARCH
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	return goos, goarch
+}
+
+func (o Options) getenv(key string) string {
+	if o.Getenv != nil {
+		return o.Getenv(key)
+	}
+	return os.Getenv(key)
+}
+
+// trustedKeys returns the explicit test keys, or the keys embedded in the build.
+func (o Options) trustedKeys() ([]ed25519.PublicKey, error) {
+	if len(o.TrustedKeys) > 0 {
+		return o.TrustedKeys, nil
+	}
+	return embeddedKeys()
 }
 
 type cacheEntry struct {
 	status    AppUpdateStatus
+	release   *canvasapi.FabrikRelease
 	expiresAt time.Time
 	key       string
 }
@@ -80,19 +139,20 @@ func Check(ctx context.Context, currentVersion string, force bool) AppUpdateStat
 
 // CheckWithOptions performs Check using injectable test seams.
 func CheckWithOptions(ctx context.Context, currentVersion string, force bool, opts Options) AppUpdateStatus {
+	st, _ := checkWithRelease(ctx, currentVersion, force, opts)
+	return st
+}
+
+// checkWithRelease is CheckWithOptions that also returns the fetched release
+// (nil in fake mode or on failure). The Updater needs the asset list to fetch
+// the signed manifest.
+func checkWithRelease(ctx context.Context, currentVersion string, force bool, opts Options) (AppUpdateStatus, *canvasapi.FabrikRelease) {
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	now := nowFn()
-	goos := opts.GOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	goarch := opts.GOARCH
-	if goarch == "" {
-		goarch = runtime.GOARCH
-	}
+	goos, goarch := opts.platform()
 
 	rawCur := strings.TrimSpace(currentVersion)
 	cur := strings.TrimPrefix(rawCur, "v")
@@ -102,7 +162,7 @@ func CheckWithOptions(ctx context.Context, currentVersion string, force bool, op
 	}
 
 	// Fake mode for frontend development without network.
-	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
+	if opts.getenv("FABRIK_CANVAS_FAKE") == "1" {
 		fakeCur := curDisplay
 		if fakeCur == "" || fakeCur == "dev" {
 			fakeCur = "3.1.0"
@@ -122,7 +182,8 @@ func CheckWithOptions(ctx context.Context, currentVersion string, force bool, op
 			DownloadURL:     downloadURL,
 			AssetName:       asset,
 			CheckedAt:       now.UTC().Format(time.RFC3339),
-		}
+			CanSelfUpdate:   true,
+		}, nil
 	}
 
 	apiBase := opts.APIBase
@@ -132,7 +193,7 @@ func CheckWithOptions(ctx context.Context, currentVersion string, force bool, op
 		c := cached
 		cacheMu.Unlock()
 		if c != nil && c.key == key && now.Before(c.expiresAt) {
-			return c.status
+			return c.status, c.release
 		}
 	}
 
@@ -150,7 +211,7 @@ func CheckWithOptions(ctx context.Context, currentVersion string, force bool, op
 			CurrentVersion: curDisplay,
 			CheckedAt:      now.UTC().Format(time.RFC3339),
 			Error:          err.Error(),
-		}
+		}, nil
 	}
 
 	latest := strings.TrimPrefix(strings.TrimSpace(rel.Tag), "v")
@@ -184,9 +245,9 @@ func CheckWithOptions(ctx context.Context, currentVersion string, force bool, op
 
 	// Cache only successful checks so transient offline failures retry cleanly.
 	cacheMu.Lock()
-	cached = &cacheEntry{status: st, expiresAt: now.Add(CacheTTL), key: key}
+	cached = &cacheEntry{status: st, release: &rel, expiresAt: now.Add(CacheTTL), key: key}
 	cacheMu.Unlock()
-	return st
+	return st, &rel
 }
 
 // platformAsset returns the exact GUI release filename for goos/goarch,

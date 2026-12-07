@@ -5,7 +5,13 @@ import { PROVIDERS, useSettingsConfigStore } from '../features/settings/settings
 import { api } from '../lib/api';
 import { createAsyncDecisionPreset } from '../lib/decision-machine';
 import type { CanvasProviderVersion } from '../types/canvas';
-import type { AppUpdateStatus, CLIStatus } from '../types/workspace';
+import { onAppUpdateProgress } from '../lib/api/app-update-api';
+import type {
+  AppUpdatePhase,
+  AppUpdateProgress,
+  AppUpdateStatus,
+  CLIStatus,
+} from '../types/workspace';
 import { useCliStatusStore } from './cli-status-store';
 
 export type UpdateSeverity = 'ok' | 'warning' | 'danger';
@@ -111,6 +117,76 @@ function isBusyStatus(status: string): boolean {
   return status === 'loading' || status === 'revalidating';
 }
 
+export const APP_UPDATE_DISMISSED_VERSION_KEY = 'fabrik.app-update.dismissed-version.v1';
+export const APP_UPDATE_AUTO_CHECK_KEY = 'fabrik.app-update.auto-check.v1';
+export const APP_UPDATE_FIRST_CHECK_DELAY_MS = 10_000;
+export const APP_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+const IDLE_PROGRESS: AppUpdateProgress = {
+  phase: 'idle',
+  percent: 0,
+  bytes_done: 0,
+  bytes_total: 0,
+};
+
+/** Returns the error message, or null when the restore started. */
+async function restorePrevious(): Promise<string | null> {
+  const res = await api.restorePreviousAppVersion();
+  return res.isErr() ? res.error.message : null;
+}
+
+function readStorage(key: string): string | null {
+  if (typeof localStorage === 'undefined') {
+    return null;
+  }
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function removeStorage(key: string): void {
+  if (typeof localStorage === 'undefined') {
+    return;
+  }
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* storage disabled: nothing persisted to clear */
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  if (typeof localStorage === 'undefined') {
+    return;
+  }
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* storage full or disabled: the choice lasts for this session only */
+  }
+}
+
+/**
+ * Install is offered only when the release is newer, the install can self-update, and the
+ * backend has not reported the install as unsupported (dev build, .deb, no signing key).
+ */
+export function canInstallAppUpdate(app: AppUpdateStatus | null, phase: AppUpdatePhase): boolean {
+  return app?.update_available === true && app.can_self_update === true && phase !== 'unsupported';
+}
+
+/** The banner shows for a newer release unless the user dismissed exactly that version. */
+export function shouldShowAppUpdateBanner(
+  app: AppUpdateStatus | null,
+  dismissedVersion: string | null,
+): boolean {
+  if (app?.update_available !== true || app.latest_version === undefined) {
+    return false;
+  }
+  return app.latest_version !== dismissedVersion;
+}
+
 export interface AppUpdatesStore {
   readonly appUpdate: () => AppUpdateStatus | null;
   readonly appChecking: () => boolean;
@@ -120,6 +196,22 @@ export interface AppUpdatesStore {
   readonly totalUpdateCount: () => number;
   readonly checkAppUpdate: (force?: boolean) => Promise<AppUpdateStatus | null>;
   readonly checkAll: (force?: boolean) => Promise<UpdatesSummary>;
+  /** Backend self-update state, kept current by the "app-update:progress" event. */
+  readonly appUpdateProgress: () => AppUpdateProgress;
+  readonly dismissedVersion: () => string | null;
+  readonly dismissBanner: (version: string) => void;
+  readonly autoCheckEnabled: () => boolean;
+  readonly setAutoCheckEnabled: (enabled: boolean) => void;
+  /** Starts the 10 s delayed check and the 6 h cycle. Returns a stop function; safe to call twice. */
+  readonly startAutoCheck: () => () => void;
+  readonly startDownload: () => Promise<string | null>;
+  readonly install: () => Promise<string | null>;
+  readonly installDialogOpen: () => boolean;
+  readonly openInstallDialog: () => void;
+  readonly closeInstallDialog: () => void;
+  readonly canRestorePrevious: () => boolean;
+  readonly refreshRestorePrevious: () => Promise<void>;
+  readonly restorePrevious: () => Promise<string | null>;
 }
 
 type AppUpdatesStoreInternal = AppUpdatesStore & {
@@ -240,6 +332,101 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
     return checkMachine.context().data;
   };
 
+  const [progress, setProgress] = createSignal<AppUpdateProgress>(IDLE_PROGRESS);
+  const [dismissedVersion, setDismissedVersionSignal] = createSignal<string | null>(
+    readStorage(APP_UPDATE_DISMISSED_VERSION_KEY),
+  );
+  const [autoCheckEnabled, setAutoCheckSignal] = createSignal<boolean>(
+    readStorage(APP_UPDATE_AUTO_CHECK_KEY) !== '0',
+  );
+  const [installDialogOpen, setInstallDialogOpen] = createSignal(false);
+  const [canRestorePrevious, setCanRestorePrevious] = createSignal(false);
+  // Subscribed once for the lifetime of the singleton store.
+  onAppUpdateProgress((next) => {
+    setProgress(next);
+  });
+
+  const refreshAppUpdateState = async (): Promise<void> => {
+    const res = await api.getAppUpdateState();
+    if (res.isOk()) {
+      setProgress(res.value);
+    }
+  };
+
+  const startDownload = async (): Promise<string | null> => {
+    const res = await api.downloadAppUpdate();
+    if (res.isErr()) {
+      setProgress((prev) => ({ ...prev, phase: 'error', error: res.error.message }));
+      return res.error.message;
+    }
+    return null;
+  };
+
+  const install = async (): Promise<string | null> => {
+    const res = await api.installAppUpdate();
+    if (res.isErr()) {
+      setProgress((prev) => ({ ...prev, phase: 'error', error: res.error.message }));
+      return res.error.message;
+    }
+    return null;
+  };
+
+  const openInstallDialog = (): void => {
+    setInstallDialogOpen(true);
+    void refreshAppUpdateState().then(() => {
+      const phase = progress().phase;
+      if (phase === 'idle' || phase === 'available') {
+        void startDownload();
+      }
+    });
+  };
+
+  const refreshRestorePrevious = async (): Promise<void> => {
+    const res = await api.canRestorePreviousAppVersion();
+    setCanRestorePrevious(res.isOk() && res.value);
+  };
+
+  const dismissBanner = (version: string): void => {
+    setDismissedVersionSignal(version);
+    writeStorage(APP_UPDATE_DISMISSED_VERSION_KEY, version);
+  };
+
+  const setAutoCheckEnabled = (enabled: boolean): void => {
+    setAutoCheckSignal(enabled);
+    writeStorage(APP_UPDATE_AUTO_CHECK_KEY, enabled ? '1' : '0');
+  };
+
+  let autoCheckTimeout: ReturnType<typeof setTimeout> | undefined;
+  let autoCheckInterval: ReturnType<typeof setInterval> | undefined;
+  let autoCheckRunning = false;
+
+  const stopAutoCheck = (): void => {
+    clearTimeout(autoCheckTimeout);
+    clearInterval(autoCheckInterval);
+    autoCheckTimeout = undefined;
+    autoCheckInterval = undefined;
+    autoCheckRunning = false;
+  };
+
+  const runAutoCheck = (): void => {
+    if (autoCheckEnabled()) {
+      void checkAppUpdate(false);
+    }
+  };
+
+  const startAutoCheck = (): (() => void) => {
+    if (!autoCheckRunning) {
+      autoCheckRunning = true;
+      void refreshAppUpdateState();
+      autoCheckTimeout = setTimeout(() => {
+        autoCheckTimeout = undefined;
+        runAutoCheck();
+        autoCheckInterval = setInterval(runAutoCheck, APP_UPDATE_CHECK_INTERVAL_MS);
+      }, APP_UPDATE_FIRST_CHECK_DELAY_MS);
+    }
+    return stopAutoCheck;
+  };
+
   const checkAll = async (force = false): Promise<UpdatesSummary> => {
     const cliStore = useCliStatusStore();
     const providerVersionsStore = useProviderVersionsStore();
@@ -263,9 +450,30 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
     totalUpdateCount: () => buildSummary().totalCount,
     checkAppUpdate,
     checkAll,
+    appUpdateProgress: progress,
+    dismissedVersion,
+    dismissBanner,
+    autoCheckEnabled,
+    setAutoCheckEnabled,
+    startAutoCheck,
+    startDownload,
+    install,
+    installDialogOpen,
+    openInstallDialog,
+    closeInstallDialog: () => {
+      setInstallDialogOpen(false);
+    },
+    canRestorePrevious,
+    refreshRestorePrevious,
+    restorePrevious,
     resetForTest: () => {
       checkMachine.send({ type: 'RESET' });
       setStatusOverride(null);
+      setProgress(IDLE_PROGRESS);
+      setDismissedVersionSignal(null);
+      removeStorage(APP_UPDATE_DISMISSED_VERSION_KEY);
+      setInstallDialogOpen(false);
+      setCanRestorePrevious(false);
     },
     setForTest: (status) => {
       setStatusOverride(status);

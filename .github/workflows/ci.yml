@@ -183,5 +183,5 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          go build -tags headless -o /dev/null .
+          go build -tags headless -trimpath -buildvcs=false -ldflags="-s -w" -o /dev/null .
           go test -tags headless -run TestServerCLI .

@@ -9,6 +9,7 @@
 package selfupdate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -71,6 +72,9 @@ type Config struct {
 	Yes               bool
 	DryRun            bool
 	AllowFreshInstall bool // allow installing when Deps.ExecPath does not exist yet
+	// ExpectedSHA256 optionally pins the binary's sha256 (hex, case-insensitive) on top of
+	// the release .sha256 file. Callers that hold a signed manifest pass its hash here.
+	ExpectedSHA256 string
 }
 
 // Deps are injectable seams.
@@ -415,6 +419,11 @@ func Update(ctx context.Context, cfg Config, d Deps) error {
 	if verifyErr := verify(bin, sum); verifyErr != nil {
 		return verifyErr
 	}
+	if cfg.ExpectedSHA256 != "" {
+		if pinErr := verifyPinnedSHA256(bin, cfg.ExpectedSHA256); pinErr != nil {
+			return pinErr
+		}
+	}
 	if cfg.AllowFreshInstall {
 		if _, statErr := os.Stat(d.ExecPath); errors.Is(statErr, os.ErrNotExist) {
 			if freshErr := installFresh(d.ExecPath, bin); freshErr != nil {
@@ -544,6 +553,24 @@ func (d *Deps) fetch(ctx context.Context, url string) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// verifyPinnedSHA256 checks bin against an explicitly expected hex digest.
+func verifyPinnedSHA256(bin, expectedHex string) error {
+	want, err := hex.DecodeString(strings.TrimSpace(expectedHex))
+	if err != nil || len(want) != sha256.Size {
+		return fmt.Errorf("malformed pinned sha256 %q", expectedHex)
+	}
+	//nolint:gosec // G304: binary file from our own temp download
+	raw, err := os.ReadFile(filepath.Clean(bin))
+	if err != nil {
+		return err
+	}
+	got := sha256.Sum256(raw)
+	if !bytes.Equal(got[:], want) {
+		return fmt.Errorf("pinned sha256 mismatch, refusing to update")
+	}
+	return nil
 }
 
 // verify checks the sha256sum file ("<hex>  <filename>") against bin.

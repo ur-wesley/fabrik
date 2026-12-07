@@ -19,8 +19,13 @@
 # Version is stamped from package.json via ldflags.
 #
 # GUI targets: Windows (win32-amd64): NSIS installer (.exe)
-#              macOS (darwin-arm64): .dmg
+#              macOS (darwin-arm64): .dmg (first install) + .app.tar.gz (in-app update payload)
 #              Linux (linux-amd64): .AppImage + .deb
+#
+# Update manifest: the release job signs gui-update.json with the ed25519 key in the
+# FABRIK_UPDATE_SIGNING_KEY secret (gui-update.json.sig) and verifies it against the
+# public keys committed in gui/internal/appupdate/update-pubkeys.txt. The release fails
+# closed if the secret, the pubkey, or any platform asset is missing.
 #
 # Install options after release:
 #   npm i -g @ur-wesley/fabrik        # npm
@@ -240,6 +245,9 @@ jobs:
           mkdir -p ../dist
           wails3 task darwin:package:dmg ARCH=arm64
           cp bin/fabrik-gui.dmg ../dist/fabrik-gui-darwin-arm64.dmg
+          # The .app bundle is named after APP_NAME (build/darwin/Taskfile.yml create:app:bundle).
+          test -d bin/fabrik-gui.app || { echo "bin/fabrik-gui.app not found"; exit 1; }
+          tar -czf ../dist/fabrik-gui-darwin-arm64.app.tar.gz -C bin fabrik-gui.app
 
       - name: build & package Linux GUI
         if: matrix.os_key == 'linux'
@@ -295,7 +303,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p ../dist
-          go build -tags headless -trimpath \
+          go build -tags headless -trimpath -buildvcs=false \
             -ldflags="-s -w -X main.AppVersion=${VERSION}" \
             -o "../dist/fabrik-server-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
@@ -354,6 +362,16 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.version.outputs.tag }}
     steps:
+      # Repo checkout lives in "src" so it never mixes with the downloaded artifacts in "dist".
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          path: src
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -367,6 +385,14 @@ jobs:
           xargs -a ../files.txt sha256sum > checksums.txt
           rm ../files.txt
           cat checksums.txt
+
+      - name: create signed update manifest
+        env:
+          FABRIK_UPDATE_SIGNING_KEY: ${{ secrets.FABRIK_UPDATE_SIGNING_KEY }}
+        run: node src/scripts/make-update-manifest.mjs --version "${{ needs.version.outputs.version }}" --dist dist --repo "${{ github.repository }}"
+
+      - name: verify update manifest
+        run: node src/scripts/make-update-manifest.mjs --verify --dist dist --pubkeys src/gui/internal/appupdate/update-pubkeys.txt
 
       - name: attest build provenance
         uses: actions/attest-build-provenance@v4

@@ -78,7 +78,7 @@ tasks:
   build:server:
     summary: Builds the headless fabrik-server binary (no Wails/GTK, CGO disabled)
     cmds:
-      - CGO_ENABLED=0 go build -tags headless -trimpath -ldflags="-s -w" -o bin/fabrik-server .
+      - CGO_ENABLED=0 go build -tags headless -trimpath -buildvcs=false -ldflags="-s -w" -o bin/fabrik-server .
 
   run:server:
     summary: Runs the application in server mode

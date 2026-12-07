@@ -43,6 +43,7 @@ const REMOTE_SERVICES: readonly string[] = [
   'ProjectConfigService',
   'SchedulerService',
   'SyncService',
+  'TeamService',
   'TerminalService',
   'WorkflowService',
   'WorkspaceService',
