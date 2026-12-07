@@ -32,6 +32,14 @@ func (s *GitService) DiscardFile(repoPath, filePath string) error {
 	return s.svc.DiscardFileContext(s.ctx, repoPath, filePath)
 }
 
+func (s *GitService) DiscardEntry(repoPath, filePath, origPath string) error {
+	return s.svc.DiscardEntryContext(s.ctx, repoPath, filePath, origPath)
+}
+
+func (s *GitService) DiscardAll(repoPath string, includeUntracked bool) error {
+	return s.svc.DiscardAllContext(s.ctx, repoPath, includeUntracked)
+}
+
 func (s *GitService) ApplyPatch(repoPath, patch string, cached, reverse bool) error {
 	return s.svc.ApplyPatchContext(s.ctx, repoPath, patch, cached, reverse)
 }

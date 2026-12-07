@@ -80,6 +80,103 @@ func (s *Service) DiscardFileContext(ctx context.Context, repoPath, filePath str
 	return err
 }
 
+// DiscardEntry discards all changes for one entry (index and working tree).
+func (s *Service) DiscardEntry(repoPath, filePath, origPath string) error {
+	return s.DiscardEntryContext(context.Background(), repoPath, filePath, origPath)
+}
+
+// DiscardEntryContext discards all changes for one entry while honoring ctx.
+func (s *Service) DiscardEntryContext(ctx context.Context, repoPath, filePath, origPath string) error {
+	abs, slash, err := resolveSlashRel(repoPath, filePath)
+	if err != nil {
+		return err
+	}
+	var origSlash string
+	if origPath != "" {
+		if _, origSlash, err = resolveSlashRel(repoPath, origPath); err != nil {
+			return err
+		}
+	}
+	ctx = normContext(ctx)
+	if !gitHasHead(ctx, repoPath) {
+		_, _ = runGitAllowExit(ctx, repoPath, "rm", "-f", "--cached", "--ignore-unmatch", "--", slash)
+		if rmErr := os.Remove(abs); rmErr != nil && !os.IsNotExist(rmErr) {
+			return rmErr
+		}
+		return nil
+	}
+	if _, inHead := runGitAllowExit(ctx, repoPath, "cat-file", "-e", "HEAD:"+slash); inHead {
+		_, err = runGit(ctx, repoPath, "checkout", "HEAD", "--", slash)
+		if err != nil {
+			return err
+		}
+	} else {
+		if _, tracked := runGitAllowExit(ctx, repoPath, "ls-files", "--error-unmatch", "--", slash); tracked {
+			if _, err = runGit(ctx, repoPath, "rm", "-f", "--ignore-unmatch", "--", slash); err != nil {
+				return err
+			}
+		}
+		if rmErr := os.Remove(abs); rmErr != nil && !os.IsNotExist(rmErr) {
+			return rmErr
+		}
+	}
+	if origPath != "" && origPath != filePath && origSlash != "" {
+		if _, inHead := runGitAllowExit(ctx, repoPath, "cat-file", "-e", "HEAD:"+origSlash); inHead {
+			_, err = runGit(ctx, repoPath, "checkout", "HEAD", "--", origSlash)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// DiscardAll discards all changes in the repo.
+func (s *Service) DiscardAll(repoPath string, includeUntracked bool) error {
+	return s.DiscardAllContext(context.Background(), repoPath, includeUntracked)
+}
+
+// DiscardAllContext discards all changes while honoring ctx.
+func (s *Service) DiscardAllContext(ctx context.Context, repoPath string, includeUntracked bool) error {
+	repo, err := validateGitRepo(repoPath)
+	if err != nil {
+		return err
+	}
+	ctx = normContext(ctx)
+	if gitHasHead(ctx, repo) {
+		if _, err = runGit(ctx, repo, "reset", "--hard", "HEAD"); err != nil {
+			return err
+		}
+		if includeUntracked {
+			_, err = runGit(ctx, repo, "clean", "-fd")
+			return err
+		}
+		return nil
+	}
+	// Unborn repo: no HEAD to reset to. Clear the index and drop staged files.
+	var staged []string
+	if out, ok := runGitAllowExit(ctx, repo, "diff", "--cached", "--name-only", "-z"); ok {
+		for _, p := range strings.Split(out, "\x00") {
+			if p != "" {
+				staged = append(staged, p)
+			}
+		}
+	}
+	if _, err = runGit(ctx, repo, "read-tree", "--empty"); err != nil {
+		return err
+	}
+	if includeUntracked {
+		for _, p := range staged {
+			if absPath, resolveErr := repopath.Resolve(repo, p); resolveErr == nil {
+				_ = os.Remove(absPath)
+			}
+		}
+		_, err = runGit(ctx, repo, "clean", "-fd")
+		return err
+	}
+	return nil
+}
+
 // ApplyPatch applies or reverses a unified patch against the index or working tree.
 func (s *Service) ApplyPatch(repoPath, patch string, cached, reverse bool) error {
 	return s.ApplyPatchContext(context.Background(), repoPath, patch, cached, reverse)

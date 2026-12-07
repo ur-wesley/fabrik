@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"strings"
+	"sync"
+
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
@@ -71,6 +75,13 @@ type CanvasOutcomeReadyEvent struct {
 // SchedulerService exposes the Loop Factory CRUD, dual queue scheduler, triage, rollup, improve, and Gantt RPCs.
 type SchedulerService struct {
 	emit events.Emitter
+
+	// continuation wakes origin chat threads when a dispatched run finishes.
+	// Set by coreServices wiring; nil disables the wake (passive summaries
+	// only). notifiedRuns dedupes one wake per run_id.
+	continuation *canvasapi.ChatContinuationService
+	runMu        sync.Mutex
+	notifiedRuns map[string]bool
 }
 
 func queueJobIDs(job CanvasQueueJob) (thoughtID, issueID string) {
@@ -166,6 +177,88 @@ func (s *SchedulerService) emitEvent(ev CanvasSchedulerEvent) {
 		TokensIn:         ev.TokensIn,
 		TokensOut:        ev.TokensOut,
 	})
+	s.maybeNotifyRunFinished(ev.BoardID, ev.Job)
+}
+
+// maybeNotifyRunFinished wakes the origin chat thread once its dispatched run
+// reaches a terminal state on every job. Jobs without origin_session_id (headless
+// CLI) are ignored. Deduped per run_id so multi-job runs notify exactly once;
+// the continuation's own dedupe_key makes redelivery idempotent regardless.
+func (s *SchedulerService) maybeNotifyRunFinished(boardID string, job CanvasQueueJob) {
+	runID := strings.TrimSpace(job.RunID)
+	origin := strings.TrimSpace(job.OriginSessionID)
+	if runID == "" || origin == "" || s.continuation == nil {
+		return
+	}
+	switch strings.TrimSpace(job.Status) {
+	case canvasapi.QueueStatusDone, canvasapi.QueueStatusFailed, canvasapi.QueueStatusCancelled:
+	default:
+		return
+	}
+	s.runMu.Lock()
+	if s.notifiedRuns == nil {
+		s.notifiedRuns = map[string]bool{}
+	}
+	if s.notifiedRuns[runID] {
+		s.runMu.Unlock()
+		return
+	}
+	s.runMu.Unlock()
+
+	jobs, err := canvasapi.ListQueueJobs(boardID)
+	if err != nil {
+		return
+	}
+	var runJobs []CanvasQueueJob
+	for _, j := range jobs {
+		if strings.TrimSpace(j.RunID) == runID {
+			runJobs = append(runJobs, j)
+		}
+	}
+	if len(runJobs) == 0 {
+		return
+	}
+	summary := canvasapi.BuildRunSummary{RunID: runID}
+	terminal := 0
+	for _, j := range runJobs {
+		switch strings.TrimSpace(j.Status) {
+		case canvasapi.QueueStatusDone:
+			summary.JobsDone++
+			terminal++
+		case canvasapi.QueueStatusFailed:
+			summary.JobsFailed++
+			terminal++
+			if summary.ErrorText == "" {
+				summary.ErrorText = strings.TrimSpace(j.ErrorText)
+			}
+			if summary.Title == "" {
+				summary.Title = strings.TrimSpace(j.Title)
+			}
+		case canvasapi.QueueStatusCancelled:
+			terminal++
+		}
+	}
+	summary.JobsTotal = len(runJobs)
+	if terminal < len(runJobs) {
+		return // run still in flight: a later terminal event retries.
+	}
+	switch {
+	case summary.JobsFailed > 0:
+		summary.Status = "failed"
+	case summary.JobsDone == len(runJobs):
+		summary.Status = "done"
+	default:
+		summary.Status = "cancelled"
+	}
+	s.runMu.Lock()
+	if s.notifiedRuns[runID] {
+		s.runMu.Unlock()
+		return
+	}
+	s.notifiedRuns[runID] = true
+	cont := s.continuation
+	s.runMu.Unlock()
+	_ = cont.OnRunFinished(context.Background(), boardID, origin, runID, summary)
 }
 
 func (s *SchedulerService) Rollup(
@@ -383,4 +476,19 @@ func (s *SchedulerService) FeatureGantt(boardID, rootThoughtID string) (*CanvasF
 	snap.Dependencies = nonNilSlice(snap.Dependencies)
 	snap.Runs = nonNilSlice(snap.Runs)
 	return &snap, nil
+}
+
+// ListNextAlerts returns non-retryable failed runs + squad escalations for the Next inbox.
+func (s *SchedulerService) ListNextAlerts(repo string) ([]canvasapi.NextAlert, error) {
+	return sliceResult(canvasapi.ListNextAlerts(context.Background(), repo))
+}
+
+// SnoozeTriageItem snoozes a Next inbox item until snoozedUntil (RFC3339).
+func (s *SchedulerService) SnoozeTriageItem(repo, itemKey, snoozedUntil string) error {
+	return canvasapi.SnoozeTriageItem(context.Background(), itemKey, snoozedUntil)
+}
+
+// UnsnoozeTriageItem clears a snooze.
+func (s *SchedulerService) UnsnoozeTriageItem(repo, itemKey string) error {
+	return canvasapi.UnsnoozeTriageItem(context.Background(), itemKey)
 }

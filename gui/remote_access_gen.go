@@ -79,34 +79,49 @@
 //   ChatService.ActiveTurn | view | resource | chat_session#0
 //   ChatService.Archive | chat | resource | chat_session#0
 //   ChatService.Cancel | chat | resource | chat_session#0
+//   ChatService.CancelDelegate | chat | resource | board#0
+//   ChatService.CheckProviderAuth | view | global | -
 //   ChatService.CheckProviderVersions | view | global | -
 //   ChatService.Close | chat | resource | chat_session#0
+//   ChatService.CloseProviderAuthSession | machine_setup | global | -
 //   ChatService.Compact | chat | resource | chat_session#0
+//   ChatService.CreateWorktree | edit | resource | board#0, chat_session#1
 //   ChatService.EditQueued | chat | resource | chat_session#0
 //   ChatService.Enqueue | chat | resource | chat_session#0
 //   ChatService.FlowEvaluateGate | chat | resource | board#0.board_id, thought#0.root_id
 //   ChatService.Fork | chat | resource | chat_session#0
 //   ChatService.GenerateTitle | chat | resource | chat_session#0
+//   ChatService.GetDelegate | view | resource | board#0
 //   ChatService.GetFlow | view | resource | chat_session#0
 //   ChatService.GetSession | view | resource | chat_session#0
 //   ChatService.GetSessionTools | view | resource | chat_session#0, path#1?
+//   ChatService.GetWorktreeStatus | view | resource | board#0, chat_session#1
 //   ChatService.History | view | resource | chat_session#0
 //   ChatService.InstallOrUpdateProvider | machine_setup | global | -
 //   ChatService.Interrupt | chat | resource | chat_session#0
 //   ChatService.ListActiveSessions | view | filtered | -
 //   ChatService.ListArtifacts | view | resource | chat_session#0
+//   ChatService.ListDelegates | view | resource | board#0, chat_session#1
+//   ChatService.ListForwardedPrompts | view | resource | board#0, chat_session#1
 //   ChatService.ListModels | view | global | -
 //   ChatService.ListQueue | view | resource | chat_session#0
 //   ChatService.ListSessions | view | resource | board#0
+//   ChatService.LogoutProvider | machine_setup | global | -
+//   ChatService.QuotaHistory | view | global | -
 //   ChatService.ReadArtifact | view | resource | chat_session#0
 //   ChatService.ReadArtifactBinary | view | resource | chat_session#0
+//   ChatService.ReadDelegateTranscript | view | resource | board#0
 //   ChatService.RecheckSessionMCP | chat | resource | chat_session#0, path#1?
 //   ChatService.RecommendQuestion | chat | resource | chat_session#0
 //   ChatService.RejectQuestion | chat | resource | chat_session#0
 //   ChatService.RemoveQueued | chat | resource | chat_session#0
+//   ChatService.RemoveWorktree | edit | resource | board#0, chat_session#1
 //   ChatService.Rename | chat | resource | chat_session#0
+//   ChatService.ReplyForwardedPermission | chat | resource | board#0, chat_session#1
+//   ChatService.ReplyForwardedQuestion | chat | resource | board#0, chat_session#1
 //   ChatService.ReplyPermission | chat | resource | chat_session#0
 //   ChatService.ReplyQuestion | chat | resource | chat_session#0
+//   ChatService.ResizeProviderAuthSession | machine_setup | global | -
 //   ChatService.ResumeQueue | chat | resource | chat_session#0
 //   ChatService.Rewind | edit | resource | chat_session#0
 //   ChatService.Send | chat | resource | chat_session#0
@@ -114,19 +129,30 @@
 //   ChatService.SendStreamWithAttachments | chat | resource | chat_session#0
 //   ChatService.SetAccessMode | chat | resource | chat_session#0
 //   ChatService.SetAgent | chat | resource | chat_session#0
+//   ChatService.SetAutoContinue | chat | resource | board#0, chat_session#1
 //   ChatService.SetFlow | chat | resource | chat_session#0
 //   ChatService.SetProvider | chat | resource | chat_session#0
 //   ChatService.SetScope | chat | resource | chat_session#0
 //   ChatService.SetSessionTools | chat | resource | chat_session#0, path#1?
 //   ChatService.SetThinking | chat | resource | chat_session#0
+//   ChatService.ShipCapabilities | view | resource | board#0, chat_session#1
+//   ChatService.ShipCommit | git_write | resource | board#0, chat_session#1
+//   ChatService.ShipCreatePR | git_write | resource | board#0, chat_session#1
+//   ChatService.ShipMergeWorktree | git_write | resource | board#0, chat_session#1
+//   ChatService.ShipPush | git_write | resource | board#0, chat_session#1
 //   ChatService.Start | chat | resource | board#0
+//   ChatService.StartDelegate | chat | resource | board#0.board_id, chat_session#0.parent_session_id
+//   ChatService.StartProviderAuthSession | machine_setup | global | -
 //   ChatService.StartWithOptions | chat | resource | board#0
 //   ChatService.StartWithToolsOptions | chat | resource | board#0
 //   ChatService.Steer | chat | resource | chat_session#0
 //   ChatService.TurnChanges | view | resource | chat_session#0
 //   ChatService.UndoTurn | edit | resource | chat_session#0
 //   ChatService.UpdateAllProviders | machine_setup | global | -
+//   ChatService.UsageAndErrorAnalytics | view | resource | path#0
+//   ChatService.UsageInsights | view | global | -
 //   ChatService.Warmup | chat | resource | board#0
+//   ChatService.WriteProviderAuthSession | machine_setup | global | -
 //   FilesService.ExistingRepoFiles | view | resource | path#0
 //   FilesService.PreviewRepoFile | view | resource | path#0
 //   FilesService.ReadRepoBinaryFile | view | resource | path#0
@@ -135,6 +161,8 @@
 //   GitService.Commit | git_write | resource | path#0
 //   GitService.CreateBranch | git_write | resource | path#0
 //   GitService.DeleteBranch | git_write | resource | path#0
+//   GitService.DiscardAll | git_write | resource | path#0
+//   GitService.DiscardEntry | git_write | resource | path#0
 //   GitService.DiscardFile | git_write | resource | path#0
 //   GitService.Fetch | git_write | resource | path#0
 //   GitService.GenerateCommitMessage | git_write | resource | path#0
@@ -176,14 +204,29 @@
 //   HomeService.UndoChangeSet | edit | resource | change_set#0
 //   IssueService.AddComment | edit | resource | path#0
 //   IssueService.AddDependency | edit | resource | path#0
+//   IssueService.Assign | edit | resource | path#0
 //   IssueService.Claim | edit | resource | path#0
 //   IssueService.Close | edit | resource | path#0
 //   IssueService.Create | edit | resource | path#0
 //   IssueService.CreateTicket | edit | resource | path#0
+//   IssueService.CreateWakeup | edit | resource | path#0
+//   IssueService.DeleteWakeup | edit | resource | path#0
+//   IssueService.GetRunContextReceipt | view | resource | queue_job#0
 //   IssueService.List | view | resource | path#0
+//   IssueService.ListIssueRuns | view | resource | path#0
+//   IssueService.ListWakeupRuns | view | resource | path#0
+//   IssueService.ListWakeups | view | resource | path#0
+//   IssueService.OpenOrCreateIssueChat | edit | resource | path#0
+//   IssueService.PostComment | edit | resource | path#0
+//   IssueService.PreviewCommentTriggers | view | resource | path#0
 //   IssueService.Ready | edit | resource | path#0
+//   IssueService.RetryIssueRun | edit | resource | queue_job#0
 //   IssueService.Show | view | resource | path#0
+//   IssueService.SteerIssueRun | edit | resource | queue_job#0
+//   IssueService.ToggleWakeup | edit | resource | path#0
 //   IssueService.Transition | edit | resource | path#0
+//   IssueService.TriggerColumnHandoff | edit | resource | path#0
+//   IssueService.TriggerWakeupNow | edit | resource | path#0
 //   IssueService.Unclaim | edit | resource | path#0
 //   IssueService.Update | edit | resource | path#0
 //   MemoryService.Check | view | resource | path#0
@@ -223,6 +266,7 @@
 //   SchedulerService.ListDropItems | view | resource | project#0
 //   SchedulerService.ListDropItemsByBoard | view | resource | board#0
 //   SchedulerService.ListImproveItems | view | resource | board#0
+//   SchedulerService.ListNextAlerts | view | resource | path#0
 //   SchedulerService.ListOutcomes | view | resource | board#0
 //   SchedulerService.ListQueueJobs | view | resource | board#0
 //   SchedulerService.OpenIssueAsRoot | run | resource | board#0, path#1
@@ -235,8 +279,10 @@
 //   SchedulerService.RetryRun | run | resource | board#0
 //   SchedulerService.Rollup | run | resource | board#0, thought#1, thought#2, chat_session#4
 //   SchedulerService.ScanImprove | run | resource | board#0, path#1
+//   SchedulerService.SnoozeTriageItem | edit | resource | path#0
 //   SchedulerService.StartBoard | run | resource | board#0
 //   SchedulerService.Triage | run | resource | board#0
+//   SchedulerService.UnsnoozeTriageItem | edit | resource | path#0
 //   SchedulerService.UpdateDropItem | run | resource | drop_item#0
 //   SchedulerService.UpdateImproveItem | run | resource | improve_item#0
 //   SchedulerService.UpdateOutcome | run | resource | outcome#0
@@ -256,6 +302,47 @@
 //   SyncService.Push | git_write | resource | path#0
 //   SyncService.Status | view | resource | path#0
 //   SyncService.Sync | git_write | resource | path#0
+//   TeamService.AddSquadMember | edit | global | -
+//   TeamService.ArchiveAgent | edit | global | -
+//   TeamService.ArchiveQuickAction | edit | global | -
+//   TeamService.ArchiveSquad | edit | global | -
+//   TeamService.CreateAgent | edit | global | -
+//   TeamService.CreateQuickAction | edit | global | -
+//   TeamService.CreateSkill | edit | global | -
+//   TeamService.CreateSquad | edit | global | -
+//   TeamService.DeleteSkill | edit | global | -
+//   TeamService.DeleteSkillFile | edit | global | -
+//   TeamService.DraftAgentWithAI | view | global | -
+//   TeamService.DuplicateAgent | edit | global | -
+//   TeamService.GetAgent | view | global | -
+//   TeamService.GetSkill | view | global | -
+//   TeamService.GetSquad | view | global | -
+//   TeamService.ImportLocalSkillDir | edit | global | -
+//   TeamService.ImportSkillURL | edit | global | -
+//   TeamService.ListAgentSkills | view | global | -
+//   TeamService.ListAgentWorkloads | view | global | -
+//   TeamService.ListAgents | view | global | -
+//   TeamService.ListQuickActions | view | global | -
+//   TeamService.ListSkillAgents | view | global | -
+//   TeamService.ListSkillFiles | view | global | -
+//   TeamService.ListSkills | view | global | -
+//   TeamService.ListSquadActivity | view | global | -
+//   TeamService.ListSquadMembers | view | global | -
+//   TeamService.ListSquads | view | global | -
+//   TeamService.PreviewSquadBriefs | view | global | -
+//   TeamService.RefreshSkillFromSource | edit | global | -
+//   TeamService.RemoveSquadMember | edit | global | -
+//   TeamService.RestoreAgent | edit | global | -
+//   TeamService.RestoreQuickAction | edit | global | -
+//   TeamService.RunQuickAction | edit | global | -
+//   TeamService.ScanLocalRuntimeSkills | view | global | -
+//   TeamService.SetAgentSkillEnabled | edit | global | -
+//   TeamService.SetSquadLeader | edit | global | -
+//   TeamService.UpdateAgent | edit | global | -
+//   TeamService.UpdateQuickAction | edit | global | -
+//   TeamService.UpdateSkill | edit | global | -
+//   TeamService.UpdateSquad | edit | global | -
+//   TeamService.UpsertSkillFile | edit | global | -
 //   TerminalService.ActiveCounts | terminal | filtered | -
 //   TerminalService.Buffer | terminal | resource | terminal_session#0
 //   TerminalService.BufferSnapshot | terminal | resource | terminal_session#0
@@ -407,34 +494,49 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ActiveTurn":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Archive":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Cancel":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.CancelDelegate":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.CheckProviderAuth":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.CheckProviderVersions":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Close":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.CloseProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Compact":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.CreateWorktree":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.EditQueued":                {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Enqueue":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.FlowEvaluateGate":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},
 	"ChatService.Fork":                      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GenerateTitle":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.GetDelegate":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.GetFlow":                   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GetSession":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GetSessionTools":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
+	"ChatService.GetWorktreeStatus":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.History":                   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.InstallOrUpdateProvider":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Interrupt":                 {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListActiveSessions":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
 	"ChatService.ListArtifacts":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ListDelegates":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ListForwardedPrompts":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListModels":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ListQueue":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListSessions":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.LogoutProvider":            {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.QuotaHistory":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ReadArtifact":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReadArtifactBinary":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ReadDelegateTranscript":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.RecheckSessionMCP":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.RecommendQuestion":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RejectQuestion":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RemoveQueued":              {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.RemoveWorktree":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Rename":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ReplyForwardedPermission":  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ReplyForwardedQuestion":    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyPermission":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyQuestion":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ResizeProviderAuthSession": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ResumeQueue":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Rewind":                    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Send":                      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -442,19 +544,30 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.SendStreamWithAttachments": {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetAccessMode":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetAgent":                  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.SetAutoContinue":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetFlow":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetProvider":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetScope":                  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetSessionTools":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.SetThinking":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ShipCapabilities":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ShipCommit":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ShipCreatePR":              {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ShipMergeWorktree":         {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ShipPush":                  {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Start":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.StartDelegate":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResChatSession, Field: "parent_session_id"}}},
+	"ChatService.StartProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.StartWithOptions":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.StartWithToolsOptions":     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.Steer":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.TurnChanges":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UndoTurn":                  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UpdateAllProviders":        {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.UsageAndErrorAnalytics":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ChatService.UsageInsights":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Warmup":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.WriteProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"FilesService.ExistingRepoFiles":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"FilesService.PreviewRepoFile":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"FilesService.ReadRepoBinaryFile":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -463,6 +576,8 @@ var remoteAccess = remoteserver.AccessTable{
 	"GitService.Commit":                     {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.CreateBranch":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.DeleteBranch":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"GitService.DiscardAll":                 {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"GitService.DiscardEntry":               {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.DiscardFile":                {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.Fetch":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"GitService.GenerateCommitMessage":      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -504,14 +619,29 @@ var remoteAccess = remoteserver.AccessTable{
 	"HomeService.UndoChangeSet":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChangeSet}}},
 	"IssueService.AddComment":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.AddDependency":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.Assign":                   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Claim":                    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Close":                    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Create":                   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.CreateTicket":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.CreateWakeup":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.DeleteWakeup":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.GetRunContextReceipt":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 	"IssueService.List":                     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ListIssueRuns":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ListWakeupRuns":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ListWakeups":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.OpenOrCreateIssueChat":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.PostComment":              {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.PreviewCommentTriggers":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Ready":                    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.RetryIssueRun":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 	"IssueService.Show":                     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.SteerIssueRun":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
+	"IssueService.ToggleWakeup":             {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Transition":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.TriggerColumnHandoff":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.TriggerWakeupNow":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Unclaim":                  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.Update":                   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"MemoryService.Check":                   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -551,6 +681,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"SchedulerService.ListDropItems":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResProject}}},
 	"SchedulerService.ListDropItemsByBoard": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.ListImproveItems":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"SchedulerService.ListNextAlerts":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SchedulerService.ListOutcomes":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.ListQueueJobs":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.OpenIssueAsRoot":      {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResPath}}},
@@ -563,8 +694,10 @@ var remoteAccess = remoteserver.AccessTable{
 	"SchedulerService.RetryRun":             {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.Rollup":               {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResThought}, {Index: 2, Kind: remoteserver.ResThought}, {Index: 4, Kind: remoteserver.ResChatSession}}},
 	"SchedulerService.ScanImprove":          {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResPath}}},
+	"SchedulerService.SnoozeTriageItem":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SchedulerService.StartBoard":           {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"SchedulerService.Triage":               {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"SchedulerService.UnsnoozeTriageItem":   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SchedulerService.UpdateDropItem":       {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
 	"SchedulerService.UpdateImproveItem":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
 	"SchedulerService.UpdateOutcome":        {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
@@ -584,6 +717,47 @@ var remoteAccess = remoteserver.AccessTable{
 	"SyncService.Push":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SyncService.Status":                    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SyncService.Sync":                      {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"TeamService.AddSquadMember":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveAgent":              {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveQuickAction":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveSquad":              {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateAgent":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateQuickAction":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateSkill":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateSquad":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DeleteSkill":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DeleteSkillFile":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DraftAgentWithAI":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DuplicateAgent":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.GetAgent":                  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.GetSkill":                  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.GetSquad":                  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ImportLocalSkillDir":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ImportSkillURL":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListAgentSkills":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListAgentWorkloads":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListAgents":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListQuickActions":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSkillAgents":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSkillFiles":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSkills":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSquadActivity":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSquadMembers":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSquads":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.PreviewSquadBriefs":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RefreshSkillFromSource":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RemoveSquadMember":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RestoreAgent":              {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RestoreQuickAction":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RunQuickAction":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ScanLocalRuntimeSkills":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.SetAgentSkillEnabled":      {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.SetSquadLeader":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateAgent":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateQuickAction":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateSkill":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateSquad":               {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpsertSkillFile":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
 	"TerminalService.ActiveCounts":          {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
 	"TerminalService.Buffer":                {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},
 	"TerminalService.BufferSnapshot":        {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResTerminalSession}}},

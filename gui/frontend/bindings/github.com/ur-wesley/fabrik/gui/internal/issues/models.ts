@@ -8,6 +8,14 @@ export interface Comment {
     "author"?: string;
     "body": string;
     "created_at"?: string;
+    "id"?: string;
+    "issue_id"?: string;
+    "author_type"?: string;
+    "author_id"?: string;
+    "mentions"?: string[] | null;
+    "delivery_mode"?: string;
+    "steer_status"?: string;
+    "is_note"?: boolean;
 }
 
 /**
@@ -47,6 +55,7 @@ export interface Issue {
     "closed_at"?: string;
     "kind": string;
     "assignee"?: string;
+    "assignee_type"?: string;
     "parent_id"?: string;
     "started_at"?: string;
     "title": string;
@@ -57,6 +66,7 @@ export interface Issue {
     "acceptance_criteria"?: string;
     "labels"?: string[] | null;
     "priority": number;
+    "stage"?: number;
     "ready"?: boolean;
 }
 
@@ -66,6 +76,7 @@ export interface Issue {
 export interface IssueDetail {
     "closed_at"?: string;
     "assignee"?: string;
+    "assignee_type"?: string;
     "body"?: string;
     "description"?: string;
     "reporter"?: string;
@@ -88,6 +99,7 @@ export interface IssueDetail {
     "labels"?: string[] | null;
     "comments": Comment[] | null;
     "priority": number;
+    "stage"?: number;
     "dependency_count": number;
     "dependent_count": number;
     "comment_count": number;

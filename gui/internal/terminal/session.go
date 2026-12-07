@@ -20,6 +20,7 @@ type session struct {
 	cmd          *pty.Cmd
 	ring         *ringBuffer
 	procCommand  string
+	workDir      string
 	lastInputCmd string
 	inputLineBuf strings.Builder
 	oscCarry     []byte

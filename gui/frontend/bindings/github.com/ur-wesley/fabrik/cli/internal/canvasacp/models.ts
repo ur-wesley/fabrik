@@ -84,6 +84,11 @@ export interface PatchEvent {
     "duration_ms"?: number;
     "confirm"?: boolean;
     "board_dirty"?: boolean;
+
+    /**
+     * TS is the event time in unix milliseconds. Stamped by the chat drain loop when zero.
+     */
+    "ts"?: number;
 }
 
 /**
@@ -119,6 +124,24 @@ export interface PermissionRequest {
     "resources"?: string[] | null;
     "message"?: string;
     "save"?: string[] | null;
+}
+
+/**
+ * ProviderCapabilities describes what a provider backend can do natively.
+ * It is returned in ACPDiscovery so the UI can gate capability-driven controls
+ * (e.g. Ask mode, compact, resume) without hardcoding provider names.
+ */
+export interface ProviderCapabilities {
+    "queued_messages": boolean;
+    "active_steering": boolean;
+    "interrupt_turn": boolean;
+    "interactive_ask": boolean;
+    "interactive_questions": boolean;
+    "native_fork": boolean;
+    "compact": boolean;
+    "non_code_tool_boundary": boolean;
+    "strong_terminal_status": boolean;
+    "resume_session": boolean;
 }
 
 /**

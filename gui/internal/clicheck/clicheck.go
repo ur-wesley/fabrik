@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -266,17 +268,7 @@ func InstallOrUpdateWithOptions(
 			ExactVersion:      true,
 			Yes:               true,
 			AllowFreshInstall: true,
-		}, canvasapi.CLIUpdateDeps{
-			Out:          io.Writer(&logBuf),
-			APIBase:      o.APIBase,
-			DownloadBase: o.DownloadBase,
-			VerifyRun:    o.VerifyRun,
-			Client:       o.HTTPClient,
-			ExecPath:     target,
-			PlatformKey:  o.PlatformKey,
-			Current:      current,
-			OnPending:    func(note string) { pendingNote = note },
-		})
+		}, updateDeps(o, target, current, &logBuf, func(note string) { pendingNote = note }))
 	}
 
 	var fellBack bool
@@ -309,6 +301,101 @@ func InstallOrUpdateWithOptions(
 		warnings = append(warnings, pendingNote)
 	}
 	st.Warning = strings.Join(warnings, "; ")
+	return st, nil
+}
+
+// updateDeps builds the selfupdate seams shared by every managed CLI install.
+func updateDeps(o Options, target, current string, out io.Writer, onPending func(string)) canvasapi.CLIUpdateDeps {
+	return canvasapi.CLIUpdateDeps{
+		Out:          out,
+		APIBase:      o.APIBase,
+		DownloadBase: o.DownloadBase,
+		VerifyRun:    o.VerifyRun,
+		Client:       o.HTTPClient,
+		ExecPath:     target,
+		PlatformKey:  o.PlatformKey,
+		Current:      current,
+		OnPending:    onPending,
+	}
+}
+
+// ManagedCLI reports the CLI binary the GUI resolves and whether it is the
+// GUI-managed install (the binary InstallOrUpdate writes). Only a managed CLI is
+// updated by the app updater; env, custom, repo, PATH and npm CLIs are left alone.
+func ManagedCLI() (string, bool) {
+	opts := Options{}
+	o := opts.withDefaults()
+	resolved, _ := o.ResolveCandidate("")
+	if resolved == "" || o.ManagedPath == "" {
+		return resolved, false
+	}
+	return resolved, samePath(resolved, o.ManagedPath)
+}
+
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// InstallOrUpdateExact installs exactly tag (for example "v3.3.0") into the
+// GUI-managed CLI path, and verifies the binary against expectedSHA256 from the
+// signed update manifest. Unlike InstallOrUpdate it never falls back to another
+// release, and it fails unless the CLI reports exactly tag afterwards.
+func InstallOrUpdateExact(ctx context.Context, runner *clirunner.Runner, tag, expectedSHA256 string) (CLIStatus, error) {
+	return installOrUpdateExact(ctx, runner, tag, expectedSHA256, Options{})
+}
+
+func installOrUpdateExact(
+	ctx context.Context,
+	runner *clirunner.Runner,
+	tag, expectedSHA256 string,
+	opts Options,
+) (CLIStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	o := opts.withDefaults()
+	want := normSemver(tag)
+	if want == "" {
+		return CLIStatus{}, fmt.Errorf("invalid CLI version %q", tag)
+	}
+	target := o.ManagedPath
+	if target == "" {
+		return CLIStatus{}, errors.New("cannot determine managed CLI install path")
+	}
+
+	current := "0.0.0"
+	if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		if verOut, verErr := o.Probe(ctx, target, "version"); verErr == nil {
+			if parsed := ParseCLIVersion(verOut); parsed != "" {
+				current = parsed
+			}
+		}
+	}
+
+	var pendingNote string
+	var logBuf bytes.Buffer
+	err := updateCLI(ctx, canvasapi.CLIUpdateConfig{
+		WantVersion:    want,
+		ExactVersion:   true,
+		Yes:            true,
+		ExpectedSHA256: expectedSHA256,
+	}, updateDeps(o, target, current, &logBuf, func(note string) { pendingNote = note }))
+	if err != nil {
+		return CheckWithOptions(ctx, tag, o), err
+	}
+	if runner != nil {
+		runner.InvalidateCache()
+	}
+	st := CheckWithOptions(ctx, tag, o)
+	if pendingNote != "" {
+		return st, fmt.Errorf("CLI update to %s is waiting for a restart: %s", want, pendingNote)
+	}
+	if got := strings.TrimPrefix(want, "v"); st.CLIVersion != got {
+		return st, fmt.Errorf("CLI reports version %q after update, want %s", st.CLIVersion, got)
+	}
 	return st, nil
 }
 

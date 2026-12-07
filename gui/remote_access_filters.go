@@ -37,11 +37,17 @@ var remoteResultFilters = map[string]remoteserver.ResultFilter{
 var remoteGlobalEvents = map[string]bool{
 	// home-changed carries only namespace names, a refresh hint with no project in it.
 	"home-changed": true,
+	// provider-auth-output/state carry PTY output for a machine-wide login/logout
+	// session with no project in it.
+	"provider-auth-output": true,
+	"provider-auth-state":  true,
 	// rtk-status-changed is the machine-wide RTK install status, which CheckRTK already exposes to every view device.
 	"rtk-status-changed": true,
 	// remote-ports-changed is the machine-wide listening-port list; conn.deliverable already gates it on
 	// CapPortForward plus the PortForward ceiling.
 	remoteserver.RemotePortsChangedEvent: true,
+	// fabrik-team-updated carries only a collection kind (agents/squads/skills) with no project in it.
+	"fabrik-team-updated": true,
 }
 
 // remoteHostLocalPrefixes name events that belong to the host's own desktop: launcher, Quick Reach, share, GUI

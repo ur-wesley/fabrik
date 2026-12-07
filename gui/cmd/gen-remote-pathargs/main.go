@@ -38,6 +38,7 @@ var remoteServices = map[string]bool{
 	"ProjectConfigService": true,
 	"SchedulerService":     true,
 	"SyncService":          true,
+	"TeamService":          true,
 	"ServerInfoService":    true,
 	"TerminalService":      true,
 	"WorkflowService":      true,
@@ -125,6 +126,7 @@ var serviceCap = map[string]string{
 	"IssueService":     "CapEdit",
 	"MemoryService":    "CapEdit",
 	"SchedulerService": "CapRun",
+	"TeamService":        "CapEdit",
 	"TerminalService":  "CapTerminal",
 	"WorkflowService":  "CapRun",
 }

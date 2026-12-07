@@ -12,6 +12,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as canvasapi$0 from "../cli/canvasapi/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as issues$0 from "./internal/issues/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -24,6 +27,13 @@ export function AddComment(repo: string, id: string, body: string): $Cancellable
 
 export function AddDependency(repo: string, blocked: string, blocker: string, kind: string): $CancellablePromise<void> {
     return $Call.ByID(1274611368, repo, blocked, blocker, kind);
+}
+
+/**
+ * Assign sets assignee + assignee_type and emits assignment events.
+ */
+export function Assign(repo: string, id: string, assigneeType: string, assignee: string, by: string): $CancellablePromise<$models.Issue | null> {
+    return $Call.ByID(2110696483, repo, id, assigneeType, assignee, by);
 }
 
 export function Claim(repo: string, id: string, by: string, force: boolean): $CancellablePromise<void> {
@@ -42,20 +52,118 @@ export function CreateTicket(repo: string, $in: issues$0.CreateInput): $Cancella
     return $Call.ByID(2496874570, repo, $in);
 }
 
+/**
+ * CreateWakeup creates a wakeup rule.
+ */
+export function CreateWakeup(repo: string, id: string, kind: string, configJSON: string, instruction: string, agentID: string, squadID: string): $CancellablePromise<canvasapi$0.IssueWakeup | null> {
+    return $Call.ByID(1597602339, repo, id, kind, configJSON, instruction, agentID, squadID);
+}
+
+/**
+ * DeleteWakeup removes a wakeup rule.
+ */
+export function DeleteWakeup(repo: string, wakeupID: string): $CancellablePromise<void> {
+    return $Call.ByID(1586880392, repo, wakeupID);
+}
+
+/**
+ * GetRunContextReceipt fetches a run's context receipt.
+ */
+export function GetRunContextReceipt(jobID: string): $CancellablePromise<canvasapi$0.RunContextReceipt | null> {
+    return $Call.ByID(2879820046, jobID);
+}
+
 export function List(repo: string): $CancellablePromise<$models.Issue[] | null> {
     return $Call.ByID(3832617750, repo);
+}
+
+/**
+ * ListIssueRuns lists queue jobs for an issue.
+ */
+export function ListIssueRuns(repo: string, id: string): $CancellablePromise<$models.CanvasQueueJob[] | null> {
+    return $Call.ByID(1182293107, repo, id);
+}
+
+/**
+ * ListWakeupRuns lists firing history.
+ */
+export function ListWakeupRuns(repo: string, wakeupID: string): $CancellablePromise<canvasapi$0.IssueWakeupRun[] | null> {
+    return $Call.ByID(974766813, repo, wakeupID);
+}
+
+/**
+ * ListWakeups lists wakeup rules for an issue.
+ */
+export function ListWakeups(repo: string, id: string): $CancellablePromise<canvasapi$0.IssueWakeup[] | null> {
+    return $Call.ByID(4164754360, repo, id);
+}
+
+/**
+ * OpenOrCreateIssueChat returns a stable chat session anchor for an issue.
+ */
+export function OpenOrCreateIssueChat(repo: string, issueID: string, assignee: string): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(34673416, repo, issueID, assignee);
+}
+
+/**
+ * PostComment posts a threaded comment with @mention metadata.
+ */
+export function PostComment(repo: string, id: string, body: string, isNote: boolean, authorType: string, authorID: string, authorName: string): $CancellablePromise<$models.Comment | null> {
+    return $Call.ByID(1306621609, repo, id, body, isNote, authorType, authorID, authorName);
+}
+
+/**
+ * PreviewCommentTriggers dry-runs comment routing.
+ */
+export function PreviewCommentTriggers(repo: string, id: string, body: string, isNote: boolean): $CancellablePromise<canvasapi$0.IssueTriggerPreview | null> {
+    return $Call.ByID(369562338, repo, id, body, isNote);
 }
 
 export function Ready(repo: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(3790249601, repo);
 }
 
+/**
+ * RetryIssueRun retries a job preserving worktree/session unless fresh.
+ */
+export function RetryIssueRun(jobID: string, fresh: boolean): $CancellablePromise<$models.CanvasQueueJob | null> {
+    return $Call.ByID(4157959044, jobID, fresh);
+}
+
 export function Show(repo: string, id: string): $CancellablePromise<$models.IssueDetail | null> {
     return $Call.ByID(882689583, repo, id);
 }
 
+/**
+ * SteerIssueRun delivers a mid-run supplement.
+ */
+export function SteerIssueRun(jobID: string, text: string): $CancellablePromise<void> {
+    return $Call.ByID(3190831415, jobID, text);
+}
+
+/**
+ * ToggleWakeup enables/disables a wakeup.
+ */
+export function ToggleWakeup(repo: string, wakeupID: string, enabled: boolean): $CancellablePromise<canvasapi$0.IssueWakeup | null> {
+    return $Call.ByID(2661614543, repo, wakeupID, enabled);
+}
+
 export function Transition(repo: string, id: string, status: string, note: string, by: string, force: boolean): $CancellablePromise<$models.Issue | null> {
     return $Call.ByID(1061281433, repo, id, status, note, by, force);
+}
+
+/**
+ * TriggerColumnHandoff manually applies the column handoff for an issue status.
+ */
+export function TriggerColumnHandoff(repo: string, id: string, status: string): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(1363141534, repo, id, status);
+}
+
+/**
+ * TriggerWakeupNow fires a wakeup immediately.
+ */
+export function TriggerWakeupNow(repo: string, wakeupID: string, note: string): $CancellablePromise<void> {
+    return $Call.ByID(736534945, repo, wakeupID, note);
 }
 
 export function Unclaim(repo: string, id: string, by: string, force: boolean): $CancellablePromise<void> {

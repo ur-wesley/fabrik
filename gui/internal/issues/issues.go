@@ -249,3 +249,41 @@ func (c *Client) AddComment(repo, id, body string) error {
 	_, err := c.runner.Run(repo, "issue", "note", id, body, "--json")
 	return err
 }
+
+// Assign assigns an issue via CLI.
+func (c *Client) Assign(repo, id, assigneeType, assignee, by string) (*Issue, error) {
+	args := []string{"issue", "assign", id, assignee, "--json"}
+	if assigneeType != "" {
+		args = append(args, "--type", assigneeType)
+	}
+	if by != "" {
+		args = append(args, "--by", by)
+	}
+	assigned, err := clirunner.RunJSON[Issue](c.runner, repo, "issue assign", args...)
+	if err != nil {
+		return nil, err
+	}
+	return &assigned, nil
+}
+
+// PostComment posts a threaded comment via CLI.
+func (c *Client) PostComment(repo, id, body string, isNote bool, authorType, authorID, authorName string) (*Comment, error) {
+	args := []string{"issue", "comment", id, body, "--json"}
+	if isNote {
+		args = append(args, "--note")
+	}
+	if authorType != "" {
+		args = append(args, "--author-type", authorType)
+	}
+	if authorID != "" {
+		args = append(args, "--author-id", authorID)
+	}
+	if authorName != "" {
+		args = append(args, "--author-name", authorName)
+	}
+	comment, err := clirunner.RunJSON[Comment](c.runner, repo, "issue comment", args...)
+	if err != nil {
+		return nil, err
+	}
+	return &comment, nil
+}

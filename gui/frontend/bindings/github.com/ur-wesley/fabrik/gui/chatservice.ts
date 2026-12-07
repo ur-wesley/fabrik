@@ -38,6 +38,17 @@ export function Cancel(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(160796325, sessionID);
 }
 
+/**
+ * CancelDelegate cancels the child turn and marks the task cancelled.
+ */
+export function CancelDelegate(boardID: string, taskID: string): $CancellablePromise<void> {
+    return $Call.ByID(3007550122, boardID, taskID);
+}
+
+export function CheckProviderAuth(force: boolean): $CancellablePromise<$models.CanvasProviderAuthStatus[] | null> {
+    return $Call.ByID(1063177610, force);
+}
+
 export function CheckProviderVersions(force: boolean): $CancellablePromise<$models.CanvasProviderVersion[] | null> {
     return $Call.ByID(102871001, force);
 }
@@ -46,8 +57,20 @@ export function Close(sessionID: string): $CancellablePromise<$models.CanvasACPS
     return $Call.ByID(2210351097, sessionID);
 }
 
+export function CloseProviderAuthSession(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(935234722, sessionID);
+}
+
 export function Compact(sessionID: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(3308527564, sessionID);
+}
+
+/**
+ * CreateWorktree creates an isolated git worktree for a chat thread on branch
+ * fabrik/chat-<slug>-<session>.
+ */
+export function CreateWorktree(boardID: string, sessionID: string, branchSlug: string): $CancellablePromise<canvasapi$0.ThreadWorktreeInfo | null> {
+    return $Call.ByID(2682292370, boardID, sessionID, branchSlug);
 }
 
 /**
@@ -80,6 +103,13 @@ export function GenerateTitle(sessionID: string, userMessageOverride: string, he
     return $Call.ByID(3558297610, sessionID, userMessageOverride, heuristicTitle);
 }
 
+/**
+ * GetDelegate fetches one delegated task.
+ */
+export function GetDelegate(boardID: string, taskID: string): $CancellablePromise<canvasapi$0.DelegatedTask | null> {
+    return $Call.ByID(667205346, boardID, taskID);
+}
+
 export function GetFlow(sessionID: string): $CancellablePromise<string> {
     return $Call.ByID(786593597, sessionID);
 }
@@ -90,6 +120,14 @@ export function GetSession(id: string): $CancellablePromise<$models.CanvasACPSes
 
 export function GetSessionTools(sessionID: string, repoPath: string): $CancellablePromise<canvasapi$0.ChatSessionToolsState | null> {
     return $Call.ByID(3169259582, sessionID, repoPath);
+}
+
+/**
+ * GetWorktreeStatus reports the thread worktree's branch, ahead/behind and
+ * dirty state.
+ */
+export function GetWorktreeStatus(boardID: string, sessionID: string): $CancellablePromise<canvasapi$0.ThreadWorktreeStatus | null> {
+    return $Call.ByID(3937866930, boardID, sessionID);
 }
 
 export function History(sessionID: string, limit: number): $CancellablePromise<$models.CanvasChatMessage[] | null> {
@@ -120,6 +158,21 @@ export function ListArtifacts(sessionID: string): $CancellablePromise<$models.Ca
     return $Call.ByID(1828119698, sessionID);
 }
 
+/**
+ * ListDelegates returns every delegated task spawned from a parent session.
+ */
+export function ListDelegates(boardID: string, parentSessionID: string): $CancellablePromise<canvasapi$0.DelegatedTask[] | null> {
+    return $Call.ByID(1791895389, boardID, parentSessionID);
+}
+
+/**
+ * ListForwardedPrompts returns pending child/job questions & permissions
+ * forwarded into a parent chat thread.
+ */
+export function ListForwardedPrompts(boardID: string, sessionID: string): $CancellablePromise<canvasapi$0.ForwardedPrompt[] | null> {
+    return $Call.ByID(2947478724, boardID, sessionID);
+}
+
 export function ListModels(provider: string): $CancellablePromise<$models.CanvasModel[] | null> {
     return $Call.ByID(1421602273, provider);
 }
@@ -133,6 +186,17 @@ export function ListQueue(sessionID: string): $CancellablePromise<$models.Canvas
 
 export function ListSessions(boardID: string): $CancellablePromise<$models.CanvasACPSession[] | null> {
     return $Call.ByID(2959228114, boardID);
+}
+
+export function LogoutProvider(provider: string, target: string): $CancellablePromise<$models.CanvasProviderAuthActionResult | null> {
+    return $Call.ByID(3084004748, provider, target);
+}
+
+/**
+ * QuotaHistory returns persisted quota snapshots for providerID ("" = all) within the last sinceHours.
+ */
+export function QuotaHistory(providerID: string, sinceHours: number): $CancellablePromise<canvasapi$0.CanvasQuotaSnapshot[] | null> {
+    return $Call.ByID(111321483, providerID, sinceHours);
 }
 
 /**
@@ -151,6 +215,13 @@ export function ReadArtifact(sessionID: string, artifactID: string): $Cancellabl
  */
 export function ReadArtifactBinary(sessionID: string, artifactID: string): $CancellablePromise<$models.RepoBinaryContent | null> {
     return $Call.ByID(3017514296, sessionID, artifactID);
+}
+
+/**
+ * ReadDelegateTranscript returns the bounded child-session transcript.
+ */
+export function ReadDelegateTranscript(boardID: string, taskID: string, limit: number): $CancellablePromise<$models.DelegateTranscriptResult | null> {
+    return $Call.ByID(1867445602, boardID, taskID, limit);
 }
 
 /**
@@ -175,8 +246,31 @@ export function RemoveQueued(sessionID: string, queueID: string): $CancellablePr
     return $Call.ByID(2647383654, sessionID, queueID);
 }
 
+/**
+ * RemoveWorktree tears a thread worktree down (force removes with uncommitted
+ * changes). Active PTY sessions inside the worktree are closed first via the
+ * worktree release hook.
+ */
+export function RemoveWorktree(boardID: string, sessionID: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3662576214, boardID, sessionID, force);
+}
+
 export function Rename(sessionID: string, title: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(4221854105, sessionID, title);
+}
+
+/**
+ * ReplyForwardedPermission decides a pending forwarded permission (once/always/reject).
+ */
+export function ReplyForwardedPermission(boardID: string, sessionID: string, requestID: string, outcome: string): $CancellablePromise<void> {
+    return $Call.ByID(568505404, boardID, sessionID, requestID, outcome);
+}
+
+/**
+ * ReplyForwardedQuestion answers a pending forwarded question from the parent thread.
+ */
+export function ReplyForwardedQuestion(boardID: string, sessionID: string, requestID: string, answers: (string[] | null)[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3488742703, boardID, sessionID, requestID, answers);
 }
 
 export function ReplyPermission(sessionID: string, requestID: string, decision: string, message: string): $CancellablePromise<void> {
@@ -185,6 +279,10 @@ export function ReplyPermission(sessionID: string, requestID: string, decision: 
 
 export function ReplyQuestion(sessionID: string, formID: string, answerJSON: string): $CancellablePromise<void> {
     return $Call.ByID(3696858437, sessionID, formID, answerJSON);
+}
+
+export function ResizeProviderAuthSession(sessionID: string, cols: number, rows: number): $CancellablePromise<void> {
+    return $Call.ByID(2668858124, sessionID, cols, rows);
 }
 
 /**
@@ -224,6 +322,13 @@ export function SetAgent(sessionID: string, agent: string): $CancellablePromise<
     return $Call.ByID(1196142490, sessionID, agent);
 }
 
+/**
+ * SetAutoContinue toggles automatic continuation wakes for a chat thread.
+ */
+export function SetAutoContinue(boardID: string, sessionID: string, enabled: boolean): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(1006522355, boardID, sessionID, enabled);
+}
+
 export function SetFlow(sessionID: string, flowJSON: string): $CancellablePromise<string> {
     return $Call.ByID(305049889, sessionID, flowJSON);
 }
@@ -249,8 +354,55 @@ export function SetThinking(sessionID: string, thinkingLevel: string): $Cancella
     return $Call.ByID(2020971785, sessionID, thinkingLevel);
 }
 
+/**
+ * ShipCapabilities reports repo/worktree/gh/dirty/branch state for the ship menu.
+ */
+export function ShipCapabilities(boardID: string, sessionID: string): $CancellablePromise<canvasapi$0.ShipCapabilities | null> {
+    return $Call.ByID(3486377035, boardID, sessionID);
+}
+
+/**
+ * ShipCommit commits the session worktree (or board repo) with message.
+ */
+export function ShipCommit(boardID: string, sessionID: string, message: string, stageAll: boolean): $CancellablePromise<canvasapi$0.ShipCommitResult | null> {
+    return $Call.ByID(2039481248, boardID, sessionID, message, stageAll);
+}
+
+/**
+ * ShipCreatePR opens a GitHub PR via `gh` for the session branch.
+ */
+export function ShipCreatePR(boardID: string, sessionID: string, title: string, body: string, base: string, draft: boolean): $CancellablePromise<canvasapi$0.ShipPRResult | null> {
+    return $Call.ByID(2696341195, boardID, sessionID, title, body, base, draft);
+}
+
+/**
+ * ShipMergeWorktree merges the session worktree branch into its base branch
+ * (removeAfter also removes the worktree).
+ */
+export function ShipMergeWorktree(boardID: string, sessionID: string, removeAfter: boolean): $CancellablePromise<canvasapi$0.ShipMergeResult | null> {
+    return $Call.ByID(2504354738, boardID, sessionID, removeAfter);
+}
+
+/**
+ * ShipPush pushes the current branch (setUpstream adds -u origin).
+ */
+export function ShipPush(boardID: string, sessionID: string, setUpstream: boolean): $CancellablePromise<canvasapi$0.ShipPushResult | null> {
+    return $Call.ByID(2954381145, boardID, sessionID, setUpstream);
+}
+
 export function Start(boardID: string, provider: string, model: string, scopeJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(1684626897, boardID, provider, model, scopeJSON);
+}
+
+/**
+ * StartDelegate spawns a tracked async child session linked to the parent thread.
+ */
+export function StartDelegate($in: canvasapi$0.StartDelegatedTaskInput): $CancellablePromise<canvasapi$0.DelegatedTask | null> {
+    return $Call.ByID(703623566, $in);
+}
+
+export function StartProviderAuthSession(provider: string, mode: string, cols: number, rows: number): $CancellablePromise<$models.ProviderAuthSessionInfo | null> {
+    return $Call.ByID(1656090186, provider, mode, cols, rows);
 }
 
 export function StartWithOptions(boardID: string, provider: string, model: string, scopeJSON: string, agent: string, thinkingLevel: string, accessMode: string): $CancellablePromise<$models.CanvasACPSession | null> {
@@ -289,6 +441,24 @@ export function UpdateAllProviders(): $CancellablePromise<$models.CanvasProvider
     return $Call.ByID(3289841289);
 }
 
+/**
+ * UsageAndErrorAnalytics returns attribution analytics (Usage | Errors tabs).
+ */
+export function UsageAndErrorAnalytics(repo: string, days: number, attribution: string, squadID: string): $CancellablePromise<canvasapi$0.UsageAndErrorAnalytics> {
+    return $Call.ByID(1815077177, repo, days, attribution, squadID);
+}
+
+/**
+ * UsageInsights returns token usage time-series for the last rangeHours (24, 168, 720 or 2160).
+ */
+export function UsageInsights(rangeHours: number): $CancellablePromise<canvasapi$0.UsageInsights> {
+    return $Call.ByID(199164479, rangeHours);
+}
+
 export function Warmup(boardID: string, provider: string): $CancellablePromise<void> {
     return $Call.ByID(3180782715, boardID, provider);
+}
+
+export function WriteProviderAuthSession(sessionID: string, data: string): $CancellablePromise<void> {
+    return $Call.ByID(2469982431, sessionID, data);
 }

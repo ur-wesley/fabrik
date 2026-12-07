@@ -43,6 +43,14 @@ export function DeleteBranch(repoPath: string, name: string, force: boolean): $C
     return $Call.ByID(1821812546, repoPath, name, force);
 }
 
+export function DiscardAll(repoPath: string, includeUntracked: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3044403272, repoPath, includeUntracked);
+}
+
+export function DiscardEntry(repoPath: string, filePath: string, origPath: string): $CancellablePromise<void> {
+    return $Call.ByID(1667174303, repoPath, filePath, origPath);
+}
+
 export function DiscardFile(repoPath: string, filePath: string): $CancellablePromise<void> {
     return $Call.ByID(3427842007, repoPath, filePath);
 }

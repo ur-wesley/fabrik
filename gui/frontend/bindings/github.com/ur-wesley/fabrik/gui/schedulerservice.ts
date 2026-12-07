@@ -110,6 +110,13 @@ export function ListImproveItems(boardID: string): $CancellablePromise<$models.C
     return $Call.ByID(1138058272, boardID);
 }
 
+/**
+ * ListNextAlerts returns non-retryable failed runs + squad escalations for the Next inbox.
+ */
+export function ListNextAlerts(repo: string): $CancellablePromise<canvasapi$0.NextAlert[] | null> {
+    return $Call.ByID(211033182, repo);
+}
+
 export function ListOutcomes(boardID: string): $CancellablePromise<$models.CanvasOutcome[] | null> {
     return $Call.ByID(1362276209, boardID);
 }
@@ -162,12 +169,26 @@ export function ScanImprove(boardID: string, repoPath: string): $CancellableProm
     return $Call.ByID(3621943931, boardID, repoPath);
 }
 
+/**
+ * SnoozeTriageItem snoozes a Next inbox item until snoozedUntil (RFC3339).
+ */
+export function SnoozeTriageItem(repo: string, itemKey: string, snoozedUntil: string): $CancellablePromise<void> {
+    return $Call.ByID(2896426461, repo, itemKey, snoozedUntil);
+}
+
 export function StartBoard(boardID: string): $CancellablePromise<void> {
     return $Call.ByID(1281548520, boardID);
 }
 
 export function Triage(boardID: string): $CancellablePromise<$models.CanvasTriageSuggestion[] | null> {
     return $Call.ByID(3912133060, boardID);
+}
+
+/**
+ * UnsnoozeTriageItem clears a snooze.
+ */
+export function UnsnoozeTriageItem(repo: string, itemKey: string): $CancellablePromise<void> {
+    return $Call.ByID(898904922, repo, itemKey);
 }
 
 export function UpdateDropItem(id: string, $in: $models.CanvasDropItemInput): $CancellablePromise<$models.CanvasDropItem | null> {

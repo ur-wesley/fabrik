@@ -70,6 +70,7 @@ export interface ACPDiscovery {
     "available_models": ModelInfo[] | null;
     "total_models_count": number;
     "models_count": number;
+    "capabilities": canvasacp$0.ProviderCapabilities;
     "thinking_enabled": boolean;
     "installed": boolean;
     "is_default": boolean;
@@ -158,6 +159,11 @@ export type CanvasNotificationInput = canvasstore$0.NotificationInput;
  * Public notification aliases mirroring canvasstore structs for Wails bindings.
  */
 export type CanvasNotificationScope = canvasstore$0.NotificationScope;
+
+/**
+ * CanvasQuotaSnapshot is one persisted quota window observation.
+ */
+export type CanvasQuotaSnapshot = canvasstore$0.QuotaSnapshot;
 
 export type CanvasWorkflow = canvasstore$0.Workflow;
 
@@ -285,6 +291,11 @@ export type DecisionModelTestResult = canvasdecide$0.ModelTestResult;
  */
 export type DecisionRecord = canvasstore$0.DecisionRecord;
 
+/**
+ * DelegatedTask is the tracked async child thread record (store shape).
+ */
+export type DelegatedTask = canvasstore$0.DelegatedTask;
+
 export type DiscoveredMCPServer = connectors$0.DiscoveredServer;
 
 /**
@@ -356,6 +367,37 @@ export type FlowValidationReport = flowcatalog$0.ValidationReport;
  */
 export type FlowVerdict = canvasflow$0.Verdict;
 
+/**
+ * ForwardedPrompt is the public view of a pending forwarded prompt.
+ */
+export interface ForwardedPrompt {
+    "question"?: canvasacp$0.QuestionRequest | null;
+    "permission"?: canvasacp$0.PermissionRequest | null;
+    "board_id": string;
+
+    /**
+     * OriginSessionID is the parent chat thread that renders the card.
+     */
+    "origin_session_id": string;
+
+    /**
+     * SourceKind is "job" or "delegate"; SourceID is the job or task id.
+     */
+    "source_kind": string;
+    "source_id": string;
+
+    /**
+     * Kind is "question" or "permission".
+     */
+    "kind": string;
+
+    /**
+     * RequestID is the provider-native question/permission id.
+     */
+    "request_id": string;
+    "created_at": string;
+}
+
 export type GitHooksStatus = flowtrigger$0.GitHooksStatus;
 
 /**
@@ -383,6 +425,21 @@ export type ImproveItem = canvasstore$0.ImproveItem;
  * Public Loop Factory type aliases: identical JSON shapes to the store structs.
  */
 export type ImproveItemInput = canvasstore$0.ImproveItemInput;
+
+/**
+ * IssueTriggerPreview mirrors scheduler.TriggerPreview for canvasapi callers.
+ */
+export type IssueTriggerPreview = scheduler$0.TriggerPreview;
+
+/**
+ * Wakeup aliases.
+ */
+export type IssueWakeup = canvasstore$0.IssueWakeup;
+
+/**
+ * Wakeup aliases.
+ */
+export type IssueWakeupRun = canvasstore$0.IssueWakeupRun;
 
 /**
  * MCPHostRegistration reports whether the local `fabrik mcp` stdio server is
@@ -425,6 +482,21 @@ export interface ModelUsageStat {
     "tokens_out": number;
     "cost_usd"?: number;
     "sessions"?: number;
+}
+
+/**
+ * NextAlert is one Next inbox item (failed run or squad escalation).
+ */
+export interface NextAlert {
+    "kind": string;
+    "key": string;
+    "title": string;
+    "repo_path": string;
+    "issue_id": string;
+    "job_id": string;
+    "failure_code": string;
+    "failure_class": string;
+    "created_at": string;
 }
 
 /**
@@ -494,6 +566,41 @@ export interface ProviderActionResult {
 }
 
 /**
+ * ProviderAuthActionResult is the outcome of a logout action.
+ */
+export interface ProviderAuthActionResult {
+    "provider": string;
+    "action": string;
+    "success": boolean;
+    "output"?: string;
+    "error"?: string;
+    "status": ProviderAuthStatus;
+}
+
+/**
+ * ProviderAuthStatus is the auth card for one ACP provider.
+ */
+export interface ProviderAuthStatus {
+    "provider": string;
+    "binary": string;
+    "installed": boolean;
+    "enabled": boolean;
+    "authenticated": boolean;
+    "account_label"?: string;
+    "display_name"?: string;
+    "auth_method"?: string;
+    "plan_tier"?: string;
+    "auth_providers"?: string[] | null;
+    "can_login": boolean;
+    "can_logout": boolean;
+    "login_interactive": boolean;
+    "logout_interactive": boolean;
+    "note"?: string;
+    "error"?: string;
+    "checked_at": string;
+}
+
+/**
  * ProviderUsage describes live auth, tier, CLI stats, and Fabrik-local token
  * totals for one configured ACP provider.
  */
@@ -510,6 +617,7 @@ export interface ProviderUsage {
     "active_model"?: string;
     "top_models"?: ModelUsageStat[] | null;
     "auth_providers"?: string[] | null;
+    "first_name"?: string;
     "fabrik_chat_sessions": number;
     "fabrik_queue_tokens_in": number;
     "today_cost_usd": number;
@@ -626,6 +734,16 @@ export interface QueueJobPreview {
 export type QueueJobUpdate = canvasstore$0.QueueJobUpdate;
 
 /**
+ * QuickAction aliases.
+ */
+export type QuickAction = canvasstore$0.QuickAction;
+
+/**
+ * QuickAction aliases.
+ */
+export type QuickActionInput = canvasstore$0.QuickActionInput;
+
+/**
  * QuotaProvider groups live quota windows and status for one supported provider.
  */
 export interface QuotaProvider {
@@ -634,6 +752,17 @@ export interface QuotaProvider {
     "note"?: string;
     "windows": QuotaWindow[] | null;
     "supported": boolean;
+
+    /**
+     * AuthExpired is set when the provider rejected or pre-empted the stored
+     * credentials as expired. Fabrik never refreshes tokens itself.
+     */
+    "auth_expired"?: boolean;
+
+    /**
+     * Stale is set when Windows are the last successful snapshot, not a fresh probe.
+     */
+    "stale"?: boolean;
 }
 
 /**
@@ -644,6 +773,11 @@ export interface QuotaWindow {
     "resets_at"?: string;
     "value_label"?: string;
     "percent_left": number;
+
+    /**
+     * WindowSeconds is the window length in seconds, 0 when unknown.
+     */
+    "window_seconds"?: number;
 }
 
 /**
@@ -676,6 +810,11 @@ export type RepoSyncResult = export$0.RepoSyncResult;
  */
 export type RepoSyncStatus = export$0.RepoSyncStatus;
 
+/**
+ * Public scheduler type aliases: identical JSON shapes to the store structs.
+ */
+export type RunContextReceipt = canvasstore$0.RunContextReceipt;
+
 export type SandboxExecResult = scheduler$0.SandboxExecResult;
 
 /**
@@ -693,6 +832,64 @@ export interface SaveCanvasConfigRequest {
 export type SchedulerTriageSuggestion = scheduler$0.TriageSuggestion;
 
 /**
+ * Ship results and capabilities (E5).
+ */
+export interface ShipCapabilities {
+    "has_repo": boolean;
+    "has_worktree": boolean;
+    "gh_available": boolean;
+    "dirty": boolean;
+    "branch": string;
+    "base_branch": string;
+    "ahead_count": number;
+}
+
+/**
+ * Ship results and capabilities (E5).
+ */
+export interface ShipCommitResult {
+    "commit_sha": string;
+    "subject": string;
+    "branch": string;
+}
+
+/**
+ * Ship results and capabilities (E5).
+ */
+export interface ShipMergeResult {
+    "merged": boolean;
+    "commit_sha"?: string;
+}
+
+/**
+ * Ship results and capabilities (E5).
+ */
+export interface ShipPRResult {
+    "url": string;
+}
+
+/**
+ * Ship results and capabilities (E5).
+ */
+export interface ShipPushResult {
+    "pushed_branch": string;
+}
+
+/**
+ * StartDelegatedTaskInput carries create-time delegation fields.
+ */
+export interface StartDelegatedTaskInput {
+    "board_id": string;
+    "parent_session_id": string;
+    "parent_turn_id"?: string;
+    "task": string;
+    "agent"?: string;
+    "provider"?: string;
+    "model"?: string;
+    "isolation"?: string;
+}
+
+/**
  * Public scheduler type aliases: identical JSON shapes to the store structs.
  */
 export type SubtreeBuildInput = scheduler$0.SubtreeBuildInput;
@@ -701,6 +898,63 @@ export type SubtreeBuildInput = scheduler$0.SubtreeBuildInput;
  * Public scheduler type aliases: identical JSON shapes to the store structs.
  */
 export type SubtreeBuildResult = scheduler$0.SubtreeBuildResult;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamAgent = canvasstore$0.AgentProfile;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamAgentInput = canvasstore$0.AgentInput;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSkill = canvasstore$0.Skill;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSkillBinding = canvasstore$0.AgentSkillBinding;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSkillFile = canvasstore$0.SkillFile;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSkillInput = canvasstore$0.SkillInput;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSquad = canvasstore$0.Squad;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSquadActivity = canvasstore$0.SquadActivity;
+
+/**
+ * TeamAgent aliases.
+ *
+ * TeamSquadBriefPreview is the squad briefing preview (leader + member briefs).
+ */
+export type TeamSquadBriefPreview = scheduler$0.SquadBriefPreview;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSquadInput = canvasstore$0.SquadInput;
+
+/**
+ * TeamAgent aliases.
+ */
+export type TeamSquadMember = canvasstore$0.SquadMember;
 
 /**
  * Think-op result aliases: identical JSON shapes, no internal import needed
@@ -753,6 +1007,38 @@ export type Thought = canvasstore$0.Thought;
  * Wails bindings without importing internal packages.
  */
 export type ThoughtInput = canvasstore$0.ThoughtInput;
+
+/**
+ * ThreadWorktreeInfo describes a thread's isolated git worktree.
+ */
+export interface ThreadWorktreeInfo {
+    "path": string;
+    "branch": string;
+    "base_branch": string;
+}
+
+/**
+ * ThreadWorktreeStatus describes live worktree state.
+ */
+export interface ThreadWorktreeStatus {
+    "branch": string;
+    "base_branch": string;
+    "path": string;
+    "ahead_count": number;
+    "behind_count": number;
+    "changed_files": number;
+    "dirty": boolean;
+}
+
+/**
+ * UsageAndErrorAnalytics aliases.
+ */
+export type UsageAndErrorAnalytics = canvasstore$0.UsageAndErrorAnalytics;
+
+/**
+ * UsageInsights is the time-series usage payload returned to the GUI.
+ */
+export type UsageInsights = canvasstore$0.UsageInsights;
 
 export type WikiAskResult = wiki$0.AskResult;
 

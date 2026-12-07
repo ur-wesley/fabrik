@@ -10,6 +10,7 @@ export type {
     ModelInfo,
     PatchEvent,
     PermissionRequest,
+    ProviderCapabilities,
     QuestionField,
     QuestionOption,
     QuestionRequest,

@@ -1074,7 +1074,8 @@ func providerLoginCommand(name string) ([]string, bool) {
 	case "cursor":
 		return []string{"cursor-agent", "login"}, true
 	case "antigravity":
-		return []string{"agy", "login"}, true
+		// agy has no login subcommand; auth runs through its ACP entry point.
+		return []string{"agy", "acp", "--login"}, true
 	default:
 		return nil, false
 	}

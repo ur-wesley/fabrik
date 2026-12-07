@@ -1,0 +1,128 @@
+package main
+
+import (
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
+)
+
+// DelegateTranscriptResult is the bounded child-session transcript read: the
+// tail of the child thread's messages plus the stored task summary. A struct
+// keeps the Wails binding to a single (result, error) shape.
+type DelegateTranscriptResult struct {
+	Messages []CanvasChatMessage `json:"messages"`
+	Summary  string              `json:"summary"`
+}
+
+// Wave 4 chat control-plane RPCs (Hardening Matrix E13, E16): auto-continue,
+// per-thread worktrees, ship-from-chat, async delegation and forwarded
+// prompts. Every method scopes to (board_id, session_id) so remote access
+// resolves to ResBoard + ResChatSession (see remote_access_overrides.go).
+
+// SetAutoContinue toggles automatic continuation wakes for a chat thread.
+func (s *ChatService) SetAutoContinue(boardID, sessionID string, enabled bool) (*CanvasACPSession, error) {
+	return canvasapi.SetSessionAutoContinue(boardID, sessionID, enabled)
+}
+
+// CreateWorktree creates an isolated git worktree for a chat thread on branch
+// fabrik/chat-<slug>-<session>.
+func (s *ChatService) CreateWorktree(boardID, sessionID, branchSlug string) (*canvasapi.ThreadWorktreeInfo, error) {
+	return canvasapi.CreateThreadWorktree(s.bgCtx(), boardID, sessionID, branchSlug)
+}
+
+// GetWorktreeStatus reports the thread worktree's branch, ahead/behind and
+// dirty state.
+func (s *ChatService) GetWorktreeStatus(boardID, sessionID string) (*canvasapi.ThreadWorktreeStatus, error) {
+	return canvasapi.GetThreadWorktreeStatus(s.bgCtx(), boardID, sessionID)
+}
+
+// RemoveWorktree tears a thread worktree down (force removes with uncommitted
+// changes). Active PTY sessions inside the worktree are closed first via the
+// worktree release hook.
+func (s *ChatService) RemoveWorktree(boardID, sessionID string, force bool) error {
+	return canvasapi.RemoveThreadWorktree(s.bgCtx(), boardID, sessionID, force)
+}
+
+// ShipCapabilities reports repo/worktree/gh/dirty/branch state for the ship menu.
+func (s *ChatService) ShipCapabilities(boardID, sessionID string) (*canvasapi.ShipCapabilities, error) {
+	return canvasapi.CheckShipCapabilities(s.bgCtx(), boardID, sessionID)
+}
+
+// ShipCommit commits the session worktree (or board repo) with message.
+func (s *ChatService) ShipCommit(boardID, sessionID, message string, stageAll bool) (*canvasapi.ShipCommitResult, error) {
+	return canvasapi.ShipCommit(s.bgCtx(), boardID, sessionID, message, stageAll)
+}
+
+// ShipPush pushes the current branch (setUpstream adds -u origin).
+func (s *ChatService) ShipPush(boardID, sessionID string, setUpstream bool) (*canvasapi.ShipPushResult, error) {
+	return canvasapi.ShipPush(s.bgCtx(), boardID, sessionID, setUpstream)
+}
+
+// ShipCreatePR opens a GitHub PR via `gh` for the session branch.
+func (s *ChatService) ShipCreatePR(boardID, sessionID, title, body, base string, draft bool) (*canvasapi.ShipPRResult, error) {
+	return canvasapi.ShipCreatePR(s.bgCtx(), boardID, sessionID, title, body, base, draft)
+}
+
+// ShipMergeWorktree merges the session worktree branch into its base branch
+// (removeAfter also removes the worktree).
+func (s *ChatService) ShipMergeWorktree(boardID, sessionID string, removeAfter bool) (*canvasapi.ShipMergeResult, error) {
+	return canvasapi.ShipMergeWorktree(s.bgCtx(), boardID, sessionID, removeAfter)
+}
+
+// StartDelegate spawns a tracked async child session linked to the parent thread.
+func (s *ChatService) StartDelegate(in canvasapi.StartDelegatedTaskInput) (*canvasapi.DelegatedTask, error) {
+	task, err := canvasapi.StartDelegatedTask(s.bgCtx(), in)
+	if err != nil {
+		return nil, err
+	}
+	out := canvasapi.DelegatedTask(*task)
+	return &out, nil
+}
+
+// ListDelegates returns every delegated task spawned from a parent session.
+func (s *ChatService) ListDelegates(boardID, parentSessionID string) ([]canvasapi.DelegatedTask, error) {
+	return sliceResult(canvasapi.ListDelegatedTasks(boardID, parentSessionID))
+}
+
+// GetDelegate fetches one delegated task.
+func (s *ChatService) GetDelegate(boardID, taskID string) (*canvasapi.DelegatedTask, error) {
+	task, err := canvasapi.GetDelegatedTask(boardID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	out := canvasapi.DelegatedTask(task)
+	return &out, nil
+}
+
+// CancelDelegate cancels the child turn and marks the task cancelled.
+func (s *ChatService) CancelDelegate(boardID, taskID string) error {
+	_, err := canvasapi.CancelDelegatedTask(s.bgCtx(), boardID, taskID)
+	return err
+}
+
+// ReadDelegateTranscript returns the bounded child-session transcript.
+func (s *ChatService) ReadDelegateTranscript(boardID, taskID string, limit int) (*DelegateTranscriptResult, error) {
+	msgs, summary, err := canvasapi.ReadDelegatedTaskTranscript(boardID, taskID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CanvasChatMessage, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, CanvasChatMessage(m))
+	}
+	return &DelegateTranscriptResult{Messages: out, Summary: summary}, nil
+}
+
+// ListForwardedPrompts returns pending child/job questions & permissions
+// forwarded into a parent chat thread.
+func (s *ChatService) ListForwardedPrompts(boardID, sessionID string) []canvasapi.ForwardedPrompt {
+	return nonNilSlice(canvasapi.ListForwardedPrompts(boardID, sessionID))
+}
+
+// ReplyForwardedQuestion answers a pending forwarded question from the parent thread.
+func (s *ChatService) ReplyForwardedQuestion(boardID, sessionID, requestID string, answers [][]string) error {
+	return canvasapi.ReplyForwardedQuestionByOrigin(boardID, sessionID, requestID, answers)
+}
+
+// ReplyForwardedPermission decides a pending forwarded permission (once/always/reject).
+func (s *ChatService) ReplyForwardedPermission(boardID, sessionID, requestID, outcome string) error {
+	return canvasapi.ReplyForwardedPermissionByOrigin(boardID, sessionID, requestID, outcome)
+}

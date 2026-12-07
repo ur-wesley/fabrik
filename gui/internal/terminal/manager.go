@@ -220,6 +220,7 @@ func (m *Manager) Create(req CreateRequest) (*SessionInfo, error) {
 		ring:    newRingBuffer(ringBufferBytes),
 		done:    make(chan struct{}),
 		readyCh: make(chan struct{}),
+		workDir: cwd,
 	}
 
 	repoKey := repopath.NormalizeKey(req.RepoPath)
@@ -425,6 +426,51 @@ func (m *Manager) CloseRepo(repoPath string) error {
 		sess.close()
 	}
 	return nil
+}
+
+// CloseByDirPrefix closes every terminal session whose repo path or working
+// directory lives inside dir. Wave 4 worktree teardown (E8) calls this
+// before `git worktree remove` so open PTY shells never lock the worktree on
+// disk. Matching is prefix-based on normalized keys (case-insensitive on
+// Windows), so a session rooted at the repo but cwd'd into the worktree is
+// still caught.
+func (m *Manager) CloseByDirPrefix(dir string) {
+	prefix := repopath.NormalizeKey(dir)
+	if prefix == "" {
+		return
+	}
+	sep := string(filepath.Separator)
+	var toClose []*session
+	m.mu.Lock()
+	kept := make([]string, 0, len(m.order))
+	for _, id := range m.order {
+		sess := m.sessions[id]
+		if sess == nil {
+			continue
+		}
+		sess.mu.Lock()
+		repo, work := sess.info.RepoPath, repopath.NormalizeKey(sess.workDir)
+		sess.mu.Unlock()
+		if dirContains(prefix, repo, sep) || (work != "" && dirContains(prefix, work, sep)) {
+			delete(m.sessions, id)
+			toClose = append(toClose, sess)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	m.order = kept
+	m.mu.Unlock()
+	for _, sess := range toClose {
+		sess.close()
+	}
+}
+
+// dirContains reports whether path equals prefix or lives beneath it.
+func dirContains(prefix, path, sep string) bool {
+	if path == "" {
+		return false
+	}
+	return path == prefix || strings.HasPrefix(path, prefix+sep)
 }
 
 // Shutdown closes all active PTY sessions cleanly.

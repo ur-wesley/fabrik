@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/gui/internal/appupdate"
 	"github.com/ur-wesley/fabrik/gui/internal/clicheck"
 	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
@@ -35,6 +37,22 @@ func (s *WorkspaceService) CheckCLI() CLIStatus {
 
 func (s *WorkspaceService) InstallOrUpdateCLI() (CLIStatus, error) {
 	return clicheck.InstallOrUpdate(context.Background(), s.runner, s.GetAppVersion())
+}
+
+// updateManagedCLI pins the GUI-managed CLI to exactly version, verified by the
+// manifest's CLI sha256. It is used by the app updater, not exposed over RPC. A CLI
+// that is not GUI-managed is reported as Managed=false and left untouched.
+func (s *WorkspaceService) updateManagedCLI(ctx context.Context, version, expectedSHA256 string) (appupdate.CLIUpdate, error) {
+	path, managed := clicheck.ManagedCLI()
+	res := appupdate.CLIUpdate{Managed: managed, Path: path}
+	if !managed {
+		return res, nil
+	}
+	if expectedSHA256 == "" {
+		return res, errors.New("update manifest has no CLI checksum for this platform")
+	}
+	_, err := clicheck.InstallOrUpdateExact(ctx, s.runner, version, expectedSHA256)
+	return res, err
 }
 
 func (s *WorkspaceService) SelectCLIBinary() (CLIStatus, error) {

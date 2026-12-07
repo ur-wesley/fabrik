@@ -1,10 +1,11 @@
 package main
 
-//go:generate go run ./cmd/gen-remote-pathargs
-
 import (
 	"context"
 	"log"
+	"os"
+	"testing"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
@@ -13,6 +14,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/gitdiff"
 	"github.com/ur-wesley/fabrik/gui/internal/issues"
 	"github.com/ur-wesley/fabrik/gui/internal/memory"
+	"github.com/ur-wesley/fabrik/gui/internal/providerauth"
 	"github.com/ur-wesley/fabrik/gui/internal/terminal"
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 )
@@ -20,8 +22,17 @@ import (
 // coreServices holds the domain services that have no desktop-only dependencies.
 // Both the Wails desktop App and the headless fabrik-server build them through newCoreServices.
 type coreServices struct {
-	runner    *clirunner.Runner
-	terminals *terminal.Manager
+	runner       *clirunner.Runner
+	terminals    *terminal.Manager
+	providerAuth *providerauth.Manager
+
+	// Wave 4 host runtime: live change watcher, loopback hostipc server and
+	// the chat continuation service. Nil when startup could not provide them
+	// (best-effort: the GUI still works, MCP subprocesses fall back to
+	// headless CLI mode).
+	changes      *changesWatcher
+	host         canvasapi.HostServer
+	continuation *canvasapi.ChatContinuationService
 
 	Workspace *WorkspaceService
 	Issues    *IssueService
@@ -35,6 +46,7 @@ type coreServices struct {
 	Workflows *WorkflowService
 	Home      *HomeService
 	Files     *FilesService
+	Team      *TeamService
 
 	ProjectConfig *ProjectConfigService
 	Sync          *SyncService
@@ -52,6 +64,29 @@ func newChatService(ctx context.Context, hub *events.Hub) *ChatService {
 	return &ChatService{ctx: ctx, emit: hub}
 }
 
+// controlPlaneEmit adapts the host EmitFunc (board/session-addressed) onto
+// the GUI event hub. board_id and session_id ride inside the payload so Wails
+// listeners and the remote scoper (ResBoard / ResChatSession) attribute every
+// control-plane event without extra store lookups.
+func controlPlaneEmit(hub *events.Hub) canvasapi.EmitFunc {
+	return func(name, boardID, sessionID string, payload map[string]any) {
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		if boardID != "" {
+			if _, ok := payload["board_id"]; !ok {
+				payload["board_id"] = boardID
+			}
+		}
+		if sessionID != "" {
+			if _, ok := payload["session_id"]; !ok {
+				payload["session_id"] = sessionID
+			}
+		}
+		hub.Emit(name, payload)
+	}
+}
+
 // newCoreServices initializes the shared Canvas runtime hooks and constructs the remote-capable services.
 func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *coreServices {
 	canvasapi.Init()
@@ -59,35 +94,176 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 	runner := clirunner.New()
 	termMgr := terminal.NewManager(hub)
 	termMgr.SetExtraEnv(canvasapi.ResolvedRTKEnv)
+	authMgr := providerauth.NewManager(hub, nil)
 	//nolint:errcheck // best-effort: bundled RTK staging; failures surface when RTK runs are requested.
 	_, _ = canvasapi.StageBundledRTK()
 
 	canvasapi.SetFlowSandboxEmitter(hub.Emit)
 	canvasapi.SetWikiProgressEmitter(hub.Emit)
 
-	return &coreServices{
-		runner:    runner,
-		terminals: termMgr,
+	// Wave 4 host runtime wiring (best-effort, alongside PauseQueuedSessionsOnStartup):
+	// crash recovery sweeps orphaned running jobs/delegates first so restarts
+	// never leave stuck spinners or fire surprise turns.
+	if sum, err := canvasapi.ReconcileRuntimeOnStartup(); err != nil {
+		log.Printf("debug: host: runtime reconcile on startup: %v", err)
+	} else if sum.FailedJobs+sum.FailedDelegates+sum.CascadedJobs > 0 {
+		log.Printf("debug: host: reconciled %d failed jobs (%d cascaded) and %d delegates on startup",
+			sum.FailedJobs, sum.CascadedJobs, sum.FailedDelegates)
+	}
+
+	chat := newChatService(ctx, hub)
+	chat.auth = authMgr
+
+	emitCtl := controlPlaneEmit(hub)
+	continuation := canvasapi.NewChatContinuationService(emitCtl, func(_, sessionID string) {
+		chat.drainQueueAsync(sessionID)
+	})
+	canvasapi.SetControlPlaneHooks(emitCtl, continuation)
+	canvasapi.SetPromptBridge(canvasapi.NewPromptBridge(emitCtl, 0))
+
+	sched := &SchedulerService{emit: hub, continuation: continuation}
+
+	watcher := newChangesWatcher(emitCtl)
+	if !skipBackgroundHostRuntime() {
+		watcher.Start(ctx)
+		startWakeupTicker(ctx, hub)
+	}
+
+	// Worktree release hook (E8): closing PTY sessions inside a worktree path
+	// before `git worktree remove` releases Windows file locks.
+	canvasapi.RegisterWorktreeReleaseHook(func(worktreePath string) {
+		termMgr.CloseByDirPrefix(worktreePath)
+	})
+
+	// Team seed (best-effort, synchronous): idempotent built-in agents +
+	// delivery squad. Synchronous so startup never races later writers on the
+	// canvas write lock; failures surface when the Team screen is opened.
+	if err := canvasapi.EnsureDefaultTeam(ctx); err != nil {
+		log.Printf("debug: team: ensure default team: %v", err)
+	}
+
+	core := &coreServices{
+		runner:       runner,
+		terminals:    termMgr,
+		providerAuth: authMgr,
+		changes:      watcher,
+		continuation: continuation,
 		Workspace: &WorkspaceService{
 			svc:        workspace.NewService(runner),
 			runner:     runner,
 			appVersion: appVersion,
 		},
-		Issues:    &IssueService{client: issues.NewClient(runner)},
+		Issues:    &IssueService{client: issues.NewClient(runner), ctx: ctx, emit: hub},
 		Memory:    &MemoryService{client: memory.NewClient(runner)},
 		Graph:     &GraphService{client: codegraph.NewClient(runner)},
 		Git:       &GitService{svc: gitdiff.NewService(), ctx: ctx},
 		Terminal:  &TerminalService{mgr: termMgr},
 		Canvas:    &CanvasService{},
-		Chat:      newChatService(ctx, hub),
-		Scheduler: &SchedulerService{emit: hub},
+		Chat:      chat,
+		Scheduler: sched,
 		Workflows: &WorkflowService{emit: hub},
 		Home:      &HomeService{emit: hub},
 		Files:     &FilesService{},
+		Team:      &TeamService{ctx: ctx, emit: hub},
 
 		ProjectConfig: &ProjectConfigService{emit: hub},
 		Sync:          &SyncService{},
 	}
+	core.host = startHostIPC(sched, watcher, emitCtl, continuation)
+	return core
+}
+
+// startHostIPC serves the loopback host control plane (<canvasDir>/host.json)
+// with the scheduler's live controls so `fabrik mcp` subprocesses carrying a
+// host-minted FABRIK_HOST_TOKEN can dispatch builds, delegates, worktrees and
+// ship actions through the GUI's scheduler instead of failing headless. It is
+// best-effort: any failure is logged and the host token minter stays unset,
+// so agent subprocesses fall back to headless CLI mode.
+func skipBackgroundHostRuntime() bool {
+	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
+		return true
+	}
+	return testing.Testing() && os.Getenv("FABRIK_CANVAS_DIR") == ""
+}
+
+func startHostIPC(
+	sched *SchedulerService,
+	watcher *changesWatcher,
+	emitCtl canvasapi.EmitFunc,
+	continuation *canvasapi.ChatContinuationService,
+) canvasapi.HostServer {
+	if skipBackgroundHostRuntime() {
+		return nil
+	}
+	canvasDir, err := canvasapi.CanvasDir()
+	if err != nil {
+		log.Printf("debug: host: canvas dir: %v", err)
+		return nil
+	}
+	srv, err := canvasapi.StartHostServer(canvasDir, canvasapi.HostDispatchDeps{
+		Start: func(boardID string) error {
+			sched.StartBoard(boardID)
+			return nil
+		},
+		Pause: func(boardID string, cancelActive bool) (any, error) {
+			return sched.PauseBoard(boardID, cancelActive)
+		},
+		Resume: func(boardID string) (any, error) {
+			return sched.ResumeBoard(boardID)
+		},
+		Cancel: func(_ string, jobID string) error {
+			return sched.CancelJob(jobID)
+		},
+		Retry: func(boardID, runID, jobID string) (any, error) {
+			if runID != "" {
+				return sched.RetryRun(boardID, runID)
+			}
+			return sched.RetryFromJob(boardID, jobID, false)
+		},
+		Status: func(boardID string) (any, error) {
+			return sched.GetBoardState(boardID)
+		},
+		OnCanvasNotify: watcher.Notify,
+		Emit:           emitCtl,
+		Continuation:   continuation,
+	})
+	if err != nil {
+		log.Printf("debug: host: hostipc server: %v", err)
+		return nil
+	}
+	// Chat turns and dispatched jobs mint scoped per-session tokens through
+	// hydrateHandle / the queue executor so every spawned agent process
+	// carries FABRIK_HOST_TOKEN + session/turn/board ids.
+	canvasapi.SetHostTokenMinter(srv.MintSession)
+	return srv
+}
+
+// startWakeupTicker fires due time-based issue wakeups in the background and
+// fans out issue-wakeup-fired events (each carrying top-level repo_path).
+func startWakeupTicker(ctx context.Context, hub *events.Hub) {
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				evs, err := canvasapi.ProcessDueWakeups(context.Background())
+				if err != nil || len(evs) == 0 {
+					continue
+				}
+				for _, ev := range evs {
+					hub.Emit("issue-wakeup-fired", map[string]any{
+						"repo_path": ev.Wakeup.RepoPath,
+						"wakeup_id": ev.Wakeup.ID,
+						"issue_id":  ev.Wakeup.IssueID,
+						"job_id":    ev.Job.ID,
+					})
+				}
+			}
+		}
+	}()
 }
 
 // remoteServiceMap returns the core services keyed by Go type name, for remote RPC dispatch.
@@ -105,6 +281,7 @@ func (c *coreServices) remoteServiceMap(terminalEnabled bool) map[string]any {
 		"WorkflowService":      c.Workflows,
 		"HomeService":          c.Home,
 		"FilesService":         c.Files,
+		"TeamService":          c.Team,
 		"ProjectConfigService": c.ProjectConfig,
 		"SyncService":          c.Sync,
 	}
@@ -114,9 +291,20 @@ func (c *coreServices) remoteServiceMap(terminalEnabled bool) map[string]any {
 	return m
 }
 
-// shutdown closes PTY terminals owned by the core services.
+// shutdown closes the host control plane and change watcher before PTY terminals.
 func (c *coreServices) shutdown() {
+	if c.host != nil {
+		_ = c.host.Close()
+		c.host = nil
+	}
+	if c.changes != nil {
+		c.changes.Stop()
+		c.changes = nil
+	}
 	if c.terminals != nil {
 		c.terminals.Shutdown()
+	}
+	if c.providerAuth != nil {
+		c.providerAuth.Shutdown()
 	}
 }

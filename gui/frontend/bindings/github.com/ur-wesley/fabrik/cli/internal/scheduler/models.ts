@@ -146,6 +146,24 @@ export interface FeatureRootOption {
 }
 
 /**
+ * IssueContext carries the volatile turn context appended to a Lead briefing.
+ */
+export interface IssueContext {
+    "IssueID": string;
+    "RepoPath": string;
+    "Title": string;
+    "Status": string;
+}
+
+/**
+ * MemberBrief pairs a squad member with its rendered brief.
+ */
+export interface MemberBrief {
+    "member": SquadMemberView;
+    "brief": string;
+}
+
+/**
  * SandboxExecResult is returned from the frontend via CanvasCompleteSandboxStep. RunID and StepID together
  * identify the waiting step, because step ids are only unique within one run.
  */
@@ -160,6 +178,29 @@ export interface SandboxExecResult {
 }
 
 /**
+ * SquadBriefPreview is the full preview for CLI/UI.
+ */
+export interface SquadBriefPreview {
+    "squad": canvasstore$0.Squad;
+    "leader_brief": string;
+    "member_briefs": MemberBrief[] | null;
+    "owns_status": boolean;
+    "issue": IssueContext;
+}
+
+/**
+ * SquadMemberView is a JSON-friendly member row for previews.
+ */
+export interface SquadMemberView {
+    "member_type": string;
+    "member_id": string;
+    "name": string;
+    "slug": string;
+    "role": string;
+    "mention": string;
+}
+
+/**
  * SubtreeBuildInput enqueues a dependency-ordered build batch for one Canvas node.
  */
 export interface SubtreeBuildInput {
@@ -171,6 +212,8 @@ export interface SubtreeBuildInput {
     "isolation"?: string;
     "fail_policy"?: string;
     "agent"?: string;
+    "origin_session_id"?: string;
+    "origin_turn_id"?: string;
     "allowed_subagents"?: string[] | null;
 }
 
@@ -193,4 +236,26 @@ export interface TriageSuggestion {
     "rationale": string;
     "group_with"?: string[] | null;
     "confidence": number;
+}
+
+/**
+ * TriggerPreview is the dry-run resolver result.
+ */
+export interface TriggerPreview {
+    "issue_id": string;
+    "targets": TriggerPreviewTarget[] | null;
+    "reasons": string[] | null;
+}
+
+/**
+ * TriggerPreviewTarget is one wake target for PreviewCommentTriggers.
+ */
+export interface TriggerPreviewTarget {
+    "kind": string;
+    "id": string;
+    "slug": string;
+    "reason": string;
+    "available": boolean;
+    "active_job_id"?: string;
+    "supports_live_steer": boolean;
 }

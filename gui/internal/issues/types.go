@@ -8,6 +8,7 @@ type Issue struct {
 	ClosedAt           string   `json:"closed_at,omitempty"`
 	Kind               string   `json:"kind"`
 	Assignee           string   `json:"assignee,omitempty"`
+	AssigneeType       string   `json:"assignee_type,omitempty"`
 	ParentID           string   `json:"parent_id,omitempty"`
 	StartedAt          string   `json:"started_at,omitempty"`
 	Title              string   `json:"title"`
@@ -18,6 +19,7 @@ type Issue struct {
 	AcceptanceCriteria string   `json:"acceptance_criteria,omitempty"`
 	Labels             []string `json:"labels,omitempty"`
 	Priority           int      `json:"priority"`
+	Stage              int      `json:"stage,omitempty"`
 	Ready              bool     `json:"ready,omitempty"`
 }
 
@@ -33,15 +35,24 @@ type DepNode struct {
 
 // Comment represents a comment on an issue.
 type Comment struct {
-	Author    string `json:"author,omitempty"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at,omitempty"`
+	Author       string   `json:"author,omitempty"`
+	Body         string   `json:"body"`
+	CreatedAt    string   `json:"created_at,omitempty"`
+	ID           string   `json:"id,omitempty"`
+	IssueID      string   `json:"issue_id,omitempty"`
+	AuthorType   string   `json:"author_type,omitempty"`
+	AuthorID     string   `json:"author_id,omitempty"`
+	Mentions     []string `json:"mentions,omitempty"`
+	DeliveryMode string   `json:"delivery_mode,omitempty"`
+	SteerStatus  string   `json:"steer_status,omitempty"`
+	IsNote       bool     `json:"is_note,omitempty"`
 }
 
 // IssueDetail represents the full details of an issue.
 type IssueDetail struct {
 	ClosedAt           string    `json:"closed_at,omitempty"`
 	Assignee           string    `json:"assignee,omitempty"`
+	AssigneeType       string    `json:"assignee_type,omitempty"`
 	Body               string    `json:"body,omitempty"`
 	Description        string    `json:"description,omitempty"`
 	Reporter           string    `json:"reporter,omitempty"`
@@ -64,6 +75,7 @@ type IssueDetail struct {
 	Labels             []string  `json:"labels,omitempty"`
 	Comments           []Comment `json:"comments"`
 	Priority           int       `json:"priority"`
+	Stage              int       `json:"stage,omitempty"`
 	DependencyCount    int       `json:"dependency_count"`
 	DependentCount     int       `json:"dependent_count"`
 	CommentCount       int       `json:"comment_count"`

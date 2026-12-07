@@ -33,6 +33,9 @@ import * as launcher$0 from "./internal/launcher/models.js";
 import * as memory$0 from "./internal/memory/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as providerauth$0 from "./internal/providerauth/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as remoteclient$0 from "./internal/remoteclient/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -58,6 +61,24 @@ export interface ActiveChatSession {
     "provider": string;
     "started_at": string;
 }
+
+/**
+ * AgentWorkload merges ACPDiscovery online/offline availability with active
+ * and queued QueueJob counts for one agent profile.
+ */
+export interface AgentWorkload {
+    "agent_id": string;
+    "slug": string;
+    "online": boolean;
+    "workload": string;
+    "active_jobs": number;
+    "queued_jobs": number;
+}
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type AppUpdateState = appupdate$0.State;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -302,6 +323,16 @@ export type CanvasProviderActionResult = canvasapi$0.ProviderActionResult;
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type CanvasProviderAuthActionResult = canvasapi$0.ProviderAuthActionResult;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type CanvasProviderAuthStatus = canvasapi$0.ProviderAuthStatus;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type CanvasProviderUsageReport = canvasapi$0.ProviderUsageReport;
 
 /**
@@ -394,7 +425,22 @@ export interface CanvasTurnChanges {
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type Comment = issues$0.Comment;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type CypherResult = codegraph$0.CypherResult;
+
+/**
+ * DelegateTranscriptResult is the bounded child-session transcript read: the
+ * tail of the child thread's messages plus the stored task summary. A struct
+ * keeps the Wails binding to a single (result, error) shape.
+ */
+export interface DelegateTranscriptResult {
+    "messages": CanvasChatMessage[] | null;
+    "summary": string;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -580,6 +626,11 @@ export interface PairRequestView {
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type ProjectOverview = workspace$0.ProjectOverview;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type ProviderAuthSessionInfo = providerauth$0.SessionInfo;
 
 /**
  * QuickReachBootstrap combines SQLite state with currently running launcher PIDs.

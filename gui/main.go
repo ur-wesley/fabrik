@@ -64,7 +64,7 @@ func run() error {
 		Icon:        appIcon,
 		Services:    services,
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
+			Handler: application.AssetFileServerFS(newEmbeddedAssetFS(assets)),
 		},
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath: webviewDataDir,

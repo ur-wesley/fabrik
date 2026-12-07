@@ -6,14 +6,20 @@
  */
 export interface ACPConfig {
     "providers": { [_ in string]?: ACPProviderConfig } | null;
+    "instances"?: { [_ in string]?: ProviderInstanceConfig } | null;
     "default_provider": string;
     "default_agent"?: string;
     "default_access_mode"?: string;
     "timeout_seconds": number;
+
+    /**
+     * QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
+     */
+    "quota_alerts_disabled"?: boolean;
 }
 
 /**
- * ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude).
+ * ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude | acp).
  */
 export interface ACPProviderConfig {
     "env": { [_ in string]?: string } | null;
@@ -28,6 +34,12 @@ export interface ACPProviderConfig {
     "enabled": boolean;
     "thinking_enabled": boolean;
     "title_enabled": boolean;
+
+    /**
+     * QuotaGuardMinPercent pauses queued jobs for this provider while a quota window
+     * is below this percent left. 0 disables the guard; valid values are 1..50.
+     */
+    "quota_guard_min_percent"?: number;
 }
 
 /**
@@ -48,6 +60,9 @@ export interface ACPSession {
     "last_message_at": string;
     "created_at": string;
     "last_turn_at"?: string;
+    "worktree_path"?: string;
+    "worktree_branch"?: string;
+    "base_branch"?: string;
     "id": string;
     "cache_read_tokens": number;
     "cost_usd": number;
@@ -62,8 +77,69 @@ export interface ACPSession {
     "tokens_out": number;
     "tokens_in": number;
     "message_count": number;
+    "auto_continue_count": number;
     "queue_paused": boolean;
     "replay_pending": boolean;
+    "auto_continue": boolean;
+}
+
+/**
+ * AgentInput carries create/update fields for an agent profile.
+ */
+export interface AgentInput {
+    "Slug": string;
+    "Name": string;
+    "Avatar": string;
+    "Description": string;
+    "Instructions": string;
+    "ConversationStarters": string[] | null;
+    "Role": string;
+    "BuiltinTemplate": string;
+    "Provider": string;
+    "Model": string;
+    "ThinkingLevel": string;
+    "AccessMode": string;
+    "MaxConcurrentRuns": number;
+    "CustomEnv": { [_ in string]?: string } | null;
+    "ExtraArgs": string[] | null;
+    "MCPOverrides": { [_ in string]?: boolean } | null;
+    "DisabledLocalSkills": string[] | null;
+}
+
+/**
+ * AgentProfile is one first-class teammate/lead agent stored in canvas_agents.
+ */
+export interface AgentProfile {
+    "id": string;
+    "slug": string;
+    "name": string;
+    "avatar": string;
+    "description": string;
+    "instructions": string;
+    "conversation_starters": string[] | null;
+    "role": string;
+    "builtin_template": string;
+    "provider": string;
+    "model": string;
+    "thinking_level": string;
+    "access_mode": string;
+    "max_concurrent_runs": number;
+    "custom_env"?: { [_ in string]?: string } | null;
+    "extra_args"?: string[] | null;
+    "mcp_overrides"?: { [_ in string]?: boolean } | null;
+    "disabled_local_skills"?: string[] | null;
+    "archived_at"?: string;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
+ * AgentSkillBinding links an agent to a skill with an enabled flag.
+ */
+export interface AgentSkillBinding {
+    "agent_id": string;
+    "skill_id": string;
+    "enabled": boolean;
 }
 
 /**
@@ -172,6 +248,8 @@ export interface ChatQueueItem {
     "session_id": string;
     "body": string;
     "attachments_json": string;
+    "source": string;
+    "dedupe_key"?: string;
     "created_at": string;
     "position": number;
 }
@@ -265,6 +343,29 @@ export interface DecisionRecord {
 }
 
 /**
+ * DelegatedTask is a tracked async child thread spawned from a parent session.
+ */
+export interface DelegatedTask {
+    "id": string;
+    "parent_session_id": string;
+    "parent_turn_id"?: string;
+    "child_session_id": string;
+    "board_id": string;
+    "agent": string;
+    "provider": string;
+    "model": string;
+    "isolation": string;
+    "worktree_path"?: string;
+    "worktree_branch"?: string;
+    "status": string;
+    "summary"?: string;
+    "error_text"?: string;
+    "delivered_generation": number;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
  * DropItem is one raw capture in the Drop scratchpad.
  */
 export interface DropItem {
@@ -346,6 +447,45 @@ export interface ImproveItemInput {
     "IssueID": string;
     "LineStart": number;
     "LineEnd": number;
+}
+
+/**
+ * IssueWakeup is one wakeup rule on an issue.
+ */
+export interface IssueWakeup {
+    "id": string;
+    "repo_path": string;
+    "issue_id": string;
+    "agent_id": string;
+    "squad_id": string;
+    "kind": string;
+    "trigger_config_json": string;
+    "instruction": string;
+    "system_rule": boolean;
+    "enabled": boolean;
+    "status": string;
+    "fire_count": number;
+    "max_fires": number;
+    "next_fire_at": string;
+    "expires_at": string;
+    "on_timeout": string;
+    "workflow_step": string;
+    "created_by": string;
+    "last_fired_at": string;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
+ * IssueWakeupRun is one firing record.
+ */
+export interface IssueWakeupRun {
+    "id": string;
+    "wakeup_id": string;
+    "job_id": string;
+    "outcome": string;
+    "note": string;
+    "created_at": string;
 }
 
 /**
@@ -469,6 +609,23 @@ export interface Project {
 }
 
 /**
+ * ProviderInstanceConfig is one named provider instance (e.g. "claude:work").
+ * It mirrors canvasacp.ProviderInstanceConfig so the store stays free of a
+ * provider import; Instances is optional and Providers keeps working alone.
+ */
+export interface ProviderInstanceConfig {
+    "env"?: { [_ in string]?: string } | null;
+    "extra_args"?: string[] | null;
+    "id": string;
+    "driver": string;
+    "display_name"?: string;
+    "accent_color"?: string;
+    "binary_path"?: string;
+    "default_model"?: string;
+    "enabled": boolean;
+}
+
+/**
  * QueueJob is one unit of work in the Tracker queue.
  */
 export interface QueueJob {
@@ -488,6 +645,8 @@ export interface QueueJob {
     "diff_text": string;
     "agent"?: string;
     "blocked_by_job_id"?: string;
+    "origin_session_id"?: string;
+    "origin_turn_id"?: string;
     "id": string;
     "title": string;
     "kind": string;
@@ -505,6 +664,26 @@ export interface QueueJob {
     "tokens_out": number;
     "tokens_in": number;
     "position": number;
+
+    /**
+     * Phase 3A attribution & steering fields (canvas 033).
+     */
+    "agent_profile_id"?: string;
+    "squad_id"?: string;
+    "is_leader_run"?: boolean;
+    "trigger_kind"?: string;
+    "trigger_ref_id"?: string;
+    "workflow_step"?: string;
+    "session_id"?: string;
+    "provider_session_id"?: string;
+    "failure_code"?: string;
+    "attempt"?: number;
+    "max_attempts"?: number;
+    "retry_of_job_id"?: string;
+    "cache_read"?: number;
+    "cache_write"?: number;
+    "cost_usd"?: number;
+    "coalesced_comment_ids"?: string[] | null;
 }
 
 /**
@@ -526,11 +705,28 @@ export interface QueueJobInput {
     "Agent": string;
     "Isolation": string;
     "FailPolicy": string;
+    "OriginSessionID": string;
+    "OriginTurnID": string;
     "DependsOnJobIDs": string[] | null;
     "AllowedSubagents": string[] | null;
     "Wave": number;
     "StepIndex": number;
     "Position": number;
+    "AgentProfileID": string;
+    "SquadID": string;
+    "IsLeaderRun": boolean;
+    "TriggerKind": string;
+    "TriggerRefID": string;
+    "WorkflowStep": string;
+    "SessionID": string;
+    "ProviderSessionID": string;
+    "FailureCode": string;
+    "Attempt": number;
+    "MaxAttempts": number;
+    "RetryOfJobID": string;
+    "CacheRead": number;
+    "CacheWrite": number;
+    "CostUSD": number;
 }
 
 /**
@@ -570,6 +766,64 @@ export interface QueueJobUpdate {
     "HasAllowedSubagents": boolean;
     "HasWave": boolean;
     "HasSubagentModels": boolean;
+    "AgentProfileID": string;
+    "HasAgentProfileID": boolean;
+    "SquadID": string;
+    "HasSquadID": boolean;
+    "TriggerKind": string;
+    "TriggerRefID": string;
+    "WorkflowStep": string;
+    "SessionID": string;
+    "ProviderSessionID": string;
+    "HasProviderSessionID": boolean;
+    "FailureCode": string;
+    "Attempt": number;
+    "HasAttempt": boolean;
+    "MaxAttempts": number;
+    "HasMaxAttempts": boolean;
+    "CacheRead": number;
+    "HasCacheRead": boolean;
+    "CacheWrite": number;
+    "HasCacheWrite": boolean;
+    "CostUSD": number;
+    "HasCostUSD": boolean;
+}
+
+/**
+ * QuickAction is one saved agent prompt button.
+ */
+export interface QuickAction {
+    "id": string;
+    "name": string;
+    "target_type": string;
+    "target_id": string;
+    "prompt": string;
+    "archived_at"?: string;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
+ * QuickActionInput carries create/update fields.
+ */
+export interface QuickActionInput {
+    "Name": string;
+    "TargetType": string;
+    "TargetID": string;
+    "Prompt": string;
+}
+
+/**
+ * QuotaSnapshot is one persisted observation of a quota window.
+ */
+export interface QuotaSnapshot {
+    "id": number;
+    "provider_id": string;
+    "window_label": string;
+    "percent_left": number;
+    "resets_at": string;
+    "window_seconds": number;
+    "captured_at": string;
 }
 
 /**
@@ -598,6 +852,116 @@ export interface RubricConfig {
 export interface RubricCriterion {
     "name": string;
     "weight": number;
+}
+
+/**
+ * RunContextReceipt records which brief + skills were materialized for a run.
+ */
+export interface RunContextReceipt {
+    "job_id": string;
+    "agent_id": string;
+    "squad_id": string;
+    "brief_sha256": string;
+    "skills": string[] | null;
+    "materialized_paths": string[] | null;
+    "created_at": string;
+}
+
+/**
+ * Skill is a reusable prompt bundle stored in canvas_skills.
+ */
+export interface Skill {
+    "id": string;
+    "slug": string;
+    "name": string;
+    "description": string;
+    "content": string;
+    "source_kind": string;
+    "source_url": string;
+    "revision": string;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
+ * SkillFile is one supporting file of a skill.
+ */
+export interface SkillFile {
+    "id": string;
+    "skill_id": string;
+    "rel_path": string;
+    "content": string;
+    "sha256": string;
+    "updated_at": string;
+}
+
+/**
+ * SkillInput carries create/update fields.
+ */
+export interface SkillInput {
+    "Slug": string;
+    "Name": string;
+    "Description": string;
+    "Content": string;
+    "SourceKind": string;
+    "SourceURL": string;
+    "Revision": string;
+}
+
+/**
+ * Squad is one delivery squad stored in canvas_squads.
+ */
+export interface Squad {
+    "id": string;
+    "slug": string;
+    "name": string;
+    "description": string;
+    "leader_id": string;
+    "instructions": string;
+    "handoff_mode": string;
+    "archived_at"?: string;
+    "created_at": string;
+    "updated_at": string;
+}
+
+/**
+ * SquadActivity is one row of canvas_squad_activity.
+ */
+export interface SquadActivity {
+    "id": string;
+    "squad_id": string;
+    "issue_id": string;
+    "repo_path": string;
+    "run_id": string;
+    "verdict": string;
+    "reason": string;
+    "from_member_id": string;
+    "to_member_id": string;
+    "round": number;
+    "created_at": string;
+}
+
+/**
+ * SquadInput carries create/update fields for a squad.
+ */
+export interface SquadInput {
+    "Slug": string;
+    "Name": string;
+    "Description": string;
+    "LeaderID": string;
+    "Instructions": string;
+    "HandoffMode": string;
+}
+
+/**
+ * SquadMember is one row of canvas_squad_members.
+ */
+export interface SquadMember {
+    "id": string;
+    "squad_id": string;
+    "member_type": string;
+    "member_id": string;
+    "role": string;
 }
 
 /**
@@ -630,6 +994,161 @@ export interface ThoughtInput {
     "Body": string;
     "FileRefsJSON": string;
     "MetaJSON": string;
+}
+
+/**
+ * UsageAgentStat aggregates usage per agent.
+ */
+export interface UsageAgentStat {
+    "agent_id": string;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cost_usd": number;
+    "events": number;
+}
+
+/**
+ * UsageAndErrorAnalytics is the full payload for Usage | Errors tabs.
+ */
+export interface UsageAndErrorAnalytics {
+    "totals": UsageAndErrorTotals;
+    "daily": UsageDailyPoint[] | null;
+    "by_agent": UsageAgentStat[] | null;
+    "by_squad": UsageSquadStat[] | null;
+    "errors": UsageErrorAnalytics;
+}
+
+/**
+ * UsageAndErrorTotals extends totals with run/failure stats.
+ */
+export interface UsageAndErrorTotals {
+    "tokens_in": number;
+    "tokens_out": number;
+    "cache_read": number;
+    "cache_write": number;
+    "cost_usd": number;
+    "cache_hit_rate": number;
+    "duration_ms": number;
+    "finished_runs": number;
+    "failed_runs": number;
+    "failure_rate": number;
+}
+
+/**
+ * UsageDailyPoint is one provider's token usage for one UTC day.
+ */
+export interface UsageDailyPoint {
+    "day": string;
+    "provider": string;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cache_read": number;
+    "cache_write": number;
+    "cost_usd": number;
+}
+
+/**
+ * UsageErrorAnalytics is the error side of attribution analytics.
+ */
+export interface UsageErrorAnalytics {
+    "daily_by_class": UsageErrorDailyPoint[] | null;
+    "mix_by_class": UsageErrorMix[] | null;
+    "mix_by_code": UsageErrorMix[] | null;
+    "by_agent": UsageErrorMix[] | null;
+    "by_squad": UsageErrorMix[] | null;
+}
+
+/**
+ * UsageErrorDailyPoint is one day/class error count.
+ */
+export interface UsageErrorDailyPoint {
+    "day": string;
+    "class": string;
+    "count": number;
+}
+
+/**
+ * UsageErrorMix rows.
+ */
+export interface UsageErrorMix {
+    "key": string;
+    "count": number;
+}
+
+/**
+ * UsageInsights is the time-series payload behind the usage insights view.
+ */
+export interface UsageInsights {
+    "daily": UsageDailyPoint[] | null;
+    "models": UsageModelStat[] | null;
+    "sources": UsageSourceStat[] | null;
+    "totals": UsageTotals;
+}
+
+/**
+ * UsageModelStat aggregates usage for one provider/model pair.
+ */
+export interface UsageModelStat {
+    "provider": string;
+    "model": string;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cache_read": number;
+    "cache_write": number;
+    "cost_usd": number;
+    "events": number;
+}
+
+/**
+ * UsageSourceStat aggregates usage for one provider and source ("chat" or "queue").
+ */
+export interface UsageSourceStat {
+    "provider": string;
+    "source": string;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cost_usd": number;
+    "events": number;
+}
+
+/**
+ * UsageSquadMemberStat is one member breakdown row.
+ */
+export interface UsageSquadMemberStat {
+    "agent_id": string;
+    "is_leader": boolean;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cost_usd": number;
+    "events": number;
+}
+
+/**
+ * UsageSquadStat aggregates usage per squad with member breakdown.
+ */
+export interface UsageSquadStat {
+    "squad_id": string;
+    "tokens_in": number;
+    "tokens_out": number;
+    "cost_usd": number;
+    "events": number;
+    "members": UsageSquadMemberStat[] | null;
+}
+
+/**
+ * UsageTotals sums usage over the whole queried window.
+ * 
+ * CacheHitRate = cache_read / tokens_in. tokens_in already includes cache reads
+ * (see canvasacp stream_metrics: TokensIn = input + cacheRead + cacheWrite), so
+ * the denominator is not tokens_in + cache_read. It is 0 when tokens_in is 0.
+ */
+export interface UsageTotals {
+    "tokens_in": number;
+    "tokens_out": number;
+    "cache_read": number;
+    "cache_write": number;
+    "cost_usd": number;
+    "cache_hit_rate": number;
 }
 
 export interface Workflow {

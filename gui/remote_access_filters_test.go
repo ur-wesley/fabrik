@@ -339,6 +339,81 @@ func TestActiveChatSessionsFiltered(t *testing.T) {
 	}
 }
 
+// TestControlPlaneEventsScopeToBoard (Wave 4, E16): the four new control-plane
+// events carry board_id (+session_id) in the payload, so remoteEventScope
+// attributes each to the owning repo and a device scoped to another project
+// is denied.
+func TestControlPlaneEventsScopeToBoard(t *testing.T) {
+	useTempCanvasDir(t)
+	core := newResolverCore(t)
+	scope := remoteEventScope(newAccessResolver(core))
+
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	for _, d := range []string{repoA, repoB} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pA, err := canvasapi.CreateProject("Scope A", repoA)
+	if err != nil {
+		t.Fatalf("CreateProject A: %v", err)
+	}
+	bA, err := canvasapi.CreateBoard(pA.ID, "board-a")
+	if err != nil {
+		t.Fatalf("CreateBoard A: %v", err)
+	}
+	pB, err := canvasapi.CreateProject("Scope B", repoB)
+	if err != nil {
+		t.Fatalf("CreateProject B: %v", err)
+	}
+	bB, err := canvasapi.CreateBoard(pB.ID, "board-b")
+	if err != nil {
+		t.Fatalf("CreateBoard B: %v", err)
+	}
+	sessB, err := core.Chat.Start(bB.ID, "opencode", "fake-default", "[]")
+	if err != nil {
+		t.Fatalf("Start session B: %v", err)
+	}
+	cases := []struct {
+		name     string
+		data     string
+		wantRepo string
+		wantErr  bool
+	}{
+		{name: CanvasEventBoardChanged, data: `{"board_id":"` + bA.ID + `","latest_seq":3,"kinds":["thought"],"entity_ids":["th-1"]}`, wantRepo: repoA},
+		{name: CanvasEventChatContinuation, data: `{"board_id":"` + bB.ID + `","session_id":"` + sessB.ID + `","dedupe_key":"cont:run:r1"}`, wantRepo: repoB},
+		{name: CanvasEventChatPromptForwarded, data: `{"board_id":"` + bB.ID + `","session_id":"` + sessB.ID + `","request_id":"q1","source_kind":"job","source_id":"job-1","kind":"question"}`, wantRepo: repoB},
+		{name: CanvasEventDelegateUpdated, data: `{"board_id":"` + bB.ID + `","session_id":"` + sessB.ID + `","task_id":"task-1","status":"running"}`, wantRepo: repoB},
+		// Cross-board payloads attribute to the first top-level key (board_id):
+		// emitters always send a consistent board/session pair, and the
+		// board remains the authorization anchor.
+		{name: CanvasEventChatContinuation, data: `{"board_id":"` + bA.ID + `","session_id":"` + sessB.ID + `"}`, wantRepo: repoA},
+		// Unknown boards fail closed.
+		{name: CanvasEventBoardChanged, data: `{"board_id":"missing"}`, wantErr: true},
+	}
+	for _, tc := range cases {
+		gotRepo, gotGlobal, err := scope(tc.name, json.RawMessage(tc.data))
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%s %s: want an error, got repo %q global %v", tc.name, tc.data, gotRepo, gotGlobal)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s %s: unexpected error %v", tc.name, tc.data, err)
+			continue
+		}
+		if gotRepo != tc.wantRepo || gotGlobal {
+			t.Errorf("%s %s: repo %q global %v, want repo %q", tc.name, tc.data, gotRepo, gotGlobal, tc.wantRepo)
+		}
+		if allowed := repoAllowedBy(gotRepo, allowOnly(repoA)); (tc.wantRepo == repoA) == !allowed {
+			t.Errorf("%s %s: repoAllowedBy(A-only) = %v, want %v", tc.name, tc.data, allowed, tc.wantRepo == repoA)
+		}
+	}
+}
+
 // TestActiveWorkflowRunsFiltered keeps only the flow runs in a repo the device may see.
 func TestActiveWorkflowRunsFiltered(t *testing.T) {
 	base := t.TempDir()

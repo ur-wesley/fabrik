@@ -898,6 +898,13 @@ func TestServerCLIProvidersLogin(t *testing.T) {
 	if want := []string{"opencode", "auth", "login"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("login argv = %v, want %v", got, want)
 	}
+	// agy has no login subcommand; auth runs through its ACP entry point.
+	if code := runServerCLI([]string{"providers", "login", "antigravity"}); code != 0 {
+		t.Fatalf("antigravity exit = %d", code)
+	}
+	if want := []string{"agy", "acp", "--login"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("antigravity login argv = %v, want %v", got, want)
+	}
 	_, errOut := captureCLI(t)
 	if code := runServerCLI([]string{"providers", "login", "bogus"}); code != 1 {
 		t.Fatalf("unknown provider exit = %d, want 1", code)

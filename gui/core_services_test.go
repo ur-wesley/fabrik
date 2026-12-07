@@ -24,6 +24,7 @@ func newTestCoreServices() *coreServices {
 		Files:         &FilesService{},
 		ProjectConfig: &ProjectConfigService{},
 		Sync:          &SyncService{},
+		Team:          &TeamService{},
 	}
 }
 
@@ -38,7 +39,7 @@ func TestRemoteServiceMapNames(t *testing.T) {
 	want := []string{
 		"CanvasService", "ChatService", "FilesService", "GitService", "GraphService", "HomeService",
 		"IssueService", "MemoryService", "ProjectConfigService", "SchedulerService", "SyncService",
-		"TerminalService", "WorkflowService", "WorkspaceService",
+		"TeamService", "TerminalService", "WorkflowService", "WorkspaceService",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("remoteServiceMap(true) keys = %v, want %v", got, want)

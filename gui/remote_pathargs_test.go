@@ -26,6 +26,7 @@ var remoteServiceNames = []string{
 	"ProjectConfigService",
 	"SchedulerService",
 	"SyncService",
+	"TeamService",
 	"TerminalService",
 	"WorkflowService",
 	"WorkspaceService",

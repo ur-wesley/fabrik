@@ -18,6 +18,7 @@ import * as QuickReachService from "./quickreachservice.js";
 import * as SchedulerService from "./schedulerservice.js";
 import * as ShareService from "./shareservice.js";
 import * as SyncService from "./syncservice.js";
+import * as TeamService from "./teamservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as WorkflowService from "./workflowservice.js";
 import * as WorkspaceService from "./workspaceservice.js";
@@ -39,6 +40,7 @@ export {
     SchedulerService,
     ShareService,
     SyncService,
+    TeamService,
     TerminalService,
     WorkflowService,
     WorkspaceService
@@ -46,6 +48,8 @@ export {
 
 export type {
     ActiveChatSession,
+    AgentWorkload,
+    AppUpdateState,
     AppUpdateStatus,
     BuildCheckResult,
     BuildResult,
@@ -91,6 +95,8 @@ export type {
     CanvasProjectFile,
     CanvasPromoteResult,
     CanvasProviderActionResult,
+    CanvasProviderAuthActionResult,
+    CanvasProviderAuthStatus,
     CanvasProviderUsageReport,
     CanvasProviderVersion,
     CanvasQueueJob,
@@ -106,7 +112,9 @@ export type {
     CanvasThoughtInput,
     CanvasTriageSuggestion,
     CanvasTurnChanges,
+    Comment,
     CypherResult,
+    DelegateTranscriptResult,
     DesktopNotificationRequest,
     DesktopOSNotificationStatus,
     DetectChangesResult,
@@ -137,6 +145,7 @@ export type {
     PairLinkView,
     PairRequestView,
     ProjectOverview,
+    ProviderAuthSessionInfo,
     QuickReachBootstrap,
     QuickReachCopyToDirInput,
     QuickReachGroup,

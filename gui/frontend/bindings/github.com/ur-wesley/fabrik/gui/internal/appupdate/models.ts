@@ -18,4 +18,53 @@ export interface AppUpdateStatus {
     "published_at"?: string;
     "checked_at": string;
     "error"?: string;
+
+    /**
+     * CanSelfUpdate is authoritative only from Updater.Check; the plain
+     * CheckWithOptions path sets it solely in FABRIK_CANVAS_FAKE mode.
+     */
+    "can_self_update": boolean;
+
+    /**
+     * UnsupportedReason explains why this install cannot self-update.
+     */
+    "unsupported_reason"?: string;
+}
+
+/**
+ * Phase is the GUI self-update state exposed to the frontend.
+ */
+export enum Phase {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    PhaseIdle = "idle",
+    PhaseChecking = "checking",
+    PhaseAvailable = "available",
+    PhaseDownloading = "downloading",
+    PhaseVerifying = "verifying",
+    PhaseReady = "ready",
+    PhaseApplying = "applying",
+    PhaseError = "error",
+    PhaseUnsupported = "unsupported",
+};
+
+/**
+ * State is the payload of the "app-update:progress" event and of GetAppUpdateState.
+ */
+export interface State {
+    "phase": Phase;
+    "version"?: string;
+    "percent": number;
+    "bytes_done": number;
+    "bytes_total": number;
+    "error"?: string;
+    "unsupported_reason"?: string;
+
+    /**
+     * CLINotice explains why the CLI was not updated alongside the app.
+     */
+    "cli_notice"?: string;
 }

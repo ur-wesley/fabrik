@@ -121,3 +121,223 @@ func TestGetDiffContextCanceled(t *testing.T) {
 		t.Fatal("expected canceled context error from GetDiffContext")
 	}
 }
+
+func discardRead(t *testing.T, repo, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repo, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+func TestDiscardEntry(t *testing.T) {
+	s := NewService()
+
+	t.Run("unstaged mod", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		orig := discardRead(t, repo, "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("modified\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DiscardEntry(repo, "app.go", ""); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected HEAD content restored, got %q", got)
+		}
+	})
+
+	t.Run("untracked", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DiscardEntry(repo, "new.txt", ""); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "new.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected new.txt removed, stat err = %v", err)
+		}
+	})
+
+	t.Run("staged mod", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		orig := discardRead(t, repo, "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("staged change\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "app.go")
+		if err := s.DiscardEntry(repo, "app.go", ""); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected HEAD content restored, got %q", got)
+		}
+		if out := strings.TrimSpace(runTestGit(t, repo, "diff", "--cached", "--name-only")); out != "" {
+			t.Fatalf("expected empty index, got %q", out)
+		}
+	})
+
+	t.Run("staged add", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		if err := os.WriteFile(filepath.Join(repo, "added.txt"), []byte("added\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "added.txt")
+		if err := s.DiscardEntry(repo, "added.txt", ""); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "added.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected added.txt removed, stat err = %v", err)
+		}
+		if out := strings.TrimSpace(runTestGit(t, repo, "diff", "--cached", "--name-only")); out != "" {
+			t.Fatalf("expected empty index, got %q", out)
+		}
+	})
+
+	t.Run("staged delete", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		orig := discardRead(t, repo, "app.go")
+		runTestGit(t, repo, "rm", "app.go")
+		if err := s.DiscardEntry(repo, "app.go", ""); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected deleted file restored, got %q", got)
+		}
+	})
+
+	t.Run("staged rename with origPath", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		orig := discardRead(t, repo, "app.go")
+		runTestGit(t, repo, "mv", "app.go", "renamed.go")
+		if err := s.DiscardEntry(repo, "renamed.go", "app.go"); err != nil {
+			t.Fatalf("DiscardEntry: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "renamed.go")); !os.IsNotExist(err) {
+			t.Fatalf("expected renamed.go removed, stat err = %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected app.go restored, got %q", got)
+		}
+	})
+
+	t.Run("path traversal rejected", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		if err := s.DiscardEntry(repo, "../outside.txt", ""); err == nil {
+			t.Fatal("expected path traversal error")
+		}
+		if err := s.DiscardEntry(repo, "app.go", "../outside.txt"); err == nil {
+			t.Fatal("expected origPath traversal error")
+		}
+	})
+}
+
+func TestDiscardAll(t *testing.T) {
+	s := NewService()
+
+	setupDirty := func(t *testing.T) (repo, orig string) {
+		t.Helper()
+		repo = initTestGitRepo(t)
+		orig = discardRead(t, repo, "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("dirty\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return repo, orig
+	}
+
+	t.Run("tracked only keeps untracked", func(t *testing.T) {
+		repo, orig := setupDirty(t)
+		if err := s.DiscardAll(repo, false); err != nil {
+			t.Fatalf("DiscardAll: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected HEAD content, got %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "extra.txt")); err != nil {
+			t.Fatalf("expected extra.txt kept, stat err = %v", err)
+		}
+	})
+
+	t.Run("include untracked removes new files", func(t *testing.T) {
+		repo, orig := setupDirty(t)
+		if err := s.DiscardAll(repo, true); err != nil {
+			t.Fatalf("DiscardAll: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected HEAD content, got %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "extra.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected extra.txt removed, stat err = %v", err)
+		}
+	})
+
+	t.Run("ignored files preserved", func(t *testing.T) {
+		repo := initTestGitRepo(t)
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("ignored.log\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", ".gitignore")
+		runTestGit(t, repo, "commit", "-m", "ignore")
+		orig := discardRead(t, repo, "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("dirty\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "app.go")
+		if err := os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "ignored.log"), []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DiscardAll(repo, true); err != nil {
+			t.Fatalf("DiscardAll: %v", err)
+		}
+		if got := discardRead(t, repo, "app.go"); got != orig {
+			t.Fatalf("expected HEAD content, got %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "ignored.log")); err != nil {
+			t.Fatalf("expected ignored.log preserved, stat err = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "extra.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected extra.txt removed, stat err = %v", err)
+		}
+	})
+
+	t.Run("unborn repo", func(t *testing.T) {
+		repo := initEmptyTestRepo(t)
+		if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "a.txt")
+		if err := os.WriteFile(filepath.Join(repo, "u.txt"), []byte("u\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Without untracked: index is cleared but working files stay.
+		if err := s.DiscardAll(repo, false); err != nil {
+			t.Fatalf("DiscardAll unborn: %v", err)
+		}
+		if out := strings.TrimSpace(runTestGit(t, repo, "diff", "--cached", "--name-only")); out != "" {
+			t.Fatalf("expected empty index, got %q", out)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "a.txt")); err != nil {
+			t.Fatalf("expected a.txt kept without includeUntracked, stat err = %v", err)
+		}
+
+		// With untracked: staged files are removed and the tree is cleaned.
+		if err := s.DiscardAll(repo, true); err != nil {
+			t.Fatalf("DiscardAll unborn untracked: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected a.txt removed, stat err = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "u.txt")); !os.IsNotExist(err) {
+			t.Fatalf("expected u.txt removed, stat err = %v", err)
+		}
+	})
+}

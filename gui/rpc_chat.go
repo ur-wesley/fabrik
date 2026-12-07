@@ -14,6 +14,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/providerauth"
 )
 
 // CanvasChatSessionCreatedEvent announces a new chat session, so every window's chat list can show it, including
@@ -86,6 +87,7 @@ type CanvasChatArtifactsChangedEvent struct {
 type ChatService struct {
 	ctx  context.Context
 	emit events.Emitter
+	auth *providerauth.Manager
 
 	// queueMu guards queueLocks, the per-session drain mutexes that keep one session's queue drains from overlapping.
 	queueMu    sync.Mutex
@@ -114,6 +116,27 @@ func (s *ChatService) ACPUsage(force, includeQuota bool) (*CanvasProviderUsageRe
 	return &out, nil
 }
 
+// QuotaHistory returns persisted quota snapshots for providerID ("" = all) within the last sinceHours.
+func (s *ChatService) QuotaHistory(providerID string, sinceHours int) ([]canvasapi.CanvasQuotaSnapshot, error) {
+	return sliceResult(canvasapi.GetQuotaHistory(s.bgCtx(), providerID, sinceHours))
+}
+
+// UsageInsights returns token usage time-series for the last rangeHours (24, 168, 720 or 2160).
+func (s *ChatService) UsageInsights(rangeHours int) (canvasapi.UsageInsights, error) {
+	return canvasapi.GetUsageInsights(s.bgCtx(), rangeHours)
+}
+
+// UsageAndErrorAnalytics returns attribution analytics (Usage | Errors tabs).
+func (s *ChatService) UsageAndErrorAnalytics(repo string, days int, attribution, squadID string) (canvasapi.UsageAndErrorAnalytics, error) {
+	d := days
+	if d <= 0 {
+		d = 30
+	}
+	return canvasapi.QueryUsageAndErrorAnalytics(s.bgCtx(), canvasapi.UsageAnalyticsFilter{
+		Days: d, RepoPath: repo, Attribution: attribution, SquadID: squadID,
+	})
+}
+
 func (s *ChatService) CheckProviderVersions(force bool) ([]CanvasProviderVersion, error) {
 	return sliceResult(canvasapi.CheckProviderVersions(force))
 }
@@ -124,6 +147,42 @@ func (s *ChatService) InstallOrUpdateProvider(provider string) (*CanvasProviderA
 
 func (s *ChatService) UpdateAllProviders() ([]CanvasProviderActionResult, error) {
 	return sliceResult(canvasapi.UpdateAllProviders())
+}
+
+func (s *ChatService) CheckProviderAuth(force bool) ([]CanvasProviderAuthStatus, error) {
+	return sliceResult(canvasapi.CheckProviderAuth(s.bgCtx(), force))
+}
+
+func (s *ChatService) LogoutProvider(provider, target string) (*CanvasProviderAuthActionResult, error) {
+	return derefResult(canvasapi.LogoutProvider(s.bgCtx(), provider, target))
+}
+
+func (s *ChatService) StartProviderAuthSession(provider, mode string, cols, rows int) (*ProviderAuthSessionInfo, error) {
+	if s.auth == nil {
+		return nil, errors.New("fabrik: provider auth sessions are not available")
+	}
+	return s.auth.Start(s.bgCtx(), provider, mode, cols, rows)
+}
+
+func (s *ChatService) WriteProviderAuthSession(sessionID, data string) error {
+	if s.auth == nil {
+		return errors.New("fabrik: provider auth sessions are not available")
+	}
+	return s.auth.Write(sessionID, data)
+}
+
+func (s *ChatService) ResizeProviderAuthSession(sessionID string, cols, rows int) error {
+	if s.auth == nil {
+		return errors.New("fabrik: provider auth sessions are not available")
+	}
+	return s.auth.Resize(sessionID, cols, rows)
+}
+
+func (s *ChatService) CloseProviderAuthSession(sessionID string) error {
+	if s.auth == nil {
+		return errors.New("fabrik: provider auth sessions are not available")
+	}
+	return s.auth.Close(sessionID)
 }
 
 func (s *ChatService) ListModels(provider string) ([]CanvasModel, error) {

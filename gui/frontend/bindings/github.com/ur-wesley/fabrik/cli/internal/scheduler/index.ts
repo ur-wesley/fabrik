@@ -10,8 +10,14 @@ export type {
     FeatureGanttRunSummary,
     FeatureGanttSnapshot,
     FeatureRootOption,
+    IssueContext,
+    MemberBrief,
     SandboxExecResult,
+    SquadBriefPreview,
+    SquadMemberView,
     SubtreeBuildInput,
     SubtreeBuildResult,
-    TriageSuggestion
+    TriageSuggestion,
+    TriggerPreview,
+    TriggerPreviewTarget
 } from "./models.js";

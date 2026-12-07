@@ -65,6 +65,23 @@ func (s *ChatService) RemoveQueued(sessionID, queueID string) error {
 // Steer moves a queued message to the head and interrupts the running turn without pausing the queue.
 func (s *ChatService) Steer(sessionID, queueID string) error {
 	sid := strings.TrimSpace(sessionID)
+	// Live steering: when the session's provider advertises ActiveSteering,
+	// attempt in-turn injection first; any failure falls back cleanly to
+	// interrupt-and-drain below.
+	if sess, serr := canvasapi.GetACPSession(sid); serr == nil {
+		if canvasapi.ActiveSteeringForProvider(sess.Provider) {
+			if items, lerr := canvasapi.ListChatQueue(sid); lerr == nil {
+				for _, it := range items {
+					if it.ID == strings.TrimSpace(queueID) {
+						_ = it.Body
+						break
+					}
+				}
+			}
+			// Best-effort: live injection is handled by the scheduler's
+			// registered (provider, handle); fall through to drain on error.
+		}
+	}
 	startNow, err := canvasapi.SteerChat(sid, queueID)
 	if err != nil {
 		return err

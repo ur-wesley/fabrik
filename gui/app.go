@@ -11,6 +11,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/quickreach"
+	"github.com/ur-wesley/fabrik/gui/internal/appupdate"
 	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 	"github.com/ur-wesley/fabrik/gui/internal/launcher"
@@ -59,6 +60,7 @@ type App struct {
 	Files         *FilesService
 	ProjectConfig *ProjectConfigService
 	Sync          *SyncService
+	Team          *TeamService
 	// PortForward owns remote port forwards; it is local-only and never part of the remote service map.
 	PortForward *PortForwardService
 	// deepLinks holds fabrik:// links until the frontend is ready and shows the main window for each.
@@ -105,7 +107,7 @@ func NewApp(emitter events.Emitter) *App {
 		Graph:           core.Graph,
 		Git:             core.Git,
 		Terminal:        core.Terminal,
-		Desktop:         newDesktopService(notifier, GetAppVersion()),
+		Desktop:         newDesktopService(notifier, GetAppVersion(), ui),
 		Canvas:          core.Canvas,
 		Chat:            core.Chat,
 		Scheduler:       core.Scheduler,
@@ -115,10 +117,12 @@ func NewApp(emitter events.Emitter) *App {
 		Files:           core.Files,
 		ProjectConfig:   core.ProjectConfig,
 		Sync:            core.Sync,
+		Team:            core.Team,
 		GuiState:        newGuiStateService(hub),
 	}
 	a.PortForward = newPortForwardService(envs, a.Desktop, ui)
 	envs.setOnEnvTeardown(a.PortForward.stopEnv)
+	a.Desktop.updateCLI = a.Workspace.updateManagedCLI
 	a.Share = newShareService(shareDeps{
 		ctx:            ctx,
 		core:           core,
@@ -227,6 +231,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.Files),
 		application.NewService(a.ProjectConfig),
 		application.NewService(a.Sync),
+		application.NewService(a.Team),
 	}
 }
 
@@ -238,6 +243,10 @@ func (a *App) BindRuntime(
 	appIconPNG []byte,
 ) {
 	a.bindWailsServices(wailsApp, win)
+	if wailsApp != nil {
+		a.Desktop.quit = wailsApp.Quit
+		a.confirmAppUpdateStartup()
+	}
 	var focusWin func()
 	if win != nil {
 		a.Desktop.setWindowFocused(win.IsFocused())
@@ -280,6 +289,14 @@ func (a *App) BindRuntime(
 		ns.OnNotificationResponse(a.notifier.HandleResponse)
 	}
 	a.ensureRTKInBackground()
+}
+
+// confirmAppUpdateStartup promotes a just-applied GUI update and cleans staging.
+// It is best-effort: failures are logged and never block startup.
+func (a *App) confirmAppUpdateStartup() {
+	if err := appupdate.ConfirmStartup(GetAppVersion(), appupdate.Options{}); err != nil {
+		log.Printf("app update: startup confirmation: %v", err)
+	}
 }
 
 // bindWailsServices wires dialogs, browser opener, and event emission when wailsApp exists.
