@@ -34,6 +34,7 @@ type SequentialQueue struct {
 	mu                sync.Mutex
 	activeMu          sync.Mutex
 	postBuildImprove  bool
+	quota             *quotaGuard
 }
 
 // NewSequentialQueue builds a coordinator backed by the shared defaultCoordinator.
@@ -47,11 +48,14 @@ func NewSequentialQueueWithCoordinator(coord *Coordinator, onEvent func(QueueEve
 	if coord == nil {
 		coord = defaultCoordinator
 	}
-	return &SequentialQueue{
+	q := &SequentialQueue{
 		coord: coord, onEvent: onEvent, exec: exec, pool: NewParallelPool(4),
 		verifyFixAttempts: defaultVerifyFixAttempts,
 		active:            map[string]int{}, maxSeen: map[string]int{},
+		quota: newDefaultQuotaGuard(),
 	}
+	q.quota.recheck = q.rerunDeferredBoard
+	return q
 }
 
 func (q *SequentialQueue) SetVerifyFixAttempts(n int) {

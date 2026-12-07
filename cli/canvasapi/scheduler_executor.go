@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/homeapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
@@ -227,6 +228,23 @@ func prepareQueueExecutionHandle(ctx context.Context, in queueHandleInput) (canv
 	execRepoPath := in.prev.RepoPath
 	if wt := strings.TrimSpace(in.job.WorktreePath); wt != "" {
 		execRepoPath = wt
+	} else if origin := strings.TrimSpace(in.job.OriginSessionID); origin != "" {
+		// Dispatched queue jobs run inside the origin thread's worktree when
+		// one is bound (E5): the chat thread and its builds share one tree.
+		if osess, oerr := canvasstore.GetACPSession(ctx, origin); oerr == nil {
+			if wt := strings.TrimSpace(osess.WorktreePath); wt != "" {
+				if info, serr := os.Stat(wt); serr == nil && info.IsDir() {
+					execRepoPath = wt
+				}
+			}
+		}
+	}
+	if execRepoPath == "" {
+		// Home/Scratch boards have no linked repo: run in the Home scratch folder
+		// (matching acp_context.go) instead of the canvas-runtime sandbox dir.
+		if dir, derr := homeapi.ScratchDir(); derr == nil {
+			execRepoPath = dir
+		}
 	}
 	handle.RepoPath = execRepoPath
 	isParallelReadOnly := false
@@ -249,6 +267,15 @@ func prepareQueueExecutionHandle(ctx context.Context, in queueHandleInput) (canv
 	}
 	handle.AccessMode = canvasstore.AccessModeFull
 	applyQueueHandleAccess(ctx, &handle, in.provider, isParallelReadOnly)
+	// Wave 4: dispatched jobs run under the origin thread's host identity so
+	// their `fabrik mcp` subprocesses reach the live host over hostipc with
+	// the same scoped token the chat turn itself would carry.
+	if origin := strings.TrimSpace(in.job.OriginSessionID); origin != "" {
+		handle.HostSessionID = origin
+		handle.HostBoardID = strings.TrimSpace(in.job.BoardID)
+		handle.HostTurnID = strings.TrimSpace(in.job.OriginTurnID)
+		handle.HostToken = mintHostToken(origin, in.job.BoardID)
+	}
 	if in.prev.ThoughtID != "" {
 		handle.ScopeContext = buildScopedContext(ctx, in.job.BoardID, scope)
 	}
@@ -293,6 +320,10 @@ func executeQueueJob(ctx context.Context, job canvasstore.QueueJob) (string, str
 	if err != nil {
 		return "", "", err
 	}
+	scheduler.RegisterActiveHandle(job.ID, provider, handle.ProviderSessionID)
+	defer scheduler.UnregisterActiveHandle(job.ID)
+	// Persist provider session id for resume/steer.
+	_, _ = canvasstore.UpdateQueueJob(ctx, job.ID, canvasstore.QueueJobUpdate{ProviderSessionID: handle.ProviderSessionID, HasProviderSessionID: true})
 	defer func() {
 		//nolint:errcheck,gosec // best-effort session map cleanup after headless queue job finishes
 		prov.Cancel(handle)
@@ -376,7 +407,7 @@ func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (stri
 		if ctx.Err() != nil {
 			break
 		}
-		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, in.handle, ev); handled {
+		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, in.handle, ev, in.job); handled {
 			if qerr != nil && streamErr == nil {
 				streamErr = qerr
 			}
@@ -418,6 +449,11 @@ func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (stri
 			lastDiff = diff
 		}
 	}
+	tokIn, tokOut := tc.totals()
+	// Persist cache/cost attribution alongside final totals.
+	_, _ = canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
+		HasTokens: true, TokensIn: tokIn, TokensOut: tokOut,
+	})
 	return strings.TrimSpace(logBuf.String()), lastDiff, streamErr
 }
 
@@ -426,9 +462,29 @@ func handleHeadlessQueueControlEvent(
 	interactive canvasacp.InteractiveProvider,
 	handle canvasacp.SessionHandle,
 	ev canvasacp.PatchEvent,
+	job canvasstore.QueueJob,
 ) (bool, error) {
 	if ev.Kind == canvasacp.EventKindPermission && interactive != nil && ev.Permission != nil {
 		if permID := strings.TrimSpace(ev.Permission.ID); permID != "" {
+			// Forwarded prompt reactor (E13): jobs with an origin session ask
+			// the parent chat thread instead of auto-approving headless.
+			if origin := strings.TrimSpace(job.OriginSessionID); origin != "" && defaultPromptBridge != nil {
+				reply, ferr := defaultPromptBridge.ForwardPermission(ctx, ForwardedPromptRequest{
+					BoardID: job.BoardID, OriginSessionID: origin,
+					SourceKind: "job", SourceID: job.ID,
+					RequestID: permID, Permission: ev.Permission,
+				})
+				if ferr != nil {
+					return true, ferr
+				}
+				decision := strings.TrimSpace(reply.Decision)
+				if decision == "" {
+					decision = "once"
+				}
+				//nolint:errcheck,gosec // best-effort forwarded reply; failures surface via job error.
+				interactive.ReplyPermission(ctx, handle, permID, decision, reply.Message)
+				return true, nil
+			}
 			decision := "once"
 			if handle.AccessMode == canvasstore.AccessModeFull {
 				decision = "always"
@@ -440,6 +496,21 @@ func handleHeadlessQueueControlEvent(
 	}
 	if ev.Kind == canvasacp.EventKindQuestion && interactive != nil && ev.Question != nil {
 		if qid := strings.TrimSpace(ev.Question.ID); qid != "" {
+			// Forwarded prompt reactor (E13): deliver the parent thread's
+			// answer instead of failing the job.
+			if origin := strings.TrimSpace(job.OriginSessionID); origin != "" && defaultPromptBridge != nil {
+				answer, ferr := defaultPromptBridge.ForwardQuestion(ctx, ForwardedPromptRequest{
+					BoardID: job.BoardID, OriginSessionID: origin,
+					SourceKind: "job", SourceID: job.ID,
+					RequestID: qid, Question: ev.Question,
+				})
+				if ferr != nil {
+					return true, ferr
+				}
+				//nolint:errcheck,gosec // best-effort forwarded reply; failures surface via job error.
+				interactive.ReplyQuestion(ctx, handle, qid, answer)
+				return true, nil
+			}
 			//nolint:errcheck,gosec // best-effort: rejection best tries; the returned error below aborts the job regardless.
 			interactive.RejectQuestion(ctx, handle, qid)
 		}

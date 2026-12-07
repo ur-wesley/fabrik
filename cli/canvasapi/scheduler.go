@@ -22,6 +22,7 @@ type (
 	BoardQueueState           = scheduler.BoardQueueState
 	SubtreeBuildInput         = scheduler.SubtreeBuildInput
 	SubtreeBuildResult        = scheduler.SubtreeBuildResult
+	RunContextReceipt         = canvasstore.RunContextReceipt
 )
 
 // QueueJobPreview carries the pre-execution preview of a queued job.

@@ -33,6 +33,10 @@ func newIssueCmd() *cobra.Command {
 	root.AddCommand(newIssueCloseCmd())
 	root.AddCommand(newIssueDepCmd())
 	root.AddCommand(newIssueNoteCmd())
+	root.AddCommand(newIssueAssignCmd())
+	root.AddCommand(newIssueCommentCmd())
+	root.AddCommand(newIssueRunsCmd())
+	root.AddCommand(newIssueWakeupCmd())
 	return root
 }
 

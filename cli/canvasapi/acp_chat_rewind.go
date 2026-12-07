@@ -125,6 +125,11 @@ func ForkChat(sessionID, messageID string) (ACPSession, error) {
 		canvasstore.DeleteACPSession(ctx, fork.ID)
 		return ACPSession{}, perr
 	}
+	// Forked sessions never inherit worktree bindings (E10/E15): two threads
+	// must never alias one worktree. New sessions start unbound, but clear
+	// explicitly so a future default cannot leak through.
+	//nolint:errcheck,gosec // best-effort: the fork is usable even if the clear no-ops.
+	canvasstore.SetACPSessionWorktree(ctx, fork.ID, "", "", "")
 	return canvasstore.GetACPSession(ctx, fork.ID)
 }
 
@@ -249,6 +254,9 @@ func rewindRestoreFiles(ctx context.Context, sid, uid string, restoreFiles bool)
 	repo := strings.TrimSpace(cp.RepoPath)
 	if repo == "" || !checkpoint.Available(ctx, repo) {
 		return nil, fmt.Errorf("fabrik: rewind restore: chat turn %s has no git repository to restore", uid)
+	}
+	if err := checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, repo), sid); err != nil {
+		return nil, err
 	}
 	groups, err := rewindRestoreGroups(ctx, repo, cp)
 	if err != nil {

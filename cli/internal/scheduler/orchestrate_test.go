@@ -62,6 +62,7 @@ func TestPlanAndEnqueueSubtreeBuildOrderAndVerify(t *testing.T) {
 	require.NoError(t, err)
 
 	out, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		RepoPath:  t.TempDir(),
 		ThoughtID: spec.ID,
 		Provider:  "opencode",
 		Model:     "mock",
@@ -114,6 +115,7 @@ func TestPlanAndEnqueueSubtreeBuildDiamondDAGAndFailurePolicies(t *testing.T) {
 	require.NoError(t, err)
 
 	out, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		RepoPath:   t.TempDir(),
 		ThoughtID:  spec.ID,
 		Provider:   "opencode",
 		Model:      "mock",
@@ -306,12 +308,54 @@ func TestPlanAndEnqueueSubtreeBuildAllTasksDoneRequeuesVerify(t *testing.T) {
 	require.NoError(t, err)
 
 	res, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
-		ThoughtID: spec.ID, Provider: "opencode", Model: "mock",
+		RepoPath: t.TempDir(), ThoughtID: spec.ID, Provider: "opencode", Model: "mock",
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Jobs, 1)
 	assert.Equal(t, canvasstore.QueueKindVerify, res.Jobs[0].Kind)
 	assert.Empty(t, res.Jobs[0].DependsOnJobIDs)
+}
+
+func TestPlanAndEnqueueSubtreeBuildSkipsVerifyWithoutRepo(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	_, board := setupBoard(t, ctx)
+
+	spec, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindSpec, Title: "Scratch feature",
+	})
+	require.NoError(t, err)
+	t1, err := canvasstore.CreateThought(ctx, board.ID, canvasstore.ThoughtInput{
+		Kind: canvasstore.ThoughtKindTask, Title: "Scratch task",
+	})
+	require.NoError(t, err)
+	_, err = canvasstore.CreateEdge(ctx, board.ID, spec.ID, t1.ID, canvasstore.EdgeKindImplements, false, 1)
+	require.NoError(t, err)
+
+	out, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		ThoughtID: spec.ID,
+		Provider:  "opencode",
+		Model:     "mock",
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, out.RunID)
+	require.Len(t, out.Jobs, 1, "repo-less boards must not append a verify job")
+	assert.Equal(t, canvasstore.QueueKindBuild, out.Jobs[0].Kind)
+	assert.Empty(t, out.Jobs[0].RepoPath)
+
+	// Once the only build task is done, a repo-less board must error instead of
+	// creating an orphan verify job.
+	_, err = canvasstore.UpdateQueueJob(ctx, out.Jobs[0].ID,
+		canvasstore.QueueJobUpdate{Status: canvasstore.QueueStatusDone})
+	require.NoError(t, err)
+
+	_, err = PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		ThoughtID: spec.ID,
+		Provider:  "opencode",
+		Model:     "mock",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "all subtree tasks are already done or active")
 }
 
 func TestRetryRunDeletedAndActiveDepsAndRetryFromJob(t *testing.T) {
@@ -398,6 +442,7 @@ func TestPlanAndEnqueueSubtreeBuildAndRetryPreserveOrchestration(t *testing.T) {
 	require.NoError(t, err)
 
 	out, err := PlanAndEnqueueSubtreeBuild(ctx, board.ID, SubtreeBuildInput{
+		RepoPath:         t.TempDir(),
 		ThoughtID:        spec.ID,
 		Provider:         "opencode",
 		Model:            "mock",

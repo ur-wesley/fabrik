@@ -1,0 +1,435 @@
+// Cross-provider subagent execution bridge for the `subagent_run` MCP tool.
+//
+// A canvas agent (opencode, claude, cursor, antigravity, or acp) can delegate
+// one task to a Fabrik subagent. The runner resolves the target provider+model
+// from explicit args, env overrides, or Canvas build config, enforces the
+// recursion/allowlist/permission boundaries, and executes the subagent on the
+// resolved provider so `sub=provider:model` works on ANY host.
+package canvasapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ur-wesley/fabrik/cli/homeapi"
+	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/exec"
+	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
+)
+
+// maxSubagentDepth caps nested subagent spawning. A run at depth >= max is
+// rejected so nested runs cannot infinite-loop.
+const maxSubagentDepth = 2
+
+// SubagentRunInput is one delegated subagent task from a host agent.
+type SubagentRunInput struct {
+	Agent       string `json:"agent"`
+	Prompt      string `json:"prompt"`
+	Description string `json:"description,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Model       string `json:"model,omitempty"`
+	RepoPath    string `json:"repo_path,omitempty"`
+	BoardID     string `json:"board_id,omitempty"`
+}
+
+// SubagentRunOut is the execution outcome of one delegated subagent task.
+type SubagentRunOut struct {
+	Agent      string `json:"agent"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+	Status     string `json:"status"`
+	Output     string `json:"output,omitempty"`
+	DiffStat   string `json:"diff_stat,omitempty"`
+	Error      string `json:"error,omitempty"`
+	TokensIn   int    `json:"tokens_in,omitempty"`
+	TokensOut  int    `json:"tokens_out,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// subagentRepoLocks serializes write-capable subagent runs per workspace so
+// concurrent `subagent_run(agent="builder")` calls cannot trash files.
+type subagentRepoLocks struct {
+	locks map[string]*sync.Mutex
+	mu    sync.Mutex
+}
+
+//nolint:gochecknoglobals // process-wide writer lock registry, mutex-guarded.
+var subagentRepoLockRegistry = &subagentRepoLocks{locks: map[string]*sync.Mutex{}}
+
+// acquireSubagentRepoLock blocks until the per-repo writer lock is free,
+// returning the release function.
+func acquireSubagentRepoLock(repoPath string) func() {
+	key := filepath.Clean(strings.TrimSpace(repoPath))
+	if key == "." || key == "" {
+		key = ""
+	}
+	subagentRepoLockRegistry.mu.Lock()
+	mu := subagentRepoLockRegistry.locks[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		subagentRepoLockRegistry.locks[key] = mu
+	}
+	subagentRepoLockRegistry.mu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// isCanvasSubagent reports whether agent is a Canvas-chat subagent.
+func isCanvasSubagent(agent string) bool {
+	clean := strings.ToLower(strings.TrimSpace(agent))
+	for _, s := range canvasacp.CanvasSubagents {
+		if s == clean {
+			return true
+		}
+	}
+	return false
+}
+
+// isRecognizedSubagent reports whether agent is a Fabrik subagent this bridge
+// is allowed to run.
+func isRecognizedSubagent(agent string) bool {
+	clean := strings.ToLower(strings.TrimSpace(agent))
+	if clean == agentdef.BuildOrchestratorBuild {
+		return true
+	}
+	return agentdef.IsBuildSubagent(clean) || isCanvasSubagent(clean)
+}
+
+// subagentRequiresWrite reports whether the subagent is treated as write-capable
+// for the read-only permission boundary.
+func subagentRequiresWrite(agent string) bool {
+	switch strings.ToLower(strings.TrimSpace(agent)) {
+	case "builder", "build", "tester":
+		return true
+	default:
+		return false
+	}
+}
+
+// subagentNeedsRepoLock reports whether the subagent must hold the single-writer
+// per-repo lock.
+func subagentNeedsRepoLock(agent string) bool {
+	switch strings.ToLower(strings.TrimSpace(agent)) {
+	case "builder", "build":
+		return true
+	default:
+		return false
+	}
+}
+
+// subagentDepth reads FABRIK_SUBAGENT_DEPTH (default 0).
+func subagentDepth() int {
+	raw := strings.TrimSpace(os.Getenv("FABRIK_SUBAGENT_DEPTH"))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// subagentAllowlisted reports whether agent appears in a comma-separated
+// FABRIK_ALLOWED_SUBAGENTS allowlist.
+func subagentAllowlisted(agent, raw string) bool {
+	clean := strings.ToLower(strings.TrimSpace(agent))
+	for _, part := range strings.Split(raw, ",") {
+		if strings.ToLower(strings.TrimSpace(part)) == clean {
+			return true
+		}
+	}
+	return false
+}
+
+// subagentHandleAccessMode resolves the access mode for the subagent session,
+// rejecting write-capable agents when the parent is read-only.
+func subagentHandleAccessMode(agent string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("FABRIK_ACCESS_MODE")))
+	if subagentRequiresWrite(agent) && (mode == "read-only" || mode == "readonly") {
+		return "", fmt.Errorf(
+			"fabrik: subagent %q requires write access but FABRIK_ACCESS_MODE=%q",
+			strings.TrimSpace(agent), mode,
+		)
+	}
+	return subagentAccessMode(nil, strings.ToLower(strings.TrimSpace(agent))), nil
+}
+
+// subagentRolePrompt loads the subagent's real role/system prompt.
+func subagentRolePrompt(agent string) string {
+	clean := strings.ToLower(strings.TrimSpace(agent))
+	if clean == agentdef.BuildOrchestratorBuild || agentdef.IsBuildSubagent(clean) {
+		if def, err := agentdef.Load(clean); err == nil {
+			return strings.TrimSpace(def.Prompt())
+		}
+		return ""
+	}
+	if isCanvasSubagent(clean) {
+		if src, err := tmpl.Read("agents/" + clean + ".md"); err == nil {
+			return strings.TrimSpace(src)
+		}
+	}
+	return ""
+}
+
+// withSubagentRolePrompt prepends the subagent role prompt to a delegated task
+// so the envelope works identically on every provider.
+func withSubagentRolePrompt(agent, prompt string) string {
+	task := strings.TrimSpace(prompt)
+	role := subagentRolePrompt(agent)
+	switch {
+	case role == "":
+		return task
+	case task == "":
+		return role
+	default:
+		return role + "\n\n## Delegated Task\n\n" + task
+	}
+}
+
+// subagentConfig loads the canvas config, falling back to defaults.
+func subagentConfig(ctx context.Context) canvasstore.CanvasConfig {
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return canvasstore.DefaultCanvasConfig()
+	}
+	return cfg
+}
+
+// envSubagentModels parses FABRIK_SUBAGENT_MODELS JSON (nil when unset/invalid).
+func envSubagentModels() map[string]string {
+	raw := strings.TrimSpace(os.Getenv("FABRIK_SUBAGENT_MODELS"))
+	if raw == "" {
+		return nil
+	}
+	var models map[string]string
+	if err := json.Unmarshal([]byte(raw), &models); err != nil {
+		return nil
+	}
+	return models
+}
+
+// resolveSubagentProviderModel resolves the target provider and model for a
+// subagent, honoring explicit args, env overrides, Canvas build config, the
+// parent provider, and finally the queue defaults.
+func resolveSubagentProviderModel(
+	ctx context.Context,
+	agent, explicitProvider, explicitModel string,
+) (provider, model string) {
+	parentProvider := strings.ToLower(strings.TrimSpace(os.Getenv("FABRIK_PARENT_PROVIDER")))
+	provider = strings.TrimSpace(explicitProvider)
+	model = strings.TrimSpace(explicitModel)
+
+	// An explicit model may itself be a `<provider>:<model>` spec; the provider
+	// prefix is more specific than a sibling provider argument.
+	if model != "" {
+		if target := agentdef.ParseSubagentModelSpec(model); target.Provider != "" {
+			provider = target.Provider
+			model = target.Model
+		}
+	}
+
+	if provider == "" || model == "" {
+		cfg := subagentConfig(ctx)
+		override := ""
+		if envModels := envSubagentModels(); envModels != nil {
+			override = strings.TrimSpace(envModels[strings.ToLower(strings.TrimSpace(agent))])
+		}
+		if override == "" {
+			override = strings.TrimSpace(cfg.Build.SubagentModels[strings.ToLower(strings.TrimSpace(agent))])
+		}
+		fastModel := strings.TrimSpace(os.Getenv("FABRIK_FAST_SUBAGENT_MODEL"))
+		if fastModel == "" {
+			fastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
+		}
+		defModel := ""
+		if def, err := agentdef.Load(strings.ToLower(strings.TrimSpace(agent))); err == nil {
+			defModel = def.Model
+		}
+		target, _ := agentdef.ResolveSubagentTarget(defModel, override, fastModel, parentProvider)
+		if provider == "" && target.Provider != "" {
+			provider = target.Provider
+		}
+		// Never copy a model belonging to a different provider when the caller explicitly chose `provider`.
+		explicitNorm := strings.ToLower(strings.TrimSpace(provider))
+		if model == "" && target.Model != "" &&
+			(target.Provider == "" || explicitNorm == "" || target.Provider == explicitNorm) {
+			model = target.Model
+		}
+	}
+	if provider == "" && parentProvider != "" {
+		provider = parentProvider
+	}
+	return resolveQueueProviderAndModel(ctx, provider, model)
+}
+
+// resolveSubagentRepoPath resolves the execution workspace for a subagent run.
+func resolveSubagentRepoPath(ctx context.Context, in SubagentRunInput) string {
+	repo := strings.TrimSpace(in.RepoPath)
+	if repo == "" {
+		repo = strings.TrimSpace(os.Getenv("FABRIK_REPO_PATH"))
+	}
+	if repo == "" {
+		if boardID := strings.TrimSpace(in.BoardID); boardID != "" {
+			if board, err := canvasstore.GetBoard(ctx, boardID); err == nil {
+				if proj, perr := canvasstore.GetProject(ctx, board.ProjectID); perr == nil && proj.RepoPath != nil {
+					repo = strings.TrimSpace(*proj.RepoPath)
+				}
+			}
+		}
+	}
+	if repo == "" {
+		if dir, err := homeapi.ScratchDir(); err == nil {
+			repo = dir
+		}
+	}
+	return repo
+}
+
+// subagentSessionBoard scopes a subagent session to the board (or an agent tag).
+func subagentSessionBoard(boardID, agent string) string {
+	if id := strings.TrimSpace(boardID); id != "" {
+		return id
+	}
+	return "subagent:" + strings.ToLower(strings.TrimSpace(agent))
+}
+
+// captureGitDiffStat returns a short `git diff --stat` for write runs on a git
+// repo; empty when the workspace has no .git.
+func captureGitDiffStat(ctx context.Context, repoPath string) string {
+	repo := strings.TrimSpace(repoPath)
+	if repo == "" {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		return ""
+	}
+	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	runner := exec.OSRunner{}
+	out, err := runner.RunIn(dctx, repo, "git", "diff", "--stat", "HEAD")
+	if err != nil {
+		out, err = runner.RunIn(dctx, repo, "git", "diff", "--stat")
+	}
+	if err != nil {
+		return ""
+	}
+	return truncateSubagentDiffStat(strings.TrimSpace(out))
+}
+
+// truncateSubagentDiffStat caps the captured stat block to a short preview.
+func truncateSubagentDiffStat(stat string) string {
+	const (
+		maxLines = 40
+		maxRunes = 4000
+	)
+	if stat == "" {
+		return ""
+	}
+	lines := strings.Split(stat, "\n")
+	if len(lines) > maxLines {
+		lines = append(lines[:maxLines], "…")
+	}
+	out := strings.Join(lines, "\n")
+	if runes := []rune(out); len(runes) > maxRunes {
+		out = strings.TrimSpace(string(runes[:maxRunes])) + "…"
+	}
+	return out
+}
+
+// subagentFailure builds a failed outcome plus its error.
+func subagentFailure(out SubagentRunOut, msg string) (SubagentRunOut, error) {
+	out.Status = "failed"
+	out.Error = msg
+	return out, errors.New(msg)
+}
+
+// RunSubagent executes one delegated subagent task on the resolved provider.
+func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, err error) {
+	started := time.Now()
+	out.Agent = strings.TrimSpace(in.Agent)
+	defer func() {
+		out.DurationMS = time.Since(started).Milliseconds()
+	}()
+
+	agent := strings.ToLower(out.Agent)
+	if !isRecognizedSubagent(agent) {
+		return subagentFailure(out, fmt.Sprintf("fabrik: unknown subagent %q", out.Agent))
+	}
+
+	depth := subagentDepth()
+	if depth >= maxSubagentDepth {
+		return subagentFailure(out, "fabrik: subagent recursion depth limit reached")
+	}
+
+	if raw := strings.TrimSpace(os.Getenv("FABRIK_ALLOWED_SUBAGENTS")); raw != "" && agentdef.IsBuildSubagent(agent) {
+		if !subagentAllowlisted(agent, raw) {
+			return subagentFailure(out, fmt.Sprintf(
+				"fabrik: subagent %q is not allowed by FABRIK_ALLOWED_SUBAGENTS", agent))
+		}
+	}
+
+	accessMode, accessErr := subagentHandleAccessMode(agent)
+	if accessErr != nil {
+		return subagentFailure(out, accessErr.Error())
+	}
+
+	provider, model := resolveSubagentProviderModel(ctx, agent, in.Provider, in.Model)
+	out.Provider, out.Model = provider, model
+	repoPath := resolveSubagentRepoPath(ctx, in)
+
+	if subagentNeedsRepoLock(agent) {
+		release := acquireSubagentRepoLock(repoPath)
+		defer release()
+	}
+
+	prov, perr := providerFor(ctx, provider, model)
+	if perr != nil {
+		return subagentFailure(out, perr.Error())
+	}
+	handle, herr := prov.StartSession(ctx, subagentSessionBoard(in.BoardID, agent), model, nil)
+	if herr != nil {
+		return subagentFailure(out, herr.Error())
+	}
+	defer func() {
+		//nolint:errcheck,gosec // best-effort cleanup after the delegated subagent turn.
+		prov.Cancel(handle)
+	}()
+
+	handle.Agent = agent
+	handle.RepoPath = repoPath
+	handle.AccessMode = accessMode
+	handle.HasAllowedSubagents = true
+	handle.AllowedSubagents = []string{}
+	handle.ParentProvider = provider
+	handle.ParentAgent = agent
+	handle.SubagentDepth = depth + 1
+
+	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
+	if sendErr != nil {
+		return subagentFailure(out, sendErr.Error())
+	}
+	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
+	interactive, _ := prov.(canvasacp.InteractiveProvider)
+	reply, tokensIn, tokensOut, streamErr := streamSubagentReply(ctx, interactive, handle, ch)
+	out.Output = reply
+	out.TokensIn, out.TokensOut = tokensIn, tokensOut
+	if subagentNeedsRepoLock(agent) {
+		out.DiffStat = captureGitDiffStat(ctx, repoPath)
+	}
+	if streamErr != nil {
+		return subagentFailure(out, streamErr.Error())
+	}
+	out.Status = "done"
+	return out, nil
+}

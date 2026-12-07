@@ -105,6 +105,24 @@ type issueNoteIn struct {
 	Body        string  `json:"body"`
 }
 
+type issueAssignIn struct {
+	ProjectPath  *string `json:"project_path,omitempty"`
+	ID           string  `json:"id"`
+	Assignee     string  `json:"assignee"`
+	AssigneeType *string `json:"assignee_type,omitempty"`
+	Actor        *string `json:"actor,omitempty"`
+}
+
+type issueCommentIn struct {
+	ProjectPath *string `json:"project_path,omitempty"`
+	IssueID     string  `json:"issue_id"`
+	Body        string  `json:"body"`
+	IsNote      *bool   `json:"is_note,omitempty"`
+	AuthorType  *string `json:"author_type,omitempty"`
+	AuthorID    *string `json:"author_id,omitempty"`
+	AuthorName  *string `json:"author_name,omitempty"`
+}
+
 func handleIssueReady(ctx context.Context,
 	_ *mcp.CallToolRequest, in issueReadyIn) (*mcp.CallToolResult, issueSlimListOut, error) {
 	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
@@ -323,3 +341,47 @@ func handleIssueNote(ctx context.Context,
 	}
 	return nil, note, nil
 }
+
+func handleIssueAssign(ctx context.Context,
+	req *mcp.CallToolRequest, in issueAssignIn) (*mcp.CallToolResult, issuestore.Issue, error) {
+	by := strVal(in.Actor)
+	if by == "" {
+		by = actorFrom(req)
+	}
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	defer closeQuiet(st)
+	iss, err := st.Assign(ctx, in.ID, strVal(in.AssigneeType), in.Assignee, by)
+	if err != nil {
+		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, iss.ID, true); err != nil {
+		return nil, issuestore.Issue{}, err
+	}
+	return nil, iss, nil
+}
+
+func handleIssueComment(ctx context.Context,
+	_ *mcp.CallToolRequest, in issueCommentIn) (*mcp.CallToolResult, issuestore.Comment, error) {
+	isNote := in.IsNote != nil && *in.IsNote
+	st, err := openIssueStore(ctx, strVal(in.ProjectPath))
+	if err != nil {
+		return nil, issuestore.Comment{}, err
+	}
+	defer closeQuiet(st)
+	c, err := st.AddComment(ctx, in.IssueID, issuestore.CommentInput{
+		Body: bodyStr(in.Body), IsNote: isNote,
+		AuthorType: strVal(in.AuthorType), AuthorID: strVal(in.AuthorID), AuthorName: strVal(in.AuthorName),
+	})
+	if err != nil {
+		return nil, issuestore.Comment{}, mapStoreErr(err)
+	}
+	if err := afterIssueWrite(ctx, st, in.IssueID, true); err != nil {
+		return nil, issuestore.Comment{}, err
+	}
+	return nil, c, nil
+}
+
+func bodyStr(s string) string { return s }

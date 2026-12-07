@@ -14,14 +14,16 @@ import (
 	_ "image/png"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
-func liveEntry(ctx context.Context, sess ACPSession) (chatEntry, error) {
+func liveEntry(ctx context.Context, sess ACPSession, turnID string) (chatEntry, error) {
 	if entry, ok := defaultChatStore.get(sess.ID); ok {
 		entry.handle = hydrateHandle(ctx, sess, entry.handle)
+		entry.handle.HostTurnID = strings.TrimSpace(turnID)
 		return entry, nil
 	}
 	prov, err := providerFor(ctx, sess.Provider, sess.Model)
@@ -33,6 +35,7 @@ func liveEntry(ctx context.Context, sess ACPSession) (chatEntry, error) {
 		return chatEntry{}, err
 	}
 	handle = hydrateHandle(ctx, sess, handle)
+	handle.HostTurnID = strings.TrimSpace(turnID)
 	entry := chatEntry{provider: prov, handle: handle}
 	defaultChatStore.set(sess.ID, entry)
 	return entry, nil
@@ -66,6 +69,8 @@ func StreamChatWithAttachments(
 	if perr != nil {
 		return ChatSendOut{}, perr
 	}
+	// Every human user send resets the consecutive auto-continue counter (E9).
+	resetAutoContinueOnHumanSend(sid, "user")
 	// A turn-level failure pauses the queue, so the drain loop stops instead of grinding through queued messages. A
 	// cancelled turn, a single failed tool call and a send that found the session busy are not turn-level failures:
 	// they leave the user's queue state alone, and Stop pauses explicitly when it has to.
@@ -104,25 +109,57 @@ func StreamChatWithAttachments(
 	}
 	sess = ensureSessionTitle(ctx, sess, message, attachments)
 
-	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running"}
+	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running", TS: time.Now().UnixMilli()}
 	recordAndEmit(startEv, 0)
 
-	turnRepo, ch, cancelledOut, terr := startProviderTurn(
-		ctx, turnCtx, sess, sid, userMsg.ID, message, attachments, startEv, recordAndEmit,
+	// runOnce starts one provider turn and drains its events. A stale native
+	// provider session (E12) clears the binding and retries ONCE with
+	// transcript replay instead of failing the turn.
+	var (
+		events       []PatchEvent
+		activity     []PatchEvent
+		turnLevelErr bool
+		streamErr    error
+		staleRetried bool
 	)
-	if cancelledOut != nil {
-		return *cancelledOut, nil
-	}
-	if terr != nil {
-		// The turn never reached the provider: no events will ever arrive, which is a turn-level failure.
-		turnFailed = true
-		return ChatSendOut{}, terr
-	}
-	// Checkpoints are best-effort and never fail or alter the turn. They use ctx rather than turnCtx so a cancelled
-	// turn still records its after snapshot. The defer runs on success, error and cancel.
-	defer endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
+	for {
+		var ch <-chan PatchEvent
+		var cancelledOut *ChatSendOut
+		var terr error
+		turnRepo, ch, cancelledOut, terr = startProviderTurn(
+			ctx, turnCtx, sess, sid, userMsg.ID, message, attachments, startEv, recordAndEmit,
+			activeTurn.turnID,
+		)
+		if cancelledOut != nil {
+			return *cancelledOut, nil
+		}
+		if terr != nil {
+			if !staleRetried && sess.ProviderSessionID != "" &&
+				isStaleProviderSessionError(terr) && resetProviderSession(ctx, sess) == nil {
+				staleRetried = true
+				sess.ProviderSessionID = ""
+				sess.ReplayPending = true
+				continue
+			}
+			// The turn never reached the provider: no events will ever arrive, which is a turn-level failure.
+			turnFailed = true
+			return ChatSendOut{}, terr
+		}
+		// Checkpoints are best-effort and never fail or alter the turn. They use ctx rather than turnCtx so a
+		// cancelled turn still records its after snapshot. The defer runs on success, error and cancel.
+		defer endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
 
-	events, activity, turnLevelErr, streamErr := drainChatEvents(turnCtx, sid, ch, startEv, recordAndEmit)
+		events, activity, turnLevelErr, streamErr = drainChatEvents(turnCtx, sid, ch, startEv, recordAndEmit)
+		if streamErr != nil && !staleRetried && sess.ProviderSessionID != "" &&
+			isStaleProviderSessionError(streamErr) && !hasNonErrorSubstantiveOutput(events) &&
+			resetProviderSession(ctx, sess) == nil {
+			staleRetried = true
+			sess.ProviderSessionID = ""
+			sess.ReplayPending = true
+			continue
+		}
+		break
+	}
 	if turnLevelErr {
 		turnFailed = true
 	}
@@ -132,6 +169,47 @@ func StreamChatWithAttachments(
 	}
 	return finalizeChatTurn(ctx, sid, sess, userMsg.ID, turnRepo, message,
 		events, activity, streamErr, seenArtifactPaths, &artifactsChanged)
+}
+
+// staleSessionPatterns are provider-native "unknown conversation" errors that
+// mean the resume ID expired (E12). Matched case-insensitively against the
+// turn's error.
+var staleSessionPatterns = []string{
+	"session not found",
+	"no conversation found",
+	"invalid session",
+	"unknown session",
+	"conversation not found",
+}
+
+// isStaleProviderSessionError reports whether err looks like an expired native
+// provider session that a clear-and-replay retry can heal.
+func isStaleProviderSessionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, pattern := range staleSessionPatterns {
+		if strings.Contains(msg, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNonErrorSubstantiveOutput reports whether events carry anything beyond
+// error events: a turn that only produced errors delivered zero substantive
+// output and may retry on a stale session.
+func hasNonErrorSubstantiveOutput(events []PatchEvent) bool {
+	for _, ev := range events {
+		if ev.Kind == canvasacp.EventKindError {
+			continue
+		}
+		if hasSubstantiveTurnOutput([]PatchEvent{ev}) {
+			return true
+		}
+	}
+	return false
 }
 
 // prepareChatSend validates a send's inputs and loads the session it targets.
@@ -188,8 +266,9 @@ func startProviderTurn(
 	attachments []canvasacp.Attachment,
 	startEv PatchEvent,
 	recordAndEmit func(ev PatchEvent, index int),
+	turnID string,
 ) (turnRepo string, ch <-chan PatchEvent, cancelledOut *ChatSendOut, err error) {
-	entry, lerr := liveEntry(turnCtx, sess)
+	entry, lerr := liveEntry(turnCtx, sess, turnID)
 	if lerr != nil {
 		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, recordAndEmit); cancelled {
 			return "", nil, &out, nil
@@ -252,6 +331,15 @@ func finalizeChatTurn(
 	return clearReplayPending(ctx, sid, sess, res), nil
 }
 
+// chatAgentSlug maps a session agent label to an agent slug for attribution.
+func chatAgentSlug(agent string) string {
+	a := strings.TrimSpace(agent)
+	if strings.HasPrefix(strings.ToLower(a), "agent:") {
+		return strings.TrimSpace(a[len("agent:"):])
+	}
+	return a
+}
+
 // persistChatTurnUsage records the turn's token and cost usage on the session.
 func persistChatTurnUsage(
 	ctx context.Context,
@@ -263,6 +351,22 @@ func persistChatTurnUsage(
 	turnUsage := computeChatTurnUsage(message, body, events)
 	if turnUsage.TokensIn <= 0 && turnUsage.TokensOut <= 0 && turnUsage.CostUSD <= 0 {
 		return sess
+	}
+	// Per-turn delta event feeds the usage insights time-series. Best-effort.
+	if err := canvasstore.RecordTokenUsageEvent(ctx, canvasstore.TokenUsageEvent{
+		Provider:       sess.Provider,
+		Model:          sess.Model,
+		Source:         canvasstore.TokenUsageSourceChat,
+		SessionID:      sid,
+		TokensIn:       turnUsage.TokensIn,
+		TokensOut:      turnUsage.TokensOut,
+		CacheRead:      turnUsage.CacheReadTokens,
+		CacheWrite:     turnUsage.CacheWriteTokens,
+		CostUSD:        turnUsage.CostUSD,
+		AgentProfileID: chatAgentSlug(sess.Agent),
+		RepoPath:       sess.WorktreePath,
+	}); err != nil {
+		log.Printf("usage insights: record chat turn usage failed: %v", err)
 	}
 	if updated, err := canvasstore.RecordACPSessionUsage(ctx, sid, turnUsage); err == nil {
 		return updated
@@ -286,6 +390,7 @@ func abortCancelledTurn(
 		Title:  "Cancelled",
 		Status: "cancelled",
 		Detail: "agent run cancelled",
+		TS:     time.Now().UnixMilli(),
 	}
 	recordAndEmit(cancelEv, 1)
 	return ChatSendOut{Session: sess, Events: []PatchEvent{startEv, cancelEv}, Replies: []string{}}, true
@@ -307,6 +412,7 @@ func applySilentTurnError(
 		Status: "error",
 		Title:  "Agent produced no output",
 		Detail: "Agent exited without producing a response. Check provider login, CLI configuration, or retry.",
+		TS:     time.Now().UnixMilli(),
 	}
 	recordAndEmit(silentErrEv, len(events))
 	return append(events, silentErrEv), append(activity, silentErrEv), fmt.Errorf("%s", silentErrEv.Detail), true
@@ -335,6 +441,10 @@ func clearReplayPending(ctx context.Context, sid string, sess ACPSession, res Ch
 	return res
 }
 
+// hasSubstantiveTurnOutput reports whether the turn delivered anything to the
+// user or the board. Tool start/end events do not count on their own: a
+// provider that runs read-only tools and then exits without a reply produced no
+// output, so a tool-only turn must stay visible to applySilentTurnError.
 func hasSubstantiveTurnOutput(events []PatchEvent) bool {
 	for _, ev := range events {
 		if ev.Op != "" || ev.BoardDirty || len(ev.SuggestedActions) > 0 {
@@ -344,9 +454,7 @@ func hasSubstantiveTurnOutput(events []PatchEvent) bool {
 			return true
 		}
 		switch ev.Kind {
-		case canvasacp.EventKindToolStart,
-			canvasacp.EventKindToolEnd,
-			canvasacp.EventKindQuestion,
+		case canvasacp.EventKindQuestion,
 			canvasacp.EventKindPermission,
 			canvasacp.EventKindConfirm,
 			canvasacp.EventKindError,
@@ -525,6 +633,9 @@ func drainChatEvents(
 	var streamErr error
 	emittedCount := 1
 	for ev := range ch {
+		if ev.TS == 0 {
+			ev.TS = time.Now().UnixMilli()
+		}
 		if psid := strings.TrimSpace(ev.ProviderSessionID); psid != "" {
 			//nolint:errcheck,gosec // best-effort: session-ID tracking; stream events carry the data regardless.
 			canvasstore.UpdateACPSessionProviderID(context.WithoutCancel(ctx), sid, psid)
@@ -549,8 +660,8 @@ func drainChatEvents(
 			// failed tool call inside a turn that carries on.
 			turnLevelErr = strings.TrimSpace(ev.Tool) == ""
 		}
-		// Focus is ephemeral live status: emitted and kept in the turn buffer, but never persisted.
-		if ev.Kind != canvasacp.EventKindFocus && (ev.Kind != "" || ev.BoardDirty) {
+		// Focus and session markers are ephemeral live status: emitted and kept in the turn buffer, but never persisted.
+		if ev.Kind != canvasacp.EventKindFocus && ev.Kind != canvasacp.EventKindSession && (ev.Kind != "" || ev.BoardDirty) {
 			activity = appendActivityEvent(activity, ev)
 		}
 		if len(events) >= maxDrainEvents {

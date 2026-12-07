@@ -547,3 +547,77 @@ func TestRewindReportsPartialRestore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, msgs, 2, "a failed restore must not cut the history")
 }
+
+// TestRewindRestoreRefusedWhileSiblingTurnActive: a rewind with file restore
+// fails while another session's turn writes to the same repo, leaves history
+// intact, and still allows a metadata-only rewind.
+func TestRewindRestoreRefusedWhileSiblingTurnActive(t *testing.T) {
+	repoDir, b := setupToolsTestBoard(t)
+	ResetForTest()
+	initCheckpointRepo(t, repoDir)
+
+	var writeErr error
+	sid := startCheckpointSession(t, b,
+		func(_ context.Context, handle SessionHandle, userMsg string, out chan<- PatchEvent) {
+			if userMsg == "second" {
+				writeErr = writeCheckpointFile(handle.RepoPath, "f.txt", "f\n")
+			}
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "done"}
+		})
+	rewindMessages(t, sid, "first", "second")
+	require.NoError(t, writeErr)
+	uids := rewindUserMessageIDs(t, sid)
+	require.Len(t, uids, 2)
+
+	sess2, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	started := make(chan struct{})
+	defaultChatStore.set(sess2.ID, chatEntry{
+		provider: &scriptedChatProvider{
+			onSend: func(ctx context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+				out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "Working..."}
+				close(started)
+				<-ctx.Done()
+				out <- PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Cancelled", Status: "cancelled"}
+			},
+		},
+		handle: SessionHandle{
+			ID: "h-rewind-sibling", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default",
+		},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess2.ID) })
+
+	var (
+		wg      sync.WaitGroup
+		sendErr error
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, sendErr = StreamChat(sess2.ID, "sibling work", nil)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the sibling turn to start")
+	}
+
+	_, rewindErr := RewindChat(sid, uids[1], true)
+	require.Error(t, rewindErr, "a sibling in-flight turn on the same repo must block the file restore")
+	assert.Contains(t, rewindErr.Error(), "active turn")
+
+	msgs, err := ChatHistory(sid, -1)
+	require.NoError(t, err)
+	assert.Len(t, msgs, 4, "a refused restore must not cut the history")
+	kept, readErr := os.ReadFile(filepath.Join(repoDir, "f.txt"))
+	require.NoError(t, readErr, "a refused restore must leave the file in place")
+	assert.Equal(t, "f\n", string(kept))
+
+	res, err := RewindChat(sid, uids[1], false)
+	require.NoError(t, err, "a metadata-only rewind is not a file restore")
+	assert.Empty(t, res.RestoredPaths)
+
+	require.NoError(t, InterruptChat(sess2.ID))
+	wg.Wait()
+	require.NoError(t, sendErr)
+}

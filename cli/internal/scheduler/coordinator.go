@@ -23,6 +23,7 @@ type boardController struct {
 type Coordinator struct {
 	activeCancels   map[string]context.CancelFunc
 	activeJobBoards map[string]string
+	activeHandles   map[string]activeHandle
 	boardStates     map[string]*boardController
 	repoLocks       map[string]*sync.Mutex
 	activeCancelsMu sync.Mutex
@@ -30,11 +31,17 @@ type Coordinator struct {
 	repoLocksMu     sync.Mutex
 }
 
+type activeHandle struct {
+	provider string
+	handleID string
+}
+
 // NewCoordinator allocates an isolated runtime Coordinator.
 func NewCoordinator() *Coordinator {
 	return &Coordinator{
 		activeCancels:   map[string]context.CancelFunc{},
 		activeJobBoards: map[string]string{},
+		activeHandles:   map[string]activeHandle{},
 		boardStates:     map[string]*boardController{},
 		repoLocks:       map[string]*sync.Mutex{},
 	}
@@ -79,7 +86,22 @@ func (c *Coordinator) unregisterActiveCancel(jobID string) {
 	c.activeCancelsMu.Lock()
 	delete(c.activeCancels, jobID)
 	delete(c.activeJobBoards, jobID)
+	delete(c.activeHandles, jobID)
 	c.activeCancelsMu.Unlock()
+}
+
+// RegisterActiveHandle records the live (provider, handleID) for mid-run steering.
+func (c *Coordinator) registerActiveHandle(jobID, provider, handleID string) {
+	c.activeCancelsMu.Lock()
+	c.activeHandles[jobID] = activeHandle{provider: provider, handleID: handleID}
+	c.activeCancelsMu.Unlock()
+}
+
+func (c *Coordinator) activeHandleFor(jobID string) (activeHandle, bool) {
+	c.activeCancelsMu.Lock()
+	defer c.activeCancelsMu.Unlock()
+	h, ok := c.activeHandles[jobID]
+	return h, ok
 }
 
 func (c *Coordinator) cancelActiveJob(jobID string) bool {
@@ -150,6 +172,18 @@ func (c *Coordinator) repoLock(repo string) *sync.Mutex {
 // CancelActiveJob aborts a currently running queue job by ID.
 func CancelActiveJob(jobID string) bool {
 	return defaultCoordinator.cancelActiveJob(jobID)
+}
+
+// RegisterActiveHandle records a live (provider, handleID) for steering.
+func RegisterActiveHandle(jobID, provider, handleID string) {
+	defaultCoordinator.registerActiveHandle(jobID, provider, handleID)
+}
+
+// UnregisterActiveHandle drops a live handle.
+func UnregisterActiveHandle(jobID string) {
+	defaultCoordinator.activeCancelsMu.Lock()
+	delete(defaultCoordinator.activeHandles, jobID)
+	defaultCoordinator.activeCancelsMu.Unlock()
 }
 
 // IsBoardPaused reports whether dispatching for boardID is currently paused.

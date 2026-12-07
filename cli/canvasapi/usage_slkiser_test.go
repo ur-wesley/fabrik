@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -268,7 +270,9 @@ func TestProbeNativeQuotasHttptest(t *testing.T) {
 	assert.Equal(t, "openai", noCursor[1].ID)
 }
 
-func TestProbeAnthropicQuotaSurfaces401Note(t *testing.T) {
+func TestProbeAnthropicQuotaSurfaces401AsAuthExpired(t *testing.T) {
+	resetLastGoodAnthropicQuota()
+	t.Cleanup(resetLastGoodAnthropicQuota)
 	dir := t.TempDir()
 	creds := filepath.Join(dir, "claude-creds.json")
 	require.NoError(t, os.WriteFile(creds,
@@ -300,12 +304,16 @@ func TestProbeAnthropicQuotaSurfaces401Note(t *testing.T) {
 	})
 	require.Len(t, out, 1)
 	assert.Equal(t, "anthropic", out[0].ID)
-	assert.False(t, out[0].Supported)
+	assert.True(t, out[0].Supported)
+	assert.True(t, out[0].AuthExpired)
+	assert.False(t, out[0].Stale)
 	assert.Empty(t, out[0].Windows)
-	assert.Contains(t, out[0].Note, "401")
+	assert.Equal(t, "Session expired — open Claude Code to refresh", out[0].Note)
 }
 
-func TestProbeAnthropicQuotaSurfacesExpiredTokenNote(t *testing.T) {
+func TestProbeAnthropicQuotaSurfacesExpiredTokenAsAuthExpired(t *testing.T) {
+	resetLastGoodAnthropicQuota()
+	t.Cleanup(resetLastGoodAnthropicQuota)
 	dir := t.TempDir()
 	creds := filepath.Join(dir, "claude-creds.json")
 	require.NoError(t, os.WriteFile(creds,
@@ -337,9 +345,101 @@ func TestProbeAnthropicQuotaSurfacesExpiredTokenNote(t *testing.T) {
 	})
 	require.Len(t, out, 1)
 	assert.Equal(t, "anthropic", out[0].ID)
-	assert.False(t, out[0].Supported)
-	assert.Contains(t, out[0].Note, "expired")
+	assert.True(t, out[0].Supported)
+	assert.True(t, out[0].AuthExpired)
+	assert.Equal(t, "Session expired — open Claude Code to refresh", out[0].Note)
 	assert.Zero(t, calls, "expired token must not reach the usage endpoint")
+}
+
+// writeClaudeTestCreds writes a Claude credentials file with the given token and expiry (unix millis).
+func writeClaudeTestCreds(t *testing.T, path, token string, expiresAt int64) {
+	t.Helper()
+	body := `{"claudeAiOauth":{"accessToken":"` + token + `","subscriptionType":"max","expiresAt":` +
+		strconv.FormatInt(expiresAt, 10) + `}}`
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+}
+
+// anthropicProbeTestAuth isolates the Anthropic probe from other credential sources
+// and returns the single-provider usage list the native probe expects.
+func anthropicProbeTestAuth(t *testing.T, dir, creds string) []ProviderUsage {
+	t.Helper()
+	t.Setenv("FABRIK_CLAUDE_CREDENTIALS_FILE", creds)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "missing-claude-dir"))
+	t.Setenv("FABRIK_OPENCODE_AUTH_FILE", filepath.Join(dir, "missing-auth.json"))
+	t.Setenv("FABRIK_OPENCODE_DB_FILE", filepath.Join(dir, "missing-opencode.db"))
+	t.Setenv("FABRIK_OPENCODE_CONFIG_FILE", filepath.Join(dir, "missing-config.json"))
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(dir, "missing-agy.json"))
+	return []ProviderUsage{
+		{Provider: "opencode", Enabled: false},
+		{
+			Provider: "claude", Enabled: true, Installed: true, Authenticated: true,
+			PlanTier: "Max", AuthProviders: []string{"oauth"},
+		},
+	}
+}
+
+func TestProbeAnthropicQuotaStaleWindowsAfterExpiry(t *testing.T) {
+	resetLastGoodAnthropicQuota()
+	t.Cleanup(resetLastGoodAnthropicQuota)
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "claude-creds.json")
+	writeClaudeTestCreds(t, creds, "fresh-tok", time.Now().Add(time.Hour).UnixMilli())
+	usage := anthropicProbeTestAuth(t, dir, creds)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeTestStub(t, w, `{"five_hour":{"utilization":20,"resets_at":"2026-12-01T00:00:00Z"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	origAnthropic := anthropicUsageURL
+	anthropicUsageURL = srv.URL
+	t.Cleanup(func() { anthropicUsageURL = origAnthropic })
+
+	first := probeNativeQuotas(context.Background(), usage)
+	require.Len(t, first, 1)
+	require.True(t, first[0].Supported)
+	require.NotEmpty(t, first[0].Windows)
+	assert.False(t, first[0].Stale)
+
+	writeClaudeTestCreds(t, creds, "stale-tok", 1700000000000)
+	second := probeNativeQuotas(context.Background(), usage)
+	require.Len(t, second, 1)
+	assert.True(t, second[0].AuthExpired)
+	assert.True(t, second[0].Stale)
+	assert.Equal(t, first[0].Windows, second[0].Windows)
+}
+
+func TestProbeAnthropicQuotaSelfHealsWhenCredentialsRefreshed(t *testing.T) {
+	resetLastGoodAnthropicQuota()
+	t.Cleanup(resetLastGoodAnthropicQuota)
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "claude-creds.json")
+	writeClaudeTestCreds(t, creds, "stale-tok", 1700000000000)
+	usage := anthropicProbeTestAuth(t, dir, creds)
+
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		writeTestStub(t, w, `{"five_hour":{"utilization":35,"resets_at":"2026-12-01T00:00:00Z"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	origAnthropic := anthropicUsageURL
+	anthropicUsageURL = srv.URL
+	t.Cleanup(func() { anthropicUsageURL = origAnthropic })
+
+	expired := probeNativeQuotas(context.Background(), usage)
+	require.Len(t, expired, 1)
+	require.True(t, expired[0].AuthExpired)
+	assert.Empty(t, gotAuth, "expired token must not reach the usage endpoint")
+
+	// Claude Code refreshes the file on disk; the next probe re-reads it.
+	writeClaudeTestCreds(t, creds, "new-tok", time.Now().Add(time.Hour).UnixMilli())
+	healed := probeNativeQuotas(context.Background(), usage)
+	require.Len(t, healed, 1)
+	assert.True(t, healed[0].Supported)
+	assert.False(t, healed[0].AuthExpired)
+	assert.False(t, healed[0].Stale)
+	assert.NotEmpty(t, healed[0].Windows)
+	assert.Equal(t, []string{"Bearer new-tok"}, gotAuth)
 }
 
 func TestProbeNativeQuotasSkipsDisabledClaudeAndFreeCursor(t *testing.T) {
@@ -592,4 +692,136 @@ func TestProbeAntigravityQuotaNativeFallsBackToFetchModels(t *testing.T) {
 	require.Len(t, q.Windows, 1)
 	assert.Equal(t, "Gemini Pro", q.Windows[0].Label)
 	assert.Equal(t, 75, q.Windows[0].PercentLeft)
+}
+
+func TestProbeAntigravityQuotaNativeUnauthenticatedNote(t *testing.T) {
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+	runner := stubUsageRunner{bins: map[string]bool{"agy": true}}
+	acp := []ProviderUsage{
+		{Provider: "antigravity", Enabled: true, Installed: true, Authenticated: false},
+	}
+	q, ok := probeAntigravityQuotaNative(context.Background(), runner, "agy", acp)
+	require.True(t, ok, "enabled+installed+unauthenticated must surface a card, not hide it")
+	assert.Equal(t, "antigravity", q.ID)
+	assert.Equal(t, "Antigravity", q.Name)
+	assert.False(t, q.Supported)
+	assert.Empty(t, q.Windows)
+	assert.Equal(t, "not authenticated, run `agy`", q.Note)
+}
+
+func TestProbeAntigravityQuotaNativeSkippedWhenNotInstalled(t *testing.T) {
+	t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+	runner := stubUsageRunner{bins: map[string]bool{}}
+	for _, acp := range [][]ProviderUsage{
+		nil,
+		{{Provider: "antigravity", Enabled: false, Installed: true, Authenticated: true}},
+		{{Provider: "antigravity", Enabled: true, Installed: false, Authenticated: false}},
+	} {
+		_, ok := probeAntigravityQuotaNative(context.Background(), runner, "agy", acp)
+		assert.False(t, ok, "disabled/missing/uninstalled must stay hidden (acp=%v)", acp)
+	}
+}
+
+func TestProbeAntigravityQuotaNativeFailureNotes(t *testing.T) {
+	cliErrRunner := func() stubUsageRunner {
+		return stubUsageRunner{
+			bins: map[string]bool{"agy": true},
+			errs: map[string]error{"agy usage --json": assert.AnError},
+		}
+	}
+	authed := []ProviderUsage{
+		{Provider: "antigravity", Enabled: true, Installed: true, Authenticated: true},
+	}
+
+	t.Run("missing token", func(t *testing.T) {
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+		q, ok := probeAntigravityQuotaNative(context.Background(), cliErrRunner(), "agy", authed)
+		require.True(t, ok)
+		assert.Equal(t, "antigravity", q.ID)
+		assert.False(t, q.Supported)
+		assert.Empty(t, q.Windows)
+		assert.Equal(t, "no credentials", q.Note)
+	})
+
+	t.Run("expired token", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "agy-auth.json")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"token":{"access_token":"agy-tok","expiry":"2000-01-01T00:00:00Z"}}`), 0o600))
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", p)
+		q, ok := probeAntigravityQuotaNative(context.Background(), cliErrRunner(), "agy", authed)
+		require.True(t, ok)
+		assert.False(t, q.Supported)
+		assert.Equal(t, "token expired, run `agy`", q.Note)
+	})
+
+	t.Run("request error", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "agy-auth.json")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", p)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		url := srv.URL
+		srv.Close() // refused connection => request error, no network dependency
+		orig := antigravityFetchModelsURL
+		antigravityFetchModelsURL = url
+		t.Cleanup(func() { antigravityFetchModelsURL = orig })
+		q, ok := probeAntigravityQuotaNative(context.Background(), cliErrRunner(), "agy", authed)
+		require.True(t, ok)
+		assert.False(t, q.Supported)
+		assert.Equal(t, "request failed", q.Note)
+	})
+
+	t.Run("non-2xx status", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "agy-auth.json")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", p)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv.Close)
+		orig := antigravityFetchModelsURL
+		antigravityFetchModelsURL = srv.URL
+		t.Cleanup(func() { antigravityFetchModelsURL = orig })
+		q, ok := probeAntigravityQuotaNative(context.Background(), cliErrRunner(), "agy", authed)
+		require.True(t, ok)
+		assert.False(t, q.Supported)
+		assert.Equal(t, "HTTP 500", q.Note)
+	})
+
+	t.Run("empty windows", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "agy-auth.json")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", p)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeTestStub(t, w, `{"models":{}}`)
+		}))
+		t.Cleanup(srv.Close)
+		orig := antigravityFetchModelsURL
+		antigravityFetchModelsURL = srv.URL
+		t.Cleanup(func() { antigravityFetchModelsURL = orig })
+		q, ok := probeAntigravityQuotaNative(context.Background(), cliErrRunner(), "agy", authed)
+		require.True(t, ok)
+		assert.False(t, q.Supported)
+		assert.Equal(t, "unexpected response", q.Note)
+	})
+
+	t.Run("unparseable cli output falls back to http", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "agy-auth.json")
+		require.NoError(t, os.WriteFile(p,
+			[]byte(`{"token":{"access_token":"agy-tok","expiry":"2099-01-01T00:00:00Z"}}`), 0o600))
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", "")
+		runner := stubUsageRunner{
+			bins: map[string]bool{"agy": true},
+			outputs: map[string]string{
+				"agy usage --json": "not-json{{{",
+			},
+		}
+		_ = p
+		t.Setenv("FABRIK_ANTIGRAVITY_AUTH_FILE", filepath.Join(t.TempDir(), "missing.json"))
+		q, ok := probeAntigravityQuotaNative(context.Background(), runner, "agy", authed)
+		require.True(t, ok)
+		assert.False(t, q.Supported, "garbage CLI + missing token must surface a note, not success")
+	})
 }

@@ -29,6 +29,8 @@ func Primer() string {
 		"Use the fabrik_api tool to list the typed signatures of fabrik.* operations, " +
 			"and fabrik_exec to run a short JS script against them.",
 		"Namespaces: docs, system, projects, quickreach, settings, issues, memory.",
+		"Home/Scratch tasks run without a .fabrik/issues.db store — never call issue_create against unrelated " +
+			"project repos; create Canvas task cards or use build / subagent_run directly.",
 		"Read and additive operations run immediately. Change and destructive operations are staged; " +
 			"tell the user they must click Apply in Fabrik before they take effect.",
 		"Keep scripts small and prefer read operations to inspect state before changing it.",

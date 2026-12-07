@@ -6,15 +6,38 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
-func TestCanvasQueueProcessDisabledForAgents(t *testing.T) {
+func TestCanvasQueueProcessRoutesToLiveHostForAgents(t *testing.T) {
+	// No live host in unit tests: agent process must fail closed with an
+	// explicit actionable error, never fake success or spawn a scheduler.
 	t.Setenv("FABRIK_MCP_AGENT", "1")
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 
 	_, err := CanvasQueue(context.Background(), canvasQueueIn{Action: "process", BoardID: "board-1"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "canvas_queue process is disabled for agents")
-	assert.Contains(t, err.Error(), "Build it")
+	assert.Contains(t, err.Error(), "not running")
+}
+
+func TestCanvasQueueAgentControlActionsNeedLiveHost(t *testing.T) {
+	t.Setenv("FABRIK_MCP_AGENT", "1")
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	ctx := context.Background()
+
+	for _, action := range []string{"start", "pause", "resume", "cancel", "retry", "enqueue_subtree", "status"} {
+		_ = action
+	}
+	_, err := CanvasQueue(ctx, canvasQueueIn{Action: "start", BoardID: "board-1"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not running")
+
+	_, err = CanvasQueue(ctx, canvasQueueIn{Action: "retry", BoardID: "board-1", RunID: "run-1"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not running")
 }
 
 func TestCanvasQueueProcessNeedsBoardWithoutAgentMarker(t *testing.T) {
@@ -24,4 +47,48 @@ func TestCanvasQueueProcessNeedsBoardWithoutAgentMarker(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "queue process needs board_id")
 	assert.NotContains(t, err.Error(), "disabled for agents")
+}
+
+func TestCanvasQueueEnqueueInheritsSessionProviderModel(t *testing.T) {
+	ctx, boardID, _, thought, _ := setupCanvasBoard(t)
+
+	_, err := canvasstore.CreateACPSession(ctx, boardID, "cursor", "composer-2", "")
+	require.NoError(t, err)
+
+	out, err := CanvasQueue(ctx, canvasQueueIn{
+		Action:    "enqueue",
+		BoardID:   boardID,
+		ThoughtID: thought.ID,
+		Kind:      "verify",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, out.Job)
+	assert.Equal(t, "cursor", out.Job.Provider)
+	assert.Equal(t, "composer-2", out.Job.Model)
+}
+
+func TestCanvasQueueEnqueueBuildResolvesOrchestration(t *testing.T) {
+	ctx, boardID, _, thought, _ := setupCanvasBoard(t)
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.Build.DefaultOrchestrator = canvasstore.BuildAgentBuild
+	cfg.Build.DefaultSubagents = []string{"explore", "builder"}
+	_, err := canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	out, err := CanvasQueue(ctx, canvasQueueIn{
+		Action:    "enqueue",
+		BoardID:   boardID,
+		ThoughtID: thought.ID,
+		Kind:      "build",
+		Provider:  "opencode",
+		Model:     "fake-default",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, out.Job)
+	assert.Equal(t, canvasstore.BuildAgentBuild, out.Job.Agent)
+	assert.Equal(t, []string{"explore", "builder"}, out.Job.AllowedSubagents)
+	// Home/Scratch boards keep an empty repo on the job; the executor falls back
+	// to homeapi.ScratchDir() at run time.
+	assert.Empty(t, out.Job.RepoPath)
 }

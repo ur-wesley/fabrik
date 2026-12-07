@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
@@ -30,6 +32,39 @@ type Deps struct {
 	Out       io.Writer
 	Sleep     func(time.Duration)
 	OpenStore func(ctx context.Context, repo string) (LoopStore, error)
+	// ACPRun executes a prompt through canvasacp (provider, model, prompt).
+	// When nil, flow falls back to the legacy `opencode run` exec path so
+	// existing scripts and tests keep working.
+	ACPRun func(ctx context.Context, provider, model, prompt string) (string, error)
+}
+
+// ResolveFlowProvider picks the ACP provider for a run: explicit flag first,
+// then the canvas default provider, falling back to "opencode".
+func ResolveFlowProvider(ctx context.Context, explicit string) string {
+	if p, err := canvasacp.NormalizeProvider(explicit); err == nil {
+		return string(p)
+	}
+	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
+		if p, perr := canvasacp.NormalizeProvider(cfg.ACP.DefaultProvider); perr == nil {
+			return string(p)
+		}
+	}
+	return string(canvasacp.ProviderOpenCode)
+}
+
+// ResolveFlowAgent normalizes an explicit agent/squad handle ("agent:<slug>",
+// "squad:<slug>", builtin, or "" for default).
+func ResolveFlowAgent(handle string) string {
+	if strings.TrimSpace(handle) == "" {
+		return ""
+	}
+	if v, err := canvasstore.NormalizeBuildAgent(handle); err == nil {
+		return v
+	}
+	if v, err := canvasstore.NormalizeCanvasAgent(handle); err == nil {
+		return v
+	}
+	return strings.ToLower(strings.TrimSpace(handle))
 }
 
 func (d *Deps) defaults() {
@@ -49,6 +84,14 @@ type RunConfig struct {
 	RepoPath string
 	Prompt   string
 	Auto     bool
+	// Agent selects an AgentProfile ("agent:<slug>") or builtin agent.
+	Agent string
+	// Squad selects a squad ("squad:<slug>").
+	Squad string
+	// Provider overrides the canvas default ACP provider.
+	Provider string
+	// Model overrides the provider default model.
+	Model string
 }
 
 // LoopConfig mirrors the loop.sh args.
@@ -59,6 +102,14 @@ type LoopConfig struct {
 	// AutoPush enables `git push` after each iteration. Default false:
 	// never push without explicit user approval (--push).
 	AutoPush bool
+	// Agent selects an AgentProfile ("agent:<slug>") or builtin agent.
+	Agent string
+	// Squad selects a squad ("squad:<slug>").
+	Squad string
+	// Provider overrides the canvas default ACP provider.
+	Provider string
+	// Model overrides the provider default model.
+	Model string
 }
 
 func resolveRepo(repo string) (string, error) {
@@ -105,7 +156,8 @@ func Run(ctx context.Context, cfg RunConfig, d Deps) error {
 	if err := writeLine(d.Out, "Step 2: Planning..."); err != nil {
 		return err
 	}
-	if err := Loop(ctx, LoopConfig{RepoPath: repo, Mode: "plan"}, d); err != nil {
+	if err := Loop(ctx, LoopConfig{RepoPath: repo, Mode: "plan",
+		Agent: cfg.Agent, Squad: cfg.Squad, Provider: cfg.Provider, Model: cfg.Model}, d); err != nil {
 		return err
 	}
 	// Planner -> builder pause (shared CTA agents/cta.md): never auto-start
@@ -126,8 +178,44 @@ func runSetupPhase(ctx context.Context, cfg RunConfig, d Deps, repo string) erro
 	if strings.TrimSpace(cfg.Prompt) == "" {
 		return fmt.Errorf("--auto requires -p/--prompt with the initial requirements")
 	}
+	if wantsACP(cfg.Agent, cfg.Squad, cfg.Provider, cfg.Model, d) {
+		provider := ResolveFlowProvider(ctx, cfg.Provider)
+		if _, err := d.ACPRun(ctx, provider, cfg.Model, prdPromptPrefix+cfg.Prompt); err != nil {
+			return fmt.Errorf("fabrik %s run PRD: %w", provider, err)
+		}
+		return nil
+	}
 	if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prdPromptPrefix+cfg.Prompt); err != nil {
 		return fmt.Errorf("opencode run PRD: %w", err)
+	}
+	return nil
+}
+
+// wantsACP reports whether the run should go through canvasacp instead of the
+// legacy hardcoded "opencode" exec path.
+func wantsACP(agent, squad, provider, model string, d Deps) bool {
+	if d.ACPRun == nil {
+		return false
+	}
+	if strings.TrimSpace(agent) != "" || strings.TrimSpace(squad) != "" ||
+		strings.TrimSpace(provider) != "" || strings.TrimSpace(model) != "" {
+		return true
+	}
+	return false
+}
+
+// runPrompt executes one prompt through canvasacp when the caller opted in
+// (explicit agent/squad/provider/model or ACPRun hook), else via legacy exec.
+func runPrompt(ctx context.Context, kind string, cfg LoopConfig, d Deps, repo, prompt string) error {
+	if wantsACP(cfg.Agent, cfg.Squad, cfg.Provider, cfg.Model, d) {
+		provider := ResolveFlowProvider(ctx, cfg.Provider)
+		if _, err := d.ACPRun(ctx, provider, cfg.Model, prompt); err != nil {
+			return fmt.Errorf("fabrik %s run %s: %w", provider, kind, err)
+		}
+		return nil
+	}
+	if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prompt); err != nil {
+		return fmt.Errorf("opencode run %s: %w", kind, err)
 	}
 	return nil
 }
@@ -234,8 +322,8 @@ func runLoopIteration(ctx context.Context, cfg LoopConfig, d Deps, repo, prompt,
 		len(readyIssues), target.id, target.desc); err != nil {
 		return false, err
 	}
-	if _, err := d.Exec.RunIn(ctx, repo, "opencode", "run", prompt); err != nil {
-		return false, fmt.Errorf("opencode run %s: %w", cfg.Mode, err)
+	if err := runPrompt(ctx, cfg.Mode, cfg, d, repo, prompt); err != nil {
+		return false, err
 	}
 	if err := maybePush(ctx, d, repo, cfg.AutoPush, branch); err != nil {
 		return false, err

@@ -104,6 +104,7 @@ func CanvasDecide(ctx context.Context, in canvasDecideIn) (CanvasDecideOut, erro
 			return CanvasDecideOut{}, err
 		}
 		d := res.Decision
+		notifyHostChanges(th.BoardID)
 		return CanvasDecideOut{
 			Classification: classification, Decision: &d,
 			Totals: res.Totals, WinnerBranchID: res.WinnerBranchID,
@@ -121,6 +122,7 @@ func CanvasDecide(ctx context.Context, in canvasDecideIn) (CanvasDecideOut, erro
 			return CanvasDecideOut{}, err
 		}
 		d := res.Decision
+		notifyHostChanges(th.BoardID)
 		return CanvasDecideOut{Classification: classification, Decision: &d, Totals: res.Totals, Commit: &res}, nil
 	}
 	out := CanvasDecideOut{Classification: classification}
@@ -182,7 +184,14 @@ func CanvasPromote(ctx context.Context, in canvasPromoteIn) (canvaspromote.Promo
 	} else if err := populateDefaultPromoteSpec(ctx, board, winner, &spec); err != nil {
 		return canvaspromote.PromoteResult{}, err
 	}
-	return canvaspromote.PromoteBranch(ctx, boardID, winner, spec)
+	out, err := canvaspromote.PromoteBranch(ctx, boardID, winner, spec)
+	if err != nil {
+		return canvaspromote.PromoteResult{}, err
+	}
+	if !spec.DryRun {
+		notifyHostChanges(boardID)
+	}
+	return out, nil
 }
 
 func resolvePromoteBranch(ctx context.Context, boardID, winner string) (string, error) {

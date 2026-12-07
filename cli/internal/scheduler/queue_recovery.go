@@ -104,6 +104,31 @@ func (q *SequentialQueue) recoverOrphanedRunning(ctx context.Context, jobs []can
 
 func (q *SequentialQueue) resolveBlockedQueuedJobs(ctx context.Context, jobs []canvasstore.QueueJob,
 	byID map[string]canvasstore.QueueJob) int {
+	if resolved := q.resolveDependencyFailures(ctx, jobs, byID); resolved > 0 {
+		return resolved
+	}
+	resolved := 0
+	for _, j := range jobs {
+		if j.Status != canvasstore.QueueStatusQueued {
+			continue
+		}
+		msg := "blocked: dependency cycle detected among queued jobs"
+		updated, err := canvasstore.UpdateQueueJob(ctx, j.ID, canvasstore.QueueJobUpdate{
+			Status: canvasstore.QueueStatusFailed, ErrorText: msg,
+		})
+		if err == nil {
+			byID[j.ID] = updated
+			resolved++
+			q.emit(jobQueueEvent(updated, QueueEventFailed, msg, 0, 0))
+		}
+	}
+	return resolved
+}
+
+// resolveDependencyFailures cancels or fails queued jobs whose dependencies have terminated
+// unsuccessfully and returns how many it resolved.
+func (q *SequentialQueue) resolveDependencyFailures(ctx context.Context, jobs []canvasstore.QueueJob,
+	byID map[string]canvasstore.QueueJob) int {
 	resolved := 0
 	for _, j := range jobs {
 		if j.Status != canvasstore.QueueStatusQueued {
@@ -126,23 +151,6 @@ func (q *SequentialQueue) resolveBlockedQueuedJobs(ctx context.Context, jobs []c
 			evType = QueueEventCancelled
 		}
 		q.emit(jobQueueEvent(updated, evType, errMsg, 0, 0))
-	}
-	if resolved > 0 {
-		return resolved
-	}
-	for _, j := range jobs {
-		if j.Status != canvasstore.QueueStatusQueued {
-			continue
-		}
-		msg := "blocked: dependency cycle detected among queued jobs"
-		updated, err := canvasstore.UpdateQueueJob(ctx, j.ID, canvasstore.QueueJobUpdate{
-			Status: canvasstore.QueueStatusFailed, ErrorText: msg,
-		})
-		if err == nil {
-			byID[j.ID] = updated
-			resolved++
-			q.emit(jobQueueEvent(updated, QueueEventFailed, msg, 0, 0))
-		}
 	}
 	return resolved
 }

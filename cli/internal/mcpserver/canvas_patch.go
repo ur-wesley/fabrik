@@ -101,6 +101,9 @@ func CanvasApplyPatch(ctx context.Context, boardID string, events []CanvasPatchE
 			seen[p.eventID] = true
 		}
 	}
+	if len(out.Applied) > 0 {
+		notifyHostChanges(boardID)
+	}
 	return out, nil
 }
 

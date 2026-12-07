@@ -2,9 +2,11 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/canvaslink"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasthink"
+	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 	"github.com/ur-wesley/fabrik/cli/internal/scheduler"
 )
 
@@ -233,29 +236,258 @@ type canvasQueueIn struct {
 	Action    string `json:"action"`
 	BoardID   string `json:"board_id,omitempty"`
 	JobID     string `json:"job_id,omitempty"`
+	RunID     string `json:"run_id,omitempty"`
 	ThoughtID string `json:"thought_id,omitempty"`
 	IssueID   string `json:"issue_id,omitempty"`
+	Title     string `json:"title,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Model     string `json:"model,omitempty"`
+	Isolation string `json:"isolation,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	SkipSelf  bool   `json:"skip_self,omitempty"`
 }
 
-// CanvasQueueOut is the result shape for canvas_queue (list|enqueue|cancel|process).
+// CanvasQueueOut is the result shape for canvas_queue (list|enqueue|
+// enqueue_subtree|cancel|process|start|pause|resume|retry|status).
 type CanvasQueueOut struct {
 	Action string                 `json:"action"`
 	Job    *canvasstore.QueueJob  `json:"job,omitempty"`
 	Jobs   []canvasstore.QueueJob `json:"jobs,omitempty"`
+	State  any                    `json:"state,omitempty"`
+	RunID  string                 `json:"run_id,omitempty"`
+}
+
+// isMCPAgent reports whether this process runs as a chat agent subprocess.
+func isMCPAgent() bool {
+	return strings.TrimSpace(os.Getenv("FABRIK_MCP_AGENT")) == "1"
+}
+
+// hostOfflineError is the explicit, actionable error returned when a live host
+// is required but unreachable (E1, E2). It never fakes success or spawns a
+// second uncoordinated scheduler.
+func hostOfflineError(detail string) error {
+	msg := "fabrik: the Fabrik desktop/headless host is not running"
+	if strings.TrimSpace(detail) != "" {
+		msg += " (" + strings.TrimSpace(detail) + ")"
+	}
+	return fmt.Errorf("%s. Start the Fabrik app (or headless server) so <canvasDir>/host.json exists, "+
+		"then retry — queue execution, delegation, worktrees and ship run on the live host", msg)
+}
+
+// hostQueueDispatch routes one queue control action to the live host over
+// hostipc, authenticating with FABRIK_HOST_TOKEN and identifying the session
+// via FABRIK_SESSION_ID / FABRIK_TURN_ID / FABRIK_BOARD_ID.
+func hostQueueDispatch(ctx context.Context, action string, payload map[string]any) (map[string]any, error) {
+	token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	if token == "" {
+		return nil, hostOfflineError("FABRIK_HOST_TOKEN is not set")
+	}
+	c, err := hostipc.LoadClient("")
+	if err != nil {
+		return nil, hostOfflineError("no host.json: " + err.Error())
+	}
+	probe, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if !c.Available(probe) {
+		return nil, hostOfflineError("host health probe failed")
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["action"] = action
+	if _, ok := payload["board_id"]; !ok {
+		if bid := strings.TrimSpace(os.Getenv("FABRIK_BOARD_ID")); bid != "" {
+			payload["board_id"] = bid
+		}
+	}
+	if _, ok := payload["turn_id"]; !ok {
+		if tid := strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")); tid != "" {
+			payload["turn_id"] = tid
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	call, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	respRaw, status, err := c.WithToken(token).Post(call, "/v1/queue/dispatch", raw)
+	if err != nil {
+		return nil, hostOfflineError(err.Error())
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(respRaw, &decoded); err != nil {
+		return nil, fmt.Errorf("fabrik: host queue dispatch returned non-JSON (status %d)", status)
+	}
+	if ok, _ := decoded["ok"].(bool); !ok || status < 200 || status >= 300 {
+		msg := "unknown host error"
+		if e, _ := decoded["error"].(string); strings.TrimSpace(e) != "" {
+			msg = e
+		}
+		return nil, fmt.Errorf("fabrik: host queue dispatch failed: %s", msg)
+	}
+	return decoded, nil
+}
+
+// decodeHostQueueJobs extracts jobs from a host dispatch response.
+func decodeHostQueueJobs(decoded map[string]any) []canvasstore.QueueJob {
+	rawJobs, ok := decoded["jobs"]
+	if !ok {
+		return []canvasstore.QueueJob{}
+	}
+	raw, err := json.Marshal(rawJobs)
+	if err != nil {
+		return []canvasstore.QueueJob{}
+	}
+	var jobs []canvasstore.QueueJob
+	if err := json.Unmarshal(raw, &jobs); err != nil {
+		return []canvasstore.QueueJob{}
+	}
+	if jobs == nil {
+		return []canvasstore.QueueJob{}
+	}
+	return jobs
+}
+
+func decodeHostQueueJob(decoded map[string]any) *canvasstore.QueueJob {
+	rawJob, ok := decoded["job"]
+	if !ok {
+		return nil
+	}
+	raw, err := json.Marshal(rawJob)
+	if err != nil {
+		return nil
+	}
+	var job canvasstore.QueueJob
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return nil
+	}
+	return &job
+}
+
+// notifyHostChanges best-effort pings the live host so the GUI refreshes
+// within ~50ms of a direct SQLite canvas write. Never blocks the caller and
+// never fails the tool when no host is running.
+func notifyHostChanges(boardID string) {
+	boardID = strings.TrimSpace(boardID)
+	if boardID == "" {
+		return
+	}
+	token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	if token == "" {
+		return
+	}
+	go func() {
+		defer func() { _ = recover() }()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		c, err := hostipc.LoadClient("")
+		if err != nil {
+			return
+		}
+		raw, err := json.Marshal(map[string]any{"action": "canvas.notify", "board_id": boardID})
+		if err != nil {
+			return
+		}
+		_, _, _ = c.WithToken(token).Post(ctx, "/v1/notify/changes", raw)
+	}()
 }
 
 // CanvasQueue manages the sequential build/verify queue for a Canvas board.
+// Mutating execution actions (enqueue_subtree, start, process, pause, resume,
+// cancel, retry) run on the live Fabrik host via hostipc when this process is
+// a chat agent (FABRIK_MCP_AGENT=1); without a reachable host they fail with an
+// explicit actionable error instead of faking success. Headless CLI automation
+// (non-agent, no live host) keeps the in-process fallback.
 func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) {
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	boardID := strings.TrimSpace(in.BoardID)
 	switch action {
 	case "list":
 		return canvasQueueList(ctx, boardID, "list")
+	case "status":
+		if isMCPAgent() {
+			decoded, err := hostQueueDispatch(ctx, "queue.status", map[string]any{"board_id": boardID})
+			if err != nil {
+				return CanvasQueueOut{}, err
+			}
+			return CanvasQueueOut{Action: "status", State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}, nil
+		}
+		st, err := canvasapi.SchedulerGetBoardQueueState(boardID)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		if jobs == nil {
+			jobs = []canvasstore.QueueJob{}
+		}
+		return CanvasQueueOut{Action: "status", State: st, Jobs: jobs}, nil
 	case "enqueue":
+		if isMCPAgent() {
+			decoded, err := hostQueueDispatch(ctx, "queue.enqueue", map[string]any{
+				"board_id": boardID, "thought_id": in.ThoughtID, "title": in.Title,
+				"provider": in.Provider, "model": in.Model,
+			})
+			if err != nil {
+				return CanvasQueueOut{}, err
+			}
+			return CanvasQueueOut{Action: "enqueue", Job: decodeHostQueueJob(decoded)}, nil
+		}
 		return canvasQueueEnqueue(ctx, boardID, in)
+	case "enqueue_subtree":
+		if isMCPAgent() {
+			decoded, err := hostQueueDispatch(ctx, "queue.enqueue_subtree", map[string]any{
+				"board_id": boardID, "thought_id": in.ThoughtID, "provider": in.Provider,
+				"model": in.Model, "isolation": in.Isolation, "agent": in.Agent,
+			})
+			if err != nil {
+				return CanvasQueueOut{}, err
+			}
+			runID, _ := decoded["run_id"].(string)
+			return CanvasQueueOut{Action: "enqueue_subtree", RunID: runID, Jobs: decodeHostQueueJobs(decoded)}, nil
+		}
+		return canvasQueueEnqueueSubtree(ctx, boardID, in)
+	case "start", "process", "pause", "resume", "cancel", "retry":
+		if isMCPAgent() {
+			hostAction := "queue." + action
+			if action == "process" {
+				hostAction = "queue.start"
+			}
+			payload := map[string]any{"board_id": boardID, "job_id": in.JobID, "run_id": in.RunID}
+			if action == "retry" {
+				payload["skip_self"] = in.SkipSelf
+			}
+			decoded, err := hostQueueDispatch(ctx, hostAction, payload)
+			if err != nil {
+				return CanvasQueueOut{}, err
+			}
+			out := CanvasQueueOut{Action: action, State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}
+			if job := decodeHostQueueJob(decoded); job != nil {
+				out.Job = job
+			}
+			if runID, _ := decoded["run_id"].(string); runID != "" {
+				out.RunID = runID
+			}
+			if res, ok := decoded["result"]; ok {
+				out.State = res
+			}
+			return out, nil
+		}
+		return canvasQueueLocalExec(ctx, action, boardID, in)
+	default:
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: invalid queue action %q "+
+			"(want list|enqueue|enqueue_subtree|start|process|pause|resume|cancel|retry|status)", in.Action)
+	}
+}
+
+// canvasQueueLocalExec runs queue control actions in-process for headless CLI
+// automation (non-agent, no live host required).
+func canvasQueueLocalExec(ctx context.Context, action, boardID string, in canvasQueueIn) (CanvasQueueOut, error) {
+	switch action {
 	case "cancel":
 		jobID := strings.TrimSpace(in.JobID)
 		if jobID == "" {
@@ -268,23 +500,77 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 			return CanvasQueueOut{}, err
 		}
 		return CanvasQueueOut{Action: "cancel", Job: &job}, nil
-	case "process":
-		if strings.TrimSpace(os.Getenv("FABRIK_MCP_AGENT")) == "1" {
-			return CanvasQueueOut{}, fmt.Errorf(`fabrik: canvas_queue process is disabled for agents; ` +
-				`the Fabrik app runs the queue. Enqueue jobs, then ask the user to press "Build it" ` +
-				`(or offer the build_subtree action chip)`)
-		}
+	case "process", "start":
 		if boardID == "" {
-			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue process needs board_id")
+			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue %s needs board_id", action)
 		}
 		if err := scheduler.NewSequentialQueue(nil,
 			canvasapi.SchedulerQueueExecutor()).ProcessBoard(ctx, boardID); err != nil {
 			return CanvasQueueOut{}, err
 		}
-		return canvasQueueList(ctx, boardID, "process")
+		return canvasQueueList(ctx, boardID, action)
+	case "pause":
+		if boardID == "" {
+			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue pause needs board_id")
+		}
+		st, err := canvasapi.SchedulerPauseBoard(boardID, false)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		return CanvasQueueOut{Action: "pause", State: st}, nil
+	case "resume":
+		if boardID == "" {
+			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue resume needs board_id")
+		}
+		st, err := canvasapi.SchedulerResumeBoard(boardID)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		return CanvasQueueOut{Action: "resume", State: st}, nil
+	case "retry":
+		if boardID == "" {
+			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue retry needs board_id")
+		}
+		if strings.TrimSpace(in.RunID) != "" {
+			res, err := canvasapi.SchedulerRetryRun(boardID, strings.TrimSpace(in.RunID))
+			if err != nil {
+				return CanvasQueueOut{}, err
+			}
+			return CanvasQueueOut{Action: "retry", RunID: res.RunID, Jobs: res.Jobs}, nil
+		}
+		if strings.TrimSpace(in.JobID) == "" {
+			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue retry needs run_id or job_id")
+		}
+		res, err := canvasapi.SchedulerRetryFromJob(boardID, strings.TrimSpace(in.JobID), in.SkipSelf)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		return CanvasQueueOut{Action: "retry", RunID: res.RunID, Jobs: res.Jobs}, nil
 	default:
-		return CanvasQueueOut{}, fmt.Errorf("fabrik: invalid queue action %q (want list|enqueue|cancel|process)", in.Action)
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: invalid queue action %q", action)
 	}
+}
+
+// canvasQueueEnqueueSubtree plans + enqueues a dependency-ordered build batch
+// in-process (headless CLI fallback when no live host owns the scheduler).
+func canvasQueueEnqueueSubtree(ctx context.Context, boardID string, in canvasQueueIn) (CanvasQueueOut, error) {
+	if boardID == "" {
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue enqueue_subtree needs board_id")
+	}
+	thoughtID := strings.TrimSpace(in.ThoughtID)
+	if thoughtID == "" {
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue enqueue_subtree needs thought_id")
+	}
+	res, err := canvasapi.SchedulerEnqueueSubtreeBuild(boardID, canvasapi.SubtreeBuildInput{
+		ThoughtID: thoughtID, Provider: strings.TrimSpace(in.Provider),
+		Model: strings.TrimSpace(in.Model), Isolation: strings.TrimSpace(in.Isolation),
+		OriginSessionID: strings.TrimSpace(os.Getenv("FABRIK_SESSION_ID")),
+		OriginTurnID:    strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")),
+	})
+	if err != nil {
+		return CanvasQueueOut{}, err
+	}
+	return CanvasQueueOut{Action: "enqueue_subtree", RunID: res.RunID, Jobs: res.Jobs}, nil
 }
 
 func canvasQueueList(ctx context.Context, boardID, action string) (CanvasQueueOut, error) {
@@ -328,28 +614,61 @@ func canvasQueueEnqueue(ctx context.Context, boardID string, in canvasQueueIn) (
 	if cfgErr != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}
-	provider := strings.TrimSpace(in.Provider)
+	provider, model := canvasQueueProviderModel(ctx, boardID, in.Provider, in.Model, cfg)
+	jobIn := canvasstore.QueueJobInput{
+		RepoPath: repoPath, ThoughtID: thoughtID, IssueID: issueID,
+		Kind: kind, Lane: canvasstore.QueueLaneSequential,
+		Provider: provider, Model: model, Status: canvasstore.QueueStatusQueued,
+	}
+	var job canvasstore.QueueJob
+	if strings.EqualFold(kind, canvasstore.QueueKindBuild) {
+		// Route builds through the canvas facade so agent/subagents/subagent
+		// models are resolved exactly like the desktop app's queue.
+		job, err = canvasapi.SchedulerEnqueue(boardID, jobIn)
+	} else {
+		job, err = scheduler.Enqueue(ctx, boardID, jobIn)
+	}
+	if err != nil {
+		return CanvasQueueOut{}, err
+	}
+	return CanvasQueueOut{Action: "enqueue", Job: &job}, nil
+}
+
+// canvasQueueProviderModel resolves provider/model for a queued job, inheriting
+// the board's most recent ACP session when the tool args omit them.
+func canvasQueueProviderModel(
+	ctx context.Context,
+	boardID, provider, model string,
+	cfg canvasstore.CanvasConfig,
+) (string, string) {
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	var latest *canvasstore.ACPSession
+	if provider == "" || model == "" {
+		if sessions, err := canvasstore.ListACPSessions(ctx, boardID); err == nil && len(sessions) > 0 {
+			last := sessions[len(sessions)-1]
+			latest = &last
+		}
+	}
+	if provider == "" && latest != nil {
+		provider = strings.TrimSpace(latest.Provider)
+	}
 	if provider == "" {
-		provider = cfg.ACP.DefaultProvider
+		provider = strings.TrimSpace(cfg.ACP.DefaultProvider)
 	}
 	if provider == "" {
 		provider = canvasstore.ACPProviderOpenCode
 	}
-	model := strings.TrimSpace(in.Model)
+	if model == "" && latest != nil &&
+		strings.EqualFold(strings.TrimSpace(latest.Provider), provider) {
+		model = strings.TrimSpace(latest.Model)
+	}
 	if model == "" {
 		if pc, ok := cfg.ACP.Providers[strings.ToLower(provider)]; ok {
 			model = strings.TrimSpace(pc.DefaultModel)
 		}
 	}
-	job, err := scheduler.Enqueue(ctx, boardID, canvasstore.QueueJobInput{
-		RepoPath: repoPath, ThoughtID: thoughtID, IssueID: issueID,
-		Kind: kind, Lane: canvasstore.QueueLaneSequential,
-		Provider: provider, Model: model, Status: canvasstore.QueueStatusQueued,
-	})
-	if err != nil {
-		return CanvasQueueOut{}, err
-	}
-	return CanvasQueueOut{Action: "enqueue", Job: &job}, nil
+	return provider, model
 }
 
 func handleCanvasQueue(ctx context.Context,

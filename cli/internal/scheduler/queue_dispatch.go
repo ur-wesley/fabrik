@@ -95,6 +95,7 @@ func (q *SequentialQueue) runBoardLoop(ctx context.Context, ctrl *boardControlle
 		}
 		byID := indexJobsByID(jobs)
 		readySeq, readyPar, queuedTotal := partitionReadyJobs(jobs, byID)
+		readySeq, readyPar, quotaDeferred := q.filterQuotaGuarded(ctx, rs.boardID, readySeq, readyPar)
 
 		dispatchedAny := false
 		if !q.coord.isBoardPaused(rs.boardID) {
@@ -120,6 +121,14 @@ func (q *SequentialQueue) runBoardLoop(ctx context.Context, ctrl *boardControlle
 		}
 		if q.coord.isBoardPaused(rs.boardID) || queuedTotal == 0 {
 			return rs.firstErr
+		}
+		if quotaDeferred > 0 {
+			// Jobs waiting on a quota reset are not dependency cycles: only resolve failed
+			// dependencies, then return. The recheck timer re-runs the board later.
+			if q.resolveDependencyFailures(ctx, jobs, byID) == 0 {
+				return rs.firstErr
+			}
+			continue
 		}
 		if q.resolveBlockedQueuedJobs(ctx, jobs, byID) == 0 {
 			return rs.firstErr

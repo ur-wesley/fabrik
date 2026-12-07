@@ -540,6 +540,152 @@ func TestUndoTurnRejectsPathOutsideTurn(t *testing.T) {
 	assert.Equal(t, "agent\n", string(written))
 }
 
+// TestUndoRefusedWhileSiblingTurnActive: an undo fails when another session's
+// in-flight turn targets the same repository, and succeeds once it ends.
+func TestUndoRefusedWhileSiblingTurnActive(t *testing.T) {
+	repoDir, b := setupToolsTestBoard(t)
+	ResetForTest()
+	initCheckpointRepo(t, repoDir)
+
+	var writeErr error
+	sid := startCheckpointSession(t, b,
+		func(_ context.Context, handle SessionHandle, _ string, out chan<- PatchEvent) {
+			writeErr = writeCheckpointFile(handle.RepoPath, "new.txt", "x\n")
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "done"}
+		})
+	_, err := StreamChat(sid, "add a file", nil)
+	require.NoError(t, err)
+	require.NoError(t, writeErr)
+	uid := firstUserMessageID(t, sid)
+
+	sess2, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	started := make(chan struct{})
+	prov2 := &scriptedChatProvider{
+		onSend: func(ctx context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "Working..."}
+			close(started)
+			<-ctx.Done()
+			out <- PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Cancelled", Status: "cancelled"}
+		},
+	}
+	defaultChatStore.set(sess2.ID, chatEntry{
+		provider: prov2,
+		handle: SessionHandle{
+			ID: "h-sibling", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default",
+		},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess2.ID) })
+
+	var (
+		wg      sync.WaitGroup
+		sendErr error
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, sendErr = StreamChat(sess2.ID, "sibling work", nil)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the sibling turn to start")
+	}
+
+	_, undoErr := UndoTurnFiles(sid, uid, nil)
+	require.Error(t, undoErr, "a sibling in-flight turn on the same repo must block the restore")
+	assert.Contains(t, undoErr.Error(), "active turn")
+	assert.Contains(t, undoErr.Error(), sess2.ID)
+
+	kept, readErr := os.ReadFile(filepath.Join(repoDir, "new.txt"))
+	require.NoError(t, readErr, "a refused undo must leave the file in place")
+	assert.Equal(t, "x\n", string(kept))
+
+	require.NoError(t, InterruptChat(sess2.ID))
+	wg.Wait()
+	require.NoError(t, sendErr)
+
+	restored, err := UndoTurnFiles(sid, uid, nil)
+	require.NoError(t, err, "the restore succeeds once the sibling turn ends")
+	assert.Equal(t, []string{"new.txt"}, restored)
+}
+
+// TestUndoRefusedWhileQueueJobRunning: a running scheduler job on the same
+// working tree blocks the restore; a finished one does not.
+func TestUndoRefusedWhileQueueJobRunning(t *testing.T) {
+	repoDir, b := setupToolsTestBoard(t)
+	ResetForTest()
+	initCheckpointRepo(t, repoDir)
+
+	var writeErr error
+	sid := startCheckpointSession(t, b,
+		func(_ context.Context, handle SessionHandle, _ string, out chan<- PatchEvent) {
+			writeErr = writeCheckpointFile(handle.RepoPath, "new.txt", "x\n")
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "done"}
+		})
+	_, err := StreamChat(sid, "add a file", nil)
+	require.NoError(t, err)
+	require.NoError(t, writeErr)
+	uid := firstUserMessageID(t, sid)
+
+	ctx := context.Background()
+	job, err := canvasstore.CreateQueueJob(ctx, b.ID, canvasstore.QueueJobInput{
+		Kind: "build", Status: "running", Agent: "build", Title: "nightly", RepoPath: repoDir,
+	})
+	require.NoError(t, err)
+
+	_, undoErr := UndoTurnFiles(sid, uid, nil)
+	require.Error(t, undoErr, "a running job on the same tree must block the restore")
+	assert.Contains(t, undoErr.Error(), "running queue job")
+	assert.Contains(t, undoErr.Error(), job.ID)
+
+	_, err = canvasstore.UpdateQueueJob(ctx, job.ID, canvasstore.QueueJobUpdate{Status: "done"})
+	require.NoError(t, err)
+	restored, err := UndoTurnFiles(sid, uid, nil)
+	require.NoError(t, err, "a finished job no longer blocks the restore")
+	assert.Equal(t, []string{"new.txt"}, restored)
+}
+
+// TestUndoRefusedWhileDelegatedTaskRunning: a running delegated child on the
+// same working tree blocks the restore; a finished one does not.
+func TestUndoRefusedWhileDelegatedTaskRunning(t *testing.T) {
+	repoDir, b := setupToolsTestBoard(t)
+	ResetForTest()
+	initCheckpointRepo(t, repoDir)
+
+	var writeErr error
+	sid := startCheckpointSession(t, b,
+		func(_ context.Context, handle SessionHandle, _ string, out chan<- PatchEvent) {
+			writeErr = writeCheckpointFile(handle.RepoPath, "new.txt", "x\n")
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "done"}
+		})
+	_, err := StreamChat(sid, "add a file", nil)
+	require.NoError(t, err)
+	require.NoError(t, writeErr)
+	uid := firstUserMessageID(t, sid)
+
+	ctx := context.Background()
+	child, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	task, err := canvasstore.CreateDelegatedTask(ctx, canvasstore.DelegatedTaskInput{
+		ParentSessionID: sid, ChildSessionID: child.ID, BoardID: b.ID,
+		Agent: "build", Provider: "opencode", Model: "fake-default",
+		WorktreePath: repoDir,
+	})
+	require.NoError(t, err)
+
+	_, undoErr := UndoTurnFiles(sid, uid, nil)
+	require.Error(t, undoErr, "a running delegated child on the same tree must block the restore")
+	assert.Contains(t, undoErr.Error(), "running delegated task")
+	assert.Contains(t, undoErr.Error(), task.ID)
+
+	_, err = canvasstore.UpdateDelegatedTask(ctx, task.ID, "done", "ok", "", 0)
+	require.NoError(t, err)
+	restored, err := UndoTurnFiles(sid, uid, nil)
+	require.NoError(t, err, "a finished child no longer blocks the restore")
+	assert.Equal(t, []string{"new.txt"}, restored)
+}
+
 // TestUndoTurnReportsPartialRestore: when one path cannot be restored, the undo still reports and returns the paths it
 // did restore, so the window can refresh its file views.
 func TestUndoTurnReportsPartialRestore(t *testing.T) {

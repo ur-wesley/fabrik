@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -266,6 +267,9 @@ func UndoTurnFiles(sessionID, userMessageID string, paths []string) ([]string, e
 	if repo == "" || !checkpoint.Available(ctx, repo) {
 		return nil, fmt.Errorf("fabrik: chat turn %s has no git repository to restore", uid)
 	}
+	if err := checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, repo), sid); err != nil {
+		return nil, err
+	}
 	targets := paths
 	turnPaths, perr := turnChangedPaths(ctx, repo, cp, true)
 	if perr != nil {
@@ -359,6 +363,82 @@ func throwawaySnapshot(ctx context.Context, repo, sessionID, userMessageID strin
 		log.Printf("canvas chat: checkpoint drop tmp ref %s: %v", ref, derr)
 	}
 	return sha, nil
+}
+
+// checkSharedRepoWriters refuses a file restore when another writer owns the
+// same working tree (E7): (a) any other active chat turn targeting repoRoot,
+// (b) any running scheduler queue job on that tree, or (c) any running
+// delegated child on that tree. It returns the blocking owner in the error.
+func checkSharedRepoWriters(ctx context.Context, repoRoot, excludeSessionID string) error {
+	root := normalizeRepoRoot(repoRoot)
+	if root == "" {
+		return nil
+	}
+	for sid := range defaultActiveTurns.startedSessions() {
+		if strings.TrimSpace(sid) == "" || sid == excludeSessionID {
+			continue
+		}
+		other, err := sessionRepoRoot(ctx, sid)
+		if err != nil || other == "" {
+			continue
+		}
+		if normalizeRepoRoot(other) == root {
+			return fmt.Errorf("fabrik: cannot restore files: active turn in session %q targets the same repository", sid)
+		}
+	}
+	if jobs, err := canvasstore.ListRunningQueueJobs(ctx); err == nil {
+		for _, job := range jobs {
+			for _, candidate := range []string{job.WorktreePath, job.RepoPath} {
+				if normalizeRepoRoot(candidate) == root {
+					return fmt.Errorf("fabrik: cannot restore files: running queue job %q targets the same working tree", job.ID)
+				}
+			}
+		}
+	}
+	if tasks, err := canvasstore.ListRunningDelegatedTasks(ctx); err == nil {
+		for _, task := range tasks {
+			if normalizeRepoRoot(task.WorktreePath) == root {
+				return fmt.Errorf("fabrik: cannot restore files: running delegated task %q targets the same working tree", task.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// checkpointRootOrRepo resolves the repository top level for writer
+// comparison, falling back to the recorded path when git cannot answer.
+func checkpointRootOrRepo(ctx context.Context, repo string) string {
+	if root, err := checkpoint.Root(ctx, repo); err == nil && strings.TrimSpace(root) != "" {
+		return strings.TrimSpace(root)
+	}
+	return repo
+}
+
+// normalizeRepoRoot cleans a repo path for working-tree comparison,
+// resolving symlinks best-effort so temp-dir aliases still match.
+func normalizeRepoRoot(path string) string {
+	cleaned := strings.TrimSpace(path)
+	if cleaned == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && strings.TrimSpace(resolved) != "" {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(cleaned)
+}
+
+// sessionRepoRoot resolves the working tree a session writes to: its bound
+// worktree when set, otherwise its board's repository. Best-effort: unknown
+// sessions report "" so a lookup failure never blocks a restore.
+func sessionRepoRoot(ctx context.Context, sessionID string) (string, error) {
+	sess, err := canvasstore.GetACPSession(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if wt := strings.TrimSpace(sess.WorktreePath); wt != "" {
+		return wt, nil
+	}
+	return resolveSessionRepoPath(sess, ""), nil
 }
 
 // truncateTurnDiff caps a unified diff at maxTurnDiffBytes on a rune boundary.

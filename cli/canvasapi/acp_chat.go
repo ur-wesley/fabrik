@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,6 +37,11 @@ type ActiveChatTurn struct {
 
 const maxActiveTurnEvents = 500
 
+// maxActiveTurnBytes caps the serialized live-turn buffer at 2 MB so a runaway
+// provider stream (noisy logs, huge diffs) cannot bloat memory or flood
+// remote clients. appendEvent drops events past either cap (E14).
+const maxActiveTurnBytes = 2 * 1024 * 1024
+
 // ErrTurnInFlight is what a send returns when its session already has an active turn. Such a send began no turn,
 // so its error belongs to no turn and must not end the running one.
 var ErrTurnInFlight = errors.New("fabrik: session already has an active turn")
@@ -58,6 +64,9 @@ type inFlightChatTurn struct {
 	turnID    string
 	events    []PatchEvent
 	lastIndex int
+	// bytesUsed tracks the serialized size of buffered events against
+	// maxActiveTurnBytes.
+	bytesUsed int
 }
 
 type activeTurnStore struct {
@@ -110,13 +119,32 @@ func (s *activeTurnStore) appendEvent(id string, turn *inFlightChatTurn, ev Patc
 	if ev.Kind == canvasacp.EventKindText && !ev.BoardDirty && len(turn.events) > 0 {
 		last := &turn.events[len(turn.events)-1]
 		if last.Kind == canvasacp.EventKindText && !last.BoardDirty {
+			if turn.bytesUsed+len(ev.Reply) > maxActiveTurnBytes {
+				return
+			}
+			turn.bytesUsed += len(ev.Reply)
 			last.Reply += ev.Reply
 			return
 		}
 	}
-	if len(turn.events) < maxActiveTurnEvents {
-		turn.events = append(turn.events, ev)
+	if len(turn.events) >= maxActiveTurnEvents {
+		return
 	}
+	if size := serializedPatchEventSize(ev); turn.bytesUsed+size > maxActiveTurnBytes {
+		return
+	} else {
+		turn.bytesUsed += size
+	}
+	turn.events = append(turn.events, ev)
+}
+
+// serializedPatchEventSize approximates the serialized size of one buffered
+// event for the live-turn byte budget.
+func serializedPatchEventSize(ev PatchEvent) int {
+	if raw, err := json.Marshal(ev); err == nil {
+		return len(raw)
+	}
+	return len(ev.Reply) + len(ev.Detail) + len(ev.Title) + 64
 }
 
 func (s *activeTurnStore) cancel(id string) bool {

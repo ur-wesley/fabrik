@@ -44,10 +44,11 @@ type ACPDiscovery struct {
 	Provider         string      `json:"provider"`
 	DefaultModel     string      `json:"default_model,omitempty"`
 	Binary           string      `json:"binary"`
-	ModelAccess      string      `json:"model_access"`
+	ModelAccess      string            `json:"model_access"`
 	AvailableModels  []ModelInfo `json:"available_models"`
 	TotalModelsCount int         `json:"total_models_count"`
 	ModelsCount      int         `json:"models_count"`
+	Capabilities     canvasacp.ProviderCapabilities `json:"capabilities"`
 	ThinkingEnabled  bool        `json:"thinking_enabled"`
 	Installed        bool        `json:"installed"`
 	IsDefault        bool        `json:"is_default"`
@@ -79,7 +80,7 @@ func (r *acpAdapterRegistry) refresh(cfg canvasstore.CanvasConfig) {
 		if !ok {
 			continue
 		}
-		opts := acpAdapterOptions(cfg, pc)
+		opts := acpAdapterOptions(p, cfg, pc)
 		switch p {
 		case canvasacp.ProviderCursor:
 			if r.cursor == nil {
@@ -128,46 +129,69 @@ func (r *acpAdapterRegistry) getOrCreate(p canvasacp.Provider, cfg canvasstore.C
 	case canvasacp.ProviderCursor:
 		if r.cursor == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderCursor]
-			r.cursor = canvasacp.NewCursorAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
+			r.cursor = canvasacp.NewCursorAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderCursor, cfg, pc))
 		}
 		return r.cursor
 	case canvasacp.ProviderAntigravity:
 		if r.antigravity == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderAntigravity]
-			r.antigravity = canvasacp.NewAntigravityAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
+			r.antigravity = canvasacp.NewAntigravityAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderAntigravity, cfg, pc))
 		}
 		return r.antigravity
 	case canvasacp.ProviderClaude:
 		if r.claude == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderClaude]
-			r.claude = canvasacp.NewClaudeAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
+			r.claude = canvasacp.NewClaudeAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderClaude, cfg, pc))
 		}
 		return r.claude
 	case canvasacp.ProviderACP:
 		if r.acp == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderACP]
-			r.acp = canvasacp.NewStdioACPAdapter(acpAdapterOptions(cfg, pc))
+			r.acp = canvasacp.NewStdioACPAdapter(acpAdapterOptions(canvasacp.ProviderACP, cfg, pc))
 		}
 		return r.acp
 	case canvasacp.ProviderOpenCode:
 		if r.openCode == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
-			r.openCode = canvasacp.NewOpenCodeAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
+			r.openCode = canvasacp.NewOpenCodeAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderOpenCode, cfg, pc))
 		}
 		return r.openCode
 	default:
 		if r.openCode == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
-			r.openCode = canvasacp.NewOpenCodeAdapterWithOptions(nil, acpAdapterOptions(cfg, pc))
+			r.openCode = canvasacp.NewOpenCodeAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderOpenCode, cfg, pc))
 		}
 		return r.openCode
 	}
 }
 
-func acpAdapterOptions(cfg canvasstore.CanvasConfig, pc canvasstore.ACPProviderConfig) canvasacp.AdapterOptions {
+func acpAdapterOptions(
+	provider canvasacp.Provider,
+	cfg canvasstore.CanvasConfig,
+	pc canvasstore.ACPProviderConfig,
+) canvasacp.AdapterOptions {
+	return acpAdapterOptionsWithDeps(provider, cfg, pc, exec.OSRunner{}, defaultProviderVersionDeps())
+}
+
+// acpAdapterOptionsWithDeps resolves the provider binary (including fallback
+// install directories outside PATH) before building adapter options.
+func acpAdapterOptionsWithDeps(
+	provider canvasacp.Provider,
+	cfg canvasstore.CanvasConfig,
+	pc canvasstore.ACPProviderConfig,
+	runner exec.Runner,
+	deps providerVersionDeps,
+) canvasacp.AdapterOptions {
+	bin := strings.TrimSpace(pc.BinaryPath)
+	if provider != canvasacp.ProviderACP {
+		effectiveBin, _, installed := resolveProviderBinary(runner, provider, bin, deps)
+		if installed && strings.TrimSpace(effectiveBin) != "" {
+			bin = effectiveBin
+		}
+	}
 	te := pc.ThinkingEnabled
 	return canvasacp.AdapterOptions{
-		Binary:          pc.BinaryPath,
+		Binary:          bin,
 		ExtraArgs:       append([]string(nil), pc.ExtraArgs...),
 		Env:             injectRTKIntoEnvMap(cfg, pc.Env),
 		ThinkingEnabled: &te,
@@ -210,6 +234,7 @@ func RefreshACPFromConfig(cfg canvasstore.CanvasConfig) {
 // RefreshACPFromConfigContext reapplies binary/args/env overrides on cached adapters using ctx.
 func RefreshACPFromConfigContext(ctx context.Context, cfg canvasstore.CanvasConfig) {
 	clearModelCache()
+	clearAuthCache()
 	clearUsageCache()
 	clearMCPProbeCache()
 	defaultACPRegistry.refresh(cfg)
@@ -330,6 +355,7 @@ func discoverOne(ctx context.Context, provider canvasacp.Provider, cfg canvassto
 		ModelAccess:      pc.ModelAccess,
 		AvailableModels:  []ModelInfo{},
 		Installed:        installed,
+		Capabilities:     canvasacp.CapabilitiesForProvider(provider),
 	}
 	if d.Installed {
 		d.Version = binaryVersion(ctx, effectiveBin)
@@ -358,6 +384,24 @@ func discoverOne(ctx context.Context, provider canvasacp.Provider, cfg canvassto
 	d.ModelsCount = enabledCount
 	d.Fallback = !d.Installed
 	return d
+}
+
+// RefreshACPDiscovery bypasses any cached discovery state and re-probes the
+// existing 5 providers (+ configured provider instances) live. It clears the
+// model/auth/usage/MCP probe caches, reapplies the current canvas config to the
+// cached adapters, and re-runs full discovery with fresh PATH/version probes.
+func RefreshACPDiscovery(ctx context.Context) []ACPDiscovery {
+	if ctx == nil {
+		ctx = background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return DiscoverACPContext(ctx)
+	}
+	RefreshACPFromConfigContext(ctx, cfg)
+	return DiscoverACPContext(ctx)
 }
 
 // DiscoverACP returns health cards for opencode + cursor + antigravity + claude + acp. Missing

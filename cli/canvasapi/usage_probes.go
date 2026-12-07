@@ -59,6 +59,13 @@ var (
 	multiSpaceRe = regexp.MustCompile(`\s{2,}`)
 )
 
+// openCodeAuthDetail is one row of `opencode auth list`: integration name
+// plus the auth method/type column (e.g. OAuth, API key, Default).
+type openCodeAuthDetail struct {
+	Name   string
+	Method string
+}
+
 func parseOpenCodeAuthOutput(raw string) []string {
 	clean := ansiEscapeRe.ReplaceAllString(raw, "")
 	var providers []string
@@ -86,6 +93,41 @@ func parseOpenCodeAuthOutput(raw string) []string {
 		}
 	}
 	return providers
+}
+
+// parseOpenCodeAuthDetails parses integration name + method/type (e.g.
+// OAuth, API key, Default) from `opencode auth list` lines.
+func parseOpenCodeAuthDetails(raw string) []openCodeAuthDetail {
+	clean := ansiEscapeRe.ReplaceAllString(raw, "")
+	var details []openCodeAuthDetail
+	seen := map[string]bool{}
+	for _, line := range strings.Split(clean, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		lower := strings.ToLower(t)
+		if strings.HasPrefix(lower, "credentials") || strings.HasPrefix(lower, "┌") ||
+			strings.HasPrefix(lower, "└") || strings.HasPrefix(lower, "│") ||
+			strings.HasPrefix(lower, "no ") || strings.HasPrefix(lower, "use ") {
+			continue
+		}
+		cols := multiSpaceRe.Split(t, -1)
+		name := strings.TrimSpace(strings.Trim(cols[0], "•●-*│"))
+		if name == "" || strings.HasPrefix(name, "~") || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") {
+			continue
+		}
+		method := ""
+		if len(cols) > 1 {
+			method = strings.TrimSpace(cols[1])
+		}
+		key := strings.ToLower(name)
+		if !seen[key] {
+			seen[key] = true
+			details = append(details, openCodeAuthDetail{Name: name, Method: method})
+		}
+	}
+	return details
 }
 
 type cursorStatusPayload struct {
@@ -134,6 +176,16 @@ func parseCursorAboutJSON(raw string) (cursorAboutPayload, error) {
 		return cursorAboutPayload{}, err
 	}
 	return out, nil
+}
+
+// cursorFirstNameFromStatus extracts userInfo.firstName from a
+// `cursor-agent status --format json` payload.
+func cursorFirstNameFromStatus(raw string) string {
+	st, err := parseCursorStatusJSON(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(st.UserInfo.FirstName)
 }
 
 func probeOpenCodeUsage(ctx context.Context, runner exec.Runner, bin string, u *ProviderUsage) {
@@ -260,6 +312,7 @@ func probeCursorUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 			if strings.TrimSpace(st.UserInfo.Email) != "" {
 				u.AccountLabel = strings.TrimSpace(st.UserInfo.Email)
 			}
+			u.FirstName = strings.TrimSpace(st.UserInfo.FirstName)
 		}
 	} else {
 		u.Error = statusErr.Error()
@@ -280,32 +333,109 @@ func probeCursorUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 	}
 }
 
+// antigravityProbeResult carries the outcome of one Antigravity probe so the
+// quota prober can reuse the `agy usage --json` output instead of spawning the
+// CLI a second time.
+type antigravityProbeResult struct {
+	windows []QuotaWindow
+	cliErr  error
+	ranCLI  bool
+}
+
+// antigravityAuthInfoReader is a test seam over readAntigravityAuthInfo. When
+// installed it also enables token-file probing for scripted runners so tests can
+// simulate a token refresh without touching the OS keyring.
+//
+//nolint:gochecknoglobals // test seam; nil in production.
+var antigravityAuthInfoReader func(context.Context) antigravityTokenInfo
+
 func probeAntigravityUsage(ctx context.Context, runner exec.Runner, bin string, u *ProviderUsage) {
+	probeAntigravityUsageWithQuota(ctx, runner, bin, u, false)
+}
+
+func probeAntigravityUsageWithQuota(
+	ctx context.Context,
+	runner exec.Runner,
+	bin string,
+	u *ProviderUsage,
+	wantQuota bool,
+) antigravityProbeResult {
+	var res antigravityProbeResult
 	if _, err := runner.LookPath(bin); err != nil {
 		u.Installed = false
-		return
+		return res
 	}
 	u.Installed = true
 
-	c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
-	defer cancel()
-	raw, err := runner.Run(c, bin, "plugin", "list", "--json")
-	if err == nil && json.Valid([]byte(strings.TrimSpace(raw))) {
-		u.Authenticated = true
-		u.AuthProviders = []string{"google-antigravity"}
-		if u.AccountLabel == "" {
-			u.AccountLabel = "Google Antigravity"
-		}
-	} else if _, ok := runner.(exec.OSRunner); ok && hasAntigravityLocalState() {
-		u.Authenticated = true
-		u.AuthProviders = []string{"google-antigravity"}
-		if u.AccountLabel == "" {
-			u.AccountLabel = "Google Antigravity"
+	// A valid token proves auth. Only touch the real OS keyring/filesystem
+	// when running against the real OS or when the auth-file override is set,
+	// so scripted runners stay hermetic.
+	readAuthInfo := readAntigravityAuthInfo
+	allowToken := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")) != ""
+	if _, ok := runner.(exec.OSRunner); ok {
+		allowToken = true
+	}
+	if antigravityAuthInfoReader != nil {
+		readAuthInfo = antigravityAuthInfoReader
+		allowToken = true
+	}
+	var info antigravityTokenInfo
+	hasToken := false
+	if allowToken {
+		info = readAuthInfo(ctx)
+		hasToken = strings.TrimSpace(info.AccessToken) != "" && !info.Expired
+	}
+
+	// `agy usage --json` proves auth when it returns SUCCESS groups and, when
+	// quota is requested, is the cheapest source of quota windows. It needs
+	// the real CLI auth state, so skip it when the auth-file override pins
+	// token probing to a file.
+	usageOK := false
+	var usageErr error
+	if strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")) == "" && (wantQuota || !hasToken) {
+		c, cancel := context.WithTimeout(ctx, antigravityUsageProbeTimeout)
+		raw, err := runner.Run(c, bin, "usage", "--json")
+		cancel()
+		res.ranCLI = true
+		res.cliErr = err
+		if err == nil {
+			if windows, ok := parseAntigravityUsageJSON([]byte(extractJSONObject(raw))); ok {
+				usageOK = true
+				res.windows = windows
+			}
+		} else {
+			usageErr = err
 		}
 	}
-	if err != nil && !u.Authenticated {
-		u.Error = err.Error()
+
+	// `agy` may refresh the OAuth token file before it exits (or before a slow
+	// auto-updater trips the timeout), so re-read the token once after a CLI
+	// error instead of reporting a stale "unauthenticated".
+	if !hasToken && !usageOK && allowToken && res.ranCLI {
+		info = readAuthInfo(ctx)
+		hasToken = strings.TrimSpace(info.AccessToken) != "" && !info.Expired
 	}
+
+	// Authenticated ONLY on a non-empty valid token or SUCCESS usage groups.
+	// plugin-list success and bare user_settings.pb presence are not auth.
+	if hasToken || usageOK {
+		u.Authenticated = true
+		if email := strings.TrimSpace(info.Email); email != "" {
+			u.AccountLabel = email
+		} else if u.AccountLabel == "" {
+			u.AccountLabel = "Google Antigravity"
+		}
+		method := strings.TrimSpace(info.AuthMethod)
+		if method == "" {
+			method = "google-antigravity"
+		}
+		u.AuthProviders = []string{method}
+		return res
+	}
+	if usageErr != nil {
+		u.Error = usageErr.Error()
+	}
+	return res
 }
 
 func hasAntigravityLocalState() bool {

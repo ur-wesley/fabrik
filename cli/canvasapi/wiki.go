@@ -158,7 +158,7 @@ func runReadOnlyACPPrompt(
 		if ctx.Err() != nil {
 			break
 		}
-		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, handle, ev); handled {
+		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, handle, ev, canvasstore.QueueJob{}); handled {
 			if qerr != nil && streamErr == nil {
 				streamErr = qerr
 			}

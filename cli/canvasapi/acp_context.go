@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -16,14 +17,33 @@ import (
 
 func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle SessionHandle) SessionHandle {
 	handle.ProviderSessionID = strings.TrimSpace(sess.ProviderSessionID)
+	handle.HostSessionID = strings.TrimSpace(sess.ID)
+	handle.HostBoardID = strings.TrimSpace(sess.BoardID)
+	// Wave 4: when a live host registered its minter, every spawned agent
+	// process gets FABRIK_HOST_TOKEN (plus session/turn/board ids) so its
+	// `fabrik mcp` subprocess can reach the host control plane over hostipc.
+	handle.HostToken = mintHostToken(sess.ID, sess.BoardID)
 	handle.ThinkingLevel = strings.TrimSpace(sess.ThinkingLevel)
 	handle.Agent = strings.TrimSpace(sess.Agent)
+	handle.ParentProvider = strings.TrimSpace(sess.Provider)
+	handle.ParentAgent = handle.Agent
 	handle.AccessMode = strings.TrimSpace(sess.AccessMode)
 	if handle.AccessMode == "" {
 		if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil && strings.TrimSpace(cfg.ACP.DefaultAccessMode) != "" {
 			handle.AccessMode = cfg.ACP.DefaultAccessMode
 		} else {
 			handle.AccessMode = canvasstore.AccessModeFull
+		}
+	}
+	// Chat handles also carry the configured cross-provider subagent targets so
+	// `fabrik mcp` (env: FABRIK_SUBAGENT_MODELS / FABRIK_FAST_SUBAGENT_MODEL) can
+	// route subagent_run to the right provider.
+	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
+		if handle.FastModel == "" {
+			handle.FastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
+		}
+		if len(handle.SubagentModels) == 0 && len(cfg.Build.SubagentModels) > 0 {
+			handle.SubagentModels = canvasstore.CloneSubagentModels(cfg.Build.SubagentModels)
 		}
 	}
 	lookupOK := false
@@ -48,6 +68,13 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 			handle.ScopeContext = homeapi.Primer() + "\n\n" + scope
 		} else {
 			handle.ScopeContext = homeapi.Primer()
+		}
+	}
+	// Per-thread worktree isolation (E5, E9): chat turns run inside the
+	// session worktree when one is bound and present on disk.
+	if wt := strings.TrimSpace(sess.WorktreePath); wt != "" {
+		if info, serr := os.Stat(wt); serr == nil && info.IsDir() {
+			handle.RepoPath = wt
 		}
 	}
 	handle = applySessionToolsToHandle(ctx, handle, repo, sess.ToolsConfigJSON)

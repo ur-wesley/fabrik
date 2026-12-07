@@ -21,6 +21,8 @@ type SubtreeBuildInput struct {
 	Isolation        string            `json:"isolation,omitempty"`
 	FailPolicy       string            `json:"fail_policy,omitempty"`
 	Agent            string            `json:"agent,omitempty"`
+	OriginSessionID  string            `json:"origin_session_id,omitempty"`
+	OriginTurnID     string            `json:"origin_turn_id,omitempty"`
 	AllowedSubagents []string          `json:"allowed_subagents,omitempty"`
 }
 
@@ -59,6 +61,10 @@ func PlanAndEnqueueSubtreeBuild(ctx context.Context, boardID string, in SubtreeB
 		return SubtreeBuildResult{}, err
 	}
 	if len(prep.ordered) == 0 {
+		if prep.repo == "" {
+			// No linked repo (Home/Scratch board): never create an orphan verify job.
+			return SubtreeBuildResult{}, fmt.Errorf("fabrik: all subtree tasks are already done or active")
+		}
 		verifyJob, verr := enqueueSubtreeVerifyJob(ctx, prep, in, runID, nil, map[string]string{}, 0)
 		if verr != nil {
 			return SubtreeBuildResult{}, verr
@@ -68,6 +74,11 @@ func PlanAndEnqueueSubtreeBuild(ctx context.Context, boardID string, in SubtreeB
 	out, jobIDByThought, maxBuildWave, err := enqueueSubtreeBuildJobs(ctx, prep, in, runID)
 	if err != nil {
 		return SubtreeBuildResult{}, err
+	}
+	if prep.repo == "" {
+		// Repo-less scratch boards skip the repo verify pass (there is nothing
+		// to test/lint/build); return the ordered build jobs directly.
+		return SubtreeBuildResult{RunID: runID, Jobs: out}, nil
 	}
 	verifyJob, err := enqueueSubtreeVerifyJob(ctx, prep, in, runID, out, jobIDByThought, maxBuildWave)
 	if err != nil {
@@ -114,6 +125,10 @@ func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildI
 	issueDeps, issueDoneByID := loadIssueDoneMap(ctx, repo)
 	activeJobByThought, doneThoughts, needsVerify := mapSubtreeThoughtQueueStates(thoughtID, thoughts,
 		edges, existing, issueDoneByID)
+	if repo == "" {
+		// Home/Scratch boards have no repo: never plan a repo verify job.
+		needsVerify = false
+	}
 	var filtered []canvasstore.Thought
 	for _, th := range buildable {
 		if activeJobByThought[th.ID] == "" && !doneThoughts[th.ID] {
@@ -341,6 +356,7 @@ func enqueueSubtreeBuildJobs(ctx context.Context, prep preparedSubtree, in Subtr
 			RunID: runID, DependsOnJobID: primaryDep, DependsOnJobIDs: depJobIDs,
 			StepIndex: step, Wave: wave, FailPolicy: prep.failPolicy, Isolation: prep.isolation,
 			Agent: in.Agent, AllowedSubagents: in.AllowedSubagents, SubagentModels: in.SubagentModels,
+			OriginSessionID: in.OriginSessionID, OriginTurnID: in.OriginTurnID,
 		})
 		if err != nil {
 			return nil, nil, 0, err
@@ -401,7 +417,8 @@ func enqueueSubtreeVerifyJob(ctx context.Context, prep preparedSubtree, in Subtr
 		Provider: in.Provider, Model: in.Model, Status: canvasstore.QueueStatusQueued,
 		RunID: runID, DependsOnJobID: verifyPrimaryDep, DependsOnJobIDs: leafJobIDs,
 		StepIndex: len(prep.ordered), Wave: maxBuildWave + 1, FailPolicy: prep.failPolicy,
-		Isolation: canvasstore.QueueIsolationShared,
+		Isolation:       canvasstore.QueueIsolationShared,
+		OriginSessionID: in.OriginSessionID, OriginTurnID: in.OriginTurnID,
 	}
 	if root, ok := findThoughtByID(prep.thoughts, prep.thoughtID); ok {
 		verifyIn.Title = fmt.Sprintf("Verify: %s", strings.TrimSpace(root.Title))

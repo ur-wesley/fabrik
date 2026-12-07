@@ -15,6 +15,11 @@ import (
 const usageCacheTTL = 60 * time.Second
 const usageProbeTimeout = 6 * time.Second
 
+// antigravityUsageProbeTimeout is more generous than usageProbeTimeout because
+// `agy usage --json` can cold-start its auto-updater and refresh an expired
+// OAuth token (~11s) before it emits JSON.
+const antigravityUsageProbeTimeout = 15 * time.Second
+
 // ModelUsageStat captures per-model token/cost usage reported by a provider CLI.
 type ModelUsageStat struct {
 	Model     string  `json:"model"`
@@ -37,6 +42,7 @@ type ProviderUsage struct {
 	ActiveModel                string           `json:"active_model,omitempty"`
 	TopModels                  []ModelUsageStat `json:"top_models,omitempty"`
 	AuthProviders              []string         `json:"auth_providers,omitempty"`
+	FirstName                  string           `json:"first_name,omitempty"`
 	FabrikChatSessions         int              `json:"fabrik_chat_sessions"`
 	FabrikQueueTokensIn        int              `json:"fabrik_queue_tokens_in"`
 	TodayCostUSD               float64          `json:"today_cost_usd"`
@@ -120,6 +126,7 @@ func (c *usageReportCache) set(report ProviderUsageReport, includeQuota bool) {
 
 func clearUsageCache() {
 	defaultUsageCache.clear()
+	clearAuthCache()
 }
 
 // computeChatTurnUsage derives cumulative turn usage deltas and latest-step
@@ -276,6 +283,7 @@ func getACPProviderUsageWithRunner(
 	}
 	results := make([]ProviderUsage, len(list))
 	agyBin := ""
+	var agProbe antigravityProbeResult
 	var wg sync.WaitGroup
 	for i, p := range list {
 		key := string(p)
@@ -284,11 +292,16 @@ func getACPProviderUsageWithRunner(
 			pc = canvasstore.ACPProviderConfig{}
 			bin = ""
 		}
-		if bin == "" {
-			bin = binaryFor(p)
+		// Resolve PATH names to installed candidate locations (e.g.
+		// %LOCALAPPDATA%\agy\bin\agy.exe) so a binary missing from PATH
+		// still probes as installed. With stub runners this degrades to
+		// a plain LookPath (no OS filesystem probing), keeping tests hermetic.
+		effectiveBin, _, _ := resolveProviderBinary(runner, p, bin, defaultProviderVersionDeps())
+		if effectiveBin == "" {
+			effectiveBin = binaryFor(p)
 		}
 		if p == canvasacp.ProviderAntigravity {
-			agyBin = bin
+			agyBin = effectiveBin
 		}
 		t := totals[key]
 		results[i] = ProviderUsage{
@@ -313,7 +326,7 @@ func getACPProviderUsageWithRunner(
 			case canvasacp.ProviderCursor:
 				probeCursorUsage(ctx, runner, binary, &results[idx], includeQuota)
 			case canvasacp.ProviderAntigravity:
-				probeAntigravityUsage(ctx, runner, binary, &results[idx])
+				agProbe = probeAntigravityUsageWithQuota(ctx, runner, binary, &results[idx], includeQuota)
 			case canvasacp.ProviderClaude:
 				probeClaudeUsage(ctx, runner, binary, &results[idx])
 			case canvasacp.ProviderOpenCode:
@@ -323,13 +336,14 @@ func getACPProviderUsageWithRunner(
 			default:
 				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
 			}
-		}(i, p, bin)
+		}(i, p, effectiveBin)
 	}
 
 	var quota []QuotaProvider
 	if includeQuota {
 		wg.Wait()
-		quota = probeNativeQuotasWithRunner(ctx, runner, agyBin, results)
+		quota = probeNativeQuotasWithPrefetch(ctx, runner, agyBin, results, &agProbe)
+		recordQuotaHistory(ctx, quota, time.Now().UTC())
 	} else {
 		wg.Wait()
 		if len(cachedQuota) > 0 {

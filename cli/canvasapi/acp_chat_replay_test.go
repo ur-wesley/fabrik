@@ -71,6 +71,130 @@ func TestReplayPreambleBudget(t *testing.T) {
 	)
 }
 
+// staleOnceProvider fails its first Send with an expired native session
+// error; the retry goes through the fake provider after the live handle is
+// dropped.
+type staleOnceProvider struct {
+	scriptedChatProvider
+	calls *int
+	mu    *sync.Mutex
+}
+
+func (p *staleOnceProvider) Send(
+	_ context.Context, _ SessionHandle, _ string,
+) (<-chan PatchEvent, error) {
+	p.mu.Lock()
+	*p.calls++
+	p.mu.Unlock()
+	return nil, fmt.Errorf("claude: session not found (stale-native-1)")
+}
+
+// TestStaleProviderSessionAutoReplay: a Send that fails with an expired native
+// session ID heals transparently — the binding is cleared, the transcript
+// replays once, and the turn succeeds instead of failing.
+func TestStaleProviderSessionAutoReplay(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ResetForTest()
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	ctx := background()
+	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "user", "hi", "", "")
+	require.NoError(t, err)
+	_, err = canvasstore.AppendChatMessage(ctx, sess.ID, "assistant", "yo", "", "")
+	require.NoError(t, err)
+	require.NoError(t, canvasstore.UpdateACPSessionProviderID(ctx, sess.ID, "stale-native-1"))
+
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+	defaultChatStore.set(sess.ID, chatEntry{
+		provider: &staleOnceProvider{calls: &calls, mu: &mu},
+		handle:   SessionHandle{ID: "h-stale", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	out, err := StreamChat(sess.ID, "next", nil)
+	require.NoError(t, err, "the stale native session must heal with one replay retry")
+	assert.Equal(t, 1, calls, "the stale provider is hit exactly once")
+	require.NotEmpty(t, out.Replies)
+	assert.Contains(t, out.Replies[0], replayHeaderForTest,
+		"the retry replays the stored transcript in front of the typed message")
+	assert.Contains(t, out.Replies[0], "[user] hi")
+	assert.Contains(t, out.Replies[0], "[assistant] yo")
+
+	stored, err := canvasstore.GetACPSession(ctx, sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, stored.ProviderSessionID, "the expired native binding is cleared")
+	assert.False(t, stored.ReplayPending, "a healed turn clears the replay flag")
+}
+
+// TestStaleStreamErrorAutoReplay: a streamed "conversation not found" error
+// with zero substantive output heals the same way as a Send failure.
+func TestStaleStreamErrorAutoReplay(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ResetForTest()
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	ctx := background()
+	require.NoError(t, canvasstore.UpdateACPSessionProviderID(ctx, sess.ID, "stale-native-1"))
+
+	prov := &scriptedChatProvider{
+		onSend: func(_ context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+			out <- PatchEvent{Kind: canvasacp.EventKindError, Detail: "conversation not found for conv-1"}
+		},
+	}
+	defaultChatStore.set(sess.ID, chatEntry{
+		provider: prov,
+		handle:   SessionHandle{ID: "h-stale-stream", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	_, err = StreamChat(sess.ID, "next", nil)
+	require.NoError(t, err, "a stale stream error with no output must heal with one retry")
+
+	stored, err := canvasstore.GetACPSession(ctx, sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, stored.ProviderSessionID)
+}
+
+// TestStaleSessionNoRetryAfterSubstantiveOutput: once the provider delivered
+// real output, a later stale-session error surfaces instead of replaying.
+func TestStaleSessionNoRetryAfterSubstantiveOutput(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ResetForTest()
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	ctx := background()
+	require.NoError(t, canvasstore.UpdateACPSessionProviderID(ctx, sess.ID, "stale-native-1"))
+
+	prov := &scriptedChatProvider{
+		onSend: func(_ context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "partial answer"}
+			out <- PatchEvent{Kind: canvasacp.EventKindError, Detail: "session not found (stale-native-1)"}
+		},
+	}
+	defaultChatStore.set(sess.ID, chatEntry{
+		provider: prov,
+		handle:   SessionHandle{ID: "h-stale-partial", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	_, err = StreamChat(sess.ID, "next", nil)
+	require.Error(t, err, "substantive output blocks the stale-session retry")
+	assert.Contains(t, err.Error(), "session not found")
+
+	stored, err := canvasstore.GetACPSession(ctx, sess.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "stale-native-1", stored.ProviderSessionID,
+		"a non-retried turn keeps its native binding")
+	assert.False(t, stored.ReplayPending)
+}
+// in front of the typed message, stores the typed message unchanged, and clears the flag so the next turn sends only
+// what the user typed.
 // TestReplayPendingPrefixesProviderMessageOnce: a turn of a session that needs a replay sends the bounded transcript
 // in front of the typed message, stores the typed message unchanged, and clears the flag so the next turn sends only
 // what the user typed.

@@ -16,6 +16,7 @@ func registerTools(s *mcp.Server, names []string) {
 	}
 	registerMemTools(s, enabled)
 	registerIssueTools(s, enabled)
+	registerTeamTools(s, enabled)
 	registerGraphTools(s, enabled)
 	registerCanvasTools(s, enabled)
 	registerConnectorTools(s, enabled)
@@ -103,6 +104,18 @@ func registerIssueTools(s *mcp.Server, enabled map[string]bool) {
 	if toolEnabled(enabled, "issue_note") {
 		addTool(s, "issue_note", "Add issue note", handleIssueNote)
 	}
+	if toolEnabled(enabled, "issue_assign") {
+		addTool(s, "issue_assign", "Assign an issue", handleIssueAssign)
+	}
+	if toolEnabled(enabled, "issue_comment") {
+		addTool(s, "issue_comment", "Post issue comment", handleIssueComment)
+	}
+	if toolEnabled(enabled, "issue_wakeup") {
+		addTool(s, "issue_wakeup", "Manage issue wakeups (create|list|get|runs|disable|enable|trigger|delete|checkin)", handleIssueWakeup)
+	}
+	if toolEnabled(enabled, "issue_wakeup_checkin") {
+		addTool(s, "issue_wakeup_checkin", "Silent wakeup check-in", handleIssueWakeupCheckin)
+	}
 }
 
 func registerGraphTools(s *mcp.Server, enabled map[string]bool) {
@@ -189,7 +202,34 @@ func registerCanvasTools(s *mcp.Server, enabled map[string]bool) {
 		addTool(s, "canvas_autolink", "Canvas verify refs against graph and auto-link edges", handleCanvasAutolink)
 	}
 	if toolEnabled(enabled, "canvas_queue") {
-		addTool(s, "canvas_queue", "Sequential build/verify queue (list|enqueue|cancel|process)", handleCanvasQueue)
+		addTool(s, "canvas_queue", "Sequential build/verify queue "+
+			"(list|enqueue|enqueue_subtree|start|process|pause|resume|cancel|retry|status)", handleCanvasQueue)
+	}
+	if toolEnabled(enabled, "thread_delegate") {
+		addTool(s, "thread_delegate", "Spawn an async child subagent thread on the live host "+
+			"(agent, prompt; optional provider|model|isolation shared|worktree|title)", handleThreadDelegate)
+	}
+	if toolEnabled(enabled, "thread_status") {
+		addTool(s, "thread_status", "Delegated task status (task_id, or parent_session_id to list)", handleThreadStatus)
+	}
+	if toolEnabled(enabled, "thread_cancel") {
+		addTool(s, "thread_cancel", "Cancel a delegated task (task_id)", handleThreadCancel)
+	}
+	if toolEnabled(enabled, "thread_read") {
+		addTool(s, "thread_read", "Read a delegated task transcript (task_id, limit)", handleThreadRead)
+	}
+	if toolEnabled(enabled, "thread_worktree") {
+		addTool(s, "thread_worktree", "Thread git worktree (action create|status|remove, branch_slug, force)", handleThreadWorktree)
+	}
+	if toolEnabled(enabled, "git_ship") {
+		addTool(s, "git_ship", "Ship from chat "+
+			"(action capabilities|commit|push|pr|merge, message, stage_all, set_upstream, title, body, base, draft, remove_after)",
+			handleGitShip)
+	}
+	if toolEnabled(enabled, "subagent_run") {
+		addTool(s, "subagent_run", "Run one Fabrik subagent (explore|builder|tester|reviewer|... or canvas-*) "+
+			"on a possibly cross-provider target; inherits parent provider unless provider/model is given",
+			handleSubagentRun)
 	}
 }
 

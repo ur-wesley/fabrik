@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -100,7 +101,7 @@ func probeProviderModels(
 	if cfgErr != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}
-	opts := acpAdapterOptions(cfg, pc)
+	opts := acpAdapterOptions(provider, cfg, pc)
 	var prov canvasacp.ACPProvider
 	switch provider {
 	case canvasacp.ProviderCursor:
@@ -170,6 +171,7 @@ func ListModels(ctx context.Context, provider string) ([]ModelInfo, error) {
 		return nil, err
 	}
 	raw = canvasacp.AnnotateModelContextLimits(prov, raw)
+	pc = seedModelAllowlistOnce(ctx, p, pc, raw)
 	out := []ModelInfo{}
 	for _, m := range raw {
 		if pc.IsModelEnabled(m.ID) {
@@ -177,4 +179,72 @@ func ListModels(ctx context.Context, provider string) ([]ModelInfo, error) {
 		}
 	}
 	return out, nil
+}
+
+// modelAccessSeedMu serializes the one-time allowlist seed. ListModels runs in
+// parallel per provider and every seed rewrites the shared canvas config, so
+// without the lock concurrent read-modify-writes would drop each other's updates.
+var modelAccessSeedMu sync.Mutex
+
+// seedModelAllowlistOnce runs the one-time model access seed for provider key.
+// A provider still on "all" with no DisabledModels is switched to an allowlist
+// holding one model. Either way the provider is marked seeded so it never runs
+// again. Errors are logged and never fail ListModels: the caller keeps pc.
+func seedModelAllowlistOnce(
+	ctx context.Context,
+	key string,
+	pc canvasstore.ACPProviderConfig,
+	raw []ModelInfo,
+) canvasstore.ACPProviderConfig {
+	if len(raw) == 0 {
+		return pc
+	}
+	modelAccessSeedMu.Lock()
+	defer modelAccessSeedMu.Unlock()
+	seeded, err := canvasstore.ModelAccessSeeded(ctx, key)
+	if err != nil {
+		log.Printf("canvas models: seed check provider=%s: %v", key, err)
+		return pc
+	}
+	if seeded {
+		return pc
+	}
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		log.Printf("canvas models: seed load provider=%s: %v", key, err)
+		return pc
+	}
+	cur, ok := cfg.ACP.Providers[key]
+	if !ok {
+		return pc
+	}
+	result := pc
+	if cur.ModelAccess == "all" && len(cur.DisabledModels) == 0 {
+		cur.ModelAccess = "allowlist"
+		cur.EnabledModels = []string{seedModelID(cur.DefaultModel, raw)}
+		cfg.ACP.Providers[key] = cur
+		if _, err := canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg}); err != nil {
+			log.Printf("canvas models: seed save provider=%s: %v", key, err)
+			return pc
+		}
+		result = cur
+	}
+	if err := canvasstore.MarkModelAccessSeeded(ctx, key); err != nil {
+		log.Printf("canvas models: seed mark provider=%s: %v", key, err)
+	}
+	return result
+}
+
+// seedModelID prefers the configured default model when it exists in raw
+// (case-insensitive, trimmed); otherwise it falls back to the first model.
+func seedModelID(defaultModel string, raw []ModelInfo) string {
+	want := strings.TrimSpace(defaultModel)
+	if want != "" {
+		for _, m := range raw {
+			if strings.EqualFold(strings.TrimSpace(m.ID), want) {
+				return m.ID
+			}
+		}
+	}
+	return raw[0].ID
 }

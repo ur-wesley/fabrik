@@ -71,6 +71,8 @@ func EnqueueChat(sessionID, message, attachmentsJSON string) (item ChatQueueItem
 	if err != nil {
 		return ChatQueueItem{}, false, err
 	}
+	// A human-enqueued prompt resets the auto-continue counter (E9, E11).
+	resetAutoContinueOnHumanSend(sid, "user")
 	startNow, err = chatQueueStartNow(ctx, sid)
 	if err != nil {
 		return ChatQueueItem{}, false, err

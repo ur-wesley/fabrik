@@ -300,3 +300,113 @@ func TestStartChatWithOptionsAndSetChatAccessMode(t *testing.T) {
 	_, err = SetChatAccessMode("missing", "full")
 	require.Error(t, err)
 }
+
+func TestListModelsSeedsAllowlistOnce(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "fake-default", models[0].ID)
+
+	cfg, err := canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	op := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
+	assert.Equal(t, "allowlist", op.ModelAccess)
+	assert.Equal(t, []string{"fake-default"}, op.EnabledModels)
+	seeded, err := canvasstore.ModelAccessSeeded(t.Context(), canvasstore.ACPProviderOpenCode)
+	require.NoError(t, err)
+	assert.True(t, seeded)
+}
+
+func TestListModelsSeedUsesDefaultModel(t *testing.T) {
+	useFakeCanvas(t)
+	cfg := canvasstore.DefaultCanvasConfig()
+	op := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
+	op.DefaultModel = "  FAKE-REASONER "
+	cfg.ACP.Providers[canvasstore.ACPProviderOpenCode] = op
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "fake-reasoner", models[0].ID)
+}
+
+func TestListModelsSeedDoesNotRerunAfterEnableAll(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+
+	// Settings "Enable all" sets access to all with empty lists.
+	cfg, err := canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	op := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
+	op.ModelAccess = "all"
+	op.EnabledModels = []string{}
+	op.DisabledModels = []string{}
+	cfg.ACP.Providers[canvasstore.ACPProviderOpenCode] = op
+	_, err = canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	models, err = ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	assert.Len(t, models, 2)
+
+	cfg, err = canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "all", cfg.ACP.Providers[canvasstore.ACPProviderOpenCode].ModelAccess)
+}
+
+func TestListModelsSeedSkipsCuratedDisabledModels(t *testing.T) {
+	useFakeCanvas(t)
+	cfg := canvasstore.DefaultCanvasConfig()
+	op := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
+	op.DisabledModels = []string{"fake-reasoner"}
+	cfg.ACP.Providers[canvasstore.ACPProviderOpenCode] = op
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "fake-default", models[0].ID)
+
+	cfg, err = canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	got := cfg.ACP.Providers[canvasstore.ACPProviderOpenCode]
+	assert.Equal(t, "all", got.ModelAccess)
+	assert.Equal(t, []string{"fake-reasoner"}, got.DisabledModels)
+	seeded, err := canvasstore.ModelAccessSeeded(t.Context(), canvasstore.ACPProviderOpenCode)
+	require.NoError(t, err)
+	assert.True(t, seeded)
+}
+
+func TestResetCanvasConfigClearsModelAccessSeed(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+
+	_, err = canvasstore.ResetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	seeded, err := canvasstore.ModelAccessSeeded(t.Context(), canvasstore.ACPProviderOpenCode)
+	require.NoError(t, err)
+	assert.False(t, seeded)
+
+	// After reset the defaults apply again, so the next call seeds again.
+	models, err = ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	cfg, err := canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "allowlist", cfg.ACP.Providers[canvasstore.ACPProviderOpenCode].ModelAccess)
+}

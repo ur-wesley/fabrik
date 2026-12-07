@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -31,6 +32,35 @@ type QuotaWindow struct {
 	ResetsAt    string `json:"resets_at,omitempty"`
 	ValueLabel  string `json:"value_label,omitempty"`
 	PercentLeft int    `json:"percent_left"`
+	// WindowSeconds is the window length in seconds, 0 when unknown.
+	WindowSeconds int64 `json:"window_seconds,omitempty"`
+}
+
+// inferQuotaWindowSeconds maps a well-known window label to its duration in seconds.
+// It returns 0 for labels without a time-based meaning (credits, requests, etc.).
+func inferQuotaWindowSeconds(label string) int64 {
+	l := strings.ToLower(label)
+	switch {
+	case strings.Contains(l, "5h"):
+		return 5 * 3600
+	case strings.Contains(l, "weekly"), strings.Contains(l, "wk"), strings.Contains(l, "7d"):
+		return 7 * 86400
+	case strings.Contains(l, "monthly"):
+		return 30 * 86400
+	case strings.Contains(l, "daily"):
+		return 86400
+	default:
+		return 0
+	}
+}
+
+// applyInferredQuotaWindowSeconds fills WindowSeconds from the label when a probe did not set it.
+func applyInferredQuotaWindowSeconds(windows []QuotaWindow) {
+	for i := range windows {
+		if windows[i].WindowSeconds == 0 {
+			windows[i].WindowSeconds = inferQuotaWindowSeconds(windows[i].Label)
+		}
+	}
 }
 
 // QuotaProvider groups live quota windows and status for one supported provider.
@@ -40,6 +70,11 @@ type QuotaProvider struct {
 	Note      string        `json:"note,omitempty"`
 	Windows   []QuotaWindow `json:"windows"`
 	Supported bool          `json:"supported"`
+	// AuthExpired is set when the provider rejected or pre-empted the stored
+	// credentials as expired. Fabrik never refreshes tokens itself.
+	AuthExpired bool `json:"auth_expired,omitempty"`
+	// Stale is set when Windows are the last successful snapshot, not a fresh probe.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Overridable URLs for httptest unit tests.
@@ -567,9 +602,10 @@ func probeOpenAIQuotaNative(ctx context.Context, auth map[string]opencodeAuthEnt
 }
 
 type openaiRateWindow struct {
-	UsedPercent       float64 `json:"used_percent"`
-	ResetAt           int64   `json:"reset_at"`
-	ResetAfterSeconds int64   `json:"reset_after_seconds"`
+	UsedPercent        float64 `json:"used_percent"`
+	ResetAt            int64   `json:"reset_at"`
+	ResetAfterSeconds  int64   `json:"reset_after_seconds"`
+	LimitWindowSeconds int64   `json:"limit_window_seconds"`
 }
 
 func (w openaiRateWindow) resetISO() string {
@@ -603,11 +639,13 @@ func parseOpenAIUsageJSON(body []byte) ([]QuotaWindow, string) {
 	if p := payload.RateLimit.PrimaryWindow; p != nil {
 		windows = append(windows, QuotaWindow{
 			Label: "5h", PercentLeft: clampPercentInt(100 - p.UsedPercent), ResetsAt: p.resetISO(),
+			WindowSeconds: p.LimitWindowSeconds,
 		})
 	}
 	if s := payload.RateLimit.SecondaryWindow; s != nil {
 		windows = append(windows, QuotaWindow{
 			Label: "Weekly", PercentLeft: clampPercentInt(100 - s.UsedPercent), ResetsAt: s.resetISO(),
+			WindowSeconds: s.LimitWindowSeconds,
 		})
 	}
 	if c := payload.CodeReviewRateLimit.PrimaryWindow; c != nil {
@@ -777,33 +815,6 @@ func readClaudeKeychainCredentials() (claudeCredentialsInfo, bool) {
 	return info, true
 }
 
-// refreshClaudeCredentials asks the claude CLI to refresh an expired OAuth
-// token (any CLI API call triggers its refresh flow) and re-reads the file.
-// It returns false when there is nothing to refresh with or the token did not change.
-func refreshClaudeCredentials(info claudeCredentialsInfo) (claudeCredentialsInfo, bool) {
-	if strings.TrimSpace(info.RefreshToken) == "" || strings.TrimSpace(info.FilePath) == "" {
-		return claudeCredentialsInfo{}, false
-	}
-	bin, err := osexec.LookPath("claude")
-	if err != nil || strings.TrimSpace(bin) == "" {
-		return claudeCredentialsInfo{}, false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	//nolint:gosec // G204: fixed claude auth-status probe to trigger an OAuth refresh.
-	cmd := osexec.CommandContext(ctx, bin, "auth", "status")
-	cmd.Stdin = nil
-	_ = cmd.Run()
-	next := readClaudeCredentialsInfo(info.FilePath)
-	if next.AccessToken == "" || next.AccessToken == info.AccessToken {
-		return claudeCredentialsInfo{}, false
-	}
-	if claudeTokenExpired(next, time.Now()) {
-		return claudeCredentialsInfo{}, false
-	}
-	return next, true
-}
-
 func readClaudeOAuthInfoForSources(
 	auth map[string]opencodeAuthEntry,
 	allowClaudeCLI, allowOpenCodeAuth bool,
@@ -889,14 +900,7 @@ func probeAnthropicQuotaNative(
 		return QuotaProvider{}, false
 	}
 	if claudeTokenExpired(info, time.Now()) {
-		if next, ok := refreshClaudeCredentials(info); ok {
-			info = next
-		} else {
-			return QuotaProvider{
-				ID: "anthropic", Name: "Anthropic",
-				Supported: false, Note: "token expired, run `claude`",
-			}, true
-		}
+		return anthropicAuthExpiredQuota(), true
 	}
 	body, status, err := doQuotaHTTPGet(ctx, anthropicUsageURL, anthropicQuotaHeaders(info.AccessToken))
 	if err != nil {
@@ -906,21 +910,7 @@ func probeAnthropicQuotaNative(
 		}, true
 	}
 	if status == http.StatusUnauthorized {
-		if next, ok := refreshClaudeCredentials(info); ok {
-			if rbody, rstatus, rerr := doQuotaHTTPGet(ctx, anthropicUsageURL, anthropicQuotaHeaders(next.AccessToken)); rerr == nil && rstatus >= 200 && rstatus < 300 {
-				if windows, _ := parseAnthropicUsageJSON(rbody); len(windows) > 0 {
-					return QuotaProvider{ID: "anthropic", Name: "Anthropic", Supported: true, Windows: windows}, true
-				}
-				return QuotaProvider{
-					ID: "anthropic", Name: "Anthropic",
-					Supported: false, Note: "unexpected response",
-				}, true
-			}
-		}
-		return QuotaProvider{
-			ID: "anthropic", Name: "Anthropic",
-			Supported: false, Note: "HTTP 401: token expired, run `claude`",
-		}, true
+		return anthropicAuthExpiredQuota(), true
 	}
 	if status < 200 || status >= 300 {
 		return QuotaProvider{
@@ -938,7 +928,52 @@ func probeAnthropicQuotaNative(
 			Supported: false, Note: note,
 		}, true
 	}
+	lastGoodAnthropic.set(windows)
 	return QuotaProvider{ID: "anthropic", Name: "Anthropic", Supported: true, Windows: windows}, true
+}
+
+// lastGoodAnthropicQuota holds the most recent successful Anthropic windows so
+// an expired-token state can still show the last known numbers, marked stale.
+type lastGoodAnthropicQuota struct {
+	windows []QuotaWindow
+	mu      sync.Mutex
+}
+
+//nolint:gochecknoglobals // process-wide last-good snapshot shared across probes by design.
+var lastGoodAnthropic lastGoodAnthropicQuota
+
+func (l *lastGoodAnthropicQuota) set(windows []QuotaWindow) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.windows = append([]QuotaWindow(nil), windows...)
+}
+
+func (l *lastGoodAnthropicQuota) get() []QuotaWindow {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.windows) == 0 {
+		return nil
+	}
+	return append([]QuotaWindow(nil), l.windows...)
+}
+
+// resetLastGoodAnthropicQuota clears the last-good Anthropic snapshot. Tests only.
+func resetLastGoodAnthropicQuota() {
+	lastGoodAnthropic.set(nil)
+}
+
+// anthropicAuthExpiredQuota reports an expired Claude session. When a previous
+// successful snapshot exists it is returned as stale data.
+func anthropicAuthExpiredQuota() QuotaProvider {
+	q := QuotaProvider{
+		ID: "anthropic", Name: "Anthropic", Supported: true, AuthExpired: true,
+		Note: "Session expired — open Claude Code to refresh",
+	}
+	if windows := lastGoodAnthropic.get(); len(windows) > 0 {
+		q.Windows = windows
+		q.Stale = true
+	}
+	return q
 }
 
 type anthropicQuotaWindow struct {
@@ -1305,54 +1340,199 @@ func buildCursorQuotaProvider(acpProviders []ProviderUsage) (QuotaProvider, bool
 	}, true
 }
 
-func parseAntigravityTokenJSON(raw string) (accessToken string, expired bool) {
+// antigravityTokenInfo is the structured form of an Antigravity OAuth token
+// blob: access token + expiry plus the id_token email and auth method used
+// for account labels in usage/auth probes.
+type antigravityTokenInfo struct {
+	AccessToken string
+	Email       string
+	AuthMethod  string
+	Expired     bool
+}
+
+// parseAntigravityTokenInfo extracts access_token, expiry, id_token_email and
+// auth_method (top-level and nested token shapes, camelCase included) from a
+// raw token blob.
+func parseAntigravityTokenInfo(raw string) antigravityTokenInfo {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", false
+		return antigravityTokenInfo{}
 	}
 	var payload struct {
 		AccessToken      string `json:"access_token"`
 		AccessTokenCamel string `json:"accessToken"`
 		Expiry           string `json:"expiry"`
+		ExpiryAt         string `json:"expires_at"`
+		IDTokenEmail     string `json:"id_token_email"`
+		IDTokenEmailAlt  string `json:"idTokenEmail"`
+		Email            string `json:"email"`
+		UserEmail        string `json:"user_email"`
+		UserEmailCamel   string `json:"userEmail"`
+		AuthMethod       string `json:"auth_method"`
+		AuthMethodCamel  string `json:"authMethod"`
+		IDToken          string `json:"id_token"`
+		IDTokenCamel     string `json:"idToken"`
 		Token            struct {
-			AccessToken string `json:"access_token"`
-			Expiry      string `json:"expiry"`
+			AccessToken     string `json:"access_token"`
+			AccessTokenAlt  string `json:"accessToken"`
+			Expiry          string `json:"expiry"`
+			ExpiryAt        string `json:"expires_at"`
+			IDTokenEmail    string `json:"id_token_email"`
+			IDTokenEmailAlt string `json:"idTokenEmail"`
+			Email           string `json:"email"`
+			AuthMethod      string `json:"auth_method"`
+			AuthMethodCamel string `json:"authMethod"`
 		} `json:"token"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
-		return "", false
+		return antigravityTokenInfo{}
 	}
 	tok := strings.TrimSpace(payload.Token.AccessToken)
+	if tok == "" {
+		tok = strings.TrimSpace(payload.Token.AccessTokenAlt)
+	}
 	expStr := strings.TrimSpace(payload.Token.Expiry)
+	if expStr == "" {
+		expStr = strings.TrimSpace(payload.Token.ExpiryAt)
+	}
 	if tok == "" {
 		tok = strings.TrimSpace(payload.AccessToken)
-		expStr = strings.TrimSpace(payload.Expiry)
+		if expStr == "" {
+			expStr = strings.TrimSpace(payload.Expiry)
+		}
+		if expStr == "" {
+			expStr = strings.TrimSpace(payload.ExpiryAt)
+		}
 	}
 	if tok == "" {
 		tok = strings.TrimSpace(payload.AccessTokenCamel)
 	}
 	if tok == "" {
-		return "", false
+		return antigravityTokenInfo{}
 	}
+	email := strings.TrimSpace(payload.Token.IDTokenEmail)
+	if email == "" {
+		email = strings.TrimSpace(payload.Token.IDTokenEmailAlt)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.Token.Email)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.IDTokenEmail)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.IDTokenEmailAlt)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.Email)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.UserEmail)
+	}
+	if email == "" {
+		email = strings.TrimSpace(payload.UserEmailCamel)
+	}
+	if email == "" {
+		idTok := strings.TrimSpace(payload.IDToken)
+		if idTok == "" {
+			idTok = strings.TrimSpace(payload.IDTokenCamel)
+		}
+		email = emailFromAntigravityIDToken(idTok)
+	}
+	method := strings.TrimSpace(payload.Token.AuthMethod)
+	if method == "" {
+		method = strings.TrimSpace(payload.Token.AuthMethodCamel)
+	}
+	if method == "" {
+		method = strings.TrimSpace(payload.AuthMethod)
+	}
+	if method == "" {
+		method = strings.TrimSpace(payload.AuthMethodCamel)
+	}
+	expired := false
 	if expStr != "" {
 		if t, err := time.Parse(time.RFC3339, expStr); err == nil && time.Now().After(t.Add(-30*time.Second)) {
-			return tok, true
+			expired = true
 		}
 	}
-	return tok, false
+	return antigravityTokenInfo{AccessToken: tok, Email: email, AuthMethod: method, Expired: expired}
+}
+
+// emailFromAntigravityIDToken best-effort decodes the email claim from a JWT
+// id_token payload segment.
+func emailFromAntigravityIDToken(idToken string) string {
+	parts := strings.Split(strings.TrimSpace(idToken), ".")
+	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
+		return ""
+	}
+	seg := strings.TrimSpace(parts[1])
+	decoded, err := base64.RawURLEncoding.DecodeString(seg)
+	if err != nil {
+		//nolint:errcheck // fallback pad variant; empty email on failure.
+		decoded, _ = base64.URLEncoding.DecodeString(seg)
+		if len(decoded) == 0 {
+			return ""
+		}
+	}
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(decoded, &claims); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.Email)
+}
+
+func parseAntigravityTokenJSON(raw string) (accessToken string, expired bool) {
+	info := parseAntigravityTokenInfo(raw)
+	return info.AccessToken, info.Expired
+}
+
+// antigravityDefaultTokenPath is ~/.gemini/antigravity-cli/antigravity-oauth-token.
+func antigravityDefaultTokenPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+}
+
+// antigravityConfiguredTokenPath reports the FABRIK_ANTIGRAVITY_AUTH_FILE
+// override when set, else the default token path.
+func antigravityConfiguredTokenPath() string {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")); p != "" {
+		return p
+	}
+	return antigravityDefaultTokenPath()
+}
+
+// readAntigravityAuthInfo returns the token, expiry, email and auth method.
+// When FABRIK_ANTIGRAVITY_AUTH_FILE is set it is the only file source (a
+// missing/unreadable override means unauthenticated, never a keyring
+// fallback); otherwise ~/.gemini/antigravity-cli/antigravity-oauth-token and
+// then the system keyring are checked.
+func readAntigravityAuthInfo(ctx context.Context) antigravityTokenInfo {
+	if p := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")); p != "" {
+		//nolint:gosec // G304: path comes from explicit env config, not user input.
+		if b, err := os.ReadFile(p); err == nil {
+			return parseAntigravityTokenInfo(string(b))
+		}
+		return antigravityTokenInfo{}
+	}
+	if def := antigravityDefaultTokenPath(); strings.TrimSpace(def) != "" {
+		//nolint:gosec // G304: default token path under the user home dir.
+		if b, err := os.ReadFile(def); err == nil {
+			if info := parseAntigravityTokenInfo(string(b)); info.AccessToken != "" {
+				return info
+			}
+		}
+	}
+	return parseAntigravityTokenInfo(readSystemAntigravityKeyring(ctx))
 }
 
 func readAntigravityAccessToken(ctx context.Context) (string, bool) {
-	if p := strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")); p != "" {
-		//nolint:gosec // G304: path comes from explicit env config, not user input.
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return "", false
-		}
-		return parseAntigravityTokenJSON(string(b))
-	}
-	raw := readSystemAntigravityKeyring(ctx)
-	return parseAntigravityTokenJSON(raw)
+	info := readAntigravityAuthInfo(ctx)
+	return info.AccessToken, info.Expired
 }
 
 func antigravityQuotaBucket(modelID string) string {
@@ -1574,16 +1754,52 @@ func probeAntigravityQuotaNative(
 	agyBin string,
 	acpProviders []ProviderUsage,
 ) (QuotaProvider, bool) {
+	return probeAntigravityQuotaWithPrefetch(ctx, runner, agyBin, acpProviders, nil)
+}
+
+// probeAntigravityQuotaWithPrefetch builds the Antigravity quota card. When the
+// auth probe already parsed `agy usage --json`, it reuses those windows so the
+// CLI runs at most once per report.
+func probeAntigravityQuotaWithPrefetch(
+	ctx context.Context,
+	runner exec.Runner,
+	agyBin string,
+	acpProviders []ProviderUsage,
+	prefetch *antigravityProbeResult,
+) (QuotaProvider, bool) {
 	ag, ok := findACPUsage(acpProviders, "antigravity")
-	if !ok || !ag.Enabled || !ag.Installed || !ag.Authenticated {
+	if !ok || !ag.Enabled || !ag.Installed {
 		return QuotaProvider{}, false
 	}
-	if strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")) == "" && runner != nil {
+	note := func(s string) (QuotaProvider, bool) {
+		return QuotaProvider{
+			ID:        "antigravity",
+			Name:      "Antigravity",
+			Supported: false,
+			Note:      s,
+		}, true
+	}
+	if prefetch != nil && len(prefetch.windows) > 0 {
+		return QuotaProvider{
+			ID:        "antigravity",
+			Name:      "Antigravity",
+			Supported: true,
+			Windows:   prefetch.windows,
+		}, true
+	}
+	if !ag.Authenticated {
+		if isAntigravityTimeoutErr(prefetch, ag.Error) {
+			return note("quota check timed out — refresh to retry")
+		}
+		return note("not authenticated, run `agy`")
+	}
+	if strings.TrimSpace(os.Getenv("FABRIK_ANTIGRAVITY_AUTH_FILE")) == "" && runner != nil &&
+		(prefetch == nil || !prefetch.ranCLI) {
 		bin := strings.TrimSpace(agyBin)
 		if bin == "" {
 			bin = "agy"
 		}
-		c, cancel := context.WithTimeout(ctx, usageProbeTimeout)
+		c, cancel := context.WithTimeout(ctx, antigravityUsageProbeTimeout)
 		raw, err := runner.Run(c, bin, "usage", "--json")
 		cancel()
 		if err == nil {
@@ -1599,20 +1815,26 @@ func probeAntigravityQuotaNative(
 		}
 	}
 	tok, expired := readAntigravityAccessToken(ctx)
-	if tok == "" || expired {
-		return QuotaProvider{}, false
+	if tok == "" {
+		return note("no credentials")
+	}
+	if expired {
+		return note("token expired, run `agy`")
 	}
 	body, status, err := doQuotaHTTP(ctx, http.MethodPost, antigravityFetchModelsURL, []byte("{}"), map[string]string{
 		"Authorization": "Bearer " + tok,
 		"Content-Type":  "application/json",
 		"User-Agent":    "antigravity/1.15.8 windows/amd64",
 	})
-	if err != nil || status < 200 || status >= 300 {
-		return QuotaProvider{}, false
+	if err != nil {
+		return note("request failed")
+	}
+	if status < 200 || status >= 300 {
+		return note(fmt.Sprintf("HTTP %d", status))
 	}
 	windows := parseAntigravityModelsQuotaJSON(body)
 	if len(windows) == 0 {
-		return QuotaProvider{}, false
+		return note("unexpected response")
 	}
 	return QuotaProvider{
 		ID:        "antigravity",
@@ -1620,6 +1842,19 @@ func probeAntigravityQuotaNative(
 		Supported: true,
 		Windows:   windows,
 	}, true
+}
+
+// isAntigravityTimeoutErr reports whether the auth probe timed out, checking
+// both the recorded CLI error and the provider's surfaced error string.
+func isAntigravityTimeoutErr(prefetch *antigravityProbeResult, errMsg string) bool {
+	if prefetch != nil && errors.Is(prefetch.cliErr, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(strings.TrimSpace(errMsg))
+	if msg == "" && prefetch != nil && prefetch.cliErr != nil {
+		msg = strings.ToLower(prefetch.cliErr.Error())
+	}
+	return strings.Contains(msg, "context deadline exceeded") || strings.Contains(msg, "timed out")
 }
 
 // appendOpenCodeProbers registers the policy-gated native quota probers.
@@ -1672,6 +1907,16 @@ func probeNativeQuotasWithRunner(
 	agyBin string,
 	acpProviders []ProviderUsage,
 ) []QuotaProvider {
+	return probeNativeQuotasWithPrefetch(ctx, runner, agyBin, acpProviders, nil)
+}
+
+func probeNativeQuotasWithPrefetch(
+	ctx context.Context,
+	runner exec.Runner,
+	agyBin string,
+	acpProviders []ProviderUsage,
+	agPrefetch *antigravityProbeResult,
+) []QuotaProvider {
 	openCodeUsage, hasOpenCode := findACPUsage(acpProviders, "opencode")
 	openCodeEnabled := hasOpenCode && openCodeUsage.Enabled
 	claudeUsage, hasClaude := findACPUsage(acpProviders, "claude")
@@ -1707,7 +1952,7 @@ func probeNativeQuotasWithRunner(
 		return buildCursorQuotaProvider(acpProviders)
 	})
 	probers = append(probers, func(c context.Context) (QuotaProvider, bool) {
-		return probeAntigravityQuotaNative(c, runner, agyBin, acpProviders)
+		return probeAntigravityQuotaWithPrefetch(c, runner, agyBin, acpProviders, agPrefetch)
 	})
 
 	results := make([]QuotaProvider, len(probers))
@@ -1727,6 +1972,7 @@ func probeNativeQuotasWithRunner(
 		if !ok {
 			continue
 		}
+		applyInferredQuotaWindowSeconds(results[i].Windows)
 		if results[i].Supported && len(results[i].Windows) > 0 {
 			out = append(out, results[i])
 			continue

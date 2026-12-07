@@ -73,6 +73,11 @@ func ResetForTest() {
 	defaultActiveTurns.reset()
 	clearModelCache()
 	canvasstore.ResetSharedPoolForTest()
+	// Wave 4 host hooks are process-wide: clear them so one test's host
+	// wiring never leaks into the next test's headless fallback.
+	SetHostTokenMinter(nil)
+	SetControlPlaneHooks(nil, nil)
+	SetPromptBridge(DefaultPromptBridge())
 }
 
 // DBPath returns the global canvas.db path (FABRIK_CANVAS_DIR override).

@@ -495,7 +495,13 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	agentID := strings.TrimPrefix(strings.TrimSpace(req.Node.Kind), "subagent.")
 	handle.Agent = agentID
 	handle.AccessMode = subagentAccessMode(req.Node.Config, agentID)
-	ch, err := prov.Send(ctx, handle, req.CompiledPrompt)
+	// Standalone workflow subagents get their real role prompt prepended (the
+	// workflow node's compiled prompt only carries the task context), and nested
+	// subagent spawning is disabled so they cannot recursively orchestrate.
+	handle.HasAllowedSubagents = true
+	handle.AllowedSubagents = []string{}
+	compiledPrompt := withSubagentRolePrompt(agentID, req.CompiledPrompt)
+	ch, err := prov.Send(ctx, handle, compiledPrompt)
 	if err != nil {
 		//nolint:errcheck,gosec // best-effort cleanup on failed workflow subagent send
 		prov.Cancel(handle)
@@ -507,7 +513,7 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	}()
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
-	reply, streamErr := streamSubagentReply(ctx, interactive, handle, ch)
+	reply, _, _, streamErr := streamSubagentReply(ctx, interactive, handle, ch)
 	return scheduler.StepOutput{
 		NodeID:  req.Node.ID,
 		Kind:    req.Node.Kind,
@@ -551,32 +557,40 @@ func subagentAccessMode(cfg map[string]any, agentID string) string {
 	}
 }
 
-// streamSubagentReply drains a subagent's stream, returning its reply log and
-// the first stream-level error.
+// streamSubagentReply drains a subagent's stream, returning its reply log,
+// the observed token totals, and the first stream-level error.
 func streamSubagentReply(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
 	handle canvasacp.SessionHandle,
 	ch <-chan PatchEvent,
-) (string, error) {
+) (reply string, tokensIn, tokensOut int, err error) {
 	var logBuf strings.Builder
+	var stepIn, stepOut, summaryIn, summaryOut int
 	var streamErr error
 	for ev := range ch {
 		if ctx.Err() != nil {
 			break
 		}
-		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, handle, ev); handled {
+		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, handle, ev, canvasstore.QueueJob{}); handled {
 			if qerr != nil && streamErr == nil {
 				streamErr = qerr
 			}
 			continue
+		}
+		if ev.Kind == canvasacp.EventKindActivity && ev.Status == "finish" {
+			stepIn += ev.TokensIn
+			stepOut += ev.TokensOut
+		} else {
+			summaryIn = max(summaryIn, ev.TokensIn)
+			summaryOut = max(summaryOut, ev.TokensOut)
 		}
 		appendPatchLog(&logBuf, ev)
 		if ev.Kind == canvasacp.EventKindError && streamErr == nil {
 			streamErr = subagentTurnError(ev)
 		}
 	}
-	return strings.TrimSpace(logBuf.String()), streamErr
+	return strings.TrimSpace(logBuf.String()), max(stepIn, summaryIn), max(stepOut, summaryOut), streamErr
 }
 
 // subagentTurnError builds the error a failed subagent stream event carries.

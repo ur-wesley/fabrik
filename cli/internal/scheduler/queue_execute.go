@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
@@ -105,6 +106,7 @@ func (q *SequentialQueue) executeClaimedJob(ctx context.Context, req execJobRequ
 
 	runCtx, cancel := context.WithCancel(ctx)
 	q.coord.registerActiveCancel(running.ID, running.BoardID, cancel)
+	q.coord.registerActiveHandle(running.ID, running.Provider, running.ProviderSessionID)
 	defer func() {
 		q.coord.unregisterActiveCancel(running.ID)
 		cancel()
@@ -219,6 +221,7 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 			if uerr != nil {
 				return uerr
 			}
+			recordQueueJobUsage(ctx, in.job, in.tokIn, in.tokOut)
 			q.emit(jobQueueEvent(cancelled, QueueEventCancelled, "cancelled", in.idx, in.total))
 			return in.runErr
 		}
@@ -228,6 +231,10 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 		})
 		if uerr != nil {
 			return uerr
+		}
+		recordQueueJobUsage(ctx, in.job, in.tokIn, in.tokOut)
+		if retryJob, retried := HandleJobFailure(ctx, failed, in.runErr.Error()); retried {
+			q.emit(jobQueueEvent(retryJob, QueueEventLog, "auto-retry "+retryJob.ID, in.idx, in.total))
 		}
 		q.emit(jobQueueEvent(failed, QueueEventFailed, in.runErr.Error(), in.idx, in.total))
 		return in.runErr
@@ -239,6 +246,7 @@ func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeIn
 	if uerr != nil {
 		return uerr
 	}
+	recordQueueJobUsage(ctx, in.job, in.tokIn, in.tokOut)
 	q.emit(jobQueueEvent(done, QueueEventDone, "", in.idx, in.total))
 
 	q.recordDoneIssue(ctx, in, done)
@@ -357,5 +365,32 @@ func addRunSubtreeTargets(ctx context.Context, done canvasstore.QueueJob, addTar
 			continue
 		}
 		addTarget(step.RepoPath, derefStr(step.IssueID))
+	}
+}
+
+// recordQueueJobUsage appends one usage insights event for a finished queue job.
+// Tokens are the job's final totals (written once, at the terminal transition), so
+// each job yields exactly one event. Best-effort: failures are logged only.
+func recordQueueJobUsage(ctx context.Context, job canvasstore.QueueJob, tokIn, tokOut int) {
+	// Jobs may carry no explicit provider/model; record the effective ones, not "unknown".
+	provider, model := canvasstore.ResolveQueueProviderModel(ctx, job.Provider, job.Model)
+	err := canvasstore.RecordTokenUsageEvent(ctx, canvasstore.TokenUsageEvent{
+		Provider:   provider,
+		Model:      model,
+		Source:     canvasstore.TokenUsageSourceQueue,
+		SessionID:  job.OriginSessionID,
+		TokensIn:   tokIn,
+		TokensOut:  tokOut,
+		CacheRead:  job.CacheRead,
+		CacheWrite: job.CacheWrite,
+		CostUSD:    job.CostUSD,
+		AgentProfileID: strings.TrimSpace(job.AgentProfileID),
+		SquadID:        strings.TrimSpace(job.SquadID),
+		IssueID:        derefStr(job.IssueID),
+		JobID:          strings.TrimSpace(job.ID),
+		RepoPath:       strings.TrimSpace(job.RepoPath),
+	})
+	if err != nil {
+		log.Printf("usage insights: record queue job usage failed: %v", err)
 	}
 }
