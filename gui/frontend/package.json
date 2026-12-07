@@ -59,7 +59,7 @@
     "solid-sonner": "^0.3.3",
     "tailwind-merge": "^3.7.1",
     "unified": "^11.0.5",
-    "unkernel": "^0.2.0-261128-df6d726",
+    "unkernel": "^0.3.0-261202-b033dc7",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"
   },
@@ -80,7 +80,7 @@
     "babel-preset-solid": "^1.9.19",
     "eslint-plugin-solid": "^0.20.1",
     "happy-dom": "^21.0.4",
-    "oxfmt": "^0.75.0",
+    "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.3.5",
