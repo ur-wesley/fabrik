@@ -157,6 +157,19 @@ func normalizeCreateInput(in *CreateInput) error {
 	if utf8.RuneCountInString(in.Reporter) > 128 {
 		return fmt.Errorf("fabrik: reporter is too long")
 	}
+	in.Assignee = strings.TrimSpace(in.Assignee)
+	if in.Assignee != "" {
+		if aerr := validateAssignee(in.Assignee); aerr != nil {
+			return aerr
+		}
+	}
+	in.AssigneeType = normalizeAssigneeType(in.AssigneeType)
+	if in.Assignee != "" && in.AssigneeType == "" {
+		in.AssigneeType = "human"
+	}
+	if in.Stage < 0 {
+		in.Stage = 0
+	}
 	return nil
 }
 

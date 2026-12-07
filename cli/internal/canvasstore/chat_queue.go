@@ -16,13 +16,15 @@ type ChatQueueItem struct {
 	SessionID       string `json:"session_id"`
 	Body            string `json:"body"`
 	AttachmentsJSON string `json:"attachments_json"`
+	Source          string `json:"source"`
+	DedupeKey       string `json:"dedupe_key,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	Position        int    `json:"position"`
 }
 
 func chatQueueItemFromRow(row interface{ Scan(...any) error }) (ChatQueueItem, error) {
 	var it ChatQueueItem
-	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt)
+	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt, &it.Source, &it.DedupeKey)
 	return it, err
 }
 
@@ -39,7 +41,7 @@ func scanChatQueueRows(rows *sql.Rows) ([]ChatQueueItem, error) {
 	return out, rows.Err()
 }
 
-const chatQueueSelectCols = `id, session_id, body, attachments_json, position, created_at`
+const chatQueueSelectCols = `id, session_id, body, attachments_json, position, created_at, source, dedupe_key`
 
 func chatQueueSessionID(ctx context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -65,37 +67,62 @@ func getChatQueueItemTx(ctx context.Context, tx *sql.Tx, id string) (ChatQueueIt
 // EnqueueChatMessage appends a message to the tail of a session's queue.
 // A message needs a non-empty body or non-empty attachments JSON.
 func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON string) (ChatQueueItem, error) {
-	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	item, _, err := EnqueueChatMessageWithOptions(ctx, sessionID, body, attachmentsJSON, "user", "")
+	return item, err
+}
+
+// EnqueueChatMessageWithOptions appends a message with source/dedupe tracking.
+// source is "user" or "continuation" (defaults to "user" when blank). When
+// dedupeKey is non-empty, a repeat enqueue for the same (session_id, dedupe_key)
+// is a clean no-op returning the existing row with inserted=false.
+func EnqueueChatMessageWithOptions(ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string) (item ChatQueueItem, inserted bool, err error) {
+	sessionID, err = chatQueueSessionID(ctx, sessionID)
 	if err != nil {
-		return ChatQueueItem{}, err
+		return ChatQueueItem{}, false, err
 	}
 	attachments, err := normalizeJSONDoc(attachmentsJSON, "")
 	if err != nil {
-		return ChatQueueItem{}, fmt.Errorf("fabrik: invalid attachments_json: %w", err)
+		return ChatQueueItem{}, false, fmt.Errorf("fabrik: invalid attachments_json: %w", err)
 	}
 	if strings.TrimSpace(body) == "" && attachments == "" {
-		return ChatQueueItem{}, errors.New("fabrik: message is required")
+		return ChatQueueItem{}, false, errors.New("fabrik: message is required")
 	}
+	source = strings.TrimSpace(source)
+	if source == "" {
+		source = "user"
+	}
+	dedupeKey = strings.TrimSpace(dedupeKey)
 	db, err := ensureDB(ctx)
 	if err != nil {
-		return ChatQueueItem{}, err
+		return ChatQueueItem{}, false, err
 	}
 	defer releaseDB(db)
 
 	if ok, existsErr := rowExists(ctx, db, "canvas_acp_sessions", sessionID); existsErr != nil {
-		return ChatQueueItem{}, existsErr
+		return ChatQueueItem{}, false, existsErr
 	} else if !ok {
-		return ChatQueueItem{}, fmt.Errorf("fabrik: acp session %s not found", sessionID)
+		return ChatQueueItem{}, false, fmt.Errorf("fabrik: acp session %s not found", sessionID)
+	}
+	if dedupeKey != "" {
+		existing, scanErr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
+			SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
+			WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
+		if scanErr == nil {
+			return existing, false, nil
+		}
+		if !errors.Is(scanErr, sql.ErrNoRows) {
+			return ChatQueueItem{}, false, scanErr
+		}
 	}
 	id, err := store.NewHashID("ccq-")
 	if err != nil {
-		return ChatQueueItem{}, err
+		return ChatQueueItem{}, false, err
 	}
 	ts := nowRFC3339()
 
 	tx, cleanup, err := beginWriteTx(ctx, db)
 	if err != nil {
-		return ChatQueueItem{}, err
+		return ChatQueueItem{}, false, err
 	}
 	defer cleanup()
 
@@ -103,15 +130,37 @@ func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON st
 	if scanErr := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(position), 0) + 1 FROM canvas_chat_queue WHERE session_id = ?`,
 		sessionID).Scan(&position); scanErr != nil {
-		return ChatQueueItem{}, scanErr
+		return ChatQueueItem{}, false, scanErr
 	}
 	if _, execErr := tx.ExecContext(ctx, `
-		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts); execErr != nil {
-		return ChatQueueItem{}, execErr
+		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at, source, dedupe_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts, source, dedupeKey); execErr != nil {
+		if dedupeKey != "" && strings.Contains(strings.ToLower(execErr.Error()), "unique") {
+			if rbErr := tx.Rollback(); rbErr != nil {
+				_ = rbErr
+			}
+			cleanup()
+			existing, scanErr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
+				SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
+				WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
+			if scanErr != nil {
+				return ChatQueueItem{}, false, execErr
+			}
+			return existing, false, nil
+		}
+		return ChatQueueItem{}, false, execErr
 	}
 	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
-		return ChatQueueItem{}, commitErr
+		if dedupeKey != "" && strings.Contains(strings.ToLower(commitErr.Error()), "unique") {
+			existing, scanErr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
+				SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
+				WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
+			if scanErr != nil {
+				return ChatQueueItem{}, false, commitErr
+			}
+			return existing, false, nil
+		}
+		return ChatQueueItem{}, false, commitErr
 	}
 	return ChatQueueItem{
 		ID:              id,
@@ -120,7 +169,9 @@ func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON st
 		AttachmentsJSON: attachments,
 		Position:        position,
 		CreatedAt:       ts,
-	}, nil
+		Source:          source,
+		DedupeKey:       dedupeKey,
+	}, true, nil
 }
 
 // ListChatQueue returns a session's queued messages in send order.

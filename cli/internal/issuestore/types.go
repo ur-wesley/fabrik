@@ -2,26 +2,29 @@
 package issuestore
 
 type Issue struct {
-	Assignee   *string    `json:"assignee"`
-	ParentID   *string    `json:"parent_id,omitempty"`
-	Reporter   *string    `json:"reporter,omitempty"`
-	StartedAt  *string    `json:"started_at"`
-	ClosedAt   *string    `json:"closed_at"`
-	ID         string     `json:"id"`
-	Title      string     `json:"title"`
-	Body       string     `json:"body"`
-	Acceptance string     `json:"acceptance"`
-	Status     string     `json:"status"`
-	Kind       string     `json:"kind"`
-	CreatedAt  string     `json:"created_at"`
-	UpdatedAt  string     `json:"updated_at"`
-	Labels     []string   `json:"labels,omitempty"`
-	Blockers   []IssueRef `json:"blockers,omitempty"`
-	Blocking   []IssueRef `json:"blocking,omitempty"`
-	Children   []IssueRef `json:"children,omitempty"`
-	Notes      []Note     `json:"notes,omitempty"`
-	Priority   int        `json:"priority"`
-	Ready      bool       `json:"ready"`
+	Assignee     *string    `json:"assignee"`
+	ParentID     *string    `json:"parent_id,omitempty"`
+	Reporter     *string    `json:"reporter,omitempty"`
+	StartedAt    *string    `json:"started_at"`
+	ClosedAt     *string    `json:"closed_at"`
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	Body         string     `json:"body"`
+	Acceptance   string     `json:"acceptance"`
+	Status       string     `json:"status"`
+	Kind         string     `json:"kind"`
+	CreatedAt    string     `json:"created_at"`
+	UpdatedAt    string     `json:"updated_at"`
+	Labels       []string   `json:"labels,omitempty"`
+	Blockers     []IssueRef `json:"blockers,omitempty"`
+	Blocking     []IssueRef `json:"blocking,omitempty"`
+	Children     []IssueRef `json:"children,omitempty"`
+	Notes        []Note     `json:"notes,omitempty"`
+	Comments     []Comment  `json:"comments,omitempty"`
+	AssigneeType string     `json:"assignee_type,omitempty"`
+	Priority     int        `json:"priority"`
+	Stage        int        `json:"stage,omitempty"`
+	Ready        bool       `json:"ready"`
 }
 
 type IssueRef struct {
@@ -37,6 +40,35 @@ type Note struct {
 	IssueID   string `json:"issue_id,omitempty"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"created_at"`
+}
+
+// Comment is one threaded issue comment with @mention metadata and steering state.
+type Comment struct {
+	ID          string   `json:"id"`
+	IssueID     string   `json:"issue_id,omitempty"`
+	ThreadID    string   `json:"thread_id,omitempty"`
+	AuthorType  string   `json:"author_type,omitempty"`
+	AuthorID    string   `json:"author_id,omitempty"`
+	AuthorName  string   `json:"author_name,omitempty"`
+	Body        string   `json:"body"`
+	IsNote      bool     `json:"is_note,omitempty"`
+	SourceRunID string   `json:"source_run_id,omitempty"`
+	Mentions    []string `json:"mentions,omitempty"`
+	DeliveryMode string  `json:"delivery_mode,omitempty"`
+	SteerStatus string   `json:"steer_status,omitempty"`
+	CreatedAt   string   `json:"created_at"`
+}
+
+// CommentInput carries create-time comment fields.
+type CommentInput struct {
+	Body        string
+	ThreadID    string
+	AuthorType  string
+	AuthorID    string
+	AuthorName  string
+	IsNote      bool
+	SourceRunID string
+	Mentions    []string
 }
 
 type Dep struct {
@@ -56,21 +88,23 @@ type DepResult struct {
 }
 
 type ExportIssue struct {
-	Assignee   *string  `json:"assignee"`
-	ParentID   *string  `json:"parent_id,omitempty"`
-	Reporter   *string  `json:"reporter,omitempty"`
-	StartedAt  *string  `json:"started_at"`
-	ClosedAt   *string  `json:"closed_at"`
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Body       string   `json:"body"`
-	Acceptance string   `json:"acceptance"`
-	Status     string   `json:"status"`
-	Kind       string   `json:"kind"`
-	CreatedAt  string   `json:"created_at"`
-	UpdatedAt  string   `json:"updated_at"`
-	Labels     []string `json:"labels,omitempty"`
-	Priority   int      `json:"priority"`
+	Assignee     *string  `json:"assignee"`
+	ParentID     *string  `json:"parent_id,omitempty"`
+	Reporter     *string  `json:"reporter,omitempty"`
+	StartedAt    *string  `json:"started_at"`
+	ClosedAt     *string  `json:"closed_at"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Body         string   `json:"body"`
+	Acceptance   string   `json:"acceptance"`
+	Status       string   `json:"status"`
+	Kind         string   `json:"kind"`
+	AssigneeType string   `json:"assignee_type,omitempty"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+	Labels       []string `json:"labels,omitempty"`
+	Stage        int      `json:"stage,omitempty"`
+	Priority     int      `json:"priority"`
 }
 
 type IssueSlim struct {
@@ -85,15 +119,18 @@ type IssueSlim struct {
 }
 
 type CreateInput struct {
-	Priority   *int
-	Title      string
-	Body       string
-	Acceptance string
-	Kind       string
-	Status     string
-	ParentID   string
-	Reporter   string
-	Labels     []string
+	Priority     *int
+	Title        string
+	Body         string
+	Acceptance   string
+	Kind         string
+	Status       string
+	ParentID     string
+	Reporter     string
+	Assignee     string
+	AssigneeType string
+	Labels       []string
+	Stage        int
 }
 
 type ListFilter struct {
@@ -113,10 +150,12 @@ type UpdateInput struct {
 	Kind          *string
 	Status        *string
 	Assignee      *string
+	AssigneeType  *string
 	ParentID      *string
 	Labels        *[]string
 	Reporter      *string
 	By            string
+	Stage         *int
 	ClearParent   bool
 	ClearAssignee bool
 	Force         bool
@@ -143,11 +182,13 @@ func (i Issue) Export() ExportIssue {
 		Status: i.Status, Priority: i.Priority, Kind: i.Kind, Assignee: i.Assignee,
 		ParentID: i.ParentID, Labels: i.Labels, Reporter: i.Reporter,
 		CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, StartedAt: i.StartedAt, ClosedAt: i.ClosedAt,
+		AssigneeType: i.AssigneeType, Stage: i.Stage,
 	}
 }
 
 type Record struct { //nolint:govet // fieldalignment: API shape mirrors ExportIssue; layout churn not worth it.
 	ExportIssue
-	Deps  []Dep  `json:"deps,omitempty"`
-	Notes []Note `json:"notes,omitempty"`
+	Deps     []Dep     `json:"deps,omitempty"`
+	Notes    []Note    `json:"notes,omitempty"`
+	Comments []Comment `json:"comments,omitempty"`
 }

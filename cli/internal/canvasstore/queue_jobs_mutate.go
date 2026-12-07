@@ -33,6 +33,19 @@ type resolvedQueueUpdate struct {
 	tokensIn         int
 	tokensOut        int
 	pos              int
+	agentProfileID   string
+	squadID          string
+	triggerKind      string
+	triggerRefID     string
+	workflowStep     string
+	sessionID        string
+	providerSessionID string
+	failureCode      string
+	attempt          int
+	maxAttempts      int
+	cacheRead        int
+	cacheWrite       int
+	costUSD          float64
 }
 
 func validateQueueUpdateAllowed(cur QueueJob, in QueueJobUpdate) (string, bool, error) {
@@ -105,6 +118,11 @@ func seedResolvedQueueUpdate(cur QueueJob, status string) resolvedQueueUpdate {
 		agent: cur.Agent, allowedSubagents: cur.AllowedSubagents, subagentModels: cur.SubagentModels,
 		logText: cur.LogText, diffText: cur.DiffText,
 		tokensIn: cur.TokensIn, tokensOut: cur.TokensOut, errText: cur.ErrorText,
+		agentProfileID: cur.AgentProfileID, squadID: cur.SquadID,
+		triggerKind: cur.TriggerKind, triggerRefID: cur.TriggerRefID, workflowStep: cur.WorkflowStep,
+		sessionID: cur.SessionID, providerSessionID: cur.ProviderSessionID, failureCode: cur.FailureCode,
+		attempt: cur.Attempt, maxAttempts: cur.MaxAttempts,
+		cacheRead: cur.CacheRead, cacheWrite: cur.CacheWrite, costUSD: cur.CostUSD,
 	}
 }
 
@@ -228,6 +246,45 @@ func applyQueueProgressUpdate(cur QueueJob, in QueueJobUpdate, r *resolvedQueueU
 	if s := nullTrimmed(in.FinishedAt); s.Valid {
 		r.finished = s
 	}
+	if in.HasAgentProfileID || in.AgentProfileID != "" {
+		r.agentProfileID = strings.TrimSpace(in.AgentProfileID)
+	}
+	if in.HasSquadID || in.SquadID != "" {
+		r.squadID = strings.TrimSpace(in.SquadID)
+	}
+	if in.TriggerKind != "" {
+		r.triggerKind = strings.TrimSpace(in.TriggerKind)
+	}
+	if in.TriggerRefID != "" {
+		r.triggerRefID = strings.TrimSpace(in.TriggerRefID)
+	}
+	if in.WorkflowStep != "" {
+		r.workflowStep = strings.TrimSpace(in.WorkflowStep)
+	}
+	if in.SessionID != "" {
+		r.sessionID = strings.TrimSpace(in.SessionID)
+	}
+	if in.HasProviderSessionID || in.ProviderSessionID != "" {
+		r.providerSessionID = strings.TrimSpace(in.ProviderSessionID)
+	}
+	if in.FailureCode != "" {
+		r.failureCode = strings.TrimSpace(in.FailureCode)
+	}
+	if in.HasAttempt {
+		r.attempt = in.Attempt
+	}
+	if in.HasMaxAttempts {
+		r.maxAttempts = in.MaxAttempts
+	}
+	if in.HasCacheRead {
+		r.cacheRead = in.CacheRead
+	}
+	if in.HasCacheWrite {
+		r.cacheWrite = in.CacheWrite
+	}
+	if in.HasCostUSD {
+		r.costUSD = in.CostUSD
+	}
 }
 
 // UpdateQueueJob patches kind/lane/status/position/logs/tokens/error/markers.
@@ -276,20 +333,28 @@ func UpdateQueueJob(ctx context.Context, id string, in QueueJobUpdate) (QueueJob
 		    depends_on_job_id = ?, depends_on_job_ids_json = ?, wave = ?,
 		    fail_policy = ?, isolation = ?, worktree_path = ?, blocked_by_job_id = ?,
 		    agent = ?, allowed_subagents_json = ?, subagent_models_json = ?,
-		    started_at = ?, finished_at = ?, updated_at = ?
+		    started_at = ?, finished_at = ?, updated_at = ?,
+		    agent_profile_id = ?, squad_id = ?, trigger_kind = ?, trigger_ref_id = ?, workflow_step = ?,
+		    session_id = ?, provider_session_id = ?, failure_code = ?,
+		    attempt = ?, max_attempts = ?, cache_read = ?, cache_write = ?, cost_usd = ?
 		WHERE id = ?`,
 		r.title, r.kind, r.lane, r.provider, r.model, r.status, r.pos, r.logText, r.diffText,
 		r.tokensIn, r.tokensOut, r.errText,
 		r.depPrimary, encodeQueueDepsJSON(r.depIDs), r.wave, r.failPolicy, r.isolation,
 		r.worktreePath, r.blockedBy,
 		r.agent, encodeQueueDepsJSON(r.allowedSubagents), encodeSubagentModelsJSON(r.subagentModels),
-		r.started, r.finished, now, id); execErr != nil {
+		r.started, r.finished, now,
+		r.agentProfileID, r.squadID, r.triggerKind, r.triggerRefID, r.workflowStep,
+		r.sessionID, r.providerSessionID, r.failureCode,
+		r.attempt, r.maxAttempts, r.cacheRead, r.cacheWrite, r.costUSD, id); execErr != nil {
 		return QueueJob{}, execErr
 	}
 	updated, err := getQueueJobTx(ctx, tx, id)
 	if err != nil {
 		return QueueJob{}, err
 	}
+	// Best-effort outbox record inside the same transaction (never fails the update).
+	_ = mustAppendChangeTx(ctx, tx, updated.BoardID, "queue_job", id, "update")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, err
 	}
@@ -339,6 +404,7 @@ func ClaimQueueJobForRun(ctx context.Context, id, worktreePath string) (QueueJob
 	if err != nil {
 		return QueueJob{}, false, err
 	}
+	_ = mustAppendChangeTx(ctx, tx, job.BoardID, "queue_job", id, "start")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, false, err
 	}
@@ -434,6 +500,9 @@ func CancelQueueJobIfActive(ctx context.Context, id, reason string) (QueueJob, b
 	}
 	if err != nil {
 		return QueueJob{}, false, err
+	}
+	if n == 1 {
+		_ = mustAppendChangeTx(ctx, tx, job.BoardID, "queue_job", id, "cancel")
 	}
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, false, err

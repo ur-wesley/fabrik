@@ -28,6 +28,8 @@ type QueueJob struct {
 	DiffText         string            `json:"diff_text"`
 	Agent            string            `json:"agent,omitempty"`
 	BlockedByJobID   string            `json:"blocked_by_job_id,omitempty"`
+	OriginSessionID  string            `json:"origin_session_id,omitempty"`
+	OriginTurnID     string            `json:"origin_turn_id,omitempty"`
 	ID               string            `json:"id"`
 	Title            string            `json:"title"`
 	Kind             string            `json:"kind"`
@@ -45,6 +47,23 @@ type QueueJob struct {
 	TokensOut        int               `json:"tokens_out"`
 	TokensIn         int               `json:"tokens_in"`
 	Position         int               `json:"position"`
+	// Phase 3A attribution & steering fields (canvas 033).
+	AgentProfileID       string   `json:"agent_profile_id,omitempty"`
+	SquadID              string   `json:"squad_id,omitempty"`
+	IsLeaderRun          bool     `json:"is_leader_run,omitempty"`
+	TriggerKind          string   `json:"trigger_kind,omitempty"`
+	TriggerRefID         string   `json:"trigger_ref_id,omitempty"`
+	WorkflowStep         string   `json:"workflow_step,omitempty"`
+	SessionID            string   `json:"session_id,omitempty"`
+	ProviderSessionID    string   `json:"provider_session_id,omitempty"`
+	FailureCode          string   `json:"failure_code,omitempty"`
+	Attempt              int      `json:"attempt,omitempty"`
+	MaxAttempts          int      `json:"max_attempts,omitempty"`
+	RetryOfJobID         string   `json:"retry_of_job_id,omitempty"`
+	CacheRead            int      `json:"cache_read,omitempty"`
+	CacheWrite           int      `json:"cache_write,omitempty"`
+	CostUSD              float64  `json:"cost_usd,omitempty"`
+	CoalescedCommentIDs  []string `json:"coalesced_comment_ids,omitempty"`
 }
 
 // QueueJobInput carries writable queue fields on create.
@@ -64,11 +83,28 @@ type QueueJobInput struct {
 	Agent            string
 	Isolation        string
 	FailPolicy       string
+	OriginSessionID  string
+	OriginTurnID     string
 	DependsOnJobIDs  []string
 	AllowedSubagents []string
 	Wave             int
 	StepIndex        int
 	Position         int
+	AgentProfileID   string
+	SquadID          string
+	IsLeaderRun      bool
+	TriggerKind      string
+	TriggerRefID     string
+	WorkflowStep     string
+	SessionID        string
+	ProviderSessionID string
+	FailureCode      string
+	Attempt          int
+	MaxAttempts      int
+	RetryOfJobID     string
+	CacheRead        int
+	CacheWrite       int
+	CostUSD          float64
 }
 
 // QueueJobUpdate carries mutable queue fields on update.
@@ -106,6 +142,27 @@ type QueueJobUpdate struct {
 	HasAllowedSubagents bool
 	HasWave             bool
 	HasSubagentModels   bool
+	AgentProfileID      string
+	HasAgentProfileID   bool
+	SquadID             string
+	HasSquadID          bool
+	TriggerKind         string
+	TriggerRefID        string
+	WorkflowStep        string
+	SessionID           string
+	ProviderSessionID   string
+	HasProviderSessionID bool
+	FailureCode         string
+	Attempt             int
+	HasAttempt          bool
+	MaxAttempts         int
+	HasMaxAttempts      bool
+	CacheRead           int
+	HasCacheRead        bool
+	CacheWrite          int
+	HasCacheWrite       bool
+	CostUSD             float64
+	HasCostUSD          bool
 }
 
 // CheckpointInput carries incremental output fields for an active queue job.
@@ -122,12 +179,17 @@ const queueJobSelectCols = `
 		started_at, finished_at, created_at, updated_at,
 		run_id, depends_on_job_id, step_index,
 		depends_on_job_ids_json, wave, fail_policy, isolation, worktree_path, blocked_by_job_id,
-		agent, allowed_subagents_json, subagent_models_json`
+		agent, allowed_subagents_json, subagent_models_json,
+		origin_session_id, origin_turn_id,
+		agent_profile_id, squad_id, is_leader_run, trigger_kind, trigger_ref_id, workflow_step,
+		session_id, provider_session_id, failure_code, attempt, max_attempts, retry_of_job_id,
+		cache_read, cache_write, cost_usd, coalesced_comment_ids_json`
 
 type queueJobScanNulls struct {
 	depsJSON           string
 	subagentsJSON      string
 	subagentModelsJSON string
+	coalescedJSON      string
 	thought            sql.NullString
 	issue              sql.NullString
 	started            sql.NullString
@@ -137,14 +199,20 @@ type queueJobScanNulls struct {
 func scanQueueJob(scan func(dest ...any) error) (QueueJob, error) {
 	var q QueueJob
 	var n queueJobScanNulls
+	var isLeader int
 	if err := scan(&q.ID, &q.BoardID, &q.RepoPath, &n.thought, &n.issue, &q.Title, &q.Kind, &q.Lane,
 		&q.Provider, &q.Model, &q.Status, &q.Position, &q.LogText, &q.DiffText,
 		&q.TokensIn, &q.TokensOut, &q.ErrorText, &n.started, &n.finished, &q.CreatedAt, &q.UpdatedAt,
 		&q.RunID, &q.DependsOnJobID, &q.StepIndex,
 		&n.depsJSON, &q.Wave, &q.FailPolicy, &q.Isolation, &q.WorktreePath, &q.BlockedByJobID,
-		&q.Agent, &n.subagentsJSON, &n.subagentModelsJSON); err != nil {
+		&q.Agent, &n.subagentsJSON, &n.subagentModelsJSON,
+		&q.OriginSessionID, &q.OriginTurnID,
+		&q.AgentProfileID, &q.SquadID, &isLeader, &q.TriggerKind, &q.TriggerRefID, &q.WorkflowStep,
+		&q.SessionID, &q.ProviderSessionID, &q.FailureCode, &q.Attempt, &q.MaxAttempts, &q.RetryOfJobID,
+		&q.CacheRead, &q.CacheWrite, &q.CostUSD, &n.coalescedJSON); err != nil {
 		return QueueJob{}, err
 	}
+	q.IsLeaderRun = isLeader != 0
 	finalizeQueueJobScan(&q, n)
 	return q, nil
 }
@@ -158,11 +226,18 @@ func finalizeQueueJobScan(q *QueueJob, n queueJobScanNulls) {
 	q.Agent = strings.TrimSpace(q.Agent)
 	q.AllowedSubagents = decodeQueueDepsJSON(n.subagentsJSON)
 	q.SubagentModels = decodeSubagentModelsJSON(n.subagentModelsJSON)
+	q.CoalescedCommentIDs = decodeQueueDepsJSON(n.coalescedJSON)
 	if strings.TrimSpace(q.FailPolicy) == "" {
 		q.FailPolicy = QueueFailPolicyDAG
 	}
 	if strings.TrimSpace(q.Isolation) == "" {
 		q.Isolation = QueueIsolationShared
+	}
+	if q.Attempt == 0 {
+		q.Attempt = 1
+	}
+	if q.MaxAttempts == 0 {
+		q.MaxAttempts = 2
 	}
 }
 
@@ -254,6 +329,8 @@ func CreateQueueJob(ctx context.Context, boardID string, in QueueJobInput) (Queu
 	}); err != nil {
 		return QueueJob{}, err
 	}
+	// Best-effort outbox record inside the same transaction (never fails the create).
+	_ = mustAppendChangeTx(ctx, tx, boardID, "queue_job", id, "create")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, err
 	}
@@ -363,20 +440,42 @@ func insertQueueJobTx(ctx context.Context, tx *sql.Tx, row queueInsertRow) error
 	depIDs, depPrimary := syncQueueDeps(row.in.DependsOnJobID, row.in.DependsOnJobIDs)
 	subagentsJSON := encodeQueueDepsJSON(row.norm.allowedSubagents)
 	subagentModelsJSON := encodeSubagentModelsJSON(row.norm.subagentModels)
+	attempt := row.in.Attempt
+	if attempt == 0 {
+		attempt = 1
+	}
+	maxAttempts := row.in.MaxAttempts
+	if maxAttempts == 0 {
+		maxAttempts = 2
+	}
+	isLeader := 0
+	if row.in.IsLeaderRun {
+		isLeader = 1
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO canvas_queue_jobs
 		  (id, board_id, repo_path, thought_id, issue_id, title, kind, lane, provider, model, status,
 		   position, log_text, diff_text, tokens_in, tokens_out, error_text, created_at, updated_at,
 		   run_id, depends_on_job_id, step_index, depends_on_job_ids_json, wave, fail_policy, isolation,
-		   agent, allowed_subagents_json, subagent_models_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   agent, allowed_subagents_json, subagent_models_json,
+		   origin_session_id, origin_turn_id,
+		   agent_profile_id, squad_id, is_leader_run, trigger_kind, trigger_ref_id, workflow_step,
+		   session_id, provider_session_id, failure_code, attempt, max_attempts, retry_of_job_id,
+		   cache_read, cache_write, cost_usd, coalesced_comment_ids_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
 		row.id, row.boardID, strings.TrimSpace(row.in.RepoPath), thought, issue,
 		strings.TrimSpace(row.in.Title), row.norm.kind, row.norm.lane,
 		strings.TrimSpace(row.in.Provider), strings.TrimSpace(row.in.Model),
 		row.norm.status, row.pos, row.ts, row.ts,
 		strings.TrimSpace(row.in.RunID), depPrimary, row.in.StepIndex,
 		encodeQueueDepsJSON(depIDs), queueWave(row.in.Wave), row.norm.failPolicy, row.norm.isolation,
-		row.norm.agent, subagentsJSON, subagentModelsJSON); err != nil {
+		row.norm.agent, subagentsJSON, subagentModelsJSON,
+		strings.TrimSpace(row.in.OriginSessionID), strings.TrimSpace(row.in.OriginTurnID),
+		strings.TrimSpace(row.in.AgentProfileID), strings.TrimSpace(row.in.SquadID), isLeader,
+		strings.TrimSpace(row.in.TriggerKind), strings.TrimSpace(row.in.TriggerRefID), strings.TrimSpace(row.in.WorkflowStep),
+		strings.TrimSpace(row.in.SessionID), strings.TrimSpace(row.in.ProviderSessionID), strings.TrimSpace(row.in.FailureCode),
+		attempt, maxAttempts, strings.TrimSpace(row.in.RetryOfJobID),
+		row.in.CacheRead, row.in.CacheWrite, row.in.CostUSD); err != nil {
 		return err
 	}
 	return nil
@@ -401,6 +500,14 @@ func assembleQueueJob(
 	thought := nullTrimmed(in.ThoughtID)
 	issue := nullTrimmed(in.IssueID)
 	depIDs, depPrimary := syncQueueDeps(in.DependsOnJobID, in.DependsOnJobIDs)
+	attempt := in.Attempt
+	if attempt == 0 {
+		attempt = 1
+	}
+	maxAttempts := in.MaxAttempts
+	if maxAttempts == 0 {
+		maxAttempts = 2
+	}
 	return QueueJob{
 		ID: id, BoardID: boardID, RepoPath: strings.TrimSpace(in.RepoPath),
 		ThoughtID: optStr(thought), IssueID: optStr(issue),
@@ -411,7 +518,16 @@ func assembleQueueJob(
 		DependsOnJobIDs: depIDs, Wave: queueWave(in.Wave),
 		FailPolicy: norm.failPolicy, Isolation: norm.isolation,
 		Agent: norm.agent, AllowedSubagents: norm.allowedSubagents, SubagentModels: norm.subagentModels,
-		CreatedAt: ts, UpdatedAt: ts,
+		OriginSessionID: strings.TrimSpace(in.OriginSessionID),
+		OriginTurnID:    strings.TrimSpace(in.OriginTurnID),
+		AgentProfileID: strings.TrimSpace(in.AgentProfileID), SquadID: strings.TrimSpace(in.SquadID),
+		IsLeaderRun: in.IsLeaderRun, TriggerKind: strings.TrimSpace(in.TriggerKind),
+		TriggerRefID: strings.TrimSpace(in.TriggerRefID), WorkflowStep: strings.TrimSpace(in.WorkflowStep),
+		SessionID: strings.TrimSpace(in.SessionID), ProviderSessionID: strings.TrimSpace(in.ProviderSessionID),
+		FailureCode: strings.TrimSpace(in.FailureCode), Attempt: attempt, MaxAttempts: maxAttempts,
+		RetryOfJobID: strings.TrimSpace(in.RetryOfJobID), CacheRead: in.CacheRead, CacheWrite: in.CacheWrite,
+		CostUSD: in.CostUSD,
+		CreatedAt:       ts, UpdatedAt: ts,
 	}
 }
 

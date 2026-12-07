@@ -69,6 +69,7 @@ const (
 	CanvasAgentDiscuss   = "discuss"
 	CanvasAgentArchitect = "architect"
 	CanvasAgentDispatch  = "dispatch"
+	CanvasAgentBuild     = "build"
 
 	AccessModeFull     = "full"
 	AccessModeAuto     = "auto"
@@ -164,6 +165,9 @@ type ACPSession struct {
 	LastMessageAt        string  `json:"last_message_at"`
 	CreatedAt            string  `json:"created_at"`
 	LastTurnAt           string  `json:"last_turn_at,omitempty"`
+	WorktreePath         string  `json:"worktree_path,omitempty"`
+	WorktreeBranch       string  `json:"worktree_branch,omitempty"`
+	BaseBranch           string  `json:"base_branch,omitempty"`
 	ID                   string  `json:"id"`
 	CacheReadTokens      int     `json:"cache_read_tokens"`
 	CostUSD              float64 `json:"cost_usd"`
@@ -178,8 +182,10 @@ type ACPSession struct {
 	TokensOut            int     `json:"tokens_out"`
 	TokensIn             int     `json:"tokens_in"`
 	MessageCount         int     `json:"message_count"`
+	AutoContinueCount    int     `json:"auto_continue_count"`
 	QueuePaused          bool    `json:"queue_paused"`
 	ReplayPending        bool    `json:"replay_pending"`
+	AutoContinue         bool    `json:"auto_continue"`
 }
 
 // ChatMessage is one message inside an ACP session.
@@ -267,11 +273,26 @@ func NormalizeACPProvider(provider string) (string, error) {
 
 // NormalizeCanvasAgent lowercases/trims a primary chat agent name, defaulting
 // empty to DefaultCanvasAgent ("general") and mapping legacy CLI agent IDs to
-// their dedicated non-code Canvas equivalents.
+// their dedicated non-code Canvas equivalents. It also accepts registered
+// teammate handles: "agent:<slug>" and "squad:<slug>" (slug [a-z0-9-_]).
 func NormalizeCanvasAgent(agent string) (string, error) {
 	a := strings.ToLower(strings.TrimSpace(agent))
 	if a == "" {
 		return DefaultCanvasAgent, nil
+	}
+	if rest, ok := strings.CutPrefix(a, "agent:"); ok {
+		slug := strings.TrimSpace(rest)
+		if !validHandleSlug(slug) {
+			return "", fmt.Errorf("fabrik: invalid canvas agent %q (want agent:<slug>)", agent)
+		}
+		return "agent:" + slug, nil
+	}
+	if rest, ok := strings.CutPrefix(a, "squad:"); ok {
+		slug := strings.TrimSpace(rest)
+		if !validHandleSlug(slug) {
+			return "", fmt.Errorf("fabrik: invalid canvas agent %q (want squad:<slug>)", agent)
+		}
+		return "squad:" + slug, nil
 	}
 	switch a {
 	case CanvasAgentGeneral, "agent":
@@ -282,11 +303,27 @@ func NormalizeCanvasAgent(agent string) (string, error) {
 		return CanvasAgentDiscuss, nil
 	case CanvasAgentArchitect, "plan":
 		return CanvasAgentArchitect, nil
-	case CanvasAgentDispatch, "build", "queue":
+	case CanvasAgentBuild:
+		return CanvasAgentBuild, nil
+	case CanvasAgentDispatch, "queue":
 		return CanvasAgentDispatch, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want general|canvas|discuss|architect|dispatch)", agent)
+		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want general|canvas|discuss|architect|dispatch|build|agent:<slug>|squad:<slug>)", agent)
 	}
+}
+
+// validHandleSlug reports whether s is a valid agent/squad handle slug.
+func validHandleSlug(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // NormalizeAccessMode canonicalizes a directory access mode.

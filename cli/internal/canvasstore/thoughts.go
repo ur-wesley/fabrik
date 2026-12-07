@@ -122,6 +122,7 @@ func CreateThought(ctx context.Context, boardID string, in ThoughtInput) (Though
 		Title: strings.TrimSpace(in.Title), Body: in.Body,
 		FileRefsJSON: fileRefs, MetaJSON: meta, CreatedAt: ts, UpdatedAt: ts,
 	}
+	recordChangeBestEffort(boardID, "thought", id, "create", "{}")
 	return t, nil
 }
 
@@ -270,7 +271,12 @@ func UpdateThought(ctx context.Context, id string, in ThoughtInput) (Thought, er
 		branch, kind, strings.TrimSpace(in.Title), in.Body, fileRefs, meta, nowRFC3339(), id); err != nil {
 		return Thought{}, err
 	}
-	return getThoughtQ(ctx, db, id)
+	updated, err := getThoughtQ(ctx, db, id)
+	if err != nil {
+		return Thought{}, err
+	}
+	recordChangeBestEffort(updated.BoardID, "thought", id, "update", "{}")
+	return updated, nil
 }
 
 // MoveThoughtToBranch reassigns (or clears with empty branchID) a thought's branch.
@@ -302,7 +308,12 @@ func MoveThoughtToBranch(ctx context.Context, id, branchID string) (Thought, err
 		branch, nowRFC3339(), id); err != nil {
 		return Thought{}, err
 	}
-	return getThoughtQ(ctx, db, id)
+	moved, err := getThoughtQ(ctx, db, id)
+	if err != nil {
+		return Thought{}, err
+	}
+	recordChangeBestEffort(moved.BoardID, "thought", id, "move", "{}")
+	return moved, nil
 }
 
 // LinkThoughtIssue records the promoted issue (written only by the P01 promote
@@ -334,7 +345,12 @@ func LinkThoughtIssue(ctx context.Context, id, issueID, issueRepo string) (Thoug
 	if n == 0 {
 		return Thought{}, fmt.Errorf("fabrik: canvas thought %s not found", id)
 	}
-	return getThoughtQ(ctx, db, id)
+	linked, err := getThoughtQ(ctx, db, id)
+	if err != nil {
+		return Thought{}, err
+	}
+	recordChangeBestEffort(linked.BoardID, "thought", id, "link", "{}")
+	return linked, nil
 }
 
 // DeleteThought removes a thought (layout/decisions/edges cascade via FK).
@@ -349,6 +365,10 @@ func DeleteThought(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
+	var boardID string
+	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, id).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
+		return berr
+	}
 	res, err := execWrite(ctx, db, `DELETE FROM canvas_thoughts WHERE id = ?`, id)
 	if err != nil {
 		return err
@@ -360,5 +380,6 @@ func DeleteThought(ctx context.Context, id string) error {
 	if n == 0 {
 		return fmt.Errorf("fabrik: canvas thought %s not found", id)
 	}
+	recordChangeBestEffort(boardID, "thought", id, "delete", "{}")
 	return nil
 }

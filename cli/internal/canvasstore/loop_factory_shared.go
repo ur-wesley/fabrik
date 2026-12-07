@@ -68,11 +68,26 @@ const (
 )
 
 // NormalizeBuildAgent validates an optional queue job agent identifier.
-// Empty string means inherit default from config/kind.
+// Empty string means inherit default from config/kind. Built-in orchestrator
+// modes plus "agent:<slug>" and "squad:<slug>" teammate handles are accepted.
 func NormalizeBuildAgent(s string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(s))
 	if v == "" {
 		return "", nil
+	}
+	if rest, ok := strings.CutPrefix(v, "agent:"); ok {
+		slug := strings.TrimSpace(rest)
+		if !validHandleSlug(slug) {
+			return "", fmt.Errorf("fabrik: invalid build agent %q (want agent:<slug>)", s)
+		}
+		return "agent:" + slug, nil
+	}
+	if rest, ok := strings.CutPrefix(v, "squad:"); ok {
+		slug := strings.TrimSpace(rest)
+		if !validHandleSlug(slug) {
+			return "", fmt.Errorf("fabrik: invalid build agent %q (want squad:<slug>)", s)
+		}
+		return "squad:" + slug, nil
 	}
 	return normalizeEnum(v, "", "build agent",
 		BuildAgentOrchestrator, BuildAgentQueueBuild, BuildAgentBuild, "queue-verify", "discuss")
@@ -169,9 +184,12 @@ func normalizeSubagentModelValue(raw string) string {
 		return agentdef.SubagentModelFast
 	case agentdef.SubagentModelInherit:
 		return agentdef.SubagentModelInherit
-	default:
-		return v
 	}
+	if target := agentdef.ParseSubagentModelSpec(v); target.Provider != "" {
+		// Lowercase only the known provider prefix; preserve model casing.
+		return target.Provider + ":" + target.Model
+	}
+	return v
 }
 
 // Improve categories.

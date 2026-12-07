@@ -56,11 +56,29 @@ type BuildOrchestrationConfig struct {
 
 // ACPConfig holds agent provider defaults and per-provider overrides.
 type ACPConfig struct {
-	Providers         map[string]ACPProviderConfig `json:"providers"`
-	DefaultProvider   string                       `json:"default_provider"`
-	DefaultAgent      string                       `json:"default_agent,omitempty"`
-	DefaultAccessMode string                       `json:"default_access_mode,omitempty"`
-	TimeoutSeconds    int                          `json:"timeout_seconds"`
+	Providers         map[string]ACPProviderConfig   `json:"providers"`
+	Instances         map[string]ProviderInstanceConfig `json:"instances,omitempty"`
+	DefaultProvider   string                         `json:"default_provider"`
+	DefaultAgent      string                         `json:"default_agent,omitempty"`
+	DefaultAccessMode string                         `json:"default_access_mode,omitempty"`
+	TimeoutSeconds    int                            `json:"timeout_seconds"`
+	// QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
+	QuotaAlertsDisabled bool `json:"quota_alerts_disabled,omitempty"`
+}
+
+// ProviderInstanceConfig is one named provider instance (e.g. "claude:work").
+// It mirrors canvasacp.ProviderInstanceConfig so the store stays free of a
+// provider import; Instances is optional and Providers keeps working alone.
+type ProviderInstanceConfig struct {
+	Env          map[string]string `json:"env,omitempty"`
+	ExtraArgs    []string          `json:"extra_args,omitempty"`
+	ID           string            `json:"id"`
+	Driver       string            `json:"driver"`
+	DisplayName  string            `json:"display_name,omitempty"`
+	AccentColor  string            `json:"accent_color,omitempty"`
+	BinaryPath   string            `json:"binary_path,omitempty"`
+	DefaultModel string            `json:"default_model,omitempty"`
+	Enabled      bool              `json:"enabled"`
 }
 
 // ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude | acp).
@@ -77,6 +95,31 @@ type ACPProviderConfig struct {
 	Enabled         bool              `json:"enabled"`
 	ThinkingEnabled bool              `json:"thinking_enabled"`
 	TitleEnabled    bool              `json:"title_enabled"`
+	// QuotaGuardMinPercent pauses queued jobs for this provider while a quota window
+	// is below this percent left. 0 disables the guard; valid values are 1..50.
+	QuotaGuardMinPercent int `json:"quota_guard_min_percent,omitempty"`
+}
+
+// Quota guard bounds for ACPProviderConfig.QuotaGuardMinPercent.
+const (
+	QuotaGuardMinPercentMax = 50
+)
+
+// QuotaGuardMin returns the effective guard threshold: 0 (off) for unset or
+// non-positive values, clamped to QuotaGuardMinPercentMax otherwise.
+func (p ACPProviderConfig) QuotaGuardMin() int {
+	return clampQuotaGuardMin(p.QuotaGuardMinPercent)
+}
+
+func clampQuotaGuardMin(v int) int {
+	switch {
+	case v <= 0:
+		return 0
+	case v > QuotaGuardMinPercentMax:
+		return QuotaGuardMinPercentMax
+	default:
+		return v
+	}
 }
 
 // Thinking level canonical values.

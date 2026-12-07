@@ -15,6 +15,7 @@ const (
 	NotificationKindInputRequired = "inputRequired"
 	NotificationKindTaskDone      = "taskDone"
 	NotificationKindError         = "error"
+	NotificationKindQuota         = "quota"
 )
 
 // Notification sources.
@@ -82,7 +83,7 @@ type NotificationScope struct {
 
 func validateNotificationKind(raw string) (string, error) {
 	switch strings.TrimSpace(raw) {
-	case NotificationKindInputRequired, NotificationKindTaskDone, NotificationKindError:
+	case NotificationKindInputRequired, NotificationKindTaskDone, NotificationKindError, NotificationKindQuota:
 		return strings.TrimSpace(raw), nil
 	default:
 		return "", fmt.Errorf("fabrik: invalid notification kind %q", raw)

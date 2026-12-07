@@ -15,6 +15,7 @@ type Store interface {
 	List(ctx context.Context, statusFilter string) ([]issuestore.Issue, error)
 	IssueDeps(ctx context.Context) ([]issuestore.Dep, error)
 	IssueNotes(ctx context.Context, issueID string) ([]issuestore.Note, error)
+	ListComments(ctx context.Context, issueID string) ([]issuestore.Comment, error)
 	RepoPath() string
 }
 
@@ -66,15 +67,25 @@ func writeIssuesJSONLTo(ctx context.Context, st Store, path string) (int, error)
 		if err != nil {
 			return 0, err
 		}
-		rec := issuestore.Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
+		comments, cerr := st.ListComments(ctx, iss.ID)
+		if cerr != nil {
+			comments = nil
+		}
+		rec := issuestore.Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes, Comments: comments}
 		if rec.Deps == nil {
 			rec.Deps = []issuestore.Dep{}
 		}
 		if rec.Notes == nil {
 			rec.Notes = []issuestore.Note{}
 		}
+		if rec.Comments == nil {
+			rec.Comments = []issuestore.Comment{}
+		}
 		for i := range rec.Notes {
 			rec.Notes[i].IssueID = iss.ID
+		}
+		for i := range rec.Comments {
+			rec.Comments[i].IssueID = iss.ID
 		}
 		if err := enc.Encode(rec); err != nil {
 			return 0, err

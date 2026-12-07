@@ -50,9 +50,12 @@ func scanIssue(row interface{ Scan(...any) error }, ready bool) (Issue, error) {
 	var i Issue
 	var assignee, parentID, reporter, started, closed sql.NullString
 	var labelsRaw string
+	var assigneeType sql.NullString
+	var stage sql.NullInt64
 	err := row.Scan(
 		&i.ID, &i.Title, &i.Body, &i.Acceptance, &i.Status, &i.Priority, &i.Kind,
 		&assignee, &parentID, &labelsRaw, &reporter, &i.CreatedAt, &i.UpdatedAt, &started, &closed,
+		&assigneeType, &stage,
 	)
 	if err != nil {
 		return Issue{}, err
@@ -63,6 +66,10 @@ func scanIssue(row interface{ Scan(...any) error }, ready bool) (Issue, error) {
 	i.Reporter = nullableStr(reporter)
 	i.StartedAt = nullableStr(started)
 	i.ClosedAt = nullableStr(closed)
+	i.AssigneeType = strings.TrimSpace(assigneeType.String)
+	if stage.Valid {
+		i.Stage = int(stage.Int64)
+	}
 	i.Ready = ready
 	return i, nil
 }
@@ -71,10 +78,13 @@ func scanIssueWithReady(row interface{ Scan(...any) error }) (Issue, error) {
 	var i Issue
 	var assignee, parentID, reporter, started, closed sql.NullString
 	var labelsRaw string
+	var assigneeType sql.NullString
+	var stage sql.NullInt64
 	var ready int
 	err := row.Scan(
 		&i.ID, &i.Title, &i.Body, &i.Acceptance, &i.Status, &i.Priority, &i.Kind,
 		&assignee, &parentID, &labelsRaw, &reporter, &i.CreatedAt, &i.UpdatedAt, &started, &closed, &ready,
+		&assigneeType, &stage,
 	)
 	if err != nil {
 		return Issue{}, err
@@ -85,6 +95,10 @@ func scanIssueWithReady(row interface{ Scan(...any) error }) (Issue, error) {
 	i.Reporter = nullableStr(reporter)
 	i.StartedAt = nullableStr(started)
 	i.ClosedAt = nullableStr(closed)
+	i.AssigneeType = strings.TrimSpace(assigneeType.String)
+	if stage.Valid {
+		i.Stage = int(stage.Int64)
+	}
 	i.Ready = ready != 0
 	return i, nil
 }
@@ -148,7 +162,7 @@ func (s *Store) List(ctx context.Context, statusFilter string) ([]Issue, error) 
 func (s *Store) ListFiltered(ctx context.Context, f ListFilter) ([]Issue, error) {
 	q := `SELECT i.id, i.title, i.body, i.acceptance, i.status, i.priority, i.kind, i.assignee,
 			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, ` +
-		issueReadySQL + ` AS ready_flag
+		issueReadySQL + ` AS ready_flag, i.assignee_type, i.stage
 		FROM issues i`
 	var clauses []string
 	var args []any
@@ -245,12 +259,23 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 		closedAt = &ts
 		closedVal = sql.NullString{String: ts, Valid: true}
 	}
+	assigneeType := strings.TrimSpace(in.AssigneeType)
+	assigneeVal := sql.NullString{}
+	var assigneePtr *string
+	if strings.TrimSpace(in.Assignee) != "" {
+		a := strings.TrimSpace(in.Assignee)
+		assigneePtr = &a
+		assigneeVal = sql.NullString{String: a, Valid: true}
+		if assigneeType == "" {
+			assigneeType = "human"
+		}
+	}
 	_, err = s.DB.ExecContext(ctx, `
 		INSERT INTO issues (id, title, body, acceptance, status, priority, kind,
-			parent_id, labels, reporter, created_at, updated_at, closed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			parent_id, labels, reporter, created_at, updated_at, closed_at, assignee, assignee_type, stage)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind,
-		parentVal, labelsJSON, reporterVal, ts, ts, closedVal)
+		parentVal, labelsJSON, reporterVal, ts, ts, closedVal, assigneeVal, assigneeType, in.Stage)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -261,6 +286,7 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 		ID: id, Title: in.Title, Body: in.Body, Acceptance: in.Acceptance,
 		Status: in.Status, Priority: priority, Kind: in.Kind,
 		ParentID: parentPtr, Labels: in.Labels, Reporter: reporterPtr,
+		Assignee: assigneePtr, AssigneeType: assigneeType, Stage: in.Stage,
 		CreatedAt: ts, UpdatedAt: ts, ClosedAt: closedAt,
 		Ready: in.Status == "open" && in.Kind != "epic",
 	}, nil
@@ -269,7 +295,8 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, title, body, acceptance, status, priority, kind, assignee,
-			parent_id, labels, reporter, created_at, updated_at, started_at, closed_at
+			parent_id, labels, reporter, created_at, updated_at, started_at, closed_at,
+			assignee_type, stage
 		FROM issues WHERE id = ?
 	`, id)
 	i, err := scanIssue(row, false)
@@ -303,10 +330,15 @@ func (s *Store) Show(ctx context.Context, id string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
+	comments, cerr := s.ListComments(ctx, id)
+	if cerr != nil {
+		comments = nil
+	}
 	i.Blockers = blockers
 	i.Blocking = blocking
 	i.Children = children
 	i.Notes = notes
+	i.Comments = comments
 	return i, nil
 }
 

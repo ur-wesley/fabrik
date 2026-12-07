@@ -59,11 +59,34 @@ type ProjectSettings struct {
 }
 
 // ProjectConfig is the full .fabrik/config.toml document.
+type LeadConfig struct {
+	Type                 string `toml:"type,omitempty" yaml:"type,omitempty" json:"type,omitempty"`
+	ID                   string `toml:"id,omitempty" yaml:"id,omitempty" json:"id,omitempty"`
+	AutoTriageUnassigned bool   `toml:"auto_triage_unassigned" yaml:"auto_triage_unassigned" json:"auto_triage_unassigned"`
+}
+
+// ColumnHandoffRule routes a kanban column entry to an owner (Phase 4A).
+type ColumnHandoffRule struct {
+	Status         string `toml:"status" yaml:"status" json:"status"`
+	HandlerType    string `toml:"handler_type" yaml:"handler_type" json:"handler_type"`
+	HandlerID      string `toml:"handler_id,omitempty" yaml:"handler_id,omitempty" json:"handler_id,omitempty"`
+	Prompt         string `toml:"prompt,omitempty" yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	OnDoneStatus   string `toml:"on_done_status,omitempty" yaml:"on_done_status,omitempty" json:"on_done_status,omitempty"`
+	OnRejectStatus string `toml:"on_reject_status,omitempty" yaml:"on_reject_status,omitempty" json:"on_reject_status,omitempty"`
+}
+
+// ColumnWorkflowConfig holds ordered column handoff rules.
+type ColumnWorkflowConfig struct {
+	Handoffs []ColumnHandoffRule `toml:"handoffs,omitempty" yaml:"handoffs,omitempty" json:"handoffs,omitempty"`
+}
+
 type ProjectConfig struct {
 	Project ProjectSettings `toml:"project" yaml:"project" json:"project"`
 	Wiki    WikiConfig      `toml:"wiki" yaml:"wiki" json:"wiki"`
 	Sync    SyncConfig      `toml:"sync" yaml:"sync" json:"sync"`
 	Session SessionConfig   `toml:"session" yaml:"session" json:"session"`
+	Lead    LeadConfig      `toml:"lead" yaml:"lead" json:"lead"`
+	Workflow ColumnWorkflowConfig `toml:"workflow" yaml:"workflow" json:"workflow"`
 }
 
 // DefaultProjectConfig returns the settings applied when a file omits a field.
@@ -203,6 +226,8 @@ func normalizeProjectConfig(cfg *ProjectConfig) {
 		cfg.Project.Subagents = []string{}
 	}
 	cfg.Sync.Branch = strings.TrimSpace(cfg.Sync.Branch)
+	cfg.Lead.Type = strings.ToLower(strings.TrimSpace(cfg.Lead.Type))
+	cfg.Lead.ID = strings.TrimSpace(cfg.Lead.ID)
 }
 
 // EncodeProjectConfig writes cfg as canonical TOML to w.
@@ -226,7 +251,39 @@ func ValidateProjectConfig(cfg ProjectConfig) error {
 			return fmt.Errorf("wiki.mode %q must be auto, deterministic, or ai", cfg.Wiki.Mode)
 		}
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Lead.Type)) {
+	case "", "agent", "squad":
+	default:
+		return fmt.Errorf("lead.type %q must be agent or squad", cfg.Lead.Type)
+	}
+	for i, h := range cfg.Workflow.Handoffs {
+		st := strings.ToLower(strings.TrimSpace(h.Status))
+		if st == "" {
+			return fmt.Errorf("workflow.handoffs[%d].status is required", i)
+		}
+		if !isWorkflowHandoffStatus(st) {
+			return fmt.Errorf("workflow.handoffs[%d].status %q must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled", i, h.Status)
+		}
+		switch strings.ToLower(strings.TrimSpace(h.HandlerType)) {
+		case "none", "agent", "squad", "project_lead", "human":
+		default:
+			return fmt.Errorf("workflow.handoffs[%d].handler_type %q must be none, agent, squad, project_lead, or human", i, h.HandlerType)
+		}
+		ht := strings.ToLower(strings.TrimSpace(h.HandlerType))
+		if (ht == "agent" || ht == "squad") && strings.TrimSpace(h.HandlerID) == "" {
+			return fmt.Errorf("workflow.handoffs[%d].handler_id is required for %s", i, ht)
+		}
+	}
 	return nil
+}
+
+// isWorkflowHandoffStatus reports whether status is a known kanban column.
+func isWorkflowHandoffStatus(st string) bool {
+	switch st {
+	case "backlog", "open", "active", "in_review", "needs_testing", "blocked", "done", "cancelled":
+		return true
+	}
+	return false
 }
 
 // validProjectGitRef reports whether name is a safe branch/ref for sync.

@@ -11,7 +11,8 @@ import (
 
 func (s *Store) Ready(ctx context.Context) ([]Issue, error) {
 	q := `SELECT i.id, i.title, i.body, i.acceptance, i.status, i.priority, i.kind, i.assignee,
-			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, 1 AS ready_flag
+			i.parent_id, i.labels, i.reporter, i.created_at, i.updated_at, i.started_at, i.closed_at, 1 AS ready_flag,
+			i.assignee_type, i.stage
 		FROM issues i
 		WHERE ` + issueReadyWhere + `
 		ORDER BY i.priority ASC, i.id ASC`

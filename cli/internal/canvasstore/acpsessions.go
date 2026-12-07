@@ -20,6 +20,8 @@ func scanACPSessionFields(dest *ACPSession) []any {
 		&dest.LastReasoningTokens, &dest.LastCacheReadTokens, &dest.LastCacheWriteTokens,
 		&dest.ToolsConfigJSON, &dest.LastTurnAt, &dest.CreatedAt,
 		&dest.QueuePaused, &dest.ReplayPending, &dest.LastMessageAt, &dest.MessageCount,
+		&dest.WorktreePath, &dest.WorktreeBranch, &dest.BaseBranch,
+		&dest.AutoContinue, &dest.AutoContinueCount,
 	}
 }
 
@@ -139,6 +141,7 @@ func CreateACPSessionWithOptions(
 		CreatedAt:         ts,
 		LastMessageAt:     ts,
 		MessageCount:      0,
+		AutoContinue:      true,
 	}, nil
 }
 
@@ -150,7 +153,8 @@ const acpSessionSelectCols = `
 	s.last_context_tokens, s.last_input_tokens, s.last_output_tokens,
 	s.last_reasoning_tokens, s.last_cache_read_tokens, s.last_cache_write_tokens,
 	s.tools_config_json, s.last_turn_at, s.created_at, s.queue_paused, s.replay_pending,
-	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count`
+	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count,
+	s.worktree_path, s.worktree_branch, s.base_branch, s.auto_continue, s.auto_continue_count`
 
 // GetACPSession fetches a session by id.
 func GetACPSession(ctx context.Context, id string) (ACPSession, error) {

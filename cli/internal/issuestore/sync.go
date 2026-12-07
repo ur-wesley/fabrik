@@ -141,6 +141,40 @@ func (s *Store) ImportRecords(ctx context.Context, records []Record) (ImportResu
 			}
 			res.Notes++
 		}
+		for _, c := range rec.Comments {
+			if strings.TrimSpace(c.Body) == "" || strings.TrimSpace(c.ID) == "" {
+				continue
+			}
+			issueID := strings.TrimSpace(c.IssueID)
+			if issueID == "" {
+				issueID = rec.ID
+			}
+			var have string
+			if err := s.DB.QueryRowContext(ctx, `SELECT id FROM issue_comments WHERE id = ?`, c.ID).Scan(&have); err == nil {
+				res.NotesPresent++
+				continue
+			}
+			when := strings.TrimSpace(c.CreatedAt)
+			if when == "" {
+				when = now
+			}
+			isNote := 0
+			if c.IsNote {
+				isNote = 1
+			}
+			if _, err := s.DB.ExecContext(ctx, `
+				INSERT INTO issue_comments (id, issue_id, thread_id, author_type, author_id, author_name,
+					body, is_note, source_run_id, mentions_json, delivery_mode, steer_status, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				c.ID, issueID, c.ThreadID, c.AuthorType, c.AuthorID, c.AuthorName,
+				c.Body, isNote, c.SourceRunID, encodeMentions(c.Mentions), c.DeliveryMode, c.SteerStatus, when); err != nil {
+				if strings.Contains(err.Error(), "no such table") {
+					continue
+				}
+				return res, fmt.Errorf("fabrik: import comment for %s: %w", issueID, err)
+			}
+			res.Notes++
+		}
 	}
 	return res, nil
 }
@@ -180,10 +214,11 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = s.DB.ExecContext(ctx, `
 			INSERT INTO issues (id, title, body, acceptance, status, priority, kind, assignee,
-				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at, assignee_type, stage)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
 			assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed,
+			normalizeAssigneeType(e.AssigneeType), e.Stage,
 		)
 		if err != nil {
 			return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)
@@ -199,9 +234,11 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	_, err = s.DB.ExecContext(ctx, `
 		UPDATE issues SET title = ?, body = ?, acceptance = ?, status = ?, priority = ?,
 			kind = ?, assignee = ?, parent_id = ?, labels = ?, reporter = ?,
-			created_at = ?, updated_at = ?, started_at = ?, closed_at = ? WHERE id = ?`,
+			created_at = ?, updated_at = ?, started_at = ?, closed_at = ?,
+			assignee_type = ?, stage = ? WHERE id = ?`,
 		e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
-		assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed, e.ID,
+		assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed,
+		normalizeAssigneeType(e.AssigneeType), e.Stage, e.ID,
 	)
 	if err != nil {
 		return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)

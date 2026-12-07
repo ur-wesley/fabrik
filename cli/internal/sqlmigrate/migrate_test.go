@@ -551,8 +551,8 @@ func TestMaxVersionIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 4 {
-		t.Fatalf("expected 4, got %d", v)
+	if v != 5 {
+		t.Fatalf("expected 5, got %d", v)
 	}
 }
 
@@ -583,8 +583,8 @@ func TestApplySQLiteIssuesCreatesTables(t *testing.T) {
 	).Scan(&ver); scanErr != nil {
 		t.Fatal(scanErr)
 	}
-	if ver != "3" {
-		t.Fatalf("expected schema_version 3, got %q", ver)
+	if ver != "5" {
+		t.Fatalf("expected schema_version 5, got %q", ver)
 	}
 }
 
@@ -761,5 +761,58 @@ func TestApplySQLiteCanvasMigration028(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal("expected index idx_chat_artifacts_session")
+	}
+}
+
+func TestApplySQLiteCanvasMigration029(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "canvas.db")
+	ctx := context.Background()
+	if _, err := ApplySQLite(ctx, "canvas", dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuiet(db)
+
+	mustColumn := func(table, column string) {
+		t.Helper()
+		var n int
+		if scanErr := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info('`+table+`') WHERE name = ?`,
+			column,
+		).Scan(&n); scanErr != nil {
+			t.Fatalf("%s.%s: %v", table, column, scanErr)
+		}
+		if n != 1 {
+			t.Fatalf("expected column %s.%s", table, column)
+		}
+	}
+
+	mustColumn("canvas_queue_jobs", "origin_session_id")
+	mustColumn("canvas_queue_jobs", "origin_turn_id")
+	mustColumn("canvas_acp_sessions", "worktree_path")
+	mustColumn("canvas_acp_sessions", "worktree_branch")
+	mustColumn("canvas_acp_sessions", "base_branch")
+	mustColumn("canvas_acp_sessions", "auto_continue")
+	mustColumn("canvas_acp_sessions", "auto_continue_count")
+	mustColumn("canvas_chat_queue", "source")
+	mustColumn("canvas_chat_queue", "dedupe_key")
+	mustColumn("canvas_changes", "seq")
+	mustColumn("canvas_delegated_tasks", "parent_session_id")
+
+	for _, idxName := range []string{"idx_canvas_changes_board_seq", "idx_canvas_delegated_parent", "idx_canvas_chat_queue_dedupe"} {
+		var n int
+		if scanErr := db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`,
+			idxName,
+		).Scan(&n); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		if n != 1 {
+			t.Fatalf("expected index %s", idxName)
+		}
 	}
 }

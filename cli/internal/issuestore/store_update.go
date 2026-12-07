@@ -319,15 +319,27 @@ func (s *Store) Update(ctx context.Context, id string, in UpdateInput) (Issue, e
 	if rerr != nil {
 		return Issue{}, rerr
 	}
+	assigneeType := cur.AssigneeType
+	if in.AssigneeType != nil {
+		assigneeType = normalizeAssigneeType(*in.AssigneeType)
+	}
+	stage := cur.Stage
+	if in.Stage != nil {
+		stage = *in.Stage
+		if stage < 0 {
+			stage = 0
+		}
+	}
 
 	ts := nowRFC3339()
 	if _, eerr := s.DB.ExecContext(ctx, `
 		UPDATE issues
 		SET title = ?, body = ?, acceptance = ?, priority = ?, kind = ?,
-			parent_id = ?, labels = ?, assignee = ?, reporter = ?, updated_at = ?
+			parent_id = ?, labels = ?, assignee = ?, reporter = ?, updated_at = ?,
+			assignee_type = ?, stage = ?
 		WHERE id = ?
 	`, title, body, acceptance, priority, kind, parent,
-		encodeLabelsJSON(labels), assignee, reporter, ts, id); eerr != nil {
+		encodeLabelsJSON(labels), assignee, reporter, ts, assigneeType, stage, id); eerr != nil {
 		return Issue{}, eerr
 	}
 

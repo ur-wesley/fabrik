@@ -209,7 +209,7 @@ func TestNormalizeCanvasAgentAndAccessMode(t *testing.T) {
 		"": "general", "  ": "general", "GENERAL": "general", "agent": "general", "AGENT": "general",
 		"canvas": "canvas", "CANVAS": "canvas",
 		"discuss": "discuss", "architect": "architect", "dispatch": "dispatch",
-		"plan": "architect", "build": "dispatch", "queue": "dispatch",
+		"plan": "architect", "build": "build", "queue": "dispatch",
 		"explore": "discuss", "reviewer": "discuss", "researcher": "discuss",
 	} {
 		got, err := NormalizeCanvasAgent(in)
@@ -237,6 +237,24 @@ func TestNormalizeCanvasAgentAndAccessMode(t *testing.T) {
 	opt, err = NormalizeOptionalAccessMode("readonly")
 	require.NoError(t, err)
 	assert.Equal(t, AccessModeReadOnly, opt)
+}
+
+func TestNormalizeSubagentModelValueKeepsProviderPrefixCasing(t *testing.T) {
+	got, err := NormalizeSubagentModels(map[string]string{
+		"builder":  "OpenCode:opencode/Some-Model",
+		"tester":   "CURSOR:Composer-High",
+		"explore":  "anthropic/Claude-Sonnet",
+		"reviewer": "FAST",
+		"security": "Cursor:",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"builder":  "opencode:opencode/Some-Model",
+		"tester":   "cursor:Composer-High",
+		"explore":  "anthropic/Claude-Sonnet",
+		"reviewer": "fast",
+		"security": "Cursor:",
+	}, got)
 }
 
 func TestBuildOrchestrationConfigDefaultsAndExplicitZero(t *testing.T) {

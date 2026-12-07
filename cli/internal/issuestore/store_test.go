@@ -59,10 +59,10 @@ func TestOpenListCreateShow(t *testing.T) {
 	assert.Equal(t, iss.Title, shown.Title)
 	assert.Empty(t, shown.Blockers)
 
-	// Schema 001+002+003 applied: meta + seq + workflow columns present.
+	// Schema 001+002+003+005 applied: meta + seq + workflow + assignee/stage/comments present.
 	var ver string
 	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE name='schema_version'`).Scan(&ver))
-	assert.Equal(t, "3", ver)
+	assert.Equal(t, "5", ver)
 	var seqName string
 	require.NoError(t, st.DB.QueryRowContext(ctx,
 		`SELECT name FROM pragma_table_info('issue_notes') WHERE name='seq'`).Scan(&seqName))

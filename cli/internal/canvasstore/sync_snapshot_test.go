@@ -107,6 +107,7 @@ func TestExportRepoCanvasDeterministicAndPortable(t *testing.T) {
 	assert.NotContains(t, text, "SECRET-CHAT-TOKEN")
 	for _, forbidden := range []string{
 		"canvas_acp_sessions", "canvas_chat_messages", "canvas_queue_jobs",
+		"canvas_changes", "canvas_delegated_tasks",
 		"canvas_workflow_runs", "canvas_workflow_step_runs", "canvas_workflow_trigger_events",
 		"canvas_notifications", "canvas_gui_state", "canvas_mcp_connectors",
 		"canvas_config", "quick-reach.db",

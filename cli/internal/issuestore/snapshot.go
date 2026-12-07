@@ -43,15 +43,25 @@ func (s *Store) ExportIssuesTo(ctx context.Context, path string) (int, error) {
 		if nerr != nil {
 			return 0, nerr
 		}
-		rec := Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes}
+		comments, cerr := s.ListComments(ctx, iss.ID)
+		if cerr != nil {
+			comments = nil
+		}
+		rec := Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes, Comments: comments}
 		if rec.Deps == nil {
 			rec.Deps = []Dep{}
 		}
 		if rec.Notes == nil {
 			rec.Notes = []Note{}
 		}
+		if rec.Comments == nil {
+			rec.Comments = []Comment{}
+		}
 		for i := range rec.Notes {
 			rec.Notes[i].IssueID = iss.ID
+		}
+		for i := range rec.Comments {
+			rec.Comments[i].IssueID = iss.ID
 		}
 		if eerr := enc.Encode(rec); eerr != nil {
 			return 0, eerr

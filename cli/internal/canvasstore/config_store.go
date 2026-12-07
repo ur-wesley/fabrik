@@ -84,6 +84,7 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 			cur.ThinkingLevel = ThinkingAuto
 		}
 		cur.TitleModel = strings.TrimSpace(cur.TitleModel)
+		cur.QuotaGuardMinPercent = clampQuotaGuardMin(cur.QuotaGuardMinPercent)
 		if strings.EqualFold(strings.TrimSpace(cur.ModelAccess), "allowlist") {
 			cur.ModelAccess = "allowlist"
 		} else {
@@ -411,6 +412,10 @@ func ResetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 	}
 	defer releaseDB(db)
 	if _, err := execWrite(ctx, db, `DELETE FROM canvas_config WHERE key = ?`, configKeyDefault); err != nil {
+		return CanvasConfig{}, err
+	}
+	// A reset is a fresh setup, so model allowlist seeding runs again.
+	if _, err := execWrite(ctx, db, `DELETE FROM canvas_config WHERE key = ?`, modelAccessSeededKey); err != nil {
 		return CanvasConfig{}, err
 	}
 	return DefaultCanvasConfig(), nil
