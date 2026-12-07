@@ -85,6 +85,8 @@ Per target repo:
 fabrik init .
 ```
 
+Maintainers: GUI releases are signed for in-app updates. Keep an offline backup of the update signing key; losing it stops auto-updates. Set up or rotate the key with `bun run update-key` (see [docs/RELEASING-UPDATES.md](docs/RELEASING-UPDATES.md#key-script-reference)).
+
 ---
 
 ## 5. Terminal layout

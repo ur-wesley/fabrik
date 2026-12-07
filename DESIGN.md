@@ -214,7 +214,11 @@ Sizes and durations are `@theme` tokens. Use them instead of raw heights or `dur
 | `transition-fast` | 100ms, `--ease-standard` | hover, press, focus colour |
 | `transition-base` | 160ms, `--ease-standard` | open/close, reveal, drop overlays |
 
-- Both utilities transition `color, background-color, border-color, box-shadow, opacity, transform`.
+- Both utilities transition `color, background-color, border-color, box-shadow, opacity, transform, translate, scale, rotate`.
+- `duration-fast` / `duration-base` and `ease-standard` / `ease-exit` resolve to the same tokens for named transitions (`transition-[width] duration-base ease-standard`).
+- Kobalte parts animate through keyframe recipes keyed off `data-expanded` / `data-closed` / `data-selected`, because Kobalte waits for `animationend` (not `transitionend`) before unmounting: `motion-pop` (menus, popovers, listboxes, dialog panel), `motion-fade` (tooltips, dialog scrim), `motion-panel` (tab panel fade-in), `motion-collapse` (collapsible height, pair with `overflow-hidden`). The primitives already apply them.
+- Tabs and `SegmentedControl` mark the selection with one sliding Kobalte `Indicator`, not per-item `data-[selected]` backgrounds.
+- Under `prefers-reduced-motion` the motion tokens drop to 0ms and the recipes are removed (global guard in `index.css`).
 - Never `transition-all`. Name the properties instead: `transition-[width]`, `transition-[width,background-color]`.
 - Decorative motion gets `motion-reduce:transition-none` (or `motion-reduce:animate-none`). Global `prefers-reduced-motion` rules already cover the graph and lattice animations.
 - `animate-spin` is used only by `Spinner`. Skeletons pulse with `animate-pulse`.

@@ -32,6 +32,16 @@ The desktop app provides a multi-pane workbench with **Overview**, **Canvas** (s
 
 On startup, the GUI checks for the `fabrik` CLI (plus `fabrik mcp` / `graph snapshot` capability and semver parity). If missing or outdated, it displays a non-blocking banner and **Settings → CLI & MCP** diagnostics with one-click checksum-verified installation into `~/.fabrik/bin/`. See [gui/README.md](gui/README.md) for GUI development details.
 
+#### Updates
+
+- The GUI checks for a new release 10 seconds after startup, then every 6 hours. A banner appears when one is available.
+- Click **Install**. The app downloads the release, verifies its ed25519 signature and SHA-256 hash, updates the `fabrik` CLI first, then the GUI, and restarts.
+- In-app updates work for the Windows installer (per-user), the macOS app, and the Linux AppImage.
+- Linux `.deb` users: download the new package from the release page. The banner shows **Download** instead of **Install**.
+- Versions 3.2.x and older have no updater. Install the first updater release by hand once. Later versions update themselves.
+- Windows: an older "all users" install (Program Files) cannot be updated in place. Uninstall it first, or accept the installer's prompt to remove it.
+- If the app folder is not writable (for example, `/Applications` for a standard macOS user), the banner falls back to **Download**.
+
 Version lives in `package.json` (mirrored to `cli/`, `gui/`, and `npm/*` via `npm run versions:sync`); releases are tagged `v<version>`.
 
 ## Core CLI commands
