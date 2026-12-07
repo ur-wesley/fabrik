@@ -258,6 +258,114 @@ func TestDecodeGenericToolCallResultRich(t *testing.T) {
 	assert.Contains(t, got[0].Detail, "ok contents")
 }
 
+// cursorMcpCallLine is a real cursor-agent --output-format stream-json
+// tool_call line wrapping an MCP call; result is spliced in when non-empty.
+func cursorMcpCallLine(subtype, callID, result string) string {
+	out := `{"type":"tool_call","subtype":"` + subtype + `","call_id":"` + callID + `",` +
+		`"tool_call":{"mcpToolCall":{"args":{"name":"fabrik-issue_ready",` +
+		`"args":{"project_path":"D:/projects/fabrik"},"providerIdentifier":"fabrik",` +
+		`"toolName":"issue_ready","serverIdentifier":"fabrik"}`
+	if result != "" {
+		out += `,"result":` + result
+	}
+	return out + `}}}`
+}
+
+func TestDecodeCursorMcpToolCallStarted(t *testing.T) {
+	got := parsePatchEvents(cursorMcpCallLine("started", "mcp-1", ""))
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindToolStart, got[0].Kind)
+	assert.Equal(t, "issue_ready", got[0].Tool)
+	assert.Equal(t, "mcp-1", got[0].TaskID)
+	assert.Equal(t, "Issue ready", got[0].Title)
+}
+
+func TestDecodeCursorMcpToolCallCompletedSuccess(t *testing.T) {
+	line := cursorMcpCallLine("completed", "mcp-1",
+		`{"success":{"content":[{"text":{"text":"3 issues ready"}}],"isError":false}}`)
+	got := parsePatchEvents(line)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindToolEnd, got[0].Kind)
+	assert.Equal(t, "done", got[0].Status)
+	assert.Equal(t, "issue_ready", got[0].Tool)
+	assert.Equal(t, "mcp-1", got[0].TaskID)
+	assert.Contains(t, got[0].Detail, "3 issues ready")
+}
+
+func TestDecodeCursorMcpToolCallCompletedRejected(t *testing.T) {
+	line := cursorMcpCallLine("completed", "mcp-2",
+		`{"rejected":{"reason":"User rejected MCP: fabrik-issue_ready","isReadonly":false}}`)
+	got := parsePatchEvents(line)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindError, got[0].Kind)
+	assert.Equal(t, "error", got[0].Status)
+	assert.Equal(t, "issue_ready", got[0].Tool)
+	assert.Equal(t, "mcp-2", got[0].TaskID)
+	assert.Equal(t, "Issue ready", got[0].Title)
+	assert.Contains(t, got[0].Detail, "User rejected MCP: fabrik-issue_ready")
+}
+
+func TestDecodeCursorMcpToolCallCompletedIsError(t *testing.T) {
+	line := cursorMcpCallLine("completed", "mcp-3",
+		`{"success":{"content":[{"text":{"text":"Error: fabrik store locked"}}],"isError":true}}`)
+	got := parsePatchEvents(line)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindError, got[0].Kind)
+	assert.Equal(t, "error", got[0].Status)
+	assert.Equal(t, "issue_ready", got[0].Tool)
+	assert.Contains(t, got[0].Detail, "fabrik store locked")
+
+	errLine := cursorMcpCallLine("completed", "mcp-4",
+		`{"error":{"message":"MCP server fabrik not connected"}}`)
+	got = parsePatchEvents(errLine)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindError, got[0].Kind)
+	assert.Contains(t, got[0].Detail, "MCP server fabrik not connected")
+}
+
+func TestDecodeCursorGetMcpToolsToolCall(t *testing.T) {
+	start := `{"type":"tool_call","subtype":"started","call_id":"gmt-1",` +
+		`"tool_call":{"getMcpToolsToolCall":{"args":{"server":"fabrik","toolName":"issue_ready"}}}}`
+	got := parsePatchEvents(start)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindToolStart, got[0].Kind)
+	assert.Equal(t, "get_mcp_tools", got[0].Tool)
+	assert.Equal(t, "gmt-1", got[0].TaskID)
+
+	done := `{"type":"tool_call","subtype":"completed","call_id":"gmt-1",` +
+		`"tool_call":{"getMcpToolsToolCall":{"args":{"server":"fabrik","toolName":"issue_ready"},` +
+		`"result":{"success":{"content":"fabrik: issue_ready, issue_create"}}}}}`
+	got = parsePatchEvents(done)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindToolEnd, got[0].Kind)
+	assert.Equal(t, "get_mcp_tools", got[0].Tool)
+	assert.Contains(t, got[0].Detail, "fabrik: issue_ready, issue_create")
+}
+
+func TestDecodeCursorNestedFileToolCallsUnaffected(t *testing.T) {
+	// Non-MCP wrappers keep their pre-MCP behavior (including failures).
+	done := `{"type":"tool_call","subtype":"completed","call_id":"r-1",` +
+		`"tool_call":{"readToolCall":{"args":{"path":"src/foo.ts"},` +
+		`"result":{"success":{"content":"file body"}}}}}`
+	got := parsePatchEvents(done)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindToolEnd, got[0].Kind)
+	assert.Equal(t, "read", got[0].Tool)
+	assert.Equal(t, "r-1", got[0].TaskID)
+	assert.Contains(t, got[0].Detail, "src/foo.ts")
+	assert.Contains(t, got[0].Detail, "file body")
+
+	rejected := `{"type":"tool_call","subtype":"completed","call_id":"e-1",` +
+		`"tool_call":{"editToolCall":{"args":{"path":"src/foo.ts","newText":"x"},` +
+		`"result":{"rejected":{"reason":"Edit rejected by user"}}}}}`
+	got = parsePatchEvents(rejected)
+	require.Len(t, got, 1)
+	assert.Equal(t, EventKindError, got[0].Kind)
+	assert.Equal(t, "edit", got[0].Tool)
+	assert.Equal(t, "e-1", got[0].TaskID)
+	assert.Contains(t, got[0].Detail, "Edit rejected by user")
+}
+
 func TestSessionStartTitlePerProvider(t *testing.T) {
 	init := `{"type":"system","subtype":"init","session_id":"s-1"}`
 	for provider, want := range map[Provider]string{
@@ -271,7 +379,8 @@ func TestSessionStartTitlePerProvider(t *testing.T) {
 		d.Provider = provider
 		evs := d.Push(init + "\n")
 		require.Len(t, evs, 1)
-		assert.Equal(t, EventKindActivity, evs[0].Kind)
+		assert.Equal(t, EventKindSession, evs[0].Kind)
+		assert.Equal(t, StatusInfo, evs[0].Status)
 		assert.Equal(t, want, evs[0].Title, "provider %q", provider)
 		assert.Equal(t, "s-1", evs[0].ProviderSessionID)
 	}

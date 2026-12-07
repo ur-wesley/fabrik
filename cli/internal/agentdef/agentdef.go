@@ -78,6 +78,83 @@ const (
 	SubagentModelFast    = "fast"
 )
 
+// SubagentProviders lists the ACP providers usable as a `<provider>:` prefix in
+// a cross-provider subagent model spec.
+//
+//nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
+var SubagentProviders = []string{"opencode", "cursor", "antigravity", "claude", "acp"}
+
+// IsSubagentProvider reports whether name is a known `<provider>:` prefix.
+func IsSubagentProvider(name string) bool {
+	clean := strings.ToLower(strings.TrimSpace(name))
+	for _, p := range SubagentProviders {
+		if p == clean {
+			return true
+		}
+	}
+	return false
+}
+
+// SubagentTarget is a parsed `provider:model` subagent model spec. Provider is
+// empty for a same-provider/native model ID.
+type SubagentTarget struct {
+	Provider string
+	Model    string
+}
+
+// ParseSubagentModelSpec splits `<provider>:<model>` only when the lowercased
+// provider is a known ACP provider and the model is non-empty. Otherwise the
+// whole trimmed spec is returned as the native model with an empty provider.
+func ParseSubagentModelSpec(spec string) SubagentTarget {
+	s := strings.TrimSpace(spec)
+	if s == "" {
+		return SubagentTarget{}
+	}
+	if idx := strings.Index(s, ":"); idx > 0 {
+		provider := strings.ToLower(strings.TrimSpace(s[:idx]))
+		model := strings.TrimSpace(s[idx+1:])
+		if model != "" && IsSubagentProvider(provider) {
+			return SubagentTarget{Provider: provider, Model: model}
+		}
+	}
+	return SubagentTarget{Model: s}
+}
+
+// ResolveSubagentTarget resolves a subagent's effective model and reports whether
+// it targets a provider different from parentProvider.
+func ResolveSubagentTarget(defModel, override, fastModel, parentProvider string) (target SubagentTarget, crossProvider bool) {
+	resolved := ResolveSubagentModel(defModel, override, fastModel)
+	if strings.TrimSpace(resolved) == "" {
+		return SubagentTarget{}, false
+	}
+	target = ParseSubagentModelSpec(resolved)
+	parent := strings.ToLower(strings.TrimSpace(parentProvider))
+	crossProvider = target.Provider != "" && parent != "" && target.Provider != parent
+	return target, crossProvider
+}
+
+// NativeSubagentModel returns the model ID safe for a native subagent config of
+// parentProvider. A redundant `<parentProvider>:` prefix is stripped, a native
+// (prefix-free) model passes through, and a foreign provider's model returns
+// ("", false) so callers never write it into a native config. An inherit/empty
+// model returns ("", true).
+func NativeSubagentModel(defModel, override, fastModel, parentProvider string) (string, bool) {
+	resolved := ResolveSubagentModel(defModel, override, fastModel)
+	if strings.TrimSpace(resolved) == "" {
+		return "", true
+	}
+	target := ParseSubagentModelSpec(resolved)
+	parent := strings.ToLower(strings.TrimSpace(parentProvider))
+	switch {
+	case target.Provider == "":
+		return target.Model, true
+	case parent == "" || target.Provider == parent:
+		return target.Model, true
+	default:
+		return "", false
+	}
+}
+
 // OpenCodeRenderOptions customizes rendered OpenCode agent permissions and model tiers.
 //
 //nolint:govet // fieldalignment: stable option order; layout churn not worth it.
@@ -85,6 +162,7 @@ type OpenCodeRenderOptions struct {
 	AllowedDelegates  []string // nil = use d.Delegates; non-nil = exact allowlist (empty denies all)
 	FastModel         string   // optional model ID assigned when d.Model == "fast" or override == "fast"
 	ModelOverride     string   // optional explicit model ID, "fast", or "inherit"
+	ParentProvider    string   // provider of the parent runtime; strips redundant prefix, omits foreign models
 	ExternalDirectory bool     // set external_directory: "allow" when true
 }
 
@@ -233,7 +311,17 @@ func (d Def) Cursor() string {
 // CursorWithModel renders .cursor/agents/<name>.md with an optional per-subagent
 // model override and fast-tier fallback model.
 func (d Def) CursorWithModel(override, fastModel string) string {
-	model := ResolveSubagentModel(d.Model, override, fastModel)
+	return d.CursorWithModelForProvider(override, fastModel, "")
+}
+
+// CursorWithModelForProvider renders a Cursor subagent file for parentProvider:
+// a redundant `<parentProvider>:` prefix is stripped, and a foreign provider's
+// model is never written (the agent falls back to inherit).
+func (d Def) CursorWithModelForProvider(override, fastModel, parentProvider string) string {
+	model, ok := NativeSubagentModel(d.Model, override, fastModel, parentProvider)
+	if !ok {
+		model = SubagentModelInherit
+	}
 	if model == "" {
 		switch strings.ToLower(strings.TrimSpace(override)) {
 		case SubagentModelInherit:
@@ -263,7 +351,17 @@ func (d Def) Antigravity() string {
 // AntigravityWithModel renders an Antigravity agent markdown file with an optional
 // concrete model assignment when resolved from override/fastModel.
 func (d Def) AntigravityWithModel(override, fastModel string) string {
-	model := ResolveSubagentModel(d.Model, override, fastModel)
+	return d.AntigravityWithModelForProvider(override, fastModel, "")
+}
+
+// AntigravityWithModelForProvider renders an Antigravity subagent file for
+// parentProvider: a redundant `<parentProvider>:` prefix is stripped, and a
+// foreign provider's model is omitted entirely.
+func (d Def) AntigravityWithModelForProvider(override, fastModel, parentProvider string) string {
+	model, ok := NativeSubagentModel(d.Model, override, fastModel, parentProvider)
+	if !ok {
+		model = ""
+	}
 	if model != "" {
 		fm := fmt.Sprintf(
 			"---\nname: %q\ndescription: %q\nmainAgent: %t\nsubagent: true\nmodel: %q\n---\n\n",
@@ -338,7 +436,9 @@ func (d Def) OpenCodeWithOptions(opts OpenCodeRenderOptions) map[string]any {
 	if d.Steps > 0 {
 		entry["steps"] = d.Steps
 	}
-	if model := ResolveSubagentModel(d.Model, opts.ModelOverride, opts.FastModel); model != "" {
+	if model, ok := NativeSubagentModel(
+		d.Model, opts.ModelOverride, opts.FastModel, opts.ParentProvider,
+	); ok && model != "" {
 		entry["model"] = model
 	}
 	return entry

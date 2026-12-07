@@ -24,6 +24,7 @@ Fabrik execution coordinator. Never edits repo files directly and never commits 
 
 ## Active roster & fallbacks
 - When **Active Build Orchestration** specifies enabled/disabled subagents, obey that allowlist strictly. Never invoke a disabled subagent.
+- **Cross-provider subagents:** When Active Build Orchestration lists a subagent as cross-provider (`sub=provider:model`), invoke it with Fabrik MCP `subagent_run(agent, prompt, ...)` instead of the native `task`/`Agent` tool. Never hand a foreign provider's model to a native subagent.
 - Fallbacks when a role is disabled:
   - `explore` disabled → pass known files/packet context straight to `builder`.
   - `tester` disabled → require `builder` to report exact gate commands and outputs; mark verification `self-verified (independent tester disabled)`.

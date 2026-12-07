@@ -16,8 +16,10 @@ import (
 var DefaultAntigravityModels = finalizeCLIReasoning([]ModelInfo{
 	{ID: "gemini-4-hydrogen-high", Label: "Gemini 4 Hydrogen (High)"},
 	{ID: "gemini-4-hydrogen-medium", Label: "Gemini 4 Hydrogen (Medium)"},
-	{ID: "gemini-3.8-flash-high", Label: "Gemini 3.8 Flash (High)"},
-	{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6 (Thinking)"},
+	{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+	{ID: "gemini-4-carbon-high", Label: "Gemini 4 Carbon (High)"},
+	{ID: "claude-opus-5-5-high", Label: "Claude Opus 5.5 (High)"},
+	{ID: "claude-sonnet-5-5-high", Label: "Claude Sonnet 5.5 (High)"},
 })
 
 // AntigravityAdapter is an ACPProvider that shells out to the agy CLI.
@@ -236,6 +238,11 @@ func (a *AntigravityAdapter) emitAntigravityEvent(p antigravityStreamParams, ev 
 	// even for events filtered out below.
 	resetIdleFunc(idleReset)
 	if !p.enabled && ev.Kind == EventKindThinking {
+		return nil
+	}
+	// With thinking visible, the thinking text is the row. The stand-in
+	// "Thinking..." activity row only exists for the hidden case.
+	if p.enabled && isAntigravityThinkingRow(ev) {
 		return nil
 	}
 	select {

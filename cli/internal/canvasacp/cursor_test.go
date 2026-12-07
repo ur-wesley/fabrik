@@ -193,20 +193,41 @@ func TestCursorPromptScopesBoard(t *testing.T) {
 }
 
 func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
-	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("canvas", "full"))
-	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("dispatch", ""))
-	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("canvas", "ask"))
-	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("canvas", "read-only"))
-	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("architect", "full"))
-	assert.Equal(t, []string{"--mode", "plan"}, cursorAccessFlags("plan", "full"))
-	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("discuss", "full"))
-	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("discuss", "ask"))
-	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("discuss", "read-only"))
-	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("explore", "full"))
-	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("canvas", "auto"))
-	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("discuss", " AUTO "))
-	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("architect", "auto"))
-	assert.Equal(t, []string{"--mode", "ask"}, cursorAccessFlags("explore", "auto"))
+	// Non-coding tiers pair --mode with --auto-review: --mode ask/plan alone
+	// makes cursor-agent reject every MCP call even with --approve-mcps.
+	askMode := []string{"--auto-review", "--mode", "ask"}
+	// ToolPolicyNonCode agents (general, canvas, discuss, architect, dispatch)
+	// always ask: only code-capable agents reach --force.
+	assert.Equal(t, askMode, cursorAccessFlags("canvas", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("dispatch", ""))
+	assert.Equal(t, askMode, cursorAccessFlags("canvas", "ask"))
+	assert.Equal(t, askMode, cursorAccessFlags("canvas", "read-only"))
+	assert.Equal(t, askMode, cursorAccessFlags("architect", "full"))
+	assert.Equal(t, []string{"--auto-review", "--mode", "plan"}, cursorAccessFlags("plan", "full"))
+	assert.Equal(t, []string{"--auto-review", "--mode", "plan"}, cursorAccessFlags("plan", "read-only"))
+	assert.Equal(t, askMode, cursorAccessFlags("discuss", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("discuss", "ask"))
+	assert.Equal(t, askMode, cursorAccessFlags("discuss", "read-only"))
+	assert.Equal(t, askMode, cursorAccessFlags("explore", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("reviewer", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("researcher", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("canvas", "auto"))
+	assert.Equal(t, askMode, cursorAccessFlags("discuss", " AUTO "))
+	assert.Equal(t, askMode, cursorAccessFlags("architect", "auto"))
+	assert.Equal(t, askMode, cursorAccessFlags("explore", "auto"))
+	// Verify-only agents approve MCP/shell without the --force escape hatch.
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("queue-verify", "full"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("queue-verify", "auto"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("tester", "full"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("verify", "full"))
+	assert.Equal(t, askMode, cursorAccessFlags("queue-verify", "read-only"))
+	// Code-capable agents keep the access-mode behavior.
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("build", "full"))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("builder", ""))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("build", "ask"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("build", "auto"))
+	// read-only code-capable agents are pinned to ask mode, not just auto-review.
+	assert.Equal(t, askMode, cursorAccessFlags("build", "read-only"))
 
 	canvasTestHome(t)
 	ctx := context.Background()
@@ -216,7 +237,7 @@ func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
 		Provider:          ProviderCursor,
 		BoardID:           "board-1",
 		Model:             "auto",
-		Agent:             "agent",
+		Agent:             "build",
 		AccessMode:        "full",
 		RepoPath:          repo,
 		ProviderSessionID: "cursor-chat-99",
@@ -249,6 +270,35 @@ func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
 	assert.Equal(t, "done", got[0].Reply)
 	require.Len(t, r.dirs, 1)
 	assert.Equal(t, repo, r.dirs[0], "Cursor Send must use handle.RepoPath as working directory")
+}
+
+func TestCursorRunArgsNeverForceNonCodingAgents(t *testing.T) {
+	// queue-verify used to fall through to --force --sandbox disabled, which
+	// let a verify-only agent edit files. Non-coding tiers must never see
+	// --force, and every MCP-enabled tier must pass --auto-review.
+	cases := []struct {
+		agent  string
+		access string
+		want   []string
+	}{
+		{"queue-verify", "full", []string{"--auto-review"}},
+		{"tester", "auto", []string{"--auto-review"}},
+		{"canvas", "full", []string{"--auto-review", "--mode", "ask"}},
+		{"plan", "full", []string{"--auto-review", "--mode", "plan"}},
+		{"build", "full", []string{"--force", "--sandbox", "disabled"}},
+	}
+	for _, tc := range cases {
+		h := SessionHandle{BoardID: "b", Model: "auto", Agent: tc.agent, AccessMode: tc.access}
+		args := cursorRunArgs(h, "hi", "/plug", "/ws")
+		for _, want := range tc.want {
+			assert.Contains(t, args, want, "agent %q access %q", tc.agent, tc.access)
+		}
+		if tc.agent != "build" {
+			assert.NotContains(t, args, "--force", "agent %q access %q", tc.agent, tc.access)
+			assert.NotContains(t, args, "--sandbox", "agent %q access %q", tc.agent, tc.access)
+			assert.Contains(t, args, "--auto-review", "agent %q access %q", tc.agent, tc.access)
+		}
+	}
 }
 
 func TestCursorRunArgsWithOptionsEffort(t *testing.T) {
@@ -498,8 +548,8 @@ func TestCursorSendLabelsSessionStartAsCursor(t *testing.T) {
 		got = append(got, ev)
 	}
 	require.NotEmpty(t, got)
-	assert.Equal(t, EventKindActivity, got[0].Kind)
-	assert.Equal(t, "start", got[0].Status)
+	assert.Equal(t, EventKindSession, got[0].Kind)
+	assert.Equal(t, StatusInfo, got[0].Status)
 	assert.Equal(t, "Cursor session", got[0].Title)
 	assert.Equal(t, "cur-1", got[0].ProviderSessionID)
 }

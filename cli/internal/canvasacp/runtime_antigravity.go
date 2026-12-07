@@ -25,7 +25,7 @@ func writeAntigravityCanvasRuntime(dir, repoPath string, profile RuntimeProfile)
 	if err := syncRuntimeSkills(filepath.Join(agentsRoot, "skills"), profile, true); err != nil {
 		return err
 	}
-	for _, spec := range openCodeCanvasAgentSpecs("default", profile) {
+	for _, spec := range openCodeCanvasAgentSpecs("default", ProviderAntigravity, profile) {
 		body, err := tmpl.Read(spec.template)
 		if err != nil {
 			return err
@@ -40,10 +40,10 @@ func writeAntigravityCanvasRuntime(dir, repoPath string, profile RuntimeProfile)
 }
 
 func writeAntigravityBuildAgents(agentsDir string, profile RuntimeProfile) error {
-	return writeBuildAgents(agentsDir, profile, agentRenderer{
+	return writeBuildAgents(agentsDir, ProviderAntigravity, profile, agentRenderer{
 		primary: func(d agentdef.Def) string { return d.Antigravity() },
-		sub: func(d agentdef.Def, model, fast string) string {
-			return d.AntigravityWithModel(model, fast)
+		sub: func(d agentdef.Def, model, fast, parentProvider string) string {
+			return d.AntigravityWithModelForProvider(model, fast, parentProvider)
 		},
 	})
 }

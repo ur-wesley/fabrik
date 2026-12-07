@@ -22,12 +22,13 @@ var DefaultFakeModels = []ModelInfo{
 // handle IDs; Send streams a fixed script (reply echo + create patch +
 // link patch); Cancel marks the session so later Sends fail.
 type FakeProvider struct {
-	sessions  map[string]SessionHandle
-	cancelled map[string]bool
-	name      Provider
-	models    []ModelInfo
-	nextID    int
-	mu        sync.Mutex
+	sessions    map[string]SessionHandle
+	cancelled   map[string]bool
+	supplements map[string][]string
+	name        Provider
+	models      []ModelInfo
+	nextID      int
+	mu          sync.Mutex
 }
 
 // NewFakeProvider builds a FakeProvider reporting name (default
@@ -41,10 +42,11 @@ func NewFakeProvider(name Provider, models ...ModelInfo) *FakeProvider {
 		models = append([]ModelInfo(nil), DefaultFakeModels...)
 	}
 	return &FakeProvider{
-		name:      name,
-		models:    append([]ModelInfo(nil), models...),
-		sessions:  make(map[string]SessionHandle),
-		cancelled: make(map[string]bool),
+		name:        name,
+		models:      append([]ModelInfo(nil), models...),
+		sessions:    make(map[string]SessionHandle),
+		cancelled:   make(map[string]bool),
+		supplements: make(map[string][]string),
 	}
 }
 
@@ -171,6 +173,30 @@ func (f *FakeProvider) Cancel(handle SessionHandle) error {
 	}
 	f.cancelled[handle.ID] = true
 	return nil
+}
+
+// InjectSupplement records a mid-run supplement for tests.
+func (f *FakeProvider) InjectSupplement(ctx context.Context, handle SessionHandle, text string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return fmt.Errorf("fabrik: supplement text is required")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.sessions[handle.ID]; !ok {
+		return fmt.Errorf("fabrik: unknown session %q", handle.ID)
+	}
+	f.supplements[handle.ID] = append(f.supplements[handle.ID], text)
+	return nil
+}
+
+// Supplements returns recorded supplements for a session.
+func (f *FakeProvider) Supplements(id string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.supplements[id]...)
 }
 
 // Compile-time check: FakeProvider implements ACPProvider.

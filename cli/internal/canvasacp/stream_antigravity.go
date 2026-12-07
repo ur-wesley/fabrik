@@ -3,38 +3,74 @@ package canvasacp
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
 type antigravityToolInfo struct {
-	Name       string          `json:"name"`
-	Error      string          `json:"error"`
+	Name string `json:"name"`
+	// Error is raw because agy 1.5.25 sends an object here
+	// ({"type":"TOOL_ERROR","message":"..."}) where older builds sent a string.
+	// Decoding it into a string drops the whole step update.
+	Error      json.RawMessage `json:"error"`
 	Parameters json.RawMessage `json:"parameters"`
 	Output     json.RawMessage `json:"output"`
 }
 
 type antigravityStepUpdate struct {
-	ToolInfo        *antigravityToolInfo `json:"tool_info"`
-	ConversationID  string               `json:"conversation_id"`
-	State           string               `json:"state"`
-	StepType        string               `json:"step_type"`
-	TextDelta       string               `json:"text_delta"`
-	ThinkingDelta   string               `json:"thinking_delta"`
-	ThoughtDelta    string               `json:"thought_delta"`
-	ToolName        string               `json:"tool_name"`
-	Error           string               `json:"error"`
-	Usage           json.RawMessage      `json:"usage"`
-	StepIndex       int                  `json:"step_index"`
-	DurationSeconds float64              `json:"duration_seconds"`
+	ToolInfo       *antigravityToolInfo `json:"tool_info"`
+	ConversationID string               `json:"conversation_id"`
+	State          string               `json:"state"`
+	StepType       string               `json:"step_type"`
+	TextDelta      string               `json:"text_delta"`
+	ThinkingDelta  string               `json:"thinking_delta"`
+	ThoughtDelta   string               `json:"thought_delta"`
+	ToolName       string               `json:"tool_name"`
+	Error          string               `json:"error"`
+	Usage          json.RawMessage      `json:"usage"`
+	// StepIndex is a pointer so a missing index is distinguishable from step 0.
+	StepIndex       *int    `json:"step_index"`
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+// antigravityThinkingSuffix separates the hidden-thinking activity row from the
+// step row it belongs to, so both can share a step's identity without colliding.
+const (
+	antigravityThinkingSuffix = ":thinking"
+	antigravityThinkingTitle  = "Thinking..."
+	antigravityNoIndexPrefix  = "agy-step-"
+)
+
+// isAntigravityThinkingRow reports whether ev is the running/finish row that
+// stands in for hidden thinking. The runtime shows it only while thinking is hidden.
+func isAntigravityThinkingRow(ev PatchEvent) bool {
+	return ev.Kind == EventKindActivity && strings.HasSuffix(ev.TaskID, antigravityThinkingSuffix)
+}
+
+func antigravityTerminal(state string) bool {
+	switch state {
+	case "DONE", "COMPLETED", "ERROR", "FAILED":
+		return true
+	default:
+		return false
+	}
+}
+
+// antigravityDeniedAction is one action agy refused to run because of the
+// --settings deny list (soft-denied MCP tools and commands).
+type antigravityDeniedAction struct {
+	Action      string `json:"action"`
+	DisplayName string `json:"display_name"`
 }
 
 type antigravityResult struct {
-	ConversationID  string          `json:"conversation_id"`
-	Status          string          `json:"status"`
-	Response        string          `json:"response"`
-	Error           string          `json:"error"`
-	Usage           json.RawMessage `json:"usage"`
-	DurationSeconds float64         `json:"duration_seconds"`
+	ConversationID  string                    `json:"conversation_id"`
+	Status          string                    `json:"status"`
+	Response        string                    `json:"response"`
+	Error           string                    `json:"error"`
+	DeniedActions   []antigravityDeniedAction `json:"denied_actions"`
+	Usage           json.RawMessage           `json:"usage"`
+	DurationSeconds float64                   `json:"duration_seconds"`
 }
 
 type antigravityStreamLine struct {
@@ -80,8 +116,8 @@ func (d *LineDecoder) decodeAntigravityStreamLine(raw []byte) []PatchEvent {
 			return nil
 		}
 		return []PatchEvent{withSession(PatchEvent{
-			Kind:   EventKindActivity,
-			Status: "start",
+			Kind:   EventKindSession,
+			Status: StatusInfo,
 			Title:  "Antigravity session",
 		})}
 	case "step_update":
@@ -139,21 +175,18 @@ func (d *LineDecoder) decodeAntigravityStepUpdate(
 ) []PatchEvent {
 	stepType := strings.ToLower(strings.TrimSpace(su.StepType))
 	state := strings.ToUpper(strings.TrimSpace(su.State))
-	taskID := fmt.Sprintf("step-%d", su.StepIndex)
+	taskID, orphan := d.antigravityTaskID(su, stepType, state)
 
 	switch stepType {
 	case "thinking", "reasoning":
 		detail := firstNonEmpty(su.ThinkingDelta, su.ThoughtDelta, su.TextDelta)
-		if detail == "" {
+		if detail == "" && !antigravityTerminal(state) {
 			return nil
 		}
-		return []PatchEvent{withSession(PatchEvent{Kind: EventKindThinking, Detail: detail})}
+		return d.antigravityThinkingEvents(taskID, detail, state, withSession)
 
 	case "agent_response":
-		var out []PatchEvent
-		if think := firstNonEmpty(su.ThinkingDelta, su.ThoughtDelta); think != "" {
-			out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: think}))
-		}
+		out := d.antigravityThinkingEvents(taskID, firstNonEmpty(su.ThinkingDelta, su.ThoughtDelta), state, withSession)
 		if su.TextDelta != "" {
 			d.sawAntigravityText = true
 			for _, ev := range textOrNestedPatches(su.TextDelta) {
@@ -172,11 +205,183 @@ func (d *LineDecoder) decodeAntigravityStepUpdate(
 		return out
 
 	case "tool":
-		return decodeAntigravityToolStep(su.ToolName, su.ToolInfo, state, taskID, su.DurationSeconds, su.Error, withSession)
+		events := decodeAntigravityToolStep(su.ToolName, su.ToolInfo, state, taskID, su.DurationSeconds, su.Error, withSession)
+		if orphan {
+			return append(antigravityOrphanStart(su, stepType, taskID, withSession), events...)
+		}
+		return events
 
 	default:
+		events := decodeAntigravityGenericStep(su, stepType, taskID, state, withSession)
+		if orphan {
+			return append(antigravityOrphanStart(su, stepType, taskID, withSession), events...)
+		}
+		return events
+	}
+}
+
+// antigravityTaskID returns the stable identity of a step. A step carrying
+// step_index keys on it. Without an index, ACTIVE and terminal updates of the
+// same step (same type and tool name) are matched through antigravityOpenSteps,
+// and a fresh unique id is minted otherwise. It never falls back to a shared id.
+// orphan reports a terminal update with no open entry for its key, so no start
+// was emitted for it; the caller must emit one under the returned id first.
+func (d *LineDecoder) antigravityTaskID(su *antigravityStepUpdate, stepType, state string) (id string, orphan bool) {
+	if su.StepIndex != nil {
+		return fmt.Sprintf("step-%d", *su.StepIndex), false
+	}
+	name := strings.ToLower(strings.TrimSpace(su.ToolName))
+	if name == "" && su.ToolInfo != nil {
+		name = strings.ToLower(strings.TrimSpace(su.ToolInfo.Name))
+	}
+	key := stepType + "|" + name
+	if openID, ok := d.antigravityOpenSteps[key]; ok {
+		if antigravityTerminal(state) {
+			delete(d.antigravityOpenSteps, key)
+		}
+		return openID, false
+	}
+	d.antigravityNextTask++
+	id = fmt.Sprintf("%s%d", antigravityNoIndexPrefix, d.antigravityNextTask)
+	if antigravityTerminal(state) {
+		return id, true
+	}
+	if d.antigravityOpenSteps == nil {
+		d.antigravityOpenSteps = make(map[string]string)
+	}
+	d.antigravityOpenSteps[key] = id
+	return id, false
+}
+
+// antigravityOrphanStart builds the start row for a terminal update that arrived
+// with no open entry. It replays the update as ACTIVE and keeps only start-kind
+// events, so the start and the terminal share one TaskID and no terminal is
+// emitted alone. Todos and focus events stay with the terminal decode, which
+// already emits them, so they are not duplicated here.
+func antigravityOrphanStart(
+	su *antigravityStepUpdate, stepType, taskID string, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	var replay []PatchEvent
+	if stepType == "tool" {
+		replay = decodeAntigravityToolStep(su.ToolName, su.ToolInfo, "ACTIVE", taskID, 0, "", withSession)
+	} else {
+		active := *su
+		active.Error = ""
+		replay = decodeAntigravityGenericStep(&active, stepType, taskID, "ACTIVE", withSession)
+	}
+	var starts []PatchEvent
+	for _, ev := range replay {
+		if ev.Kind == EventKindToolStart || (ev.Kind == EventKindActivity && ev.Status == "start") {
+			starts = append(starts, ev)
+		}
+	}
+	return starts
+}
+
+// antigravityThinkingEvents emits thinking detail and keeps a "Thinking..."
+// activity row open for the step. The row closes when the step reaches a
+// terminal state. The runtime shows it only while thinking is hidden.
+func (d *LineDecoder) antigravityThinkingEvents(
+	taskID, detail, state string, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	rowTask := taskID + antigravityThinkingSuffix
+	var out []PatchEvent
+	if detail != "" {
+		if d.antigravityThinking == nil {
+			d.antigravityThinking = make(map[string]bool)
+		}
+		if !d.antigravityThinking[rowTask] {
+			d.antigravityThinking[rowTask] = true
+			out = append(out, withSession(PatchEvent{
+				Kind: EventKindActivity, Status: "start", Title: antigravityThinkingTitle, TaskID: rowTask,
+			}))
+		}
+		out = append(out, withSession(PatchEvent{Kind: EventKindThinking, Detail: detail, TaskID: taskID}))
+	}
+	if antigravityTerminal(state) && d.antigravityThinking[rowTask] {
+		delete(d.antigravityThinking, rowTask)
+		out = append(out, withSession(PatchEvent{
+			Kind: EventKindActivity, Status: "finish", Title: antigravityThinkingTitle, TaskID: rowTask,
+		}))
+	}
+	return out
+}
+
+// closeAntigravityThinking finishes every thinking row still open, in task-id
+// order so output is deterministic. Called when the run result arrives.
+func (d *LineDecoder) closeAntigravityThinking(withSession func(PatchEvent) PatchEvent) []PatchEvent {
+	if len(d.antigravityThinking) == 0 {
 		return nil
 	}
+	rows := make([]string, 0, len(d.antigravityThinking))
+	for rowTask := range d.antigravityThinking {
+		rows = append(rows, rowTask)
+	}
+	sort.Strings(rows)
+	out := make([]PatchEvent, 0, len(rows))
+	for _, rowTask := range rows {
+		out = append(out, withSession(PatchEvent{
+			Kind: EventKindActivity, Status: "finish", Title: antigravityThinkingTitle, TaskID: rowTask,
+		}))
+	}
+	d.antigravityThinking = nil
+	return out
+}
+
+// decodeAntigravityGenericStep surfaces a step type this decoder does not model
+// as a generic activity row, so the user still sees progress. Empty steps are dropped.
+func decodeAntigravityGenericStep(
+	su *antigravityStepUpdate, stepType, taskID, state string, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	if stepType == "" && su.ToolInfo == nil && su.ToolName == "" && su.TextDelta == "" && su.Error == "" {
+		return nil
+	}
+	// agy emits empty error_message steps around every turn; they carry no signal.
+	if stepType == "error_message" && strings.TrimSpace(su.Error) == "" && strings.TrimSpace(su.TextDelta) == "" {
+		return nil
+	}
+	title := strings.ReplaceAll(stepType, "_", " ")
+	if title == "" {
+		title = "step"
+	}
+	status := "start"
+	switch state {
+	case "DONE", "COMPLETED":
+		status = "finish"
+	case "ERROR", "FAILED":
+		status = "failed"
+	}
+	return []PatchEvent{withSession(PatchEvent{
+		Kind:   EventKindActivity,
+		Status: status,
+		Title:  title,
+		TaskID: taskID,
+		Detail: truncateRunes(strings.TrimSpace(su.Error), 1400),
+	})}
+}
+
+// decodeAntigravityToolError renders tool_info.error, which is an object in agy
+// 1.5.25 ({"type":"TOOL_ERROR","message":"..."}) and a plain string in older builds.
+func decodeAntigravityToolError(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+		Detail  string `json:"detail"`
+		Type    string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		if msg := firstNonEmpty(obj.Message, obj.Error, obj.Detail, obj.Type); strings.TrimSpace(msg) != "" {
+			return strings.TrimSpace(msg)
+		}
+	}
+	return strings.TrimSpace(rawToDisplayString(raw))
 }
 
 func decodeAntigravityToolStep(
@@ -196,10 +401,11 @@ func decodeAntigravityToolStep(
 		}
 		paramsRaw = info.Parameters
 		outputRaw = info.Output
-		infoErr = strings.TrimSpace(info.Error)
+		infoErr = decodeAntigravityToolError(info.Error)
 	}
 	if rawName == "" {
-		return nil
+		// The step still has an identity, so keep its row under a generic label.
+		rawName = "tool"
 	}
 	inputMap := parseInputMap(paramsRaw)
 	tool := strings.ToLower(rawName)
@@ -345,14 +551,16 @@ func (d *LineDecoder) decodeAntigravityResult(
 	res *antigravityResult, withSession func(PatchEvent) PatchEvent,
 ) []PatchEvent {
 	status := strings.ToUpper(strings.TrimSpace(res.Status))
+	// The run is over: no thinking row may stay open past this point.
+	closes := d.closeAntigravityThinking(withSession)
 	if status == "ERROR" || strings.TrimSpace(res.Error) != "" {
 		detail := firstNonEmpty(res.Error, res.Response, "agent run failed")
-		out := []PatchEvent{withSession(PatchEvent{
+		out := append(closes, withSession(PatchEvent{
 			Kind:   EventKindError,
 			Status: "error",
 			Title:  "Agent error",
 			Detail: detail,
-		})}
+		}))
 		if len(res.Usage) > 0 {
 			if ev, ok := antigravityUsageFinishEvent(res.Usage, "", withSession); ok {
 				out = append(out, ev)
@@ -360,7 +568,7 @@ func (d *LineDecoder) decodeAntigravityResult(
 		}
 		return out
 	}
-	var out []PatchEvent
+	out := closes
 	if !d.sawAntigravityText {
 		resp := strings.TrimSpace(res.Response)
 		if resp != "" {
@@ -378,7 +586,36 @@ func (d *LineDecoder) decodeAntigravityResult(
 			out = append(out, ev)
 		}
 	}
+	// A clean status with no answer text means the turn was aborted, usually by
+	// a soft-denied tool. Surface the denials so the user sees why nothing came back.
+	if status != "ERROR" && strings.TrimSpace(res.Error) == "" && !d.sawAntigravityText &&
+		strings.TrimSpace(res.Response) == "" && len(res.DeniedActions) > 0 {
+		out = append(out, withSession(antigravityDeniedActionsEvent(res.DeniedActions)))
+	}
 	return out
+}
+
+// antigravityDeniedActionsEvent reports the actions agy refused to run so an
+// otherwise silent turn still explains itself.
+func antigravityDeniedActionsEvent(denied []antigravityDeniedAction) PatchEvent {
+	names := make([]string, 0, len(denied))
+	for _, d := range denied {
+		name := firstNonEmpty(strings.TrimSpace(d.DisplayName), strings.TrimSpace(d.Action))
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+	}
+	detail := "Denied actions: " + strings.Join(names, ", ")
+	if len(names) == 0 {
+		detail = "Denied actions: the agent's tool calls were blocked"
+	}
+	return PatchEvent{
+		Kind:   EventKindError,
+		Status: "error",
+		Title:  "Agent error",
+		Detail: truncateRunes(detail, 1400),
+	}
 }
 
 func antigravityUsageFinishEvent(

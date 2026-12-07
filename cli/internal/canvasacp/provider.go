@@ -86,6 +86,8 @@ type SessionHandle struct {
 	MCPOverrides        map[string]bool    `json:"mcp_overrides,omitempty"`
 	ID                  string             `json:"id"`
 	Provider            Provider           `json:"provider"`
+	ParentProvider      string             `json:"parent_provider,omitempty"`
+	ParentAgent         string             `json:"parent_agent,omitempty"`
 	BoardID             string             `json:"board_id"`
 	Model               string             `json:"model"`
 	ScopeContext        string             `json:"scope_context,omitempty"`
@@ -94,6 +96,10 @@ type SessionHandle struct {
 	ThinkingLevel       string             `json:"thinking_level,omitempty"`
 	Agent               string             `json:"agent,omitempty"`
 	AccessMode          string             `json:"access_mode,omitempty"`
+	HostToken           string             `json:"host_token,omitempty"`
+	HostSessionID       string             `json:"host_session_id,omitempty"`
+	HostTurnID          string             `json:"host_turn_id,omitempty"`
+	HostBoardID         string             `json:"host_board_id,omitempty"`
 	FastModel           string             `json:"fast_model,omitempty"`
 	Scope               []string           `json:"scope,omitempty"`
 	AllowedSubagents    []string           `json:"allowed_subagents,omitempty"`
@@ -101,6 +107,7 @@ type SessionHandle struct {
 	DisabledSkills      []string           `json:"disabled_skills,omitempty"`
 	MCPServers          []RuntimeMCPServer `json:"-"`
 	MaxRetries          int                `json:"max_retries,omitempty"`
+	SubagentDepth       int                `json:"subagent_depth,omitempty"`
 	HasAllowedSubagents bool               `json:"-"`
 }
 
@@ -151,14 +158,69 @@ const (
 	EventKindTodos            = "todos"
 	EventKindFocus            = "focus"
 	EventKindCompaction       = "compaction"
+	// EventKindSession marks the start of a provider session (Title + ProviderSessionID, Status "info").
+	// It is emitted live but never persisted to the activity feed.
+	EventKindSession = "session"
 )
+
+// Canonical event statuses. These are the only values a consumer should need to
+// interpret; the wire values emitted today are mapped onto them by NormalizeStatus.
+const (
+	StatusPending   = "pending"
+	StatusRunning   = "running"
+	StatusCompleted = "completed"
+	StatusFailed    = "failed"
+	StatusCancelled = "cancelled"
+	StatusInfo      = "info"
+)
+
+// NormalizeStatus maps a legacy or provider-specific status string emitted on a
+// PatchEvent of the given kind onto the canonical status set. Unknown values
+// fall back to StatusInfo. Error events are always StatusFailed. Empty status is
+// derived from the kind: tool_start is running, tool_end is completed.
+//
+// Legacy mapping (wire value -> canonical):
+//
+//	start, running, in_progress, progress -> running
+//	finish, done, completed, compacted    -> completed
+//	error, failed                         -> failed
+//	cancelled, canceled                   -> cancelled
+//	pending                               -> pending
+//	updated, info                         -> info
+func NormalizeStatus(kind, status string) string {
+	if kind == EventKindError {
+		return StatusFailed
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "":
+		switch kind {
+		case EventKindToolStart:
+			return StatusRunning
+		case EventKindToolEnd:
+			return StatusCompleted
+		}
+		return StatusInfo
+	case "start", "running", "in_progress", "progress":
+		return StatusRunning
+	case "finish", "done", "completed", "compacted":
+		return StatusCompleted
+	case "error", "failed", "failure":
+		return StatusFailed
+	case "cancelled", "canceled":
+		return StatusCancelled
+	case "pending":
+		return StatusPending
+	default: // "updated", "info", and anything unrecognized
+		return StatusInfo
+	}
+}
 
 //nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var patchEventKinds = EventKindText + "|" + EventKindThinking + "|" + EventKindToolStart + "|" +
 	EventKindToolEnd + "|" + EventKindActivity + "|" + EventKindConfirm + "|" +
 	EventKindQuestion + "|" + EventKindPermission + "|" +
 	EventKindBoardDirty + "|" + EventKindPatch + "|" + EventKindSuggestedActions + "|" + EventKindError + "|" +
-	EventKindTodos + "|" + EventKindFocus + "|" + EventKindCompaction
+	EventKindTodos + "|" + EventKindFocus + "|" + EventKindCompaction + "|" + EventKindSession
 
 // QuestionOption is one selectable choice in a QuestionField.
 type QuestionOption struct {
@@ -255,6 +317,8 @@ type PatchEvent struct {
 	DurationMS        int                `json:"duration_ms,omitempty"`
 	Confirm           bool               `json:"confirm,omitempty"`
 	BoardDirty        bool               `json:"board_dirty,omitempty"`
+	// TS is the event time in unix milliseconds. Stamped by the chat drain loop when zero.
+	TS int64 `json:"ts,omitempty"`
 }
 
 // ArtifactEvent describes a file artifact created or updated by a tool call.
@@ -331,7 +395,7 @@ func validActivityKind(kind string) bool {
 	case EventKindText, EventKindThinking, EventKindToolStart, EventKindToolEnd,
 		EventKindActivity, EventKindConfirm, EventKindQuestion, EventKindPermission,
 		EventKindBoardDirty, EventKindPatch, EventKindSuggestedActions, EventKindError,
-		EventKindTodos, EventKindFocus, EventKindCompaction:
+		EventKindTodos, EventKindFocus, EventKindCompaction, EventKindSession:
 		return true
 	default:
 		return false

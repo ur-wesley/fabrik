@@ -446,6 +446,7 @@ type openCodePromptRequest struct {
 	emit            func(PatchEvent) error
 	sessionID       string
 	text            string
+	agent           string
 	parts           []map[string]any
 	thinkingEnabled bool
 }
@@ -499,6 +500,9 @@ func (c *openCodeServerClient) consumePromptStream(
 	payload := map[string]any{"text": p.text}
 	if len(p.parts) > 0 {
 		payload["parts"] = p.parts
+	}
+	if agent := strings.TrimSpace(p.agent); agent != "" {
+		payload["agent"] = agent
 	}
 	if err := c.doJSON(sseCtx, http.MethodPost, "/api/session/"+p.sessionID+"/prompt", payload, nil); err != nil {
 		return err

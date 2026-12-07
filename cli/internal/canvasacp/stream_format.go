@@ -104,12 +104,27 @@ func capitalizeTool(name string) string {
 }
 
 func isSubagentTool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "task", "agent", "subagent", "invoke_subagent", "spawn_agent", "call_agent":
+	switch normalizeSubagentToolName(name) {
+	case "task", "agent", "subagent", "invoke_subagent", "spawn_agent", "call_agent", "subagent_run":
 		return true
 	default:
 		return false
 	}
+}
+
+// normalizeSubagentToolName strips common MCP/provider prefixes so
+// mcp__fabrik__subagent_run, fabrik_subagent_run, and tools.fabrik.subagent_run
+// all normalize to subagent_run.
+func normalizeSubagentToolName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if i := strings.LastIndex(n, "__"); i >= 0 {
+		n = n[i+2:]
+	}
+	if i := strings.LastIndex(n, "."); i >= 0 {
+		n = n[i+1:]
+	}
+	n = strings.TrimPrefix(n, "fabrik_")
+	return strings.TrimSpace(n)
 }
 
 func getJSONString(m map[string]json.RawMessage, keys ...string) string {
@@ -202,6 +217,12 @@ func detectAgentFromInput(tool string, input map[string]json.RawMessage) string 
 		if v := getJSONString(input, "type"); strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)
 		}
+		if model := getJSONString(input, "model", "modelID", "model_id"); strings.TrimSpace(model) != "" {
+			if provider := getJSONString(input, "provider", "providerID", "provider_id"); strings.TrimSpace(provider) != "" {
+				return strings.TrimSpace(provider) + ":" + strings.TrimSpace(model)
+			}
+			return strings.TrimSpace(model)
+		}
 	}
 	return ""
 }
@@ -223,6 +244,12 @@ func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.Ra
 	prompt := getJSONString(input, "prompt", "task", "goal", "objective")
 
 	if isSubagentTool(tool) {
+		if model := getJSONString(input, "model", "modelID", "model_id"); strings.TrimSpace(model) != "" {
+			if provider := getJSONString(input, "provider", "providerID", "provider_id"); strings.TrimSpace(provider) != "" {
+				return truncateRunes(fmt.Sprintf("%s %s:%s", capitalizeTool(tool), provider, model), 120)
+			}
+			return truncateRunes(fmt.Sprintf("%s %s", capitalizeTool(tool), model), 120)
+		}
 		if first := firstNonEmpty(desc, prompt, command); first != "" {
 			return truncateRunes(first, 80)
 		}

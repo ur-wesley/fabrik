@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
@@ -36,6 +37,7 @@ var CanvasPrimaryAgents = []string{
 	"discuss",
 	"architect",
 	"dispatch",
+	"build",
 }
 
 // CanvasSubagents lists the specialized non-code subagents available in Canvas Chat.
@@ -52,7 +54,8 @@ var CanvasSubagents = []string{
 }
 
 // RuntimeProfile isolates a per-build subagent allowlist, fast model tier, per-subagent models,
-// and per-session skill/MCP enablement overrides.
+// and per-session skill/MCP enablement overrides plus parent-session context propagated to
+// the Fabrik MCP server.
 type RuntimeProfile struct {
 	SubagentModels      map[string]string
 	SkillBodies         map[string]string
@@ -63,7 +66,16 @@ type RuntimeProfile struct {
 	EnabledSkills       []string
 	DisabledSkills      []string
 	MCPServers          []RuntimeMCPServer
+	ParentProvider      string
+	ParentAgent         string
+	AccessMode          string
+	RepoPath            string
+	HostToken           string
+	SessionID           string
+	TurnID              string
+	BoardID             string
 	HasAllowedSubagents bool
+	SubagentDepth       int
 }
 
 func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
@@ -98,8 +110,25 @@ func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
 			}
 		}
 	}
+	parentProvider := strings.TrimSpace(h.ParentProvider)
+	if parentProvider == "" {
+		parentProvider = string(h.Provider)
+	}
+	parentAgent := strings.TrimSpace(h.ParentAgent)
+	if parentAgent == "" {
+		parentAgent = strings.TrimSpace(h.Agent)
+	}
 	return RuntimeProfile{
 		Agent:               strings.TrimSpace(h.Agent),
+		ParentProvider:      parentProvider,
+		ParentAgent:         parentAgent,
+		AccessMode:          strings.TrimSpace(h.AccessMode),
+		RepoPath:            strings.TrimSpace(h.RepoPath),
+		HostToken:           strings.TrimSpace(h.HostToken),
+		SessionID:           strings.TrimSpace(h.HostSessionID),
+		TurnID:              strings.TrimSpace(h.HostTurnID),
+		BoardID:             firstNonEmpty(strings.TrimSpace(h.HostBoardID), strings.TrimSpace(h.BoardID)),
+		SubagentDepth:       h.SubagentDepth,
 		AllowedSubagents:    append([]string(nil), h.AllowedSubagents...),
 		HasAllowedSubagents: h.HasAllowedSubagents,
 		FastModel:           strings.TrimSpace(h.FastModel),
@@ -170,6 +199,54 @@ func resolveAllowedBuildSubagents(profile RuntimeProfile) []string {
 		return normalizeProfileSubagents(profile.AllowedSubagents)
 	}
 	return append([]string(nil), agentdef.DefaultBuildSubagents...)
+}
+
+// splitBuildSubagents partitions subagent names into native (same provider) and
+// cross-provider targets for the given parent provider. Cross-provider subagents
+// must be invoked via Fabrik MCP subagent_run instead of a native task call.
+func splitBuildSubagents(profile RuntimeProfile, provider string, names []string) (native, cross []string) {
+	for _, s := range names {
+		defModel := ""
+		if d, err := agentdef.Load(s); err == nil {
+			defModel = d.Model
+		}
+		_, isCross := agentdef.ResolveSubagentTarget(
+			defModel, profile.SubagentModels[s], profile.FastModel, provider,
+		)
+		if isCross {
+			cross = append(cross, s)
+			continue
+		}
+		native = append(native, s)
+	}
+	return native, cross
+}
+
+func isCrossProviderSubagent(profile RuntimeProfile, provider, name string) bool {
+	defModel := ""
+	if d, err := agentdef.Load(name); err == nil {
+		defModel = d.Model
+	}
+	_, cross := agentdef.ResolveSubagentTarget(
+		defModel, profile.SubagentModels[name], profile.FastModel, provider,
+	)
+	return cross
+}
+
+// nativeBuildSubagentModel returns the bare model ID safe for a native subagent
+// config of provider (prefix stripped, foreign provider omitted).
+func nativeBuildSubagentModel(profile RuntimeProfile, provider, name string) string {
+	defModel := ""
+	if d, err := agentdef.Load(name); err == nil {
+		defModel = d.Model
+	}
+	target, cross := agentdef.ResolveSubagentTarget(
+		defModel, profile.SubagentModels[name], profile.FastModel, provider,
+	)
+	if cross {
+		return ""
+	}
+	return target.Model
 }
 
 func filterScoutSubagents(subagents []string) []string {
@@ -377,6 +454,10 @@ func fabrikMCPEntry(repoPath string) map[string]any {
 }
 
 func fabrikMCPEntryWithEnabled(repoPath string, enabled bool) map[string]any {
+	return fabrikMCPEntryWithProfile(repoPath, RuntimeProfile{}, enabled)
+}
+
+func fabrikMCPEntryWithProfile(repoPath string, profile RuntimeProfile, enabled bool) map[string]any {
 	bin := resolveFabrikMCPBin(repoPath)
 	mcpEnv := map[string]string{"FABRIK_MCP_TOOLS": "all", FabrikMCPAgentEnv: "1"}
 	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
@@ -385,11 +466,59 @@ func fabrikMCPEntryWithEnabled(repoPath string, enabled bool) map[string]any {
 	if st := trimproxy.DefaultManager.Status(); st.InEnabled {
 		mcpEnv["FABRIK_TRIM2_MODE"] = st.InMode
 	}
+	applyProfileMCPEnv(mcpEnv, repoPath, profile)
 	return map[string]any{
 		"type":        "local",
 		"command":     []string{bin, "mcp"},
 		"enabled":     enabled,
 		"environment": mcpEnv,
+	}
+}
+
+// applyProfileMCPEnv propagates the parent build-session context to the Fabrik
+// MCP server so cross-provider subagent_run calls inherit provider, allowlist,
+// model map, and depth. It also carries the host IPC session token
+// (FABRIK_HOST_TOKEN bound to FABRIK_SESSION_ID/FABRIK_TURN_ID/FABRIK_BOARD_ID)
+// so every provider backend (opencode, claude, cursor, antigravity) can reach
+// the live host through the same env contract.
+func applyProfileMCPEnv(env map[string]string, repoPath string, profile RuntimeProfile) {
+	if v := strings.TrimSpace(profile.ParentProvider); v != "" {
+		env["FABRIK_PARENT_PROVIDER"] = v
+	}
+	if v := strings.TrimSpace(profile.ParentAgent); v != "" {
+		env["FABRIK_PARENT_AGENT"] = v
+	}
+	if v := strings.TrimSpace(profile.AccessMode); v != "" {
+		env["FABRIK_ACCESS_MODE"] = v
+	}
+	if v := strings.TrimSpace(repoPath); v != "" {
+		env["FABRIK_REPO_PATH"] = v
+	}
+	if profile.HasAllowedSubagents {
+		env["FABRIK_ALLOWED_SUBAGENTS"] = strings.Join(normalizeProfileSubagents(profile.AllowedSubagents), ",")
+	}
+	if len(profile.SubagentModels) > 0 {
+		if raw, err := json.Marshal(profile.SubagentModels); err == nil {
+			env["FABRIK_SUBAGENT_MODELS"] = string(raw)
+		}
+	}
+	if v := strings.TrimSpace(profile.FastModel); v != "" {
+		env["FABRIK_FAST_SUBAGENT_MODEL"] = v
+	}
+	if profile.SubagentDepth > 0 {
+		env["FABRIK_SUBAGENT_DEPTH"] = strconv.Itoa(profile.SubagentDepth)
+	}
+	if v := strings.TrimSpace(profile.HostToken); v != "" {
+		env["FABRIK_HOST_TOKEN"] = v
+	}
+	if v := strings.TrimSpace(profile.SessionID); v != "" {
+		env["FABRIK_SESSION_ID"] = v
+	}
+	if v := strings.TrimSpace(profile.TurnID); v != "" {
+		env["FABRIK_TURN_ID"] = v
+	}
+	if v := strings.TrimSpace(profile.BoardID); v != "" {
+		env["FABRIK_BOARD_ID"] = v
 	}
 }
 
@@ -411,6 +540,7 @@ func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[str
 		if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
 			envMap["FABRIK_CANVAS_DIR"] = canvasDir
 		}
+		applyProfileMCPEnv(envMap, repoPath, profile)
 		servers["fabrik"] = map[string]any{
 			"command": bin,
 			"args":    []string{"mcp"},
@@ -562,7 +692,7 @@ func writeCursorCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 	if err := syncRuntimeSkills(filepath.Join(dir, "skills"), profile, true); err != nil {
 		return err
 	}
-	for _, spec := range openCodeCanvasAgentSpecs("default", profile) {
+	for _, spec := range openCodeCanvasAgentSpecs("default", ProviderCursor, profile) {
 		body, err := tmpl.Read(spec.template)
 		if err != nil {
 			return err
@@ -577,10 +707,10 @@ func writeCursorCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 }
 
 func writeCursorBuildAgents(agentsDir string, profile RuntimeProfile) error {
-	return writeBuildAgents(agentsDir, profile, agentRenderer{
+	return writeBuildAgents(agentsDir, ProviderCursor, profile, agentRenderer{
 		primary: func(d agentdef.Def) string { return d.Cursor() },
-		sub: func(d agentdef.Def, model, fast string) string {
-			return d.CursorWithModel(model, fast)
+		sub: func(d agentdef.Def, model, fast, parentProvider string) string {
+			return d.CursorWithModelForProvider(model, fast, parentProvider)
 		},
 	})
 }
@@ -588,12 +718,13 @@ func writeCursorBuildAgents(agentsDir string, profile RuntimeProfile) error {
 // agentRenderer renders one build agent definition to its markdown file body.
 type agentRenderer struct {
 	primary func(d agentdef.Def) string
-	sub     func(d agentdef.Def, model, fast string) string
+	sub     func(d agentdef.Def, model, fast, parentProvider string) string
 }
 
 // writeBuildAgents writes the primary and enabled subagent definitions using
-// render to produce each file body.
-func writeBuildAgents(agentsDir string, profile RuntimeProfile, render agentRenderer) error {
+// render to produce each file body. Cross-provider subagents are removed from
+// the native agent directory so the parent cannot invoke them with a foreign model.
+func writeBuildAgents(agentsDir string, provider Provider, profile RuntimeProfile, render agentRenderer) error {
 	for _, primary := range []string{agentdef.BuildOrchestratorOrchestrator, agentdef.BuildOrchestratorBuild} {
 		d, err := agentdef.Load(primary)
 		if err != nil {
@@ -609,7 +740,7 @@ func writeBuildAgents(agentsDir string, profile RuntimeProfile, render agentRend
 	}
 	for _, name := range agentdef.BuildSubagents {
 		target := filepath.Join(agentsDir, name+".md")
-		if !enabled[name] {
+		if !enabled[name] || isCrossProviderSubagent(profile, string(provider), name) {
 			if err := removeDisabledAgent(target); err != nil {
 				return err
 			}
@@ -619,7 +750,7 @@ func writeBuildAgents(agentsDir string, profile RuntimeProfile, render agentRend
 		if err != nil {
 			return err
 		}
-		rendered := render.sub(d, profile.SubagentModels[name], profile.FastModel)
+		rendered := render.sub(d, profile.SubagentModels[name], profile.FastModel, string(provider))
 		if err := writeFileIfChanged(target, []byte(rendered), 0o644); err != nil {
 			return err
 		}

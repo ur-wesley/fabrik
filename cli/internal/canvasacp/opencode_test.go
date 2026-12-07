@@ -332,7 +332,17 @@ func TestResolveOpenCodeAgent(t *testing.T) {
 	assert.Equal(t, "orchestrator", resolveOpenCodeAgent("orchestrator", "full"))
 	assert.Equal(t, "build", resolveOpenCodeAgent("build", "full"))
 	assert.Equal(t, "queue-build", resolveOpenCodeAgent("queue-build", "full"))
+	assert.Equal(t, "queue-build", resolveOpenCodeAgent("builder", "full"))
 	assert.Equal(t, "queue-verify", resolveOpenCodeAgent("verify", "full"))
+	assert.Equal(t, "queue-verify", resolveOpenCodeAgent("tester", "full"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("planner", "full"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("briefer", "full"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("style-smells", "full"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("security", "full"))
+	// Write-capable agents downgrade to discuss under read-only access.
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("build", "read-only"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("queue-build", "read-only"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("orchestrator", "read-only"))
 }
 
 type dirCaptureRunner struct {

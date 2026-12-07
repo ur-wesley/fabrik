@@ -35,7 +35,7 @@ func writeClaudeCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 	if err := syncRuntimeSkills(filepath.Join(dir, "skills"), profile, true); err != nil {
 		return err
 	}
-	for _, spec := range openCodeCanvasAgentSpecs("default", profile) {
+	for _, spec := range openCodeCanvasAgentSpecs("default", ProviderClaude, profile) {
 		body, err := tmpl.Read(spec.template)
 		if err != nil {
 			return err
@@ -78,7 +78,7 @@ func writeClaudeBuildAgents(agentsDir string, profile RuntimeProfile) error {
 	}
 	for _, name := range agentdef.BuildSubagents {
 		target := filepath.Join(agentsDir, name+".md")
-		if !enabled[name] {
+		if !enabled[name] || isCrossProviderSubagent(profile, string(ProviderClaude), name) {
 			if err := removeDisabledAgent(target); err != nil {
 				return err
 			}
@@ -88,9 +88,9 @@ func writeClaudeBuildAgents(agentsDir string, profile RuntimeProfile) error {
 		if err != nil {
 			return err
 		}
-		model := agentdef.ResolveSubagentModel(d.Model, profile.SubagentModels[name], profile.FastModel)
+		model := nativeBuildSubagentModel(profile, string(ProviderClaude), name)
 		if model == "" {
-			model = "inherit"
+			model = agentdef.SubagentModelInherit
 		}
 		var disallowed []string
 		if d.ReadOnly() {

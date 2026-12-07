@@ -48,6 +48,12 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	for _, primary := range CanvasPrimaryAgents {
 		assert.Equal(t, "primary", parsed.Agent[primary].Mode, primary)
 		assert.Equal(t, "allow", parsed.Agent[primary].Permission["external_directory"], primary)
+		if primary == "build" {
+			// Build is the code-executing primary agent, so edit/bash are allowed.
+			assert.Equal(t, "allow", parsed.Agent[primary].Permission["edit"], primary)
+			assert.Equal(t, "allow", parsed.Agent[primary].Permission["bash"], primary)
+			continue
+		}
 		assert.Equal(t, "deny", parsed.Agent[primary].Permission["edit"], primary)
 		assert.Equal(t, "deny", parsed.Agent[primary].Permission["bash"], primary)
 	}
@@ -116,6 +122,11 @@ func TestMaterializeRuntimeCursor(t *testing.T) {
 		assert.FileExists(t, p)
 		raw, err := os.ReadFile(p)
 		require.NoError(t, err)
+		if name == "build" {
+			// Build is the code-executing primary agent, so it is not readonly.
+			assert.Contains(t, string(raw), "readonly: false", name)
+			continue
+		}
 		assert.Contains(t, string(raw), "readonly: true", name)
 	}
 	workspace := filepath.Join(filepath.Dir(dir), "cursor-workspace")

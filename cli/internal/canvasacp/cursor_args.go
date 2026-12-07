@@ -33,22 +33,32 @@ func cursorAccessFlags(agent, accessMode string) []string {
 	if am == "readonly" {
 		am = "read-only"
 	}
+	// --mode ask/plan without --auto-review makes cursor-agent reject every MCP
+	// call ("User rejected MCP: fabrik-issue_ready") even with --approve-mcps.
+	// --auto-review keeps MCP calls approved (skipApproval) while the mode
+	// still restricts edits, so every non-coding tier pairs the two.
 	switch ag {
 	case "plan":
-		return []string{"--mode", "plan"}
+		return []string{"--auto-review", "--mode", "plan"}
 	case "explore", "reviewer", "researcher":
-		return []string{"--mode", "ask"}
+		return []string{"--auto-review", "--mode", "ask"}
+	}
+	policy := ToolPolicyForAgent(ag)
+	if am == "read-only" || policy == ToolPolicyNonCode {
+		// Non-code chat agents (general, canvas, discuss, architect, dispatch)
+		// never get --force: they stay in ask mode.
+		return []string{"--auto-review", "--mode", "ask"}
+	}
+	if policy == ToolPolicyVerifyOnly {
+		// queue-verify, tester, verify run gates but must never edit files, so
+		// they get auto-approved MCP/shell without the --force escape hatch.
+		return []string{"--auto-review"}
+	}
+	switch am {
+	case "auto", "ask":
+		return []string{"--auto-review"}
 	default:
-		switch am {
-		case "read-only":
-			return []string{"--mode", "ask"}
-		case "auto":
-			return []string{"--auto-review"}
-		case "ask":
-			return []string{"--auto-review"}
-		default:
-			return []string{"--force", "--sandbox", "disabled"}
-		}
+		return []string{"--force", "--sandbox", "disabled"}
 	}
 }
 

@@ -1,0 +1,135 @@
+package hostipc
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSessionTokenRoundTrip(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	token := MintSessionToken(secret, "cas-1", "cb-1")
+	sid, bid, ok := VerifySessionToken(secret, token)
+	require.True(t, ok)
+	assert.Equal(t, "cas-1", sid)
+	assert.Equal(t, "cb-1", bid)
+}
+
+func TestSessionTokenRejectsTampering(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	other := []byte("fedcba9876543210fedcba9876543210")
+	token := MintSessionToken(secret, "cas-1", "cb-1")
+	_, _, ok := VerifySessionToken(other, token)
+	assert.False(t, ok, "wrong secret must fail")
+	_, _, ok = VerifySessionToken(secret, token+"x")
+	assert.False(t, ok, "tampered token must fail")
+	_, _, ok = VerifySessionToken(secret, "not-a-token")
+	assert.False(t, ok)
+	_, _, ok = VerifySessionToken(secret, "")
+	assert.False(t, ok)
+}
+
+func TestAdminTokenRoundTrip(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	other := []byte("fedcba9876543210fedcba9876543210")
+	token := MintAdminToken(secret)
+	assert.True(t, VerifyAdminToken(secret, token))
+	assert.False(t, VerifyAdminToken(other, token))
+	assert.False(t, VerifyAdminToken(secret, token+"x"))
+	// A session token must not verify as admin and vice versa.
+	sess := MintSessionToken(secret, "cas-1", "cb-1")
+	assert.False(t, VerifyAdminToken(secret, sess))
+	_, _, ok := VerifySessionToken(secret, token)
+	assert.False(t, ok)
+}
+
+func TestServerHealthAndAuth(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewServer(dir, &Handlers{
+		QueueDispatch: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			return http.StatusOK, map[string]any{"ok": true, "sid": sessionID, "bid": boardID, "admin": admin}
+		},
+	})
+	require.NoError(t, err)
+	defer func() { _ = srv.Close() }()
+
+	// host.json written atomically with 0600 (Unix; Windows ACLs don't carry mode bits).
+	fi, err := os.Stat(filepath.Join(dir, "host.json"))
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0600), fi.Mode().Perm())
+	} else {
+		assert.NotZero(t, fi.Size())
+	}
+
+	ctx := context.Background()
+	c, err := LoadClient(dir)
+	require.NoError(t, err)
+	require.True(t, c.Available(ctx))
+
+	// No token -> 401.
+	raw, status, err := c.Post(ctx, "/v1/queue/dispatch", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	_ = raw
+
+	// Wrong token -> 401.
+	raw, status, err = c.WithToken("bogus").Post(ctx, "/v1/queue/dispatch", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	_ = raw
+
+	// Scoped session token -> handler sees session/board, not admin.
+	got, status, err := c.WithToken(srv.MintSession("cas-9", "cb-9")).Post(ctx, "/v1/queue/dispatch", []byte(`{}`))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(got, &decoded))
+	assert.Equal(t, "cas-9", decoded["sid"])
+	assert.Equal(t, "cb-9", decoded["bid"])
+	assert.Equal(t, false, decoded["admin"])
+
+	// Admin token works for non-session internal calls.
+	got, status, err = c.WithToken(srv.MintAdmin()).Post(ctx, "/v1/queue/dispatch", []byte(`{}`))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(got, &decoded))
+	assert.Equal(t, true, decoded["admin"])
+}
+
+func TestServerCloseOnlyRemovesOwnDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewServer(dir, nil)
+	require.NoError(t, err)
+	ownURL := srv.URL()
+
+	// Another host overwrites host.json: Close must not delete it.
+	srv2, err := NewServer(dir, nil)
+	require.NoError(t, err)
+	defer func() { _ = srv2.Close() }()
+	require.NotEqual(t, ownURL, srv2.URL())
+
+	require.NoError(t, srv.Close())
+	_, err = os.Stat(filepath.Join(dir, "host.json"))
+	require.NoError(t, err, "foreign descriptor must survive Close")
+}
+
+func TestAvailableHonorsCanvasDir(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", empty)
+	assert.False(t, Available(context.Background(), ""), "no host.json -> unavailable")
+
+	live := t.TempDir()
+	srv, err := NewServer(live, nil)
+	require.NoError(t, err)
+	defer func() { _ = srv.Close() }()
+	assert.True(t, Available(context.Background(), live))
+	assert.False(t, Available(context.Background(), empty))
+}

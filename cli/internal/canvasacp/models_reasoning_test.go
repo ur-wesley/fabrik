@@ -155,5 +155,11 @@ func TestFinalizeCLIReasoningDefaults(t *testing.T) {
 	assert.Equal(t, "gemini-4-hydrogen", ag.Family)
 	assert.Equal(t, "Gemini 4 Hydrogen", ag.FamilyLabel)
 	assert.Equal(t, "high", ag.Reasoning)
-	assert.Equal(t, ReasoningModeNone, findModel(t, DefaultAntigravityModels, "claude-sonnet-4-6").ReasoningMode)
+	// Every current agy model carries an explicit effort suffix, so the whole
+	// catalog is variant-mode reasoning rather than plain "none".
+	opusAg := findModel(t, DefaultAntigravityModels, "claude-opus-5-5-high")
+	assert.Equal(t, ReasoningModeVariant, opusAg.ReasoningMode)
+	assert.Equal(t, "claude-opus-5-5", opusAg.Family)
+	assert.Equal(t, "Claude Opus 5.5", opusAg.FamilyLabel)
+	assert.Equal(t, "high", opusAg.Reasoning)
 }

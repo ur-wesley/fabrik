@@ -17,6 +17,12 @@ type claudeTrackedTool struct {
 	startedAt    time.Time
 }
 
+// claudePermissionDenial is one entry of a result line's permission_denials: a
+// tool call Claude refused to run without prompting.
+type claudePermissionDenial struct {
+	ToolName string `json:"tool_name"`
+}
+
 type claudeWireLine struct {
 	Event *struct {
 		Delta *struct {
@@ -62,6 +68,10 @@ type claudeWireLine struct {
 	TotalCostUSD    float64         `json:"total_cost_usd"`
 	Cost            float64         `json:"cost"`
 	IsError         bool            `json:"is_error"`
+	// PermissionDenials lists tool calls Claude refused to run, for example
+	// "Cannot call mcp__fabrik__issue_ready while in plan mode". A denied turn
+	// can end with is_error false and an empty result.
+	PermissionDenials []claudePermissionDenial `json:"permission_denials"`
 }
 
 type claudeContentBlock struct {
@@ -140,8 +150,8 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(
 	case "system":
 		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "init") && sid != "" {
 			return []PatchEvent{withSession(PatchEvent{
-				Kind:   EventKindActivity,
-				Status: "start",
+				Kind:   EventKindSession,
+				Status: StatusInfo,
 				Title:  d.sessionStartTitle(),
 			})}, nil
 		}
@@ -722,6 +732,25 @@ func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(
 		})}
 	}
 	var out []PatchEvent
+	if !d.sawClaudeStreamText && !d.sawClaudeAssistantText && strings.TrimSpace(wire.Result) == "" {
+		// A turn can stop right after Claude denied its tool calls, leaving no
+		// text and no error flag. Surface the denials instead of staying silent.
+		if detail := claudePermissionDenialDetail(wire.PermissionDenials); detail != "" {
+			return []PatchEvent{withSession(PatchEvent{
+				Kind:             EventKindError,
+				Status:           "error",
+				Title:            "Agent error",
+				Detail:           detail,
+				TokensIn:         usageEv.TokensIn,
+				TokensOut:        usageEv.TokensOut,
+				ContextTokens:    usageEv.ContextTokens,
+				ReasoningTokens:  usageEv.ReasoningTokens,
+				CacheReadTokens:  usageEv.CacheReadTokens,
+				CacheWriteTokens: usageEv.CacheWriteTokens,
+				CostUSD:          usageEv.CostUSD,
+			})}
+		}
+	}
 	if !d.sawClaudeStreamText && !d.sawClaudeAssistantText {
 		if evs, done := claudeFallbackTextEvents(wire.Result, usageEv, withSession); done {
 			return evs
@@ -745,6 +774,21 @@ func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(
 		}))
 	}
 	return out
+}
+
+// claudePermissionDenialDetail renders denied tool names for an error detail,
+// or "" when there is nothing to report.
+func claudePermissionDenialDetail(denials []claudePermissionDenial) string {
+	var names []string
+	for _, denial := range denials {
+		if name := strings.TrimSpace(denial.ToolName); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "Claude blocked tool calls: " + strings.Join(names, ", ")
 }
 
 func formatClaudeTokensDetail(raw json.RawMessage) string {

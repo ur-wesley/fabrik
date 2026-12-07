@@ -98,16 +98,17 @@ type openCodeAgentSpec struct {
 	template string
 }
 
-func openCodeCanvasAgentSpecs(boardID string, profile RuntimeProfile) []openCodeAgentSpec {
-	specs := openCodePrimaryAgentSpecs(boardID, profile)
+func openCodeCanvasAgentSpecs(boardID string, provider Provider, profile RuntimeProfile) []openCodeAgentSpec {
+	specs := openCodePrimaryAgentSpecs(boardID, provider, profile)
 	return append(specs, openCodeSubagentAgentSpecs()...)
 }
 
-func openCodePrimaryAgentSpecs(boardID string, profile RuntimeProfile) []openCodeAgentSpec {
+func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile RuntimeProfile) []openCodeAgentSpec {
 	primaryPerm, _, _ := openCodeCanvasPermissions()
 	var queueBuildDelegates []string
 	if profile.HasAllowedSubagents {
 		queueBuildDelegates = filterScoutSubagents(profile.AllowedSubagents)
+		queueBuildDelegates, _ = splitBuildSubagents(profile, string(provider), queueBuildDelegates)
 	}
 	return []openCodeAgentSpec{
 		{
@@ -219,8 +220,8 @@ func openCodeSubagentAgentSpecs() []openCodeAgentSpec {
 	}
 }
 
-func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string]any, map[string]any, error) {
-	specs := openCodeCanvasAgentSpecs(boardID, profile)
+func openCodeCanvasAgentMaps(boardID string, provider Provider, profile RuntimeProfile) (map[string]any, map[string]any, error) {
+	specs := openCodeCanvasAgentSpecs(boardID, provider, profile)
 	fullAgents := make(map[string]any, len(specs)+len(agentdef.BuildSubagents)+2)
 	overrideAgents := make(map[string]any, len(CanvasPrimaryAgents)+4)
 
@@ -246,15 +247,21 @@ func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string
 	}
 
 	allowed := resolveAllowedBuildSubagents(profile)
-	buildScouts := filterScoutSubagents(allowed)
+	nativeAllowed, _ := splitBuildSubagents(profile, string(provider), allowed)
+	if profile.HasAllowedSubagents && nativeAllowed == nil {
+		// Preserve an explicit empty allowlist (deny all) instead of falling back
+		// to the template's default delegates.
+		nativeAllowed = []string{}
+	}
+	buildScouts := filterScoutSubagents(nativeAllowed)
 	if !profile.HasAllowedSubagents {
-		buildScouts = []string{"explore", "researcher"}
+		buildScouts, _ = splitBuildSubagents(profile, string(provider), []string{"explore", "researcher"})
 	}
 	for _, primary := range []struct {
 		name      string
 		delegates []string
 	}{
-		{name: agentdef.BuildOrchestratorOrchestrator, delegates: allowed},
+		{name: agentdef.BuildOrchestratorOrchestrator, delegates: nativeAllowed},
 		{name: agentdef.BuildOrchestratorBuild, delegates: buildScouts},
 	} {
 		d, err := agentdef.Load(primary.name)
@@ -277,6 +284,11 @@ func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string
 		overrideAgents[primary.name] = compact
 	}
 	for _, sub := range agentdef.BuildSubagents {
+		// Cross-provider subagents are omitted from the native agent map and task
+		// allowlist; they are invoked via Fabrik MCP subagent_run instead.
+		if isCrossProviderSubagent(profile, string(provider), sub) {
+			continue
+		}
 		d, err := agentdef.Load(sub)
 		if err != nil {
 			return nil, nil, err
@@ -284,6 +296,7 @@ func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string
 		fullAgents[sub] = d.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
 			FastModel:         profile.FastModel,
 			ModelOverride:     profile.SubagentModels[sub],
+			ParentProvider:    string(provider),
 			ExternalDirectory: true,
 		})
 	}
@@ -291,7 +304,7 @@ func openCodeCanvasAgentMaps(boardID string, profile RuntimeProfile) (map[string
 }
 
 func buildOpenCodeOverrideJSON(repoPath string) ([]byte, error) {
-	_, overrideAgents, err := openCodeCanvasAgentMaps("default", RuntimeProfile{})
+	_, overrideAgents, err := openCodeCanvasAgentMaps("default", ProviderOpenCode, RuntimeProfile{})
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +328,7 @@ func openCodeConfigOverrideContent(dir string) ([]byte, error) {
 }
 
 func openCodeMCPMaps(repoPath string, profile RuntimeProfile) (fullMCP, overrideMCP map[string]any) {
-	fabrikEntry := fabrikMCPEntryWithEnabled(repoPath, isFabrikMCPEnabled(profile))
+	fabrikEntry := fabrikMCPEntryWithProfile(repoPath, profile, isFabrikMCPEnabled(profile))
 	fullMCP = map[string]any{"fabrik": fabrikEntry}
 	overrideMCP = map[string]any{"fabrik": fabrikEntry}
 	for _, srv := range profile.MCPServers {
@@ -365,7 +378,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		return err
 	}
 	fullMCP, overrideMCP := openCodeMCPMaps(repoPath, profile)
-	agentMap, overrideAgents, err := openCodeCanvasAgentMaps(boardID, profile)
+	agentMap, overrideAgents, err := openCodeCanvasAgentMaps(boardID, ProviderOpenCode, profile)
 	if err != nil {
 		return err
 	}
@@ -403,7 +416,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 	if err := os.MkdirAll(agentsDir, 0o750); err != nil {
 		return err
 	}
-	for _, spec := range openCodeCanvasAgentSpecs(boardID, profile) {
+	for _, spec := range openCodeCanvasAgentSpecs(boardID, ProviderOpenCode, profile) {
 		body, err := tmpl.Read(spec.template)
 		if err != nil {
 			return err
@@ -417,6 +430,12 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		agentdef.BuildSubagents...,
 	)
 	for _, name := range names {
+		if agentdef.IsBuildSubagent(name) && isCrossProviderSubagent(profile, string(ProviderOpenCode), name) {
+			if err := removeDisabledAgent(filepath.Join(agentsDir, name+".md")); err != nil {
+				return err
+			}
+			continue
+		}
 		d, err := agentdef.Load(name)
 		if err != nil {
 			return err
@@ -426,7 +445,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		if d.Primary() {
 			mode = "primary"
 		} else {
-			model = agentdef.ResolveSubagentModel(d.Model, profile.SubagentModels[d.Name], profile.FastModel)
+			model = nativeBuildSubagentModel(profile, string(ProviderOpenCode), d.Name)
 		}
 		if err := writeOpenCodeAgentMarkdown(agentsDir, d.Name, d.Description, mode, model, d.Prompt()); err != nil {
 			return err

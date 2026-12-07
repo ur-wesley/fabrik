@@ -3,6 +3,7 @@ package canvasacp
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
@@ -52,10 +53,16 @@ func resolveOpenCodeAgent(agent, accessMode string) string {
 		resolved = "orchestrator"
 	case "build":
 		resolved = "build"
+	case "builder":
+		resolved = "queue-build"
 	case "queue-build":
 		resolved = "queue-build"
+	case "tester":
+		resolved = "queue-verify"
 	case "verify", "queue-verify":
 		resolved = "queue-verify"
+	case "planner", "briefer", "style-smells", "security":
+		resolved = "discuss"
 	default:
 		resolved = "general"
 	}
@@ -124,6 +131,7 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 	modelKey := openCodeModelKey(modelRef)
 	psid := strings.TrimSpace(req.handle.ProviderSessionID)
 	promptText := buildOpenCodePrompt(req.handle, req.userMsg)
+	agentChanged := false
 	if psid == "" {
 		psid, err = a.createOpenCodeSession(ctx, srv, req, modelRef, resolvedAgent, modelKey)
 		if err != nil {
@@ -133,18 +141,23 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 		a.mu.Lock()
 		prevState, hasState := a.sessionState[req.handle.ID]
 		a.mu.Unlock()
-		if !hasState || prevState.lastAgent != resolvedAgent {
-			//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below, which carries the error.
-			srv.updateAgent(ctx, psid, resolvedAgent)
+		agentChanged = !hasState || prevState.lastAgent != resolvedAgent
+		lastAgent := prevState.lastAgent
+		if agentChanged {
+			if uerr := srv.updateAgent(ctx, psid, resolvedAgent); uerr != nil {
+				// Do not cache the agent on a failed switch: the next turn must retry.
+				return uerr
+			}
+			lastAgent = resolvedAgent
 		}
 		if modelRef != nil && (!hasState || prevState.lastModelKey != modelKey) {
 			//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below, which carries the error.
 			srv.updateModel(ctx, psid, modelRef)
 		}
 		a.mu.Lock()
-		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: resolvedAgent, lastModelKey: modelKey}
+		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: lastAgent, lastModelKey: modelKey}
 		a.mu.Unlock()
-		promptText = buildResumePrompt(req.handle, req.userMsg)
+		promptText = buildResumePrompt(req.handle, req.userMsg, agentChanged)
 	}
 	var parts []map[string]any
 	if len(req.attachments) > 0 {
@@ -154,6 +167,7 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 		sessionID:       psid,
 		text:            promptText,
 		parts:           parts,
+		agent:           resolvedAgent,
 		thinkingEnabled: req.thinkingEnabled,
 		emit:            req.emit,
 	})
@@ -162,8 +176,13 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 // buildResumePrompt re-sends the scoped canvas context on resumed turns: the provider
 // session already holds the agent instructions, but the board (plan cards, build
 // results) changes between turns.
-func buildResumePrompt(h SessionHandle, userMsg string) string {
+func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) string {
 	var sb strings.Builder
+	if len(agentChanged) > 0 && agentChanged[0] {
+		resolved := resolveOpenCodeAgent(h.Agent, h.AccessMode)
+		fmt.Fprintf(&sb, "Active primary agent switched to %s for this turn.\n%s\n\n",
+			resolved, agentTurnDirective(resolved))
+	}
 	if sc := strings.TrimSpace(h.ScopeContext); sc != "" {
 		sb.WriteString("Scoped canvas context (current):\n")
 		sb.WriteString(sc)
@@ -175,6 +194,33 @@ func buildResumePrompt(h SessionHandle, userMsg string) string {
 	sb.WriteString("\n\n")
 	sb.WriteString(userMsg)
 	return sb.String()
+}
+
+// agentTurnDirective returns a one-line reminder of the active primary agent's
+// job so a resumed provider session stops behaving like the previous agent.
+func agentTurnDirective(agent string) string {
+	switch strings.ToLower(strings.TrimSpace(agent)) {
+	case "", "general", "agent":
+		return "Be the general partner: answer directly and emit a fenced handoff only when a specialist fits."
+	case "canvas":
+		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code."
+	case "discuss":
+		return "Be the Discuss partner: explore trade-offs, record decisions, and never edit code."
+	case "architect":
+		return "Be the Architect: produce spec, constraint, and task cards; never edit code."
+	case "dispatch":
+		return "Be the Dispatch agent: promote tasks and manage the build queue; never edit code."
+	case "build":
+		return "Be the Build agent: implement approved work directly with TDD and minimal diffs."
+	case "orchestrator":
+		return "Be the Orchestrator: coordinate enabled subagents and never edit code directly."
+	case "queue-build":
+		return "Be the Queue Build agent: implement the compiled execution context in the linked repo."
+	case "queue-verify":
+		return "Be the Queue Verify agent: run test/lint/build gates and report evidence without editing files."
+	default:
+		return "Follow your active primary agent instructions for this turn."
+	}
 }
 
 func openCodeRunArgs(h SessionHandle, userMsg string) []string {
@@ -265,6 +311,7 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 			"report evidence without editing files.")
 	}
 	appendBuildOrchestrationPrompt(&sb, h)
+	appendCrossProviderSubagentNote(&sb, h)
 	return sb.String()
 }
 
@@ -292,6 +339,26 @@ func appendBuildSubagentModels(sb *strings.Builder, h SessionHandle, allowed []s
 	}
 }
 
+// sessionSubagentTargets partitions subagent names for a live session into
+// native (same provider) and cross-provider `sub=provider:model` descriptors.
+func sessionSubagentTargets(h SessionHandle, names []string) (native, cross []string) {
+	for _, s := range names {
+		defModel := ""
+		if d, err := agentdef.Load(s); err == nil {
+			defModel = d.Model
+		}
+		target, isCross := agentdef.ResolveSubagentTarget(
+			defModel, h.SubagentModels[s], h.FastModel, string(h.Provider),
+		)
+		if isCross {
+			cross = append(cross, fmt.Sprintf("%s=%s:%s", s, target.Provider, target.Model))
+			continue
+		}
+		native = append(native, s)
+	}
+	return native, cross
+}
+
 func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	ag := strings.ToLower(strings.TrimSpace(h.Agent))
 	if ag != "orchestrator" && ag != "build" && ag != "queue-build" {
@@ -304,6 +371,7 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	if ag == "build" || ag == "queue-build" {
 		allowed = filterScoutSubagents(allowed)
 	}
+	native, cross := sessionSubagentTargets(h, allowed)
 	allowedSet := make(map[string]bool, len(allowed))
 	for _, s := range allowed {
 		allowedSet[s] = true
@@ -318,11 +386,15 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	sb.WriteString("- Execution Mode: Headless Build Queue (pre-approved execution packet; " +
 		"do not block waiting for interactive APPROVE).\n")
 	fmt.Fprintf(sb, "- Active Orchestrator: %s\n", ag)
-	if len(allowed) == 0 {
-		sb.WriteString("- Enabled Subagents: none (do not delegate; work directly or report blocked if read-only)\n")
+	if len(native) == 0 {
+		sb.WriteString("- Enabled Subagents: none (do not delegate natively; work directly or report blocked if read-only)\n")
 	} else {
-		fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(allowed, ", "))
-		appendBuildSubagentModels(sb, h, allowed)
+		fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(native, ", "))
+		appendBuildSubagentModels(sb, h, native)
+	}
+	if len(cross) > 0 {
+		fmt.Fprintf(sb, "- Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, "+
+			"NOT native task/Agent): %s\n", strings.Join(cross, ", "))
 	}
 	if len(disabled) > 0 {
 		fmt.Fprintf(sb, "- Disabled Subagents (forbidden): %s\n", strings.Join(disabled, ", "))
@@ -330,6 +402,30 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	if h.MaxRetries > 0 {
 		fmt.Fprintf(sb, "- Max Builder Retries: %d\n", h.MaxRetries)
 	}
+}
+
+// appendCrossProviderSubagentNote reminds non-build chat sessions that their
+// cross-provider subagent overrides must be invoked via Fabrik MCP subagent_run.
+func appendCrossProviderSubagentNote(sb *strings.Builder, h SessionHandle) {
+	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
+	case "", "agent", "general", "canvas", "architect", "discuss", "dispatch":
+	default:
+		return
+	}
+	if len(h.SubagentModels) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(h.SubagentModels))
+	for k := range h.SubagentModels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	_, cross := sessionSubagentTargets(h, keys)
+	if len(cross) == 0 {
+		return
+	}
+	fmt.Fprintf(sb, "\n\nCross-provider subagents: invoke these with Fabrik MCP subagent_run "+
+		"(not native task/Agent): %s.", strings.Join(cross, ", "))
 }
 
 func appendSessionToolsDirective(sb *strings.Builder, h SessionHandle) {

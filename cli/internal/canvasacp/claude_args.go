@@ -79,8 +79,9 @@ func claudeFabrikWriteToolNames() []string {
 }
 
 // claudeAccessFlags maps a chat agent and access mode to Claude Code permission flags.
-// Claude's plan mode blocks every MCP tool (canvas_state included), so it is only used for
-// headless/reviewer agents. Chat agents stay non-code through a deny-list instead.
+// Claude's plan mode blocks every MCP tool ("Cannot call mcp__fabrik__issue_ready while
+// in plan mode"), so it is never used: every agent needs Fabrik MCP tools. Planner and
+// chat agents stay non-code through a deny-list instead, and verify agents keep Bash.
 func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
 	ag := strings.ToLower(strings.TrimSpace(agent))
 	if ag == "" {
@@ -93,19 +94,17 @@ func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
 	if am == "readonly" {
 		am = "read-only"
 	}
-	switch ag {
-	case "queue-verify":
+	switch {
+	case am == "read-only":
+		return append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
+			claudeDisallowFlag(claudeCodeTools, claudeFabrikWriteToolNames())...)
+	case ToolPolicyForAgent(ag) == ToolPolicyVerifyOnly:
 		// Verify runs test/lint/build gates, which plan mode would block (Bash is denied there).
 		return append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
 			claudeDisallowFlag(claudeVerifyDeniedTools)...)
-	case "plan", "explore", "reviewer", "researcher":
-		return []string{"--permission-mode", "plan"}
 	}
 	var flags []string
 	switch am {
-	case "read-only":
-		return append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
-			claudeDisallowFlag(claudeCodeTools, claudeFabrikWriteToolNames())...)
 	case "auto":
 		flags = []string{"--permission-mode", "auto"}
 	case "ask":
@@ -117,7 +116,10 @@ func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
 	default:
 		flags = []string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"}
 	}
-	if ag == "architect" {
+	// Chat agents that must not touch code stay non-code through a deny-list:
+	// every ToolPolicyNonCode agent (general, canvas, discuss, architect, dispatch,
+	// plan, explore, reviewer, researcher) runs without Claude Code's file-changing tools.
+	if ToolPolicyForAgent(ag) == ToolPolicyNonCode {
 		flags = append(flags, claudeDisallowFlag(claudeCodeTools)...)
 	}
 	return flags
@@ -212,6 +214,12 @@ func claudeRunArgs(h SessionHandle, userMsg, runtimeDir string, interactive bool
 func claudeRunArgsWithOptions(
 	h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string, interactive bool,
 ) []string {
+	return claudeRunArgsForTurn(h, opts, userMsg, runtimeDir, interactive, false)
+}
+
+func claudeRunArgsForTurn(
+	h SessionHandle, opts AdapterOptions, userMsg, runtimeDir string, interactive, agentChanged bool,
+) []string {
 	agent := resolveOpenCodeAgent(h.Agent, h.AccessMode)
 	enabled, level := ResolveThinking(h.ThinkingLevel, opts)
 	model := strings.TrimSpace(h.Model)
@@ -243,13 +251,13 @@ func claudeRunArgsWithOptions(
 		args = append(args, "--input-format", "stream-json")
 		return args
 	}
-	prompt := buildClaudePrompt(h, userMsg)
+	prompt := buildClaudePrompt(h, userMsg, agentChanged)
 	return append(args, "-p", prompt)
 }
 
-func buildClaudePrompt(h SessionHandle, userMsg string) string {
+func buildClaudePrompt(h SessionHandle, userMsg string, agentChanged ...bool) string {
 	if strings.TrimSpace(h.ProviderSessionID) != "" {
-		return buildResumePrompt(h, userMsg)
+		return buildResumePrompt(h, userMsg, agentChanged...)
 	}
 	base := buildOpenCodePrompt(h, userMsg)
 	agent := strings.ToLower(strings.TrimSpace(h.Agent))

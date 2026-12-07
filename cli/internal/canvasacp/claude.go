@@ -95,6 +95,7 @@ type ClaudeAdapter struct {
 	cancelled      map[string]bool
 	active         map[string]*claudeActiveTurn
 	runtime        map[string]runtimeSlot
+	lastAgents     map[string]string
 	opts           AdapterOptions
 	mu             sync.Mutex
 	nextID         int
@@ -123,6 +124,7 @@ func NewClaudeAdapterWithOptions(runner iexec.Runner, opts AdapterOptions) *Clau
 		cancelled:      make(map[string]bool),
 		active:         make(map[string]*claudeActiveTurn),
 		runtime:        make(map[string]runtimeSlot),
+		lastAgents:     make(map[string]string),
 	}
 }
 
@@ -229,14 +231,20 @@ func (a *ClaudeAdapter) sendInternal(
 		}
 	}
 	interactive := a.useInteractive
-	args := claudeRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg, runtimeDir, interactive)
+	resolvedAgent := resolveOpenCodeAgent(effectiveHandle.Agent, effectiveHandle.AccessMode)
+	a.mu.Lock()
+	prevAgent, hasPrevAgent := a.lastAgents[handle.ID]
+	agentChanged := !hasPrevAgent || prevAgent != resolvedAgent
+	a.lastAgents[handle.ID] = resolvedAgent
+	a.mu.Unlock()
+	args := claudeRunArgsForTurn(effectiveHandle, optsCopy, effectiveMsg, runtimeDir, interactive, agentChanged)
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
 	//nolint:contextcheck // ConfigureProcessTree's cmd.Cancel intentionally runs after ctx cancellation.
 	go a.streamClaudeRun(claudeStreamParams{
 		ctx: ctx, sendCtx: sendCtx, turn: turn, handle: effectiveHandle,
 		optsCopy: optsCopy, ws: ws, env: env, args: args,
-		prompt:      buildClaudePrompt(effectiveHandle, effectiveMsg),
+		prompt:      buildClaudePrompt(effectiveHandle, effectiveMsg, agentChanged),
 		attachments: staged, interactive: interactive, enabled: enabled, outCh: outCh,
 	})
 	return outCh, nil
@@ -739,6 +747,7 @@ func (a *ClaudeAdapter) Cancel(handle SessionHandle) error {
 	}
 	delete(a.sessions, handle.ID)
 	delete(a.runtime, handle.ID)
+	delete(a.lastAgents, handle.ID)
 	if !hasActive {
 		delete(a.cancelled, handle.ID)
 	}

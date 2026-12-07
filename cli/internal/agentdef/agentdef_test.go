@@ -184,3 +184,101 @@ func TestOrchestratorDefUpgradedAndOptions(t *testing.T) {
 	assert.True(t, agentdef.IsBuildSubagent("explore"))
 	assert.False(t, agentdef.IsBuildSubagent("orchestrator"))
 }
+
+func TestParseSubagentModelSpec(t *testing.T) {
+	cases := map[string]agentdef.SubagentTarget{
+		"":                             {},
+		"   ":                          {},
+		"OpenCode:opencode/foo":        {Provider: "opencode", Model: "opencode/foo"},
+		"cursor:composer-1":            {Provider: "cursor", Model: "composer-1"},
+		"  claude:sonnet  ":            {Provider: "claude", Model: "sonnet"},
+		"antigravity:gemini-2.5-flash": {Provider: "antigravity", Model: "gemini-2.5-flash"},
+		"acp:thing":                    {Provider: "acp", Model: "thing"},
+		"anthropic/claude-sonnet-4-5":  {Model: "anthropic/claude-sonnet-4-5"},
+		"weird:model":                  {Model: "weird:model"},
+		"opencode:":                    {Model: "opencode:"},
+		"CURSOR:Composer-High":         {Provider: "cursor", Model: "Composer-High"},
+		"opencode:gpt-5:preview":       {Provider: "opencode", Model: "gpt-5:preview"},
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, agentdef.ParseSubagentModelSpec(in), in)
+	}
+}
+
+func TestResolveSubagentTarget(t *testing.T) {
+	target, cross := agentdef.ResolveSubagentTarget("fast", "", "opencode:anthropic/x", "opencode")
+	assert.Equal(t, agentdef.SubagentTarget{Provider: "opencode", Model: "anthropic/x"}, target)
+	assert.False(t, cross)
+
+	target, cross = agentdef.ResolveSubagentTarget("inherit", "cursor:composer-1", "", "opencode")
+	assert.Equal(t, agentdef.SubagentTarget{Provider: "cursor", Model: "composer-1"}, target)
+	assert.True(t, cross)
+
+	_, cross = agentdef.ResolveSubagentTarget("inherit", "cursor:composer-1", "", "cursor")
+	assert.False(t, cross)
+
+	_, cross = agentdef.ResolveSubagentTarget("inherit", "cursor:composer-1", "", "")
+	assert.False(t, cross)
+
+	target, cross = agentdef.ResolveSubagentTarget("inherit", "anthropic/claude-sonnet", "", "opencode")
+	assert.Equal(t, agentdef.SubagentTarget{Model: "anthropic/claude-sonnet"}, target)
+	assert.False(t, cross)
+
+	target, cross = agentdef.ResolveSubagentTarget("inherit", "inherit", "", "opencode")
+	assert.Equal(t, agentdef.SubagentTarget{}, target)
+	assert.False(t, cross)
+}
+
+func TestNativeSubagentModel(t *testing.T) {
+	cases := []struct {
+		def, override, fast, parent string
+		want                        string
+		ok                          bool
+	}{
+		{"inherit", "opencode:anthropic/x", "", "opencode", "anthropic/x", true},
+		{"inherit", "cursor:composer-1", "", "opencode", "", false},
+		{"inherit", "cursor:composer-1", "", "", "composer-1", true},
+		{"inherit", "cursor:composer-1", "", "cursor", "composer-1", true},
+		{"inherit", "anthropic/x", "", "opencode", "anthropic/x", true},
+		{"fast", "", "opencode:anthropic/x", "opencode", "anthropic/x", true},
+		{"inherit", "inherit", "", "opencode", "", true},
+		{"inherit", "", "", "opencode", "", true},
+	}
+	for _, tc := range cases {
+		got, ok := agentdef.NativeSubagentModel(tc.def, tc.override, tc.fast, tc.parent)
+		assert.Equal(t, tc.want, got, "%+v", tc)
+		assert.Equal(t, tc.ok, ok, "%+v", tc)
+	}
+}
+
+func TestProviderAwareRenderOptions(t *testing.T) {
+	bldr, err := agentdef.Load("builder")
+	require.NoError(t, err)
+
+	// Redundant same-provider prefix is stripped in native configs.
+	same := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		ModelOverride:  "opencode:opencode/foo",
+		ParentProvider: "opencode",
+	})
+	assert.Equal(t, "opencode/foo", same["model"])
+
+	// Foreign provider model is never written.
+	foreign := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		ModelOverride:  "cursor:composer-1",
+		ParentProvider: "opencode",
+	})
+	assert.NotContains(t, foreign, "model")
+
+	// Prefix-free native model passes through unchanged.
+	native := bldr.OpenCodeWithOptions(agentdef.OpenCodeRenderOptions{
+		ModelOverride:  "anthropic/claude-sonnet-4-5",
+		ParentProvider: "opencode",
+	})
+	assert.Equal(t, "anthropic/claude-sonnet-4-5", native["model"])
+
+	assert.Contains(t, bldr.CursorWithModelForProvider("cursor:composer-1", "", "cursor"), "model: composer-1")
+	assert.Contains(t, bldr.CursorWithModelForProvider("cursor:composer-1", "", "opencode"), "model: inherit")
+	assert.Contains(t, bldr.AntigravityWithModelForProvider("opencode:gemini-2.5-flash", "", "opencode"),
+		`model: "gemini-2.5-flash"`)
+	assert.NotContains(t, bldr.AntigravityWithModelForProvider("cursor:composer-1", "", "opencode"), "model:")
+}
