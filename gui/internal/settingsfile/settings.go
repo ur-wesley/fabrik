@@ -56,7 +56,14 @@ type GlobalSyncSettings struct {
 }
 
 type AppearanceSettings struct {
-	Theme string `toml:"theme" json:"theme"`
+	Theme              string  `toml:"theme" json:"theme"`
+	Accent             string  `toml:"accent" json:"accent"`
+	Dither             string  `toml:"dither" json:"dither"`
+	DitherStrength     float64 `toml:"dither_strength" json:"dither_strength"`
+	ReduceTransparency bool    `toml:"reduce_transparency" json:"reduce_transparency"`
+	ReduceMotion       string  `toml:"reduce_motion" json:"reduce_motion"`
+	Ligatures          bool    `toml:"ligatures" json:"ligatures"`
+	Density            string  `toml:"density" json:"density"`
 }
 
 type EditorSettings struct {
@@ -144,7 +151,16 @@ type GraphViewSettings struct {
 // DefaultUserSettings returns the factory defaults for settings.toml.
 func DefaultUserSettings() UserSettings {
 	return UserSettings{
-		Appearance: AppearanceSettings{Theme: "system"},
+		Appearance: AppearanceSettings{
+			Theme:              "system",
+			Accent:             "cobalt",
+			Dither:             "off",
+			DitherStrength:     0.35,
+			ReduceTransparency: false,
+			ReduceMotion:       "system",
+			Ligatures:          true,
+			Density:            "default",
+		},
 		Editor:     EditorSettings{Preset: "auto", CustomCommand: ""},
 		PathDisplay: PathDisplaySettings{
 			Style: "unix",
@@ -236,6 +252,24 @@ func Normalize(in UserSettings) UserSettings {
 	out := in
 
 	out.Appearance.Theme = normalizeEnum(out.Appearance.Theme, def.Appearance.Theme, "light", "dark", "system")
+	out.Appearance.Accent = normalizeEnum(
+		out.Appearance.Accent, def.Appearance.Accent,
+		"cobalt", "indigo", "emerald", "amber", "rose", "graphite",
+	)
+	out.Appearance.Dither = normalizeEnum(out.Appearance.Dither, def.Appearance.Dither, "off", "bayer", "grain", "halftone")
+	if math.IsNaN(out.Appearance.DitherStrength) || math.IsInf(out.Appearance.DitherStrength, 0) {
+		out.Appearance.DitherStrength = def.Appearance.DitherStrength
+	} else {
+		out.Appearance.DitherStrength = math.Min(1, math.Max(0, out.Appearance.DitherStrength))
+	}
+	out.Appearance.ReduceMotion = normalizeEnum(
+		out.Appearance.ReduceMotion, def.Appearance.ReduceMotion,
+		"system", "reduce",
+	)
+	out.Appearance.Density = normalizeEnum(
+		out.Appearance.Density, def.Appearance.Density,
+		"compact", "default", "comfortable",
+	)
 
 	out.Editor.Preset = normalizeEnum(
 		out.Editor.Preset, def.Editor.Preset,

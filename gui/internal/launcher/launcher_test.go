@@ -149,6 +149,42 @@ func TestProbePath(t *testing.T) {
 	}
 }
 
+func TestProbePathLnkDisplayName(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("lnk display name only applies on Windows")
+	}
+	dir := t.TempDir()
+	lnkPath := filepath.Join(dir, "Visual Studio Code.lnk")
+	if err := os.WriteFile(lnkPath, []byte("shortcut"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probed, err := ProbePath(lnkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !probed.Exists {
+		t.Fatalf("expected lnk to exist: %+v", probed)
+	}
+	if probed.Name != "Visual Studio Code" {
+		t.Fatalf("expected stripped lnk name, got %q (full %+v)", probed.Name, probed)
+	}
+	if probed.AbsPath != lnkPath && !strings.EqualFold(probed.AbsPath, lnkPath) {
+		t.Fatalf("expected AbsPath to keep .lnk, got %q want %q", probed.AbsPath, lnkPath)
+	}
+
+	upperPath := filepath.Join(dir, "Tool.LNK")
+	if err := os.WriteFile(upperPath, []byte("shortcut"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	upper, err := ProbePath(upperPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upper.Name != "Tool" {
+		t.Fatalf("expected case-insensitive strip, got %q", upper.Name)
+	}
+}
+
 // launchTestCapture records launcher log and action-state events for assertions.
 type launchTestCapture struct {
 	logs   []string

@@ -25,6 +25,36 @@ type DirectorySuggestions struct {
 	ExactExists     bool             `json:"exact_exists"`
 }
 
+// QuickPlace is one shortcut destination in the directory browser sidebar.
+type QuickPlace struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+	Icon  string `json:"icon"`
+}
+
+// DirectoryBrowseResult is one directory listing plus the navigation metadata around it.
+type DirectoryBrowseResult struct {
+	CurrentDir  string           `json:"current_dir"`
+	ParentDir   string           `json:"parent_dir"`
+	HomeDir     string           `json:"home_dir"`
+	QuickPlaces []QuickPlace     `json:"quick_places"`
+	Entries     []DirectoryEntry `json:"entries"`
+	IsFabrik    bool             `json:"is_fabrik"`
+	IsGit       bool             `json:"is_git"`
+}
+
+// OpenCodeProject is a project OpenCode knows about, discovered from its database or storage.
+type OpenCodeProject struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Parent    string `json:"parent"`
+	VCS       string `json:"vcs,omitempty"`
+	UpdatedAt int64  `json:"updated_at"`
+	IsFabrik  bool   `json:"is_fabrik"`
+	IsGit     bool   `json:"is_git"`
+}
+
 // LiveStatus reports backend liveness for the footer status line.
 type LiveStatus struct {
 	LastOk    string `json:"last_ok"`

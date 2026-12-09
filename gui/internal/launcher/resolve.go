@@ -316,6 +316,13 @@ func ProbePath(rawPath string) (*ProbeResult, error) {
 		return nil, err
 	}
 	out.Exists = true
+	if runtime.GOOS == "windows" && strings.EqualFold(ext, ".lnk") {
+		if stripped := strings.TrimSuffix(name, filepath.Ext(name)); stripped != "" {
+			// Present "Visual Studio Code" instead of "Visual Studio Code.lnk";
+			// AbsPath keeps the full .lnk path.
+			out.Name = stripped
+		}
+	}
 	if info.IsDir() {
 		out.IsDir = true
 		out.Kind = KindDir

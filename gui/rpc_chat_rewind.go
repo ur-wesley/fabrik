@@ -34,6 +34,17 @@ type CanvasRewindResult struct {
 	Body            string           `json:"body"`
 	AttachmentsJSON string           `json:"attachments_json"`
 	RestoredPaths   []string         `json:"restored_paths"`
+	DroppedTurns    int              `json:"dropped_turns"`
+}
+
+// CanvasRewindPreview is a dry-run of a rewind: how many user turns would be
+// cut, whether a checkpoint exists, which files a restore would touch, and the
+// checkpoint repository root.
+type CanvasRewindPreview struct {
+	HasCheckpoint bool                `json:"has_checkpoint"`
+	DroppedTurns  int                 `json:"dropped_turns"`
+	Files         []CanvasChangedFile `json:"files"`
+	RepoRoot      string              `json:"repo_root"`
 }
 
 // TurnChanges returns one finished turn's changed files and diff, from its checkpoint. A turn without a checkpoint
@@ -85,6 +96,43 @@ func (s *ChatService) UndoTurn(sessionID, userMessageID, pathsJSON string) ([]st
 	return nonNilSlice(restored), nil
 }
 
+// RewindPreview dry-runs a rewind: it validates the session and user message,
+// counts the user turns from userMessageID onward, and aggregates the net
+// files a restore would touch. The files list is never nil, so the review
+// dialog can range over it without a nil check.
+func (s *ChatService) RewindPreview(sessionID, userMessageID string) (*CanvasRewindPreview, error) {
+	out, err := canvasapi.PreviewRewind(sessionID, userMessageID)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]CanvasChangedFile, 0, len(out.Files))
+	for _, f := range out.Files {
+		files = append(files, CanvasChangedFile{Path: f.Path, Status: f.Status, Adds: f.Adds, Dels: f.Dels})
+	}
+	return &CanvasRewindPreview{
+		HasCheckpoint: out.HasCheckpoint,
+		DroppedTurns:  out.DroppedTurns,
+		Files:         files,
+		RepoRoot:      out.RepoRoot,
+	}, nil
+}
+
+// RestoreFilesFrom restores the files of userMessageID and all later turns
+// without deleting chat messages or resetting the provider session. It tells
+// every window that files changed when it restored files, and the chat history
+// stays intact.
+func (s *ChatService) RestoreFilesFrom(sessionID, userMessageID string) ([]string, error) {
+	sid := strings.TrimSpace(sessionID)
+	restored, err := canvasapi.RestoreRewindFilesOnly(sid, userMessageID)
+	if len(restored) > 0 {
+		s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
+	}
+	if err != nil {
+		return nonNilSlice(restored), err
+	}
+	return nonNilSlice(restored), nil
+}
+
 // Rewind removes userMessageID and everything after it, and restores that turn's before snapshot over the paths the
 // rewound turns changed when restoreFiles is set. It returns the truncated session and the removed message for the
 // composer, tells every window that files changed when it restored files, and announces the truncated session so other
@@ -103,13 +151,27 @@ func (s *ChatService) Rewind(sessionID, userMessageID string, restoreFiles bool)
 	if _, aerr := s.announceSession(&out.Session, nil); aerr != nil {
 		return nil, aerr
 	}
-	// The rewind held the session's turn slot, so a message queued behind the rewound turn may still be waiting.
-	s.drainQueuedAfterChange(sid)
+	// Open artifact cards and sidebars hold the cut turns' artifacts: tell them the artifact list changed.
+	s.emit.Emit(CanvasEventChatArtifactsChanged, CanvasChatArtifactsChangedEvent{
+		SessionID: sid,
+	})
+	// Sidebars and other windows hold the cut turns' transcript: tell them the history changed.
+	s.emit.Emit(CanvasEventChatHistoryChanged, CanvasChatHistoryChangedEvent{
+		SessionID: sid,
+		BoardID:   out.Session.BoardID,
+		Reason:    "rewind",
+	})
+	// The rewind already paused a non-empty queue in canvasapi. Announce the pause so the chips show it, but do not
+	// auto-drain: the parked message stays queued until the user sends or resumes it.
+	if paused, perr := canvasapi.PauseChatQueueIfNonEmpty(sid); perr == nil && paused {
+		s.emitQueue(sid, "")
+	}
 	return &CanvasRewindResult{
 		Session:         out.Session,
 		Body:            out.Body,
 		AttachmentsJSON: out.AttachmentsJSON,
 		RestoredPaths:   nonNilSlice(out.RestoredPaths),
+		DroppedTurns:    out.DroppedTurns,
 	}, nil
 }
 

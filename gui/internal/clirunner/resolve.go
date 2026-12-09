@@ -121,6 +121,8 @@ func orderedCandidateEntries(repo string) []candidateEntry {
 		exeDir := filepath.Dir(exe)
 		add(filepath.Join(exeDir, base), "adjacent")
 		add(filepath.Join(exeDir, "..", "cli", base), "adjacent")
+		// `wails3 dev` runs gui/bin/fabrik-gui.exe, two levels below the repo root.
+		add(filepath.Join(exeDir, "..", "..", "cli", base), "adjacent")
 	}
 	if wd, err := os.Getwd(); err == nil {
 		for i := 0; i < 5; i++ {

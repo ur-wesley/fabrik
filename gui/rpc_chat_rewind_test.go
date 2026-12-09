@@ -306,9 +306,9 @@ func TestRewindAndProviderSwitchAnnounceSession(t *testing.T) {
 	}
 }
 
-// TestRewindDrainsQueuedMessage: a queued message parked behind the turn a rewind cuts runs afterwards, so it is not
-// left waiting on a turn slot the rewind held.
-func TestRewindDrainsQueuedMessage(t *testing.T) {
+// TestRewindPausesQueuedMessage: a queued message parked behind the turn a rewind cuts stays queued instead of
+// running afterwards, and the rewind announces the pause so the chips show it.
+func TestRewindPausesQueuedMessage(t *testing.T) {
 	app, rec, sess := chatQueueTestApp(t)
 	if _, err := app.Chat.Send(sess.ID, "first"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
@@ -317,7 +317,7 @@ func TestRewindDrainsQueuedMessage(t *testing.T) {
 	if err != nil || len(hist) < 2 {
 		t.Fatalf("Chat.History: %v, %+v", err, hist)
 	}
-	// Enqueued through canvasapi so no drain starts: the message waits for the rewind to trigger one.
+	// Enqueued through canvasapi so no drain starts: the message waits parked for the rewind to pause.
 	parked, _, err := canvasapi.EnqueueChat(sess.ID, "queued", "")
 	if err != nil {
 		t.Fatalf("canvasapi.EnqueueChat: %v", err)
@@ -326,17 +326,244 @@ func TestRewindDrainsQueuedMessage(t *testing.T) {
 	if _, err := app.Chat.Rewind(sess.ID, hist[0].ID, false); err != nil {
 		t.Fatalf("Chat.Rewind: %v", err)
 	}
-	waitFor(t, 5*time.Second, func() bool {
-		for _, id := range rec.startedIDs() {
-			if id == parked.ID {
-				return true
-			}
-		}
-		return false
-	}, "a rewind must drain the queue it unblocked")
 
+	// The queue must be paused with the parked message still in it.
+	queue, err := app.Chat.ListQueue(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue: %v", err)
+	}
+	if !queue.Paused {
+		t.Fatalf("queue = %+v, want paused after rewind", queue)
+	}
+	if len(queue.Items) != 1 || queue.Items[0].ID != parked.ID {
+		t.Fatalf("queue items = %+v, want the parked item %s", queue.Items, parked.ID)
+	}
+
+	// The rewind must emit the paused queue so the chips show it.
+	ev, ok := rec.lastQueue()
+	if !ok {
+		t.Fatal("a rewind with a parked message must emit " + CanvasEventChatQueue)
+	}
+	if !ev.Paused {
+		t.Fatalf("queue event = %+v, want paused=true after rewind", ev)
+	}
+	if len(ev.Items) != 1 || ev.Items[0].ID != parked.ID {
+		t.Fatalf("queue event items = %+v, want the parked item %s", ev.Items, parked.ID)
+	}
+
+	// The parked message must NOT have run: no drain may start on rewind.
+	time.Sleep(300 * time.Millisecond)
+	if n := rec.doneCount(); n != 0 {
+		t.Fatalf("done events = %d, want none: a rewind must not auto-send the queued message", n)
+	}
+	if ids := rec.startedIDs(); len(ids) != 0 {
+		t.Fatalf("started ids = %v, want none: a rewind must not drain the queue", ids)
+	}
 	bodies := chatUserBodies(t, app, sess.ID)
-	if len(bodies) != 1 || bodies[0] != "queued" {
-		t.Fatalf("user history = %v, want only the queued message after the rewind", bodies)
+	for _, b := range bodies {
+		if b == "queued" {
+			t.Fatalf("user history = %v, queued message must stay queued after rewind", bodies)
+		}
+	}
+}
+
+// rewindEventRecorder records the artifact, history-changed, session-created,
+// queue and home-changed events a window would receive.
+type rewindEventRecorder struct {
+	mu        sync.Mutex
+	artifacts []CanvasChatArtifactsChangedEvent
+	histories []CanvasChatHistoryChangedEvent
+	sessions  []CanvasChatSessionCreatedEvent
+	queues    []CanvasChatQueueEvent
+	home      int
+}
+
+func (r *rewindEventRecorder) emit(name string, data any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch name {
+	case CanvasEventChatArtifactsChanged:
+		if ev, ok := data.(CanvasChatArtifactsChangedEvent); ok {
+			r.artifacts = append(r.artifacts, ev)
+		}
+	case CanvasEventChatHistoryChanged:
+		if ev, ok := data.(CanvasChatHistoryChangedEvent); ok {
+			r.histories = append(r.histories, ev)
+		}
+	case CanvasEventChatSessionCreated:
+		if ev, ok := data.(CanvasChatSessionCreatedEvent); ok {
+			r.sessions = append(r.sessions, ev)
+		}
+	case CanvasEventChatQueue:
+		if ev, ok := data.(CanvasChatQueueEvent); ok {
+			r.queues = append(r.queues, ev)
+		}
+	case HomeEventChanged:
+		r.home++
+	}
+}
+
+func (r *rewindEventRecorder) emitter() events.Emitter { return events.Func(r.emit) }
+
+// TestChatServiceRewindPreviewCountsTurns: previewing a rewind reports how many
+// turns would be cut, with a non-nil file list the dialog can range over.
+func TestChatServiceRewindPreviewCountsTurns(t *testing.T) {
+	useTempCanvasDir(t)
+	rec := &rewindEventRecorder{}
+	app := NewApp(rec.emitter())
+	p, err := app.Canvas.CreateProject("Rewind", "")
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	b, err := app.Canvas.CreateBoard(p.ID, "b")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	sess, err := app.Chat.Start(b.ID, "opencode", "fake-default", "[]")
+	if err != nil {
+		t.Fatalf("Chat.Start: %v", err)
+	}
+	for _, body := range []string{"first", "second"} {
+		if _, err := app.Chat.Send(sess.ID, body); err != nil {
+			t.Fatalf("Chat.Send %q: %v", body, err)
+		}
+	}
+	hist, err := app.Chat.History(sess.ID, -1)
+	if err != nil || len(hist) != 4 {
+		t.Fatalf("Chat.History: %v, %+v", err, hist)
+	}
+	target := hist[2]
+	if target.Role != "user" || target.Body != "second" {
+		t.Fatalf("history[2] = %+v, want the second user message", target)
+	}
+
+	prev, err := app.Chat.RewindPreview(sess.ID, target.ID)
+	if err != nil {
+		t.Fatalf("Chat.RewindPreview: %v", err)
+	}
+	if prev == nil {
+		t.Fatal("Chat.RewindPreview returned no result")
+	}
+	if prev.DroppedTurns != 1 {
+		t.Fatalf("dropped_turns = %d, want 1 for the second turn", prev.DroppedTurns)
+	}
+	if prev.Files == nil {
+		t.Fatal("preview files must be non-nil, even with no checkpoint")
+	}
+	if len(prev.Files) != 0 {
+		t.Fatalf("preview files = %+v, want none without a checkpoint", prev.Files)
+	}
+	if prev.HasCheckpoint {
+		t.Fatalf("preview = %+v, want has_checkpoint=false without a git repository", prev)
+	}
+
+	// Previewing the first turn cuts both turns.
+	first, err := app.Chat.RewindPreview(sess.ID, hist[0].ID)
+	if err != nil {
+		t.Fatalf("Chat.RewindPreview first: %v", err)
+	}
+	if first.DroppedTurns != 2 {
+		t.Fatalf("dropped_turns = %d, want 2 for the first turn", first.DroppedTurns)
+	}
+	if first.Files == nil {
+		t.Fatal("preview files must be non-nil")
+	}
+
+	// A preview never touches history.
+	if after, err := app.Chat.History(sess.ID, -1); err != nil || len(after) != len(hist) {
+		t.Fatalf("history after preview has %d messages, err = %v, want %d", len(after), err, len(hist))
+	}
+}
+
+// TestChatServiceRestoreFilesFromKeepsHistory: restoring files without cutting
+// history leaves the transcript intact and reports a non-nil path list. With a
+// checkpoint it restores files and tells every window; without one it restores
+// nothing and emits nothing.
+func TestChatServiceRestoreFilesFromKeepsHistory(t *testing.T) {
+	app, _, sess := rewindTestApp(t)
+	home := watchHomeChanges(app)
+
+	if _, err := app.Chat.Send(sess.ID, "only turn"); err != nil {
+		t.Fatalf("Chat.Send: %v", err)
+	}
+	hist, err := app.Chat.History(sess.ID, -1)
+	if err != nil || len(hist) != 2 {
+		t.Fatalf("Chat.History: %v, %+v", err, hist)
+	}
+
+	restored, err := app.Chat.RestoreFilesFrom(sess.ID, hist[0].ID)
+	if err != nil {
+		t.Fatalf("Chat.RestoreFilesFrom: %v", err)
+	}
+	if restored == nil {
+		t.Fatal("restored paths must be non-nil")
+	}
+	// No git repository here, so nothing restores and no window is told.
+	if len(restored) != 0 {
+		t.Fatalf("restored = %v, want none without a checkpoint", restored)
+	}
+	if got := home.count(); got != 0 {
+		t.Fatalf("home-changed events = %d, want none when nothing restored", got)
+	}
+	if after, err := app.Chat.History(sess.ID, -1); err != nil || len(after) != len(hist) {
+		t.Fatalf("history after restore has %d messages, err = %v, want %d intact", len(after), err, len(hist))
+	}
+}
+
+// TestChatServiceRewindEmitsArtifactsAndHistory: a rewind tells artifact cards
+// to drop the cut turns, tells sidebars and remote viewers the history changed,
+// and reports how many turns it dropped.
+func TestChatServiceRewindEmitsArtifactsAndHistory(t *testing.T) {
+	useTempCanvasDir(t)
+	rec := &rewindEventRecorder{}
+	app := NewApp(rec.emitter())
+	p, err := app.Canvas.CreateProject("Rewind", "")
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	b, err := app.Canvas.CreateBoard(p.ID, "b")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	sess, err := app.Chat.Start(b.ID, "opencode", "fake-default", "[]")
+	if err != nil {
+		t.Fatalf("Chat.Start: %v", err)
+	}
+	for _, body := range []string{"first", "second"} {
+		if _, err := app.Chat.Send(sess.ID, body); err != nil {
+			t.Fatalf("Chat.Send %q: %v", body, err)
+		}
+	}
+	hist, err := app.Chat.History(sess.ID, -1)
+	if err != nil || len(hist) != 4 {
+		t.Fatalf("Chat.History: %v, %+v", err, hist)
+	}
+	target := hist[0]
+
+	res, err := app.Chat.Rewind(sess.ID, target.ID, false)
+	if err != nil {
+		t.Fatalf("Chat.Rewind: %v", err)
+	}
+	if res == nil {
+		t.Fatal("Chat.Rewind returned no result")
+	}
+	if res.DroppedTurns != 2 {
+		t.Fatalf("dropped_turns = %d, want 2 for a rewind from the first turn", res.DroppedTurns)
+	}
+	if res.RestoredPaths == nil {
+		t.Fatal("restored paths must be non-nil")
+	}
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.artifacts) == 0 || rec.artifacts[len(rec.artifacts)-1].SessionID != sess.ID {
+		t.Fatalf("artifacts events = %+v, want one for session %s", rec.artifacts, sess.ID)
+	}
+	if len(rec.histories) == 0 {
+		t.Fatalf("history events = %+v, want a history-changed event", rec.histories)
+	}
+	got := rec.histories[len(rec.histories)-1]
+	if got.SessionID != sess.ID || got.BoardID != b.ID || got.Reason != "rewind" {
+		t.Fatalf("history event = %+v, want session %s board %s reason rewind", got, sess.ID, b.ID)
 	}
 }

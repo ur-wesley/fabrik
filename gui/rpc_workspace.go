@@ -101,6 +101,22 @@ func (s *WorkspaceService) SuggestDirectories(input, fallbackRoot string, limit 
 	return s.svc.SuggestDirectories(input, fallbackRoot, limit)
 }
 
+// BrowseDirectories lists a folder's immediate subdirectories with quick places for the project picker.
+func (s *WorkspaceService) BrowseDirectories(dir string, showHidden bool) (DirectoryBrowseResult, error) {
+	return s.svc.BrowseDirectories(dir, showHidden)
+}
+
+// DiscoverOpenCodeProjects lists the projects OpenCode knows about on this machine.
+func (s *WorkspaceService) DiscoverOpenCodeProjects() ([]OpenCodeProject, error) {
+	return s.svc.DiscoverOpenCodeProjects()
+}
+
+// CloneRepo clones url into parentDir/name and returns the absolute path of the new clone.
+func (s *WorkspaceService) CloneRepo(ctx context.Context, url, parentDir, name string) (string, error) {
+	cloneTestHook()
+	return workspace.CloneRepo(ctx, url, parentDir, name)
+}
+
 func (s *WorkspaceService) SelectDirectory(initialDir string) (string, error) {
 	if s.pickDir == nil {
 		return "", nil

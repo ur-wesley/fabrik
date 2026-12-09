@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 )
 
@@ -125,4 +127,37 @@ func (s *ChatService) ReplyForwardedQuestion(boardID, sessionID, requestID strin
 // ReplyForwardedPermission decides a pending forwarded permission (once/always/reject).
 func (s *ChatService) ReplyForwardedPermission(boardID, sessionID, requestID, outcome string) error {
 	return canvasapi.ReplyForwardedPermissionByOrigin(boardID, sessionID, requestID, outcome)
+}
+
+// SpawnBuildChat creates an inline build/verify thread.
+func (s *ChatService) SpawnBuildChat(in canvasapi.SpawnBuildChatInput) (*canvasapi.SpawnBuildChatResult, error) {
+	res, err := canvasapi.SpawnBuildChat(s.bgCtx(), in)
+	if err != nil {
+		return nil, err
+	}
+	sess := CanvasACPSession(res.Session)
+	if _, aerr := s.announceSession(&sess, nil); aerr != nil {
+		return nil, aerr
+	}
+	res.Session = canvasapi.ACPSession(sess)
+	if in.AutoStart {
+		if strings.TrimSpace(res.InitialPrompt) != "" {
+			sid := res.Session.ID
+			prompt := res.InitialPrompt
+			go func() {
+				defer func() { _ = recover() }()
+				if _, serr := s.sendStream(sid, prompt, "", sendFromUser); serr != nil {
+					boardID, repoPath, title := resolveChatSessionContext(sid)
+					s.emit.Emit(CanvasEventChatError, chatErrorPayload(sid, boardID, repoPath, title, "", serr.Error()))
+				}
+			}()
+		}
+	}
+	out := res
+	return &out, nil
+}
+
+// SessionDiffStats reports git diff stats per session workdir.
+func (s *ChatService) SessionDiffStats(boardID string) ([]canvasapi.SessionDiffStat, error) {
+	return sliceResult(canvasapi.ListSessionDiffStats(s.bgCtx(), boardID))
 }

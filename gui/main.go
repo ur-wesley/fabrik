@@ -84,6 +84,7 @@ func run() error {
 
 	win := app.Window.NewWithOptions(mainWindowOptions())
 	applyPlatformWindowIcon(win, appIcon)
+	installPlatformDropTarget(win)
 	appHost.BindRuntime(app, win, notifier, appIcon)
 	setupTray(app, win, appHost.Share, appIcon)
 	appHost.registerDeepLinks(app, os.Args[1:])

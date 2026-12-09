@@ -18,6 +18,13 @@ import * as canvasapi$0 from "../cli/canvasapi/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * BrowseDirectories lists a folder's immediate subdirectories with quick places for the project picker.
+ */
+export function BrowseDirectories(dir: string, showHidden: boolean): $CancellablePromise<$models.DirectoryBrowseResult> {
+    return $Call.ByID(3746935741, dir, showHidden);
+}
+
 export function CheckCLI(): $CancellablePromise<$models.CLIStatus> {
     return $Call.ByID(4009599618);
 }
@@ -31,6 +38,20 @@ export function CheckRTK(): $CancellablePromise<$models.RTKStatus> {
 
 export function ClearCustomCLIPath(): $CancellablePromise<$models.CLIStatus> {
     return $Call.ByID(1914022335);
+}
+
+/**
+ * CloneRepo clones url into parentDir/name and returns the absolute path of the new clone.
+ */
+export function CloneRepo(url: string, parentDir: string, name: string): $CancellablePromise<string> {
+    return $Call.ByID(371115901, url, parentDir, name);
+}
+
+/**
+ * DiscoverOpenCodeProjects lists the projects OpenCode knows about on this machine.
+ */
+export function DiscoverOpenCodeProjects(): $CancellablePromise<$models.OpenCodeProject[] | null> {
+    return $Call.ByID(915016688);
 }
 
 /**

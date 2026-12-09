@@ -91,3 +91,21 @@ func TestShouldIncludeAttemptedPaths(t *testing.T) {
 		t.Fatalf("expected true when executable was not found")
 	}
 }
+
+// TestOrderedCandidateEntriesIncludesNestedCli covers the `wails3 dev` layout:
+// gui/bin/fabrik-gui.exe sits two levels below the repo root, so the checkout
+// CLI resolves to <exeDir>/../../cli/fabrik[.exe].
+func TestOrderedCandidateEntriesIncludesNestedCli(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("executable: %v", err)
+	}
+	want := filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "..", "cli", BinBaseName()))
+	entries := orderedCandidateEntries("")
+	for _, e := range entries {
+		if e.path == want {
+			return
+		}
+	}
+	t.Fatalf("expected nested cli candidate %q in %v", want, OrderedCandidates(""))
+}

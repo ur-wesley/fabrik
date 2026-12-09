@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strings"
 	"sync/atomic"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
@@ -442,15 +443,28 @@ func buildFilesDroppedPayload(rawFiles []string, details *application.DropTarget
 	clean := make([]string, 0, len(rawFiles))
 	seen := make(map[string]struct{}, len(rawFiles))
 	for _, f := range rawFiles {
-		trimmed := repopath.CleanAbs(f)
-		if trimmed == "" {
+		trimmedSpace := strings.TrimSpace(f)
+		if trimmedSpace == "" {
 			continue
 		}
-		if _, dup := seen[trimmed]; dup {
+		lower := strings.ToLower(trimmedSpace)
+		var key, out string
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:") {
+			out = trimmedSpace
+			key = out
+		} else {
+			cleaned := repopath.CleanAbs(f)
+			if cleaned == "" {
+				continue
+			}
+			out = cleaned
+			key = cleaned
+		}
+		if _, dup := seen[key]; dup {
 			continue
 		}
-		seen[trimmed] = struct{}{}
-		clean = append(clean, trimmed)
+		seen[key] = struct{}{}
+		clean = append(clean, out)
 	}
 	out := desktopFilesDroppedPayload{Files: clean}
 	if details != nil && details.Attributes != nil {

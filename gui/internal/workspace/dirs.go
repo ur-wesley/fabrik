@@ -1,10 +1,13 @@
 package workspace
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
@@ -13,6 +16,7 @@ import (
 const (
 	defaultSuggestLimit = 25
 	maxSuggestLimit     = 100
+	browseMaxEntries    = 500
 )
 
 type scoredDir struct {
@@ -274,4 +278,160 @@ func ResolveInitialDialogDir(initialDir string) string {
 		return home
 	}
 	return ""
+}
+
+// BrowseDirectories lists the immediate subdirectories of dir together with the navigation
+// metadata the project picker needs. An empty dir starts at the parent of the first recent
+// repository that still exists, or at the user's home folder when there is none.
+func (s *Service) BrowseDirectories(dir string, showHidden bool) (DirectoryBrowseResult, error) {
+	out := DirectoryBrowseResult{
+		QuickPlaces: []QuickPlace{},
+		Entries:     []DirectoryEntry{},
+	}
+	recents := s.RecentRepos()
+	trimmed := strings.TrimSpace(dir)
+	current := ""
+	if trimmed == "" {
+		current = defaultBrowseDir(recents)
+	} else {
+		current = repopath.CleanAbs(trimmed)
+	}
+	if current == "" {
+		return out, errors.New("browse: no directory to list")
+	}
+	info, err := os.Stat(current)
+	if err != nil {
+		return out, fmt.Errorf("browse: %s: %w", current, err)
+	}
+	if !info.IsDir() {
+		return out, fmt.Errorf("browse: not a directory: %s", current)
+	}
+
+	homeDir := ""
+	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		homeDir = repopath.CleanAbs(home)
+	}
+
+	out.CurrentDir = current
+	if parent := filepath.Dir(current); parent != current {
+		out.ParentDir = parent
+	}
+	out.HomeDir = homeDir
+	out.QuickPlaces = browseQuickPlaces(recents, homeDir)
+	out.IsFabrik = repopath.IsFabrikRepo(current)
+	out.IsGit = repopath.IsGitRepo(current)
+
+	entries, err := listBrowseDirs(current, showHidden)
+	if err != nil {
+		return out, err
+	}
+	out.Entries = entries
+	return out, nil
+}
+
+// defaultBrowseDir picks the starting folder for an empty browse request: the parent of the first
+// recent repository that still exists, else the user's home folder.
+func defaultBrowseDir(recents []RecentRepo) string {
+	for _, recent := range recents {
+		clean := repopath.CleanAbs(recent.Path)
+		if !isDirPath(clean) {
+			continue
+		}
+		if parent := filepath.Dir(clean); isDirPath(parent) {
+			return parent
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return repopath.CleanAbs(home)
+}
+
+// browseQuickPlaces builds the sidebar shortcuts: home, up to three recent parent folders, then the
+// folder above home (Users on Windows and macOS, home on Linux). Paths are deduplicated.
+func browseQuickPlaces(recents []RecentRepo, homeDir string) []QuickPlace {
+	places := make([]QuickPlace, 0, 5)
+	seen := make(map[string]bool, 5)
+	add := func(place QuickPlace) {
+		key := repopath.NormalizeKey(place.Path)
+		if place.Path == "" || key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		places = append(places, place)
+	}
+
+	if homeDir != "" && isDirPath(homeDir) {
+		add(QuickPlace{ID: "home", Label: "Home", Path: homeDir, Icon: "home"})
+	}
+
+	homeParentKey := ""
+	if homeDir != "" {
+		homeParentKey = repopath.NormalizeKey(filepath.Dir(homeDir))
+	}
+	recentPlaces := 0
+	for _, recent := range recents {
+		if recentPlaces >= 3 {
+			break
+		}
+		clean := repopath.CleanAbs(recent.Path)
+		if !isDirPath(clean) {
+			continue
+		}
+		parent := filepath.Dir(clean)
+		if parent == clean || !isDirPath(parent) {
+			continue
+		}
+		key := repopath.NormalizeKey(parent)
+		if key == "" || key == homeParentKey {
+			continue
+		}
+		add(QuickPlace{
+			ID:    "place-recent-" + strconv.Itoa(recentPlaces),
+			Label: filepath.Base(parent),
+			Path:  parent,
+			Icon:  "folder",
+		})
+		recentPlaces++
+	}
+
+	if homeDir != "" {
+		if parentOfHome := filepath.Dir(homeDir); parentOfHome != homeDir &&
+			filepath.Dir(parentOfHome) != parentOfHome && isDirPath(parentOfHome) {
+			add(QuickPlace{ID: "users", Label: filepath.Base(parentOfHome), Path: parentOfHome, Icon: "folder"})
+		}
+	}
+	return places
+}
+
+// listBrowseDirs returns the immediate subdirectories of dir, capped at browseMaxEntries and sorted
+// case-insensitively by name.
+func listBrowseDirs(dir string, showHidden bool) ([]DirectoryEntry, error) {
+	dirEntries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("browse: read %s: %w", dir, err)
+	}
+	entries := make([]DirectoryEntry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		name := de.Name()
+		if name == "" || (!showHidden && strings.HasPrefix(name, ".")) {
+			continue
+		}
+		if !dirEntryIsDir(dir, de) {
+			continue
+		}
+		entries = append(entries, makeDirEntry(repopath.CleanAbs(filepath.Join(dir, name)), true))
+		if len(entries) >= browseMaxEntries {
+			break
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		li, lj := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return entries, nil
 }

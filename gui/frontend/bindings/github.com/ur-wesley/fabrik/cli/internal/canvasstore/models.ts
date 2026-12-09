@@ -57,6 +57,9 @@ export interface ACPSession {
     "tools_config_json": string;
     "archived_at"?: string;
     "agent"?: string;
+    "thread_kind"?: string;
+    "parent_session_id"?: string;
+    "build_status"?: string;
     "last_message_at": string;
     "created_at": string;
     "last_turn_at"?: string;

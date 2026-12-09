@@ -286,6 +286,16 @@ export function ResizeProviderAuthSession(sessionID: string, cols: number, rows:
 }
 
 /**
+ * RestoreFilesFrom restores the files of userMessageID and all later turns
+ * without deleting chat messages or resetting the provider session. It tells
+ * every window that files changed when it restored files, and the chat history
+ * stays intact.
+ */
+export function RestoreFilesFrom(sessionID: string, userMessageID: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(4240176542, sessionID, userMessageID);
+}
+
+/**
  * ResumeQueue clears the queue pause and drains the queue when the session is idle.
  */
 export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
@@ -302,6 +312,16 @@ export function Rewind(sessionID: string, userMessageID: string, restoreFiles: b
     return $Call.ByID(1834886656, sessionID, userMessageID, restoreFiles);
 }
 
+/**
+ * RewindPreview dry-runs a rewind: it validates the session and user message,
+ * counts the user turns from userMessageID onward, and aggregates the net
+ * files a restore would touch. The files list is never nil, so the review
+ * dialog can range over it without a nil check.
+ */
+export function RewindPreview(sessionID: string, userMessageID: string): $CancellablePromise<$models.CanvasRewindPreview | null> {
+    return $Call.ByID(732004196, sessionID, userMessageID);
+}
+
 export function Send(sessionID: string, message: string): $CancellablePromise<$models.CanvasChatSend | null> {
     return $Call.ByID(2164379061, sessionID, message);
 }
@@ -312,6 +332,13 @@ export function SendStream(sessionID: string, message: string): $CancellableProm
 
 export function SendStreamWithAttachments(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<$models.CanvasChatSend | null> {
     return $Call.ByID(2488776125, sessionID, message, attachmentsJSON);
+}
+
+/**
+ * SessionDiffStats reports git diff stats per session workdir.
+ */
+export function SessionDiffStats(boardID: string): $CancellablePromise<canvasapi$0.SessionDiffStat[] | null> {
+    return $Call.ByID(3145832385, boardID);
 }
 
 export function SetAccessMode(sessionID: string, accessMode: string): $CancellablePromise<$models.CanvasACPSession | null> {
@@ -388,6 +415,13 @@ export function ShipMergeWorktree(boardID: string, sessionID: string, removeAfte
  */
 export function ShipPush(boardID: string, sessionID: string, setUpstream: boolean): $CancellablePromise<canvasapi$0.ShipPushResult | null> {
     return $Call.ByID(2954381145, boardID, sessionID, setUpstream);
+}
+
+/**
+ * SpawnBuildChat creates an inline build/verify thread.
+ */
+export function SpawnBuildChat($in: canvasapi$0.SpawnBuildChatInput): $CancellablePromise<canvasapi$0.SpawnBuildChatResult | null> {
+    return $Call.ByID(1658728000, $in);
 }
 
 export function Start(boardID: string, provider: string, model: string, scopeJSON: string): $CancellablePromise<$models.CanvasACPSession | null> {

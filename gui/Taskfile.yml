@@ -37,8 +37,29 @@ tasks:
 
   dev:
     summary: Runs the application in development mode
+    desc: |
+      Builds the checkout CLI (../cli/fabrik) and pins FABRIK_BIN so the dev GUI
+      never picks up an older `fabrik` installed on PATH (canvas schema mismatch).
+    vars:
+      CLI_BIN: '{{.ROOT_DIR}}/../cli/fabrik{{exeExt}}'
     cmds:
+      - task: cli:build
       - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+    env:
+      FABRIK_BIN: '{{.CLI_BIN}}'
+
+  cli:build:
+    summary: Builds the checkout fabrik CLI used by the dev GUI (CGO disabled)
+    internal: true
+    dir: ../cli
+    cmds:
+      - cmd: pwsh -NoProfile -Command "Remove-Item -Force -ErrorAction SilentlyContinue 'fabrik{{exeExt}}'; exit 0"
+        platforms: [windows]
+      - cmd: rm -f "fabrik{{exeExt}}"
+        platforms: [linux, darwin]
+      - 'go build -trimpath -buildvcs=false -ldflags "-s -w" -o fabrik{{exeExt}} ./cmd/fabrik'
+    env:
+      CGO_ENABLED: '0'
 
   check:
     summary: Runs frontend check (bun) and go vet — Windows-safe

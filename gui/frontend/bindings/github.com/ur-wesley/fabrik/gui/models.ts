@@ -361,6 +361,18 @@ export type CanvasQueueJobPreview = canvasapi$0.QueueJobPreview;
 export type CanvasQueueUpdate = canvasapi$0.QueueJobUpdate;
 
 /**
+ * CanvasRewindPreview is a dry-run of a rewind: how many user turns would be
+ * cut, whether a checkpoint exists, which files a restore would touch, and the
+ * checkpoint repository root.
+ */
+export interface CanvasRewindPreview {
+    "has_checkpoint": boolean;
+    "dropped_turns": number;
+    "files": CanvasChangedFile[] | null;
+    "repo_root": string;
+}
+
+/**
  * CanvasRewindResult is what one rewind removed and restored: the truncated session, the removed user message for
  * the composer, and the paths put back on disk.
  */
@@ -369,6 +381,7 @@ export interface CanvasRewindResult {
     "body": string;
     "attachments_json": string;
     "restored_paths": string[] | null;
+    "dropped_turns": number;
 }
 
 /**
@@ -456,6 +469,11 @@ export type DesktopOSNotificationStatus = desktop$0.OSNotificationStatus;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type DetectChangesResult = codegraph$0.DetectChangesResult;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type DirectoryBrowseResult = workspace$0.DirectoryBrowseResult;
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -590,6 +608,11 @@ export type MemTimeline = memory$0.MemTimeline;
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type Observation = memory$0.Observation;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
+export type OpenCodeProject = workspace$0.OpenCodeProject;
 
 /**
  * PairCodeView is a freshly issued pair code and the link that carries it.

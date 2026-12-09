@@ -832,6 +832,17 @@ export interface SaveCanvasConfigRequest {
 export type SchedulerTriageSuggestion = scheduler$0.TriageSuggestion;
 
 /**
+ * SessionDiffStat is one session's git diff summary.
+ */
+export interface SessionDiffStat {
+    "session_id": string;
+    "files_changed": number;
+    "additions": number;
+    "deletions": number;
+    "dirty": boolean;
+}
+
+/**
  * Ship results and capabilities (E5).
  */
 export interface ShipCapabilities {
@@ -873,6 +884,34 @@ export interface ShipPRResult {
  */
 export interface ShipPushResult {
     "pushed_branch": string;
+}
+
+/**
+ * SpawnBuildChatInput carries create-time fields for an inline build/verify thread.
+ */
+export interface SpawnBuildChatInput {
+    "board_id": string;
+    "scope_thought_ids"?: string[] | null;
+    "parent_session_id"?: string;
+    "title"?: string;
+    "prompt"?: string;
+    "plan_markdown"?: string;
+    "provider"?: string;
+    "model"?: string;
+    "thinking_level"?: string;
+    "access_mode"?: string;
+    "isolation"?: string;
+    "auto_start"?: boolean;
+    "thread_kind"?: string;
+}
+
+/**
+ * SpawnBuildChatResult is the spawned session plus its initial brief.
+ */
+export interface SpawnBuildChatResult {
+    "session": ACPSession;
+    "worktree_created": boolean;
+    "initial_prompt": string;
 }
 
 /**

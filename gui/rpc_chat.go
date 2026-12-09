@@ -83,6 +83,15 @@ type CanvasChatArtifactsChangedEvent struct {
 	SessionID string `json:"session_id"`
 }
 
+// CanvasChatHistoryChangedEvent announces a history rewrite (rewind, file
+// restore, provider switch), so sidebars and remote viewers refresh the
+// transcript instead of showing the cut turns.
+type CanvasChatHistoryChangedEvent struct {
+	SessionID string `json:"session_id"`
+	BoardID   string `json:"board_id,omitempty"`
+	Reason    string `json:"reason"`
+}
+
 // ChatService exposes ACP provider discovery, model listing, and Canvas chat turns over Wails RPC.
 type ChatService struct {
 	ctx  context.Context

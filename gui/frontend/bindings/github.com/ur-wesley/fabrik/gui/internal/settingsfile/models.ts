@@ -9,6 +9,13 @@ export interface AlertEventSettings {
 
 export interface AppearanceSettings {
     "theme": string;
+    "accent": string;
+    "dither": string;
+    "dither_strength": number;
+    "reduce_transparency": boolean;
+    "reduce_motion": string;
+    "ligatures": boolean;
+    "density": string;
 }
 
 export interface DiffSettings {
