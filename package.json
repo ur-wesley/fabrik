@@ -1,6 +1,6 @@
 {
   "name": "@ur-wesley/fabrik",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "Fabrik: Scoped session orchestrator, low-token YAML config, and task workflow CLI for Cursor, OpenCode, and Pi",
   "license": "MIT",
   "repository": {
@@ -16,10 +16,10 @@
     "README.md"
   ],
   "optionalDependencies": {
-    "@ur-wesley/fabrik-win32-x64": "3.2.1",
-    "@ur-wesley/fabrik-linux-x64": "3.2.1",
-    "@ur-wesley/fabrik-linux-arm64": "3.2.1",
-    "@ur-wesley/fabrik-darwin-arm64": "3.2.1"
+    "@ur-wesley/fabrik-win32-x64": "3.3.0",
+    "@ur-wesley/fabrik-linux-x64": "3.3.0",
+    "@ur-wesley/fabrik-linux-arm64": "3.3.0",
+    "@ur-wesley/fabrik-darwin-arm64": "3.3.0"
   },
   "publishConfig": {
     "access": "public"
