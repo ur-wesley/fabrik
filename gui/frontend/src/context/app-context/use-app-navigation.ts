@@ -49,6 +49,7 @@ import {
   type OverviewSubroute,
   type Screen,
 } from '../../types/workspace';
+import { scopedStorageKey } from '../workspace-persistence';
 import { useAppFileOps } from './use-app-file-ops';
 import { createAppRouteNavigator, createNavSnapshotBuilder } from './use-app-route-nav';
 
@@ -73,10 +74,10 @@ const persistString =
   (key: string) =>
   (value: string): void =>
     writeString(key, value);
-const persistBoolean =
-  (key: string) =>
-  (value: boolean): void =>
-    writeBoolean(key, value);
+// Read and written through the scoped key at call time: the Drop drawer state of a remote never
+// mixes with this machine's, and an in-place environment switch picks up the new key.
+const dropOpenStorageKey = (): string => scopedStorageKey(STORAGE_DROP_OPEN_KEY);
+const persistDropOpen = (value: boolean): void => writeBoolean(dropOpenStorageKey(), value);
 
 export function useAppNavigation(opts: UseAppNavigationOptions) {
   const initialScreen = (() => {
@@ -106,7 +107,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     createSignal<SettingsSectionId>(initialSettingsSection);
   const [canvasLink, setCanvasLink] = createSignal<CanvasDeepLink>(emptyCanvasLink());
   const [dropDrawerOpen, setDropDrawerOpenSignal] = createSignal<boolean>(
-    readBoolean(STORAGE_DROP_OPEN_KEY, DEFAULT_DROP_OPEN),
+    readBoolean(dropOpenStorageKey(), DEFAULT_DROP_OPEN),
   );
   const fileOps = useAppFileOps(opts.getCurrentRepo);
   const [navTarget, setNavTargetSignal] = createSignal<NavEntityTarget>(emptyNavTarget());
@@ -485,7 +486,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
   createEffect(on(screen, persistString(STORAGE_ACTIVE_SCREEN_KEY), { defer: true }));
   createEffect(on(overviewSubroute, persistString(STORAGE_OVERVIEW_SUBROUTE_KEY), { defer: true }));
   createEffect(on(settingsSection, persistString(STORAGE_SETTINGS_SECTION_KEY), { defer: true }));
-  createEffect(on(dropDrawerOpen, persistBoolean(STORAGE_DROP_OPEN_KEY), { defer: true }));
+  createEffect(on(dropDrawerOpen, persistDropOpen, { defer: true }));
 
   return {
     screen,

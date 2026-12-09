@@ -61,3 +61,25 @@ export function suggestServerDirectories(
     'ServerInfoService.SuggestDirectories',
   );
 }
+
+// current_dir is empty when the shared folders themselves are listed; parent_dir is empty when
+// browsing cannot go up (the shared roots or the folder above them).
+export interface ServerDirBrowseResult {
+  readonly current_dir: string;
+  readonly parent_dir: string;
+  readonly roots: readonly string[];
+  readonly entries: readonly ServerDirEntry[];
+}
+
+// browseServerDirectories lists the folders inside one shared folder. The server confines every
+// listed folder to its roots and refuses paths outside them.
+export function browseServerDirectories(
+  dir = '',
+  showHidden = false,
+): ResultAsync<ServerDirBrowseResult, Error> {
+  return callResult<ServerDirBrowseResult>(
+    () =>
+      invokeRemote<ServerDirBrowseResult>('ServerInfoService.BrowseDirectories', [dir, showHidden]),
+    'ServerInfoService.BrowseDirectories',
+  );
+}

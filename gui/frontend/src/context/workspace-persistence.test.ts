@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { STORAGE_WORKSPACE_KEY } from '../core/constants';
+import { STORAGE_DROP_OPEN_KEY, STORAGE_WORKSPACE_KEY } from '../core/constants';
 import { readString, removeKey, writeString } from '../core/storage';
 import { setActiveEnvForTest } from '../lib/api/env-runtime';
 import {
@@ -8,6 +8,7 @@ import {
   persistedWorkspaceDefaults,
   resolveInitialSelectedRepo,
   savePersistedWorkspace,
+  scopedStorageKey,
   workspaceStorageKey,
 } from './workspace-persistence';
 
@@ -139,5 +140,24 @@ describe('workspace-persistence per environment', () => {
     expect(workspaceStorageKey()).toBe(STORAGE_WORKSPACE_KEY);
     setActiveEnvForTest('remote-1');
     expect(workspaceStorageKey()).toBe(remoteKey);
+  });
+});
+
+describe('scopedStorageKey', () => {
+  afterEach(() => {
+    setActiveEnvForTest('local');
+  });
+
+  test('leaves this machine on the base key and scopes every other environment', () => {
+    setActiveEnvForTest('local');
+    expect(scopedStorageKey(STORAGE_WORKSPACE_KEY)).toBe(STORAGE_WORKSPACE_KEY);
+    expect(scopedStorageKey(STORAGE_DROP_OPEN_KEY)).toBe(STORAGE_DROP_OPEN_KEY);
+
+    setActiveEnvForTest('remote-1');
+    expect(scopedStorageKey(STORAGE_DROP_OPEN_KEY)).toBe(`${STORAGE_DROP_OPEN_KEY}@env:remote-1`);
+
+    expect(scopedStorageKey(STORAGE_DROP_OPEN_KEY, 'remote-2')).toBe(
+      `${STORAGE_DROP_OPEN_KEY}@env:remote-2`,
+    );
   });
 });

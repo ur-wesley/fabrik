@@ -1,7 +1,9 @@
+/* oxlint-disable eslint/max-lines -- the auth dialog owns PTY boot, streamed login-URL detection and the remote loopback hand-off in one cohesive component. */
 import { Events } from '@wailsio/runtime';
 import { FitAddon, Terminal } from 'ghostty-web';
 import { Show, createEffect, createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -16,8 +18,11 @@ import {
 } from '../../components/ui/dialog';
 import { Spinner } from '../../components/ui/spinner';
 import { api } from '../../lib/api';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { isDarkTheme } from '../../lib/theme';
 import { cn } from '../../lib/utils';
+import { usePortsStore } from '../../stores/ports-store';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import {
   TERMINAL_FONT_FAMILY,
   ensureGhosttyReady,
@@ -25,9 +30,109 @@ import {
 } from '../terminal/ghostty-loader';
 import { installTerminalLinkProviders } from '../terminal/terminal-keybindings';
 
-const URL_PATTERN = /https:\/\/[^\s)"'<>]+/u;
-// eslint-disable-next-line no-control-regex -- strips VT/OSC escape sequences before extracting login URLs
-const ANSI_ESCAPE_PATTERN = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]/gu;
+// A URL never contains whitespace, quotes, brackets or control characters. A lone ESC left at a
+// chunk boundary therefore ends the URL instead of becoming part of it.
+// eslint-disable-next-line no-control-regex -- excludes control characters from the login URL
+const URL_PATTERN = /https?:\/\/[^\s"'<>)\]\x00-\x1f\x7f]+/gu;
+const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]'];
+// The remote CLI prints its own loopback callback, raw or percent-encoded inside redirect_uri.
+const LOOPBACK_CALLBACK_PATTERNS: readonly RegExp[] = [
+  /http:\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})/iu,
+  /http%3A%2F%2F(?:127(?:%2E|\.)0(?:%2E|\.)0(?:%2E|\.)1|localhost)%3A(\d{1,5})/iu,
+];
+const TRAILING_URL_PUNCTUATION = /[.,;:]+$/u;
+// CSI (colour) and OSC (hyperlinks, titles) sequences sit inside a printed login URL.
+// eslint-disable-next-line no-control-regex -- strips CSI escape sequences from the login URL
+const ANSI_CSI_PATTERN = /\x1b\[[0-9;?]*[ -/]*[@-~]/gu;
+// eslint-disable-next-line no-control-regex -- strips OSC escape sequences from the login URL
+const ANSI_OSC_PATTERN = /\x1b\][^\x07\x1b]*(\x07|\x1b\\)/gu;
+// Only the tail of the stream can still hold a URL that has not been printed yet.
+const AUTH_STREAM_LIMIT = 24_000;
+// The PTY runs at 80 columns; a line filled near that width was wrapped, not ended.
+const HARD_WRAP_MIN_COLUMN = 72;
+
+/** Strips colour/hyperlink escapes and carriage returns from a raw PTY chunk. */
+function normalizeStreamText(raw: string): string {
+  return raw.replace(ANSI_CSI_PATTERN, '').replace(ANSI_OSC_PATTERN, '').replace(/\r/gu, '');
+}
+
+/** Rejoins lines the remote CLI hard-wrapped at its own terminal width. */
+function unwrapHardWrappedLines(text: string): string {
+  const lines = text.split('\n');
+  let joined = lines[0] ?? '';
+  for (let index = 1; index < lines.length; index += 1) {
+    const previous = lines[index - 1] ?? '';
+    const line = lines[index] ?? '';
+    const wrapped = previous.length >= HARD_WRAP_MIN_COLUMN && !/^\s/u.test(line);
+    joined = wrapped ? `${joined}${line}` : `${joined}\n${line}`;
+  }
+  return joined;
+}
+
+/** Keeps the streamed login buffer bounded; a URL older than this is no longer interesting. */
+function boundStreamBuffer(text: string): string {
+  return text.length > AUTH_STREAM_LIMIT ? text.slice(text.length - AUTH_STREAM_LIMIT) : text;
+}
+
+interface DetectedUrl {
+  readonly url: string;
+  /** False while the URL still touches the end of the stream, so more characters may follow. */
+  readonly complete: boolean;
+}
+
+/** The host of a URL that may still be arriving, without scheme, port, path or query. */
+function urlHost(url: string): string {
+  const rest = url.replace(/^https?:\/\//iu, '');
+  if (rest.startsWith('[')) {
+    const end = rest.indexOf(']');
+    return (end === -1 ? rest : rest.slice(0, end + 1)).toLowerCase();
+  }
+  return (rest.split(/[/:?#]/u)[0] ?? '').toLowerCase();
+}
+
+/**
+ * Whether a URL points at the loopback of the machine printing it. Prefixes count: a host that is
+ * still arriving ("127.0.0", "localho") must not be offered as a login URL either.
+ */
+function isLoopbackCandidate(url: string): boolean {
+  const host = urlHost(url);
+  if (host === '' || host.startsWith('127.')) {
+    return true;
+  }
+  return LOOPBACK_HOSTS.some((known) => known.startsWith(host));
+}
+
+/** The first login URL in a normalized stream, skipping loopback callback addresses. */
+function firstLoginUrl(text: string): DetectedUrl | null {
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const url = match[0].replace(TRAILING_URL_PUNCTUATION, '');
+    if (url === '' || isLoopbackCandidate(url)) {
+      continue;
+    }
+    const end = (match.index ?? 0) + match[0].length;
+    return { url, complete: end < text.length };
+  }
+  return null;
+}
+
+/** The port of the first loopback OAuth callback URL in a normalized stream. */
+function loopbackCallbackPort(text: string): number | null {
+  let found: { readonly at: number; readonly port: number } | null = null;
+  for (const pattern of LOOPBACK_CALLBACK_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match === null) {
+      continue;
+    }
+    const port = Number(match[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      continue;
+    }
+    if (found === null || match.index < found.at) {
+      found = { at: match.index, port };
+    }
+  }
+  return found === null ? null : found.port;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -78,8 +183,13 @@ export function ProviderAuthDialog(props: {
   const [sessionStatus, setSessionStatus] = createSignal<string>('running');
   const [exitCode, setExitCode] = createSignal<number | null>(null);
   const [loginUrl, setLoginUrl] = createSignal<string | null>(null);
+  const [callbackPort, setCallbackPort] = createSignal<number | null>(null);
   const [outputText, setOutputText] = createSignal('');
   const [termReady, setTermReady] = createSignal(false);
+  const [forwarding, setForwarding] = createSignal(false);
+  const [forwardedPort, setForwardedPort] = createSignal<number | null>(null);
+  const perms = useRemotePermissions();
+  const ports = usePortsStore();
 
   let hostEl: HTMLDivElement | undefined;
   let term: Terminal | undefined;
@@ -88,6 +198,10 @@ export function ProviderAuthDialog(props: {
   let completedCalled = false;
   let disposed = false;
   let activeId: string | null = null;
+  // The raw PTY tail, so a URL split across chunks (or escapes) is still assembled.
+  let streamBuffer = '';
+  let shownUrl: string | null = null;
+  let shownUrlComplete = false;
 
   const modeLabel = (): string => (local.mode === 'login' ? 'Login' : 'Logout');
 
@@ -116,11 +230,67 @@ export function ProviderAuthDialog(props: {
     hostEl?.replaceChildren();
   };
 
+  /**
+   * Shows the first login URL in the accumulated stream. A URL that still sits at the end of the
+   * buffer may be completed by the next chunk, so it may only grow; a finished one is final and
+   * is never re-emitted.
+   */
+  const emitLoginUrl = (found: DetectedUrl | null): void => {
+    if (found === null) {
+      return;
+    }
+    if (shownUrl === null) {
+      setLoginUrl(found.url);
+      shownUrl = found.url;
+      shownUrlComplete = found.complete;
+      return;
+    }
+    if (shownUrlComplete || !found.url.startsWith(shownUrl) || found.url === shownUrl) {
+      return;
+    }
+    setLoginUrl(found.url);
+    shownUrl = found.url;
+    shownUrlComplete = found.complete;
+  };
+
   const maybeDetectUrl = (chunk: string): void => {
-    const clean = chunk.replace(ANSI_ESCAPE_PATTERN, '');
-    const match = URL_PATTERN.exec(clean);
-    if (match !== null) {
-      setLoginUrl(match[0]);
+    streamBuffer = boundStreamBuffer(streamBuffer + chunk);
+    const text = unwrapHardWrappedLines(normalizeStreamText(streamBuffer));
+    emitLoginUrl(firstLoginUrl(text));
+    if (!isLocalEnv()) {
+      const port = loopbackCallbackPort(text);
+      if (port !== null) {
+        setCallbackPort(port);
+      }
+    }
+  };
+
+  /** The forwarded local URL of the detected callback port, once a forward is in place. */
+  const forwardedCallbackUrl = (): string | null => {
+    const port = forwardedPort();
+    if (port === null) {
+      return null;
+    }
+    const entry = ports.forwards().find((item) => item.remote_port === port);
+    if (entry === undefined) {
+      return null;
+    }
+    return entry.local_url !== '' ? entry.local_url : `http://127.0.0.1:${entry.local_port}`;
+  };
+
+  const forwardCallbackPort = async (): Promise<void> => {
+    const port = callbackPort();
+    if (port === null || forwarding()) {
+      return;
+    }
+    setForwarding(true);
+    try {
+      // The ports store toasts its own failure, so a failed forward just keeps the button.
+      if (await ports.forward(port, port, 'OAuth callback')) {
+        setForwardedPort(port);
+      }
+    } finally {
+      setForwarding(false);
     }
   };
 
@@ -306,9 +476,15 @@ export function ProviderAuthDialog(props: {
     setSessionStatus('running');
     setExitCode(null);
     setLoginUrl(null);
+    setCallbackPort(null);
+    setForwardedPort(null);
+    setForwarding(false);
     setOutputText('');
     setLoadError(null);
     setStarting(true);
+    streamBuffer = '';
+    shownUrl = null;
+    shownUrlComplete = false;
     const sub = subscribeEvents();
     try {
       const res = await api.canvasStartProviderAuthSession(provider, mode, 80, 24);
@@ -401,16 +577,55 @@ export function ProviderAuthDialog(props: {
         </DialogHeader>
         <DialogBody class="flex flex-col gap-3">
           <Show when={loginUrl() !== null && !exited()}>
-            <div class="surface-banner flex flex-wrap items-center justify-between gap-2 rounded-card border border-line px-3 py-2">
+            <div
+              data-testid="provider-auth-login-url"
+              class="surface-banner flex flex-wrap items-center justify-between gap-2 rounded-card border border-line px-3 py-2"
+            >
               <span class="min-w-0 flex-1 truncate text-body text-fg">
                 <TruncateTooltip title={loginUrl() ?? ''} triggerClass="block truncate">
-                  {loginUrl()}
+                  <span data-testid="provider-auth-login-url-text">{loginUrl()}</span>
                 </TruncateTooltip>
               </span>
               <Button type="button" variant="secondary" size="sm" onClick={openLoginUrl}>
                 <span class="i-mdi-open-in-new size-4" aria-hidden="true" />
                 <span>Open login URL</span>
               </Button>
+            </div>
+          </Show>
+          <Show when={callbackPort() !== null && !exited()}>
+            <div
+              data-testid="provider-auth-loopback"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-sunken px-3 py-2"
+            >
+              <span class="min-w-0 flex-1 text-meta text-muted">
+                The {local.provider} CLI waits for the OAuth callback on 127.0.0.1:{callbackPort()}{' '}
+                of the remote machine. A browser on this machine cannot reach that loopback address.
+              </span>
+              <Show when={perms.can(Capability.CapPortForward)}>
+                <Show
+                  when={forwardedCallbackUrl() !== null}
+                  fallback={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={forwarding()}
+                      onClick={() => void forwardCallbackPort()}
+                      data-testid="provider-auth-forward-callback"
+                    >
+                      <span class="i-mdi-lan-connect size-4" aria-hidden="true" />
+                      <span>Forward callback port :{callbackPort()}</span>
+                    </Button>
+                  }
+                >
+                  <span
+                    class="text-meta text-success"
+                    data-testid="provider-auth-callback-forwarded"
+                  >
+                    Callback forwarded to {forwardedCallbackUrl()}
+                  </span>
+                </Show>
+              </Show>
             </div>
           </Show>
           <Show when={exited()}>

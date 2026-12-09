@@ -75,6 +75,8 @@ export function DiffInspector(props: DiffInspectorProps): JSX.Element {
       onOpenInEditor={local.onOpenInEditor}
       onStageToggle={vm.handleStageToggle}
       onDiscardFile={vm.handleDiscardFile}
+      canGitWrite={vm.canGitWrite()}
+      gitWriteDeniedTitle={vm.gitWriteDeniedTitle()}
       attachSectionMeasure={vm.attachSectionMeasure}
       setScrollHostRef={vm.setScrollHostRef}
       setContentHostRef={vm.setContentHostRef}

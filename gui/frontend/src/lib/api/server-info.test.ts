@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { setActiveEnvForTest } from './env-runtime';
 import { EnvironmentService } from './services.gen';
-import { cloneRepo, getServerInfo, suggestServerDirectories } from './server-info';
+import {
+  browseServerDirectories,
+  cloneRepo,
+  getServerInfo,
+  suggestServerDirectories,
+} from './server-info';
 
 let invoke: ReturnType<typeof spyOn<typeof EnvironmentService, 'Invoke'>>;
 
@@ -103,5 +108,54 @@ describe('suggestServerDirectories', () => {
     const res = await suggestServerDirectories('projects');
 
     expect(res.isErr() ? res.error.message : '').toContain('enter an absolute path');
+  });
+});
+
+describe('browseServerDirectories', () => {
+  const listing = {
+    current_dir: '/srv/projects',
+    parent_dir: '',
+    roots: ['/srv/projects'],
+    entries: [{ path: '/srv/projects/proj-a', name: 'proj-a', is_git_repo: true }],
+  };
+
+  it('calls ServerInfoService.BrowseDirectories with dir and showHidden', async () => {
+    invoke.mockImplementation(() => Promise.resolve(JSON.stringify(listing)) as never);
+
+    const res = await browseServerDirectories('/srv/projects', true);
+
+    expect(invoke).toHaveBeenCalledWith(
+      'remote-1',
+      'ServerInfoService.BrowseDirectories',
+      JSON.stringify(['/srv/projects', true]),
+    );
+    expect(res.isOk() ? res.value : null).toEqual(listing);
+  });
+
+  it('defaults to the shared roots with an empty dir and hidden folders off', async () => {
+    invoke.mockImplementation(
+      () =>
+        Promise.resolve(
+          JSON.stringify({ current_dir: '', parent_dir: '', roots: [], entries: [] }),
+        ) as never,
+    );
+
+    await browseServerDirectories();
+
+    expect(invoke).toHaveBeenCalledWith(
+      'remote-1',
+      'ServerInfoService.BrowseDirectories',
+      JSON.stringify(['', false]),
+    );
+  });
+
+  it('surfaces the server error text', async () => {
+    invoke.mockImplementation(
+      () => Promise.reject(new Error('browse: not a directory: /srv/x')) as never,
+    );
+
+    const res = await browseServerDirectories('/srv/x');
+
+    expect(res.isErr() ? res.error.message : '').toContain('browse: not a directory');
   });
 });

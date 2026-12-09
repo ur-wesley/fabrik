@@ -19,6 +19,7 @@ import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { isLocalEnv } from '../../lib/api/env-runtime';
+import { LOCAL_ONLY_TOOLTIP } from '../../lib/local-only';
 import { ShareService } from '../../lib/api/services.gen';
 import {
   GroupLabel,
@@ -37,6 +38,16 @@ import { useEnvironmentsStore } from './use-environments';
 const LazyPairDeviceDialog = lazy(() =>
   import('./pair-device-dialog').then((m) => ({ default: m.PairDeviceDialog })),
 );
+
+// Host sharing always configures the machine running this engine, so a remote environment can read
+// it but never change it. Local stays unrestricted.
+function hostLocked(): boolean {
+  return !isLocalEnv();
+}
+
+function hostTitle(): string | undefined {
+  return hostLocked() ? LOCAL_ONLY_TOOLTIP : undefined;
+}
 
 /** Settings → This machine: share this engine, its folders and terminal access, and paired devices. */
 export function ShareSettingsPane(): JSX.Element {
@@ -192,7 +203,8 @@ export function ShareSettingsPane(): JSX.Element {
           <Button
             variant="outline"
             size="sm"
-            disabled={!running()}
+            disabled={!running() || hostLocked()}
+            title={hostTitle()}
             onClick={() => setPairOpen(true)}
           >
             Pair a device
@@ -226,11 +238,14 @@ export function ShareSettingsPane(): JSX.Element {
           label="Share this machine"
           hint="Lets paired Fabrik clients connect to this engine"
         >
-          <Switch
-            checked={share()?.enabled === true}
-            onChange={handleToggleSharing}
-            aria-label="Share this machine"
-          />
+          <span class="inline-flex shrink-0" title={hostTitle()}>
+            <Switch
+              checked={share()?.enabled === true}
+              disabled={hostLocked()}
+              onChange={handleToggleSharing}
+              aria-label="Share this machine"
+            />
+          </span>
         </SettingRow>
 
         <SettingRow
@@ -243,6 +258,8 @@ export function ShareSettingsPane(): JSX.Element {
             class="w-56"
             value={chosenAddr()}
             options={addrOptions()}
+            disabled={hostLocked()}
+            title={hostTitle()}
             onChange={setChosenAddr}
           />
         </SettingRow>
@@ -255,6 +272,8 @@ export function ShareSettingsPane(): JSX.Element {
             aria-label="Custom share address"
             placeholder="192.168.1.20:7443"
             value={customAddr()}
+            disabled={hostLocked()}
+            title={hostTitle()}
             onInput={(event) => setCustomAddr(event.currentTarget.value)}
             class="h-8 w-56 text-body"
           />
@@ -283,22 +302,28 @@ export function ShareSettingsPane(): JSX.Element {
           label="Terminal access"
           hint="Allow paired devices to open terminals on this machine"
         >
-          <Switch
-            checked={share()?.terminal === true}
-            onChange={handleToggleTerminal}
-            aria-label="Allow terminal access"
-          />
+          <span class="inline-flex shrink-0" title={hostTitle()}>
+            <Switch
+              checked={share()?.terminal === true}
+              disabled={hostLocked()}
+              onChange={handleToggleTerminal}
+              aria-label="Allow terminal access"
+            />
+          </span>
         </SettingRow>
 
         <SettingRow
           label="Port forwarding"
           hint="Allow paired devices to forward listening ports to their localhost"
         >
-          <Switch
-            checked={share()?.port_forward === true}
-            onChange={handleTogglePortForward}
-            aria-label="Allow port forwarding"
-          />
+          <span class="inline-flex shrink-0" title={hostTitle()}>
+            <Switch
+              checked={share()?.port_forward === true}
+              disabled={hostLocked()}
+              onChange={handleTogglePortForward}
+              aria-label="Allow port forwarding"
+            />
+          </span>
         </SettingRow>
 
         <SettingRow
@@ -306,11 +331,14 @@ export function ShareSettingsPane(): JSX.Element {
           hint="Answers discovery probes on the LAN and Tailscale (UDP port 7421)"
         >
           <div class="flex flex-col items-end gap-1">
-            <Switch
-              checked={share()?.discovery === true}
-              onChange={handleToggleDiscovery}
-              aria-label="Let other machines find this one"
-            />
+            <span class="inline-flex shrink-0" title={hostTitle()}>
+              <Switch
+                checked={share()?.discovery === true}
+                disabled={hostLocked()}
+                onChange={handleToggleDiscovery}
+                aria-label="Let other machines find this one"
+              />
+            </span>
             <Show when={discoveryUnavailable()}>
               <span role="status" class="text-meta text-muted">
                 Discovery unavailable (port 7421 in use)
@@ -335,6 +363,8 @@ export function ShareSettingsPane(): JSX.Element {
                     icon="i-mdi-close"
                     label={`Stop sharing ${root}`}
                     size="sm"
+                    disabled={hostLocked()}
+                    title={hostTitle()}
                     onClick={() => saveRoots(roots().filter((item) => item !== root))}
                   />
                 </div>
@@ -346,10 +376,18 @@ export function ShareSettingsPane(): JSX.Element {
               aria-label="Shared folder path"
               placeholder="C:\\path\\to\\folder"
               value={newRoot()}
+              disabled={hostLocked()}
+              title={hostTitle()}
               onInput={(event) => setNewRoot(event.currentTarget.value)}
               class="h-8 min-w-0 flex-1 text-body"
             />
-            <Button variant="outline" size="sm" onClick={handleAddRoot}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={hostLocked()}
+              title={hostTitle()}
+              onClick={handleAddRoot}
+            >
               Add folder
             </Button>
           </div>
@@ -380,10 +418,22 @@ export function ShareSettingsPane(): JSX.Element {
                   </div>
                 </div>
                 <div class="flex items-center gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => setPermissionsTarget(device)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={hostLocked()}
+                    title={hostTitle()}
+                    onClick={() => setPermissionsTarget(device)}
+                  >
                     Edit permissions
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setRevokeTarget(device)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={hostLocked()}
+                    title={hostTitle()}
+                    onClick={() => setRevokeTarget(device)}
+                  >
                     Revoke
                   </Button>
                 </div>

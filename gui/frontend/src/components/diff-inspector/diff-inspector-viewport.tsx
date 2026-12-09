@@ -33,6 +33,9 @@ export interface DiffInspectorViewportProps {
   readonly onOpenInEditor?: (fileRef: string) => void;
   readonly onStageToggle: (doc: DiffDocumentFile) => Promise<void>;
   readonly onDiscardFile: (doc: DiffDocumentFile) => void;
+  /** Git write is required to stage, unstage or discard; the title explains a refusal. */
+  readonly canGitWrite: boolean;
+  readonly gitWriteDeniedTitle: string | undefined;
   readonly attachSectionMeasure: (el: HTMLElement, doc: DiffDocumentFile) => void;
   readonly setScrollHostRef: (el: HTMLDivElement) => void;
   readonly setContentHostRef: (el: HTMLDivElement) => void;
@@ -208,6 +211,8 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                           ? `Unstage ${doc.name}`
                           : `Stage ${doc.name}`
                       }
+                      disabled={!props.canGitWrite}
+                      title={props.gitWriteDeniedTitle}
                       onClick={() => void props.onStageToggle(doc)}
                       class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
                     >
@@ -230,6 +235,8 @@ export function DiffInspectorViewport(props: DiffInspectorViewportProps): JSX.El
                           : 'Discard working changes'
                       }
                       aria-label={`Discard ${doc.name}`}
+                      disabled={!props.canGitWrite}
+                      title={props.gitWriteDeniedTitle}
                       onBlur={() => {
                         if (props.isDiscardArmed(doc.path)) {
                           props.onDisarmDiscard();

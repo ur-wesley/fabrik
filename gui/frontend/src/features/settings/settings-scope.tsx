@@ -50,33 +50,31 @@ function localMode(): boolean {
 /** Small title-bar chip that names the scope of the current Settings pane. */
 export function SettingsScopeBadge(props: { readonly scope: SettingsScope }): JSX.Element {
   const [local] = splitProps(props, ['scope']);
-  const isEnvironment = (): boolean => local.scope === 'environment';
+  // Environment and remote-scoped panes both act on the active machine; only `local` panes are
+  // pinned to this device.
+  const onMachine = (): boolean => local.scope === 'environment' || local.scope === 'remote';
 
   const variant = (): BadgeVariant => {
     if (localMode()) {
       return 'neutral';
     }
-    return isEnvironment() ? 'info' : 'warning';
+    return onMachine() ? 'info' : 'warning';
   };
   const icon = (): string => {
     if (localMode()) {
       return 'i-mdi-laptop';
     }
-    return isEnvironment() ? 'i-mdi-server-network' : 'i-mdi-laptop';
+    return onMachine() ? 'i-mdi-server-network' : 'i-mdi-laptop';
   };
   const label = (): string => {
     if (localMode()) {
-      return isEnvironment() ? 'Local · This machine' : 'Local · This device';
+      return onMachine() ? 'Local · This machine' : 'Local · This device';
     }
-    return isEnvironment() ? `Remote · ${envContext().machineName}` : 'Local only · This device';
+    return onMachine() ? `Remote · ${envContext().machineName}` : 'Local only · This device';
   };
 
   return (
-    <Badge
-      data-testid="settings-scope-badge"
-      variant={variant()}
-      dot={!localMode() && isEnvironment()}
-    >
+    <Badge data-testid="settings-scope-badge" variant={variant()} dot={!localMode() && onMachine()}>
       <span class={cn(icon(), 'size-3.5 shrink-0')} aria-hidden="true" />
       <span>{label()}</span>
     </Badge>
@@ -134,7 +132,8 @@ export function SettingsScopeBanner(props: {
 }): JSX.Element {
   const [local] = splitProps(props, ['section', 'onOpenEnvironments']);
   const showsEnvironment = (): boolean =>
-    !envContext().isLocal && local.section.scope === 'environment';
+    !envContext().isLocal &&
+    (local.section.scope === 'environment' || local.section.scope === 'remote');
   const showsLocal = (): boolean =>
     !envContext().isLocal &&
     local.section.scope === 'local' &&

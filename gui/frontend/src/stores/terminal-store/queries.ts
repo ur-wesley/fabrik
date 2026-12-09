@@ -15,14 +15,40 @@ export function pickDefaultShell(
   if (shells.length === 0) {
     return null;
   }
-  const preferredId = preferredIdRaw.trim().toLowerCase();
-  if (preferredId !== '') {
-    const matched = shells.find((sh) => sh.id.toLowerCase() === preferredId);
-    if (matched !== undefined) {
-      return matched;
-    }
+  const preferred = findDetectedShell(shells, preferredIdRaw);
+  if (preferred !== null) {
+    return preferred;
   }
   return shells.find((sh) => sh.default) ?? shells[0] ?? null;
+}
+
+/** The shell this host detects with `id` (case-insensitive), or null when it does not offer it. */
+export function findDetectedShell(
+  shells: readonly TerminalShellProfile[],
+  id: string,
+): TerminalShellProfile | null {
+  const wanted = id.trim().toLowerCase();
+  if (wanted === '') {
+    return null;
+  }
+  return shells.find((sh) => sh.id.toLowerCase() === wanted) ?? null;
+}
+
+/**
+ * The shell id a create call may send. Only ids this host still detects are sent, so a stored
+ * Windows preference ('pwsh', 'cmd') never reaches a Linux sandbox; otherwise '' and the engine
+ * picks the host's own default. An explicit per-tab id wins while the host still offers it.
+ */
+export function resolveCreateShellId(
+  shells: readonly TerminalShellProfile[],
+  preferredId: string,
+  explicitId = '',
+): string {
+  const explicit = findDetectedShell(shells, explicitId);
+  if (explicit !== null) {
+    return explicit.id;
+  }
+  return findDetectedShell(shells, preferredId)?.id ?? '';
 }
 
 export function runningTasksFor(

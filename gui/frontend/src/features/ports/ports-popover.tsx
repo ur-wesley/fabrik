@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/popover';
 import { StatusDot } from '../../components/ui/status-dot';
 import { Switch } from '../../components/ui/switch';
-import { usePortsStore } from '../../stores/ports-store';
+import { isNoVncForward, usePortsStore } from '../../stores/ports-store';
 
 const MIN_PORT = 1;
 const MAX_PORT = 65535;
@@ -36,6 +36,8 @@ export function PortsPopover(): JSX.Element {
   const [remoteDraft, setRemoteDraft] = createSignal('');
   const [localDraft, setLocalDraft] = createSignal('');
   const [formError, setFormError] = createSignal<string | null>(null);
+  // One manual request at a time, so a double click or Enter repeat cannot send two forwards.
+  const [submitting, setSubmitting] = createSignal(false);
 
   const detected = createMemo(() => {
     const forwarded = new Set(store.forwards().map((item) => item.remote_port));
@@ -45,6 +47,9 @@ export function PortsPopover(): JSX.Element {
   const isEmpty = (): boolean => store.forwards().length === 0 && detected().length === 0;
 
   const submitManual = (): void => {
+    if (submitting()) {
+      return;
+    }
     const remote = parsePort(remoteDraft());
     if (remote === null) {
       setFormError('Enter a remote port between 1 and 65535');
@@ -57,10 +62,19 @@ export function PortsPopover(): JSX.Element {
       return;
     }
     setFormError(null);
-    void store.forward(remote, local).then(() => {
-      setRemoteDraft('');
-      setLocalDraft('');
-    });
+    setSubmitting(true);
+    void store
+      .forward(remote, local)
+      .then((accepted) => {
+        // A failed forward keeps the drafts so the user can correct and retry.
+        if (accepted) {
+          setRemoteDraft('');
+          setLocalDraft('');
+        }
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
   };
 
   return (
@@ -113,6 +127,11 @@ export function PortsPopover(): JSX.Element {
                         <Show when={(forward.label ?? '').trim() !== ''}>
                           <Badge variant="neutral">{forward.label}</Badge>
                         </Show>
+                        <Show when={isNoVncForward(forward)}>
+                          <Badge variant="info" title="Copied URL points at /vnc.html">
+                            noVNC · /vnc.html
+                          </Badge>
+                        </Show>
                       </div>
                       <Show when={failed()}>
                         <span class="text-meta text-danger">{forward.last_error}</span>
@@ -136,6 +155,7 @@ export function PortsPopover(): JSX.Element {
                         label={`Stop forwarding port ${forward.remote_port}`}
                         size="sm"
                         variant="danger"
+                        disabled={store.isPending(forward.remote_port)}
                         onClick={() => void store.stop(forward.remote_port)}
                       />
                     </div>
@@ -165,9 +185,10 @@ export function PortsPopover(): JSX.Element {
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={store.isPending(port.port)}
                     onClick={() => void store.forward(port.port, 0, port.process)}
                   >
-                    Forward
+                    {store.isPending(port.port) ? 'Forwarding…' : 'Forward'}
                   </Button>
                 </div>
               )}
@@ -213,8 +234,8 @@ export function PortsPopover(): JSX.Element {
               onInput={(event) => setLocalDraft(event.currentTarget.value)}
               class="w-32"
             />
-            <Button type="submit" variant="primary" size="sm">
-              Forward
+            <Button type="submit" variant="primary" size="sm" disabled={submitting()}>
+              {submitting() ? 'Forwarding…' : 'Forward'}
             </Button>
           </div>
           <Show when={formError()}>

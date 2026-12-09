@@ -4,6 +4,8 @@ import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useAppContext } from '../../context/app-context';
+import { isLocalEnv } from '../../lib/api/env-runtime';
+import { LOCAL_ONLY_TOOLTIP } from '../../lib/local-only';
 import { cn } from '../../lib/utils';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { Spinner } from '../../components/ui/spinner';
@@ -29,6 +31,9 @@ export function CliStatusBanner(): JSX.Element {
     return kind === 'missing' || kind === 'broken';
   };
   const busy = (): boolean => cliStore.checking() || cliStore.updating();
+  // Installing and locating the binary act on this machine (file picker, managed install dir), so
+  // they stay local exactly like the CLI settings pane and the footer update sections.
+  const canManageLocally = (): boolean => isLocalEnv() && !busy();
 
   const handleInstallOrUpdate = (): void => {
     void cliStore.installOrUpdate().then((next) => {
@@ -117,11 +122,19 @@ export function CliStatusBanner(): JSX.Element {
             <TruncateTooltip title={detail()} triggerClass="mt-0.5 block truncate text-meta">
               <span>{detail()}</span>
             </TruncateTooltip>
+            <Show when={!isLocalEnv()}>
+              <p class="mt-1.5 mb-0 text-meta text-muted" data-testid="cli-banner-remote-hint">
+                The CLI runs on the remote host. Install or update{' '}
+                <span class="text-code text-fg">fabrik</span> there (for example{' '}
+                <span class="text-code text-fg">npm i -g @ur-wesley/fabrik</span>), then re-check.
+              </p>
+            </Show>
             <div class="mt-3 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="primary"
-                disabled={busy()}
+                disabled={!canManageLocally()}
+                title={isLocalEnv() ? undefined : LOCAL_ONLY_TOOLTIP}
                 onClick={handleInstallOrUpdate}
                 data-testid="cli-banner-install"
               >
@@ -146,7 +159,8 @@ export function CliStatusBanner(): JSX.Element {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busy()}
+                disabled={!canManageLocally()}
+                title={isLocalEnv() ? undefined : LOCAL_ONLY_TOOLTIP}
                 onClick={handleSelectBinary}
                 data-testid="cli-banner-locate"
               >

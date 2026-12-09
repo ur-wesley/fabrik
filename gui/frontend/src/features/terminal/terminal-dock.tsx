@@ -5,6 +5,8 @@ import { DEFAULT_DOCK_HEIGHT, MIN_DOCK_HEIGHT, maxDockHeightPx } from '../../sto
 import { useTerminalStore } from '../../stores/terminal-store';
 import { getWorkbenchScreenPolicy, useWorkbenchStore } from '../../stores/workbench-prefs';
 import type { Screen } from '../../types/workspace';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { TerminalSurfaceArea } from './terminal-surface-area';
 
 export interface TerminalDockProps {
@@ -18,6 +20,7 @@ export function TerminalDock(props: TerminalDockProps): JSX.Element {
   const [local] = splitProps(props, ['repoPath', 'screen', 'onOpenFile', 'class']);
   const store = useTerminalStore();
   const workbench = useWorkbenchStore();
+  const perms = useRemotePermissions();
   const [maxHeight, setMaxHeight] = createSignal(maxDockHeightPx());
 
   let dragStartHeight = DEFAULT_DOCK_HEIGHT;
@@ -37,8 +40,11 @@ export function TerminalDock(props: TerminalDockProps): JSX.Element {
     });
   });
 
+  // A saved open dock never mounts its surface on a machine that may not use the terminal.
   const isBottomVisible = (): boolean =>
-    store.dock().open && (store.dock().placement ?? 'bottom') === 'bottom';
+    perms.can(Capability.CapTerminal) &&
+    store.dock().open &&
+    (store.dock().placement ?? 'bottom') === 'bottom';
 
   const canDockRight = (): boolean =>
     local.screen !== undefined && getWorkbenchScreenPolicy(local.screen).enabled;

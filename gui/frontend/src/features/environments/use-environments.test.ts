@@ -4,11 +4,17 @@ import { EnvironmentService, ShareService } from '../../lib/api/services.gen';
 import {
   envView,
   localEnvView,
+  makeRemoteActive,
   rejectedCall,
+  resetEnvRuntimeForTest,
   resolvedCall,
   shareStateView,
 } from './env-test-support';
-import { resetEnvironmentsStoreForTest, useEnvironmentsStore } from './use-environments';
+import {
+  applyEnvResync,
+  resetEnvironmentsStoreForTest,
+  useEnvironmentsStore,
+} from './use-environments';
 
 let toastError: ReturnType<typeof spyOn<typeof toast, 'error'>>;
 
@@ -92,5 +98,43 @@ describe('environments store refresh coalescing', () => {
     await store.refresh();
 
     expect(list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('environments store env:resync', () => {
+  it('refreshes the list in place without reloading the window', async () => {
+    await makeRemoteActive('office');
+    const list = spyOn(EnvironmentService, 'List').mockImplementation(() =>
+      resolvedCall([localEnvView(), envView({ id: 'office', name: 'Office box' })]),
+    );
+    const reload = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    try {
+      const store = useEnvironmentsStore();
+      applyEnvResync({ id: 'office', reason: 'stream-gap' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(list).toHaveBeenCalled();
+      expect(store.environments().map((e) => e.id)).toEqual(['local', 'office']);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      reload.mockRestore();
+      await resetEnvRuntimeForTest();
+    }
+  });
+
+  it('ignores a resync for another environment', async () => {
+    await makeRemoteActive('office');
+    const list = spyOn(EnvironmentService, 'List').mockImplementation(() =>
+      resolvedCall([localEnvView()]),
+    );
+    try {
+      applyEnvResync({ id: 'elsewhere' });
+      applyEnvResync(null);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      await resetEnvRuntimeForTest();
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { messageOf } from '../../lib/error-message';
-import { For, Show, createSignal, onMount, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, onMount, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { EnvironmentView } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { Badge } from '../../components/ui/badge';
@@ -158,15 +158,36 @@ export function EnvironmentsPane(props: EnvironmentsPaneProps): JSX.Element {
   const [forgetting, setForgetting] = createSignal(false);
   const [sandboxInfo, setSandboxInfo] = createSignal<ServerInfo | null>(null);
 
+  // Sandbox metadata belongs to one remote machine. It is fetched once per connected env id, so a
+  // sandbox that finishes connecting after Settings opened still gets its badge, while re-renders
+  // and status flapping never storm the server.
+  let sandboxEnvId = '';
+  const loadSandboxInfo = (envId: string): void => {
+    if (sandboxEnvId === envId) {
+      return;
+    }
+    sandboxEnvId = envId;
+    setSandboxInfo(null);
+    void getServerInfo().then((res) => {
+      if (sandboxEnvId !== envId) {
+        return;
+      }
+      setSandboxInfo(res.isOk() ? res.value : null);
+    });
+  };
+
+  createEffect(() => {
+    const env = store.activeEnvironment();
+    if (isLocalEnv() || env === undefined || env.status !== 'connected') {
+      // A later connect re-runs this effect; forgetting the id lets the badge come back.
+      sandboxEnvId = '';
+      return;
+    }
+    loadSandboxInfo(env.id);
+  });
+
   onMount(() => {
     void store.refresh();
-    if (!isLocalEnv()) {
-      void getServerInfo().then((res) => {
-        if (res.isOk()) {
-          setSandboxInfo(res.value);
-        }
-      });
-    }
   });
 
   const handleSaveRename = (id: string): void => {

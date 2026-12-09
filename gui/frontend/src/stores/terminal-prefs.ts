@@ -72,12 +72,16 @@ const LegacyTerminalDockSchema = z.object({
   placement: z.unknown().optional(),
 });
 
-const TERMINAL_DOCK_CONFIG: PersistenceConfig<'ready', TerminalDockLayout> = {
-  storageKey: STORAGE_TERMINAL_DOCK_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: TerminalDockSchema,
-};
+// The dock and prefs keys are per environment: a remote never inherits this machine's dock layout
+// or its shell preference. This machine keeps the original key, so nothing migrates.
+function terminalDockConfig(): PersistenceConfig<'ready', TerminalDockLayout> {
+  return {
+    storageKey: scopedStorageKey(STORAGE_TERMINAL_DOCK_KEY),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: TerminalDockSchema,
+  };
+}
 
 const TerminalPrefsSchema = z.object({
   fontSize: z.number().finite(),
@@ -97,12 +101,14 @@ const LegacyTerminalPrefsSchema = z.object({
   defaultShellId: z.unknown().optional(),
 });
 
-const TERMINAL_PREFS_CONFIG: PersistenceConfig<'ready', TerminalPrefs> = {
-  storageKey: STORAGE_TERMINAL_PREFS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: TerminalPrefsSchema,
-};
+function terminalPrefsConfig(): PersistenceConfig<'ready', TerminalPrefs> {
+  return {
+    storageKey: scopedStorageKey(STORAGE_TERMINAL_PREFS_KEY),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: TerminalPrefsSchema,
+  };
+}
 
 function defaultTerminalDockLayout(): TerminalDockLayout {
   return {
@@ -131,7 +137,7 @@ function normalizeTerminalDockLayout(raw: {
 
 export function loadTerminalDockLayout(): TerminalDockLayout {
   const loaded = loadZodPersistedOrLegacy({
-    config: TERMINAL_DOCK_CONFIG,
+    config: terminalDockConfig(),
     fallback: defaultTerminalDockLayout,
     parseLegacy: (rawJson) => {
       const parsed = LegacyTerminalDockSchema.safeParse(rawJson);
@@ -142,7 +148,7 @@ export function loadTerminalDockLayout(): TerminalDockLayout {
 }
 
 export function saveTerminalDockLayout(layout: TerminalDockLayout): void {
-  saveZodPersisted(TERMINAL_DOCK_CONFIG, normalizeTerminalDockLayout(layout));
+  saveZodPersisted(terminalDockConfig(), normalizeTerminalDockLayout(layout));
 }
 
 function defaultTerminalPrefs(): TerminalPrefs {
@@ -182,7 +188,7 @@ function normalizeTerminalPrefs(raw: {
 
 export function loadTerminalPrefs(): TerminalPrefs {
   const loaded = loadZodPersistedOrLegacy({
-    config: TERMINAL_PREFS_CONFIG,
+    config: terminalPrefsConfig(),
     fallback: defaultTerminalPrefs,
     parseLegacy: (rawJson) => {
       const parsed = LegacyTerminalPrefsSchema.safeParse(rawJson);
@@ -193,7 +199,7 @@ export function loadTerminalPrefs(): TerminalPrefs {
 }
 
 export function saveTerminalPrefs(prefs: TerminalPrefs): void {
-  saveZodPersisted(TERMINAL_PREFS_CONFIG, normalizeTerminalPrefs(prefs));
+  saveZodPersisted(terminalPrefsConfig(), normalizeTerminalPrefs(prefs));
 }
 
 export interface PersistedTerminalTab {

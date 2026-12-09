@@ -1,5 +1,7 @@
-import { onCleanup, onMount, type Accessor } from 'solid-js';
+import { createEffect, onCleanup, onMount, type Accessor } from 'solid-js';
 import { createShortcut } from '@solid-primitives/keyboard';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import { createAppHotkey, isHotkeyEventConsumed, isHotkeyRecording } from '../../lib/hotkeys';
 import { createNavigationHotkeys } from '../../lib/navigation-hotkeys';
 import type { NavHistoryState, NavSnapshot } from '../../lib/nav-history';
@@ -90,10 +92,14 @@ function createMouseUpHandler(opts: UseAppShortcutsOptions) {
 
 export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
   const terminalStore = useTerminalStore();
+  const perms = useRemotePermissions();
 
   createAppHotkey(
     'workspace.toggleTerminal',
     () => {
+      if (!perms.can(Capability.CapTerminal)) {
+        return;
+      }
       void terminalStore.toggleDock(opts.currentRepo());
     },
     { stopPropagation: true },
@@ -103,6 +109,9 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     'workspace.newTerminalTab',
     () => {
       const repo = opts.currentRepo();
+      if (!perms.can(Capability.CapTerminal)) {
+        return;
+      }
       if (repo !== null && repo !== '') {
         void terminalStore.openDock(repo).then(() => terminalStore.createTab(repo));
       } else {
@@ -111,6 +120,14 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     },
     { stopPropagation: true },
   );
+
+  // Terminal init asks the engine for its shells, so it waits for the permission to be known: on a
+  // restricted remote it must never fire, and on a permitted one it runs as soon as it loads.
+  createEffect(() => {
+    if (perms.can(Capability.CapTerminal)) {
+      void terminalStore.ensureInitialized();
+    }
+  });
 
   onMount(() => {
     const loc = fabrikRouter.state.location;
@@ -131,7 +148,6 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
     }
     const onPopState = createPopStateHandler(opts);
     const onMouseUp = createMouseUpHandler(opts);
-    void terminalStore.ensureInitialized();
     window.addEventListener('popstate', onPopState);
     window.addEventListener('mouseup', onMouseUp);
     onCleanup(() => {

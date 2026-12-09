@@ -1,4 +1,6 @@
+/* oxlint-disable eslint/max-lines -- One pane owns its Ghostty boot, resize, focus and replay effects; splitting them would scatter a single lifecycle. */
 import { FitAddon, Terminal } from 'ghostty-web';
+import { Events } from '@wailsio/runtime';
 import {
   Show,
   createEffect,
@@ -6,6 +8,7 @@ import {
   onCleanup,
   onMount,
   splitProps,
+  untrack,
   type JSX,
 } from 'solid-js';
 import { toast } from 'solid-sonner';
@@ -13,6 +16,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { api } from '../../lib/api';
+import { ENV_RESYNC_EVENT } from '../../lib/env-events';
 import { isDarkTheme } from '../../lib/theme';
 import { cn, trackSignals } from '../../lib/utils';
 import { useTerminalStore } from '../../stores/terminal-store';
@@ -148,9 +152,7 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
     }, 65);
   };
 
-  const onWindowResize = (): void => {
-    scheduleFit();
-  };
+  const onWindowResize = (): void => scheduleFit();
 
   onMount(() => {
     const sessionId = local.sessionId;
@@ -265,9 +267,7 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
         }
         unsubOutput = attached;
 
-        resizeObserver = new ResizeObserver(() => {
-          scheduleFit();
-        });
+        resizeObserver = new ResizeObserver(() => scheduleFit());
         resizeObserver.observe(hostEl);
 
         if (typeof document !== 'undefined' && document.fonts !== undefined) {
@@ -293,10 +293,29 @@ export function GhosttySurface(props: GhosttySurfaceProps): JSX.Element {
       }
     };
 
+    // A resync means output may have been missed, so the pane replays the engine buffer from a clean
+    // terminal. A disposed or re-keyed pane drops the late answer.
+    const replayBuffer = async (): Promise<void> => {
+      const fresh = await api.terminalBufferSnapshot(sessionId);
+      if (disposed || term === undefined || untrack(() => local.sessionId) !== sessionId) return;
+      if (fresh.isErr()) return;
+      term.reset();
+      term.write(fresh.value.data);
+      term.scrollToBottom();
+      setScrolledUp(false);
+    };
+    let stopResync: (() => void) | undefined;
+    try {
+      stopResync = Events.On(ENV_RESYNC_EVENT, () => void replayBuffer());
+    } catch {
+      /* vite dev without the Wails event bus */
+    }
+
     void boot();
 
     onCleanup(() => {
       disposed = true;
+      stopResync?.();
       window.removeEventListener('resize', onWindowResize);
       if (fitRaf !== 0) {
         window.cancelAnimationFrame(fitRaf);

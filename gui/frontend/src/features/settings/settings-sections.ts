@@ -3,7 +3,7 @@
  * search parsing and navigation never pull Solid components into their module graph.
  */
 
-export type SettingsScope = 'environment' | 'local';
+export type SettingsScope = 'environment' | 'local' | 'remote';
 
 export type SectionId =
   | 'workspace'
@@ -47,7 +47,9 @@ export const SECTIONS: readonly SectionMeta[] = [
     title: 'Project Settings',
     blurb:
       'Git data sharing, sync controls, wiki, project defaults, and session behavior for the active repository.',
-    scope: 'local',
+    // The pane edits .fabrik/config.toml and runs git sync in the active machine's repo, so on a
+    // remote it is that machine's project, not this device's.
+    scope: 'remote',
   },
   {
     id: 'environments',

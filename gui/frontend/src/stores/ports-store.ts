@@ -6,10 +6,13 @@ import type { ForwardedPort } from '../../bindings/github.com/ur-wesley/fabrik/g
 import { Capability } from '../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { getActiveEnv, isLocalEnv } from '../lib/api/env-runtime';
 import { PortForwardService } from '../lib/api/services.gen';
+import { readJSON, writeJSON } from '../core/storage';
 import { messageOf } from '../lib/error-message';
 import { useRemotePermissions } from '../features/environments/use-remote-permissions';
 
 const AUTO_FORWARD_STORAGE_KEY = 'fabrik.ports.auto-forward.v1';
+/** noVNC answers on its viewer path, so a copied :6080 URL must point there. */
+const NOVNC_PORT = 6080;
 const REMOTE_PORTS_EVENT = 'remote-ports-changed';
 const FORWARDS_EVENT = 'ports:forwards-changed';
 const ENV_RESYNC_EVENT = 'env:resync';
@@ -20,6 +23,11 @@ const [forwards, setForwards] = createSignal<readonly ForwardedPort[]>([]);
 const [autoForward, setAutoForwardSignal] = createSignal(false);
 const [loading, setLoading] = createSignal(false);
 const [error, setError] = createSignal<string | null>(null);
+// False once the active environment reports a status other than connected, so the UI never paints
+// a live-looking forward dot from data detected before the connection dropped.
+const [connected, setConnected] = createSignal(true);
+// Ports with a forward or stop request in flight, so a double click cannot send a second RPC.
+const [pendingPorts, setPendingPorts] = createSignal<readonly number[]>([]);
 
 let gate: () => boolean = () => false;
 let started = false;
@@ -28,6 +36,9 @@ let cancelers: Array<() => void> = [];
 const stoppedByEnv = new Map<string, Set<number>>();
 // Remote ports an automatic forward is already in flight for, so a burst of events cannot duplicate it.
 const autoForwardInFlight = new Set<number>();
+// Ports whose automatic forward failed, per environment: they stay retryable manually but are not
+// retried on every `remote-ports-changed` event.
+const failedAutoForwardByEnv = new Map<string, Set<number>>();
 
 function active(): boolean {
   return !isLocalEnv() && gate();
@@ -38,35 +49,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readAutoForwardMap(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(AUTO_FORWARD_STORAGE_KEY);
-    if (raw === null) {
-      return {};
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) {
-      return {};
-    }
-    const out: Record<string, boolean> = {};
-    for (const [envId, value] of Object.entries(parsed)) {
-      if (typeof value === 'boolean') {
-        out[envId] = value;
-      }
-    }
-    return out;
-  } catch {
+  const parsed = readJSON(AUTO_FORWARD_STORAGE_KEY, {});
+  if (!isRecord(parsed)) {
     return {};
   }
+  const out: Record<string, boolean> = {};
+  for (const [envId, value] of Object.entries(parsed)) {
+    if (typeof value === 'boolean') {
+      out[envId] = value;
+    }
+  }
+  return out;
 }
 
 function writeAutoForward(envId: string, value: boolean): void {
-  try {
-    const map = readAutoForwardMap();
-    map[envId] = value;
-    localStorage.setItem(AUTO_FORWARD_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Storage unavailable: the in-memory setting still applies for this session.
-  }
+  const map = readAutoForwardMap();
+  map[envId] = value;
+  writeJSON(AUTO_FORWARD_STORAGE_KEY, map);
 }
 
 function loadAutoForward(envId: string): void {
@@ -138,18 +137,78 @@ function removeForward(remotePort: number): void {
   setForwards((prev) => prev.filter((item) => item.remote_port !== remotePort));
 }
 
+function markPending(remotePort: number, pending: boolean): void {
+  setPendingPorts((prev) => {
+    const without = prev.filter((port) => port !== remotePort);
+    return pending ? [...without, remotePort] : without;
+  });
+}
+
+function isPending(remotePort: number): boolean {
+  return pendingPorts().includes(remotePort);
+}
+
+// A manual forward always clears the automatic vetoes, so a port the user stopped or that failed
+// to auto-forward can be retried by hand without the store refusing it.
+function forgetFailures(envId: string, remotePort: number): void {
+  stoppedByEnv.get(envId)?.delete(remotePort);
+  failedAutoForwardByEnv.get(envId)?.delete(remotePort);
+}
+
+function failedPorts(envId: string): Set<number> {
+  const existing = failedAutoForwardByEnv.get(envId);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = new Set<number>();
+  failedAutoForwardByEnv.set(envId, created);
+  return created;
+}
+
+/** True when the forward serves noVNC, whose viewer answers on `/vnc.html` rather than `/`. */
+export function isNoVncForward(
+  item: { readonly remote_port: number; readonly label?: string | undefined } | undefined,
+): boolean {
+  if (item === undefined) {
+    return false;
+  }
+  if (item.remote_port === NOVNC_PORT) {
+    return true;
+  }
+  return /no-?vnc/iu.test(item.label ?? '');
+}
+
+/**
+ * The URL to copy for a forward: its loopback `local_url` (so a custom scheme or path survives),
+ * with the noVNC viewer path appended for :6080.
+ */
+export function forwardUrl(item: ForwardedPort | undefined, remotePort: number): string {
+  const localPort = item?.local_port ?? remotePort;
+  const raw = (item?.local_url ?? '').trim();
+  const base = raw === '' ? `http://127.0.0.1:${localPort}` : raw;
+  if (!isNoVncForward(item) || base.endsWith('/vnc.html')) {
+    return base;
+  }
+  return `${base.replace(/\/+$/u, '')}/vnc.html`;
+}
+
 async function autoForwardPort(envId: string, port: RemoteListeningPort): Promise<void> {
   autoForwardInFlight.add(port.port);
+  markPending(port.port, true);
   try {
     // A zero local port asks the backend to reuse the remote port number, then fall back.
     const result = await PortForwardService.Forward(envId, port.port, 0, port.process);
     if (getActiveEnv() === envId) {
       upsertForward(result);
     }
+    failedAutoForwardByEnv.get(envId)?.delete(port.port);
   } catch {
-    // A failed auto-forward stays in the detected list; the user can retry it manually.
+    // Remembered as failed so the next `remote-ports-changed` event does not retry it in a loop;
+    // the user can still forward it by hand.
+    failedPorts(envId).add(port.port);
   } finally {
     autoForwardInFlight.delete(port.port);
+    markPending(port.port, false);
   }
 }
 
@@ -159,11 +218,12 @@ function maybeAutoForward(envId: string): void {
   }
   const forwarded = new Set(forwards().map((item) => item.remote_port));
   const stopped = stoppedByEnv.get(envId) ?? new Set<number>();
+  const failed = failedAutoForwardByEnv.get(envId) ?? new Set<number>();
   for (const port of remotePorts()) {
     if (port.port <= 0 || forwarded.has(port.port) || stopped.has(port.port)) {
       continue;
     }
-    if (autoForwardInFlight.has(port.port)) {
+    if (autoForwardInFlight.has(port.port) || failed.has(port.port)) {
       continue;
     }
     void autoForwardPort(envId, port);
@@ -200,15 +260,28 @@ async function refresh(): Promise<void> {
   }
 }
 
-async function forward(remotePort: number, localPort = 0, label = ''): Promise<void> {
+/**
+ * Starts a manual forward. Returns true when the backend accepted it and false when it failed or a
+ * request for the same remote port is still in flight, so a form only clears its fields on success.
+ */
+async function forward(remotePort: number, localPort = 0, label = ''): Promise<boolean> {
   const envId = getActiveEnv();
+  if (isPending(remotePort)) {
+    return false;
+  }
+  markPending(remotePort, true);
   try {
     const result = await PortForwardService.Forward(envId, remotePort, localPort, label);
     if (getActiveEnv() === envId) {
       upsertForward(result);
     }
+    forgetFailures(envId, remotePort);
+    return true;
   } catch (failure) {
     toast.error(`Could not forward port ${remotePort}: ${messageOf(failure)}`);
+    return false;
+  } finally {
+    markPending(remotePort, false);
   }
 }
 
@@ -217,6 +290,7 @@ async function stop(remotePort: number): Promise<void> {
   const stopped = stoppedByEnv.get(envId) ?? new Set<number>();
   stopped.add(remotePort);
   stoppedByEnv.set(envId, stopped);
+  markPending(remotePort, true);
   try {
     await PortForwardService.Stop(envId, remotePort);
     if (getActiveEnv() === envId) {
@@ -224,9 +298,13 @@ async function stop(remotePort: number): Promise<void> {
     }
   } catch (failure) {
     toast.error(`Could not stop port ${remotePort}: ${messageOf(failure)}`);
+  } finally {
+    markPending(remotePort, false);
   }
 }
 
+// The backend validates an exact loopback URL, so the viewer path is copy-only: opening :6080
+// lands on the noVNC root, which redirects to /vnc.html.
 async function openInBrowser(remotePort: number): Promise<void> {
   try {
     await PortForwardService.OpenInBrowser(getActiveEnv(), remotePort);
@@ -237,10 +315,8 @@ async function openInBrowser(remotePort: number): Promise<void> {
 
 async function copyUrl(remotePort: number): Promise<void> {
   const item = forwards().find((entry) => entry.remote_port === remotePort);
-  const localPort = item?.local_port ?? remotePort;
-  const url = `http://127.0.0.1:${localPort}`;
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(forwardUrl(item, remotePort));
     toast.success('URL copied');
   } catch {
     toast.error('Copy failed');
@@ -264,8 +340,19 @@ function onRemotePorts(raw: unknown): void {
   if (ports === null) {
     return;
   }
+  const envId = getActiveEnv();
   setRemotePorts(ports);
-  maybeAutoForward(getActiveEnv());
+  // A port that is no longer listening is retryable again once it comes back.
+  const failed = failedAutoForwardByEnv.get(envId);
+  if (failed !== undefined) {
+    const listening = new Set(ports.map((port) => port.port));
+    for (const port of failed) {
+      if (!listening.has(port)) {
+        failed.delete(port);
+      }
+    }
+  }
+  maybeAutoForward(envId);
 }
 
 function onForwards(raw: unknown): void {
@@ -285,13 +372,20 @@ function onForwards(raw: unknown): void {
 }
 
 function onEnvStatus(raw: unknown): void {
-  if (!active() || !isRecord(raw)) {
+  if (!isRecord(raw) || raw.id !== getActiveEnv() || typeof raw.status !== 'string') {
     return;
   }
-  if (raw.id !== getActiveEnv() || raw.status !== 'connected') {
+  if (raw.status === 'connected') {
+    setConnected(true);
+    if (active()) {
+      void refresh();
+    }
     return;
   }
-  void refresh();
+  // offline / reconnecting / revoked: the detected ports belong to a connection that is gone, so
+  // they are cleared instead of leaving stale green dots in the footer.
+  setConnected(false);
+  setRemotePorts([]);
 }
 
 function subscribe(
@@ -332,8 +426,12 @@ export interface PortsStore {
   readonly autoForward: () => boolean;
   readonly loading: () => boolean;
   readonly error: () => string | null;
+  /** False while the active environment is not connected, so stale forwards never look live. */
+  readonly connected: () => boolean;
+  /** True while a forward or stop request for this remote port is in flight. */
+  readonly isPending: (remotePort: number) => boolean;
   readonly refresh: () => Promise<void>;
-  readonly forward: (remotePort: number, localPort?: number, label?: string) => Promise<void>;
+  readonly forward: (remotePort: number, localPort?: number, label?: string) => Promise<boolean>;
   readonly stop: (remotePort: number) => Promise<void>;
   readonly openInBrowser: (remotePort: number) => Promise<void>;
   readonly copyUrl: (remotePort: number) => Promise<void>;
@@ -355,6 +453,8 @@ export function usePortsStore(): PortsStore {
     autoForward,
     loading,
     error,
+    connected,
+    isPending,
     refresh,
     forward,
     stop,
@@ -369,6 +469,7 @@ export function setPortsForTest(state: {
   readonly remotePorts?: readonly RemoteListeningPort[];
   readonly forwards?: readonly ForwardedPort[];
   readonly autoForward?: boolean;
+  readonly connected?: boolean;
 }): void {
   if (state.remotePorts !== undefined) {
     setRemotePorts(state.remotePorts);
@@ -378,6 +479,9 @@ export function setPortsForTest(state: {
   }
   if (state.autoForward !== undefined) {
     setAutoForwardSignal(state.autoForward);
+  }
+  if (state.connected !== undefined) {
+    setConnected(state.connected);
   }
 }
 
@@ -391,9 +495,12 @@ export function resetPortsStoreForTest(): void {
   gate = () => false;
   stoppedByEnv.clear();
   autoForwardInFlight.clear();
+  failedAutoForwardByEnv.clear();
   setRemotePorts([]);
   setForwards([]);
   setAutoForwardSignal(false);
   setLoading(false);
   setError(null);
+  setConnected(true);
+  setPendingPorts([]);
 }

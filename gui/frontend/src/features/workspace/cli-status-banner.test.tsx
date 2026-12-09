@@ -3,6 +3,7 @@ import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
 import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { makeRemoteActive, resetEnvRuntimeForTest } from '../environments/env-test-support';
 import { resetCliStatusStoreForTest, setCliStatusForTest } from '../../stores/cli-status-store';
 import { CliStatusBanner } from './cli-status-banner';
 
@@ -115,6 +116,76 @@ describe('CliStatusBanner', () => {
       ) as HTMLButtonElement | null;
       dismissBtn?.click();
       expect(host.querySelector('[data-testid="cli-status-banner"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});
+
+describe('CliStatusBanner on a remote machine', () => {
+  const missingStatus = {
+    status: 'missing',
+    gui_version: '2.1.0',
+    cli_version: '',
+    resolved_path: '',
+    source: 'missing',
+    supports_mcp: false,
+    supports_snapshot: false,
+    managed_install_path: '~/.fabrik/bin/fabrik',
+    custom_path: '',
+    attempted_paths: ['FABRIK_BIN=(unset)'],
+    error: 'Fabrik CLI binary not found',
+  } as const;
+
+  beforeEach(() => {
+    resetCliStatusStoreForTest();
+    setCliStatusForTest({ ...missingStatus });
+  });
+
+  afterEach(async () => {
+    resetCliStatusStoreForTest();
+    await resetEnvRuntimeForTest();
+  });
+
+  it('disables the local install and locate actions and points at the remote host', async () => {
+    await makeRemoteActive('office');
+    const install = spyOn(api, 'installOrUpdateCLI').mockImplementation(() =>
+      okResult({ ...missingStatus, status: 'ok' }),
+    );
+    const select = spyOn(api, 'selectCLIBinary').mockImplementation(() =>
+      okResult({ ...missingStatus, status: 'ok' }),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <CliStatusBanner />
+        </AppProvider>
+      ),
+      host,
+    );
+
+    try {
+      const installBtn = host.querySelector<HTMLButtonElement>(
+        '[data-testid="cli-banner-install"]',
+      );
+      const locateBtn = host.querySelector<HTMLButtonElement>('[data-testid="cli-banner-locate"]');
+      expect(installBtn?.disabled).toBe(true);
+      expect(locateBtn?.disabled).toBe(true);
+      expect(host.querySelector('[data-testid="cli-banner-remote-hint"]')?.textContent).toContain(
+        'remote host',
+      );
+
+      installBtn?.click();
+      locateBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // A remote machine must never receive the local-only CLI RPCs.
+      expect(install).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
     } finally {
       dispose();
       host.remove();

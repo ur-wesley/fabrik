@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { GitDiffSnapshot } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { api } from '../../lib/api';
 import { writeClipboardText } from '../../lib/clipboard';
 import { trackSignals } from '../../lib/utils';
+import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import {
   createAsyncDecisionPreset,
   createConfirmGatePreset,
@@ -52,6 +54,10 @@ export interface UseDiffInspectorOptions {
 
 export function useDiffInspector(opts: UseDiffInspectorOptions) {
   const prefsStore = getDiffPrefsStore();
+  const perms = useRemotePermissions();
+  // Stage, unstage and discard all write to the repo, so a remote needs git_write for them.
+  const canGitWrite = (): boolean => perms.can(Capability.CapGitWrite);
+  const gitWriteDeniedTitle = (): string | undefined => perms.deniedTitle(Capability.CapGitWrite);
   const [scope, setScope] = createSignal<DiffScope>(opts.defaultScope() ?? 'job');
   const [fileFilter, setFileFilter] = createSignal('');
   const [activePath, setActivePath] = createSignal<string | null>(null);
@@ -289,7 +295,7 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
 
   const handleStageToggle = async (doc: DiffDocumentFile): Promise<void> => {
     const r = repo();
-    if (r === '') {
+    if (r === '' || !canGitWrite()) {
       return;
     }
     const isStagedScope = scope() === 'staged' || doc.staged;
@@ -306,7 +312,7 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
 
   const performDiscardFile = async (docPath: string): Promise<void> => {
     const r = repo();
-    if (r === '') {
+    if (r === '' || !canGitWrite()) {
       return;
     }
     const res = await api.gitDiscardFile(r, docPath);
@@ -328,7 +334,7 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
   });
 
   const handleDiscardFile = (doc: DiffDocumentFile): void => {
-    if (repo() === '') {
+    if (repo() === '' || !canGitWrite()) {
       return;
     }
     discardGate.trigger(doc.path);
@@ -387,6 +393,8 @@ export function useDiffInspector(opts: UseDiffInspectorOptions) {
     allCollapsed,
     toggleAllCollapsed,
     handleStageToggle,
+    canGitWrite,
+    gitWriteDeniedTitle,
     discardGate,
     handleDiscardFile,
     cycleGranularity,

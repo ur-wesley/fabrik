@@ -5,6 +5,7 @@ import { EmptyState } from '../../components/ui/empty-state';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { useAppContext } from '../../context/app-context';
 import {
   api,
@@ -33,6 +34,7 @@ import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './s
 import { ProjectLeadFields } from './project-lead-fields';
 import { ProjectHandoffsSection } from './project-handoffs-section';
 import { ProjectSyncSection } from './project-sync-section';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 
 export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Element {
   const [state] = useAppContext();
@@ -44,6 +46,25 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
   const error = (): string | null => machine.context().error;
   const [saving, setSaving] = createSignal(false);
   const [busy, setBusy] = createSignal<SyncAction>('');
+  // This pane writes .fabrik/config.toml and git-syncs the active machine's repo, so a remote
+  // needs edit for the config and git write for pull/push/sync. Local is unrestricted.
+  const perms = useRemotePermissions();
+  const canEditConfig = (): boolean => perms.can(Capability.CapEdit);
+  const editDenied = (): string | undefined => perms.deniedTitle(Capability.CapEdit);
+  const canGitSync = (): boolean => perms.can(Capability.CapGitWrite);
+  const syncDenied = (): string | undefined => perms.deniedTitle(Capability.CapGitWrite);
+  const lockedReasons = (): readonly string[] => {
+    const out: string[] = [];
+    const edit = editDenied();
+    if (edit !== undefined) {
+      out.push(`${edit}: changing .fabrik/config.toml needs Edit project data.`);
+    }
+    const sync = syncDenied();
+    if (sync !== undefined) {
+      out.push(`${sync}: pulling, pushing or syncing needs Git write.`);
+    }
+    return out;
+  };
 
   const repo = (): string => (props.repo ?? state.currentRepo ?? '').trim();
   const configPath = (): string => `${repo()}/.fabrik/config.toml`;
@@ -78,7 +99,7 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
   const persist = async (update: (current: ProjectConfig) => ProjectConfig): Promise<void> => {
     const current = cfg();
     const target = repo();
-    if (current === null || target === '') {
+    if (current === null || target === '' || !canEditConfig()) {
       return;
     }
     const next = update(structuredClone(current));
@@ -98,7 +119,7 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
 
   const runSync = async (action: Exclude<SyncAction, ''>): Promise<void> => {
     const target = repo();
-    if (target === '') {
+    if (target === '' || !canGitSync()) {
       return;
     }
     setBusy(action);
@@ -220,6 +241,16 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
           </span>
         </div>
 
+        <Show when={lockedReasons().length > 0}>
+          <p
+            role="status"
+            data-testid="project-denied-note"
+            class="surface-banner mb-4 rounded-floating border-line bg-warning-bg px-4 py-3 text-body text-fg"
+          >
+            {lockedReasons().join(' ')}
+          </p>
+        </Show>
+
         <Show when={error() !== null}>
           <p class="mb-4 text-meta text-danger" data-testid="project-error">
             {error()}
@@ -238,8 +269,9 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
               branch: '',
             }
           }
-          saving={saving()}
+          saving={saving() || !canEditConfig()}
           busy={busy()}
+          gitWriteDenied={syncDenied()}
           onToggleFlag={setSyncFlag}
           onBranchChange={(value) => {
             void persist((current) => ({
@@ -264,7 +296,8 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
                 aria-label="Wiki directory"
                 value={wiki().dir ?? ''}
                 placeholder=".fabrik/wiki"
-                disabled={saving()}
+                disabled={saving() || !canEditConfig()}
+                title={editDenied()}
                 onChange={(event) => {
                   const value = event.currentTarget.value.trim();
                   setWiki({ dir: value });
@@ -281,6 +314,8 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
                 class="w-full max-w-40"
                 aria-label="Wiki mode"
                 value={wiki().mode ?? 'auto'}
+                disabled={saving() || !canEditConfig()}
+                title={editDenied()}
                 onChange={(value) => {
                   setWiki({ mode: value });
                 }}
@@ -292,28 +327,32 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
               hint="Write a browsable site alongside wiki pages"
               searchKeywords="wiki site html"
             >
-              <Switch
-                aria-label="Generate wiki site"
-                checked={wiki().site ?? true}
-                disabled={saving()}
-                onChange={(checked) => setWiki({ site: checked })}
-              />
+              <span class="inline-flex shrink-0" title={editDenied()}>
+                <Switch
+                  aria-label="Generate wiki site"
+                  checked={wiki().site ?? true}
+                  disabled={saving() || !canEditConfig()}
+                  onChange={(checked) => setWiki({ site: checked })}
+                />
+              </span>
             </SettingRow>
             <SettingRow
               label="Root llms.txt"
               hint="Write a root llms.txt for agents"
               searchKeywords="wiki llms txt agents"
             >
-              <Switch
-                aria-label="Root llms.txt"
-                checked={wiki().root_llms_txt ?? false}
-                disabled={saving()}
-                onChange={(checked) => setWiki({ root_llms_txt: checked })}
-              />
+              <span class="inline-flex shrink-0" title={editDenied()}>
+                <Switch
+                  aria-label="Root llms.txt"
+                  checked={wiki().root_llms_txt ?? false}
+                  disabled={saving() || !canEditConfig()}
+                  onChange={(checked) => setWiki({ root_llms_txt: checked })}
+                />
+              </span>
             </SettingRow>
             <ProjectLeadFields
               repo={repo()}
-              saving={saving()}
+              saving={saving() || !canEditConfig()}
               leadType={cfg()?.lead?.type ?? ''}
               leadID={cfg()?.lead?.id ?? ''}
               autoTriage={cfg()?.lead?.auto_triage_unassigned ?? false}
@@ -357,7 +396,8 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
                 aria-label="Project apps"
                 value={appsValue()}
                 placeholder="app-one, app-two"
-                disabled={saving()}
+                disabled={saving() || !canEditConfig()}
+                title={editDenied()}
                 onChange={(event) => {
                   const apps = parseApps(event.currentTarget.value);
                   void persist((current) => ({
@@ -373,29 +413,37 @@ export function ProjectSettingsPane(props: { readonly repo?: string }): JSX.Elem
               hint="Lock agent sessions automatically when idle"
               searchKeywords="session lock auto"
             >
-              <Switch
-                aria-label="Session auto-lock"
-                checked={session().auto_lock}
-                disabled={saving()}
-                onChange={(checked) => setSessionFlag('auto_lock', checked)}
-              />
+              <span class="inline-flex shrink-0" title={editDenied()}>
+                <Switch
+                  aria-label="Session auto-lock"
+                  checked={session().auto_lock}
+                  disabled={saving() || !canEditConfig()}
+                  onChange={(checked) => setSessionFlag('auto_lock', checked)}
+                />
+              </span>
             </SettingRow>
             <SettingRow
               label="Session auto-commit"
               hint="Commit agent changes automatically after a session"
               searchKeywords="session commit auto"
             >
-              <Switch
-                aria-label="Session auto-commit"
-                checked={session().auto_commit}
-                disabled={saving()}
-                onChange={(checked) => setSessionFlag('auto_commit', checked)}
-              />
+              <span class="inline-flex shrink-0" title={editDenied()}>
+                <Switch
+                  aria-label="Session auto-commit"
+                  checked={session().auto_commit}
+                  disabled={saving() || !canEditConfig()}
+                  onChange={(checked) => setSessionFlag('auto_commit', checked)}
+                />
+              </span>
             </SettingRow>
           </SettingCard>
         </div>
 
-        <ProjectHandoffsSection handoffs={handoffs()} saving={saving()} onSave={saveHandoff} />
+        <ProjectHandoffsSection
+          handoffs={handoffs()}
+          saving={saving() || !canEditConfig()}
+          onSave={saveHandoff}
+        />
 
         <Show when={loading()}>
           <p class="mt-4 text-meta text-muted" data-testid="project-loading">

@@ -103,9 +103,14 @@ export function ProviderAuthCard(props: {
     return info.account_label?.trim() !== '' ? (info.account_label ?? '') : 'Signed in';
   };
 
+  const authError = (): string => (local.authInfo?.error ?? '').trim();
+
   const accountHint = (): string => {
     const info = local.authInfo;
     if (info === null || !info.authenticated) {
+      if (authError() !== '') {
+        return 'Authentication required or session expired';
+      }
       return 'No active session for this provider';
     }
     const parts: string[] = [];
@@ -141,12 +146,36 @@ export function ProviderAuthCard(props: {
     return 'Re-authenticate';
   };
 
+  /**
+   * Interactive login drives a provider CLI in a terminal on the active machine, so it needs
+   * both machine setup (start the process) and terminal access (type into its PTY).
+   */
+  const missingLoginCapability = (): Capability | undefined => {
+    if (!perms.can(Capability.CapMachineSetup)) {
+      return Capability.CapMachineSetup;
+    }
+    if (!perms.can(Capability.CapTerminal)) {
+      return Capability.CapTerminal;
+    }
+    return undefined;
+  };
+
+  const loginDeniedTitle = (): string | undefined => {
+    const missing = missingLoginCapability();
+    if (missing === undefined) {
+      return undefined;
+    }
+    const denied = perms.deniedTitle(missing) ?? 'Not permitted';
+    const need = missing === Capability.CapTerminal ? 'terminal access' : 'machine setup';
+    return `${denied} · interactive login needs ${need}`;
+  };
+
   const loginDisabled = (): boolean =>
     !installed() ||
     !canLogin() ||
     local.busy ||
     local.checking ||
-    !perms.can(Capability.CapMachineSetup);
+    missingLoginCapability() !== undefined;
 
   const logoutDisabled = (): boolean =>
     !installed() ||
@@ -293,7 +322,7 @@ export function ProviderAuthCard(props: {
               size="sm"
               variant="secondary"
               disabled={loginDisabled()}
-              title={perms.deniedTitle(Capability.CapMachineSetup)}
+              title={loginDeniedTitle()}
               onClick={() => local.onStartLogin('login')}
               data-testid="provider-auth-login-btn"
             >
@@ -331,6 +360,15 @@ export function ProviderAuthCard(props: {
           </div>
         </Show>
       </SettingRow>
+      <Show when={!authenticated() && authError() !== ''}>
+        <p
+          class="border-t border-line px-4 py-2.5 text-meta text-danger"
+          role="alert"
+          data-testid="provider-auth-status-error"
+        >
+          {authError()}
+        </p>
+      </Show>
 
       <Show when={local.actionOutput}>
         {(out) => (

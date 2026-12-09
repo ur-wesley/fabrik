@@ -102,9 +102,34 @@ export function isLocalEnv(): boolean {
   return activeEnv === LOCAL_ENV;
 }
 
+// Persists the GUI state still queued in memory before the window reloads. Imported lazily: the
+// module graph of gui-persistence reaches back into this file through services.gen.
+async function flushGuiStateBeforeSwitch(): Promise<void> {
+  const { flushGuiPersistence } = await import('../../core/gui-persistence');
+  await flushGuiPersistence();
+}
+
+let flushBeforeSwitch: () => Promise<void> = flushGuiStateBeforeSwitch;
+
+/**
+ * Switches the environment and reloads. Unsaved GUI state is flushed first, and the hash is reset
+ * to the root so query parameters describing this machine (repo, boardId, sessionId, nodeId,
+ * branchId, wikiPage) never leak onto the environment that is switched to.
+ */
 export async function setActiveEnv(id: string): Promise<void> {
   await EnvironmentService.SetActive(id);
+  try {
+    await flushBeforeSwitch();
+  } catch {
+    // A failed flush must not block the switch: the reload runs with the last saved state.
+  }
+  window.location.hash = '#/';
   window.location.reload();
+}
+
+// Test seam: counts the flush awaited by setActiveEnv without touching real persistence.
+export function setEnvSwitchFlushForTest(flush: (() => Promise<void>) | null): void {
+  flushBeforeSwitch = flush ?? flushGuiStateBeforeSwitch;
 }
 
 const PERMISSION_DENIED_PREFIX = 'permission_denied:';
@@ -220,4 +245,5 @@ export function resetEnvRuntimeForTest(): void {
   activeEnvUncertain = false;
   lastDenialToastAt.clear();
   setTransport(defaultTransport);
+  flushBeforeSwitch = flushGuiStateBeforeSwitch;
 }

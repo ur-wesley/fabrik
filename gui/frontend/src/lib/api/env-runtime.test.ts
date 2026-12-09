@@ -274,3 +274,78 @@ describe('services proxy routing', () => {
     expect(outcome).toBe('rejected');
   });
 });
+
+interface ReloadRecorder {
+  readonly order: string[];
+  readonly hashAtReload: string[];
+  restore: () => void;
+}
+
+// Replaces window.location.reload so a test can see it without navigating the happy-dom document.
+function recordReload(order: string[]): ReloadRecorder {
+  const hashAtReload: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(window.location, 'reload');
+  Object.defineProperty(window.location, 'reload', {
+    configurable: true,
+    writable: true,
+    value: () => {
+      order.push('reload');
+      hashAtReload.push(window.location.hash);
+    },
+  });
+  return {
+    order,
+    hashAtReload,
+    restore: () => {
+      if (original === undefined) {
+        Reflect.deleteProperty(window.location, 'reload');
+        return;
+      }
+      Object.defineProperty(window.location, 'reload', original);
+    },
+  };
+}
+
+describe('setActiveEnv', () => {
+  afterEach(() => {
+    window.location.hash = '';
+    envRuntime.setEnvSwitchFlushForTest(null);
+  });
+
+  it('flushes pending GUI state and resets the hash before reloading', async () => {
+    const order: string[] = [];
+    const recorder = recordReload(order);
+    window.location.hash = '#/board?repo=C%3A%5Crepo&sessionId=s-1&branchId=b-1';
+    envRuntime.setEnvSwitchFlushForTest(async () => {
+      order.push('flush');
+    });
+    try {
+      await envRuntime.setActiveEnv('office');
+
+      expect(state.calls.map((call) => call.methodID)).toEqual([ENV_SET_ACTIVE_ID]);
+      expect(order).toEqual(['flush', 'reload']);
+      // No stale repo/session/branch query params survive the switch.
+      expect(recorder.hashAtReload).toEqual(['#/']);
+    } finally {
+      recorder.restore();
+    }
+  });
+
+  it('reloads even when the flush fails', async () => {
+    const order: string[] = [];
+    const recorder = recordReload(order);
+    window.location.hash = '#/overview?wikiPage=intro';
+    envRuntime.setEnvSwitchFlushForTest(() => {
+      order.push('flush');
+      return Promise.reject(new Error('persistence unavailable'));
+    });
+    try {
+      await envRuntime.setActiveEnv('local');
+
+      expect(order).toEqual(['flush', 'reload']);
+      expect(recorder.hashAtReload).toEqual(['#/']);
+    } finally {
+      recorder.restore();
+    }
+  });
+});

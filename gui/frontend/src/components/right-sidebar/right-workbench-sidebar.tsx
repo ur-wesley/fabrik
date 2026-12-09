@@ -9,7 +9,6 @@ import {
   createSignal,
   lazy,
   onCleanup,
-  onMount,
   splitProps,
   untrack,
   type JSX,
@@ -31,6 +30,8 @@ import { FastTip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
 import { ScopedErrorBoundary } from '../scoped-error-boundary';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import { PaneHeader } from '../ui/pane-header';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import {
@@ -83,6 +84,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
   ]);
   const workbench = useWorkbenchStore();
   const terminal = useTerminalStore();
+  const perms = useRemotePermissions();
 
   let diffStatToken = 0;
 
@@ -90,7 +92,10 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
   const policy = createMemo(() => getWorkbenchScreenPolicy(local.screen));
   const screenPrefs = createMemo(() => workbench.prefsForScreen(local.screen));
   const allowedTabs = createMemo<readonly WorkbenchTabItem[]>(
-    () => policy().allowedTabs.map((id) => TAB_ITEM_BY_ID[id]),
+    () =>
+      policy()
+        .allowedTabs.filter((id) => id !== 'terminal' || perms.can(Capability.CapTerminal))
+        .map((id) => TAB_ITEM_BY_ID[id]),
     [],
     {
       equals: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
@@ -126,7 +131,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
   createEffect(() => {
     const isEnabled = policy().enabled;
     const sp = screenPrefs();
-    if (isEnabled && sp.open && sp.activeTab === 'terminal') {
+    if (isEnabled && perms.can(Capability.CapTerminal) && sp.open && sp.activeTab === 'terminal') {
       if ((terminal.dock().placement ?? 'bottom') !== 'right') {
         terminal.setPlacement('right');
       } else {
@@ -135,8 +140,11 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
     }
   });
 
-  onMount(() => {
-    void terminal.ensureInitialized();
+  // The shells detection is an engine call, so it waits until this machine may use the terminal.
+  createEffect(() => {
+    if (perms.can(Capability.CapTerminal)) {
+      void terminal.ensureInitialized();
+    }
   });
 
   const runningTerminalCount = (): number => {
@@ -146,7 +154,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
 
   const handleRunInTerminal = (title: string, command: string): void => {
     const r = repo();
-    if (r === '') {
+    if (r === '' || !perms.can(Capability.CapTerminal)) {
       return;
     }
     terminal.setPlacement('right');
@@ -437,6 +445,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
               <Show
                 when={
                   ctx.mounted &&
+                  perms.can(Capability.CapTerminal) &&
                   renderedTab() === 'terminal' &&
                   (terminal.dock().placement ?? 'bottom') === 'right'
                 }

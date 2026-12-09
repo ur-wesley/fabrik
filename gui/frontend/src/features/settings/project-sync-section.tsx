@@ -14,6 +14,8 @@ export interface ProjectSyncSectionProps {
   readonly sync: NonNullable<ProjectConfig['sync']>;
   readonly saving: boolean;
   readonly busy: SyncAction;
+  /** Set when the active machine denies git write; it disables pull/push/sync and explains why. */
+  readonly gitWriteDenied?: string;
   readonly onToggleFlag: (key: ProjectSyncFlag, value: boolean) => void;
   readonly onBranchChange: (value: string) => void;
   readonly onRunSync: (action: ProjectSyncAction) => void;
@@ -113,7 +115,8 @@ export function ProjectSyncSection(props: ProjectSyncSectionProps): JSX.Element 
             <Button
               variant="secondary"
               size="sm"
-              disabled={props.saving || props.busy !== ''}
+              disabled={props.saving || props.busy !== '' || props.gitWriteDenied !== undefined}
+              title={props.gitWriteDenied}
               onClick={() => {
                 props.onRunSync('pull');
               }}
@@ -125,7 +128,8 @@ export function ProjectSyncSection(props: ProjectSyncSectionProps): JSX.Element 
             <Button
               variant="secondary"
               size="sm"
-              disabled={props.saving || props.busy !== ''}
+              disabled={props.saving || props.busy !== '' || props.gitWriteDenied !== undefined}
+              title={props.gitWriteDenied}
               onClick={() => {
                 props.onRunSync('push');
               }}
@@ -137,7 +141,8 @@ export function ProjectSyncSection(props: ProjectSyncSectionProps): JSX.Element 
             <Button
               variant="primary"
               size="sm"
-              disabled={props.saving || props.busy !== ''}
+              disabled={props.saving || props.busy !== '' || props.gitWriteDenied !== undefined}
+              title={props.gitWriteDenied}
               onClick={() => {
                 props.onRunSync('sync');
               }}

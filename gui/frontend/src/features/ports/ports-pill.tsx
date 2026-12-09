@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 import { StatusDot } from '../../components/ui/status-dot';
 import { isLocalEnv } from '../../lib/api/env-runtime';
+import { cn } from '../../lib/utils';
 import { usePortsStore } from '../../stores/ports-store';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { PortsPopover } from './ports-popover';
@@ -37,7 +38,11 @@ export function PortsPill(): JSX.Element {
           >
             <span class="i-mdi-lan-connect size-3.5 shrink-0 text-muted" aria-hidden="true" />
             <Show when={activeCount() > 0}>
-              <StatusDot tone="success" label="Port forwarding active" pulse />
+              <StatusDot
+                tone={store.connected() ? 'success' : 'neutral'}
+                label={store.connected() ? 'Port forwarding active' : 'Environment offline'}
+                pulse={store.connected()}
+              />
             </Show>
             <span>Ports</span>
             <Show
@@ -48,7 +53,14 @@ export function PortsPill(): JSX.Element {
                 </Show>
               }
             >
-              <span class="font-mono tabular-nums tnum text-success">{activeCount()}</span>
+              <span
+                class={cn(
+                  'font-mono tabular-nums tnum',
+                  store.connected() ? 'text-success' : 'text-muted',
+                )}
+              >
+                {activeCount()}
+              </span>
             </Show>
           </PopoverTrigger>
         </FastTip>

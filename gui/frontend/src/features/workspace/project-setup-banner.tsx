@@ -1,13 +1,16 @@
 import { type JSX, Show } from 'solid-js';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { useAppContext } from '../../context/app-context';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
 import { Spinner } from '../../components/ui/spinner';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 
 // Shown when the active repo is not an initialized Fabrik project
 // (mirrors gui project_setup_banner.rs): path + git hint + init flow.
 export function ProjectSetupBanner(): JSX.Element {
   const [state, actions] = useAppContext();
+  const perms = useRemotePermissions();
 
   return (
     <Show
@@ -41,7 +44,8 @@ export function ProjectSetupBanner(): JSX.Element {
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={state.initInProgress}
+                  disabled={state.initInProgress || !perms.can(Capability.CapEdit)}
+                  title={perms.deniedTitle(Capability.CapEdit)}
                   onClick={() => {
                     void actions.initProject();
                   }}

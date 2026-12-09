@@ -4,6 +4,7 @@ import {
   MAX_TERMINAL_PANES,
   type TerminalPrefs,
   type TerminalSessionInfo,
+  type TerminalShellProfile,
   type TerminalTab,
 } from '../../types/terminal';
 import { normalizeTerminalRepoKey } from '../terminal-prefs';
@@ -13,7 +14,7 @@ import {
   removeLeafFromTree,
   resolveTerminalLayout,
 } from '../../lib/terminal-split-tree';
-import { groupRehydratedSessions } from './queries';
+import { groupRehydratedSessions, resolveCreateShellId } from './queries';
 import type { TerminalSessionMarkSets } from './actions';
 
 export interface DormantTabSpec {
@@ -134,6 +135,8 @@ export async function wakeDormantTerminalTab(opts: {
   readonly dormantTabSpecs: Map<string, DormantTabSpec>;
   readonly wakingTabs: Map<string, Promise<void>>;
   readonly prefs: Accessor<TerminalPrefs>;
+  /** Shells this host detects; a wake only ever sends an id from this list. */
+  readonly shells: Accessor<readonly TerminalShellProfile[]>;
   readonly tabsByRepo: Accessor<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly setTabsByRepo: Setter<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly upsertSession: (session: TerminalSessionInfo) => void;
@@ -161,7 +164,11 @@ export async function wakeDormantTerminalTab(opts: {
     }
     const count =
       spec?.paneCount ?? Math.max(1, Math.min(MAX_TERMINAL_PANES, targetTab.panes.length));
-    const shellId = (spec?.shellId ?? targetTab.shellId ?? '') || opts.prefs().defaultShellId;
+    const shellId = resolveCreateShellId(
+      opts.shells(),
+      opts.prefs().defaultShellId,
+      spec?.shellId ?? targetTab.shellId,
+    );
     // The tab commit runs inside the own-create scope so the spawned sessions' state events never
     // turn into a second adopted tab.
     await opts.runOwnCreate(async () => {

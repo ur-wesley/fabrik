@@ -81,6 +81,9 @@ export function RtkSettingsCard(): JSX.Element {
   const gain = () => rtkStore.gain();
   const rtkCfg = () => configStore.config().rtk;
   const busy = (): boolean => rtkStore.checking() || rtkStore.updating();
+  // RTK is machine-level tooling: its switches need machine_setup on a remote.
+  const canMachineSetup = (): boolean => perms.can(Capability.CapMachineSetup);
+  const machineSetupTitle = (): string | undefined => perms.deniedTitle(Capability.CapMachineSetup);
 
   const updateRtk = (patch: Partial<ReturnType<typeof rtkCfg>>): void => {
     const cur = rtkCfg();
@@ -177,12 +180,14 @@ export function RtkSettingsCard(): JSX.Element {
           hint="Prepend bundled or managed rtk to PATH and export RTK_BIN for spawned shells and agents"
           searchKeywords="rtk path terminal acp agents"
         >
-          <Switch
-            aria-label="Enable RTK for terminals & ACP agents"
-            checked={rtkCfg().enabled}
-            disabled={configStore.saving()}
-            onChange={(checked) => updateRtk({ enabled: checked })}
-          />
+          <span class="inline-flex shrink-0" title={machineSetupTitle()}>
+            <Switch
+              aria-label="Enable RTK for terminals & ACP agents"
+              checked={rtkCfg().enabled}
+              disabled={configStore.saving() || !canMachineSetup()}
+              onChange={(checked) => updateRtk({ enabled: checked })}
+            />
+          </span>
         </SettingRow>
 
         <SettingRow
@@ -190,12 +195,14 @@ export function RtkSettingsCard(): JSX.Element {
           hint="Run supported gate and shell steps through `rtk rewrite` to cut LLM context tokens"
           searchKeywords="rtk rewrite workflow gate shell"
         >
-          <Switch
-            aria-label="Auto-rewrite workflow shell & gate commands"
-            checked={rtkCfg().auto_rewrite_workflows}
-            disabled={configStore.saving() || !rtkCfg().enabled}
-            onChange={(checked) => updateRtk({ auto_rewrite_workflows: checked })}
-          />
+          <span class="inline-flex shrink-0" title={machineSetupTitle()}>
+            <Switch
+              aria-label="Auto-rewrite workflow shell & gate commands"
+              checked={rtkCfg().auto_rewrite_workflows}
+              disabled={configStore.saving() || !canMachineSetup() || !rtkCfg().enabled}
+              onChange={(checked) => updateRtk({ auto_rewrite_workflows: checked })}
+            />
+          </span>
         </SettingRow>
 
         <SettingRow
@@ -203,12 +210,19 @@ export function RtkSettingsCard(): JSX.Element {
           hint="Pass --ultra-compact to rtk rewrite for denser ASCII output"
           searchKeywords="rtk ultra compact"
         >
-          <Switch
-            aria-label="Ultra-compact output mode"
-            checked={rtkCfg().ultra_compact}
-            disabled={configStore.saving() || !rtkCfg().enabled || !rtkCfg().auto_rewrite_workflows}
-            onChange={(checked) => updateRtk({ ultra_compact: checked })}
-          />
+          <span class="inline-flex shrink-0" title={machineSetupTitle()}>
+            <Switch
+              aria-label="Ultra-compact output mode"
+              checked={rtkCfg().ultra_compact}
+              disabled={
+                configStore.saving() ||
+                !canMachineSetup() ||
+                !rtkCfg().enabled ||
+                !rtkCfg().auto_rewrite_workflows
+              }
+              onChange={(checked) => updateRtk({ ultra_compact: checked })}
+            />
+          </span>
         </SettingRow>
 
         <SettingRow

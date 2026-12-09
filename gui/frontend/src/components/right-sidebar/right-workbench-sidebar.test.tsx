@@ -37,7 +37,7 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
     const terminal = useTerminalStore();
     const repo = 'C:\\Arbeit\\repo-rws-hotkeys';
     await terminal.closeRepoSessions(repo);
-    workbench.openTabForScreen('tracker', 'diff');
+    workbench.openTabForScreen('improve', 'diff');
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -45,7 +45,7 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
       () => (
         <AppProvider>
           <RightWorkbenchSidebar
-            screen="tracker"
+            screen="improve"
             repoPath={repo}
             onToggleFullscreenDiff={() => {}}
           />
@@ -59,12 +59,19 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
       expect(sidebarScope).not.toBeNull();
       sidebarScope?.focus();
 
-      // tracker allowedTabs: ['diff', 'terminal', 'files', 'checks']
+      // improve allowedTabs: ['files', 'diff', 'checks', 'terminal']
       pressCombo([
         { key: 'Control', ctrlKey: true },
         { key: 'Tab', ctrlKey: true },
       ]);
-      expect(workbench.prefsForScreen('tracker').activeTab).toBe('terminal');
+      expect(workbench.prefsForScreen('improve').activeTab).toBe('checks');
+
+      // Step once more onto the terminal tab so the nested terminal scope mounts.
+      pressCombo([
+        { key: 'Control', ctrlKey: true },
+        { key: 'Tab', ctrlKey: true },
+      ]);
+      expect(workbench.prefsForScreen('improve').activeTab).toBe('terminal');
 
       // Focus nested terminal scope: Ctrl+Shift+T creates a terminal tab, Ctrl+Tab stays in terminal
       let termScope = host.querySelector<HTMLElement>('[data-tab-scope="terminal"]');
@@ -99,21 +106,21 @@ describe('RightWorkbenchSidebar tab hotkeys', () => {
       ]);
       expect(terminal.activeTabForRepo(repo)?.id).toBe(firstTermId);
       // Right sidebar stays on terminal tab
-      expect(workbench.prefsForScreen('tracker').activeTab).toBe('terminal');
+      expect(workbench.prefsForScreen('improve').activeTab).toBe('terminal');
 
-      // Focus back on sidebar shell: Ctrl+3 jumps to 'files', Ctrl+W collapses sidebar
+      // Focus back on sidebar shell: Ctrl+1 jumps to 'files', Ctrl+W collapses sidebar
       sidebarScope?.focus();
       pressCombo([
         { key: 'Control', ctrlKey: true },
-        { key: '3', ctrlKey: true },
+        { key: '1', ctrlKey: true },
       ]);
-      expect(workbench.prefsForScreen('tracker').activeTab).toBe('files');
+      expect(workbench.prefsForScreen('improve').activeTab).toBe('files');
 
       pressCombo([
         { key: 'Control', ctrlKey: true },
         { key: 'w', ctrlKey: true },
       ]);
-      expect(workbench.prefsForScreen('tracker').open).toBe(false);
+      expect(workbench.prefsForScreen('improve').open).toBe(false);
     } finally {
       dispose();
       host.remove();
@@ -129,7 +136,7 @@ describe('RightWorkbenchSidebar rail icon sizing', () => {
     const repo = 'C:\\Arbeit\\repo-rws-rail-icons';
     await terminal.closeRepoSessions(repo);
     workbench.setChangedFileCount(0);
-    workbench.minimizeForScreen('tracker');
+    workbench.minimizeForScreen('improve');
 
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -137,7 +144,7 @@ describe('RightWorkbenchSidebar rail icon sizing', () => {
       () => (
         <AppProvider>
           <RightWorkbenchSidebar
-            screen="tracker"
+            screen="improve"
             repoPath={repo}
             onToggleFullscreenDiff={() => {}}
           />

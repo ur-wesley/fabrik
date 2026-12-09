@@ -252,13 +252,22 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.ResizeProviderAuthSession',
     () => Bindings.ChatService.ResizeProviderAuthSession,
   ),
+  RestoreFilesFrom: routed(
+    'ChatService.RestoreFilesFrom',
+    () => Bindings.ChatService.RestoreFilesFrom,
+  ),
   ResumeQueue: routed('ChatService.ResumeQueue', () => Bindings.ChatService.ResumeQueue),
   Rewind: routed('ChatService.Rewind', () => Bindings.ChatService.Rewind),
+  RewindPreview: routed('ChatService.RewindPreview', () => Bindings.ChatService.RewindPreview),
   Send: routed('ChatService.Send', () => Bindings.ChatService.Send),
   SendStream: routed('ChatService.SendStream', () => Bindings.ChatService.SendStream),
   SendStreamWithAttachments: routed(
     'ChatService.SendStreamWithAttachments',
     () => Bindings.ChatService.SendStreamWithAttachments,
+  ),
+  SessionDiffStats: routed(
+    'ChatService.SessionDiffStats',
+    () => Bindings.ChatService.SessionDiffStats,
   ),
   SetAccessMode: routed('ChatService.SetAccessMode', () => Bindings.ChatService.SetAccessMode),
   SetAgent: routed('ChatService.SetAgent', () => Bindings.ChatService.SetAgent),
@@ -285,6 +294,7 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.ShipMergeWorktree,
   ),
   ShipPush: routed('ChatService.ShipPush', () => Bindings.ChatService.ShipPush),
+  SpawnBuildChat: routed('ChatService.SpawnBuildChat', () => Bindings.ChatService.SpawnBuildChat),
   Start: routed('ChatService.Start', () => Bindings.ChatService.Start),
   StartDelegate: routed('ChatService.StartDelegate', () => Bindings.ChatService.StartDelegate),
   StartProviderAuthSession: routed(
@@ -825,11 +835,20 @@ export const WorkflowService: typeof Bindings.WorkflowService = {
 };
 
 export const WorkspaceService: typeof Bindings.WorkspaceService = {
+  BrowseDirectories: routed(
+    'WorkspaceService.BrowseDirectories',
+    () => Bindings.WorkspaceService.BrowseDirectories,
+  ),
   CheckCLI: routed('WorkspaceService.CheckCLI', () => Bindings.WorkspaceService.CheckCLI),
   CheckRTK: routed('WorkspaceService.CheckRTK', () => Bindings.WorkspaceService.CheckRTK),
   ClearCustomCLIPath: routed(
     'WorkspaceService.ClearCustomCLIPath',
     () => Bindings.WorkspaceService.ClearCustomCLIPath,
+  ),
+  CloneRepo: routed('WorkspaceService.CloneRepo', () => Bindings.WorkspaceService.CloneRepo),
+  DiscoverOpenCodeProjects: routed(
+    'WorkspaceService.DiscoverOpenCodeProjects',
+    () => Bindings.WorkspaceService.DiscoverOpenCodeProjects,
   ),
   DiscoverRepoTasks: routed(
     'WorkspaceService.DiscoverRepoTasks',

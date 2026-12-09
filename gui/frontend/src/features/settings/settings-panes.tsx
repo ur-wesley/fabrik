@@ -5,17 +5,16 @@ import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { SegmentedControl } from '../../components/ui/segmented-control';
 import { SelectField } from '../../components/ui/select';
 import { useAppContext } from '../../context/app-context';
 import { getGuiPathsInfo } from '../../core/gui-persistence';
 import { api, type GlobalSyncStatusView } from '../../lib/api';
 import { readDetectedEditors, readGlobalSyncStatus } from './settings-reads';
 import { tabLabel } from '../../lib/repo';
-import { isThemePref, setThemePref, themePref, type ThemePref } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { editorDisplayLabel, useEditorPrefs, type EditorPresetId } from '../../stores/editor-prefs';
 import { getPathDisplayPrefsStore, pathDisplayStyleLabel } from '../../stores/path-display-prefs';
+import { AppearanceSettingsCard } from './appearance-settings-card';
 import { ComposerPrefsCard } from './composer-prefs-card';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
@@ -35,17 +34,6 @@ const EDITOR_PRESET_IDS: ReadonlySet<string> = new Set([
 function isEditorPresetId(value: string): value is EditorPresetId {
   return EDITOR_PRESET_IDS.has(value);
 }
-
-/** Icon classes are `i-mdi-*` masks; the pane adds the size. */
-const THEME_OPTIONS: readonly {
-  readonly value: ThemePref;
-  readonly label: string;
-  readonly icon: string;
-}[] = [
-  { value: 'system', label: 'System', icon: 'i-mdi-monitor' },
-  { value: 'light', label: 'Light', icon: 'i-mdi-white-balance-sunny' },
-  { value: 'dark', label: 'Dark', icon: 'i-mdi-weather-night' },
-];
 
 export function WorkspacePane(): JSX.Element {
   const [state, actions] = useAppContext();
@@ -98,11 +86,12 @@ export function WorkspacePane(): JSX.Element {
   };
 
   onMount(() => {
-    void loadGlobalSync();
     // Editors are installed on this machine; a remote environment has no list to show.
+    // Global sync is machine-local too, so a remote never runs its GlobalStatus RPC.
     if (!isLocalEnv()) {
       return;
     }
+    void loadGlobalSync();
     void readDetectedEditors().then((result) => {
       if (!disposed && result.isOk()) {
         setDetected(result.value);
@@ -147,31 +136,7 @@ export function WorkspacePane(): JSX.Element {
     <section data-testid="settings-workspace">
       <PaneTitle section={sectionById('workspace')} />
 
-      <div>
-        <GroupLabel>Appearance</GroupLabel>
-        <SettingCard>
-          <SettingRow
-            label="Theme"
-            hint="System follows the OS light or dark setting"
-            searchKeywords="appearance theme color colour dark light system night day mode"
-          >
-            <SegmentedControl
-              aria-label="Theme"
-              value={themePref()}
-              onChange={(value) => {
-                if (isThemePref(value)) {
-                  setThemePref(value);
-                }
-              }}
-              options={THEME_OPTIONS.map((option) => ({
-                value: option.value,
-                label: option.label,
-                icon: <span class={cn(option.icon, 'size-3.5')} aria-hidden="true" />,
-              }))}
-            />
-          </SettingRow>
-        </SettingCard>
-      </div>
+      <AppearanceSettingsCard />
 
       <div class="mt-6">
         <ComposerPrefsCard />

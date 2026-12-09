@@ -100,6 +100,19 @@ export async function forgetEnvironment(id: string): Promise<void> {
   await refreshEnvironments();
 }
 
+/**
+ * A resync means the event stream may have missed changes while the window stayed mounted, so the
+ * environment list is re-read in place. Nothing is reloaded: every `env:resync` subscriber
+ * (ports, remote permissions, chats, chat activity, wiki build, terminal) re-hydrates itself, so
+ * unsent chat drafts, open dialogs and terminal sessions survive a reconnect.
+ */
+export function applyEnvResync(raw: unknown): void {
+  const id = isRecord(raw) ? raw.id : undefined;
+  if (typeof id === 'string' && id === getActiveEnv()) {
+    void refreshEnvironments();
+  }
+}
+
 // Live updates from the backend. Outside Wails there is no event bus, so subscribing may throw.
 try {
   Events.On('env:status', (ev: { data?: unknown }) => {
@@ -109,11 +122,7 @@ try {
     }
   });
   Events.On('env:resync', (ev: { data?: unknown }) => {
-    const raw = ev?.data;
-    const id = isRecord(raw) ? raw.id : undefined;
-    if (typeof id === 'string' && id === getActiveEnv()) {
-      window.location.reload();
-    }
+    applyEnvResync(ev?.data);
   });
   Events.On('share:state', (ev: { data?: unknown }) => {
     if (isShareStatePayload(ev?.data)) {

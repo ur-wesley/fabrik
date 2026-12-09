@@ -16,6 +16,11 @@ export interface ChatAttachment {
 export const LARGE_PASTE_CHARS = 4000;
 export const LARGE_PASTE_LINES = 80;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/**
+ * Raw bytes across every attached file. Base64 inflates by ~4/3, so 20 MiB raw stays under the
+ * 32 MiB frame limit of a remote WebSocket.
+ */
+export const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 export function isLargePaste(text: string): boolean {
   if (text.length > LARGE_PASTE_CHARS) {
@@ -53,6 +58,33 @@ export function formatAttachmentBytes(bytes: number): string {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function rawBytes(size: number): number {
+  return Number.isFinite(size) && size > 0 ? size : 0;
+}
+
+/** Raw payload of every attached file, before base64 expansion. */
+export function totalAttachmentBytes(items: readonly ChatAttachment[]): number {
+  let total = 0;
+  for (const item of items) {
+    total += rawBytes(item.size);
+  }
+  return total;
+}
+
+/**
+ * Throws when adding one more file (raw size) would push the attachments past
+ * MAX_TOTAL_ATTACHMENT_BYTES, using the same message shape as readFileAsAttachment.
+ */
+export function assertAttachmentBudget(
+  existing: readonly ChatAttachment[],
+  addition: { readonly name: string; readonly size: number },
+): void {
+  const next = totalAttachmentBytes(existing) + rawBytes(addition.size);
+  if (next > MAX_TOTAL_ATTACHMENT_BYTES) {
+    throw new Error(`${addition.name} exceeds the 20 MB total attachment limit`);
+  }
 }
 
 export function attachmentPreviewUrl(att: ChatAttachment): string | null {

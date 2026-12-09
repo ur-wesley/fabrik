@@ -11,6 +11,8 @@ import { writeClipboardText } from '../../lib/clipboard';
 import { shortName } from '../../lib/repo';
 import { editorDisplayLabel, getEditorPrefsStore } from '../../stores/editor-prefs';
 import { formatCurrentDisplayPath } from '../../stores/path-display-prefs';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 
 export interface ProjectTabContextMenuProps {
   readonly tab: string;
@@ -51,6 +53,7 @@ export function ProjectTabContextMenu(props: ProjectTabContextMenuProps): JSX.El
     'onOpenTerminal',
     'onRemoveFromRecents',
   ]);
+  const perms = useRemotePermissions();
 
   const handleOpenInEditor = (): void => {
     const prefs = getEditorPrefsStore().prefs();
@@ -100,7 +103,11 @@ export function ProjectTabContextMenu(props: ProjectTabContextMenuProps): JSX.El
           Reveal in Explorer
         </ContextMenuItem>
       </Show>
-      <ContextMenuItem iconClass="i-mdi-console" onSelect={() => local.onOpenTerminal(local.tab)}>
+      <ContextMenuItem
+        iconClass="i-mdi-console"
+        disabled={!perms.can(Capability.CapTerminal)}
+        onSelect={() => local.onOpenTerminal(local.tab)}
+      >
         Open Terminal
       </ContextMenuItem>
       <ContextMenuItem iconClass="i-mdi-content-copy" onSelect={handleCopyPath}>

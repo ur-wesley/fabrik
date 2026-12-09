@@ -8,8 +8,10 @@ import type { RemoteListeningPort } from '../../../bindings/github.com/ur-wesley
 import { PortForwardService } from '../../lib/api/services.gen';
 import { PortsPill } from './ports-pill';
 import { PortsPopover } from './ports-popover';
+import { toast } from 'solid-sonner';
 import {
   makeRemoteActive,
+  rejectedCall,
   resetEnvRuntimeForTest,
   resolvedCall,
 } from '../environments/env-test-support';
@@ -296,5 +298,111 @@ describe('PortsPopover', () => {
     await flush();
     expect(store.remotePorts()).toEqual([listeningPort(8080, 'node')]);
     expect(store.forwards()).toEqual([forward(8080, 8081)]);
+  });
+});
+
+async function typeManual(remoteRaw: string, localRaw = ''): Promise<HTMLInputElement> {
+  const remote = await waitFor(() =>
+    document.body.querySelector<HTMLInputElement>('input[aria-label="Remote port"]'),
+  );
+  remote.value = remoteRaw;
+  remote.dispatchEvent(new Event('input', { bubbles: true }));
+  const local = document.body.querySelector<HTMLInputElement>(
+    'input[aria-label="Local port (optional)"]',
+  );
+  if (local !== null) {
+    local.value = localRaw;
+    local.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  return remote;
+}
+
+describe('PortsPopover manual forward', () => {
+  it('keeps the drafts when the forward fails', async () => {
+    await grantRemote([Capability.CapPortForward]);
+    spyOn(PortForwardService, 'Forward').mockImplementation(() =>
+      rejectedCall(new Error('tunnel refused')),
+    );
+    const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+    const { dispose } = mountPopover();
+    try {
+      const remote = await typeManual('3000');
+      remote
+        .closest('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flush();
+
+      expect(remote.value).toBe('3000');
+      expect(toastError).toHaveBeenCalledTimes(1);
+    } finally {
+      toastError.mockRestore();
+      dispose();
+    }
+  });
+
+  it('clears the drafts once the forward is accepted', async () => {
+    await grantRemote([Capability.CapPortForward]);
+    spyOn(PortForwardService, 'Forward').mockImplementation(() => resolvedCall(forward(3000)));
+    const { dispose } = mountPopover();
+    try {
+      const remote = await typeManual('3000');
+      remote
+        .closest('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flush();
+
+      expect(remote.value).toBe('');
+    } finally {
+      dispose();
+    }
+  });
+
+  it('sends one RPC when the form is submitted twice in a row', async () => {
+    await grantRemote([Capability.CapPortForward]);
+    const forwardCall = spyOn(PortForwardService, 'Forward').mockImplementation(() =>
+      resolvedCall(forward(3000)),
+    );
+    const { dispose } = mountPopover();
+    try {
+      const remote = await typeManual('3000');
+      const form = remote.closest('form');
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flush();
+
+      expect(forwardCall).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe('PortsPopover noVNC hint', () => {
+  it('badges a :6080 forward and copies the viewer path', async () => {
+    await grantRemote([Capability.CapPortForward]);
+    setPortsForTest({ forwards: [forward(6080, 6081)] });
+    if (navigator.clipboard === undefined) {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: (): Promise<void> => Promise.resolve() },
+      });
+    }
+    const writeText = spyOn(navigator.clipboard, 'writeText').mockImplementation(() =>
+      Promise.resolve(),
+    );
+    const { dispose } = mountPopover();
+    try {
+      const row = await waitFor(() => document.body.querySelector('[data-testid="forward-6080"]'));
+      expect(row.textContent).toContain('/vnc.html');
+
+      document.body
+        .querySelector<HTMLButtonElement>('button[aria-label="Copy URL for port 6080"]')
+        ?.click();
+      await flush();
+      expect(writeText).toHaveBeenCalledWith('http://127.0.0.1:6081/vnc.html');
+    } finally {
+      writeText.mockRestore();
+      dispose();
+    }
   });
 });

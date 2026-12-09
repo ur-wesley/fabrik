@@ -11,6 +11,7 @@ import {
   type TerminalPrefs,
   type TerminalSessionInfo,
   type TerminalSplitDirection,
+  type TerminalShellProfile,
   type TerminalStateEvent,
   type TerminalTab,
 } from '../../types/terminal';
@@ -25,7 +26,7 @@ import {
   resolveTerminalLayout,
   splitLeafInTree,
 } from '../../lib/terminal-split-tree';
-import { resizeSplitInTabs, toggleFocusedSplitInTabs } from './queries';
+import { resizeSplitInTabs, resolveCreateShellId, toggleFocusedSplitInTabs } from './queries';
 import type { CreateTerminalTabOptions, TerminalOutputListener } from './types';
 
 function parseOutputEvent(raw: unknown): TerminalOutputEvent | null {
@@ -161,6 +162,8 @@ export interface SessionActionCtx {
   readonly bumpFocus: () => void;
   readonly dock: Accessor<TerminalDockLayout>;
   readonly prefs: Accessor<TerminalPrefs>;
+  /** Shells this host detects; a create call only ever sends an id from this list. */
+  readonly shells: Accessor<readonly TerminalShellProfile[]>;
   readonly tabsByRepo: Accessor<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly setTabsByRepo: Setter<Readonly<Record<string, readonly TerminalTab[]>>>;
   readonly activeTabIdByRepo: Accessor<Readonly<Record<string, string>>>;
@@ -185,7 +188,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       const res = await api.terminalCreate({
         repo_path: repoPath,
         working_dir: opts?.workingDir ?? '',
-        shell_id: opts?.shellId ?? ctx.prefs().defaultShellId,
+        shell_id: resolveCreateShellId(ctx.shells(), ctx.prefs().defaultShellId, opts?.shellId),
         title: opts?.title ?? '',
         command: opts?.command ?? '',
         cols: opts?.cols ?? 100,
@@ -229,9 +232,11 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       if (existing === undefined || existing.panes.length >= MAX_TERMINAL_PANES) {
         return null;
       }
-      const shellId =
-        ctx.sessionsById()[targetSessionId ?? existing.focusedSessionId]?.shell_id ??
-        ctx.prefs().defaultShellId;
+      const shellId = resolveCreateShellId(
+        ctx.shells(),
+        ctx.prefs().defaultShellId,
+        ctx.sessionsById()[targetSessionId ?? existing.focusedSessionId]?.shell_id,
+      );
       const res = await api.terminalCreate({
         repo_path: repoPath,
         shell_id: shellId,
@@ -476,7 +481,7 @@ export function createTerminalSessionActions(ctx: SessionActionCtx) {
       const oldSess = ctx.sessionsById()[oldSessionId];
       const res = await api.terminalCreate({
         repo_path: repoPath,
-        shell_id: oldSess?.shell_id ?? ctx.prefs().defaultShellId,
+        shell_id: resolveCreateShellId(ctx.shells(), ctx.prefs().defaultShellId, oldSess?.shell_id),
         title: '',
         cols: oldSess?.cols ?? 100,
         rows: oldSess?.rows ?? 24,

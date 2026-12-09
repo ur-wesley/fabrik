@@ -1,9 +1,11 @@
-import { For, Show, createEffect, createMemo, onMount, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, splitProps, type JSX } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { resolveTerminalLayout } from '../../lib/terminal-split-tree';
 import { cn } from '../../lib/utils';
 import { createTabHotkeys, isDeepestTabScope } from '../../lib/tab-hotkeys';
 import { useTerminalStore } from '../../stores/terminal-store';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import {
   MAX_TERMINAL_PANES,
   type TerminalDockPlacement,
@@ -33,6 +35,7 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
     'class',
   ]);
   const store = useTerminalStore();
+  const perms = useRemotePermissions();
   let rootEl: HTMLDivElement | undefined;
 
   const repo = (): string => local.repoPath ?? '';
@@ -44,14 +47,20 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
 
   const findTab = (tabId: string): TerminalTab | undefined => tabs().find((t) => t.id === tabId);
 
-  onMount(() => {
-    void store.ensureInitialized();
+  // Every terminal call reaches the engine, so all of it waits for CapTerminal: a restricted remote
+  // never detects shells, lists sessions or wakes a dormant tab (and never toasts a denial).
+  const canTerminal = (): boolean => perms.can(Capability.CapTerminal);
+
+  createEffect(() => {
+    if (canTerminal()) {
+      void store.ensureInitialized();
+    }
   });
 
   // Sessions other GUIs started on this engine appear as tabs of the repo whose dock is shown.
   createEffect(() => {
     const currentRepo = repo();
-    if (currentRepo !== '') {
+    if (canTerminal() && currentRepo !== '') {
       void store.adoptRepoSessions(currentRepo);
     }
   });
@@ -59,7 +68,7 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
   createEffect(() => {
     const currentRepo = repo();
     const active = activeTab();
-    if (currentRepo !== '' && active !== null) {
+    if (canTerminal() && currentRepo !== '' && active !== null) {
       void store.ensureInitialized().then(() => store.wakeTabIfDormant(currentRepo, active.id));
     }
   });
@@ -212,7 +221,13 @@ export function TerminalSurfaceArea(props: TerminalSurfaceAreaProps): JSX.Elemen
               icon="i-mdi-console"
               title="No open terminal sessions for this project"
               action={
-                <Button size="sm" variant="secondary" onClick={() => handleNewTab()}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!canTerminal()}
+                  title={perms.deniedTitle(Capability.CapTerminal)}
+                  onClick={() => handleNewTab()}
+                >
                   <span class="i-mdi-plus size-3.5" aria-hidden="true" />
                   <span>Open Terminal</span>
                 </Button>
