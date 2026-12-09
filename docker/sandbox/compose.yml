@@ -7,7 +7,7 @@
 #
 # Optional nested Docker (rootless sidecar, no host socket):
 #   docker compose -f docker/sandbox/compose.yml --profile dind up -d
-#   # then set FABRIK_DOCKER_HOST=tcp://dind:2375 in .env
+#   # then set DOCKER_HOST=tcp://dind:2375 in .env
 #
 # VPS that already runs Tailscale on the host:
 #   docker compose -f compose.yml -f compose.hostnet.yml up -d
@@ -42,7 +42,7 @@ services:
       - dind-net
 
   fabrik-sandbox:
-    image: ghcr.io/ur-wesley/fabrik-sandbox:latest
+    image: ghcr.io/ur-wesley/fabrik-sandbox:${FABRIK_SANDBOX_TAG:-latest}
     build:
       context: ../..
       dockerfile: docker/sandbox/Dockerfile
@@ -66,9 +66,15 @@ services:
       FABRIK_WAIT_TAILSCALE: "1"
       FABRIK_SERVER_ADDR: ${FABRIK_SERVER_ADDR:-auto}
       FABRIK_SERVER_ADVERTISE_ADDR: ${FABRIK_SERVER_ADVERTISE_ADDR:-}
-      # Empty unless you opt into the dind profile (tcp://dind:2375).
-      # Accepts either DOCKER_HOST or the older FABRIK_DOCKER_HOST spelling.
-      DOCKER_HOST: ${DOCKER_HOST:-${FABRIK_DOCKER_HOST:-}}
+      # Headed Chromium via Xvfb :99 (1 = enabled) and display resolution.
+      FABRIK_SANDBOX_DISPLAY: ${FABRIK_SANDBOX_DISPLAY:-1}
+      FABRIK_DISPLAY_RES: ${FABRIK_DISPLAY_RES:-1440x900x24}
+      # Opt-in loopback-only live browser viewing via noVNC (1 = enabled).
+      FABRIK_SANDBOX_NOVNC: ${FABRIK_SANDBOX_NOVNC:-0}
+      # DOCKER_HOST is intentionally NOT forwarded from the host shell: a rootless
+      # VPS export (unix:///run/user/1000/docker.sock) would leak in and break the
+      # container. `env_file: .env` injects DOCKER_HOST=tcp://dind:2375 from .env
+      # instead, and FABRIK_DOCKER_HOST remains a fallback the entrypoint honours.
       # Pass optional provider/tool credentials only when set in the host
       # environment or .env (null leaves unset variables unset in the container).
       ANTHROPIC_API_KEY:
@@ -87,13 +93,23 @@ services:
     pids_limit: 2048
     mem_limit: ${FABRIK_MEM_LIMIT:-8g}
     cpus: ${FABRIK_CPUS:-4}
+    # Chromium needs generous /dev/shm; the default 64m crashes headed tabs.
+    shm_size: ${FABRIK_SHM_SIZE:-1gb}
     volumes:
       - fabrik-home:/home/fabrik
       - fabrik-workspace:/workspace
     healthcheck:
-      # Healthy only when the engine is really running (not "not running") AND a
-      # non-loopback interface exists, which fails on a dead Tailscale netns.
-      test: ["CMD-SHELL", "fabrik-server status | grep -q 'Engine: *running' && ip -4 -o addr show | awk '$$2 != \"lo\" { found=1 } END { exit(found ? 0 : 1) }'"]
+      # Healthy only when the engine is really running (not "Engine: not running")
+      # and, in sidecar mode, a non-loopback IPv4 exists — which fails while the
+      # Tailscale netns is dead. hostnet mode sets FABRIK_WAIT_TAILSCALE=0 and is
+      # satisfied by the host's own interfaces.
+      test:
+        - CMD-SHELL
+        - >-
+          fabrik-server status 2>/dev/null | grep -q 'Engine: *running' || exit 1;
+          if [ "$${FABRIK_WAIT_TAILSCALE:-0}" = "1" ]; then
+          ip -4 -o addr show scope global 2>/dev/null | grep -q 'inet ' || exit 1;
+          fi
       interval: 30s
       timeout: 10s
       retries: 5
@@ -111,6 +127,9 @@ services:
       DOCKER_TLS_CERTDIR: ""
     volumes:
       - dind-data:/home/rootless/.local/share/docker
+      # Same path as fabrik-sandbox so `docker run -v /workspace/...` inside a
+      # nested container resolves to the sandbox workspace.
+      - fabrik-workspace:/workspace
     networks:
       - default
       - dind-net

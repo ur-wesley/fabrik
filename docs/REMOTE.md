@@ -49,7 +49,7 @@ Without `--addr`, the server uses your Tailscale IP if `tailscale ip -4` works.
 
 ## VPS sandbox (Docker + all providers)
 
-Run the whole remote as one hardened container. The image ships `fabrik-server`, the `fabrik` CLI, rtk, Go/Node/Bun/Python/uv, Playwright + Chromium, and all four ACP providers. Projects and provider logins live in volumes, so they survive image updates.
+Run the whole remote as one hardened container. The image ships `fabrik-server`, the `fabrik` CLI, rtk, Go/Node/Bun/Python/uv, Playwright + Chromium, `@playwright/mcp` (`playwright-mcp`), `Xvfb` (`DISPLAY=:99`), opt-in `x11vnc`/`noVNC`, `t3code` (`t3`), and all four ACP providers. Projects and provider logins live in volumes, so they survive image updates.
 
 ### Tailscale sidecar (recommended)
 
@@ -72,7 +72,7 @@ Run the whole remote as one hardened container. The image ships `fabrik-server`,
    docker compose exec fabrik-sandbox fabrik-server providers status
    docker compose exec fabrik-sandbox fabrik-server providers login claude
    ```
-   `fabrik-server providers login` with no provider walks through all four.
+   Log in once per provider: `providers login` takes `claude`, `opencode`, `cursor`, or `antigravity`.
 5. Pair from your PC with full access:
    ```bash
    docker compose exec fabrik-sandbox fabrik-server pair --preset full
@@ -80,6 +80,16 @@ Run the whole remote as one hardened container. The image ships `fabrik-server`,
    Open the link, then pick the sandbox in the footer switcher.
 
 No ports are published. The container shares the Tailscale sidecar's network namespace, so the only reachable address is the tailnet one. The sandbox drops all capabilities (`cap_drop: ALL`), sets `no-new-privileges`, runs as uid/gid 1000 under `tini`, and keeps `/home/fabrik` and `/workspace` in named volumes.
+
+> **Left `TS_AUTHKEY` empty?** Authenticate the sidecar, then restart the sandbox:
+>
+> ```bash
+> cd ~/.fabrik-sandbox
+> docker compose exec tailscale tailscale up
+> docker compose restart fabrik-sandbox
+> ```
+>
+> `fabrik-sandbox` keeps the network namespace it started in, so it only gets the tailnet address after the restart.
 
 ### Host-network mode
 
@@ -149,14 +159,51 @@ Leave keys unset (not empty `KEY=`) when you prefer interactive OAuth logins via
 |---|---|---|
 | `TS_AUTHKEY` | none | Tailscale auth key. Required for sidecar mode |
 | `FABRIK_SANDBOX_NAME` | `fabrik-vps` | Tailnet hostname |
+| `FABRIK_SANDBOX_TAG` | `latest` | Image tag pulled from `ghcr.io/ur-wesley/fabrik-sandbox` (pin a release version to match the GUI) |
 | `FABRIK_SANDBOX_MODE` | `tailscale` | `tailscale` sidecar or `hostnet` |
 | `FABRIK_MEM_LIMIT` | `8g` | Container memory limit |
 | `FABRIK_CPUS` | `4` | Container CPU limit |
 | `FABRIK_SERVER_ADDR` | `auto` | Address passed to `fabrik-server start` |
 | `FABRIK_SERVER_ADVERTISE_ADDR` | none | Optional certificate SAN address |
 | `FABRIK_SANDBOX_DIND` | `0` | `1` starts the rootless DinD sidecar |
+| `FABRIK_SHM_SIZE` | `1gb` | Shared memory size (`/dev/shm`) for Chromium |
+| `FABRIK_SANDBOX_DISPLAY` | `1` | `1` starts `Xvfb` on `DISPLAY=:99` for headed browser runs |
+| `FABRIK_DISPLAY_RES` | `1440x900x24` | `Xvfb` screen resolution (used when `FABRIK_SANDBOX_DISPLAY=1`) |
+| `FABRIK_SANDBOX_NOVNC` | `0` | `1` starts `x11vnc` + `noVNC` on port `6080` for live browser viewing |
 | `FABRIK_FIRST_START_UPDATE_PROVIDERS` | `1` | Update ACP providers on first container start (`0` disables) |
 | `FABRIK_PERSIST_DIR` | `/var/lib/fabrik-sandbox` | Host base dir used by `compose.persist.yml` (`home/`, `workspace/`, `tailscale/`) |
+
+### Browser testing (Cursor-style Playwright MCP + headed Xvfb)
+
+`playwright`, `@playwright/mcp`, Chromium (`PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright`), and `Xvfb` (`DISPLAY=:99`) are preinstalled. On first start the sandbox seeds `~/.cursor/mcp.json` with `playwright-mcp --browser=chromium --no-sandbox`, so ACP agents can browse, click, read console/network output, and take screenshots with no extra setup.
+
+To watch a run live:
+
+1. Set `FABRIK_SANDBOX_NOVNC=1` in `.env` and restart (`docker compose up -d`).
+2. Forward port `6080` via the GUI footer **Ports** popover, then open `http://127.0.0.1:<localPort>/vnc.html`.
+
+The VNC view is loopback-only through the pinned tunnel — never exposed publicly.
+
+Fabrik's own frontend checks run the same way inside the sandbox:
+
+```bash
+bun test
+bun run build                        # bench-navigation.ts serves the built frontend
+VITE_FABRIK_MOCK=1 bun run dev
+bun scripts/bench-navigation.ts
+```
+
+`bench-navigation.ts` navigates the production bundle, so run `bun run build` first; without `dist/index.html` it stops and tells you to build. It finds the sandbox Chromium automatically and uses `FABRIK_BROWSER_HEADED=1` for headed runs under `Xvfb`.
+
+### Running other tools (e.g. `t3code`) in the sandbox
+
+`t3` (`t3code`) is preinstalled and symlinked to `~/.local/bin/t3`. `~/.bun/bin` is also on `PATH`, and `/home/fabrik` persists in the `fabrik-home` volume, so installs and logins survive restarts.
+
+```bash
+t3 serve    # inside a Fabrik Terminal tab, or under tmux
+```
+
+Then forward its listening port via the footer **Ports** popover (`/v1/tunnel` → `http://127.0.0.1:<localPort>`). Alternatively `t3 connect` works too, but note it uses an outbound Cloudflare tunnel outside the tailnet-only boundary.
 
 ## Second PC on LAN
 
@@ -391,8 +438,8 @@ fabrik-server devices permissions <id|name> [--preset full|work|view] [--allow c
 fabrik-server devices revoke <id>
 fabrik-server cert rotate
 fabrik-server providers status
-fabrik-server providers install [claude|opencode|cursor-agent|agy]
-fabrik-server providers login [provider]
+fabrik-server providers install <all|claude|opencode|cursor|antigravity>
+fabrik-server providers login <claude|opencode|cursor|antigravity>
 fabrik-server doctor
 fabrik-server status
 fabrik-server service install
@@ -405,7 +452,7 @@ fabrik-server version
 - The address must be loopback, Tailscale (`100.64.0.0/10`), or private LAN. `0.0.0.0` and `::` are refused. `--addr auto` picks the machine's Tailscale IPv4 address.
 - `--advertise-addr` adds a certificate SAN when the listening address is behind a proxy or sidecar. It passes the same loopback/Tailscale/private-LAN check.
 - `--no-ports` disables port forwarding for every device; `--ports` re-enables it. They cannot be used together.
-- `providers status` lists the four ACP CLIs and their versions; `providers install` (re)installs them; `providers login` opens their login flows. `doctor` checks the toolchain, providers, volumes and Tailscale address.
+- `providers status` lists the four ACP CLIs and their versions; `providers install <all|claude|opencode|cursor|antigravity>` (re)installs one or all of them; `providers login <claude|opencode|cursor|antigravity>` opens that provider's login flow. `doctor` checks the toolchain, providers, volumes and Tailscale address.
 - Port: a random free port, chosen at the first start and saved in `config.yaml`. Pass `--addr ip:port` to pin a specific port.
 
 ## Managing devices

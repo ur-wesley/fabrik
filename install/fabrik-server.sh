@@ -41,11 +41,12 @@ sha256_of() {
 
 # verify_checksum FILE SUMS ASSET: check FILE's SHA-256 against the line for ASSET in SUMS
 # (sha256sum format: "<hash>  <filename>"). Aborts on a missing line or a mismatch.
+# Asset names may carry the binary-mode "*" prefix that sha256sum -b writes.
 verify_checksum() {
 	file="$1"
 	sums="$2"
 	asset="$3"
-	expected="$(awk -v a="$asset" '$2 == a {print $1; exit}' "$sums")"
+	expected="$(awk -v a="$asset" '{ n = $2; sub(/^\*/, "", n); if (n == a) { print $1; exit } }' "$sums")"
 	if [ -z "$expected" ]; then
 		fail "no checksum entry for ${asset} in checksums.txt; refusing to install"
 	fi
@@ -100,7 +101,19 @@ main() {
 
 	chmod +x "$tmp_file"
 	mkdir -p "$INSTALL_DIR"
-	mv "$tmp_file" "${INSTALL_DIR}/fabrik-server"
+	# Stage the binary inside the install directory, then rename it over the target:
+	# the rename is atomic, stays on one filesystem, and works while the old binary
+	# is still running (downloading into /tmp fails with ETXTBSY when /tmp and the
+	# install directory are different filesystems and fabrik-server is up).
+	staged="${INSTALL_DIR}/.fabrik-server.tmp.$$"
+	cp -f "$tmp_file" "$staged" || {
+		rm -f "$staged"
+		fail "could not stage ${staged}"
+	}
+	if ! chmod 0755 "$staged" || ! mv -f "$staged" "${INSTALL_DIR}/fabrik-server"; then
+		rm -f "$staged"
+		fail "could not replace ${INSTALL_DIR}/fabrik-server"
+	fi
 
 	echo "Installed ${INSTALL_DIR}/fabrik-server"
 	"${INSTALL_DIR}/fabrik-server" version || true
@@ -113,7 +126,10 @@ main() {
 	cat <<NEXT
 
 Next steps:
-  1. Start the server on a private address:   fabrik-server start --addr <ip>:7420
+  1. Start the server (saves the address plus a random free port):
+       fabrik-server start --addr auto
+     or pin a specific address, e.g. your Tailscale IP:
+       fabrik-server start --addr <ip>
   2. Run it as a background service:         fabrik-server service install
   3. Pair a client device:                    fabrik-server pair
 NEXT

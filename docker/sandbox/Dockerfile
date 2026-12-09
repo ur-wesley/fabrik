@@ -15,11 +15,18 @@
 
 # ---------------------------------------------------------------------------
 # Stage 1: build the static binaries
+#
+# Pinned to $BUILDPLATFORM and cross-compiled for $TARGETOS/$TARGETARCH: Go
+# builds linux/arm64 natively in seconds instead of emulating the compiler
+# under QEMU for the whole module graph.
 # ---------------------------------------------------------------------------
-FROM golang:1.27-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS builder
 
 # Empty default: defer to gui/frontend/package.json (see the version step below).
 ARG VERSION=
+# Build target, injected by buildx for multi-platform builds.
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src
 
@@ -59,7 +66,8 @@ RUN version="$(cat /tmp/version)" && \
 	ldflags="-s -w" && \
 	if [ -n "${version}" ]; then ldflags="-s -w -X main.AppVersion=${version}"; fi && \
 	cd /src/gui && \
-	go build -tags headless -trimpath -ldflags="${ldflags}" -o /out/fabrik-server .
+	GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+		go build -tags headless -trimpath -ldflags="${ldflags}" -o /out/fabrik-server .
 
 # fabrik CLI. Stamped with the same resolved version so the CLI and the GUI never
 # disagree; when empty the embedded cli/package.json fallback applies.
@@ -67,7 +75,17 @@ RUN version="$(cat /tmp/version)" && \
 	ldflags="-s -w" && \
 	if [ -n "${version}" ]; then ldflags="-s -w -X github.com/ur-wesley/fabrik/cli/internal/version.Version=${version}"; fi && \
 	cd /src/cli && \
-	go build -trimpath -ldflags="${ldflags}" -o /out/fabrik ./cmd/fabrik
+	GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+		go build -trimpath -ldflags="${ldflags}" -o /out/fabrik ./cmd/fabrik
+
+# ---------------------------------------------------------------------------
+# Stage 1b: Go toolchain for the runtime image
+#
+# This stage keeps the default (target) platform, so Stage 2 always copies a Go
+# toolchain matching TARGETARCH. Copying /usr/local/go from the $BUILDPLATFORM
+# builder would drop an amd64 Go into an arm64 runtime image.
+# ---------------------------------------------------------------------------
+FROM golang:1.27-bookworm AS go-runtime
 
 # ---------------------------------------------------------------------------
 # Stage 2: runtime image
@@ -80,7 +98,8 @@ ARG ALLOW_PARTIAL_PROVIDERS=0
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Base tools. iproute2 is needed by the entrypoint to detect the Tailscale
-# interface address in the shared network namespace.
+# interface address in the shared network namespace. xvfb/x11vnc/novnc power
+# headed Chromium (DISPLAY=:99) and opt-in loopback-only live browser viewing.
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		tini \
 		git \
@@ -103,6 +122,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		python3-venv \
 		python3-pip \
 		iproute2 \
+		xvfb \
+		xauth \
+		x11vnc \
+		novnc \
+		websockify \
 	&& ln -sf "$(command -v fdfind)" /usr/local/bin/fd \
 	&& rm -rf /var/lib/apt/lists/*
 
@@ -128,9 +152,9 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 	&& apt-get install -y --no-install-recommends nodejs \
 	&& rm -rf /var/lib/apt/lists/*
 
-# Go 1.27 toolchain copied from the builder image, so the runtime matches
+# Go 1.27 toolchain from the target-platform stage above, so the runtime matches
 # cli/go.mod and the release workflow exactly.
-COPY --from=builder /usr/local/go /usr/local/go
+COPY --from=go-runtime /usr/local/go /usr/local/go
 
 # Bun pinned to the version in gui/frontend/package.json (packageManager).
 ENV BUN_INSTALL=/usr/local/bun
@@ -171,13 +195,41 @@ RUN set -eux; \
 
 # Playwright + Chromium, including system libraries. Browsers live in a shared
 # path so every project can run browser E2E tests as the non-root user.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright
-RUN npm install -g playwright \
+# @playwright/mcp is installed alongside playwright so ACP chats/workflows can
+# drive headed Chromium (DISPLAY=:99); NODE_PATH exposes the global modules.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright \
+	NODE_PATH=/usr/lib/node_modules
+RUN npm install -g playwright @playwright/mcp \
 	&& mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" \
-	&& playwright install --with-deps chromium
+	&& node -e "require.resolve('playwright')" \
+	&& playwright-mcp --help >/dev/null \
+	&& playwright install --with-deps chromium \
+	&& rm -rf /var/lib/apt/lists/*
+
+# t3 (t3code) preinstalled with the official installer. T3CODE_HOME must be
+# preserved: /opt/fabrik/tools/bin/t3 launches
+# /opt/fabrik/t3/runtime/versions/<ver>/t3, so never delete /opt/fabrik/t3.
+RUN set -eux; \
+	mkdir -p /opt/fabrik/t3 /opt/fabrik/tools/bin; \
+	tmp="$(mktemp)"; \
+	if curl -fsSL https://t3.codes/install.sh -o "${tmp}" \
+		&& T3CODE_HOME=/opt/fabrik/t3 T3CODE_INSTALL_BIN_DIR=/opt/fabrik/tools/bin sh "${tmp}"; then \
+		rm -f "${tmp}"; \
+		chmod -R a+rX /opt/fabrik/t3 /opt/fabrik/tools; \
+		/opt/fabrik/tools/bin/t3 --version; \
+	elif [ "${ALLOW_PARTIAL_PROVIDERS}" = "1" ]; then \
+		rm -f "${tmp}"; \
+		echo "warning: t3 install failed; ALLOW_PARTIAL_PROVIDERS=1 so the build continues" >&2; \
+	else \
+		rm -f "${tmp}"; \
+		echo "error: t3 install failed (set ALLOW_PARTIAL_PROVIDERS=1 to build anyway)" >&2; \
+		exit 1; \
+	fi
 
 # Non-root runtime user and writable directories. Named volumes inherit these
 # owners on first use (fabrik-home, fabrik-workspace in compose.yml).
+# /opt/fabrik/t3 and /opt/fabrik/tools belong to fabrik so `t3 update` works as
+# uid 1000 (it writes into the T3CODE_HOME tree and its bin dir).
 RUN groupadd --gid 1000 fabrik \
 	&& useradd --uid 1000 --gid 1000 --create-home --home-dir /home/fabrik --shell /bin/bash fabrik \
 	&& mkdir -p \
@@ -185,16 +237,18 @@ RUN groupadd --gid 1000 fabrik \
 		/home/fabrik/.local/bin \
 		/home/fabrik/.config/io.w4y.fabrik \
 		/opt/fabrik/providers/bin \
-	&& chown -R fabrik:fabrik /workspace /home/fabrik /opt/fabrik/providers \
+	&& chown -R fabrik:fabrik /workspace /home/fabrik /opt/fabrik/providers /opt/fabrik/t3 /opt/fabrik/tools \
 	&& chmod -R a+rX /opt/fabrik/playwright
 
 # Provider installers run as fabrik; binaries are staged in
 # /opt/fabrik/providers/bin and seeded into ~/.local/bin at container start.
 ARG PROVIDERS_CACHE_BUST=
 COPY docker/sandbox/scripts/install-providers.sh /usr/local/bin/fabrik-install-providers
+# HOME is passed explicitly: `su` keeps /root otherwise, and the installers'
+# `--version` verification then fails with EACCES on /root.
 RUN echo "providers cache bust: ${PROVIDERS_CACHE_BUST:-none}" \
 	&& chmod 0755 /usr/local/bin/fabrik-install-providers \
-	&& su fabrik -s /bin/bash -c "ALLOW_PARTIAL_PROVIDERS=${ALLOW_PARTIAL_PROVIDERS} /usr/local/bin/fabrik-install-providers"
+	&& su fabrik -s /bin/bash -c "HOME=/home/fabrik ALLOW_PARTIAL_PROVIDERS=${ALLOW_PARTIAL_PROVIDERS} /usr/local/bin/fabrik-install-providers"
 
 # Fabrik binaries and the entrypoint.
 COPY --from=builder /out/fabrik-server /usr/local/bin/fabrik-server
@@ -202,17 +256,40 @@ COPY --from=builder /out/fabrik /usr/local/bin/fabrik
 COPY docker/sandbox/scripts/entrypoint.sh /usr/local/bin/fabrik-sandbox-entrypoint
 RUN chmod 0755 /usr/local/bin/fabrik-server /usr/local/bin/fabrik /usr/local/bin/fabrik-sandbox-entrypoint
 
+# Login shells source /etc/profile, which resets PATH on Debian bookworm and would
+# hide the Go, bun, provider and tool directories from every terminal tab
+# (TerminalService launches `/bin/bash -l`). This snippet restores the sandbox
+# PATH and the Playwright/Node module paths for those shells too.
+RUN cat > /etc/profile.d/fabrik-path.sh <<'EOF'
+# Fabrik sandbox toolchain. Keep in sync with the image PATH.
+case ":${PATH}:" in
+	*":/opt/fabrik/tools/bin:"*) ;;
+	*)
+		PATH="/home/fabrik/.local/bin:/home/fabrik/.bun/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:${PATH}"
+		export PATH
+		;;
+esac
+export PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright
+export NODE_PATH=/usr/lib/node_modules
+EOF
+RUN chmod 0644 /etc/profile.d/fabrik-path.sh
+
 ENV FABRIK_SANDBOX=1 \
 	FABRIK_SANDBOX_PROFILE=full \
 	FABRIK_FIRST_START_UPDATE_PROVIDERS=1 \
 	FABRIK_DATA_DIR=/home/fabrik/.config/io.w4y.fabrik \
 	PLAYWRIGHT_BROWSERS_PATH=/opt/fabrik/playwright \
+	NODE_PATH=/usr/lib/node_modules \
+	DISPLAY=:99 \
+	FABRIK_SANDBOX_DISPLAY=1 \
+	FABRIK_DISPLAY_RES=1440x900x24 \
+	FABRIK_SANDBOX_NOVNC=0 \
 	HOME=/home/fabrik \
 	XDG_CONFIG_HOME=/home/fabrik/.config \
 	XDG_DATA_HOME=/home/fabrik/.local/share \
 	XDG_STATE_HOME=/home/fabrik/.local/state \
 	XDG_CACHE_HOME=/home/fabrik/.cache \
-	PATH=/home/fabrik/.local/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
+	PATH=/home/fabrik/.local/bin:/home/fabrik/.bun/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
 
 USER fabrik
 WORKDIR /workspace

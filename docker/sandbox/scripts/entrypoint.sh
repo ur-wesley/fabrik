@@ -10,6 +10,13 @@ HOME_DIR="${HOME:-/home/fabrik}"
 PROVIDERS_BIN="${PROVIDERS_BIN:-/opt/fabrik/providers/bin}"
 LOCAL_BIN="${HOME_DIR}/.local/bin"
 
+# Nested Docker endpoint. compose.yml no longer forwards the host shell's
+# DOCKER_HOST (a rootless VPS would leak unix:///run/user/...): .env provides it
+# through env_file, and FABRIK_DOCKER_HOST is the documented fallback spelling.
+if [ -z "${DOCKER_HOST:-}" ] && [ -n "${FABRIK_DOCKER_HOST:-}" ]; then
+	export DOCKER_HOST="${FABRIK_DOCKER_HOST}"
+fi
+
 # Directories that may live on persistent volumes. mkdir -p is best-effort: a
 # volume created by an older image may be owned by another uid.
 ensure_dirs() {
@@ -34,13 +41,22 @@ ensure_dirs() {
 		"${HOME_DIR}/.gemini" \
 		"${HOME_DIR}/.config/gh" \
 		"${HOME_DIR}/.npm" \
-		"${HOME_DIR}/.bun"; do
+		"${HOME_DIR}/.bun" \
+		"${HOME_DIR}/.t3"; do
 		mkdir -p "${dir}" 2>/dev/null || true
 	done
 	if [ ! -d "${HOME_DIR}/.ssh" ]; then
 		mkdir -p "${HOME_DIR}/.ssh" 2>/dev/null || true
 		chmod 0700 "${HOME_DIR}/.ssh" 2>/dev/null || true
 	fi
+	# compose.persist.yml can hand us an empty host directory, which would leave
+	# every terminal without a shell environment: seed the skeleton files once
+	# (never clobbering an existing one).
+	for file in .bashrc .profile; do
+		if [ ! -e "${HOME_DIR}/${file}" ] && [ -f "/etc/skel/${file}" ]; then
+			cp -f "/etc/skel/${file}" "${HOME_DIR}/${file}" 2>/dev/null || true
+		fi
+	done
 }
 
 # Fail fast if persistent volumes or bind mounts are owned by root instead of uid 1000.
@@ -57,6 +73,23 @@ ensure_writable() {
 	done
 }
 
+# True when the user already owns a working (non-image) binary for BIN: an
+# upgrade installed inside the persistent volume must win over the image copy.
+user_owns_bin() {
+	for dir in \
+		"${HOME_DIR}/.opencode/bin" \
+		"${HOME_DIR}/.cursor/bin" \
+		"${HOME_DIR}/.antigravity/bin" \
+		"${HOME_DIR}/.bun/bin" \
+		"${LOCAL_BIN}"; do
+		candidate="${dir}/$1"
+		if [ -f "${candidate}" ] && [ ! -L "${candidate}" ] && [ -x "${candidate}" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Seed provider binaries as symlinks only when missing, so startup is instant, the
 # persistent volume never duplicates the image's ~1 GB of binaries, and a binary the
 # user upgraded inside the volume is never overwritten by the image copy. Symlinks
@@ -67,16 +100,128 @@ seed_providers() {
 		src="${PROVIDERS_BIN}/${bin}"
 		dst="${LOCAL_BIN}/${bin}"
 		[ -x "${src}" ] || continue
-		if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
-			ln -s "${src}" "${dst}" 2>/dev/null || true
-		elif [ -f "${dst}" ] && [ ! -L "${dst}" ] && [ "${bin}" = "cursor-agent" ]; then
-			# Self-heal a volume seeded by an older image that copied only the
-			# cursor-agent wrapper without its node/index.js companions.
-			if ! "${dst}" --version >/dev/null 2>&1; then
+		# A copy seeded by an older image (the cursor-agent wrapper without its
+		# node/index.js companions) cannot run: repoint it at the image package.
+		if [ "${bin}" = "cursor-agent" ] && [ -f "${dst}" ] && [ ! -L "${dst}" ] &&
+			! "${dst}" --version >/dev/null 2>&1; then
+			ln -sf "${src}" "${dst}" 2>/dev/null || true
+			continue
+		fi
+		# A dangling symlink (the image rebuilt with a new provider path) needs
+		# repair, unless the user owns a real binary elsewhere in the volume.
+		if [ -L "${dst}" ] && [ ! -e "${dst}" ]; then
+			if user_owns_bin "${bin}"; then
+				rm -f "${dst}" 2>/dev/null || true
+			else
 				ln -sf "${src}" "${dst}" 2>/dev/null || true
 			fi
+			continue
+		fi
+		# Never re-link over an upgraded binary the user installed in the volume.
+		if user_owns_bin "${bin}"; then
+			continue
+		fi
+		if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+			ln -s "${src}" "${dst}" 2>/dev/null || true
 		fi
 	done
+}
+
+# Seed the t3 CLI as a symlink only when missing, so a user-run `t3 update`
+# inside the persistent volume is never overwritten by the image copy.
+seed_tools() {
+	tools_bin="/opt/fabrik/tools/bin"
+	src="${tools_bin}/t3"
+	dst="${LOCAL_BIN}/t3"
+	[ -x "${src}" ] || return 0
+	if [ -L "${dst}" ] && [ ! -e "${dst}" ]; then
+		# Dangling link after an image change: relink, but keep a real user t3.
+		ln -sf "${src}" "${dst}" 2>/dev/null || true
+		return 0
+	fi
+	if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+		ln -s "${src}" "${dst}" 2>/dev/null || true
+	fi
+}
+
+# Best-effort git credentials for the GitHub CLI: without this, private HTTPS
+# clones and `git push` fail inside the sandbox even with GH_TOKEN set.
+configure_git_auth() {
+	if [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+		return 0
+	fi
+	command -v gh >/dev/null 2>&1 || return 0
+	if git config --global --get credential.https://github.com.helper >/dev/null 2>&1; then
+		return 0
+	fi
+	gh auth setup-git >/dev/null 2>&1 || true
+}
+
+# Seed the Playwright MCP server config for Cursor/ACP discovery. Fabrik's
+# connectors.DiscoverMCP reads ~/.cursor/mcp.json, so every ACP chat/workflow
+# in the sandbox automatically discovers Playwright MCP. Never overwrite an
+# existing user file.
+seed_playwright_mcp() {
+	mcp_file="${HOME_DIR}/.cursor/mcp.json"
+	if [ -e "${mcp_file}" ] || [ -L "${mcp_file}" ]; then
+		return 0
+	fi
+	mkdir -p "${HOME_DIR}/.cursor" 2>/dev/null || true
+	cat > "${mcp_file}" 2>/dev/null <<'EOF' || true
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "playwright-mcp",
+      "args": ["--browser=chromium", "--no-sandbox"]
+    }
+  }
+}
+EOF
+}
+
+# Start a headless X display (Xvfb :99) for headed Chromium, plus opt-in
+# loopback-only live browser viewing via x11vnc + noVNC/websockify.
+# noVNC listens strictly on 127.0.0.1:6080, so only authenticated /v1/tunnel
+# clients can view it; nothing is exposed to the tailnet or the public.
+start_display() {
+	if [ "${FABRIK_SANDBOX_DISPLAY:-1}" != "1" ]; then
+		# No Xvfb: drop the image's DISPLAY=:99 so headless Playwright and the
+		# agent CLIs do not dial a display that does not exist.
+		unset DISPLAY
+		return 0
+	fi
+	command -v Xvfb >/dev/null 2>&1 || return 0
+	# A live X99 socket with a running Xvfb means a display is already up; reuse it.
+	# On `docker restart` the socket file can survive while no Xvfb runs, so also
+	# require a live Xvfb process before reusing.
+	if [ -S /tmp/.X11-unix/X99 ] && pgrep -x Xvfb >/dev/null 2>&1; then
+		DISPLAY=":99"
+		export DISPLAY
+	else
+		# Drop stale lock/socket left behind by a crashed Xvfb or a container restart.
+		rm -f /tmp/.X99-lock 2>/dev/null || true
+		if [ -S /tmp/.X11-unix/X99 ] && ! pgrep -x Xvfb >/dev/null 2>&1; then
+			rm -f /tmp/.X11-unix/X99 2>/dev/null || true
+		fi
+		if [ ! -S /tmp/.X11-unix/X99 ]; then
+			Xvfb :99 -screen 0 "${FABRIK_DISPLAY_RES:-1440x900x24}" -nolisten tcp >/dev/null 2>&1 &
+		fi
+		DISPLAY=":99"
+		export DISPLAY
+		# Wait briefly (up to ~3s) for the X socket to appear.
+		waited=0
+		while [ ! -S /tmp/.X11-unix/X99 ] && [ "${waited}" -lt 3 ]; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+	fi
+	# Opt-in live viewing. Both daemons bind loopback-only.
+	if [ "${FABRIK_SANDBOX_NOVNC:-0}" = "1" ]; then
+		command -v x11vnc >/dev/null 2>&1 || return 0
+		command -v websockify >/dev/null 2>&1 || return 0
+		pgrep -x x11vnc >/dev/null 2>&1 || x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet >/dev/null 2>&1 &
+		pgrep -f websockify >/dev/null 2>&1 || websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 &
+	fi
 }
 
 # True when an IPv4 address in 100.64.0.0/10 (Tailscale's CGNAT range) is
@@ -118,6 +263,10 @@ wait_for_tailscale() {
 ensure_dirs
 ensure_writable
 seed_providers
+seed_tools
+seed_playwright_mcp
+configure_git_auth
+start_display
 wait_for_tailscale
 
 addr="${FABRIK_SERVER_ADDR:-auto}"

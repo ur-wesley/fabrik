@@ -37,6 +37,12 @@ find_bin() {
 	find "${home}" -type f -name "${name}" -perm -u+x 2>/dev/null | head -n 1
 }
 
+print_log_tail() {
+	# Keep build failures diagnosable: installers explain themselves on stderr.
+	[ -s "$1" ] || return 0
+	tail -n 5 "$1" | sed 's/^/         /' >&2 || true
+}
+
 run_installer() {
 	# run_installer NAME URL BIN
 	name="$1"
@@ -45,10 +51,14 @@ run_installer() {
 	home="${PROVIDERS_ROOT}/home/${name}"
 	total=$((total + 1))
 	mkdir -p "${home}" "${PROVIDERS_BIN}"
+	log="$(mktemp)"
 
 	printf '%-12s ' "${name}"
+	# set -o pipefail belongs to the inner shell that runs the pipe: without it
+	# `curl ... | bash` reports bash's exit status, so a failed download "succeeds"
+	# with exit 0 and the build only fails later without a reason.
 	if HOME="${home}" PATH="${home}/.local/bin:${home}/.opencode/bin:${home}/.bun/bin:/usr/local/bin:/usr/bin:/bin" \
-		bash -c "curl -fsSL '${url}' | bash" >/dev/null 2>&1; then
+		bash -c "set -o pipefail; curl -fsSL '${url}' | bash" >"${log}" 2>&1; then
 		found="$(find_bin "${bin}" "${home}")"
 		if [ -n "${found}" ]; then
 			real="$(realpath "${found}")"
@@ -68,12 +78,15 @@ run_installer() {
 				chmod 0755 "${PROVIDERS_BIN}/${bin}"
 				printf 'ok       %s (binary)\n' "${PROVIDERS_BIN}/${bin}"
 			fi
+			rm -f "${log}"
 			return 0
 		fi
 		printf 'failed   installer succeeded but %s was not found under %s\n' "${bin}" "${home}"
 	else
 		printf 'failed   installer exited non-zero: %s\n' "${url}"
 	fi
+	print_log_tail "${log}"
+	rm -f "${log}"
 	failures=$((failures + 1))
 	return 1
 }

@@ -43,7 +43,19 @@ check_docker() {
 }
 
 main() {
-	MODE="${FABRIK_SANDBOX_MODE:-tailscale}"
+	REQUESTED_MODE="${FABRIK_SANDBOX_MODE:-}"
+	INSTALL_DIR="${FABRIK_SANDBOX_DIR:-$HOME/.fabrik-sandbox}"
+	ENV_FILE="${INSTALL_DIR}/.env"
+
+	# A re-run must keep the mode recorded by the previous install (hostnet stays
+	# hostnet) unless the caller passes FABRIK_SANDBOX_MODE explicitly.
+	MODE="${REQUESTED_MODE:-tailscale}"
+	if [ -z "${REQUESTED_MODE}" ] && [ -f "${ENV_FILE}" ]; then
+		SAVED_MODE="$(sed -n 's/^FABRIK_SANDBOX_MODE=//p' "${ENV_FILE}" | tail -n 1 | tr -d '\r')"
+		if [ -n "${SAVED_MODE}" ]; then
+			MODE="${SAVED_MODE}"
+		fi
+	fi
 	case "${MODE}" in
 		tailscale | hostnet) ;;
 		*) fail "FABRIK_SANDBOX_MODE must be 'tailscale' or 'hostnet', got '${MODE}'" ;;
@@ -51,8 +63,6 @@ main() {
 
 	check_docker
 
-	INSTALL_DIR="${FABRIK_SANDBOX_DIR:-$HOME/.fabrik-sandbox}"
-	ENV_FILE="${INSTALL_DIR}/.env"
 	DIND="${FABRIK_SANDBOX_DIND:-0}"
 	DIND_FLAG=""
 	if [ "${DIND}" = "1" ]; then
@@ -67,6 +77,7 @@ main() {
 	echo "Downloading compose files into ${INSTALL_DIR}"
 	fetch "${BASE_URL}/compose.yml" "${INSTALL_DIR}/compose.yml" || fail "download failed: ${BASE_URL}/compose.yml"
 	fetch "${BASE_URL}/compose.hostnet.yml" "${INSTALL_DIR}/compose.hostnet.yml" || fail "download failed: ${BASE_URL}/compose.hostnet.yml"
+	fetch "${BASE_URL}/compose.persist.yml" "${INSTALL_DIR}/compose.persist.yml" || fail "download failed: ${BASE_URL}/compose.persist.yml"
 	fetch "${BASE_URL}/.env.example" "${INSTALL_DIR}/.env.example" || fail "download failed: ${BASE_URL}/.env.example"
 
 	if [ -f "${ENV_FILE}" ]; then
@@ -77,14 +88,23 @@ main() {
 			echo "FABRIK_SANDBOX_NAME=${FABRIK_SANDBOX_NAME:-fabrik-vps}"
 			echo "FABRIK_SANDBOX_MODE=${MODE}"
 			echo "FABRIK_SANDBOX_DIND=${DIND}"
+			echo "FABRIK_SANDBOX_TAG=${FABRIK_SANDBOX_TAG:-latest}"
 			echo "FABRIK_MEM_LIMIT=${FABRIK_MEM_LIMIT:-8g}"
 			echo "FABRIK_CPUS=${FABRIK_CPUS:-4}"
+			echo "FABRIK_SHM_SIZE=${FABRIK_SHM_SIZE:-1gb}"
+			echo "FABRIK_SANDBOX_DISPLAY=${FABRIK_SANDBOX_DISPLAY:-1}"
+			echo "FABRIK_DISPLAY_RES=${FABRIK_DISPLAY_RES:-1440x900x24}"
+			echo "FABRIK_SANDBOX_NOVNC=${FABRIK_SANDBOX_NOVNC:-0}"
+			echo "FABRIK_FIRST_START_UPDATE_PROVIDERS=${FABRIK_FIRST_START_UPDATE_PROVIDERS:-1}"
+			echo "FABRIK_PERSIST_DIR=${FABRIK_PERSIST_DIR:-/var/lib/fabrik-sandbox}"
 			echo "FABRIK_SERVER_ADDR=${FABRIK_SERVER_ADDR:-auto}"
 			echo "FABRIK_SERVER_ADVERTISE_ADDR=${FABRIK_SERVER_ADVERTISE_ADDR:-}"
+			# DOCKER_HOST in .env reaches the container through `env_file`, so the
+			# host shell's own DOCKER_HOST is never inherited.
 			if [ -n "${FABRIK_DOCKER_HOST:-}" ]; then
-				echo "FABRIK_DOCKER_HOST=${FABRIK_DOCKER_HOST}"
+				echo "DOCKER_HOST=${FABRIK_DOCKER_HOST}"
 			elif [ -n "${DIND_FLAG}" ]; then
-				echo "FABRIK_DOCKER_HOST=tcp://dind:2375"
+				echo "DOCKER_HOST=tcp://dind:2375"
 			fi
 		} >"${ENV_FILE}"
 		chmod 600 "${ENV_FILE}"
@@ -123,7 +143,9 @@ main() {
 	echo "Waiting for fabrik-server"
 	waited=0
 	while [ "${waited}" -lt 30 ]; do
-		if compose exec -T fabrik-sandbox fabrik-server status >/dev/null 2>&1; then
+		# `status` exits 0 even while the engine is "not running", so match the
+		# engine line instead of trusting the exit code.
+		if compose exec -T fabrik-sandbox fabrik-server status 2>/dev/null | grep -q 'Engine: *running'; then
 			break
 		fi
 		sleep 1
@@ -137,8 +159,9 @@ main() {
 
 Next steps:
   cd ${INSTALL_DIR}
-  1. Log in to the agent providers:
-       ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server providers login
+  1. Log in to the agent providers, one command per provider
+     (claude, opencode, cursor, antigravity):
+       ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server providers login claude
   2. Check provider status:
        ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server providers status
   3. Create a full-access pair link and open it in the Fabrik GUI:
