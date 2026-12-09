@@ -1,0 +1,102 @@
+// Package mcpdaemon is the client and control half of the shared, loopback-only
+// Fabrik MCP daemon: the on-disk discovery record, the health probe, the
+// lifecycle calls (ensure/stop), scoped session registration, and the stdio
+// proxy an agent host uses while it speaks stdio.
+//
+// The HTTP server itself lives in the mcpdaemon/server subpackage, so this
+// package stays importable from anywhere in the tree — Canvas ACP runtimes, IDE
+// config registration, and the GUI façade all link it without pulling the tool
+// server in.
+//
+// The daemon is a singleton per discovery path: an O_EXCL sidecar lock plus an
+// atomically written <fabrik dir>/mcp-daemon.json record identify the live
+// owner, a bearer token gates every endpoint, and an older daemon (by semver or
+// issue-schema capability) is replaced instead of being refused.
+package mcpdaemon
+
+import (
+	"errors"
+	"time"
+)
+
+// ErrAlreadyRunning means a live, compatible daemon already owns the discovery
+// path and the caller did not ask to replace it.
+var ErrAlreadyRunning = errors.New("fabrik: mcp daemon already running")
+
+const (
+	// DefaultBindAddr binds an ephemeral loopback port.
+	DefaultBindAddr = "127.0.0.1:0"
+	// InfoFileName is the discovery file written inside the Fabrik directory.
+	InfoFileName = "mcp-daemon.json"
+
+	// InfoPathEnv overrides the discovery path (used for isolated daemons and
+	// inherited by a spawned `fabrik mcp serve` child).
+	InfoPathEnv = "FABRIK_MCP_DAEMON_JSON"
+
+	// HealthPath answers the token-gated liveness probe.
+	HealthPath = "/health"
+	// SessionsPath mints and drops scoped sessions.
+	SessionsPath = "/internal/sessions"
+	// ShutdownPath stops the daemon.
+	ShutdownPath = "/internal/shutdown"
+	// MCPPath serves Streamable HTTP.
+	MCPPath = "/mcp"
+	// SSEPath serves the legacy SSE stream; MessagePath is its POST endpoint.
+	SSEPath     = "/sse"
+	MessagePath = "/message"
+
+	// SessionQueryParam / SessionHeader select a registered scoped session.
+	SessionQueryParam = "session_token"
+	SessionHeader     = "X-Fabrik-Session-Token"
+	CwdHeader         = "X-Fabrik-Cwd"
+	ToolsHeader       = "X-Fabrik-Tools"
+	Trim2Header       = "X-Fabrik-Trim2"
+	TokenHeader       = "X-Fabrik-MCP-Token"
+
+	SessionIDHeader = "Mcp-Session-Id"
+
+	// MaxInternalBody caps JSON bodies on the internal control endpoints.
+	MaxInternalBody = 1 << 20
+
+	// ProbeTimeout bounds discovery/health probes so a dead owner is detected
+	// quickly instead of hanging an agent host at start-up.
+	ProbeTimeout = 500 * time.Millisecond
+	// ShutdownWait bounds how long Stop waits for a daemon to go down.
+	ShutdownWait = 3 * time.Second
+	// StartupWait bounds how long EnsureRunning waits for a spawned daemon.
+	StartupWait = 5 * time.Second
+	// CloseGrace bounds the graceful drain before connections are dropped.
+	CloseGrace = 2 * time.Second
+)
+
+// DaemonInfo is the on-disk mcp-daemon.json discovery record.
+type DaemonInfo struct {
+	PID           int    `json:"pid"`
+	BaseURL       string `json:"base_url"`
+	URL           string `json:"url"`
+	SSEURL        string `json:"sse_url,omitempty"`
+	Token         string `json:"token"`
+	Version       string `json:"version"`
+	SchemaVersion int    `json:"schema_version,omitempty"`
+	StartedAt     string `json:"started_at"`
+}
+
+// EnsureOptions configures EnsureRunning.
+type EnsureOptions struct {
+	// InfoPath is the discovery file path; empty means the Fabrik default.
+	InfoPath string
+	// BinPath is the fabrik binary to spawn; empty means os.Executable().
+	BinPath string
+	// BindAddr is forwarded to the spawned `fabrik mcp serve`.
+	BindAddr string
+}
+
+// SessionRegisterResponse answers POST /internal/sessions.
+type SessionRegisterResponse struct {
+	SessionToken string `json:"session_token"`
+	MCPURL       string `json:"mcp_url"`
+	SSEURL       string `json:"sse_url"`
+	// ExpiresAt is empty: a scoped session lives until it is deleted or the
+	// daemon stops.
+	ExpiresAt string `json:"expires_at"`
+}

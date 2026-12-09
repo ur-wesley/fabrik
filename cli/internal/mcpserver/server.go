@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"os"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -24,11 +23,22 @@ const serverInstructions = `1. mem_current_project then mem_context (cwd project
 6. Fabrik itself (Quick Reach, settings, docs, cross-project issues/memory): call fabrik_api, ` +
 	`then fabrik_exec with a short JS script against fabrik.*.`
 
+// NewServer builds the standalone stdio server: every handler resolves the
+// repository and FABRIK_* policy from the process environment, exactly like a
+// single-session fabrik process.
 func NewServer() *mcp.Server {
+	return NewServerWithConfig(SessionConfigFromEnv())
+}
+
+// NewServerWithConfig builds one MCP server whose handlers resolve the working
+// directory and FABRIK_* policy from cfg (injected into every tool call's
+// context) instead of the process globals. Several servers built with
+// different configs can run concurrently in one process.
+func NewServerWithConfig(cfg SessionConfig) *mcp.Server {
 	impl := &mcp.Implementation{Name: "fabrik", Version: version.Get()}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: serverInstructions})
-	registerTools(srv, EnabledToolNames())
-	registerWikiResources(srv)
+	registerToolsWithConfig(srv, enabledToolNamesForConfig(cfg), cfg)
+	registerWikiResourcesWithConfig(srv, cfg)
 	return srv
 }
 
@@ -40,24 +50,7 @@ func Run(ctx context.Context) error {
 }
 
 func EnabledToolNames() []string {
-	raw := strings.TrimSpace(os.Getenv("FABRIK_MCP_TOOLS"))
-	if raw == "" {
-		return append([]string(nil), defaultTools...)
-	}
-	if strings.EqualFold(raw, "all") {
-		return allTools()
-	}
-	var out []string
-	for _, part := range strings.Split(raw, ",") {
-		name := strings.TrimSpace(part)
-		if name == "" {
-			continue
-		}
-		if knownTools[name] {
-			out = append(out, name)
-		}
-	}
-	return out
+	return ParseToolsSpec(os.Getenv("FABRIK_MCP_TOOLS"))
 }
 
 func allTools() []string {

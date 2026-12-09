@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -56,7 +55,7 @@ func handleSyncImport(ctx context.Context, _ *mcp.CallToolRequest,
 func syncRepoRootFor(ctx context.Context, projectPath string) (string, error) {
 	start := projectPath
 	if start == "" {
-		wd, err := os.Getwd()
+		wd, err := sessionCwd(ctx)
 		if err != nil {
 			return "", err
 		}

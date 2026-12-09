@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -18,7 +17,8 @@ import (
 // actionable error when the host is offline or the token is missing — it never
 // fakes success or spawns an uncoordinated second scheduler.
 func callHostThread(ctx context.Context, endpoint string, payload map[string]any) (map[string]any, error) {
-	token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	cfg := sessionConfigOrEnv(ctx)
+	token := strings.TrimSpace(cfg.HostToken)
 	if token == "" {
 		return nil, hostOfflineError("FABRIK_HOST_TOKEN is not set")
 	}
@@ -35,17 +35,17 @@ func callHostThread(ctx context.Context, endpoint string, payload map[string]any
 		payload = map[string]any{}
 	}
 	if _, ok := payload["board_id"]; !ok {
-		if bid := strings.TrimSpace(os.Getenv("FABRIK_BOARD_ID")); bid != "" {
+		if bid := strings.TrimSpace(cfg.BoardID); bid != "" {
 			payload["board_id"] = bid
 		}
 	}
 	if _, ok := payload["session_id"]; !ok {
-		if sid := strings.TrimSpace(os.Getenv("FABRIK_SESSION_ID")); sid != "" {
+		if sid := strings.TrimSpace(cfg.SessionID); sid != "" {
 			payload["session_id"] = sid
 		}
 	}
 	if _, ok := payload["turn_id"]; !ok {
-		if tid := strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")); tid != "" {
+		if tid := strings.TrimSpace(cfg.TurnID); tid != "" {
 			payload["turn_id"] = tid
 		}
 	}

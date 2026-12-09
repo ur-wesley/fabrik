@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,14 +105,14 @@ type flowRunsOut struct {
 	Steps []canvasstore.WorkflowStepRun `json:"steps,omitempty"`
 }
 
-func resolveFlowRepo(projectPath *string) string {
+func resolveFlowRepo(ctx context.Context, projectPath *string) string {
 	start := strings.TrimSpace(strVal(projectPath))
 	if start == "" {
-		if wd, err := os.Getwd(); err == nil {
+		if wd, err := sessionCwd(ctx); err == nil {
 			start = wd
 		}
 	}
-	if root, ok := store.RepoRoot(start); ok {
+	if root, ok := store.RepoRootContext(ctx, start); ok {
 		return root
 	}
 	return start
@@ -148,10 +147,10 @@ func decodeFlowDefinitionInput(def map[string]any, rawJSON, rawYAML *string) (fl
 	return flowcatalog.PresetDefinition{}, errors.New("definition, definition_json, or definition_yaml is required")
 }
 
-func handleFlowCatalog(_ context.Context,
+func handleFlowCatalog(ctx context.Context,
 	_ *mcp.CallToolRequest, in flowCatalogIn) (*mcp.CallToolResult, flowcatalog.CatalogResponse, error) {
 	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	cat, err := flowcatalog.Discover(resolveFlowRepo(in.ProjectPath))
+	cat, err := flowcatalog.Discover(resolveFlowRepo(ctx, in.ProjectPath))
 	if err != nil {
 		return nil, flowcatalog.CatalogResponse{}, err
 	}
@@ -165,7 +164,7 @@ func handleFlowList(ctx context.Context,
 	}
 	if in.Sync != nil && *in.Sync {
 		//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
-		repo := resolveFlowRepo(in.ProjectPath)
+		repo := resolveFlowRepo(ctx, in.ProjectPath)
 		if repo != "" {
 			if _, err := canvasstore.SyncRepoWorkflows(ctx, repo, strVal(in.ProjectID)); err != nil {
 				return nil, flowListOut{}, err
@@ -224,7 +223,7 @@ func handleFlowSave(ctx context.Context,
 		scope = canvasstore.WorkflowScopeRepo
 	}
 	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	repo := resolveFlowRepo(in.ProjectPath)
+	repo := resolveFlowRepo(ctx, in.ProjectPath)
 	saved, err := canvasstore.SaveWorkflow(ctx, canvasstore.WorkflowSaveInput{
 		ProjectID:   strVal(in.ProjectID),
 		Slug:        def.Slug,
@@ -266,7 +265,7 @@ func handleFlowSync(ctx context.Context,
 		_ = serr // Best-effort preset seeding; continue with stored workflows.
 	}
 	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	repo := resolveFlowRepo(in.ProjectPath)
+	repo := resolveFlowRepo(ctx, in.ProjectPath)
 	if repo == "" {
 		return nil, flowListOut{}, errors.New("repo path required to sync .fabrik/flows/*.yaml")
 	}
@@ -296,7 +295,7 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 		return nil, flowRunOut{}, fmt.Errorf("invalid workflow %q: %s", w.Slug, rep.Errors[0].Message)
 	}
 	//nolint:contextcheck // resolveFlowRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	repo := resolveFlowRepo(in.ProjectPath)
+	repo := resolveFlowRepo(ctx, in.ProjectPath)
 	issueID := strings.TrimSpace(strVal(in.IssueID))
 	dryRun := in.DryRun != nil && *in.DryRun
 

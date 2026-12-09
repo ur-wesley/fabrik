@@ -214,6 +214,16 @@ func ListenJSONPath() (string, error) {
 	return filepath.Join(dir, "listen.json"), nil
 }
 
+// MCPDaemonJSONPath returns <AppData>/io.w4y.fabrik/mcp-daemon.json or
+// FABRIK_MEMORY_DIR/mcp-daemon.json for shared MCP daemon discovery.
+func MCPDaemonJSONPath() (string, error) {
+	dir, err := FabrikDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "mcp-daemon.json"), nil
+}
+
 // PluginsDir returns <AppData>/io.w4y.fabrik/plugins or FABRIK_MEMORY_DIR/plugins.
 func PluginsDir() (string, error) {
 	dir, err := FabrikDir()

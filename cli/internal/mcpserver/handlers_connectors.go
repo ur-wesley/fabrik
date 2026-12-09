@@ -72,11 +72,15 @@ type mcpCallToolOut struct {
 	IsError           bool                    `json:"is_error"`
 }
 
-func resolveConnectorRepo(repoPath *string) string {
+func resolveConnectorRepo(ctx context.Context, repoPath *string) string {
 	if repoPath != nil && strings.TrimSpace(*repoPath) != "" {
-		return connectors.FabrikRepoRoot(strings.TrimSpace(*repoPath))
+		return connectors.FabrikRepoRootContext(ctx, strings.TrimSpace(*repoPath))
 	}
-	return connectors.FabrikRepoRoot("")
+	cwd, err := sessionCwd(ctx)
+	if err != nil {
+		return connectors.FabrikRepoRootContext(ctx, "")
+	}
+	return connectors.FabrikRepoRootContext(ctx, cwd)
 }
 
 // matchesServerQuery reports whether a discovered server matches a query substring.
@@ -85,10 +89,10 @@ func matchesServerQuery(s connectors.DiscoveredServer, query string) bool {
 		strings.Contains(strings.ToLower(s.Source), query)
 }
 
-func handleMCPDiscover(_ context.Context,
+func handleMCPDiscover(ctx context.Context,
 	_ *mcp.CallToolRequest, in mcpDiscoverIn) (*mcp.CallToolResult, mcpDiscoverOut, error) {
 	//nolint:contextcheck // connectors.DiscoverMCP shells out to git via store.RepoRoot; no context API exists upstream.
-	servers, err := connectors.DiscoverMCP(resolveConnectorRepo(in.RepoPath))
+	servers, err := connectors.DiscoverMCP(resolveConnectorRepo(ctx, in.RepoPath))
 	if err != nil {
 		return nil, mcpDiscoverOut{}, err
 	}
@@ -119,7 +123,7 @@ func handleMCPDiscover(_ context.Context,
 func handleMCPListTools(ctx context.Context,
 	_ *mcp.CallToolRequest, in mcpListToolsIn) (*mcp.CallToolResult, mcpListToolsOut, error) {
 	//nolint:contextcheck // connectors.FindServer shells out to git via store.RepoRoot; no context API exists upstream.
-	srv, err := connectors.FindServer(resolveConnectorRepo(in.RepoPath), in.Server)
+	srv, err := connectors.FindServer(resolveConnectorRepo(ctx, in.RepoPath), in.Server)
 	if err != nil {
 		return nil, mcpListToolsOut{}, err
 	}
@@ -176,7 +180,7 @@ func handleMCPCallTool(ctx context.Context,
 		return nil, mcpCallToolOut{}, fmt.Errorf("fabrik: tool name is required")
 	}
 	//nolint:contextcheck // connectors.FindServer shells out to git via store.RepoRoot; no context API exists upstream.
-	srv, err := connectors.FindServer(resolveConnectorRepo(in.RepoPath), in.Server)
+	srv, err := connectors.FindServer(resolveConnectorRepo(ctx, in.RepoPath), in.Server)
 	if err != nil {
 		return nil, mcpCallToolOut{}, err
 	}

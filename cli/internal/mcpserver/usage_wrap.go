@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"os"
 	"strings"
 	"time"
 
@@ -13,10 +12,23 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/usage"
 )
 
+// wrapTool wraps one handler with the process environment as its session
+// config. Prefer wrapToolWithConfig for servers built from an explicit config.
 func wrapTool[T any, U any](name string,
 	h func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error),
 ) func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error) {
+	return wrapToolWithConfig(name, SessionConfigFromEnv(), h)
+}
+
+// wrapToolWithConfig injects cfg into every tool call's context, so each
+// handler (and the trimming/usage layers below it) resolves the working
+// directory, trim mode and FABRIK_* policy from the session instead of the
+// process globals.
+func wrapToolWithConfig[T any, U any](name string, cfg SessionConfig,
+	h func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error),
+) func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in T) (*mcp.CallToolResult, U, error) {
+		ctx = WithSessionConfig(ctx, cfg)
 		start := time.Now()
 		res, out, err := h(ctx, req, in)
 		isErr := err != nil
@@ -24,9 +36,9 @@ func wrapTool[T any, U any](name string,
 			isErr = true
 		}
 		if err == nil && res != nil && !isErr {
-			maybeTrimMCPResult(name, res)
+			maybeTrimMCPResult(ctx, name, res)
 		}
-		if wd, werr := os.Getwd(); werr == nil {
+		if wd, werr := sessionCwd(ctx); werr == nil {
 			if rerr := usage.RecordMCPTool(ctx, name, time.Since(start), isErr, wd, actorFrom(req)); rerr != nil {
 				_ = rerr // Best-effort usage telemetry; tool results are unaffected.
 			}
@@ -35,8 +47,8 @@ func wrapTool[T any, U any](name string,
 	}
 }
 
-func maybeTrimMCPResult(toolName string, res *mcp.CallToolResult) {
-	mode := strings.TrimSpace(os.Getenv("FABRIK_TRIM2_MODE"))
+func maybeTrimMCPResult(ctx context.Context, toolName string, res *mcp.CallToolResult) {
+	mode := strings.TrimSpace(sessionConfigOrEnv(ctx).Trim2Mode)
 	if mode == "" || strings.EqualFold(mode, "off") {
 		return
 	}
@@ -56,7 +68,7 @@ func maybeTrimMCPResult(toolName string, res *mcp.CallToolResult) {
 	}
 }
 
-func addTool[T any, U any](s *mcp.Server, name, desc string,
+func addTool[T any, U any](s *mcp.Server, cfg SessionConfig, name, desc string,
 	h func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error)) {
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc}, wrapTool(name, h))
+	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc}, wrapToolWithConfig(name, cfg, h))
 }

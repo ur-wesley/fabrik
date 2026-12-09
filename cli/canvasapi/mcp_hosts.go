@@ -8,13 +8,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
 	"github.com/ur-wesley/fabrik/cli/internal/dshpatch"
 	"github.com/ur-wesley/fabrik/cli/internal/mcpconfig"
+	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
 )
 
-// MCPHostRegistration reports whether the local `fabrik mcp` stdio server is
+// MCPHostRegistration reports whether the Fabrik MCP server — the local
+// `fabrik mcp` stdio server or the shared daemon's HTTP endpoint — is
 // registered in a supported IDE or agent harness configuration file.
 type MCPHostRegistration struct {
 	App        string `json:"app"`
@@ -57,9 +60,10 @@ func CanvasGetMCPHostStatus(repoPath string) ([]MCPHostRegistration, error) {
 	return out, nil
 }
 
-// CanvasRegisterFabrikMCP writes the `fabrik mcp` server configuration into
-// the selected IDE/harness config files via mcpconfig.Register and returns the
-// updated registration status list.
+// CanvasRegisterFabrikMCP writes the Fabrik MCP server configuration into the
+// selected IDE/harness config files and returns the updated registration status
+// list. When a shared loopback daemon is already running, the hosts that speak
+// remote MCP get its HTTP endpoint (ModeHTTP) instead of a local stdio server.
 func CanvasRegisterFabrikMCP(selectedApps []string, repoPath string) ([]MCPHostRegistration, error) {
 	if len(selectedApps) == 0 {
 		return nil, errors.New("select at least one IDE or harness to register")
@@ -75,10 +79,27 @@ func CanvasRegisterFabrikMCP(selectedApps []string, repoPath string) ([]MCPHostR
 	if slices.Contains(normalized, apps.OpenCode) && cleanRepo == "" {
 		return nil, errors.New("OpenCode registration requires an active repository path")
 	}
+	if info, ok := liveDaemonForRegistration(); ok {
+		if err := mcpconfig.RegisterWithMode(normalized, cleanRepo, mcpconfig.ModeHTTP, &info); err != nil {
+			return nil, err
+		}
+		return CanvasGetMCPHostStatus(cleanRepo)
+	}
 	if err := mcpconfig.Register(normalized, cleanRepo); err != nil {
 		return nil, err
 	}
 	return CanvasGetMCPHostStatus(cleanRepo)
+}
+
+// liveDaemonForRegistration reports the shared daemon when host registration may
+// credit it. Unit tests only see a daemon they isolated themselves through
+// FABRIK_MCP_DAEMON_JSON, so an unrelated daemon on the developer machine never
+// leaks into a test that expects the stdio transport.
+func liveDaemonForRegistration() (mcpdaemon.DaemonInfo, bool) {
+	if testing.Testing() && os.Getenv("FABRIK_MCP_DAEMON_JSON") == "" {
+		return mcpdaemon.DaemonInfo{}, false
+	}
+	return mcpdaemon.ReadInfo("")
 }
 
 func cleanOptionalRepoPath(repoPath string) string {
@@ -220,7 +241,9 @@ func extractMCPCommand(entry any) string {
 	}
 	switch cmd := obj["command"].(type) {
 	case string:
-		return strings.TrimSpace(cmd)
+		if trimmed := strings.TrimSpace(cmd); trimmed != "" {
+			return trimmed
+		}
 	case []any:
 		parts := make([]string, 0, len(cmd))
 		for _, item := range cmd {
@@ -228,10 +251,16 @@ func extractMCPCommand(entry any) string {
 				parts = append(parts, strings.TrimSpace(s))
 			}
 		}
-		return strings.Join(parts, " ")
-	default:
-		return ""
+		if joined := strings.Join(parts, " "); joined != "" {
+			return joined
+		}
 	}
+	// Remote entries (OpenCode `type: remote`, Cursor `url`) carry no command at
+	// all: their endpoint is what Settings must show instead of a blank row.
+	if endpoint, ok := obj["url"].(string); ok {
+		return strings.TrimSpace(endpoint)
+	}
+	return ""
 }
 
 func extractYAMLCommand(content string) string {

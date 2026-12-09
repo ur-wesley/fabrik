@@ -114,17 +114,17 @@ func handleSquadActivity(ctx context.Context, _ *mcp.CallToolRequest, in squadAc
 	return nil, map[string]any{"activities": acts, "count": len(acts)}, nil
 }
 
-func registerTeamTools(s *mcp.Server, enabled map[string]bool) {
+func registerTeamTools(s *mcp.Server, enabled map[string]bool, cfg SessionConfig) {
 	if toolEnabled(enabled, "agent_list") {
-		addTool(s, "agent_list", "List teammate agents", handleAgentList)
+		addTool(s, cfg, "agent_list", "List teammate agents", handleAgentList)
 	}
 	if toolEnabled(enabled, "squad_list") {
-		addTool(s, "squad_list", "List squads", handleSquadList)
+		addTool(s, cfg, "squad_list", "List squads", handleSquadList)
 	}
 	if toolEnabled(enabled, "squad_briefs") {
-		addTool(s, "squad_briefs", "Preview squad leader + member briefs", handleSquadBriefs)
+		addTool(s, cfg, "squad_briefs", "Preview squad leader + member briefs", handleSquadBriefs)
 	}
 	if toolEnabled(enabled, "squad_activity") {
-		addTool(s, "squad_activity", "List or record squad activity", handleSquadActivity)
+		addTool(s, cfg, "squad_activity", "List or record squad activity", handleSquadActivity)
 	}
 }

@@ -1,13 +1,19 @@
 package canvasapi
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
+	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
 )
 
 func setTestHome(t *testing.T, home string) {
@@ -79,4 +85,172 @@ func TestCanvasRegisterFabrikMCPValidation(t *testing.T) {
 	}
 	require.False(t, openCodeStatus.Registered)
 	require.Contains(t, openCodeStatus.Error, "repository")
+}
+
+// hostByApp indexes a status list by app name.
+func hostByApp(list []MCPHostRegistration) map[string]MCPHostRegistration {
+	out := make(map[string]MCPHostRegistration, len(list))
+	for _, host := range list {
+		out[host.App] = host
+	}
+	return out
+}
+
+// TestCanvasGetMCPHostStatusReportsRemoteEndpoints covers remote-mode entries:
+// OpenCode `type: remote` and Cursor `url` carry no command, so the status row
+// must surface the daemon endpoint instead of a blank line in Settings.
+func TestCanvasGetMCPHostStatusReportsRemoteEndpoints(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".cursor"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".cursor"), 0o755))
+	setTestHome(t, home)
+
+	openCodeURL := "http://127.0.0.1:4321/mcp?cwd=" + url.QueryEscape(repo)
+	writeJSONFile(t, filepath.Join(repo, "opencode.json"), map[string]any{
+		"mcp": map[string]any{
+			"fabrik": map[string]any{
+				"type":    "remote",
+				"url":     openCodeURL,
+				"headers": map[string]any{"Authorization": "Bearer daemon-token"},
+				"enabled": true,
+			},
+		},
+	})
+	cursorURL := "http://127.0.0.1:4321/mcp?cwd=" + url.QueryEscape(repo)
+	writeJSONFile(t, filepath.Join(home, ".cursor", "mcp.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"fabrik": map[string]any{
+				"url":     cursorURL,
+				"headers": map[string]any{"Authorization": "Bearer daemon-token"},
+			},
+		},
+	})
+
+	status, err := CanvasGetMCPHostStatus(repo)
+	require.NoError(t, err)
+	byApp := hostByApp(status)
+
+	openCode := byApp[apps.OpenCode]
+	require.True(t, openCode.Registered)
+	require.Equal(t, openCodeURL, openCode.Command)
+	require.True(t, strings.HasPrefix(openCode.Command, "http://127.0.0.1:"))
+
+	cursor := byApp[apps.Cursor]
+	require.True(t, cursor.Registered)
+	require.Equal(t, cursorURL, cursor.Command)
+	require.True(t, strings.HasPrefix(cursor.Command, "http://127.0.0.1:"))
+}
+
+// TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon proves registration
+// credits a running shared daemon: hosts that speak remote MCP get its endpoint.
+func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	setTestHome(t, home)
+
+	daemonSrv, infoPath := startTestMCPDaemon(t)
+	wantURL := daemonSrv.URL + mcpdaemon.MCPPath + "?cwd=" + url.QueryEscape(repo)
+
+	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor}, repo)
+	require.NoError(t, err)
+	byApp := hostByApp(status)
+
+	require.True(t, byApp[apps.OpenCode].Registered)
+	require.Equal(t, wantURL, byApp[apps.OpenCode].Command)
+	require.True(t, byApp[apps.Cursor].Registered)
+	require.Equal(t, wantURL, byApp[apps.Cursor].Command)
+
+	ocFabrik := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, "opencode.json")), "mcp")
+	require.Equal(t, "remote", ocFabrik["type"])
+	require.Equal(t, wantURL, ocFabrik["url"])
+	require.NotContains(t, ocFabrik, "command")
+
+	for _, path := range []string{filepath.Join(home, ".cursor", "mcp.json")} {
+		entry := requireMCPEntry(t, readJSONFile(t, path), "mcpServers")
+		require.Equal(t, wantURL, entry["url"], path)
+		require.NotContains(t, entry, "command", path)
+	}
+
+	require.FileExists(t, infoPath)
+}
+
+// TestCanvasRegisterFabrikMCPFallsBackToStdioWithoutDaemon keeps the local
+// transport when no daemon is running: registration never writes a dead URL.
+func TestCanvasRegisterFabrikMCPFallsBackToStdioWithoutDaemon(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	setTestHome(t, home)
+	// An isolated discovery path with no record: no daemon is running.
+	t.Setenv(mcpdaemon.InfoPathEnv, filepath.Join(t.TempDir(), mcpdaemon.InfoFileName))
+
+	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor}, repo)
+	require.NoError(t, err)
+	byApp := hostByApp(status)
+	require.True(t, byApp[apps.OpenCode].Registered)
+	require.NotEmpty(t, byApp[apps.OpenCode].Command)
+	require.True(t, byApp[apps.Cursor].Registered)
+	require.NotEmpty(t, byApp[apps.Cursor].Command)
+
+	ocFabrik := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, "opencode.json")), "mcp")
+	require.Equal(t, "local", ocFabrik["type"])
+	require.Contains(t, ocFabrik, "command")
+	require.NotContains(t, ocFabrik, "url")
+
+	entry := requireMCPEntry(t, readJSONFile(t, filepath.Join(home, ".cursor", "mcp.json")), "mcpServers")
+	require.Contains(t, entry, "command")
+	require.NotContains(t, entry, "url")
+}
+
+// startTestMCPDaemon publishes a discovery record for a stub daemon that answers
+// the health probe, and points FABRIK_MCP_DAEMON_JSON at it.
+func startTestMCPDaemon(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	infoPath := filepath.Join(t.TempDir(), mcpdaemon.InfoFileName)
+	require.NoError(t, mcpdaemon.WriteInfo(infoPath, mcpdaemon.DaemonInfo{
+		PID:     os.Getpid(),
+		BaseURL: srv.URL,
+		URL:     srv.URL + mcpdaemon.MCPPath,
+		SSEURL:  srv.URL + mcpdaemon.SSEPath,
+		Token:   "daemon-token",
+	}))
+	t.Setenv(mcpdaemon.InfoPathEnv, infoPath)
+	return srv, infoPath
+}
+
+// writeJSONFile writes one JSON document, creating parent directories.
+func writeJSONFile(t *testing.T, path string, doc map[string]any) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(raw, '\n'), 0o600))
+}
+
+// readJSONFile decodes one JSON object written by a host registration.
+func readJSONFile(t *testing.T, path string) map[string]any {
+	t.Helper()
+	//nolint:gosec // G304: test-owned temp config path
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err, path)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc), path)
+	return doc
+}
+
+// requireMCPEntry returns the fabrik entry under rootKey.
+func requireMCPEntry(t *testing.T, doc map[string]any, rootKey string) map[string]any {
+	t.Helper()
+	servers, ok := doc[rootKey].(map[string]any)
+	require.True(t, ok, "expected %q to be an object", rootKey)
+	entry, ok := servers["fabrik"].(map[string]any)
+	require.True(t, ok, "expected a fabrik entry under %q", rootKey)
+	return entry
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -258,9 +257,9 @@ type CanvasQueueOut struct {
 	RunID  string                 `json:"run_id,omitempty"`
 }
 
-// isMCPAgent reports whether this process runs as a chat agent subprocess.
-func isMCPAgent() bool {
-	return strings.TrimSpace(os.Getenv("FABRIK_MCP_AGENT")) == "1"
+// isMCPAgent reports whether this session runs as a chat agent subprocess.
+func isMCPAgent(ctx context.Context) bool {
+	return sessionConfigOrEnv(ctx).IsMCPAgent
 }
 
 // hostOfflineError is the explicit, actionable error returned when a live host
@@ -279,7 +278,8 @@ func hostOfflineError(detail string) error {
 // hostipc, authenticating with FABRIK_HOST_TOKEN and identifying the session
 // via FABRIK_SESSION_ID / FABRIK_TURN_ID / FABRIK_BOARD_ID.
 func hostQueueDispatch(ctx context.Context, action string, payload map[string]any) (map[string]any, error) {
-	token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	cfg := sessionConfigOrEnv(ctx)
+	token := strings.TrimSpace(cfg.HostToken)
 	if token == "" {
 		return nil, hostOfflineError("FABRIK_HOST_TOKEN is not set")
 	}
@@ -297,12 +297,12 @@ func hostQueueDispatch(ctx context.Context, action string, payload map[string]an
 	}
 	payload["action"] = action
 	if _, ok := payload["board_id"]; !ok {
-		if bid := strings.TrimSpace(os.Getenv("FABRIK_BOARD_ID")); bid != "" {
+		if bid := strings.TrimSpace(cfg.BoardID); bid != "" {
 			payload["board_id"] = bid
 		}
 	}
 	if _, ok := payload["turn_id"]; !ok {
-		if tid := strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")); tid != "" {
+		if tid := strings.TrimSpace(cfg.TurnID); tid != "" {
 			payload["turn_id"] = tid
 		}
 	}
@@ -369,12 +369,14 @@ func decodeHostQueueJob(decoded map[string]any) *canvasstore.QueueJob {
 // notifyHostChanges best-effort pings the live host so the GUI refreshes
 // within ~50ms of a direct SQLite canvas write. Never blocks the caller and
 // never fails the tool when no host is running.
-func notifyHostChanges(boardID string) {
+func notifyHostChanges(ctx context.Context, boardID string) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return
 	}
-	token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	// Capture the session token before the goroutine starts: ctx may be
+	// cancelled as soon as the handler returns.
+	token := strings.TrimSpace(sessionConfigOrEnv(ctx).HostToken)
 	if token == "" {
 		return
 	}
@@ -407,7 +409,7 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 	case "list":
 		return canvasQueueList(ctx, boardID, "list")
 	case "status":
-		if isMCPAgent() {
+		if isMCPAgent(ctx) {
 			decoded, err := hostQueueDispatch(ctx, "queue.status", map[string]any{"board_id": boardID})
 			if err != nil {
 				return CanvasQueueOut{}, err
@@ -427,7 +429,7 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 		}
 		return CanvasQueueOut{Action: "status", State: st, Jobs: jobs}, nil
 	case "enqueue":
-		if isMCPAgent() {
+		if isMCPAgent(ctx) {
 			decoded, err := hostQueueDispatch(ctx, "queue.enqueue", map[string]any{
 				"board_id": boardID, "thought_id": in.ThoughtID, "title": in.Title,
 				"provider": in.Provider, "model": in.Model,
@@ -439,7 +441,7 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 		}
 		return canvasQueueEnqueue(ctx, boardID, in)
 	case "enqueue_subtree":
-		if isMCPAgent() {
+		if isMCPAgent(ctx) {
 			decoded, err := hostQueueDispatch(ctx, "queue.enqueue_subtree", map[string]any{
 				"board_id": boardID, "thought_id": in.ThoughtID, "provider": in.Provider,
 				"model": in.Model, "isolation": in.Isolation, "agent": in.Agent,
@@ -452,7 +454,7 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 		}
 		return canvasQueueEnqueueSubtree(ctx, boardID, in)
 	case "start", "process", "pause", "resume", "cancel", "retry":
-		if isMCPAgent() {
+		if isMCPAgent(ctx) {
 			hostAction := "queue." + action
 			if action == "process" {
 				hostAction = "queue.start"
@@ -564,8 +566,8 @@ func canvasQueueEnqueueSubtree(ctx context.Context, boardID string, in canvasQue
 	res, err := canvasapi.SchedulerEnqueueSubtreeBuild(boardID, canvasapi.SubtreeBuildInput{
 		ThoughtID: thoughtID, Provider: strings.TrimSpace(in.Provider),
 		Model: strings.TrimSpace(in.Model), Isolation: strings.TrimSpace(in.Isolation),
-		OriginSessionID: strings.TrimSpace(os.Getenv("FABRIK_SESSION_ID")),
-		OriginTurnID:    strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")),
+		OriginSessionID: strings.TrimSpace(sessionConfigOrEnv(ctx).SessionID),
+		OriginTurnID:    strings.TrimSpace(sessionConfigOrEnv(ctx).TurnID),
 	})
 	if err != nil {
 		return CanvasQueueOut{}, err

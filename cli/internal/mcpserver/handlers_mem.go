@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -116,7 +115,7 @@ func actorFrom(req *mcp.CallToolRequest) string {
 
 func handleMemContext(ctx context.Context, req *mcp.CallToolRequest,
 	in memContextIn) (*mcp.CallToolResult, memory.ContextResult, error) {
-	wd, err := os.Getwd()
+	wd, err := sessionCwd(ctx)
 	if err != nil {
 		return nil, memory.ContextResult{}, err
 	}
@@ -157,7 +156,7 @@ func handleMemSearch(ctx context.Context,
 
 func handleMemSave(ctx context.Context,
 	_ *mcp.CallToolRequest, in memSaveIn) (*mcp.CallToolResult, memory.Observation, error) {
-	wd, err := os.Getwd()
+	wd, err := sessionCwd(ctx)
 	if err != nil {
 		return nil, memory.Observation{}, err
 	}
@@ -175,7 +174,7 @@ func handleMemSave(ctx context.Context,
 
 func handleMemSessionSummary(ctx context.Context, req *mcp.CallToolRequest,
 	in memSessionSummaryIn) (*mcp.CallToolResult, memory.Session, error) {
-	wd, err := os.Getwd()
+	wd, err := sessionCwd(ctx)
 	if err != nil {
 		return nil, memory.Session{}, err
 	}
@@ -239,9 +238,9 @@ func handleMemSessionEnd(ctx context.Context, req *mcp.CallToolRequest,
 	return nil, s, nil
 }
 
-func handleMemCurrentProject(_ context.Context,
+func handleMemCurrentProject(ctx context.Context,
 	_ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, currentProjectOut, error) {
-	wd, werr := os.Getwd()
+	wd, werr := sessionCwd(ctx)
 	if werr != nil {
 		return nil, currentProjectOut{}, werr
 	}
@@ -299,7 +298,7 @@ func handleMemTimeline(ctx context.Context,
 
 func handleMemSavePrompt(ctx context.Context,
 	_ *mcp.CallToolRequest, in memSavePromptIn) (*mcp.CallToolResult, memory.Observation, error) {
-	wd, err := os.Getwd()
+	wd, err := sessionCwd(ctx)
 	if err != nil {
 		return nil, memory.Observation{}, err
 	}

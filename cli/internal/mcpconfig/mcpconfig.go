@@ -12,6 +12,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
 	"github.com/ur-wesley/fabrik/cli/internal/dshpatch"
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
+	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
 )
 
 // Lookups are package-level so tests can stub them.
@@ -116,51 +117,42 @@ func isPlainRune(r rune) bool {
 	}
 }
 
-func fabrikEntry() map[string]any {
-	return map[string]any{
-		"command": commandPath(),
-		"args":    []any{"mcp"},
-	}
-}
-
-// fabrikOpenCodeEntry is the OpenCode mcp.fabrik shape per
-// https://opencode.ai/docs/mcp-servers/ (local server: type local,
-// command array, enabled flag). Cursor/Pi/Antigravity/Gemini CLI keep the
-// mcpServers shape (command string + args) via fabrikEntry. DeepSeek Harness
-// uses its own Cordis patch row (deepSeekMCPEntry).
-func fabrikOpenCodeEntry() map[string]any {
-	return map[string]any{
-		"type":    "local",
-		"command": []any{commandPath(), "mcp"},
-		"enabled": true,
-	}
-}
-
+// Register writes the Fabrik MCP server into the selected host configs as a
+// local stdio server: the transport that needs no daemon and no credentials.
 func Register(selected []string, repoRoot string) error {
+	return RegisterWithMode(selected, repoRoot, ModeStdio, nil)
+}
+
+// RegisterWithMode writes the Fabrik MCP server into the selected host configs
+// using mode. ModeHTTP also needs daemon to be a running shared daemon; hosts
+// that cannot speak remote MCP still get `--connect`, which reaches the same
+// daemon and falls back to an in-process server when it cannot.
+func RegisterWithMode(selected []string, repoRoot string, mode RegisterMode, daemon *mcpdaemon.DaemonInfo) error {
+	spec := registerSpec{mode: mode, daemon: daemon}
 	for _, app := range selected {
 		switch app {
 		case apps.Cursor:
-			if err := registerCursor(repoRoot); err != nil {
+			if err := registerCursor(repoRoot, spec); err != nil {
 				return err
 			}
 		case apps.OpenCode:
-			if err := registerOpenCode(repoRoot); err != nil {
+			if err := registerOpenCode(repoRoot, spec); err != nil {
 				return err
 			}
 		case apps.Pi:
-			if err := registerPi(); err != nil {
+			if err := registerPi(repoRoot, spec); err != nil {
 				return err
 			}
 		case apps.Antigravity:
-			if err := registerAntigravity(); err != nil {
+			if err := registerAntigravity(repoRoot, spec); err != nil {
 				return err
 			}
 		case apps.Gemini:
-			if err := registerGemini(); err != nil {
+			if err := registerGemini(repoRoot, spec); err != nil {
 				return err
 			}
 		case apps.DeepSeek:
-			if err := registerDeepSeek(repoRoot); err != nil {
+			if err := registerDeepSeek(repoRoot, spec); err != nil {
 				return err
 			}
 		}
@@ -168,21 +160,23 @@ func Register(selected []string, repoRoot string) error {
 	return nil
 }
 
-func registerCursor(repoRoot string) error {
+func registerCursor(repoRoot string, spec registerSpec) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	if err := patchCursorMCP(filepath.Join(home, ".cursor", "mcp.json")); err != nil {
+	entry := spec.cursorEntry(repoRoot)
+	if err := patchMCPJSON(filepath.Join(home, ".cursor", "mcp.json"), entry); err != nil {
 		return err
 	}
 	if repoRoot != "" {
-		return patchCursorMCP(filepath.Join(repoRoot, ".cursor", "mcp.json"))
+		return patchMCPJSON(filepath.Join(repoRoot, ".cursor", "mcp.json"), entry)
 	}
 	return nil
 }
 
-func patchCursorMCP(path string) error {
+// patchMCPJSON writes one server entry into a host's mcpServers map.
+func patchMCPJSON(path string, entry map[string]any) error {
 	root, err := readJSONObject(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -196,12 +190,12 @@ func patchCursorMCP(path string) error {
 		servers = map[string]any{}
 	}
 	removeLegacyMCP(servers)
-	servers["fabrik"] = fabrikEntry()
+	servers["fabrik"] = entry
 	root["mcpServers"] = servers
 	return writeJSON(path, root)
 }
 
-func registerOpenCode(repoRoot string) error {
+func registerOpenCode(repoRoot string, spec registerSpec) error {
 	path := filepath.Join(repoRoot, "opencode.json")
 	root, err := readJSONObject(path)
 	if err != nil {
@@ -216,17 +210,17 @@ func registerOpenCode(repoRoot string) error {
 		mcp = map[string]any{}
 	}
 	removeLegacyMCP(mcp)
-	mcp["fabrik"] = fabrikOpenCodeEntry()
+	mcp["fabrik"] = spec.openCodeEntry(repoRoot)
 	root["mcp"] = mcp
 	return writeJSON(path, root)
 }
 
-func registerPi() error {
+func registerPi(repoRoot string, spec registerSpec) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	return patchCursorMCP(PiMCPConfigPath(home))
+	return patchMCPJSON(PiMCPConfigPath(home), spec.stdioEntry())
 }
 
 // PiMCPConfigPath is where Pi reads global MCP servers (same as registerPi).
@@ -234,20 +228,20 @@ func PiMCPConfigPath(home string) string {
 	return filepath.Join(home, ".pi", "agent", "mcp.json")
 }
 
-func registerAntigravity() error {
+func registerAntigravity(repoRoot string, spec registerSpec) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	return patchCursorMCP(filepath.Join(home, ".gemini", "antigravity", "mcp.json"))
+	return patchMCPJSON(filepath.Join(home, ".gemini", "antigravity", "mcp.json"), spec.stdioEntry())
 }
 
-func registerGemini() error {
+func registerGemini(repoRoot string, spec registerSpec) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	return patchCursorMCP(filepath.Join(home, ".gemini", "settings.json"))
+	return patchMCPJSON(filepath.Join(home, ".gemini", "settings.json"), spec.stdioEntry())
 }
 
 // deepSeekMCPBlock is the managed Cordis patch that mounts dsh-mcp-client
@@ -256,13 +250,18 @@ func registerGemini() error {
 // The row must sit inside an "- insert:" list; a bare "- id: mcp-fabrik"
 // entry only targets an existing row and is skipped with a warning.
 func deepSeekMCPBlock(repoRoot string) string {
+	return deepSeekMCPBlockWithSpec(repoRoot, stdioSpec())
+}
+
+// deepSeekMCPBlockWithSpec renders the managed Cordis row for spec's transport.
+func deepSeekMCPBlockWithSpec(repoRoot string, spec registerSpec) string {
 	row := `    - id: mcp-fabrik
       name: '@deepseek-ai/dsh-mcp-client'
       config:
         serverName: fabrik
         transport: stdio
         command: ` + yamlScalar(commandPath()) + `
-        args: ['mcp']`
+        args: ` + spec.yamlArgs()
 	if repoRoot != "" {
 		row += "\n        cwd: '" + strings.ReplaceAll(repoRoot, "'", "''") + "'"
 	}
@@ -271,7 +270,7 @@ func deepSeekMCPBlock(repoRoot string) string {
 
 // registerDeepSeek patches every installed DSH profile. A missing profiles
 // directory means DeepSeek Harness is not installed; that is not an error.
-func registerDeepSeek(repoRoot string) error {
+func registerDeepSeek(repoRoot string, spec registerSpec) error {
 	home, err := dshpatch.Home()
 	if err != nil {
 		return err
@@ -281,7 +280,7 @@ func registerDeepSeek(repoRoot string) error {
 		return err
 	}
 	for _, dir := range profiles {
-		if err := patchDeepSeekProfile(filepath.Join(dir, "cordis.patch.yml"), repoRoot); err != nil {
+		if err := patchDeepSeekProfileWithSpec(filepath.Join(dir, "cordis.patch.yml"), repoRoot, spec); err != nil {
 			return err
 		}
 	}
@@ -293,6 +292,10 @@ func registerDeepSeek(repoRoot string) error {
 // managed block, so another repo updates cwd instead of duplicating the row.
 // Legacy bare override rows are removed because the Loader skips them.
 func patchDeepSeekProfile(path, repoRoot string) error {
+	return patchDeepSeekProfileWithSpec(path, repoRoot, stdioSpec())
+}
+
+func patchDeepSeekProfileWithSpec(path, repoRoot string, spec registerSpec) error {
 	cleanPath := filepath.Clean(path)
 	//nolint:gosec // G304: profile patch path from our own DSH resolution
 	data, err := os.ReadFile(cleanPath)
@@ -300,7 +303,7 @@ func patchDeepSeekProfile(path, repoRoot string) error {
 		return err
 	}
 	content := stripLegacyMCPOverride(string(data))
-	updated := dshpatch.Upsert(content, dshpatch.MCPKey, deepSeekMCPBlock(repoRoot))
+	updated := dshpatch.Upsert(content, dshpatch.MCPKey, deepSeekMCPBlockWithSpec(repoRoot, spec))
 	if updated == string(data) {
 		return nil
 	}

@@ -104,7 +104,7 @@ func CanvasDecide(ctx context.Context, in canvasDecideIn) (CanvasDecideOut, erro
 			return CanvasDecideOut{}, err
 		}
 		d := res.Decision
-		notifyHostChanges(th.BoardID)
+		notifyHostChanges(ctx, th.BoardID)
 		return CanvasDecideOut{
 			Classification: classification, Decision: &d,
 			Totals: res.Totals, WinnerBranchID: res.WinnerBranchID,
@@ -122,7 +122,7 @@ func CanvasDecide(ctx context.Context, in canvasDecideIn) (CanvasDecideOut, erro
 			return CanvasDecideOut{}, err
 		}
 		d := res.Decision
-		notifyHostChanges(th.BoardID)
+		notifyHostChanges(ctx, th.BoardID)
 		return CanvasDecideOut{Classification: classification, Decision: &d, Totals: res.Totals, Commit: &res}, nil
 	}
 	out := CanvasDecideOut{Classification: classification}
@@ -189,7 +189,7 @@ func CanvasPromote(ctx context.Context, in canvasPromoteIn) (canvaspromote.Promo
 		return canvaspromote.PromoteResult{}, err
 	}
 	if !spec.DryRun {
-		notifyHostChanges(boardID)
+		notifyHostChanges(ctx, boardID)
 	}
 	return out, nil
 }

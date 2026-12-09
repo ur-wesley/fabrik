@@ -127,6 +127,7 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 	if !skipBackgroundHostRuntime() {
 		watcher.Start(ctx)
 		startWakeupTicker(ctx, hub)
+		startMCPDaemonBestEffort(ctx, runner)
 	}
 
 	// Worktree release hook (E8): closing PTY sessions inside a worktree path
@@ -238,6 +239,37 @@ func startHostIPC(
 	return srv
 }
 
+// mcpDaemonEnsureTimeout bounds the startup handshake with the shared MCP
+// daemon, so a hung or missing binary can never delay the GUI window.
+const mcpDaemonEnsureTimeout = 6 * time.Second
+
+// ensureMCPDaemon is the startup daemon handshake, swappable in tests so a unit
+// test never spawns a real detached daemon.
+//
+//nolint:gochecknoglobals // test seam for the startup daemon handshake
+var ensureMCPDaemon = canvasapi.EnsureMCPDaemon
+
+// startMCPDaemonBestEffort makes sure the detached shared MCP daemon that
+// OpenCode, Cursor, Antigravity, Gemini and mcporter connect to is running and
+// current. It is asynchronous and bounded on purpose: startup never waits for
+// it, and a failure only logs, because every host still falls back to its own
+// stdio server. The daemon outlives the GUI by design (see shutdown).
+func startMCPDaemonBestEffort(ctx context.Context, runner *clirunner.Runner) {
+	if runner == nil || skipBackgroundHostRuntime() {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		daemonCtx, cancel := context.WithTimeout(ctx, mcpDaemonEnsureTimeout)
+		defer cancel()
+		if _, err := ensureMCPDaemon(daemonCtx, runner.ResolveBin("")); err != nil {
+			log.Printf("debug: mcp: ensure shared daemon: %v", err)
+		}
+	}()
+}
+
 // startWakeupTicker fires due time-based issue wakeups in the background and
 // fans out issue-wakeup-fired events (each carrying top-level repo_path).
 func startWakeupTicker(ctx context.Context, hub *events.Hub) {
@@ -292,6 +324,10 @@ func (c *coreServices) remoteServiceMap(terminalEnabled bool) map[string]any {
 }
 
 // shutdown closes the host control plane and change watcher before PTY terminals.
+// It deliberately leaves the detached shared MCP daemon running: OpenCode,
+// Cursor, Antigravity, Gemini and mcporter keep their MCP connection when the
+// GUI closes, and the next GUI start reuses that daemon (upgrading it in place
+// when the binary is newer).
 func (c *coreServices) shutdown() {
 	if c.host != nil {
 		_ = c.host.Close()

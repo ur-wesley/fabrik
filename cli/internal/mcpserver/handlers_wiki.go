@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -46,22 +45,23 @@ type wikiAskIn struct {
 	Question    string  `json:"question"`
 }
 
-func resolveWikiRepo(projectPath string) (string, error) {
+func resolveWikiRepo(ctx context.Context, projectPath string) (string, error) {
 	pp := strings.TrimSpace(projectPath)
 	if pp == "" {
-		cwd, err := os.Getwd()
+		cwd, err := sessionCwd(ctx)
 		if err != nil {
 			return "", err
 		}
 		pp = cwd
 	}
+	//nolint:contextcheck // wiki.ResolveRepo shells out to git via store.RepoRoot; no context API exists upstream.
 	return wiki.ResolveRepo(pp)
 }
 
 func handleWikiStatus(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiPathIn) (*mcp.CallToolResult, wiki.StatusResult, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.StatusResult{}, err
 	}
@@ -72,7 +72,7 @@ func handleWikiStatus(ctx context.Context,
 func handleWikiList(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiPathIn) (*mcp.CallToolResult, wiki.Manifest, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.Manifest{}, err
 	}
@@ -83,7 +83,7 @@ func handleWikiList(ctx context.Context,
 func handleWikiRead(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiReadIn) (*mcp.CallToolResult, wiki.PageContent, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.PageContent{}, err
 	}
@@ -94,7 +94,7 @@ func handleWikiRead(ctx context.Context,
 func handleWikiSearch(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiSearchIn) (*mcp.CallToolResult, wiki.SearchResult, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.SearchResult{}, err
 	}
@@ -105,7 +105,7 @@ func handleWikiSearch(ctx context.Context,
 func handleWikiBuild(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiBuildIn) (*mcp.CallToolResult, wiki.BuildResult, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.BuildResult{}, err
 	}
@@ -128,7 +128,7 @@ func handleWikiBuild(ctx context.Context,
 func handleWikiAsk(ctx context.Context,
 	_ *mcp.CallToolRequest, in wikiAskIn) (*mcp.CallToolResult, wiki.AskResult, error) {
 	//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-	root, err := resolveWikiRepo(strVal(in.ProjectPath))
+	root, err := resolveWikiRepo(ctx, strVal(in.ProjectPath))
 	if err != nil {
 		return nil, wiki.AskResult{}, err
 	}
@@ -136,7 +136,15 @@ func handleWikiAsk(ctx context.Context,
 	return nil, res, err
 }
 
+// registerWikiResources registers the wiki resources using the process
+// environment as the session config.
 func registerWikiResources(s *mcp.Server) {
+	registerWikiResourcesWithConfig(s, SessionConfigFromEnv())
+}
+
+// registerWikiResourcesWithConfig registers the wiki resources, resolving the
+// repository from cfg for every read.
+func registerWikiResourcesWithConfig(s *mcp.Server, cfg SessionConfig) {
 	s.AddResource(&mcp.Resource{
 		URI:         "fabrik://wiki/index",
 		Name:        "Fabrik Wiki llms.txt",
@@ -144,7 +152,7 @@ func registerWikiResources(s *mcp.Server) {
 		MIMEType:    "text/markdown",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-		root, err := resolveWikiRepo("")
+		root, err := resolveWikiRepo(WithSessionConfig(ctx, cfg), "")
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +176,7 @@ func registerWikiResources(s *mcp.Server) {
 		MIMEType:    "application/json",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-		root, err := resolveWikiRepo("")
+		root, err := resolveWikiRepo(WithSessionConfig(ctx, cfg), "")
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +209,7 @@ func registerWikiResources(s *mcp.Server) {
 			return nil, fmt.Errorf("missing wiki slug in URI %q", req.Params.URI)
 		}
 		//nolint:contextcheck // resolveWikiRepo shells out to git via store.RepoRoot; no context API exists upstream.
-		root, err := resolveWikiRepo("")
+		root, err := resolveWikiRepo(WithSessionConfig(ctx, cfg), "")
 		if err != nil {
 			return nil, err
 		}

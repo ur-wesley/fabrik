@@ -16,7 +16,7 @@ import (
 func openIssueStore(ctx context.Context, projectPath string) (*issuestore.Store, error) {
 	start := projectPath
 	if start == "" {
-		wd, err := os.Getwd()
+		wd, err := sessionCwd(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -39,19 +39,28 @@ func openIssueStore(ctx context.Context, projectPath string) (*issuestore.Store,
 // store read. Import failures must not block the MCP tool. Explicit
 // FABRIK_MEMORY_DIR overrides stay isolated from repo snapshots.
 func autoImportRepoBestEffort(ctx context.Context, root string) {
-	if os.Getenv("FABRIK_MEMORY_DIR") != "" {
+	if memoryDirOverride(ctx) {
 		return
 	}
 	//nolint:errcheck // best-effort auto-import; store reads stay available.
 	_, _ = export.ImportRepoIfChanged(ctx, root)
 }
 
+// memoryDirOverride reports whether an explicit memory directory override is in
+// effect, either for this session or for the process.
+func memoryDirOverride(ctx context.Context) bool {
+	if strings.TrimSpace(sessionConfigOrEnv(ctx).MemoryDir) != "" {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("FABRIK_MEMORY_DIR")) != ""
+}
+
 // afterMemoryWrite debounces a repo memory export when cwd is inside a repo.
 func afterMemoryWrite(ctx context.Context) {
-	if os.Getenv("FABRIK_MEMORY_DIR") != "" {
+	if memoryDirOverride(ctx) {
 		return
 	}
-	wd, err := os.Getwd()
+	wd, err := sessionCwd(ctx)
 	if err != nil {
 		return
 	}
@@ -76,7 +85,7 @@ func afterIssueWrite(ctx context.Context, st *issuestore.Store, issueID string, 
 func openGraphDB(ctx context.Context, projectPath string) (*graph.DB, error) {
 	start := projectPath
 	if start == "" {
-		wd, err := os.Getwd()
+		wd, err := sessionCwd(ctx)
 		if err != nil {
 			return nil, err
 		}
