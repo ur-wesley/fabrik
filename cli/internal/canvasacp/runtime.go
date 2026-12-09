@@ -28,6 +28,11 @@ const canvasRuntimeDirName = "canvas-runtime"
 // builds run only through the desktop app's scheduler.
 const FabrikMCPAgentEnv = "FABRIK_MCP_AGENT"
 
+// FabrikMCPAutoDaemonEnv opts a Canvas session into spawning the shared MCP
+// daemon when none is running. Without it an absent daemon simply keeps the
+// stdio server, so no Canvas session silently starts a background process.
+const FabrikMCPAutoDaemonEnv = "FABRIK_MCP_AUTO_DAEMON"
+
 // CanvasPrimaryAgents lists the dedicated non-code primary agents available in Canvas Chat.
 //
 //nolint:gochecknoglobals // agent allow-list, intentionally package-level and read-only.
@@ -413,6 +418,8 @@ func orderedFabrikMCPCandidates(repoPath string) []string {
 		exeDir := filepath.Dir(exe)
 		add(filepath.Join(exeDir, base))
 		add(filepath.Join(exeDir, "..", "cli", base))
+		// `wails3 dev` runs gui/bin/fabrik-gui.exe, two levels below the repo root.
+		add(filepath.Join(exeDir, "..", "..", "cli", base))
 	}
 	if wd, err := os.Getwd(); err == nil {
 		for i := 0; i < 5; i++ {
@@ -458,6 +465,14 @@ func fabrikMCPEntryWithEnabled(repoPath string, enabled bool) map[string]any {
 }
 
 func fabrikMCPEntryWithProfile(repoPath string, profile RuntimeProfile, enabled bool) map[string]any {
+	if session, ok := resolveCanvasMCPSession(repoPath, profile); ok {
+		return map[string]any{
+			"type":    "remote",
+			"url":     session.MCPURL,
+			"headers": map[string]string{"Authorization": "Bearer " + session.Token},
+			"enabled": enabled,
+		}
+	}
 	bin := resolveFabrikMCPBin(repoPath)
 	mcpEnv := map[string]string{"FABRIK_MCP_TOOLS": "all", FabrikMCPAgentEnv: "1"}
 	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
@@ -532,19 +547,13 @@ func isFabrikMCPEnabled(profile RuntimeProfile) bool {
 func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[string]any {
 	servers := map[string]any{}
 	if isFabrikMCPEnabled(profile) {
-		bin := resolveFabrikMCPBin(repoPath)
-		envMap := map[string]string{
-			"FABRIK_MCP_TOOLS": "all",
-			FabrikMCPAgentEnv:  "1",
-		}
-		if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
-			envMap["FABRIK_CANVAS_DIR"] = canvasDir
-		}
-		applyProfileMCPEnv(envMap, repoPath, profile)
-		servers["fabrik"] = map[string]any{
-			"command": bin,
-			"args":    []string{"mcp"},
-			"env":     envMap,
+		if session, ok := resolveCanvasMCPSession(repoPath, profile); ok {
+			servers["fabrik"] = map[string]any{
+				"url":     session.MCPURL,
+				"headers": map[string]string{"Authorization": "Bearer " + session.Token},
+			}
+		} else {
+			servers["fabrik"] = standardFabrikMCPServerEntry(repoPath, profile)
 		}
 	}
 	for _, srv := range profile.MCPServers {
@@ -564,6 +573,26 @@ func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[str
 		}
 	}
 	return servers
+}
+
+// standardFabrikMCPServerEntry is the Cursor/Claude/Pi/Gemini/Antigravity stdio
+// entry for the Fabrik server: a bare `fabrik mcp` command that reuses a live
+// daemon when one appears and serves stdio itself otherwise.
+func standardFabrikMCPServerEntry(repoPath string, profile RuntimeProfile) map[string]any {
+	bin := resolveFabrikMCPBin(repoPath)
+	envMap := map[string]string{
+		"FABRIK_MCP_TOOLS": "all",
+		FabrikMCPAgentEnv:  "1",
+	}
+	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
+		envMap["FABRIK_CANVAS_DIR"] = canvasDir
+	}
+	applyProfileMCPEnv(envMap, repoPath, profile)
+	return map[string]any{
+		"command": bin,
+		"args":    []string{"mcp"},
+		"env":     envMap,
+	}
 }
 
 // customMCPServerEntry converts one profile MCP server to its config entry,
@@ -644,6 +673,43 @@ func writeFileIfChanged(path string, data []byte, perm os.FileMode) error {
 	return os.WriteFile(path, data, perm)
 }
 
+// runtimeEnvFor is runtimeEnv plus the resolved fabrik CLI pin for repoPath, so
+// agent subprocesses and their MCP configs never fall back to a stale `fabrik`
+// earlier on PATH (which may have an older canvas schema than this build).
+func runtimeEnvFor(provider Provider, dir, repoPath string) []string {
+	return append(runtimeEnv(provider, dir), fabrikBinEnvOverrides(repoPath)...)
+}
+
+// fabrikBinEnvOverrides returns FABRIK_BIN and a PATH prefix for the fabrik CLI
+// resolved for repoPath, or nil when only a bare `fabrik` command is known.
+func fabrikBinEnvOverrides(repoPath string) []string {
+	bin := resolveFabrikMCPBin(repoPath)
+	if bin == "" || bin == "fabrik" || bin == "fabrik.exe" {
+		return nil
+	}
+	if !filepath.IsAbs(bin) && !strings.ContainsAny(bin, `/\`) {
+		return nil
+	}
+	abs, err := filepath.Abs(bin)
+	if err != nil {
+		return nil
+	}
+	out := []string{"FABRIK_BIN=" + abs}
+	binDir := filepath.Dir(abs)
+	path := os.Getenv("PATH")
+	first := path
+	if idx := strings.IndexByte(first, os.PathListSeparator); idx >= 0 {
+		first = first[:idx]
+	}
+	if strings.TrimSpace(first) != "" && filepath.Clean(first) == binDir {
+		return out
+	}
+	if strings.TrimSpace(path) == "" {
+		return append(out, "PATH="+binDir)
+	}
+	return append(out, "PATH="+binDir+string(os.PathListSeparator)+path)
+}
+
 func runtimeEnv(provider Provider, dir string) []string {
 	env := []string{"FABRIK_MCP_TOOLS=all", FabrikMCPAgentEnv + "=1"}
 	if canvasDir, err := store.CanvasDir(); err == nil {
@@ -697,7 +763,7 @@ func writeCursorCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 		if err != nil {
 			return err
 		}
-		readonly := spec.name != "queue-build" && spec.name != "queue-verify"
+		readonly := spec.name != "general" && spec.name != "queue-build" && spec.name != "queue-verify"
 		content := cursorCanvasAgentFile(spec.name, spec.desc, body, readonly)
 		if err := writeFileIfChanged(filepath.Join(agentsDir, spec.name+".md"), []byte(content), 0o644); err != nil {
 			return err

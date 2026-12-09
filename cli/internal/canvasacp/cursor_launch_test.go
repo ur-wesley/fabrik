@@ -3,6 +3,7 @@ package canvasacp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,4 +63,88 @@ func TestParseCursorVersionKeyHandlesSameDayBuildTimestamps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, newer, older)
 	assert.Greater(t, older, legacy)
+}
+
+func TestCursorAuthEnvBridgesGrokBuildToken(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	got := cursorAuthEnv([]string{"GROK_BUILD_AUTH_TOKEN=secret-123"})
+	require.Contains(t, got, "GROK_BUILD_AUTH_TOKEN=secret-123")
+	require.Contains(t, got, "CURSOR_AUTH_TOKEN=secret-123")
+}
+
+func TestCursorAuthEnvDoesNotOverrideExistingToken(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	got := cursorAuthEnv([]string{"GROK_BUILD_AUTH_TOKEN=secret-123", "CURSOR_AUTH_TOKEN=keep-me"})
+	require.Contains(t, got, "CURSOR_AUTH_TOKEN=keep-me")
+	count := 0
+	for _, e := range got {
+		if k, _, ok := strings.Cut(e, "="); ok && strings.EqualFold(k, "CURSOR_AUTH_TOKEN") {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count)
+}
+
+func TestCursorAuthEnvRespectsOsEnvironToken(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "os-token")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	got := cursorAuthEnv([]string{"GROK_BUILD_AUTH_TOKEN=secret-123"})
+	for _, e := range got {
+		if k, _, ok := strings.Cut(e, "="); ok && strings.EqualFold(k, "CURSOR_AUTH_TOKEN") {
+			t.Fatalf("must not append when os.Environ already has CURSOR_AUTH_TOKEN, got %v", got)
+		}
+	}
+}
+
+func TestCursorAuthEnvBridgesFromOsEnviron(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "os-grok-456")
+	got := cursorAuthEnv(nil)
+	require.Contains(t, got, "CURSOR_AUTH_TOKEN=os-grok-456")
+}
+
+func TestCursorAuthEnvNoTokenNoChange(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	got := cursorAuthEnv([]string{"FOO=bar"})
+	assert.Equal(t, []string{"FOO=bar"}, got)
+	assert.Nil(t, cursorAuthEnv(nil))
+}
+
+func TestCursorModelListArgsFiltersGlobalFlags(t *testing.T) {
+	extra := []string{
+		"--model", "foo",
+		"--sandbox", "disabled",
+		"--mode", "ask",
+		"--trust",
+		"--api-key", "k1",
+		"--auth-token=tok2",
+		"-e", "https://ep.example.com",
+		"--endpoint=https://ep2.example.com",
+		"-H", "X-A: 1",
+		"--header=X-B: 2",
+		"-k",
+		"--insecure",
+		"stray-positional",
+	}
+	got := cursorModelListArgs(extra, "models")
+	want := []string{
+		"--api-key", "k1",
+		"--auth-token=tok2",
+		"-e", "https://ep.example.com",
+		"--endpoint=https://ep2.example.com",
+		"-H", "X-A: 1",
+		"--header=X-B: 2",
+		"-k",
+		"--insecure",
+		"models",
+	}
+	assert.Equal(t, want, got)
+}
+
+func TestCursorModelListArgsEmpty(t *testing.T) {
+	assert.Equal(t, []string{"models"}, cursorModelListArgs(nil, "models"))
+	assert.Equal(t, []string{"--list-models"}, cursorModelListArgs([]string{"--model", "x"}, "--list-models"))
 }

@@ -67,6 +67,12 @@ func (a *CursorAdapter) binName() string {
 	return a.opts.binaryName("cursor-agent")
 }
 
+func (a *CursorAdapter) optionsSnapshot() AdapterOptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts
+}
+
 // ListModels enumerates models via `cursor-agent models`, falling back to
 // `--list-models`, and returns DefaultCursorModels when missing from PATH.
 func (a *CursorAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -81,9 +87,13 @@ func (a *CursorAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 }
 
 func (a *CursorAdapter) listModelsViaCLI(ctx context.Context, bin string) ([]ModelInfo, error) {
-	out, err := a.runner.Run(ctx, bin, "models")
+	opts := a.optionsSnapshot()
+	out, err := a.runModelListCommand(ctx, bin, opts, "models")
 	if err != nil {
-		out, err = a.runner.Run(ctx, bin, "--list-models")
+		if isCursorAuthError(err) {
+			return nil, fmt.Errorf("fabrik: cursor-agent models: %w", err)
+		}
+		out, err = a.runModelListCommand(ctx, bin, opts, "--list-models")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: cursor-agent models: %w", err)
@@ -93,6 +103,29 @@ func (a *CursorAdapter) listModelsViaCLI(ctx context.Context, bin string) ([]Mod
 		return nil, fmt.Errorf("fabrik: cursor-agent models: %w", err)
 	}
 	return finalizeCLIReasoning(models), nil
+}
+
+func (a *CursorAdapter) runModelListCommand(
+	ctx context.Context, bin string, opts AdapterOptions, subArgs ...string,
+) (string, error) {
+	execName, prefix := cursorStreamExec(a.runner, bin)
+	args := append(append([]string(nil), prefix...), cursorModelListArgs(opts.ExtraArgs, subArgs...)...)
+	mergedEnv := cursorStreamEnv(execName, cursorAuthEnv(opts.envSlice()))
+	if len(mergedEnv) > 0 {
+		if sr, ok := a.runner.(exec.EnvStreamer); ok {
+			return sr.RunStreamEnv(ctx, "", mergedEnv, execName, nil, args...)
+		}
+	}
+	return a.runner.Run(ctx, execName, args...)
+}
+
+func isCursorAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "authentication required") ||
+		strings.Contains(msg, "api key is invalid")
 }
 
 // StartSession records board/model/scope and mints a deterministic handle.
@@ -206,7 +239,7 @@ func (a *CursorAdapter) streamCursorRun(p cursorStreamParams) {
 	runArgs := append(append([]string(nil), p.optsCopy.ExtraArgs...), p.args...)
 	mergedEnv := append(append([]string(nil), p.env...), p.optsCopy.envSlice()...)
 	execName, prefix := cursorStreamExec(a.runner, a.binName())
-	mergedEnv = cursorStreamEnv(execName, mergedEnv)
+	mergedEnv = cursorStreamEnv(execName, cursorAuthEnv(mergedEnv))
 	err := parseACPStreamLive(streamExecRequest{
 		runner: a.runner, ctx: p.sendCtx, dir: p.ws, bin: execName,
 		env: mergedEnv, args: append(append([]string(nil), prefix...), runArgs...),
@@ -296,7 +329,7 @@ func (a *CursorAdapter) runtimeFor(
 		return "", "", nil, err
 	}
 	workspace = cursorWorkspaceDir(dir)
-	env = runtimeEnv(ProviderCursor, dir)
+	env = runtimeEnvFor(ProviderCursor, dir, h.RepoPath)
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
 	a.mu.Unlock()

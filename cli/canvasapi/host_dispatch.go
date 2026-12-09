@@ -118,7 +118,72 @@ func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
 			}
 			return http.StatusOK, map[string]any{"ok": true, "board_id": bid}
 		},
+		SubagentEvent: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			return handleHostSubagentEvent(sessionID, boardID, admin, body)
+		},
 	}
+}
+
+// hostSubagentEventRequest is the body of POST /v1/subagent/event: one child
+// subagent progress event plus the parent turn it belongs to.
+type hostSubagentEventRequest struct {
+	TurnID    string     `json:"turn_id"`
+	SessionID string     `json:"session_id"`
+	Event     PatchEvent `json:"event"`
+}
+
+// subagentEventKindAllowed reports whether a child subagent may inject this
+// event kind into the parent turn. Text and patch events stay provider-owned:
+// a child must never write the parent's reply or board.
+func subagentEventKindAllowed(kind string) bool {
+	switch kind {
+	case canvasacp.EventKindToolStart,
+		canvasacp.EventKindToolEnd,
+		canvasacp.EventKindThinking,
+		canvasacp.EventKindActivity,
+		canvasacp.EventKindError:
+		return true
+	default:
+		return false
+	}
+}
+
+// handleHostSubagentEvent serves POST /v1/subagent/event: it injects one child
+// subagent progress event into the caller session's active chat turn so a live
+// window sees nested subagent steps without waiting for the turn to end.
+func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte) (int, any) {
+	_ = boardID
+	var r hostSubagentEventRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &r); err != nil {
+			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid subagent event body: %w", err))
+		}
+	}
+	targetSID := strings.TrimSpace(sessionID)
+	if admin {
+		if sid := strings.TrimSpace(r.SessionID); sid != "" {
+			targetSID = sid
+		}
+	}
+	if targetSID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: session id is required"))
+	}
+	ev := r.Event
+	if !subagentEventKindAllowed(ev.Kind) {
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: subagent event kind %q is not allowed (want tool_start|tool_end|thinking|activity|error)", ev.Kind))
+	}
+	// A child step summary must not look like a parent turn summary: the usage
+	// accounting sums "finish" activities, so a child's finish would
+	// double-count the parent turn's tokens.
+	if ev.Kind == canvasacp.EventKindActivity && strings.EqualFold(strings.TrimSpace(ev.Status), "finish") {
+		ev.Status = "done"
+	}
+	if ev.Kind == canvasacp.EventKindError && strings.TrimSpace(ev.Tool) == "" {
+		ev.Tool = "subagent_run"
+	}
+	delivered := defaultActiveTurns.emitSynthetic(targetSID, strings.TrimSpace(r.TurnID), ev)
+	return http.StatusOK, map[string]any{"ok": true, "delivered": delivered}
 }
 
 // hostCaller resolves the authenticated caller: for admin tokens the board

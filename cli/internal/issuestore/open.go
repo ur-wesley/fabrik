@@ -81,6 +81,19 @@ func checkMetaSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// SupportedSchemaVersion returns the highest issues schema version this binary
+// reads and writes. It lets long-lived hosts (the shared MCP daemon) detect a
+// schema-capability upgrade that a semver comparison cannot see, e.g. two dev
+// rebuilds reporting the same version string. Returns 0 when the embedded
+// migration set cannot be inspected.
+func SupportedSchemaVersion() int {
+	max, err := sqlmigrate.MaxVersion("issues")
+	if err != nil {
+		return 0
+	}
+	return max
+}
+
 func parseInt(s string) (int, bool) {
 	var n int
 	for _, c := range s {

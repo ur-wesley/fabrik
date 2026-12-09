@@ -168,6 +168,11 @@ func CreateThreadWorktree(ctx context.Context, boardID, sessionID, branchSlug st
 	}
 	slug := sanitizeBranchSlug(branchSlug)
 	branch := "fabrik/chat-" + slug + "-" + shortSessionID(sessionID)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(branchSlug)), "build-") {
+		// Inline build threads use fabrik/build-<slug>-<short>; the caller
+		// already embedded the short id in the slug.
+		branch = "fabrik/" + slug
+	}
 	wtPath := filepath.Join(repo, ".fabrik", "worktrees", "chat-"+sessionID)
 	if _, statErr := os.Stat(wtPath); statErr == nil {
 		return nil, fmt.Errorf("fabrik: worktree already exists at %s", wtPath)

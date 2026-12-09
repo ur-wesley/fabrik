@@ -231,7 +231,7 @@ func RestorePaths(ctx context.Context, repo, sha string, paths []string) ([]stri
 }
 
 // removeRestoredPath deletes one added path from disk, refusing to recurse into a directory: an undo must never wipe a
-// tree it did not create.
+// tree it did not create. Empty ancestor directories strictly inside root are pruned best-effort.
 func removeRestoredPath(root, rel string) error {
 	full := filepath.Join(root, filepath.FromSlash(rel))
 	info, err := os.Lstat(full)
@@ -247,7 +247,28 @@ func removeRestoredPath(root, rel string) error {
 	if rerr := os.Remove(full); rerr != nil && !os.IsNotExist(rerr) {
 		return fmt.Errorf("fabrik: checkpoint remove %s: %w", rel, rerr)
 	}
+	pruneEmptyParents(root, filepath.Dir(full))
 	return nil
+}
+
+// pruneEmptyParents removes empty ancestor directories of dir strictly inside
+// root, stopping at root, at the first non-empty dir, or on any error.
+func pruneEmptyParents(root, dir string) {
+	cleanRoot := filepath.Clean(root)
+	for {
+		cleanDir := filepath.Clean(dir)
+		if cleanDir == cleanRoot {
+			return
+		}
+		rel, err := filepath.Rel(cleanRoot, cleanDir)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return
+		}
+		if rerr := os.Remove(cleanDir); rerr != nil {
+			return
+		}
+		dir = filepath.Dir(cleanDir)
+	}
 }
 
 // DropRefs deletes every ref under refPrefix. The prefix must be inside refs/

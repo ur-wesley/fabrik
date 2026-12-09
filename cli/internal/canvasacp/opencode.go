@@ -323,6 +323,27 @@ func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
 	if s := strings.TrimSpace(override.Agent); s != "" {
 		stored.Agent = override.Agent
 	}
+	if s := strings.TrimSpace(override.ParentProvider); s != "" {
+		stored.ParentProvider = override.ParentProvider
+	}
+	if s := strings.TrimSpace(override.ParentAgent); s != "" {
+		stored.ParentAgent = override.ParentAgent
+	}
+	if s := strings.TrimSpace(override.HostToken); s != "" {
+		stored.HostToken = override.HostToken
+	}
+	if s := strings.TrimSpace(override.HostSessionID); s != "" {
+		stored.HostSessionID = override.HostSessionID
+	}
+	if s := strings.TrimSpace(override.HostTurnID); s != "" {
+		stored.HostTurnID = override.HostTurnID
+	}
+	if s := strings.TrimSpace(override.HostBoardID); s != "" {
+		stored.HostBoardID = override.HostBoardID
+	}
+	if override.SubagentDepth > 0 {
+		stored.SubagentDepth = override.SubagentDepth
+	}
 	if s := strings.TrimSpace(override.AccessMode); s != "" {
 		stored.AccessMode = override.AccessMode
 	}
@@ -336,10 +357,23 @@ func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
 		stored.AllowedSubagents = append([]string(nil), override.AllowedSubagents...)
 		stored.HasAllowedSubagents = true
 	}
-	if s := strings.TrimSpace(override.FastModel); s != "" {
+	if override.HasFastModel {
+		// Explicit flag wins: an empty override clears the stored fast model.
+		stored.FastModel = strings.TrimSpace(override.FastModel)
+	} else if s := strings.TrimSpace(override.FastModel); s != "" {
 		stored.FastModel = s
 	}
-	if len(override.SubagentModels) > 0 {
+	if override.HasSubagentModels {
+		// Replace wholesale so keys deleted by the override do not linger.
+		if len(override.SubagentModels) == 0 {
+			stored.SubagentModels = nil
+		} else {
+			stored.SubagentModels = make(map[string]string, len(override.SubagentModels))
+			for k, v := range override.SubagentModels {
+				stored.SubagentModels[k] = v
+			}
+		}
+	} else if len(override.SubagentModels) > 0 {
 		if stored.SubagentModels == nil {
 			stored.SubagentModels = make(map[string]string, len(override.SubagentModels))
 		}

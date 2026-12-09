@@ -320,11 +320,11 @@ func getACPProviderUsageWithRunner(
 			continue
 		}
 		wg.Add(1)
-		go func(idx int, prov canvasacp.Provider, binary string) {
+		go func(idx int, prov canvasacp.Provider, binary string, pccfg canvasstore.ACPProviderConfig) {
 			defer wg.Done()
 			switch prov {
 			case canvasacp.ProviderCursor:
-				probeCursorUsage(ctx, runner, binary, &results[idx], includeQuota)
+				probeCursorUsageWithEnv(ctx, runner, binary, providerAuthEnvForProbe(runner, pccfg), pccfg.ExtraArgs, &results[idx], includeQuota)
 			case canvasacp.ProviderAntigravity:
 				agProbe = probeAntigravityUsageWithQuota(ctx, runner, binary, &results[idx], includeQuota)
 			case canvasacp.ProviderClaude:
@@ -336,7 +336,7 @@ func getACPProviderUsageWithRunner(
 			default:
 				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
 			}
-		}(i, p, effectiveBin)
+		}(i, p, effectiveBin, pc)
 	}
 
 	var quota []QuotaProvider

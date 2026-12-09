@@ -173,7 +173,7 @@ func (a *OpenCodeAdapter) Warmup(ctx context.Context, boardID, repoPath string) 
 	if err != nil {
 		return err
 	}
-	env := runtimeEnv(ProviderOpenCode, cfgDir)
+	env := runtimeEnvFor(ProviderOpenCode, cfgDir, repoPath)
 	workDir := cfgDir
 	if rp := strings.TrimSpace(repoPath); rp != "" {
 		workDir = rp
@@ -389,7 +389,7 @@ func (a *OpenCodeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (dir 
 	if err != nil {
 		return "", nil, err
 	}
-	env = runtimeEnv(ProviderOpenCode, dir)
+	env = runtimeEnvFor(ProviderOpenCode, dir, h.RepoPath)
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: key}
 	a.mu.Unlock()

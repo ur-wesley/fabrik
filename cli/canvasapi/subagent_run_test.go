@@ -6,6 +6,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/homeapi"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
@@ -255,4 +257,198 @@ func TestPrepareQueueExecutionHandleFallsBackToScratchDir(t *testing.T) {
 	want, err := homeapi.ScratchDir()
 	require.NoError(t, err)
 	assert.Equal(t, want, handle.RepoPath)
+}
+
+func TestSubagentEnvOverrideDrivesPolicy(t *testing.T) {
+	setupSubagentTest(t)
+	ctx := context.Background()
+
+	deep := WithSubagentEnv(ctx, SubagentEnvOverride{SubagentDepth: 2, HasSubagentDepth: true})
+	out, err := RunSubagent(deep, SubagentRunInput{Agent: "explore", Prompt: "hi"})
+	require.Error(t, err)
+	assert.Equal(t, "failed", out.Status)
+	assert.Contains(t, err.Error(), "subagent recursion depth limit reached")
+
+	allow := WithSubagentEnv(ctx, SubagentEnvOverride{
+		AllowedSubagents: []string{"explore"}, HasAllowedSubagents: true,
+	})
+	out, err = RunSubagent(allow, SubagentRunInput{Agent: "builder", Prompt: "hi"})
+	require.Error(t, err)
+	assert.Equal(t, "failed", out.Status)
+	assert.Contains(t, err.Error(), "not allowed")
+
+	readOnly := WithSubagentEnv(ctx, SubagentEnvOverride{AccessMode: "read-only"})
+	out, err = RunSubagent(readOnly, SubagentRunInput{Agent: "builder", Prompt: "hi"})
+	require.Error(t, err)
+	assert.Equal(t, "failed", out.Status)
+	assert.Contains(t, err.Error(), "requires write access")
+}
+
+func TestSubagentEnvOverrideWinsOverEnv(t *testing.T) {
+	setupSubagentTest(t)
+	ctx := context.Background()
+	repo := t.TempDir()
+
+	// The environment blocks recursion and allowlists only "builder"; the
+	// explicit session override clears both for this run.
+	t.Setenv("FABRIK_SUBAGENT_DEPTH", "2")
+	t.Setenv("FABRIK_ALLOWED_SUBAGENTS", "builder")
+	session := WithSubagentEnv(ctx, SubagentEnvOverride{
+		SubagentDepth: 0, HasSubagentDepth: true, HasAllowedSubagents: false,
+	})
+
+	out, err := RunSubagent(session, SubagentRunInput{Agent: "explore", Prompt: "scan", RepoPath: repo})
+	require.NoError(t, err)
+	assert.Equal(t, "done", out.Status)
+
+	// Without the override the environment still blocks the same run.
+	_, err = RunSubagent(ctx, SubagentRunInput{Agent: "explore", Prompt: "scan", RepoPath: repo})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "recursion depth limit reached")
+}
+
+func TestSubagentRunInputEnvWinsOverContext(t *testing.T) {
+	setupSubagentTest(t)
+
+	ctx := WithSubagentEnv(context.Background(), SubagentEnvOverride{
+		SubagentDepth: 0, HasSubagentDepth: true,
+	})
+	_, err := RunSubagent(ctx, SubagentRunInput{
+		Agent:  "explore",
+		Prompt: "hi",
+		Env:    &SubagentEnvOverride{SubagentDepth: 2, HasSubagentDepth: true},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "subagent recursion depth limit reached")
+}
+
+func TestResolveSubagentProviderModelFromEnvOverride(t *testing.T) {
+	setupSubagentTest(t)
+	ctx := context.Background()
+
+	// The session parent provider wins over the (empty) environment.
+	env := SubagentEnvOverride{ParentProvider: "antigravity"}
+	provider, _ := resolveSubagentProviderModelFor(ctx, env, true, "explore", "", "")
+	assert.Equal(t, "antigravity", provider)
+
+	// Session model maps are used instead of the environment one.
+	t.Setenv("FABRIK_SUBAGENT_MODELS", `{"builder":"opencode:big"}`)
+	env = SubagentEnvOverride{SubagentModels: map[string]string{"builder": "claude:sonnet"}}
+	provider, model := resolveSubagentProviderModelFor(ctx, env, true, "builder", "", "")
+	assert.Equal(t, "claude", provider)
+	assert.Equal(t, "sonnet", model)
+
+	// The same override carried by ctx behaves identically.
+	fromCtx := WithSubagentEnv(ctx, SubagentEnvOverride{ParentProvider: "cursor"})
+	provider, _ = resolveSubagentProviderModel(fromCtx, "explore", "", "")
+	assert.Equal(t, "cursor", provider)
+
+	// No override and an empty environment keeps the config default.
+	t.Setenv("FABRIK_SUBAGENT_MODELS", "")
+	provider, _ = resolveSubagentProviderModel(ctx, "explore", "", "")
+	assert.NotEmpty(t, provider)
+}
+
+// TestRunSubagentForwardsStartupActivity: the runner announces the resolved
+// provider/model before the child produces anything, so the parent turn can
+// show which model is running.
+func TestRunSubagentForwardsStartupActivity(t *testing.T) {
+	setupSubagentTest(t)
+
+	var mu sync.Mutex
+	var got []canvasacp.PatchEvent
+	out, err := RunSubagent(context.Background(), SubagentRunInput{
+		Agent:    "explore",
+		Prompt:   "scan the workspace",
+		RepoPath: t.TempDir(),
+		OnEvent: func(ev canvasacp.PatchEvent) {
+			mu.Lock()
+			got = append(got, ev)
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+
+	mu.Lock()
+	first := got[0]
+	all := append([]canvasacp.PatchEvent(nil), got...)
+	mu.Unlock()
+
+	assert.Equal(t, canvasacp.EventKindActivity, first.Kind)
+	assert.Equal(t, "explore", first.Agent)
+	assert.Equal(t, "running", first.Status)
+	assert.Equal(t, out.Provider+" · "+out.Model, first.Title)
+	assert.Regexp(t, `^sub:[0-9]+:start$`, first.TaskID)
+	assert.Positive(t, first.TS)
+
+	for _, ev := range all {
+		assert.Equal(t, "explore", ev.Agent)
+		assert.Empty(t, ev.ParentTaskID, "child events attach to the parent step by agent")
+		assert.NotEqual(t, canvasacp.EventKindText, ev.Kind, "child text never reaches the parent turn")
+	}
+}
+
+// TestSubagentChildEventForwarderNormalizes: child progress events keep their
+// namespaced task id, carry the child agent, and lose the noise a nested run
+// generates for itself.
+func TestSubagentChildEventForwarderNormalizes(t *testing.T) {
+	var got []canvasacp.PatchEvent
+	forward := subagentChildEventForwarder("7", "explore", func(ev canvasacp.PatchEvent) {
+		got = append(got, ev)
+	})
+	require.NotNil(t, forward)
+
+	in := []canvasacp.PatchEvent{
+		{Kind: canvasacp.EventKindToolStart, TaskID: "t1", Title: "read file", ParentTaskID: "parent-step"},
+		{Kind: canvasacp.EventKindThinking, TaskID: "t1", Detail: "pondering"},
+		{Kind: canvasacp.EventKindActivity, TaskID: "t1", Title: "step", Status: "running"},
+		{Kind: canvasacp.EventKindError, Title: "boom"},
+		{Kind: canvasacp.EventKindText, Reply: "child chatter"},
+		{Kind: canvasacp.EventKindPatch, Op: canvasacp.PatchOpCreate},
+		{Kind: canvasacp.EventKindSession, Title: "session started"},
+		{Kind: canvasacp.EventKindActivity, Title: "step", Status: "finish"},
+		{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running"},
+	}
+	for _, ev := range in {
+		forward(ev)
+	}
+
+	require.Len(t, got, 4, "only child progress and errors are forwarded: %+v", got)
+	assert.Equal(t, canvasacp.EventKindToolStart, got[0].Kind)
+	assert.Equal(t, "sub:7:t1", got[0].TaskID, "child task ids are namespaced per run")
+	assert.Empty(t, got[0].ParentTaskID)
+	assert.Equal(t, "explore", got[0].Agent)
+	assert.Equal(t, canvasacp.EventKindThinking, got[1].Kind)
+	assert.Equal(t, canvasacp.EventKindActivity, got[2].Kind)
+	assert.Equal(t, canvasacp.EventKindError, got[3].Kind)
+	assert.Equal(t, "subagent_run", got[3].Tool, "a bare child error names the subagent_run tool")
+	for _, ev := range got {
+		assert.Equal(t, "explore", ev.Agent)
+	}
+
+	assert.Nil(t, subagentChildEventForwarder("7", "explore", nil), "no callback, no forwarder")
+}
+
+// TestStreamSubagentReplyWithEventsForwardsChildStream: the drain loop hands
+// every non-control child event to the callback, so RunSubagent can stream a
+// nested subagent's steps while it runs.
+func TestStreamSubagentReplyWithEventsForwardsChildStream(t *testing.T) {
+	ch := make(chan PatchEvent, 4)
+	ch <- PatchEvent{Kind: canvasacp.EventKindToolStart, TaskID: "t1", Title: "read"}
+	ch <- PatchEvent{Kind: canvasacp.EventKindThinking, TaskID: "t1", Detail: "hmm"}
+	ch <- PatchEvent{Kind: canvasacp.EventKindActivity, Status: "finish", TokensIn: 5, TokensOut: 7}
+	close(ch)
+
+	var got []PatchEvent
+	reply, tokensIn, tokensOut, err := streamSubagentReplyWithEvents(
+		context.Background(), nil, canvasacp.SessionHandle{}, ch,
+		func(ev PatchEvent) { got = append(got, ev) },
+	)
+	require.NoError(t, err)
+	assert.Contains(t, reply, "read")
+	require.Len(t, got, 3)
+	assert.Equal(t, canvasacp.EventKindThinking, got[1].Kind)
+	assert.Equal(t, 5, tokensIn, "step tokens are still counted")
+	assert.Equal(t, 7, tokensOut)
 }

@@ -12,6 +12,31 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
+// PauseChatQueueIfNonEmpty pauses a session's queue only when it holds at least
+// one queued message, returning true when it paused. An empty queue has
+// nothing to hold back, and a pause written for it would outlive the queue and
+// keep the session paused until the user presses Resume on an empty chip row.
+// The GUI calls this to pause and emit queue state; CLI history changes call it
+// best-effort for the same protection.
+func PauseChatQueueIfNonEmpty(sessionID string) (bool, error) {
+	ctx := background()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false, errors.New("fabrik: session id is required")
+	}
+	items, err := canvasstore.ListChatQueue(ctx, sid)
+	if err != nil {
+		return false, err
+	}
+	if len(items) == 0 {
+		return false, nil
+	}
+	if err := canvasstore.SetChatQueuePaused(ctx, sid, true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // pauseQueueIfNonEmpty pauses a session's queue only when it holds at least one queued message. An empty queue has
 // nothing to hold back, and a pause written for it would outlive the queue and keep the session paused until the user
 // presses Resume on an empty chip row.
@@ -231,7 +256,11 @@ func ReplyChatQuestion(sessionID, formID string, answer map[string]any) error {
 	if strings.TrimSpace(formID) == "" {
 		return fmt.Errorf("fabrik: form id is required")
 	}
-	return ip.ReplyQuestion(background(), entry.handle, formID, answer)
+	rerr := ip.ReplyQuestion(background(), entry.handle, formID, answer)
+	if rerr == nil {
+		markBuildStatusRunning(sessionID)
+	}
+	return rerr
 }
 
 // RejectChatQuestion cancels/dismisses a pending interactive form.
@@ -243,7 +272,11 @@ func RejectChatQuestion(sessionID, formID string) error {
 	if strings.TrimSpace(formID) == "" {
 		return fmt.Errorf("fabrik: form id is required")
 	}
-	return ip.RejectQuestion(background(), entry.handle, formID)
+	rerr := ip.RejectQuestion(background(), entry.handle, formID)
+	if rerr == nil {
+		markBuildStatusRunning(sessionID)
+	}
+	return rerr
 }
 
 // ReplyChatPermission submits the user's permission decision (once|always|reject).
@@ -258,7 +291,11 @@ func ReplyChatPermission(sessionID, requestID, decision, message string) error {
 	if strings.TrimSpace(decision) == "" {
 		return fmt.Errorf("fabrik: permission decision is required")
 	}
-	return ip.ReplyPermission(background(), entry.handle, requestID, decision, message)
+	rerr := ip.ReplyPermission(background(), entry.handle, requestID, decision, message)
+	if rerr == nil {
+		markBuildStatusRunning(sessionID)
+	}
+	return rerr
 }
 
 // FieldRecommendation aliases canvasdecide.FieldRecommendation for Wails bindings.

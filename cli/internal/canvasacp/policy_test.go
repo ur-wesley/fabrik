@@ -7,14 +7,14 @@ import (
 )
 
 func TestToolPolicyForAgent(t *testing.T) {
-	for _, agent := range []string{"general", "canvas", "discuss", "architect", "dispatch", "", "plan", "explore", "unknown-agent"} {
+	for _, agent := range []string{"general", "", "agent", "build", "queue-build", "builder"} {
+		assert.Equal(t, ToolPolicyCodeEdit, ToolPolicyForAgent(agent), "agent %q", agent)
+	}
+	for _, agent := range []string{"canvas", "discuss", "architect", "dispatch", "plan", "explore", "unknown-agent"} {
 		assert.Equal(t, ToolPolicyNonCode, ToolPolicyForAgent(agent), "agent %q", agent)
 	}
 	for _, agent := range []string{"queue-verify", "tester", "verify"} {
 		assert.Equal(t, ToolPolicyVerifyOnly, ToolPolicyForAgent(agent), "agent %q", agent)
-	}
-	for _, agent := range []string{"build", "queue-build", "builder"} {
-		assert.Equal(t, ToolPolicyCodeEdit, ToolPolicyForAgent(agent), "agent %q", agent)
 	}
 	assert.Equal(t, ToolPolicyOrchestrator, ToolPolicyForAgent("orchestrator"))
 	assert.Equal(t, ToolPolicyNonCode, ToolPolicyForAgent("CANVAS"),

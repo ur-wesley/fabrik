@@ -22,6 +22,7 @@ func scanACPSessionFields(dest *ACPSession) []any {
 		&dest.QueuePaused, &dest.ReplayPending, &dest.LastMessageAt, &dest.MessageCount,
 		&dest.WorktreePath, &dest.WorktreeBranch, &dest.BaseBranch,
 		&dest.AutoContinue, &dest.AutoContinueCount,
+		&dest.ThreadKind, &dest.ParentSessionID, &dest.BuildStatus,
 	}
 }
 
@@ -52,6 +53,9 @@ type CreateACPSessionOptions struct {
 	ThinkingLevel   string
 	AccessMode      string
 	ToolsConfigJSON string
+	ThreadKind      string
+	ParentSessionID string
+	BuildStatus     string
 }
 
 // CreateACPSession opens an agent chat session on a board.
@@ -118,12 +122,15 @@ func CreateACPSessionWithOptions(
 		return ACPSession{}, err
 	}
 	ts := nowRFC3339()
+	threadKind := strings.TrimSpace(opts.ThreadKind)
+	parentSessionID := strings.TrimSpace(opts.ParentSessionID)
+	buildStatus := strings.TrimSpace(opts.BuildStatus)
 	if _, err := execWrite(ctx, db, `
 		INSERT INTO canvas_acp_sessions (id, board_id, provider, model, scope_json,
 			provider_session_id, thinking_level, agent, access_mode, archived_at,
-			title, tools_config_json, created_at)
-		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', '', ?, ?)`,
-		id, boardID, p, model, scope, thinkingLevel, agent, accessMode, toolsCfg, ts); err != nil {
+			title, tools_config_json, created_at, thread_kind, parent_session_id, build_status)
+		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', '', ?, ?, ?, ?, ?)`,
+		id, boardID, p, model, scope, thinkingLevel, agent, accessMode, toolsCfg, ts, threadKind, parentSessionID, buildStatus); err != nil {
 		return ACPSession{}, err
 	}
 	return ACPSession{
@@ -142,6 +149,9 @@ func CreateACPSessionWithOptions(
 		LastMessageAt:     ts,
 		MessageCount:      0,
 		AutoContinue:      true,
+		ThreadKind:        threadKind,
+		ParentSessionID:   parentSessionID,
+		BuildStatus:       buildStatus,
 	}, nil
 }
 
@@ -154,7 +164,8 @@ const acpSessionSelectCols = `
 	s.last_reasoning_tokens, s.last_cache_read_tokens, s.last_cache_write_tokens,
 	s.tools_config_json, s.last_turn_at, s.created_at, s.queue_paused, s.replay_pending,
 	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count,
-	s.worktree_path, s.worktree_branch, s.base_branch, s.auto_continue, s.auto_continue_count`
+	s.worktree_path, s.worktree_branch, s.base_branch, s.auto_continue, s.auto_continue_count,
+	s.thread_kind, s.parent_session_id, s.build_status`
 
 // GetACPSession fetches a session by id.
 func GetACPSession(ctx context.Context, id string) (ACPSession, error) {
@@ -236,15 +247,13 @@ func DeleteACPSession(ctx context.Context, id string) error {
 }
 
 // UpdateACPSessionProviderID persists the provider-native session id when the agent reports one.
+// An empty id clears the binding.
 func UpdateACPSessionProviderID(ctx context.Context, id, providerSessionID string) error {
 	id, err := requireID(id, "acp session")
 	if err != nil {
 		return err
 	}
 	providerSessionID = strings.TrimSpace(providerSessionID)
-	if providerSessionID == "" {
-		return errors.New("fabrik: provider_session_id is required")
-	}
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return err
@@ -422,4 +431,88 @@ func RenameACPSession(ctx context.Context, id, title string) (ACPSession, error)
 		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
 	}
 	return getACPSessionWithDB(ctx, db, id)
+}
+
+// UpdateACPSessionBuildStatus sets build_status and returns the updated session.
+func UpdateACPSessionBuildStatus(ctx context.Context, sessionID, status string) (ACPSession, error) {
+	id, err := requireID(sessionID, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := execWrite(ctx, db, `
+		UPDATE canvas_acp_sessions SET build_status = ? WHERE id = ?`, strings.TrimSpace(status), id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return getACPSessionWithDB(ctx, db, id)
+}
+
+// UpdateACPSessionThreadMeta sets thread_kind, parent_session_id and build_status.
+func UpdateACPSessionThreadMeta(ctx context.Context, sessionID, threadKind, parentSessionID, buildStatus string) (ACPSession, error) {
+	id, err := requireID(sessionID, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := execWrite(ctx, db, `
+		UPDATE canvas_acp_sessions SET thread_kind = ?, parent_session_id = ?, build_status = ? WHERE id = ?`,
+		strings.TrimSpace(threadKind), strings.TrimSpace(parentSessionID), strings.TrimSpace(buildStatus), id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return getACPSessionWithDB(ctx, db, id)
+}
+
+// ListChildACPSessions returns non-archived sessions with parent_session_id set.
+func ListChildACPSessions(ctx context.Context, parentSessionID string) ([]ACPSession, error) {
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	if parentSessionID == "" {
+		return nil, errors.New("fabrik: parent session id is required")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseDB(db)
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT `+acpSessionSelectCols+`
+		FROM canvas_acp_sessions s LEFT JOIN canvas_chat_messages m ON m.session_id = s.id
+		WHERE s.parent_session_id = ? GROUP BY s.id ORDER BY s.created_at ASC`, parentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanACPSessionRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []ACPSession{}
+	}
+	return out, nil
 }

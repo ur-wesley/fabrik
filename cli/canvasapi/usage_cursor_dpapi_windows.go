@@ -45,36 +45,49 @@ func unprotectWindowsDPAPI(cipher []byte) ([]byte, error) {
 }
 
 func readCursorDPAPIAccessTokenFile(path string) (string, bool) {
+	access, _, ok := readCursorDPAPITokensFile(path)
+	if !ok || strings.TrimSpace(access) == "" {
+		return "", false
+	}
+	return strings.TrimSpace(access), true
+}
+
+func readCursorDPAPITokensFile(path string) (accessToken, refreshToken string, ok bool) {
 	//nolint:gosec // G304: path comes from our own auth-file config, not user input.
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	var wrapper struct {
 		DPAPI   string `json:"dpapi"`
 		Version int    `json:"version"`
 	}
 	if uerr := json.Unmarshal(b, &wrapper); uerr != nil {
-		return "", false
+		return "", "", false
 	}
 	rawB64 := strings.TrimSpace(wrapper.DPAPI)
 	if rawB64 == "" {
-		return "", false
+		return "", "", false
 	}
 	cipher, err := base64.StdEncoding.DecodeString(rawB64)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	plain, err := unprotectWindowsDPAPI(cipher)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	var inner struct {
-		AccessToken string `json:"accessToken"`
+		AccessToken  string `json:"accessToken"`
+		RefreshToken string `json:"refreshToken"`
 	}
 	if err := json.Unmarshal(plain, &inner); err != nil {
-		return "", false
+		return "", "", false
 	}
-	tok := strings.TrimSpace(inner.AccessToken)
-	return tok, tok != ""
+	accessToken = strings.TrimSpace(inner.AccessToken)
+	refreshToken = strings.TrimSpace(inner.RefreshToken)
+	if accessToken == "" && refreshToken == "" {
+		return "", "", false
+	}
+	return accessToken, refreshToken, true
 }

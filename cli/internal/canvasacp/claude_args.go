@@ -117,8 +117,11 @@ func claudeAccessFlags(agent, accessMode string, interactive bool) []string {
 		flags = []string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"}
 	}
 	// Chat agents that must not touch code stay non-code through a deny-list:
-	// every ToolPolicyNonCode agent (general, canvas, discuss, architect, dispatch,
+	// every ToolPolicyNonCode agent (canvas, discuss, architect, dispatch,
 	// plan, explore, reviewer, researcher) runs without Claude Code's file-changing tools.
+	// general is ToolPolicyCodeEdit now, so it follows AccessMode instead:
+	// full -> bypass, auto -> auto, ask -> default/prompt, read-only -> denies
+	// code tools plus Fabrik write tools.
 	if ToolPolicyForAgent(ag) == ToolPolicyNonCode {
 		flags = append(flags, claudeDisallowFlag(claudeCodeTools)...)
 	}

@@ -162,6 +162,9 @@ type ACPSession struct {
 	ToolsConfigJSON      string  `json:"tools_config_json"`
 	ArchivedAt           string  `json:"archived_at,omitempty"`
 	Agent                string  `json:"agent,omitempty"`
+	ThreadKind           string  `json:"thread_kind,omitempty"`
+	ParentSessionID      string  `json:"parent_session_id,omitempty"`
+	BuildStatus          string  `json:"build_status,omitempty"`
 	LastMessageAt        string  `json:"last_message_at"`
 	CreatedAt            string  `json:"created_at"`
 	LastTurnAt           string  `json:"last_turn_at,omitempty"`

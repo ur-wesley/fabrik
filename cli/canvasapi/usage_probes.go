@@ -280,7 +280,65 @@ func topOpenCodeModels(st openCodeStatsPayload) []ModelUsageStat {
 	return models
 }
 
+// cursorTokenStatusReader is a test seam over readCursorTokenStatus. When
+// installed it also enables token-file probing for scripted runners so tests can
+// simulate expired tokens without touching the filesystem.
+//
+//nolint:gochecknoglobals // test seam; nil in production.
+var cursorTokenStatusReader func() cursorTokenStatus
+
+// cursorEnvAuthOverride reports env/CLI-arg auth that `cursor-agent status`
+// does not inspect: CURSOR_API_KEY / GROK_BUILD_API_KEY (or --api-key) and
+// CURSOR_AUTH_TOKEN / GROK_BUILD_AUTH_TOKEN (or --auth-token).
+func cursorEnvAuthOverride(env []string, extraArgs []string) (method, label string, ok bool) {
+	for _, kv := range env {
+		k, v, hasEq := strings.Cut(kv, "=")
+		if !hasEq {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if strings.EqualFold(k, "CURSOR_API_KEY") || strings.EqualFold(k, "GROK_BUILD_API_KEY") {
+			return "api-key", "API key (env)", true
+		}
+	}
+	for _, kv := range env {
+		k, v, hasEq := strings.Cut(kv, "=")
+		if !hasEq {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if strings.EqualFold(k, "CURSOR_AUTH_TOKEN") || strings.EqualFold(k, "GROK_BUILD_AUTH_TOKEN") {
+			return "auth-token", "Auth token (env)", true
+		}
+	}
+	for _, a := range extraArgs {
+		t := strings.TrimSpace(a)
+		if t == "--api-key" || strings.HasPrefix(t, "--api-key=") {
+			return "api-key", "API key (CLI args)", true
+		}
+	}
+	for _, a := range extraArgs {
+		t := strings.TrimSpace(a)
+		if t == "--auth-token" || strings.HasPrefix(t, "--auth-token=") {
+			return "auth-token", "Auth token (CLI args)", true
+		}
+	}
+	return "", "", false
+}
+
 func probeCursorUsage(ctx context.Context, runner exec.Runner, bin string, u *ProviderUsage, includeQuota bool) {
+	probeCursorUsageWithEnv(ctx, runner, bin, nil, nil, u, includeQuota)
+}
+
+func probeCursorUsageWithEnv(ctx context.Context, runner exec.Runner, bin string, env []string, extraArgs []string, u *ProviderUsage, includeQuota bool) {
 	if _, err := runner.LookPath(bin); err != nil {
 		u.Installed = false
 		return
@@ -327,6 +385,43 @@ func probeCursorUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 		}
 	} else if u.Error == "" {
 		u.Error = aboutErr.Error()
+	}
+	effectiveEnv := env
+	if _, isOS := runner.(exec.OSRunner); isOS {
+		effectiveEnv = exec.MergeEnv(os.Environ(), env)
+	}
+	method, label, hasEnvAuth := cursorEnvAuthOverride(effectiveEnv, extraArgs)
+	if u.Authenticated && strings.TrimSpace(u.AccountLabel) == "" {
+		if hasEnvAuth {
+			u.AuthProviders = []string{method}
+			u.AccountLabel = label
+			u.Error = ""
+		} else {
+			allowToken := false
+			if _, isOS := runner.(exec.OSRunner); isOS {
+				allowToken = true
+			} else if strings.TrimSpace(os.Getenv("FABRIK_CURSOR_AUTH_FILE")) != "" || cursorTokenStatusReader != nil {
+				allowToken = true
+			}
+			if allowToken {
+				var tokStatus cursorTokenStatus
+				if cursorTokenStatusReader != nil {
+					tokStatus = cursorTokenStatusReader()
+				} else {
+					tokStatus = readCursorTokenStatus()
+				}
+				if tokStatus.HasLocalTokens && tokStatus.AccessExpired && (tokStatus.RefreshExpired || strings.TrimSpace(tokStatus.RefreshToken) == "") {
+					u.Authenticated = false
+					u.Error = "Session expired — click Start login (or run cursor-agent login) to re-authenticate, or configure CURSOR_API_KEY / GROK_BUILD_API_KEY."
+				}
+			}
+		}
+	}
+	if !u.Authenticated && hasEnvAuth {
+		u.Authenticated = true
+		u.AuthProviders = []string{method}
+		u.AccountLabel = label
+		u.Error = ""
 	}
 	if includeQuota {
 		probeCursorPlanUsage(ctx, u)

@@ -48,8 +48,8 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	for _, primary := range CanvasPrimaryAgents {
 		assert.Equal(t, "primary", parsed.Agent[primary].Mode, primary)
 		assert.Equal(t, "allow", parsed.Agent[primary].Permission["external_directory"], primary)
-		if primary == "build" {
-			// Build is the code-executing primary agent, so edit/bash are allowed.
+		if primary == "build" || primary == "general" {
+			// Build and general are the code-executing primary agents, so edit/bash are allowed.
 			assert.Equal(t, "allow", parsed.Agent[primary].Permission["edit"], primary)
 			assert.Equal(t, "allow", parsed.Agent[primary].Permission["bash"], primary)
 			continue
@@ -125,6 +125,11 @@ func TestMaterializeRuntimeCursor(t *testing.T) {
 		if name == "build" {
 			// Build is the code-executing primary agent, so it is not readonly.
 			assert.Contains(t, string(raw), "readonly: false", name)
+			continue
+		}
+		if name == "general" {
+			// General is full-capability: the readonly marker is omitted.
+			assert.NotContains(t, string(raw), "readonly", name)
 			continue
 		}
 		assert.Contains(t, string(raw), "readonly: true", name)
@@ -307,4 +312,86 @@ func TestMaterializeRuntimeWithProfileOpenCodeCursorAntigravity(t *testing.T) {
 	assert.Contains(t, string(clBldr), "model: anthropic/claude-sonnet-4-5")
 	assert.NoFileExists(t, filepath.Join(clDir, "agents", "security.md"))
 	assert.Equal(t, filepath.Join(home, "canvas-runtime", "claude-workspace"), claudeWorkspaceDir(clDir))
+}
+
+// General is full-capability: Claude omits disallowedTools on general.md
+// while canvas.md keeps its non-code deny-list, and Cursor marks general.md
+// as code-editing (readonly omitted).
+func TestGeneralAgentRuntimeFilesClaudeCursor(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", home)
+
+	clDir, _, err := MaterializeRuntimeWithProfile(context.Background(), ProviderClaude, "board-g", "", RuntimeProfile{})
+	require.NoError(t, err)
+	generalRaw, err := os.ReadFile(filepath.Join(clDir, "agents", "general.md"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(generalRaw), "disallowedTools", "general.md must allow edits")
+	canvasRaw, err := os.ReadFile(filepath.Join(clDir, "agents", "canvas.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(canvasRaw), "disallowedTools", "canvas.md keeps its non-code deny-list")
+	verifyRaw, err := os.ReadFile(filepath.Join(clDir, "agents", "queue-verify.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(verifyRaw), "disallowedTools")
+
+	cuDir, _, err := MaterializeRuntimeWithProfile(context.Background(), ProviderCursor, "board-g", "", RuntimeProfile{})
+	require.NoError(t, err)
+	cuGeneral, err := os.ReadFile(filepath.Join(cuDir, "agents", "general.md"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(cuGeneral), "readonly", "general.md omits the readonly marker")
+	cuCanvas, err := os.ReadFile(filepath.Join(cuDir, "agents", "canvas.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(cuCanvas), "readonly: true")
+}
+
+// TestOrderedFabrikMCPCandidatesIncludesNestedCli covers the `wails3 dev`
+// layout: gui/bin/fabrik-gui.exe sits two levels below the repo root, so the
+// checkout CLI resolves to <exeDir>/../../cli/fabrik[.exe].
+func TestOrderedFabrikMCPCandidatesIncludesNestedCli(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	want := filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "..", "cli", fabrikBinBaseName()))
+	assert.Contains(t, orderedFabrikMCPCandidates(""), want)
+}
+
+func TestFabrikBinEnvOverridesPropagatesResolvedBin(t *testing.T) {
+	binDir := t.TempDir()
+	bin := filepath.Join(binDir, fabrikBinBaseName())
+	require.NoError(t, os.WriteFile(bin, []byte("stub"), 0o755))
+	t.Setenv("FABRIK_BIN", bin)
+	abs, err := filepath.Abs(bin)
+	require.NoError(t, err)
+	oldPath := filepath.Join(t.TempDir(), "bin") + string(os.PathListSeparator) + "/usr/bin"
+	t.Setenv("PATH", oldPath)
+
+	env := fabrikBinEnvOverrides("")
+	assert.Contains(t, env, "FABRIK_BIN="+abs)
+	assert.Contains(t, env, "PATH="+filepath.Dir(abs)+string(os.PathListSeparator)+oldPath)
+
+	// Already-first PATH entry must not be duplicated.
+	t.Setenv("PATH", filepath.Dir(abs)+string(os.PathListSeparator)+oldPath)
+	env = fabrikBinEnvOverrides("")
+	assert.Contains(t, env, "FABRIK_BIN="+abs)
+	for _, kv := range env {
+		assert.False(t, strings.HasPrefix(kv, "PATH="), "PATH must stay untouched when already first: %v", env)
+	}
+}
+
+func TestRuntimeEnvForPropagatesFabrikBin(t *testing.T) {
+	binDir := t.TempDir()
+	bin := filepath.Join(binDir, fabrikBinBaseName())
+	require.NoError(t, os.WriteFile(bin, []byte("stub"), 0o755))
+	t.Setenv("FABRIK_BIN", bin)
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+
+	env := runtimeEnvFor(ProviderClaude, t.TempDir(), "")
+	assert.Contains(t, env, "FABRIK_MCP_TOOLS=all")
+	assert.Contains(t, env, FabrikMCPAgentEnv+"=1")
+	assert.Contains(t, env, "FABRIK_BIN="+bin)
+	prefixed := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			prefixed = strings.HasPrefix(kv, "PATH="+binDir+string(os.PathListSeparator))
+		}
+	}
+	assert.True(t, prefixed, "expected PATH to be prefixed with the fabrik CLI dir: %v", env)
 }

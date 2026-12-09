@@ -572,3 +572,61 @@ func TestBuildResumePromptIncludesScopeContext(t *testing.T) {
 	h.ScopeContext = "   "
 	assert.Equal(t, "next step", buildResumePrompt(h, "next step"))
 }
+
+func TestGeneralAgentDirectFirstPrompt(t *testing.T) {
+	// The general turn directive is full-capability, not a handoff router.
+	for _, agent := range []string{"", "general", "agent"} {
+		assert.Contains(t, agentTurnDirective(agent), "full-capability", agent)
+		assert.NotContains(t, agentTurnDirective(agent), "handoff", agent)
+	}
+	for _, agent := range []string{"general", ""} {
+		p := buildOpenCodePrompt(SessionHandle{BoardID: "b", Model: "m", Agent: agent}, "hi")
+		assert.Contains(t, p, "Do not hand off to another agent just to perform work you can do directly.", agent)
+		assert.NotContains(t, p, "Never edit code directly.", agent)
+		assert.NotContains(t, p, "emit a fenced", agent)
+	}
+}
+
+func TestGeneralAgentOpenCodePermissions(t *testing.T) {
+	specs := openCodePrimaryAgentSpecs("board-g", ProviderOpenCode, RuntimeProfile{})
+	var general *openCodeAgentSpec
+	for i := range specs {
+		if specs[i].name == "general" {
+			general = &specs[i]
+		}
+	}
+	require.NotNil(t, general, "general spec must exist")
+	assert.Contains(t, general.desc, "full-capability")
+	assert.Equal(t, "allow", general.perm["edit"])
+	assert.Equal(t, "allow", general.perm["bash"])
+	task, ok := general.perm["task"].(map[string]any)
+	require.True(t, ok, "general task permission must be an object")
+	assert.Equal(t, "deny", task["*"])
+	for _, sub := range []string{
+		"canvas-planner", "canvas-tasks", "canvas-fabrik", "canvas-writer",
+		"canvas-context", "canvas-queue", "visualize",
+	} {
+		assert.Equal(t, "allow", task[sub], sub)
+	}
+	// Default profile exposes native build subagents to general.
+	assert.Equal(t, "allow", task["explore"], "explore")
+	assert.Equal(t, "allow", task["builder"], "builder")
+
+	// An explicit allowlist restricts build delegates but keeps canvas subagents.
+	restricted := openCodePrimaryAgentSpecs("board-g", ProviderOpenCode, RuntimeProfile{
+		HasAllowedSubagents: true,
+		AllowedSubagents:    []string{"explore"},
+	})
+	var rgeneral *openCodeAgentSpec
+	for i := range restricted {
+		if restricted[i].name == "general" {
+			rgeneral = &restricted[i]
+		}
+	}
+	require.NotNil(t, rgeneral)
+	rtask, ok := rgeneral.perm["task"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "allow", rtask["explore"])
+	assert.Equal(t, "allow", rtask["canvas-planner"])
+	assert.NotEqual(t, "allow", rtask["builder"], "builder is outside the explicit allowlist")
+}

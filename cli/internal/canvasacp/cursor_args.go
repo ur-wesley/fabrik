@@ -45,8 +45,10 @@ func cursorAccessFlags(agent, accessMode string) []string {
 	}
 	policy := ToolPolicyForAgent(ag)
 	if am == "read-only" || policy == ToolPolicyNonCode {
-		// Non-code chat agents (general, canvas, discuss, architect, dispatch)
-		// never get --force: they stay in ask mode.
+		// Non-code chat agents (canvas, discuss, architect, dispatch)
+		// never get --force: they stay in ask mode. general is
+		// ToolPolicyCodeEdit now, so full -> --force --sandbox disabled,
+		// auto/ask -> --auto-review, read-only -> --auto-review --mode ask.
 		return []string{"--auto-review", "--mode", "ask"}
 	}
 	if policy == ToolPolicyVerifyOnly {

@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -164,15 +165,35 @@ func probeMCPWithCache(ctx context.Context, srv connectors.DiscoveredServer) mcp
 	return res
 }
 
+// isBuiltinFabrikMCPDuplicate reports whether a discovered server duplicates the
+// built-in fabrik MCP server (a `fabrik mcp` stdio command or a fabrik-named entry).
+func isBuiltinFabrikMCPDuplicate(srv connectors.DiscoveredServer) bool {
+	if strings.EqualFold(strings.TrimSpace(srv.Name), "fabrik") ||
+		strings.EqualFold(strings.TrimSpace(srv.Name), "fabrik_fabrik") {
+		return true
+	}
+	if strings.TrimSpace(srv.URL) == "" && len(srv.Command) >= 2 {
+		base := strings.ToLower(strings.TrimSpace(filepath.Base(srv.Command[0])))
+		if (base == "fabrik" || base == "fabrik.exe") &&
+			strings.ToLower(strings.TrimSpace(srv.Command[1])) == "mcp" {
+			return true
+		}
+	}
+	return false
+}
+
 // dedupeDiscoveredForTools deduplicates servers by case-insensitive name while preferring
 // an enabled definition over a disabled one (matching connectors.FindServer semantics).
 func dedupeDiscoveredForTools(in []connectors.DiscoveredServer) []connectors.DiscoveredServer {
 	indexByKey := make(map[string]int, len(in))
 	out := make([]connectors.DiscoveredServer, 0, len(in))
 	for _, srv := range in {
+		if isBuiltinFabrikMCPDuplicate(srv) {
+			continue
+		}
 		name := strings.TrimSpace(srv.Name)
 		key := strings.ToLower(name)
-		if name == "" || key == "fabrik" {
+		if name == "" {
 			continue
 		}
 		if idx, exists := indexByKey[key]; exists {

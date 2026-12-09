@@ -177,7 +177,7 @@ func ListChatCheckpoints(ctx context.Context, sessionID string) ([]ChatCheckpoin
 	rows, err := db.QueryContext(ctx, `
 		SELECT `+chatCheckpointSelectCols+`
 		FROM canvas_chat_checkpoints WHERE session_id = ?
-		ORDER BY created_at ASC, rowid ASC`, sessionID)
+		ORDER BY rowid ASC`, sessionID)
 	if err != nil {
 		return nil, err
 	}

@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 )
@@ -213,4 +216,193 @@ func TestHostDispatchCanvasNotify(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, true, decoded["ok"])
 	assert.Equal(t, boardID, notified)
+}
+
+// postSubagentEvent posts one child-subagent event to the host control plane.
+func postSubagentEvent(t *testing.T, c *hostipc.Client, token string, payload map[string]any) (int, map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	got, status, err := c.WithToken(token).Post(context.Background(), "/v1/subagent/event", raw)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(got, &decoded), "body: %s", string(got))
+	return status, decoded
+}
+
+// TestHostDispatchSubagentEventInjectsIntoActiveTurn: a child subagent step
+// posted to /v1/subagent/event reaches the live turn with a monotonic index,
+// is buffered as activity, and survives into activity_json.
+func TestHostDispatchSubagentEventInjectsIntoActiveTurn(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	release := make(chan PatchEvent, 4)
+	sendStarted := make(chan struct{})
+	prov := &scriptedChatProvider{
+		onSend: func(ctx context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+			close(sendStarted)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case ev, ok := <-release:
+					if !ok {
+						return
+					}
+					out <- ev
+				}
+			}
+		},
+	}
+	defaultChatStore.set(sess.ID, chatEntry{
+		provider: prov,
+		handle:   SessionHandle{ID: "h-subagent", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	var mu sync.Mutex
+	var indexes []int
+	var kinds []string
+	done := make(chan error, 1)
+	go func() {
+		_, serr := StreamChatWithAttachments(sess.ID, "delegate the work", "",
+			func(ev PatchEvent, index int, _ string) {
+				mu.Lock()
+				indexes = append(indexes, index)
+				kinds = append(kinds, ev.Kind+"/"+ev.Title)
+				mu.Unlock()
+			})
+		done <- serr
+	}()
+	select {
+	case <-sendStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider Send never ran")
+	}
+	var turn ActiveChatTurn
+	require.Eventually(t, func() bool {
+		turn = GetActiveChatTurn(sess.ID)
+		return turn.Active
+	}, 2*time.Second, 10*time.Millisecond)
+
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sess.ID, b.ID)
+
+	status, decoded := postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": turn.TurnID,
+		"event": map[string]any{
+			"kind": "tool_start", "task_id": "sub:1:t1", "agent": "explorer",
+			"title": "read file", "status": "running", "parent_task_id": "run-1", "ts": 1,
+		},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["delivered"])
+
+	// A child step-finish is normalized to "done" so the parent turn's token
+	// usage is not double-counted, and a bare child error names its tool.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": turn.TurnID,
+		"event":   map[string]any{"kind": "activity", "title": "child step", "status": "finish", "tokens_in": 999},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["delivered"])
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": turn.TurnID,
+		"event":   map[string]any{"kind": "error", "title": "child exploded"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+
+	// A turn id that names another turn is ignored, never delivered.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": "not-this-turn",
+		"event":   map[string]any{"kind": "thinking", "detail": "stray"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["delivered"])
+
+	// Only progress kinds may be injected: a child never writes the parent's
+	// reply or board.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": turn.TurnID,
+		"event":   map[string]any{"kind": "text", "reply": "child chatter"},
+	})
+	require.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, false, decoded["ok"])
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"turn_id": turn.TurnID,
+		"event":   map[string]any{"kind": "patch", "op": "create"},
+	})
+	require.Equal(t, http.StatusBadRequest, status)
+
+	// Finish the provider turn.
+	release <- PatchEvent{Kind: canvasacp.EventKindToolStart, TaskID: "run-1", Title: "subagent_run"}
+	release <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "all done"}
+	close(release)
+	select {
+	case serr := <-done:
+		require.NoError(t, serr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("chat turn did not finish")
+	}
+
+	mu.Lock()
+	gotIndexes := append([]int(nil), indexes...)
+	gotKinds := append([]string(nil), kinds...)
+	mu.Unlock()
+	require.GreaterOrEqual(t, len(gotIndexes), 6, "emitted: %v", gotKinds)
+	for i := 1; i < len(gotIndexes); i++ {
+		assert.Greater(t, gotIndexes[i], gotIndexes[i-1], "indexes must stay monotonic: %v", gotIndexes)
+	}
+	assert.Equal(t, "tool_start/read file", gotKinds[1], "the injected child step is emitted live: %v", gotKinds)
+
+	msgs, err := canvasstore.ListChatMessages(background(), sess.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, msgs)
+	last := msgs[len(msgs)-1]
+	require.Equal(t, "assistant", last.Role)
+	require.NotNil(t, last.ActivityJSON)
+	var activity []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(*last.ActivityJSON), &activity))
+
+	var injectedTool, injectedDone, injectedErr bool
+	for _, a := range activity {
+		if a["kind"] == "tool_start" && a["task_id"] == "sub:1:t1" {
+			injectedTool = true
+			assert.Equal(t, "explorer", a["agent"])
+		}
+		if a["kind"] == "activity" && a["title"] == "child step" {
+			injectedDone = true
+			assert.Equal(t, "done", a["status"], "a child finish is normalized so usage is not double-counted")
+		}
+		if a["kind"] == "error" && a["title"] == "child exploded" {
+			injectedErr = true
+			assert.Equal(t, "subagent_run", a["tool"])
+		}
+	}
+	assert.True(t, injectedTool, "the injected child step is persisted into activity_json: %v", activity)
+	assert.True(t, injectedDone, "the injected child step summary is persisted: %v", activity)
+	assert.True(t, injectedErr, "the injected child error is persisted: %v", activity)
+
+	// The straggler never landed anywhere.
+	assert.NotContains(t, *last.ActivityJSON, "stray")
+}
+
+// TestHostDispatchSubagentEventIdleSessionReportsUndelivered: a post with no
+// in-flight turn is accepted but delivers nothing.
+func TestHostDispatchSubagentEventIdleSessionReportsUndelivered(t *testing.T) {
+	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+
+	status, decoded := postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{"kind": "thinking", "detail": "nobody is listening"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+	assert.Equal(t, false, decoded["delivered"])
 }

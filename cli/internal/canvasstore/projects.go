@@ -23,7 +23,7 @@ type Project struct {
 }
 
 func nowRFC3339() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
 func scanProject(row *sql.Row) (Project, error) {

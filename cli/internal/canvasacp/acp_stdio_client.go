@@ -255,14 +255,16 @@ func (m *acpTerminalManager) create(workspace string, params json.RawMessage) (s
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
-	if len(p.Env) > 0 {
-		extra := make([]string, 0, len(p.Env))
-		for k, v := range p.Env {
-			if strings.TrimSpace(k) == "" {
-				continue
-			}
-			extra = append(extra, k+"="+v)
+	// Pin the resolved fabrik CLI so agent shell tools resolve `fabrik` to the
+	// same build as the app instead of a stale global install earlier on PATH.
+	extra := append([]string(nil), fabrikBinEnvOverrides(workspace)...)
+	for k, v := range p.Env {
+		if strings.TrimSpace(k) == "" {
+			continue
 		}
+		extra = append(extra, k+"="+v)
+	}
+	if len(extra) > 0 {
 		cmd.Env = iexec.MergeEnv(os.Environ(), extra)
 	}
 	stdout, err := cmd.StdoutPipe()

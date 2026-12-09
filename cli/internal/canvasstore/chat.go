@@ -118,7 +118,51 @@ func ListChatMessages(ctx context.Context, sessionID string) ([]ChatMessage, err
 
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, session_id, role, body, patch_json, activity_json, attachments_json, created_at
-		FROM canvas_chat_messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`, sessionID)
+		FROM canvas_chat_messages WHERE session_id = ? ORDER BY rowid ASC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanChatMessageRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []ChatMessage{}
+	}
+	return out, nil
+}
+
+// ListChatMessagesFrom returns messageID and every later message of the
+// session in insertion (rowid) order.
+func ListChatMessagesFrom(ctx context.Context, sessionID, messageID string) ([]ChatMessage, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, errors.New("fabrik: session id is required")
+	}
+	messageID, err := requireID(messageID, "chat message")
+	if err != nil {
+		return nil, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseDB(db)
+
+	var targetRowid int64
+	err = db.QueryRowContext(ctx, `
+		SELECT rowid FROM canvas_chat_messages
+		WHERE id = ? AND session_id = ?`, messageID, sessionID).Scan(&targetRowid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("fabrik: chat message %s not found", messageID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, session_id, role, body, patch_json, activity_json, attachments_json, created_at
+		FROM canvas_chat_messages WHERE session_id = ? AND rowid >= ? ORDER BY rowid ASC`,
+		sessionID, targetRowid)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +177,7 @@ func ListChatMessages(ctx context.Context, sessionID string) ([]ChatMessage, err
 }
 
 // DeleteChatMessagesFrom deletes messageID and every later message of the
-// session (created_at, rowid order) and returns how many messages went away.
+// session (rowid order) and returns how many messages went away.
 // Checkpoints whose user message no longer exists are removed in the same
 // transaction, so a rewind never leaves an anchor pointing at a cut message.
 func DeleteChatMessagesFrom(ctx context.Context, sessionID, messageID string) (int, error) {
@@ -157,11 +201,10 @@ func DeleteChatMessagesFrom(ctx context.Context, sessionID, messageID string) (i
 	}
 	defer cleanup()
 
-	var createdAt string
 	var rowid int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT created_at, rowid FROM canvas_chat_messages
-		WHERE id = ? AND session_id = ?`, messageID, sessionID).Scan(&createdAt, &rowid)
+		SELECT rowid FROM canvas_chat_messages
+		WHERE id = ? AND session_id = ?`, messageID, sessionID).Scan(&rowid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("fabrik: chat message %s not found", messageID)
 	}
@@ -170,8 +213,8 @@ func DeleteChatMessagesFrom(ctx context.Context, sessionID, messageID string) (i
 	}
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM canvas_chat_messages
-		WHERE session_id = ? AND (created_at > ? OR (created_at = ? AND rowid >= ?))`,
-		sessionID, createdAt, createdAt, rowid)
+		WHERE session_id = ? AND rowid >= ?`,
+		sessionID, rowid)
 	if err != nil {
 		return 0, err
 	}
@@ -184,6 +227,12 @@ func DeleteChatMessagesFrom(ctx context.Context, sessionID, messageID string) (i
 		WHERE session_id = ? AND user_message_id NOT IN (
 			SELECT id FROM canvas_chat_messages WHERE session_id = ?)`, sessionID, sessionID); orphanErr != nil {
 		return 0, orphanErr
+	}
+	if _, artErr := tx.ExecContext(ctx, `
+		DELETE FROM canvas_chat_artifacts
+		WHERE session_id = ? AND message_id <> '' AND message_id NOT IN (
+			SELECT id FROM canvas_chat_messages WHERE session_id = ?)`, sessionID, sessionID); artErr != nil {
+		return 0, artErr
 	}
 	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
 		return 0, commitErr
@@ -232,11 +281,10 @@ func CopyChatMessagesUpTo(ctx context.Context, fromSessionID, toSessionID, uptoI
 	}
 	defer cleanup()
 
-	var uptoAt string
 	var uptoRowid int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT created_at, rowid FROM canvas_chat_messages
-		WHERE id = ? AND session_id = ?`, uptoID, fromSessionID).Scan(&uptoAt, &uptoRowid)
+		SELECT rowid FROM canvas_chat_messages
+		WHERE id = ? AND session_id = ?`, uptoID, fromSessionID).Scan(&uptoRowid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("fabrik: chat message %s not found", uptoID)
 	}
@@ -244,18 +292,17 @@ func CopyChatMessagesUpTo(ctx context.Context, fromSessionID, toSessionID, uptoI
 		return 0, err
 	}
 
-	lastAt, lastRowid := uptoAt, uptoRowid
-	var replyAt string
+	lastRowid := uptoRowid
 	var replyRowid int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT created_at, rowid FROM canvas_chat_messages
+		SELECT rowid FROM canvas_chat_messages
 		WHERE session_id = ? AND role = 'assistant'
-			AND (created_at > ? OR (created_at = ? AND rowid >= ?))
-		ORDER BY created_at ASC, rowid ASC LIMIT 1`,
-		fromSessionID, uptoAt, uptoAt, uptoRowid).Scan(&replyAt, &replyRowid)
+			AND rowid >= ?
+		ORDER BY rowid ASC LIMIT 1`,
+		fromSessionID, uptoRowid).Scan(&replyRowid)
 	switch {
 	case err == nil:
-		lastAt, lastRowid = replyAt, replyRowid
+		lastRowid = replyRowid
 	case !errors.Is(err, sql.ErrNoRows):
 		return 0, err
 	}
@@ -263,8 +310,8 @@ func CopyChatMessagesUpTo(ctx context.Context, fromSessionID, toSessionID, uptoI
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, session_id, role, body, patch_json, activity_json, attachments_json, created_at
 		FROM canvas_chat_messages
-		WHERE session_id = ? AND (created_at < ? OR (created_at = ? AND rowid <= ?))
-		ORDER BY created_at ASC, rowid ASC`, fromSessionID, lastAt, lastAt, lastRowid)
+		WHERE session_id = ? AND rowid <= ?
+		ORDER BY rowid ASC`, fromSessionID, lastRowid)
 	if err != nil {
 		return 0, err
 	}

@@ -188,6 +188,7 @@ func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) st
 		sb.WriteString(sc)
 	}
 	appendSessionToolsDirective(&sb, h)
+	appendCrossProviderSubagentNote(&sb, h)
 	if sb.Len() == 0 {
 		return userMsg
 	}
@@ -201,7 +202,7 @@ func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) st
 func agentTurnDirective(agent string) string {
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "", "general", "agent":
-		return "Be the general partner: answer directly and emit a fenced handoff only when a specialist fits."
+		return "Be the full-capability general partner: handle chat, board cards, planning, code edits, commands, and subagent delegation directly per Access Mode."
 	case "canvas":
 		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code."
 	case "discuss":
@@ -274,10 +275,11 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 	sb.WriteString(userMsg)
 	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
 	case "", "general", "agent":
-		sb.WriteString("\n\nFollow your General agent instructions: help the user directly first " +
-			"(answer questions, inspect code/graph/memory/issues without forcing Canvas cards on non-feature chats), " +
-			"and when direction is clear emit a fenced ```handoff``` JSON block to hand the thread to " +
-			"canvas, discuss, architect, or dispatch. Never edit code directly.")
+		sb.WriteString("\n\nFollow your General agent instructions: handle what the user asks directly in this turn — " +
+			"answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards " +
+			"(canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, " +
+			"thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. " +
+			"Do not hand off to another agent just to perform work you can do directly.")
 	case "canvas":
 		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, " +
 			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +
@@ -435,9 +437,14 @@ func appendSessionToolsDirective(sb *strings.Builder, h SessionHandle) {
 	var disabledMCPs []string
 	for name, enabled := range h.MCPOverrides {
 		if !enabled && strings.TrimSpace(name) != "" {
-			disabledMCPs = append(disabledMCPs, strings.TrimSpace(name))
+			clean := strings.TrimSpace(name)
+			if strings.EqualFold(clean, "fabrik_fabrik") {
+				continue
+			}
+			disabledMCPs = append(disabledMCPs, clean)
 		}
 	}
+	sort.Strings(disabledMCPs)
 	if len(h.DisabledSkills) == 0 && len(disabledMCPs) == 0 {
 		return
 	}
@@ -447,6 +454,17 @@ func appendSessionToolsDirective(sb *strings.Builder, h SessionHandle) {
 			strings.Join(h.DisabledSkills, ", "))
 	}
 	if len(disabledMCPs) > 0 {
-		fmt.Fprintf(sb, "\n- Disabled MCP servers for this session (do not invoke): %s", strings.Join(disabledMCPs, ", "))
+		fabrikDisabled := false
+		for _, n := range disabledMCPs {
+			if strings.EqualFold(n, "fabrik") {
+				fabrikDisabled = true
+				break
+			}
+		}
+		if fabrikDisabled {
+			fmt.Fprintf(sb, "\n- Disabled MCP servers for this session (do not invoke): %s", strings.Join(disabledMCPs, ", "))
+		} else {
+			fmt.Fprintf(sb, "\n- Disabled third-party MCP servers for this session (do not invoke; built-in fabrik MCP remains enabled): %s", strings.Join(disabledMCPs, ", "))
+		}
 	}
 }

@@ -140,6 +140,7 @@ func ShipCommit(ctx context.Context, boardID, sessionID, message string, stageAl
 	branch, _ := gitRun(ctx, dir, "branch", "--show-current")
 	_, _ = canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
 		fmt.Sprintf("Committed %s %s", truncateFirstLine(sha, 12), truncateFirstLine(subject, 120)), "", "")
+	markShippedIfBuild(sessionID)
 	return &ShipCommitResult{CommitSHA: strings.TrimSpace(sha), Subject: strings.TrimSpace(subject), Branch: strings.TrimSpace(branch)}, nil
 }
 
@@ -212,6 +213,7 @@ func ShipCreatePR(ctx context.Context, boardID, sessionID, title, body, base str
 	}
 	_, _ = canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
 		"Created PR: "+url, "", "")
+	markShippedIfBuild(sessionID)
 	return &ShipPRResult{URL: url}, nil
 }
 
@@ -255,7 +257,25 @@ func ShipMergeWorktree(ctx context.Context, boardID, sessionID string, removeAft
 			return res, fmt.Errorf("fabrik: merged %s but worktree removal failed: %w", wtBranch, err)
 		}
 	}
+	markShippedIfBuild(sessionID)
 	return res, nil
+}
+
+// markShippedIfBuild transitions build threads to shipped after ship actions.
+func markShippedIfBuild(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	ctx := context.WithoutCancel(background())
+	sess, err := canvasstore.GetACPSession(ctx, sid)
+	if err != nil {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(sess.ThreadKind), "build") {
+		return
+	}
+	_, _ = canvasstore.UpdateACPSessionBuildStatus(ctx, sid, "shipped")
 }
 
 // CheckShipCapabilities reports repo/worktree/gh/dirty/branch state.

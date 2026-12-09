@@ -135,6 +135,23 @@ func providerAuthEnv(pc canvasstore.ACPProviderConfig) []string {
 	return exec.MergeEnv(os.Environ(), extra)
 }
 
+// providerAuthEnvForProbe returns hermetic env for scripted runners (only
+// pc.Env) while OSRunner merges host os.Environ() + pc.Env. This prevents host
+// env vars from polluting unit tests using stubUsageRunner.
+func providerAuthEnvForProbe(runner exec.Runner, pc canvasstore.ACPProviderConfig) []string {
+	if _, ok := runner.(exec.OSRunner); ok {
+		return providerAuthEnv(pc)
+	}
+	var out []string
+	for k, v := range pc.Env {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
 func fakeProviderAuthStatuses() []ProviderAuthStatus {
 	now := time.Now().UTC().Format(time.RFC3339)
 	return []ProviderAuthStatus{
@@ -273,7 +290,7 @@ func checkOneProviderAuth(
 	case canvasacp.ProviderOpenCode:
 		opencodeMethod = probeOpenCodeAuthOnly(ctx, runner, effectiveBin, &u)
 	case canvasacp.ProviderCursor:
-		probeCursorUsage(ctx, runner, effectiveBin, &u, false)
+		probeCursorUsageWithEnv(ctx, runner, effectiveBin, providerAuthEnvForProbe(runner, pc), pc.ExtraArgs, &u, false)
 	case canvasacp.ProviderAntigravity:
 		probeAntigravityUsage(ctx, runner, effectiveBin, &u)
 	case canvasacp.ProviderClaude:

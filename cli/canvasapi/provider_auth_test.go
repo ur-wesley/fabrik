@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
@@ -367,4 +368,72 @@ func TestInvalidateProviderAuthCaches(t *testing.T) {
 	InvalidateProviderAuthCaches()
 	_, ok := defaultProviderAuthCache.snapshot()
 	assert.False(t, ok, "auth cache must be cleared")
+}
+
+func cursorUnauthenticatedRunner() stubUsageRunner {
+	return stubUsageRunner{
+		bins: map[string]bool{"cursor-agent": true},
+		outputs: map[string]string{
+			"cursor-agent status --format json": `{"status":"unauthenticated","isAuthenticated":false}`,
+			"cursor-agent about --format json":  `{}`,
+		},
+	}
+}
+
+func TestCheckOneProviderAuthCursorEnvOverrides(t *testing.T) {
+	cases := []struct {
+		name       string
+		envKey     string
+		wantMethod string
+		wantLabel  string
+	}{
+		{"grok-build-api-key", "GROK_BUILD_API_KEY", "api-key", "API key (env)"},
+		{"cursor-api-key", "CURSOR_API_KEY", "api-key", "API key (env)"},
+		{"cursor-auth-token", "CURSOR_AUTH_TOKEN", "auth-token", "Auth token (env)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupAuthTestStore(t)
+			t.Setenv("CURSOR_API_KEY", "")
+			t.Setenv("GROK_BUILD_API_KEY", "")
+			t.Setenv("CURSOR_AUTH_TOKEN", "")
+			t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+			cursorTokenStatusReader = nil
+			t.Cleanup(func() { cursorTokenStatusReader = nil })
+
+			ctx := t.Context()
+			cfg, err := canvasstore.GetCanvasConfig(ctx)
+			require.NoError(t, err)
+			pc := cfg.ACP.Providers["cursor"]
+			if pc.Env == nil {
+				pc.Env = map[string]string{}
+			}
+			pc.Env[tc.envKey] = "secret-value"
+			pc.Enabled = true
+			cfg.ACP.Providers["cursor"] = pc
+
+			st := checkOneProviderAuth(ctx, cursorUnauthenticatedRunner(), defaultProviderVersionDeps(), cfg, canvasacp.ProviderCursor)
+			assert.True(t, st.Installed)
+			assert.True(t, st.Authenticated, "env %s must authenticate cursor", tc.envKey)
+			assert.Equal(t, []string{tc.wantMethod}, st.AuthProviders)
+			assert.Equal(t, tc.wantMethod, st.AuthMethod)
+			assert.Equal(t, tc.wantLabel, st.AccountLabel)
+			assert.Empty(t, st.Error)
+
+			// Even when stale local OAuth makes `status` return isAuthenticated:true
+			// without user details, env override still surfaces its method/label.
+			staleStatusRunner := stubUsageRunner{
+				bins: map[string]bool{"cursor-agent": true},
+				outputs: map[string]string{
+					"cursor-agent status --format json": `{"status":"authenticated","isAuthenticated":true,"message":"Logged in (unable to fetch user details)"}`,
+					"cursor-agent about --format json":  `{"userEmail":null}`,
+				},
+			}
+			st2 := checkOneProviderAuth(ctx, staleStatusRunner, defaultProviderVersionDeps(), cfg, canvasacp.ProviderCursor)
+			assert.True(t, st2.Authenticated)
+			assert.Equal(t, []string{tc.wantMethod}, st2.AuthProviders)
+			assert.Equal(t, tc.wantLabel, st2.AccountLabel)
+			assert.Empty(t, st2.Error)
+		})
+	}
 }

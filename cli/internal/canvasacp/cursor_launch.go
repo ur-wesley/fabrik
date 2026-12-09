@@ -117,9 +117,108 @@ func parseCursorVersionKey(name string) (int64, error) {
 	return dateKey*1_000_000 + timeKey, nil
 }
 
+// cursorAuthEnv bridges Grok Build auth tokens into the env cursor-agent
+// actually reads: cursor-agent checks GROK_BUILD_API_KEY for API keys but
+// only CURSOR_AUTH_TOKEN for bearer auth tokens.
+func cursorAuthEnv(env []string) []string {
+	envKeyMatches := func(a, b string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+		}
+		return strings.TrimSpace(a) == strings.TrimSpace(b)
+	}
+	lookupIn := func(entries []string, key string) (string, bool) {
+		for _, entry := range entries {
+			if k, v, ok := strings.Cut(entry, "="); ok && envKeyMatches(k, key) {
+				if strings.TrimSpace(v) != "" {
+					return v, true
+				}
+				return "", true
+			}
+		}
+		return "", false
+	}
+	hasNonEmpty := func(entries []string, key string) bool {
+		if v, ok := lookupIn(entries, key); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
+		return false
+	}
+	if hasNonEmpty(env, "CURSOR_AUTH_TOKEN") || hasNonEmpty(os.Environ(), "CURSOR_AUTH_TOKEN") {
+		return env
+	}
+	grokVal := ""
+	if v, ok := lookupIn(env, "GROK_BUILD_AUTH_TOKEN"); ok && strings.TrimSpace(v) != "" {
+		grokVal = v
+	} else if v, ok := lookupIn(os.Environ(), "GROK_BUILD_AUTH_TOKEN"); ok && strings.TrimSpace(v) != "" {
+		grokVal = v
+	}
+	if strings.TrimSpace(grokVal) == "" {
+		return env
+	}
+	return append(env, "CURSOR_AUTH_TOKEN="+grokVal)
+}
+
+// cursorModelListArgs extracts ONLY global auth/endpoint flags from extraArgs
+// and places them BEFORE subArgs (where Commander's root Et.opts() reads them).
+func cursorModelListArgs(extraArgs []string, subArgs ...string) []string {
+	valueFlags := map[string]bool{
+		"--api-key":   true,
+		"--auth-token": true,
+		"--endpoint":  true,
+		"-e":          true,
+		"--header":    true,
+		"-H":          true,
+	}
+	boolFlags := map[string]bool{
+		"--insecure": true,
+		"-k":         true,
+	}
+	var kept []string
+	for i := 0; i < len(extraArgs); {
+		arg := extraArgs[i]
+		if base, _, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(arg, "-") {
+			if valueFlags[base] {
+				kept = append(kept, arg)
+			}
+			i++
+			continue
+		}
+		if valueFlags[arg] {
+			if i+1 < len(extraArgs) {
+				kept = append(kept, arg, extraArgs[i+1])
+				i += 2
+			} else {
+				kept = append(kept, arg)
+				i++
+			}
+			continue
+		}
+		if boolFlags[arg] {
+			kept = append(kept, arg)
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			// Unknown/chat-only flag (e.g. --model, --sandbox, --mode):
+			// skip its value too so it cannot shift into the models position.
+			if i+1 < len(extraArgs) && !strings.HasPrefix(extraArgs[i+1], "-") {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		// Bare positional in ExtraArgs: ignore so it cannot break `models`.
+		i++
+	}
+	return append(kept, subArgs...)
+}
+
 // cursorStreamEnv supplies the Node compile-cache and invocation env vars that
 // cursor-agent.ps1 sets when running node.exe + index.js directly on Windows.
 func cursorStreamEnv(execName string, env []string) []string {
+	env = cursorAuthEnv(env)
 	if runtime.GOOS != "windows" || !strings.EqualFold(filepath.Base(execName), "node.exe") {
 		return env
 	}

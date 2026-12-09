@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"sort"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
@@ -18,6 +20,16 @@ type RewindResult struct {
 	AttachmentsJSON string     `json:"attachments_json"`
 	RestoredPaths   []string   `json:"restored_paths"`
 	Session         ACPSession `json:"session"`
+	DroppedTurns    int        `json:"dropped_turns"`
+}
+
+// RewindPreview is a dry-run of a rewind: how many user turns would be cut and
+// which files would be restored.
+type RewindPreview struct {
+	HasCheckpoint bool                     `json:"has_checkpoint"`
+	DroppedTurns  int                      `json:"dropped_turns"`
+	Files         []checkpoint.ChangedFile `json:"files"`
+	RepoRoot      string                   `json:"repo_root"`
 }
 
 // RewindChat removes userMessageID and everything after it. restoreFiles restores that turn's before snapshot
@@ -49,7 +61,53 @@ func RewindChat(sessionID, userMessageID string, restoreFiles bool) (RewindResul
 		return RewindResult{}, errors.New("fabrik: rewind target must be a user message")
 	}
 
-	// The session reset comes first: a crash between it and the delete leaves a session that replays its
+	// Best-effort: a non-empty queue must not keep draining after history is cut.
+	if perr := pauseQueueIfNonEmpty(ctx, sid); perr != nil {
+		log.Printf("canvas chat: rewind pause queue session=%s: %v", sid, perr)
+	}
+
+	// Count the cut turns and collect the checkpointed turns in range for the
+	// precondition check below.
+	droppedTurns := 1
+	var rangeCps []canvasstore.ChatCheckpoint
+	var rangeRepo string
+	if msgsFrom, merr := canvasstore.ListChatMessagesFrom(ctx, sid, uid); merr == nil {
+		count := 0
+		for _, m := range msgsFrom {
+			if strings.ToLower(strings.TrimSpace(m.Role)) == "user" {
+				count++
+			}
+		}
+		if count > 0 {
+			droppedTurns = count
+		}
+		if cps, cerr := canvasstore.ListChatCheckpoints(ctx, sid); cerr == nil {
+			inRange := make(map[string]struct{}, len(msgsFrom))
+			for _, m := range msgsFrom {
+				if strings.ToLower(strings.TrimSpace(m.Role)) == "user" {
+					inRange[m.ID] = struct{}{}
+				}
+			}
+			for _, cp := range cps {
+				if _, ok := inRange[cp.UserMessageID]; ok {
+					rangeCps = append(rangeCps, cp)
+					if rangeRepo == "" && strings.TrimSpace(cp.RepoPath) != "" {
+						rangeRepo = strings.TrimSpace(cp.RepoPath)
+					}
+				}
+			}
+		}
+	}
+
+	// A clean precondition refusal (sibling writer) must not tear down the live
+	// provider session first.
+	if restoreFiles && len(rangeCps) > 0 && strings.TrimSpace(rangeRepo) != "" {
+		if err := checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, rangeRepo), sid); err != nil {
+			return RewindResult{}, err
+		}
+	}
+
+	// The session reset comes before the file writes: a crash between it and the delete leaves a session that replays its
 	// transcript, instead of a provider session that still remembers the turns this rewind cuts.
 	if rerr := resetProviderSession(ctx, sess); rerr != nil {
 		return RewindResult{}, rerr
@@ -60,21 +118,186 @@ func RewindChat(sessionID, userMessageID string, restoreFiles bool) (RewindResul
 		if restored == nil {
 			restored = []string{}
 		}
-		return RewindResult{RestoredPaths: restored}, rerr
+		return RewindResult{RestoredPaths: restored, DroppedTurns: droppedTurns}, rerr
+	}
+	cutCheckpointIDs := make([]string, 0, len(rangeCps))
+	for _, cp := range rangeCps {
+		cutCheckpointIDs = append(cutCheckpointIDs, cp.UserMessageID)
 	}
 	if _, derr := canvasstore.DeleteChatMessagesFrom(ctx, sid, uid); derr != nil {
 		return RewindResult{}, derr
 	}
+	// Best-effort: drop the git refs of the cut turns so refs do not leak.
+	dropRewindCheckpointRefs(ctx, rangeRepo, sid, cutCheckpointIDs)
 	sess, err = canvasstore.GetACPSession(ctx, sid)
 	if err != nil {
 		return RewindResult{}, err
+	}
+	if restored == nil {
+		restored = []string{}
 	}
 	return RewindResult{
 		Session:         sess,
 		Body:            removed.Body,
 		AttachmentsJSON: chatMessageAttachments(removed),
 		RestoredPaths:   restored,
+		DroppedTurns:    droppedTurns,
 	}, nil
+}
+
+// PreviewRewind dry-runs a rewind: it validates the session and user message,
+// counts the user messages from userMessageID onward, and aggregates the net
+// files that a restore would touch (earliest-touch before SHA vs current tree).
+func PreviewRewind(sessionID, userMessageID string) (RewindPreview, error) {
+	ctx := background()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return RewindPreview{}, errors.New("fabrik: session id is required")
+	}
+	uid := strings.TrimSpace(userMessageID)
+	if uid == "" {
+		return RewindPreview{}, errors.New("fabrik: chat message id is required")
+	}
+	if _, err := canvasstore.GetACPSession(ctx, sid); err != nil {
+		return RewindPreview{}, err
+	}
+	removed, err := findChatMessage(ctx, sid, uid)
+	if err != nil {
+		return RewindPreview{}, err
+	}
+	if strings.ToLower(strings.TrimSpace(removed.Role)) != "user" {
+		return RewindPreview{}, errors.New("fabrik: rewind target must be a user message")
+	}
+	msgsFrom, err := canvasstore.ListChatMessagesFrom(ctx, sid, uid)
+	if err != nil {
+		return RewindPreview{}, err
+	}
+	dropped := 0
+	inRange := make(map[string]struct{}, len(msgsFrom))
+	for _, m := range msgsFrom {
+		if strings.ToLower(strings.TrimSpace(m.Role)) == "user" {
+			dropped++
+			inRange[m.ID] = struct{}{}
+		}
+	}
+	if dropped == 0 {
+		dropped = 1
+	}
+	allCps, err := canvasstore.ListChatCheckpoints(ctx, sid)
+	if err != nil {
+		return RewindPreview{}, err
+	}
+	// Keep turn order: order by the message range, not by checkpoint row order.
+	pos := make(map[string]int, len(msgsFrom))
+	for i, m := range msgsFrom {
+		pos[m.ID] = i
+	}
+	var turns []canvasstore.ChatCheckpoint
+	for _, cp := range allCps {
+		if _, ok := inRange[cp.UserMessageID]; ok && strings.TrimSpace(cp.BeforeSHA) != "" {
+			turns = append(turns, cp)
+		}
+	}
+	sort.Slice(turns, func(i, j int) bool { return pos[turns[i].UserMessageID] < pos[turns[j].UserMessageID] })
+	files := []checkpoint.ChangedFile{}
+	if len(turns) == 0 {
+		return RewindPreview{HasCheckpoint: false, DroppedTurns: dropped, Files: files}, nil
+	}
+	repo := ""
+	for _, cp := range turns {
+		if strings.TrimSpace(cp.RepoPath) != "" {
+			repo = strings.TrimSpace(cp.RepoPath)
+			break
+		}
+	}
+	if repo == "" {
+		return RewindPreview{HasCheckpoint: true, DroppedTurns: dropped, Files: files}, nil
+	}
+	repoRoot := repo
+	if root, rerr := checkpoint.Root(ctx, repo); rerr == nil && strings.TrimSpace(root) != "" {
+		repoRoot = strings.TrimSpace(root)
+	}
+	if !checkpoint.Available(ctx, repo) {
+		return RewindPreview{HasCheckpoint: true, DroppedTurns: dropped, Files: files, RepoRoot: repoRoot}, nil
+	}
+	groups, err := rewindRestoreGroupsFromTurns(ctx, repo, turns)
+	if err != nil {
+		return RewindPreview{}, err
+	}
+	if len(groups) == 0 {
+		return RewindPreview{HasCheckpoint: true, DroppedTurns: dropped, Files: files, RepoRoot: repoRoot}, nil
+	}
+	cur, err := throwawaySnapshot(ctx, repo, sid, uid)
+	if err != nil {
+		return RewindPreview{}, err
+	}
+	seen := make(map[string]checkpoint.ChangedFile)
+	for _, group := range groups {
+		want := make(map[string]struct{}, len(group.paths))
+		for _, p := range group.paths {
+			want[p] = struct{}{}
+		}
+		changed, cerr := checkpoint.Changes(ctx, repo, group.sha, cur)
+		if cerr != nil {
+			return RewindPreview{}, cerr
+		}
+		for _, f := range changed {
+			if _, ok := want[f.Path]; !ok {
+				continue
+			}
+			if _, dup := seen[f.Path]; !dup {
+				seen[f.Path] = f
+			}
+		}
+	}
+	for _, f := range seen {
+		files = append(files, f)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if files == nil {
+		files = []checkpoint.ChangedFile{}
+	}
+	return RewindPreview{HasCheckpoint: true, DroppedTurns: dropped, Files: files, RepoRoot: repoRoot}, nil
+}
+
+// RestoreRewindFilesOnly restores the files of userMessageID and all later
+// turns without deleting chat messages or resetting the provider session.
+func RestoreRewindFilesOnly(sessionID, userMessageID string) ([]string, error) {
+	ctx := background()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return []string{}, errors.New("fabrik: session id is required")
+	}
+	uid := strings.TrimSpace(userMessageID)
+	if uid == "" {
+		return []string{}, errors.New("fabrik: chat message id is required")
+	}
+	release, err := beginHistoryChange(sid)
+	if err != nil {
+		return []string{}, err
+	}
+	defer release()
+	if _, err := canvasstore.GetACPSession(ctx, sid); err != nil {
+		return []string{}, err
+	}
+	removed, err := findChatMessage(ctx, sid, uid)
+	if err != nil {
+		return []string{}, err
+	}
+	if strings.ToLower(strings.TrimSpace(removed.Role)) != "user" {
+		return []string{}, errors.New("fabrik: rewind target must be a user message")
+	}
+	restored, rerr := rewindRestoreFiles(ctx, sid, uid, true)
+	if rerr != nil {
+		if restored == nil {
+			restored = []string{}
+		}
+		return restored, rerr
+	}
+	if restored == nil {
+		restored = []string{}
+	}
+	return restored, nil
 }
 
 // ForkChat copies the transcript up to and including the reply that follows
@@ -195,8 +418,9 @@ func resetProviderSession(ctx context.Context, sess ACPSession) error {
 	if err := canvasstore.SetACPSessionReplayPending(ctx, sess.ID, true); err != nil {
 		return err
 	}
-	// Re-setting the session's own provider clears provider_session_id.
-	if _, err := canvasstore.SetACPSessionProvider(ctx, sess.ID, sess.Provider, sess.Model); err != nil {
+	// Clearing the provider-native id directly never requires a model: sessions
+	// with an empty model (tests, legacy rows) still reset.
+	if err := canvasstore.UpdateACPSessionProviderID(ctx, sess.ID, ""); err != nil {
 		return err
 	}
 	dropLiveChatSession(sess.ID)
@@ -211,6 +435,23 @@ func dropLiveChatSession(sid string) {
 		entry.provider.Cancel(entry.handle)
 	}
 	defaultChatStore.delete(sid)
+}
+
+// dropRewindCheckpointRefs deletes the git refs of the cut turns, best-effort.
+func dropRewindCheckpointRefs(ctx context.Context, repo, sid string, userMessageIDs []string) {
+	if len(userMessageIDs) == 0 || strings.TrimSpace(repo) == "" {
+		return
+	}
+	if !checkpoint.Available(ctx, repo) {
+		return
+	}
+	for _, uid := range userMessageIDs {
+		if strings.TrimSpace(uid) == "" {
+			continue
+		}
+		//nolint:errcheck,gosec // best-effort ref cleanup; history is already cut.
+		_ = checkpoint.DropRefs(ctx, repo, checkpointRef(sid, strings.TrimSpace(uid), ""))
+	}
 }
 
 // findChatMessage returns one persisted message of a session.
@@ -238,27 +479,27 @@ func chatMessageAttachments(msg canvasstore.ChatMessage) string {
 // rewindRestoreFiles restores the rewound turn's before snapshot over the
 // paths of that turn and of every later one, so the rewind undoes what agent
 // turns wrote and nothing else. A file no turn touched keeps the user's hand
-// edits. A turn without a checkpoint restores nothing.
+// edits. Turns without checkpoints restore nothing, but later checkpointed
+// turns still restore even when the target itself has no checkpoint row.
 func rewindRestoreFiles(ctx context.Context, sid, uid string, restoreFiles bool) ([]string, error) {
 	restored := []string{}
 	if !restoreFiles {
 		return restored, nil
 	}
-	cp, ok, err := canvasstore.GetChatCheckpoint(ctx, sid, uid)
+	turns, repo, err := rewindCheckpointRange(ctx, sid, uid)
 	if err != nil {
 		return nil, err
 	}
-	if !ok || strings.TrimSpace(cp.BeforeSHA) == "" {
+	if len(turns) == 0 {
 		return restored, nil
 	}
-	repo := strings.TrimSpace(cp.RepoPath)
-	if repo == "" || !checkpoint.Available(ctx, repo) {
+	if strings.TrimSpace(repo) == "" || !checkpoint.Available(ctx, repo) {
 		return nil, fmt.Errorf("fabrik: rewind restore: chat turn %s has no git repository to restore", uid)
 	}
 	if err := checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, repo), sid); err != nil {
 		return nil, err
 	}
-	groups, err := rewindRestoreGroups(ctx, repo, cp)
+	groups, err := rewindRestoreGroupsFromTurns(ctx, repo, turns)
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: rewind restore: %w", err)
 	}
@@ -284,6 +525,54 @@ type restoreGroup struct {
 	paths []string
 }
 
+// rewindCheckpointRange returns the checkpoints of the rewound turn and of
+// every later turn of its session, in turn order, plus the repo of the first
+// checkpointed turn. The range is derived from the message list (all user
+// messages from uid onward), so a target without its own checkpoint row still
+// restores later checkpointed turns.
+func rewindCheckpointRange(ctx context.Context, sid, uid string) ([]canvasstore.ChatCheckpoint, string, error) {
+	msgsFrom, err := canvasstore.ListChatMessagesFrom(ctx, sid, uid)
+	if err != nil {
+		// The message may have been cut concurrently; fall back to the target's
+		// own checkpoint row so a restore is still attempted.
+		cp, ok, cerr := canvasstore.GetChatCheckpoint(ctx, sid, uid)
+		if cerr != nil {
+			return nil, "", cerr
+		}
+		if !ok || strings.TrimSpace(cp.BeforeSHA) == "" {
+			return nil, "", nil
+		}
+		return []canvasstore.ChatCheckpoint{cp}, strings.TrimSpace(cp.RepoPath), nil
+	}
+	inRange := make(map[string]struct{}, len(msgsFrom))
+	order := make(map[string]int, len(msgsFrom))
+	for i, m := range msgsFrom {
+		if strings.ToLower(strings.TrimSpace(m.Role)) == "user" {
+			inRange[m.ID] = struct{}{}
+			order[m.ID] = i
+		}
+	}
+	all, err := canvasstore.ListChatCheckpoints(ctx, sid)
+	if err != nil {
+		return nil, "", err
+	}
+	var turns []canvasstore.ChatCheckpoint
+	for _, cp := range all {
+		if _, ok := inRange[cp.UserMessageID]; ok && strings.TrimSpace(cp.BeforeSHA) != "" {
+			turns = append(turns, cp)
+		}
+	}
+	sort.Slice(turns, func(i, j int) bool { return order[turns[i].UserMessageID] < order[turns[j].UserMessageID] })
+	repo := ""
+	for _, cp := range turns {
+		if strings.TrimSpace(cp.RepoPath) != "" {
+			repo = strings.TrimSpace(cp.RepoPath)
+			break
+		}
+	}
+	return turns, repo, nil
+}
+
 // rewindRestoreGroups maps every path changed by the rewound turn or any later one to the before snapshot of the
 // earliest turn that changed it, in turn order. It is the path set a rewind to target must restore: exactly the agent
 // turns' files, so hand edits outside a turn survive.
@@ -292,6 +581,11 @@ func rewindRestoreGroups(ctx context.Context, repo string, target canvasstore.Ch
 	if err != nil {
 		return nil, err
 	}
+	return rewindRestoreGroupsFromTurns(ctx, repo, turns)
+}
+
+// rewindRestoreGroupsFromTurns is the shared group builder over an explicit turn list.
+func rewindRestoreGroupsFromTurns(ctx context.Context, repo string, turns []canvasstore.ChatCheckpoint) ([]restoreGroup, error) {
 	order := make([]string, 0, len(turns))
 	pathsBySha := make(map[string][]string, len(turns))
 	assigned := make(map[string]struct{}, len(turns))
@@ -353,24 +647,22 @@ func turnEndState(
 }
 
 // rewindTurns returns the checkpoints of the rewound turn and of every later turn of its session, in turn order.
+// The range covers all user messages from the target onward, so a target
+// without its own checkpoint row still restores later checkpointed turns.
 func rewindTurns(ctx context.Context, target canvasstore.ChatCheckpoint) ([]canvasstore.ChatCheckpoint, error) {
-	checkpoints, err := canvasstore.ListChatCheckpoints(ctx, target.SessionID)
+	turns, _, err := rewindCheckpointRange(ctx, target.SessionID, target.UserMessageID)
 	if err != nil {
 		return nil, err
 	}
-	start := -1
-	for i, cp := range checkpoints {
-		if cp.UserMessageID == target.UserMessageID {
-			start = i
-			break
+	if len(turns) == 0 {
+		// No checkpointed turn in range: fall back to the target alone so the
+		// caller keeps its previous empty-group behaviour.
+		if strings.TrimSpace(target.BeforeSHA) != "" {
+			return []canvasstore.ChatCheckpoint{target}, nil
 		}
+		return []canvasstore.ChatCheckpoint{}, nil
 	}
-	if start < 0 {
-		// The row is there (the caller just read it), so this only guards a race
-		// with a concurrent delete: fall back to the rewound turn alone.
-		return []canvasstore.ChatCheckpoint{target}, nil
-	}
-	return checkpoints[start:], nil
+	return turns, nil
 }
 
 // forkChatTitle names a fork after its source, with a readable fallback for an

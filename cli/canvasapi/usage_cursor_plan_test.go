@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,4 +115,164 @@ func TestFetchCursorPeriodUsageHttptest(t *testing.T) {
 	applyCursorPeriodPayload(&u, payload)
 	assert.Equal(t, 42500, u.PlanIncludedRemainingCents)
 	assert.Equal(t, 15.0, u.PlanTotalPercentUsed)
+}
+
+func makeCursorTestJWT(expUnix int64) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + itoa(expUnix) + `}`))
+	return header + "." + payload + ".sig"
+}
+
+func itoa(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [32]byte
+	pos := len(buf)
+	for v > 0 {
+		pos--
+		buf[pos] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		pos--
+		buf[pos] = '-'
+	}
+	return string(buf[pos:])
+}
+
+func TestIsCursorJWTExpired(t *testing.T) {
+	now := time.Now()
+	expiredTok := makeCursorTestJWT(now.Add(-time.Hour).Unix())
+	expired, isJWT := isCursorJWTExpired(expiredTok, now)
+	assert.True(t, isJWT)
+	assert.True(t, expired)
+
+	futureTok := makeCursorTestJWT(now.Add(time.Hour).Unix())
+	expired, isJWT = isCursorJWTExpired(futureTok, now)
+	assert.True(t, isJWT)
+	assert.False(t, expired)
+
+	expired, isJWT = isCursorJWTExpired("opaque-non-jwt-token", now)
+	assert.False(t, isJWT)
+	assert.False(t, expired)
+
+	expired, isJWT = isCursorJWTExpired("", now)
+	assert.False(t, isJWT)
+	assert.False(t, expired)
+}
+
+func TestReadCursorTokensFileBothTokens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"accessToken":"a-123","refreshToken":"r-456"}`), 0o600))
+	access, refresh, ok := readCursorTokensFile(path)
+	assert.True(t, ok)
+	assert.Equal(t, "a-123", access)
+	assert.Equal(t, "r-456", refresh)
+
+	tok, ok := readCursorAccessTokenFile(path)
+	assert.True(t, ok)
+	assert.Equal(t, "a-123", tok)
+}
+
+func TestReadCursorTokenStatusExpiredFile(t *testing.T) {
+	now := time.Now()
+	expiredAccess := makeCursorTestJWT(now.Add(-2 * time.Hour).Unix())
+	expiredRefresh := makeCursorTestJWT(now.Add(-time.Hour).Unix())
+	p := filepath.Join(t.TempDir(), "auth.json")
+	require.NoError(t, os.WriteFile(p, []byte(`{"accessToken":"`+expiredAccess+`","refreshToken":"`+expiredRefresh+`"}`), 0o600))
+	t.Setenv("FABRIK_CURSOR_AUTH_FILE", p)
+
+	st := readCursorTokenStatus()
+	assert.True(t, st.HasLocalTokens)
+	assert.Equal(t, expiredAccess, st.AccessToken)
+	assert.Equal(t, expiredRefresh, st.RefreshToken)
+	assert.True(t, st.AccessExpired)
+	assert.True(t, st.RefreshExpired)
+}
+
+func cursorUnableToFetchDetailsRunner() stubUsageRunner {
+	return stubUsageRunner{
+		bins: map[string]bool{"cursor-agent": true},
+		outputs: map[string]string{
+			"cursor-agent status --format json": `{"status":"authenticated","isAuthenticated":true,` +
+				`"hasAccessToken":true,"hasRefreshToken":true,` +
+				`"message":"Logged in (unable to fetch user details)"}`,
+			"cursor-agent about --format json": `{"userEmail":null}`,
+		},
+	}
+}
+
+func TestProbeCursorUsageExpiredTokensMarksUnauthenticated(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	now := time.Now()
+	p := filepath.Join(t.TempDir(), "auth.json")
+	require.NoError(t, os.WriteFile(p,
+		[]byte(`{"accessToken":"`+makeCursorTestJWT(now.Add(-2*time.Hour).Unix())+`",`+
+			`"refreshToken":"`+makeCursorTestJWT(now.Add(-time.Hour).Unix())+`"}`), 0o600))
+	t.Setenv("FABRIK_CURSOR_AUTH_FILE", p)
+	t.Setenv("CURSOR_API_KEY", "")
+	t.Setenv("GROK_BUILD_API_KEY", "")
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	cursorTokenStatusReader = nil
+	t.Cleanup(func() { cursorTokenStatusReader = nil })
+
+	var u ProviderUsage
+	probeCursorUsage(t.Context(), cursorUnableToFetchDetailsRunner(), "cursor-agent", &u, false)
+	assert.True(t, u.Installed)
+	assert.False(t, u.Authenticated)
+	assert.Contains(t, u.Error, "Session expired")
+}
+
+func TestProbeCursorUsageValidTokensKeepsAuthenticated(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	now := time.Now()
+	p := filepath.Join(t.TempDir(), "auth.json")
+	require.NoError(t, os.WriteFile(p,
+		[]byte(`{"accessToken":"`+makeCursorTestJWT(now.Add(2*time.Hour).Unix())+`",`+
+			`"refreshToken":"`+makeCursorTestJWT(now.Add(24*time.Hour).Unix())+`"}`), 0o600))
+	t.Setenv("FABRIK_CURSOR_AUTH_FILE", p)
+	t.Setenv("CURSOR_API_KEY", "")
+	t.Setenv("GROK_BUILD_API_KEY", "")
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	cursorTokenStatusReader = nil
+	t.Cleanup(func() { cursorTokenStatusReader = nil })
+
+	var u ProviderUsage
+	probeCursorUsage(t.Context(), cursorUnableToFetchDetailsRunner(), "cursor-agent", &u, false)
+	assert.True(t, u.Installed)
+	assert.True(t, u.Authenticated)
+	assert.NotContains(t, u.Error, "Session expired")
+}
+
+func TestCursorEnvAuthOverride(t *testing.T) {
+	method, label, ok := cursorEnvAuthOverride([]string{"GROK_BUILD_API_KEY=secret"}, nil)
+	assert.True(t, ok)
+	assert.Equal(t, "api-key", method)
+	assert.Equal(t, "API key (env)", label)
+
+	method, label, ok = cursorEnvAuthOverride([]string{"cursor_auth_token=tok"}, nil)
+	assert.True(t, ok)
+	assert.Equal(t, "auth-token", method)
+	assert.Equal(t, "Auth token (env)", label)
+
+	method, label, ok = cursorEnvAuthOverride(nil, []string{"--api-key=xyz"})
+	assert.True(t, ok)
+	assert.Equal(t, "api-key", method)
+	assert.Equal(t, "API key (CLI args)", label)
+
+	method, label, ok = cursorEnvAuthOverride(nil, []string{"--auth-token"})
+	assert.True(t, ok)
+	assert.Equal(t, "auth-token", method)
+	assert.Equal(t, "Auth token (CLI args)", label)
+
+	_, _, ok = cursorEnvAuthOverride(nil, nil)
+	assert.False(t, ok)
 }

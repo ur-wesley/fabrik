@@ -565,6 +565,19 @@ func streamSubagentReply(
 	handle canvasacp.SessionHandle,
 	ch <-chan PatchEvent,
 ) (reply string, tokensIn, tokensOut int, err error) {
+	return streamSubagentReplyWithEvents(ctx, interactive, handle, ch, nil)
+}
+
+// streamSubagentReplyWithEvents drains a subagent's stream like
+// streamSubagentReply, additionally handing each event to onEvent (when set) so
+// a host can stream nested subagent progress into the parent turn.
+func streamSubagentReplyWithEvents(
+	ctx context.Context,
+	interactive canvasacp.InteractiveProvider,
+	handle canvasacp.SessionHandle,
+	ch <-chan PatchEvent,
+	onEvent func(canvasacp.PatchEvent),
+) (reply string, tokensIn, tokensOut int, err error) {
 	var logBuf strings.Builder
 	var stepIn, stepOut, summaryIn, summaryOut int
 	var streamErr error
@@ -577,6 +590,9 @@ func streamSubagentReply(
 				streamErr = qerr
 			}
 			continue
+		}
+		if onEvent != nil {
+			onEvent(ev)
 		}
 		if ev.Kind == canvasacp.EventKindActivity && ev.Status == "finish" {
 			stepIn += ev.TokensIn

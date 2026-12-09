@@ -301,7 +301,7 @@ func (a *AntigravityAdapter) runtimeFor(
 		return "", "", nil, err
 	}
 	workspace = antigravityWorkspaceDir(dir)
-	env = runtimeEnv(ProviderAntigravity, dir)
+	env = runtimeEnvFor(ProviderAntigravity, dir, h.RepoPath)
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
 	a.mu.Unlock()

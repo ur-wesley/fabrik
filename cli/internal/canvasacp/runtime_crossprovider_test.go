@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,4 +171,102 @@ func TestResumePromptAgentSwitchDirective(t *testing.T) {
 	// Unchanged agent keeps the resumed prompt clean.
 	clean := buildResumePrompt(h, "next")
 	assert.NotContains(t, clean, "Active primary agent switched")
+}
+
+func TestMergeSessionHandleOverridesCopiesHostFields(t *testing.T) {
+	stored := SessionHandle{ID: "s1", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general"}
+	override := SessionHandle{
+		ID:             "s1",
+		ParentProvider: "cursor",
+		ParentAgent:    "orchestrator",
+		HostToken:      "tok-1",
+		HostSessionID:  "host-sess-1",
+		HostTurnID:     "host-turn-1",
+		HostBoardID:    "host-board-1",
+		SubagentDepth:  2,
+	}
+	got := mergeSessionHandleOverrides(stored, override)
+	assert.Equal(t, "cursor", got.ParentProvider)
+	assert.Equal(t, "orchestrator", got.ParentAgent)
+	assert.Equal(t, "tok-1", got.HostToken)
+	assert.Equal(t, "host-sess-1", got.HostSessionID)
+	assert.Equal(t, "host-turn-1", got.HostTurnID)
+	assert.Equal(t, "host-board-1", got.HostBoardID)
+	assert.Equal(t, 2, got.SubagentDepth)
+
+	// Empty/zero overrides keep the stored values.
+	kept := mergeSessionHandleOverrides(got, SessionHandle{ID: "s1"})
+	assert.Equal(t, "cursor", kept.ParentProvider)
+	assert.Equal(t, "orchestrator", kept.ParentAgent)
+	assert.Equal(t, "tok-1", kept.HostToken)
+	assert.Equal(t, "host-sess-1", kept.HostSessionID)
+	assert.Equal(t, "host-turn-1", kept.HostTurnID)
+	assert.Equal(t, "host-board-1", kept.HostBoardID)
+	assert.Equal(t, 2, kept.SubagentDepth)
+}
+
+func TestMergeSessionHandleOverridesExplicitFlagsReplace(t *testing.T) {
+	stored := SessionHandle{
+		ID:             "s1",
+		Provider:       ProviderOpenCode,
+		BoardID:        "b1",
+		Agent:          "general",
+		FastModel:      "fast-x",
+		SubagentModels: map[string]string{"builder": "cursor:composer-1", "tester": "claude:sonnet"},
+	}
+
+	// HasSubagentModels replaces (deleted keys must not linger), HasFastModel clears.
+	got := mergeSessionHandleOverrides(stored, SessionHandle{
+		HasSubagentModels: true,
+		SubagentModels:    map[string]string{"builder": "opencode:anthropic/claude-sonnet-4-5"},
+		HasFastModel:      true,
+	})
+	assert.Equal(t, map[string]string{"builder": "opencode:anthropic/claude-sonnet-4-5"}, got.SubagentModels)
+	assert.Empty(t, got.FastModel)
+
+	// An empty override map with the flag set clears stored subagent models.
+	cleared := mergeSessionHandleOverrides(got, SessionHandle{HasSubagentModels: true})
+	assert.Nil(t, cleared.SubagentModels)
+
+	// The stored copy must not alias the override map.
+	ov := SessionHandle{HasSubagentModels: true, SubagentModels: map[string]string{"builder": "cursor:composer-1"}}
+	copied := mergeSessionHandleOverrides(SessionHandle{ID: "s2"}, ov)
+	ov.SubagentModels["builder"] = "mutated"
+	assert.Equal(t, "cursor:composer-1", copied.SubagentModels["builder"])
+
+	// Without the flags the legacy merge behaviour stands.
+	merged := mergeSessionHandleOverrides(stored, SessionHandle{
+		FastModel:      "fast-y",
+		SubagentModels: map[string]string{"reviewer": "cursor:composer-1"},
+	})
+	assert.Equal(t, "fast-y", merged.FastModel)
+	assert.Equal(t, "cursor:composer-1", merged.SubagentModels["builder"])
+	assert.Equal(t, "cursor:composer-1", merged.SubagentModels["reviewer"])
+}
+
+func TestBuildResumePromptCrossProviderNote(t *testing.T) {
+	h := SessionHandle{
+		ID:             "s1",
+		Provider:       ProviderOpenCode,
+		BoardID:        "b1",
+		Agent:          "general",
+		ParentProvider: "cursor",
+		SubagentModels: map[string]string{"builder": "cursor:composer-1"},
+	}
+	p := buildResumePrompt(h, "next")
+	assert.Contains(t, p, "Cross-provider subagents: invoke these with Fabrik MCP subagent_run")
+	assert.Contains(t, p, "builder=cursor:composer-1")
+	assert.Contains(t, p, "not native task/Agent")
+	assert.True(t, strings.HasSuffix(p, "next"))
+
+	// No overrides -> the resumed prompt stays bare.
+	clean := SessionHandle{ID: "s2", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general"}
+	assert.Equal(t, "next", buildResumePrompt(clean, "next"))
+
+	// Same-provider overrides stay native and add no note.
+	sameProvider := SessionHandle{
+		ID: "s3", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general",
+		SubagentModels: map[string]string{"builder": "opencode:anthropic/claude-sonnet-4-5"},
+	}
+	assert.Equal(t, "next", buildResumePrompt(sameProvider, "next"))
 }

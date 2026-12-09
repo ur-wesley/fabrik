@@ -23,11 +23,13 @@ const (
 
 // ToolPolicyForAgent maps a chat agent name to its execution tier. Unknown,
 // empty and non-code planner agents all land on NonCode (fail-closed).
+// The default general agent is full-capability (CodeEdit) alongside the
+// build executors; its shell/edit ceiling still follows the session AccessMode.
 func ToolPolicyForAgent(agent string) ToolPolicy {
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "queue-verify", "tester", "verify":
 		return ToolPolicyVerifyOnly
-	case "build", "queue-build", "builder":
+	case "", "general", "agent", "build", "queue-build", "builder":
 		return ToolPolicyCodeEdit
 	case "orchestrator":
 		return ToolPolicyOrchestrator

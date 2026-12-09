@@ -87,7 +87,14 @@ func TestAntigravityAccessEffortAndResumeArgs(t *testing.T) {
 	assert.Equal(t, chat, antigravityAccessFlags("architect", "auto"))
 	assert.Equal(t, chat, antigravityAccessFlags("researcher", "auto"))
 	assert.Equal(t, chat, antigravityAccessFlags("plan", "full"))
-	assert.Equal(t, chat, antigravityAccessFlags("", ""))
+	// General is full-capability (ToolPolicyCodeEdit): no deny rules in
+	// full/auto/ask, and read-only denies shell, writes, and Fabrik mutations.
+	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("general", "full"))
+	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("general", "auto"))
+	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("general", "ask"))
+	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("", ""))
+	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("general", ""))
+	// Read-only for general is checked below against the build read-only ceiling.
 
 	// Code-capable agents keep shell and file writes.
 	assert.Equal(t, []string{"--dangerously-skip-permissions"}, antigravityAccessFlags("build", "full"))
@@ -118,6 +125,9 @@ func TestAntigravityAccessEffortAndResumeArgs(t *testing.T) {
 	assert.True(t, sort.StringsAreSorted(ro.Permissions.Deny), "deny list must be deterministic")
 	// Read-only is the same ceiling for a chat agent, however the mode is spelled.
 	assert.Equal(t, readOnly, antigravityAccessFlags("canvas", " readonly "))
+	// General in read-only matches the same ceiling (shell, writes, Fabrik mutations denied).
+	assert.Equal(t, readOnly, antigravityAccessFlags("general", "read-only"))
+	assert.Equal(t, readOnly, antigravityAccessFlags("", "read-only"))
 }
 
 func TestAntigravityAccessFlagsMCPOverrides(t *testing.T) {

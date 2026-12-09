@@ -57,6 +57,37 @@ func StreamChat(sessionID, message string, emit func(ev PatchEvent, index int)) 
 //nolint:gochecknoglobals // test seam for the turn's first write.
 var appendUserMessage = canvasstore.AppendChatMessageWithAttachments
 
+// isBuildStatusThread reports whether build_status lifecycle applies.
+func isBuildStatusThread(sess canvasstore.ACPSession) bool {
+	kind := strings.ToLower(strings.TrimSpace(sess.ThreadKind))
+	if kind == "build" || kind == "verify" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(sess.Agent), canvasstore.CanvasAgentBuild)
+}
+
+// markBuildStatus best-effort persists build_status for build/verify threads.
+func markBuildStatus(sessionID, status string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	sess, err := canvasstore.GetACPSession(context.WithoutCancel(background()), sid)
+	if err != nil {
+		return
+	}
+	if !isBuildStatusThread(sess) {
+		return
+	}
+	if strings.TrimSpace(sess.BuildStatus) == strings.TrimSpace(status) {
+		return
+	}
+	_, _ = canvasstore.UpdateACPSessionBuildStatus(context.WithoutCancel(background()), sid, status)
+}
+
+func markBuildStatusNeedsInput(sessionID string) { markBuildStatus(sessionID, "needs_input") }
+func markBuildStatusRunning(sessionID string)    { markBuildStatus(sessionID, "running") }
+
 // StreamChatWithAttachments is like StreamChat but also handles JSON attachments. Each patch carries the turn id.
 // Errors from before the turn began are returned as they are. Every error after that is a *TurnError that names
 // the turn, and a send that finds the session busy returns ErrTurnInFlight, which belongs to no turn.
@@ -71,6 +102,7 @@ func StreamChatWithAttachments(
 	}
 	// Every human user send resets the consecutive auto-continue counter (E9).
 	resetAutoContinueOnHumanSend(sid, "user")
+	markBuildStatusRunning(sid)
 	// A turn-level failure pauses the queue, so the drain loop stops instead of grinding through queued messages. A
 	// cancelled turn, a single failed tool call and a send that found the session busy are not turn-level failures:
 	// they leave the user's queue state alone, and Stop pauses explicitly when it has to.
@@ -91,8 +123,11 @@ func StreamChatWithAttachments(
 	var turnRepo string
 	var userMsg canvasstore.ChatMessage
 
-	recordAndEmit := func(ev PatchEvent, index int) {
-		defaultActiveTurns.appendEvent(sid, activeTurn, ev, index)
+	// liveEmit is the turn's shared emission step: artifact bookkeeping plus
+	// the caller's emit callback. The provider stream and injected child
+	// subagent events both go through it, each with the index it was recorded
+	// under, so a window never sees a duplicated or out-of-order index.
+	liveEmit := func(ev PatchEvent, index int) {
 		if ev.Artifact != nil {
 			noteTurnArtifact(ctx, sid, userMsg.ID, turnRepo, seenArtifactPaths, ev.Artifact, &artifactsChanged)
 		}
@@ -100,6 +135,18 @@ func StreamChatWithAttachments(
 			emit(ev, index, activeTurn.turnID)
 		}
 	}
+	activeTurn.setEmitter(liveEmit)
+
+	// recordAndEmit buffers ev on the active turn and emits it under the
+	// turn's emit lock, so one monotonic index sequence covers the provider
+	// stream and injected subagent events. The index is allocated there, never
+	// by the caller.
+	recordAndEmit := func(ev PatchEvent) {
+		activeTurn.emitRecorded(defaultActiveTurns, sid, ev)
+	}
+	// recordAndEmitIndexed adapts recordAndEmit for the turn-shaping helpers
+	// that still take an index hint; the hint is not authoritative.
+	recordAndEmitIndexed := func(ev PatchEvent, _ int) { recordAndEmit(ev) }
 
 	userMsg, aerr := appendUserMessage(
 		ctx, sid, "user", message, "", "", persistedAttJSON,
@@ -110,7 +157,7 @@ func StreamChatWithAttachments(
 	sess = ensureSessionTitle(ctx, sess, message, attachments)
 
 	startEv := PatchEvent{Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running", TS: time.Now().UnixMilli()}
-	recordAndEmit(startEv, 0)
+	recordAndEmit(startEv)
 
 	// runOnce starts one provider turn and drains its events. A stale native
 	// provider session (E12) clears the binding and retries ONCE with
@@ -122,13 +169,23 @@ func StreamChatWithAttachments(
 		streamErr    error
 		staleRetried bool
 	)
+	// The after snapshot is recorded once on exit (plus the harmless re-run in
+	// finalizeChatTurn), never stacked per retry.
+	endCheckpointScheduled := false
+	defer func() {
+		if endCheckpointScheduled {
+			endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
+		}
+	}()
 	for {
 		var ch <-chan PatchEvent
 		var cancelledOut *ChatSendOut
 		var terr error
+		// The before snapshot is captured only on the first attempt: a stale
+		// retry must not overwrite it.
 		turnRepo, ch, cancelledOut, terr = startProviderTurn(
 			ctx, turnCtx, sess, sid, userMsg.ID, message, attachments, startEv, recordAndEmit,
-			activeTurn.turnID,
+			activeTurn.turnID, !staleRetried,
 		)
 		if cancelledOut != nil {
 			return *cancelledOut, nil
@@ -146,10 +203,14 @@ func StreamChatWithAttachments(
 			return ChatSendOut{}, terr
 		}
 		// Checkpoints are best-effort and never fail or alter the turn. They use ctx rather than turnCtx so a
-		// cancelled turn still records its after snapshot. The defer runs on success, error and cancel.
-		defer endTurnCheckpoint(ctx, sid, userMsg.ID, turnRepo)
+		// cancelled turn still records its after snapshot. The deferred close above runs once on exit.
+		endCheckpointScheduled = true
 
-		events, activity, turnLevelErr, streamErr = drainChatEvents(turnCtx, sid, ch, startEv, recordAndEmit)
+		events, activity, turnLevelErr, streamErr = drainChatEvents(
+			turnCtx, sid, ch, startEv,
+			func(ev PatchEvent, _ int) { recordAndEmit(ev) },
+			activeTurn.drainInjectedActivity,
+		)
 		if streamErr != nil && !staleRetried && sess.ProviderSessionID != "" &&
 			isStaleProviderSessionError(streamErr) && !hasNonErrorSubstantiveOutput(events) &&
 			resetProviderSession(ctx, sess) == nil {
@@ -163,7 +224,10 @@ func StreamChatWithAttachments(
 	if turnLevelErr {
 		turnFailed = true
 	}
-	events, activity, streamErr, silentFailed := applySilentTurnError(events, activity, streamErr, turnCtx, recordAndEmit)
+	// Child subagent steps that landed after the provider stream closed still
+	// belong in the turn's activity feed, ahead of any silent-error event.
+	activity = mergeInjectedActivity(activity, activeTurn.drainInjectedActivity())
+	events, activity, streamErr, silentFailed := applySilentTurnError(events, activity, streamErr, turnCtx, recordAndEmitIndexed)
 	if silentFailed {
 		turnFailed = true
 	}
@@ -253,24 +317,41 @@ func finishChatTurn(
 	if *turnFailed && turnCtx.Err() == nil {
 		pauseQueueAfterFailedTurn(ctx, sid)
 	}
+	// Build-thread lifecycle: failed on turn error/cancel, else verified/review.
+	if *turnFailed || (*err != nil && turnCtx.Err() == nil) {
+		markBuildStatus(sid, "failed")
+	} else if turnCtx.Err() == nil {
+		if sess, gerr := canvasstore.GetACPSession(context.WithoutCancel(ctx), sid); gerr == nil && isBuildStatusThread(sess) {
+			if strings.EqualFold(strings.TrimSpace(sess.ThreadKind), "verify") {
+				markBuildStatus(sid, "verified")
+			} else {
+				markBuildStatus(sid, "review")
+			}
+		}
+	} else if *turnFailed || *err != nil {
+		markBuildStatus(sid, "failed")
+	}
 	defaultActiveTurns.end(sid, activeTurn)
 	cancelTurn()
 }
 
 // startProviderTurn resolves the provider entry, records the checkpoint baseline
 // and starts streaming. A cancelled turn returns a non-nil cancelledOut.
+// captureBefore guards the before snapshot so a stale retry never overwrites it;
+// the after snapshot is owned by the caller's once-guarded defer + finalize.
 func startProviderTurn(
 	ctx, turnCtx context.Context,
 	sess ACPSession,
 	sid, userMsgID, message string,
 	attachments []canvasacp.Attachment,
 	startEv PatchEvent,
-	recordAndEmit func(ev PatchEvent, index int),
+	recordAndEmit func(ev PatchEvent),
 	turnID string,
+	captureBefore bool,
 ) (turnRepo string, ch <-chan PatchEvent, cancelledOut *ChatSendOut, err error) {
 	entry, lerr := liveEntry(turnCtx, sess, turnID)
 	if lerr != nil {
-		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, recordAndEmit); cancelled {
+		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, func(ev PatchEvent, _ int) { recordAndEmit(ev) }); cancelled {
 			return "", nil, &out, nil
 		}
 		return "", nil, nil, lerr
@@ -278,7 +359,9 @@ func startProviderTurn(
 	entry.handle.ScopeContext = buildScopedContext(turnCtx, sess.BoardID, scopeList(sess.ScopeJSON))
 	turnRepo = strings.TrimSpace(entry.handle.RepoPath)
 	// The before snapshot must be taken before the provider can write any file.
-	beginTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
+	if captureBefore {
+		beginTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
+	}
 	// A rewind, fork or provider switch reset the provider session, so the
 	// provider-bound message carries the stored transcript. Only the provider
 	// sees it: the persisted user message stays as typed.
@@ -288,9 +371,7 @@ func startProviderTurn(
 	}
 	ch, serr := sendChatToProvider(turnCtx, entry, providerMessage, attachments)
 	if serr != nil {
-		// Mirror the deferred after snapshot the caller would have registered on success.
-		endTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
-		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, recordAndEmit); cancelled {
+		if out, cancelled := abortCancelledTurn(turnCtx, sess, startEv, func(ev PatchEvent, _ int) { recordAndEmit(ev) }); cancelled {
 			return turnRepo, nil, &out, nil
 		}
 		return turnRepo, nil, nil, serr
@@ -621,18 +702,34 @@ const (
 	maxActivityEvents = 500
 )
 
+// drainChatEvents drains a provider stream into the turn's event and activity
+// feeds. drainInjected, when given, yields synthetic child subagent events that
+// arrived since the last call; they are folded into the activity feed ahead of
+// the provider event being handled, so a subagent's steps land in the exact
+// order they happened, between tool_start(subagent_run) and its tool_end. The
+// feed is drained once more when the stream ends.
 func drainChatEvents(
 	ctx context.Context,
 	sid string,
 	ch <-chan PatchEvent,
 	startEv PatchEvent,
 	emit func(ev PatchEvent, index int),
+	drainInjected ...func() []PatchEvent,
 ) (events []PatchEvent, activity []PatchEvent, turnLevelErr bool, err error) {
 	events = []PatchEvent{startEv}
 	activity = []PatchEvent{startEv}
 	var streamErr error
 	emittedCount := 1
+	pullInjected := func() {
+		for _, drain := range drainInjected {
+			if drain == nil {
+				continue
+			}
+			activity = mergeInjectedActivity(activity, drain())
+		}
+	}
 	for ev := range ch {
+		pullInjected()
 		if ev.TS == 0 {
 			ev.TS = time.Now().UnixMilli()
 		}
@@ -647,6 +744,9 @@ func drainChatEvents(
 			emit(ev, emittedCount)
 		}
 		emittedCount++
+		if ev.Kind == canvasacp.EventKindQuestion || ev.Kind == canvasacp.EventKindPermission || ev.Kind == canvasacp.EventKindConfirm {
+			markBuildStatusNeedsInput(sid)
+		}
 		if ev.Kind == canvasacp.EventKindError && streamErr == nil {
 			detail := strings.TrimSpace(ev.Detail)
 			if detail == "" {
@@ -671,7 +771,17 @@ func drainChatEvents(
 			events = append(events, ev)
 		}
 	}
+	pullInjected()
 	return events, activity, turnLevelErr, streamErr
+}
+
+// mergeInjectedActivity folds synthetic child-subagent events into the turn's
+// activity feed in arrival order.
+func mergeInjectedActivity(activity []PatchEvent, injected []PatchEvent) []PatchEvent {
+	for _, ev := range injected {
+		activity = appendActivityEvent(activity, ev)
+	}
+	return activity
 }
 
 // appendActivityEvent merges a streamed event into the activity feed, folding

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
@@ -70,6 +71,25 @@ func delegationDepth(ctx context.Context, sessionID string) (int, error) {
 	return depth, nil
 }
 
+// delegatedChildAgent maps a delegation agent name to the chat agent a child
+// thread stores. Chat agents pass through unchanged; build subagents (builder,
+// tester, …) are not chat agents, so they are recorded as teammate handles
+// (agent:<slug>) that keep their name visible in the thread list. Anything
+// unknown falls back to the parent's agent, then to the config default.
+func delegatedChildAgent(agent, parentAgent string) string {
+	name := strings.TrimSpace(agent)
+	if norm, err := canvasstore.NormalizeCanvasAgent(name); err == nil {
+		return norm
+	}
+	if norm, err := canvasstore.NormalizeCanvasAgent("agent:" + strings.ToLower(name)); err == nil {
+		return norm
+	}
+	if norm, err := canvasstore.NormalizeCanvasAgent(parentAgent); err == nil {
+		return norm
+	}
+	return ""
+}
+
 // StartDelegatedTask spawns a tracked child session, links it via
 // canvas_delegated_tasks, and starts its turn asynchronously (E4, E6).
 func StartDelegatedTask(ctx context.Context, in StartDelegatedTaskInput) (*canvasstore.DelegatedTask, error) {
@@ -117,20 +137,60 @@ func StartDelegatedTask(ctx context.Context, in StartDelegatedTaskInput) (*canva
 		return nil, fmt.Errorf("fabrik: delegation depth limit reached (max %d)", MaxDelegationDepth)
 	}
 	provider := strings.TrimSpace(in.Provider)
+	model := strings.TrimSpace(in.Model)
+	// A `<provider>:<model>` model spec is more specific than a bare provider
+	// argument, so it wins on both fields.
+	if target := agentdef.ParseSubagentModelSpec(model); target.Provider != "" {
+		provider = target.Provider
+		model = target.Model
+	}
+	// With neither provider nor model given, a build subagent inherits the
+	// configured cross-provider target (Settings → subagent models).
+	if provider == "" && model == "" && agentdef.IsBuildSubagent(agent) {
+		cfg := subagentConfig(ctx)
+		defModel := ""
+		if def, derr := agentdef.Load(strings.ToLower(agent)); derr == nil {
+			defModel = def.Model
+		}
+		target, _ := agentdef.ResolveSubagentTarget(
+			defModel,
+			strings.TrimSpace(cfg.Build.SubagentModels[strings.ToLower(agent)]),
+			strings.TrimSpace(cfg.Build.FastSubagentModel),
+			strings.TrimSpace(parent.Provider),
+		)
+		if target.Provider != "" {
+			provider = target.Provider
+		}
+		if target.Model != "" {
+			model = target.Model
+		}
+	}
 	if provider == "" {
 		provider = strings.TrimSpace(parent.Provider)
 	}
-	if _, err := canvasacp.NormalizeProvider(provider); err != nil {
+	pNorm, err := canvasacp.NormalizeProvider(provider)
+	if err != nil {
 		return nil, err
 	}
-	model := strings.TrimSpace(in.Model)
+	provider = string(pNorm)
 	if model == "" {
-		model = strings.TrimSpace(parent.Model)
+		// The parent's model only means something on the parent's provider: a
+		// cross-provider child must resolve its own provider's default, or
+		// e.g. Claude's "opus" would be handed to OpenCode.
+		if strings.EqualFold(provider, strings.TrimSpace(parent.Provider)) {
+			model = strings.TrimSpace(parent.Model)
+		} else {
+			_, model = resolveQueueProviderAndModel(ctx, provider, "")
+		}
 	}
 	if model == "" {
 		return nil, fmt.Errorf("fabrik: model is required")
 	}
-	child, err := canvasstore.CreateACPSession(ctx, boardID, provider, model, `{}`)
+	child, err := canvasstore.CreateACPSessionWithOptions(ctx, boardID, provider, model, `{}`, canvasstore.CreateACPSessionOptions{
+		Agent:           delegatedChildAgent(agent, parent.Agent),
+		ParentSessionID: parentID,
+		AccessMode:      strings.TrimSpace(parent.AccessMode),
+	})
 	if err != nil {
 		return nil, err
 	}

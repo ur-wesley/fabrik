@@ -24,6 +24,12 @@ Direct OpenCode-style build. Implements approved spec or ready Fabrik issue with
 - Backpressure: run test + lint + build from repo AGENTS.md before done.
 - Do NOT git commit. No destructive actions without asking.
 
+## Inline execution
+
+- Keep a live todo checklist for multi-step work and update it as you go.
+- Before finishing: run the project's test, lint, and build gates. Fix failures, report results honestly.
+- Summarize changed files ready for Diff/Ship review.
+
 ## Output
 - Changed files + validation + Done/Next. ADHD style, same language as user input.
 - Must end with Done/Next footer.

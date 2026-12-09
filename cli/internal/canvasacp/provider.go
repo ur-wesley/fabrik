@@ -109,6 +109,8 @@ type SessionHandle struct {
 	MaxRetries          int                `json:"max_retries,omitempty"`
 	SubagentDepth       int                `json:"subagent_depth,omitempty"`
 	HasAllowedSubagents bool               `json:"-"`
+	HasSubagentModels   bool               `json:"-"`
+	HasFastModel        bool               `json:"-"`
 }
 
 // PatchOp is a canvas patch operation emitted by an ACP agent.

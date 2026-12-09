@@ -135,3 +135,97 @@ func TestDelegateCancel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, canvasstore.DelegatedStatusCancelled, cancelled.Status)
 }
+
+// TestDelegateCrossProviderResolvesTargetDefaultModel: a child on a different
+// provider must resolve that provider's own default model instead of copying
+// the parent's — Claude's "opus" must never be handed to OpenCode.
+func TestDelegateCrossProviderResolvesTargetDefaultModel(t *testing.T) {
+	boardID, parent := setupDelegateBoard(t)
+	t.Setenv("FABRIK_CANVAS_FAKE", "1")
+	ctx := background()
+	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
+		return "ok", nil
+	})
+	defer restore()
+
+	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "do it", Provider: "claude",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "claude", task.Provider)
+	assert.NotEqual(t, parent.Model, task.Model, "cross-provider child must not inherit the parent model")
+	assert.Equal(t, "fake-default", task.Model)
+
+	child, err := canvasstore.GetACPSession(ctx, task.ChildSessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", child.Provider)
+	assert.Equal(t, "fake-default", child.Model)
+	assert.NotEmpty(t, child.Agent)
+	assert.Equal(t, parent.ID, child.ParentSessionID)
+}
+
+// TestDelegateSameProviderInheritsParentModel: staying on the parent's provider
+// keeps the parent's model, which is the cheap and expected path.
+func TestDelegateSameProviderInheritsParentModel(t *testing.T) {
+	boardID, parent := setupDelegateBoard(t)
+	ctx := background()
+	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
+		return "ok", nil
+	})
+	defer restore()
+
+	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "do it",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, parent.Provider, task.Provider)
+	assert.Equal(t, parent.Model, task.Model)
+}
+
+// TestDelegateModelSpecCarriesProvider: a `<provider>:<model>` model spec
+// overrides a sibling provider argument.
+func TestDelegateModelSpecCarriesProvider(t *testing.T) {
+	boardID, parent := setupDelegateBoard(t)
+	ctx := background()
+	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
+		return "ok", nil
+	})
+	defer restore()
+
+	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "do it",
+		Provider: "claude", Model: "opencode:opencode-go/glm-5",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "opencode", task.Provider)
+	assert.Equal(t, "opencode-go/glm-5", task.Model)
+}
+
+// TestDelegateUsesConfiguredSubagentModel: a build subagent with no explicit
+// provider/model inherits the configured cross-provider target and lands as a
+// named child thread.
+func TestDelegateUsesConfiguredSubagentModel(t *testing.T) {
+	boardID, parent := setupDelegateBoard(t)
+	ctx := background()
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.Build.SubagentModels = map[string]string{"builder": "cursor:composer-3"}
+	_, err := canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
+		return "ok", nil
+	})
+	defer restore()
+
+	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "build it", Agent: "builder",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "cursor", task.Provider)
+	assert.Equal(t, "composer-3", task.Model)
+
+	child, err := canvasstore.GetACPSession(ctx, task.ChildSessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "agent:builder", child.Agent, "a build subagent keeps its name as a teammate handle")
+	assert.Equal(t, "cursor", child.Provider)
+	assert.Equal(t, "composer-3", child.Model)
+}

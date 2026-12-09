@@ -59,6 +59,42 @@ func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasO
 	return primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm
 }
 
+func openCodeGeneralPermissions(allowedBuildDelegates []string) map[string]any {
+	readSecretsRule := map[string]any{
+		"*":             "allow",
+		"*.env":         "ask",
+		"*.env.*":       "ask",
+		"*.env.example": "allow",
+	}
+	taskPerm := map[string]any{
+		"*":              "deny",
+		"canvas-planner": "allow",
+		"canvas-tasks":   "allow",
+		"canvas-fabrik":  "allow",
+		"canvas-writer":  "allow",
+		"canvas-context": "allow",
+		"canvas-queue":   "allow",
+		"visualize":      "allow",
+	}
+	for _, n := range allowedBuildDelegates {
+		clean := strings.TrimSpace(n)
+		if clean != "" {
+			taskPerm[clean] = "allow"
+		}
+	}
+	return map[string]any{
+		"*":                  "allow",
+		"read":               readSecretsRule,
+		"glob":               "allow",
+		"grep":               "allow",
+		"list":               "allow",
+		"edit":               "allow",
+		"bash":               "allow",
+		"external_directory": "allow",
+		"task":               taskPerm,
+	}
+}
+
 func openCodeQueueExecutorPermissions(editAllow bool, allowedDelegates []string) map[string]any {
 	readSecretsRule := map[string]any{
 		"*":             "allow",
@@ -110,13 +146,19 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 		queueBuildDelegates = filterScoutSubagents(profile.AllowedSubagents)
 		queueBuildDelegates, _ = splitBuildSubagents(profile, string(provider), queueBuildDelegates)
 	}
+	allowed := resolveAllowedBuildSubagents(profile)
+	if !profile.HasAllowedSubagents {
+		allowed = append([]string(nil), agentdef.BuildSubagents...)
+	}
+	nativeAllowed, _ := splitBuildSubagents(profile, string(provider), allowed)
+	generalDelegates := nativeAllowed
 	return []openCodeAgentSpec{
 		{
 			name: "general",
-			desc: "Default general partner & direction router for board " + boardID +
-				" (non-code, hands off to specialists when direction is clear).",
+			desc: "Default full-capability partner for board " + boardID +
+				" (chat, board, planning, code, commands & subagents per Access Mode).",
 			mode:     "primary",
-			perm:     primaryPerm,
+			perm:     openCodeGeneralPermissions(generalDelegates),
 			template: "agents/canvas-general.md",
 		},
 		{

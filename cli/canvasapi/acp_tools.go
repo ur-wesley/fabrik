@@ -17,6 +17,9 @@ import (
 type ChatToolsConfig struct {
 	Skills map[string]bool `json:"skills,omitempty"`
 	MCP    map[string]bool `json:"mcp,omitempty"`
+	// SubagentModels overrides the global Settings subagent models for this
+	// one session, so a thread can route, say, builder to another provider.
+	SubagentModels map[string]string `json:"subagent_models,omitempty"`
 }
 
 // ChatSkillStatus describes one discovered skill and its effective session state.
@@ -64,8 +67,9 @@ type ChatSessionToolsState struct {
 
 func parseChatToolsConfig(raw string) ChatToolsConfig {
 	out := ChatToolsConfig{
-		Skills: map[string]bool{},
-		MCP:    map[string]bool{},
+		Skills:         map[string]bool{},
+		MCP:            map[string]bool{},
+		SubagentModels: map[string]string{},
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == "{}" {
@@ -82,10 +86,51 @@ func parseChatToolsConfig(raw string) ChatToolsConfig {
 	}
 	for k, v := range parsed.MCP {
 		if clean := strings.TrimSpace(k); clean != "" {
+			if strings.EqualFold(clean, "fabrik_fabrik") {
+				continue
+			}
 			out.MCP[clean] = v
 		}
 	}
+	out.SubagentModels = canvasstore.SanitizeSubagentModels(parsed.SubagentModels)
 	return out
+}
+
+// mergeSessionSubagentModels overlays the session's per-thread subagent model
+// overrides onto the global Settings map, so one thread can pin a different
+// provider/model per subagent without changing the global defaults.
+func mergeSessionSubagentModels(global, session map[string]string) map[string]string {
+	out := canvasstore.CloneSubagentModels(global)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for rawKey, rawVal := range session {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		val := strings.TrimSpace(rawVal)
+		if key == "" || val == "" {
+			continue
+		}
+		out[key] = val
+	}
+	return out
+}
+
+// refreshHandleSubagentModels re-reads the global Settings subagent models and
+// overlays the session's per-thread overrides, so a Settings edit or a
+// per-thread change reaches the next turn of an already-cached session. When
+// the config cannot be read the handle is returned untouched, keeping the
+// values it already carries.
+func refreshHandleSubagentModels(ctx context.Context, handle SessionHandle, toolsConfigJSON string) SessionHandle {
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return handle
+	}
+	toolsCfg := parseChatToolsConfig(toolsConfigJSON)
+	handle.FastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
+	handle.HasFastModel = true
+	handle.SubagentModels = mergeSessionSubagentModels(cfg.Build.SubagentModels, toolsCfg.SubagentModels)
+	handle.HasSubagentModels = true
+	return handle
 }
 
 func resolveSessionRepoPath(sess canvasstore.ACPSession, fallbackRepoPath string) string {
@@ -161,6 +206,9 @@ func resolveToolsWithDiscovery(
 	}
 
 	mcpOut := resolveDiscoveredMCPStatuses(cfg, discoveredMCP, probeResults, &hasOverrides)
+	if len(cfg.SubagentModels) > 0 {
+		hasOverrides = true
+	}
 
 	return ChatSessionToolsState{
 		Skills:            skillsOut,
@@ -187,7 +235,11 @@ func resolveDiscoveredMCPStatuses(
 	fabOv, hasFabOv := cfg.MCP["fabrik"]
 	fabEff := fabDefault
 	fabOverridden := false
-	if fabAvail && hasFabOv {
+	if hasFabOv && !fabOv {
+		fabEff = false
+		fabOverridden = true
+		*hasOverrides = true
+	} else if fabAvail && hasFabOv {
 		fabEff = fabOv
 		fabOverridden = fabOv != fabDefault
 		if fabOverridden {
@@ -294,6 +346,7 @@ func SetChatTools(sessionID, repoPath, toolsConfigJSON string) (ACPSession, erro
 	resolvedRepo := resolveSessionRepoPath(sess, repoPath)
 	defaultChatStore.update(sid, func(h *SessionHandle) {
 		*h = applySessionToolsToHandle(ctx, *h, resolvedRepo, sess.ToolsConfigJSON)
+		*h = refreshHandleSubagentModels(ctx, *h, sess.ToolsConfigJSON)
 	})
 	return sess, nil
 }
@@ -350,6 +403,14 @@ func applySessionToolsToHandle(
 	mcpByName := make(map[string]ChatMCPStatus, len(state.MCP))
 	for _, m := range state.MCP {
 		mcpByName[strings.ToLower(strings.TrimSpace(m.Name))] = m
+		if strings.EqualFold(m.Name, "fabrik") {
+			if m.Overridden && !m.Enabled {
+				mcpOverrides[m.Name] = false
+			} else if m.Overridden {
+				mcpOverrides[m.Name] = m.Enabled
+			}
+			continue
+		}
 		if !m.Available {
 			mcpOverrides[m.Name] = false
 		} else if m.Overridden {

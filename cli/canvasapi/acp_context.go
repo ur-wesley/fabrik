@@ -37,15 +37,10 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 	}
 	// Chat handles also carry the configured cross-provider subagent targets so
 	// `fabrik mcp` (env: FABRIK_SUBAGENT_MODELS / FABRIK_FAST_SUBAGENT_MODEL) can
-	// route subagent_run to the right provider.
-	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
-		if handle.FastModel == "" {
-			handle.FastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
-		}
-		if len(handle.SubagentModels) == 0 && len(cfg.Build.SubagentModels) > 0 {
-			handle.SubagentModels = canvasstore.CloneSubagentModels(cfg.Build.SubagentModels)
-		}
-	}
+	// route subagent_run to the right provider. Re-reading them on every turn
+	// makes global Settings edits and per-thread overrides take effect on the
+	// next turn of an already-cached session, instead of only on a fresh one.
+	handle = refreshHandleSubagentModels(ctx, handle, sess.ToolsConfigJSON)
 	lookupOK := false
 	repo := ""
 	if board, err := canvasstore.GetBoard(ctx, sess.BoardID); err == nil {
@@ -124,9 +119,11 @@ func buildScopedContext(ctx context.Context, boardID string, scopeIDs []string) 
 
 	var sb strings.Builder
 	// Builds come right after the targets: the context is cut at maxScopedContextRunes,
-	// and the newest build results matter more than neighbors or outcomes.
+	// and the newest build results matter more than neighbors, subtree detail or outcomes.
 	writeScopedTargets(&sb, scoped, posByID)
+	boardEdges, _ := canvasstore.ListEdges(ctx, boardID)
 	writeScopedBuilds(ctx, &sb, boardID, thoughts, scopedSet)
+	writeScopedSubtreeTasks(&sb, thoughts, boardEdges, scoped)
 	writeScopedNeighbors(ctx, &sb, boardID, byID, posByID, scopedSet)
 	writeScopedOutcomes(ctx, &sb, boardID, scopedSet)
 	if summary, serr := canvasstore.BoardLayoutSummary(ctx, boardID); serr == nil {
@@ -192,6 +189,79 @@ func writeScopedTargets(sb *strings.Builder, scoped []canvasstore.Thought, posBy
 			fmt.Fprintf(sb, "  File refs: %s\n", refs)
 		}
 	}
+}
+
+// writeScopedSubtreeTasks expands each scoped card via CollectPlanSubtreeIDs so
+// build threads see the full task breakdown with acceptance criteria,
+// constraints/context bodies and file refs clearly formatted.
+func writeScopedSubtreeTasks(sb *strings.Builder, thoughts []canvasstore.Thought, edges []canvasstore.Edge, scoped []canvasstore.Thought) {
+	if len(scoped) == 0 {
+		return
+	}
+	byID := make(map[string]canvasstore.Thought, len(thoughts))
+	for _, t := range thoughts {
+		byID[t.ID] = t
+	}
+	seen := map[string]bool{}
+	var lines []string
+	for _, root := range scoped {
+		sub := canvasstore.CollectPlanSubtreeIDs(thoughts, edges, root.ID)
+		if len(sub) == 0 {
+			sub = []string{root.ID}
+		}
+		for _, id := range sub {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			t, ok := byID[id]
+			if !ok {
+				continue
+			}
+			title := truncateBriefTitle(t)
+			if body := strings.TrimSpace(t.Body); body != "" {
+				lines = append(lines, fmt.Sprintf("  - [%s] %s (%s) acceptance: %s", t.Kind, title, t.ID, truncateBriefBody(body)))
+			} else {
+				lines = append(lines, fmt.Sprintf("  - [%s] %s (%s)", t.Kind, title, t.ID))
+			}
+			if refs := strings.TrimSpace(t.FileRefsJSON); refs != "" && refs != "[]" && refs != "null" {
+				lines = append(lines, fmt.Sprintf("    file_refs: %s", refs))
+			}
+			if len(lines) >= 40 {
+				break
+			}
+		}
+		if len(lines) >= 40 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	sb.WriteString("Subtree tasks (acceptance + file refs):\n")
+	for _, l := range lines {
+		sb.WriteString(l)
+		sb.WriteByte('\n')
+	}
+}
+
+func truncateBriefTitle(t canvasstore.Thought) string {
+	title := strings.TrimSpace(t.Title)
+	if title == "" {
+		return t.ID
+	}
+	if utf8.RuneCountInString(title) > 120 {
+		return string([]rune(title)[:120])
+	}
+	return title
+}
+
+func truncateBriefBody(body string) string {
+	body = strings.TrimSpace(strings.SplitN(strings.TrimSpace(body), "\n", 2)[0])
+	if utf8.RuneCountInString(body) > 300 {
+		return string([]rune(body)[:300])
+	}
+	return body
 }
 
 func writeScopedNeighbors(

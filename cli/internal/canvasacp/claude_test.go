@@ -48,6 +48,16 @@ func TestClaudeAccessEffortAndArgs(t *testing.T) {
 	nonCodeAuto := []string{"--permission-mode", "auto", "--disallowedTools", "Edit,Write,NotebookEdit,Bash"}
 	readOnly := append([]string{"--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"},
 		claudeDisallowFlag(claudeCodeTools, claudeFabrikWriteToolNames())...)
+	// General is full-capability (ToolPolicyCodeEdit): it follows AccessMode
+	// with no code-tool deny-list, and read-only still denies Fabrik writes.
+	assert.Equal(t, bypass, claudeAccessFlags("general", "full", true))
+	assert.Equal(t, bypass, claudeAccessFlags("general", "full", false))
+	assert.Equal(t, bypass, claudeAccessFlags("", "", false))
+	assert.Equal(t, []string{"--permission-mode", "auto"}, claudeAccessFlags("general", "auto", true))
+	assert.Equal(t, defAsk, claudeAccessFlags("general", "ask", true))
+	assert.Equal(t, defNoPrompt, claudeAccessFlags("general", "ask", false))
+	assert.Equal(t, readOnly, claudeAccessFlags("general", "read-only", true))
+	assert.Equal(t, readOnly, claudeAccessFlags("", "read-only", false))
 	// Every ToolPolicyNonCode agent (not just architect) runs without Claude
 	// Code's file-changing tools, in every access mode.
 	assert.Equal(t, nonCodeFull, claudeAccessFlags("canvas", "full", true))
@@ -306,7 +316,7 @@ func TestClaudeInterruptAndCancel(t *testing.T) {
 // MCP tool, so canvas_state / issue_ready fail with "Cannot call ... while in plan mode".
 func TestClaudeChatAgentsNeverUsePlanMode(t *testing.T) {
 	for _, agent := range []string{
-		"canvas", "discuss", "architect", "dispatch",
+		"general", "canvas", "discuss", "architect", "dispatch",
 		"plan", "explore", "reviewer", "researcher",
 	} {
 		for _, mode := range []string{"full", "auto", "ask", "read-only"} {

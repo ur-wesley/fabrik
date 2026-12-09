@@ -104,6 +104,58 @@ func TestServerHealthAndAuth(t *testing.T) {
 	assert.Equal(t, true, decoded["admin"])
 }
 
+func TestServerSubagentEventEndpoint(t *testing.T) {
+	type subagentCall struct {
+		sessionID string
+		boardID   string
+		body      string
+		admin     bool
+	}
+	dir := t.TempDir()
+	calls := make(chan subagentCall, 1)
+	srv, err := NewServer(dir, &Handlers{
+		SubagentEvent: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			calls <- subagentCall{sessionID: sessionID, boardID: boardID, admin: admin, body: string(body)}
+			return http.StatusOK, map[string]any{"ok": true}
+		},
+	})
+	require.NoError(t, err)
+	defer func() { _ = srv.Close() }()
+
+	ctx := context.Background()
+	c, err := LoadClient(dir)
+	require.NoError(t, err)
+
+	// No token -> 401, handler must not run.
+	_, status, err := c.Post(ctx, "/v1/subagent/event", []byte(`{"agent":"builder"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	select {
+	case got := <-calls:
+		t.Fatalf("handler must not run unauthenticated (got %+v)", got)
+	default:
+	}
+
+	// Scoped session token -> verified (sessionID, boardID, admin=false).
+	body := []byte(`{"agent":"builder","status":"running"}`)
+	raw, status, err := c.WithToken(srv.MintSession("cas-7", "cb-7")).Post(ctx, "/v1/subagent/event", body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	assert.Equal(t, true, decoded["ok"])
+
+	select {
+	case got := <-calls:
+		assert.Equal(t, "cas-7", got.sessionID)
+		assert.Equal(t, "cb-7", got.boardID)
+		assert.False(t, got.admin)
+		assert.JSONEq(t, string(body), got.body)
+	default:
+		t.Fatal("SubagentEvent handler was not invoked")
+	}
+}
+
 func TestServerCloseOnlyRemovesOwnDescriptor(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := NewServer(dir, nil)

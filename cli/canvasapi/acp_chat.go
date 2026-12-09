@@ -67,6 +67,81 @@ type inFlightChatTurn struct {
 	// bytesUsed tracks the serialized size of buffered events against
 	// maxActiveTurnBytes.
 	bytesUsed int
+	// emitMu serializes monotonic index allocation and emission so the
+	// provider stream and injected subagent events never race or emit
+	// out-of-order indexes.
+	emitMu sync.Mutex
+	// emitFn is the turn's live emitter: artifact bookkeeping plus the
+	// caller's emit callback. It never appends to the turn buffer, so a
+	// synthetic event is recorded exactly once.
+	emitFn func(ev PatchEvent, index int)
+	// nextIndex is the index the next emitted event receives.
+	nextIndex int
+	// injectedActivity buffers synthetic child-subagent events so the turn's
+	// persisted activity feed keeps them at the point where they happened.
+	injectedActivity []PatchEvent
+}
+
+// setEmitter registers the turn's live emitter. It is called once the turn has
+// its emit callback, so the provider stream and injected subagent events share
+// one emission path.
+func (t *inFlightChatTurn) setEmitter(fn func(ev PatchEvent, index int)) {
+	if t == nil {
+		return
+	}
+	t.emitMu.Lock()
+	t.emitFn = fn
+	t.emitMu.Unlock()
+}
+
+// emitNext allocates the next monotonic index and emits ev through the
+// registered emitter without buffering it on the turn.
+func (t *inFlightChatTurn) emitNext(ev PatchEvent) int {
+	if t == nil {
+		return -1
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+	idx := t.nextIndex
+	t.nextIndex++
+	if t.emitFn != nil {
+		t.emitFn(ev, idx)
+	}
+	return idx
+}
+
+// emitRecorded buffers ev on the turn through s.appendEvent and emits it
+// through the registered emitter, both under emitMu so indexes stay monotonic
+// and no window sees an out-of-order index.
+func (t *inFlightChatTurn) emitRecorded(s *activeTurnStore, id string, ev PatchEvent) int {
+	if t == nil {
+		return -1
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+	idx := t.nextIndex
+	t.nextIndex++
+	s.appendEvent(id, t, ev, idx)
+	if t.emitFn != nil {
+		t.emitFn(ev, idx)
+	}
+	return idx
+}
+
+// drainInjectedActivity returns the synthetic child events buffered since the
+// last drain and clears the buffer.
+func (t *inFlightChatTurn) drainInjectedActivity() []PatchEvent {
+	if t == nil {
+		return nil
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+	if len(t.injectedActivity) == 0 {
+		return nil
+	}
+	out := t.injectedActivity
+	t.injectedActivity = nil
+	return out
 }
 
 type activeTurnStore struct {
@@ -136,6 +211,44 @@ func (s *activeTurnStore) appendEvent(id string, turn *inFlightChatTurn, ev Patc
 		turn.bytesUsed += size
 	}
 	turn.events = append(turn.events, ev)
+}
+
+// emitSynthetic injects a synthetic event (a child subagent step forwarded by
+// an MCP subprocess) into the session's active turn. It reports whether the
+// event was delivered: an idle session, or a turn_id that names a different
+// turn, delivers nothing. The event is buffered on the turn, remembered for the
+// activity feed, and emitted through the turn's live emitter with the next
+// monotonic index.
+func (s *activeTurnStore) emitSynthetic(sessionID, turnID string, ev PatchEvent) bool {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return false
+	}
+	s.mu.Lock()
+	turn := s.turns[id]
+	s.mu.Unlock()
+	if turn == nil {
+		return false
+	}
+	// turnID is set once at begin and never mutated, so reading it is safe.
+	if want := strings.TrimSpace(turnID); want != "" && want != turn.turnID {
+		return false
+	}
+	if ev.TS == 0 {
+		ev.TS = time.Now().UnixMilli()
+	}
+	turn.emitMu.Lock()
+	defer turn.emitMu.Unlock()
+	idx := turn.nextIndex
+	turn.nextIndex++
+	s.appendEvent(id, turn, ev, idx)
+	if len(turn.injectedActivity) < maxActivityEvents {
+		turn.injectedActivity = append(turn.injectedActivity, ev)
+	}
+	if turn.emitFn != nil {
+		turn.emitFn(ev, idx)
+	}
+	return true
 }
 
 // serializedPatchEventSize approximates the serialized size of one buffered

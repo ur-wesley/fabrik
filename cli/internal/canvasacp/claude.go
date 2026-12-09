@@ -763,7 +763,7 @@ func (a *ClaudeAdapter) runtimeFor(
 		return "", "", nil, err
 	}
 	workspace = claudeWorkspaceDir(dir)
-	env = runtimeEnv(ProviderClaude, dir)
+	env = runtimeEnvFor(ProviderClaude, dir, h.RepoPath)
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
 	a.mu.Unlock()

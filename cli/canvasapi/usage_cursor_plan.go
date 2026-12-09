@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -163,22 +164,128 @@ func readCursorAccessToken() string {
 }
 
 func readCursorAccessTokenFile(path string) (string, bool) {
+	tok, _, ok := readCursorTokensFile(path)
+	if !ok || strings.TrimSpace(tok) == "" {
+		return "", false
+	}
+	return strings.TrimSpace(tok), true
+}
+
+func readCursorTokensFile(path string) (accessToken, refreshToken string, ok bool) {
 	//nolint:gosec // G304: path comes from our own auth-file config, not user input.
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	var raw struct {
-		AccessToken string `json:"accessToken"`
+		AccessToken  string `json:"accessToken"`
+		RefreshToken string `json:"refreshToken"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
-		return "", false
+		return "", "", false
 	}
-	tok := strings.TrimSpace(raw.AccessToken)
-	if tok == "" {
-		return "", false
+	accessToken = strings.TrimSpace(raw.AccessToken)
+	refreshToken = strings.TrimSpace(raw.RefreshToken)
+	if accessToken == "" && refreshToken == "" {
+		return "", "", false
 	}
-	return tok, true
+	return accessToken, refreshToken, true
+}
+
+// cursorTokenStatus captures local Cursor/Grok Build OAuth tokens plus expiry.
+type cursorTokenStatus struct {
+	AccessToken    string
+	RefreshToken   string
+	AccessExpired  bool
+	RefreshExpired bool
+	HasLocalTokens bool
+}
+
+// isCursorJWTExpired decodes the JWT payload segment (2nd dot-separated part,
+// base64.RawURLEncoding) and checks numeric `exp` against now.Unix().
+// Non-JWT / opaque tokens return (false, false).
+func isCursorJWTExpired(token string, now time.Time) (expired bool, isJWT bool) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false, false
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false, false
+	}
+	payloadB64 := strings.TrimSpace(parts[1])
+	if payloadB64 == "" {
+		return false, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	if err != nil {
+		// Try padded URL encoding as fallback.
+		payload, err = base64.URLEncoding.DecodeString(payloadB64)
+		if err != nil {
+			return false, false
+		}
+	}
+	var claims struct {
+		Exp json.RawMessage `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return false, false
+	}
+	if len(bytes.TrimSpace(claims.Exp)) == 0 || string(bytes.TrimSpace(claims.Exp)) == "null" {
+		// Valid JWT without exp: treat as not expired.
+		return false, true
+	}
+	var expFloat float64
+	if err := json.Unmarshal(claims.Exp, &expFloat); err == nil {
+		return int64(expFloat) <= now.Unix(), true
+	}
+	var expStr string
+	if err := json.Unmarshal(claims.Exp, &expStr); err == nil {
+		expStr = strings.TrimSpace(expStr)
+		if expStr == "" {
+			return false, true
+		}
+		if v, err := strconv.ParseFloat(expStr, 64); err == nil {
+			return int64(v) <= now.Unix(), true
+		}
+		return false, true
+	}
+	return false, true
+}
+
+// readCursorTokenStatus scans cursorAuthFilePaths() then cursorDPAPIFilePaths()
+// (respecting FABRIK_CURSOR_AUTH_FILE), populating tokens and expiry.
+func readCursorTokenStatus() cursorTokenStatus {
+	var st cursorTokenStatus
+	now := time.Now()
+	for _, p := range cursorAuthFilePaths() {
+		if access, refresh, ok := readCursorTokensFile(p); ok {
+			st.AccessToken = access
+			st.RefreshToken = refresh
+			break
+		}
+	}
+	if strings.TrimSpace(st.AccessToken) == "" && strings.TrimSpace(st.RefreshToken) == "" {
+		for _, p := range cursorDPAPIFilePaths() {
+			if access, refresh, ok := readCursorDPAPITokensFile(p); ok {
+				st.AccessToken = access
+				st.RefreshToken = refresh
+				break
+			}
+		}
+	}
+	st.HasLocalTokens = strings.TrimSpace(st.AccessToken) != "" || strings.TrimSpace(st.RefreshToken) != ""
+	if strings.TrimSpace(st.AccessToken) != "" {
+		if expired, _ := isCursorJWTExpired(st.AccessToken, now); expired {
+			st.AccessExpired = true
+		}
+	}
+	if strings.TrimSpace(st.RefreshToken) != "" {
+		if expired, _ := isCursorJWTExpired(st.RefreshToken, now); expired {
+			st.RefreshExpired = true
+		}
+	}
+	return st
 }
 
 func parseCursorPeriodUsageJSON(raw []byte) (cursorPeriodUsagePayload, error) {

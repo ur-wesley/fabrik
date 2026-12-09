@@ -2,6 +2,7 @@ package canvasacp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -196,8 +197,16 @@ func TestCursorAccessFlagsAndResumeAndRepoWorkspace(t *testing.T) {
 	// Non-coding tiers pair --mode with --auto-review: --mode ask/plan alone
 	// makes cursor-agent reject every MCP call even with --approve-mcps.
 	askMode := []string{"--auto-review", "--mode", "ask"}
-	// ToolPolicyNonCode agents (general, canvas, discuss, architect, dispatch)
-	// always ask: only code-capable agents reach --force.
+	// ToolPolicyNonCode agents (canvas, discuss, architect, dispatch)
+	// always ask: only code-capable agents reach --force. general is
+	// ToolPolicyCodeEdit now: full -> --force, auto/ask -> --auto-review,
+	// read-only -> ask mode.
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("general", "full"))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("general", ""))
+	assert.Equal(t, []string{"--force", "--sandbox", "disabled"}, cursorAccessFlags("", "full"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("general", "auto"))
+	assert.Equal(t, []string{"--auto-review"}, cursorAccessFlags("general", "ask"))
+	assert.Equal(t, askMode, cursorAccessFlags("general", "read-only"))
 	assert.Equal(t, askMode, cursorAccessFlags("canvas", "full"))
 	assert.Equal(t, askMode, cursorAccessFlags("dispatch", ""))
 	assert.Equal(t, askMode, cursorAccessFlags("canvas", "ask"))
@@ -286,6 +295,8 @@ func TestCursorRunArgsNeverForceNonCodingAgents(t *testing.T) {
 		{"canvas", "full", []string{"--auto-review", "--mode", "ask"}},
 		{"plan", "full", []string{"--auto-review", "--mode", "plan"}},
 		{"build", "full", []string{"--force", "--sandbox", "disabled"}},
+		{"general", "full", []string{"--force", "--sandbox", "disabled"}},
+		{"general", "read-only", []string{"--auto-review", "--mode", "ask"}},
 	}
 	for _, tc := range cases {
 		h := SessionHandle{BoardID: "b", Model: "auto", Agent: tc.agent, AccessMode: tc.access}
@@ -293,7 +304,13 @@ func TestCursorRunArgsNeverForceNonCodingAgents(t *testing.T) {
 		for _, want := range tc.want {
 			assert.Contains(t, args, want, "agent %q access %q", tc.agent, tc.access)
 		}
-		if tc.agent != "build" {
+		forceWanted := false
+		for _, want := range tc.want {
+			if want == "--force" {
+				forceWanted = true
+			}
+		}
+		if !forceWanted {
 			assert.NotContains(t, args, "--force", "agent %q access %q", tc.agent, tc.access)
 			assert.NotContains(t, args, "--sandbox", "agent %q access %q", tc.agent, tc.access)
 			assert.Contains(t, args, "--auto-review", "agent %q access %q", tc.agent, tc.access)
@@ -552,4 +569,143 @@ func TestCursorSendLabelsSessionStartAsCursor(t *testing.T) {
 	assert.Equal(t, StatusInfo, got[0].Status)
 	assert.Equal(t, "Cursor session", got[0].Title)
 	assert.Equal(t, "cur-1", got[0].ProviderSessionID)
+}
+
+// cursorListCaptureRunner is a custom exec.EnvStreamer that records env,
+// binary name and args for ListModels forwarding assertions.
+type cursorListCaptureRunner struct {
+	exec.Fake
+	capturedEnvs  [][]string
+	capturedArgs  [][]string
+	capturedNames []string
+}
+
+func (r *cursorListCaptureRunner) RunStreamEnv(
+	ctx context.Context, dir string, env []string, name string,
+	onChunk func(string) error, args ...string,
+) (string, error) {
+	r.capturedEnvs = append(r.capturedEnvs, append([]string(nil), env...))
+	r.capturedArgs = append(r.capturedArgs, append([]string(nil), args...))
+	r.capturedNames = append(r.capturedNames, name)
+	out, err := r.Fake.RunIn(ctx, dir, name, args...)
+	if err != nil {
+		return out, err
+	}
+	if onChunk != nil && out != "" {
+		if cerr := onChunk(out); cerr != nil {
+			return out, cerr
+		}
+	}
+	return out, nil
+}
+
+func envEntriesContain(env []string, kv string) bool {
+	for _, e := range env {
+		if e == kv {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCursorListModelsForwardsEnv(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	r := &cursorListCaptureRunner{
+		Fake: exec.Fake{
+			Path:    map[string]bool{"cursor-agent": true},
+			Outputs: map[string]string{"cursor-agent models": "auto\n"},
+		},
+	}
+	a := NewCursorAdapterWithOptions(r, AdapterOptions{Env: map[string]string{
+		"CURSOR_API_KEY":       "cur-key",
+		"GROK_BUILD_API_KEY":   "grok-key",
+		"GROK_BUILD_AUTH_TOKEN": "grok-token-123",
+	}})
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	require.Len(t, r.capturedEnvs, 1)
+	gotEnv := r.capturedEnvs[0]
+	assert.True(t, envEntriesContain(gotEnv, "CURSOR_API_KEY=cur-key"), "got env %v", gotEnv)
+	assert.True(t, envEntriesContain(gotEnv, "GROK_BUILD_API_KEY=grok-key"), "got env %v", gotEnv)
+	assert.True(t, envEntriesContain(gotEnv, "GROK_BUILD_AUTH_TOKEN=grok-token-123"), "got env %v", gotEnv)
+	assert.True(t, envEntriesContain(gotEnv, "CURSOR_AUTH_TOKEN=grok-token-123"),
+		"GROK_BUILD_AUTH_TOKEN must bridge to CURSOR_AUTH_TOKEN, got %v", gotEnv)
+}
+
+func TestCursorListModelsForwardsGlobalFlagsBeforeModels(t *testing.T) {
+	t.Setenv("CURSOR_AUTH_TOKEN", "")
+	t.Setenv("GROK_BUILD_AUTH_TOKEN", "")
+	r := &cursorListCaptureRunner{
+		Fake: exec.Fake{
+			Path: map[string]bool{"cursor-agent": true},
+		},
+	}
+	extra := []string{
+		"--model", "should-be-stripped",
+		"--sandbox", "disabled",
+		"--mode", "ask",
+		"--api-key", "k1",
+		"--auth-token=tok2",
+		"-e", "https://ep.example.com",
+		"--endpoint=https://ep2.example.com",
+		"-H", "X-A: 1",
+		"--header=X-B: 2",
+		"-k",
+		"--insecure",
+	}
+	// Script the exact filtered key the adapter must produce.
+	wantArgs := []string{
+		"--api-key", "k1",
+		"--auth-token=tok2",
+		"-e", "https://ep.example.com",
+		"--endpoint=https://ep2.example.com",
+		"-H", "X-A: 1",
+		"--header=X-B: 2",
+		"-k",
+		"--insecure",
+		"models",
+	}
+	r.Outputs = map[string]string{fakeCmdKey("cursor-agent", wantArgs): "auto\n"}
+	a := NewCursorAdapterWithOptions(r, AdapterOptions{ExtraArgs: extra, Env: map[string]string{"CURSOR_API_KEY": "k"}})
+	models, err := a.ListModels(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	require.Len(t, r.capturedArgs, 1)
+	gotArgs := r.capturedArgs[0]
+	assert.Equal(t, wantArgs, gotArgs)
+	for _, stripped := range []string{"--model", "should-be-stripped", "--sandbox", "disabled", "--mode", "ask"} {
+		assert.NotContains(t, gotArgs, stripped)
+	}
+	modelIdx := -1
+	for i, v := range gotArgs {
+		if v == "models" {
+			modelIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, modelIdx, 0)
+	for _, flag := range []string{"--api-key", "--auth-token=tok2", "-e", "--endpoint=https://ep2.example.com", "-H", "--header=X-B: 2", "-k", "--insecure"} {
+		idx := indexOf(gotArgs, flag)
+		require.GreaterOrEqual(t, idx, 0, "want flag %q in %v", flag, gotArgs)
+		assert.Less(t, idx, modelIdx, "flag %q must precede models", flag)
+	}
+}
+
+func TestCursorListModelsNoRetryOnAuthError(t *testing.T) {
+	for _, msg := range []string{"Authentication required: login first", "API key is invalid for cursor-agent"} {
+		f := &exec.Fake{
+			Path:    map[string]bool{"cursor-agent": true},
+			Outputs: map[string]string{"cursor-agent --list-models": "auto\n"},
+			Errors: map[string]error{
+				"cursor-agent models": errors.New(msg),
+			},
+		}
+		a := NewCursorAdapter(f)
+		_, err := a.ListModels(context.Background())
+		require.Error(t, err, "msg %q", msg)
+		assert.Contains(t, strings.ToLower(err.Error()), strings.ToLower(msg[:7]))
+		assert.False(t, f.Called("cursor-agent --list-models"),
+			"must NOT retry --list-models on auth error %q, calls=%v", msg, f.Calls)
+	}
 }

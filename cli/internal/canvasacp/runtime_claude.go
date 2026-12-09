@@ -42,7 +42,7 @@ func writeClaudeCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 		}
 		var disallowed []string
 		switch spec.name {
-		case "queue-build":
+		case "general", "queue-build":
 			disallowed = nil
 		case "queue-verify":
 			disallowed = []string{"Edit", "Write", "NotebookEdit"}

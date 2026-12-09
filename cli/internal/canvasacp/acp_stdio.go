@@ -458,6 +458,9 @@ func (a *StdioACPAdapter) ensureSession(ctx context.Context, handle SessionHandl
 	}
 	dir := workspace
 	env := append([]string(nil), opts.envSlice()...)
+	// Pin the resolved fabrik CLI so the agent's MCP configs and shell tools
+	// never pick up a stale `fabrik` earlier on PATH.
+	env = append(env, fabrikBinEnvOverrides(handle.RepoPath)...)
 
 	transport, err := a.opener(ctx, bin, append([]string(nil), opts.ExtraArgs...), dir, env)
 	if err != nil {
