@@ -365,6 +365,17 @@ func (c *Conn) session() error {
 		return err
 	}
 
+	// Publish the socket and the connected status before the resync callback is
+	// queued. A resync handler reloads state and may call Invoke, which reads
+	// c.ws: with the old order it could observe the previous session and fail
+	// with ErrNotConnected while this connection was already live.
+	c.mu.Lock()
+	c.ws = ws
+	c.serverVersion = hello.AppVersion
+	c.mu.Unlock()
+	c.upSince = time.Now()
+	c.notify(StatusConnected, "")
+
 	// A new boot ID means a restarted server whose sequence numbers started
 	// over. Report the resync once here and suppress the server's resync frame
 	// that follows the hello. A fresh process has no remembered boot ID, so its
@@ -379,13 +390,6 @@ func (c *Conn) session() error {
 		c.bootID = hello.BootID
 	}
 	c.everConnected = true
-
-	c.mu.Lock()
-	c.ws = ws
-	c.serverVersion = hello.AppVersion
-	c.mu.Unlock()
-	c.upSince = time.Now()
-	c.notify(StatusConnected, "")
 
 	sctx, scancel := context.WithCancel(c.ctx)
 	defer scancel()

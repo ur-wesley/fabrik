@@ -1,3 +1,5 @@
+//go:generate go run ./cmd/gen-remote-pathargs
+
 package main
 
 import "github.com/ur-wesley/fabrik/gui/internal/remoteserver"
@@ -55,8 +57,8 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	// ChatService
 	// Fixed tool version/status probe; no user-controlled command.
 	"ChatService.ACPDiscovery": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	// Usage + error attribution analytics scoped to a repo path.
-	"ChatService.UsageAndErrorAnalytics": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	// Usage + error attribution analytics scoped to a repo path. repoPath may be empty for machine-wide totals.
+	"ChatService.UsageAndErrorAnalytics": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	// Fixed tool version/status probe; no user-controlled command.
 	"ChatService.ACPUsage": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	// Read-only view of persisted quota snapshots.
@@ -91,7 +93,9 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.ReadDelegateTranscript":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.ListForwardedPrompts":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyForwardedQuestion":   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
-	"ChatService.ReplyForwardedPermission": {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}}, "ChatService.InstallOrUpdateProvider": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.ReplyForwardedPermission": {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.SpawnBuildChat":           {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResChatSession, Field: "parent_session_id", Optional: true}}},
+	"ChatService.SessionDiffStats":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}}, "ChatService.InstallOrUpdateProvider": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.CheckProviderAuth":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.LogoutProvider":            {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.StartProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
@@ -103,6 +107,10 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.ListModels": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	// A rewind restores agent-written files and cuts the transcript: it writes, so it needs edit.
 	"ChatService.Rewind": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	// Previewing a rewind reads the session and its checkpoints.
+	"ChatService.RewindPreview": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	// Restoring a rewind's files writes the working tree, so it needs edit.
+	"ChatService.RestoreFilesFrom": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	// Reading one finished turn's checkpoint is a view of the session.
 	"ChatService.TurnChanges": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	// Undoing a turn's files writes the working tree, so it needs edit.
@@ -122,46 +130,49 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"TeamService.ListAgents":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.GetAgent":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.ListAgentWorkloads": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.DraftAgentWithAI":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	// Drafting runs a paid LLM CLI on the host, so it needs chat rather than a plain read.
+	"TeamService.DraftAgentWithAI":   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeGlobal},
 	"TeamService.ListSquads":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.GetSquad":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.ListSquadMembers":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.PreviewSquadBriefs": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListSquadActivity":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListSkills":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.GetSkill":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListSkillFiles":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListAgentSkills":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListSkillAgents":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	// Activity rows carry a repo, so the result filter keeps only the repos the device may see.
+	"TeamService.ListSquadActivity": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
+	"TeamService.ListSkills":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.GetSkill":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSkillFiles":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListAgentSkills":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListSkillAgents":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"TeamService.ScanLocalRuntimeSkills": {
 		Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal,
 	},
 	// TeamService mutations.
-	"TeamService.CreateAgent":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.UpdateAgent":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.DuplicateAgent":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ArchiveAgent":          {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.RestoreAgent":          {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ListQuickActions":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
-	"TeamService.CreateQuickAction":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.UpdateQuickAction":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ArchiveQuickAction":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.RestoreQuickAction":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.RunQuickAction":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.CreateSquad":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.UpdateSquad":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.SetSquadLeader":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ArchiveSquad":          {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.AddSquadMember":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.RemoveSquadMember":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.CreateSkill":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.UpdateSkill":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.DeleteSkill":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.UpsertSkillFile":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.DeleteSkillFile":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.SetAgentSkillEnabled":  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ImportLocalSkillDir":   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
-	"TeamService.ImportSkillURL":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateAgent":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateAgent":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DuplicateAgent":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveAgent":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RestoreAgent":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ListQuickActions":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateQuickAction":  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateQuickAction":  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveQuickAction": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RestoreQuickAction": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	// Running a quick action enqueues work against one repo, so it is run scoped to that repo path.
+	"TeamService.RunQuickAction":         {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
+	"TeamService.CreateSquad":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateSquad":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.SetSquadLeader":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ArchiveSquad":           {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.AddSquadMember":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.RemoveSquadMember":      {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.CreateSkill":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpdateSkill":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DeleteSkill":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.UpsertSkillFile":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.DeleteSkillFile":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.SetAgentSkillEnabled":   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ImportLocalSkillDir":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
+	"TeamService.ImportSkillURL":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
 	"TeamService.RefreshSkillFromSource": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeGlobal},
 
 	"SyncService.Status":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -183,45 +194,55 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"HomeService.UndoChangeSet":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChangeSet}}},
 
 	// MemoryService: the project argument is a memory project name, not a fabrik project, so only the repo is checked.
-	"MemoryService.List":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"MemoryService.Search":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"MemoryService.Timeline": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"MemoryService.List":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"MemoryService.Search":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"MemoryService.Detail":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"MemoryService.Stats":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"MemoryService.Diagnostics": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	// Reading one observation's neighbours is a read of the repo, not a write.
+	"MemoryService.Timeline": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+
+	// GraphService.GodNodes ranks one repo's symbols; it reads, so it needs view rather than run.
+	"GraphService.GodNodes": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 
 	// IssueService: repo-scoped issue methods (assignees, wakeups, handoffs).
-	"IssueService.ListWakeups":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"IssueService.CreateWakeup":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"IssueService.ToggleWakeup":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"IssueService.TriggerWakeupNow":    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"IssueService.DeleteWakeup":        {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"IssueService.ListWakeupRuns":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.Ready":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ListWakeups":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.CreateWakeup":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ToggleWakeup":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.TriggerWakeupNow":     {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.DeleteWakeup":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"IssueService.ListWakeupRuns":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"IssueService.TriggerColumnHandoff": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 
 	// SchedulerService: Next inbox alerts + snooze, repo-scoped.
-	"SchedulerService.ListNextAlerts":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"SchedulerService.SnoozeTriageItem": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SchedulerService.ListNextAlerts":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"SchedulerService.SnoozeTriageItem":   {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"SchedulerService.UnsnoozeTriageItem": {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"SchedulerService.ImportImprove":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResImproveItem}, {Index: 3, Kind: remoteserver.ResPath}}},
-	"SchedulerService.ReorderQueueJobs":  {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResQueueJob, Each: true}}},
-	"SchedulerService.Rollup":            {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResThought}, {Index: 2, Kind: remoteserver.ResThought}, {Index: 4, Kind: remoteserver.ResChatSession}}},
-	"SchedulerService.DeleteDropItem":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
-	"SchedulerService.DeleteImproveItem": {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
-	"SchedulerService.DeleteOutcome":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
-	"SchedulerService.DeleteQueueJob":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
-	"SchedulerService.FeatureGantt":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResThought}}},
-	"SchedulerService.GetDropItem":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
-	"SchedulerService.GetImproveItem":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
-	"SchedulerService.GetOutcome":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
-	"SchedulerService.GetQueueJob":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
-	"SchedulerService.UpdateDropItem":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
-	"SchedulerService.UpdateImproveItem": {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
-	"SchedulerService.UpdateOutcome":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
-	"SchedulerService.UpdateQueueJob":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
+	"SchedulerService.ImportImprove":      {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResImproveItem}, {Index: 3, Kind: remoteserver.ResPath}}},
+	"SchedulerService.ReorderQueueJobs":   {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResQueueJob, Each: true}}},
+	"SchedulerService.Rollup":             {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResThought}, {Index: 2, Kind: remoteserver.ResThought}, {Index: 4, Kind: remoteserver.ResChatSession}}},
+	"SchedulerService.DeleteDropItem":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
+	"SchedulerService.DeleteImproveItem":  {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
+	"SchedulerService.DeleteOutcome":      {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
+	"SchedulerService.DeleteQueueJob":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
+	"SchedulerService.FeatureGantt":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResThought}}},
+	"SchedulerService.GetDropItem":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
+	"SchedulerService.GetImproveItem":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
+	"SchedulerService.GetOutcome":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
+	"SchedulerService.GetQueueJob":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
+	"SchedulerService.UpdateDropItem":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResDropItem}}},
+	"SchedulerService.UpdateImproveItem":  {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResImproveItem}}},
+	"SchedulerService.UpdateOutcome":      {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
+	"SchedulerService.UpdateQueueJob":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 
 	// ServerInfoService: CloneRepo's parentDir is confined by the server to the shared roots.
 	"ServerInfoService.CloneRepo":          {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"ServerInfoService.Info":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.ListListeningPorts": {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	// BrowseDirectories confines itself with remoteserver.NewPathGuard over the shared roots.
+	"ServerInfoService.BrowseDirectories": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 
 	// TerminalService: every method, reads included, needs terminal because buffers and listings expose shell output.
 	"TerminalService.ActiveCounts": {Cap: remoteserver.CapTerminal, Scope: remoteserver.ScopeFiltered},
@@ -267,20 +288,24 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"WorkspaceService.DiscoverRepos":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.GetAppVersion":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"WorkspaceService.GetRecentRepos":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
-	// Fixed tool version/status probe over the repo's RTK gain data; no user-controlled command.
-	"WorkspaceService.GetRTKGain":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	// repoPath may be empty: the host's global MCP registrations are then the whole answer.
+	"WorkspaceService.GetMCPHostStatus": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
+	// Fixed tool version/status probe over the repo's RTK gain data; no user-controlled command. repoPath may be
+	// empty for the machine-wide gain.
+	"WorkspaceService.GetRTKGain":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	"WorkspaceService.InitProject":        {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.InstallOrUpdateRTK": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"WorkspaceService.LiveStatus":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"WorkspaceService.NormalizeRepoPath":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"WorkspaceService.ProjectOverview":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.RegisterFabrikMCP":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.WikiActiveBuilds":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
-	"WorkspaceService.WikiAsk":            {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.WikiBuild":          {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.WikiCancelBuild":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResWikiRun}}},
-	"WorkspaceService.WikiExportSite":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
-	"WorkspaceService.WikiStartBuild":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	// repoPath may be empty: only the host's global MCP registrations are written then.
+	"WorkspaceService.RegisterFabrikMCP": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
+	"WorkspaceService.WikiActiveBuilds":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
+	"WorkspaceService.WikiAsk":           {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"WorkspaceService.WikiBuild":         {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"WorkspaceService.WikiCancelBuild":   {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResWikiRun}}},
+	"WorkspaceService.WikiExportSite":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"WorkspaceService.WikiStartBuild":    {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 
 	// GitService: reads that the git_write default would over-restrict.
 	"GitService.LastCommitMessage": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
@@ -337,6 +362,12 @@ var remoteAccessIDExemptions = map[string]map[string]string{
 	},
 	"ChatService.Rewind": {
 		"userMessageID": "message of the session being rewound; the session resource is checked",
+	},
+	"ChatService.RewindPreview": {
+		"userMessageID": "message of the session whose rewind is previewed; the session resource is checked",
+	},
+	"ChatService.RestoreFilesFrom": {
+		"userMessageID": "message of the session whose files are restored; the session resource is checked",
 	},
 	"ChatService.TurnChanges": {
 		"userMessageID": "message of the session whose turn is read; the session resource is checked",

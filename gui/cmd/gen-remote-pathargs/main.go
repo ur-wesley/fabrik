@@ -62,6 +62,7 @@ var pathParamNames = map[string]bool{
 	"reldir":       true,
 	"filepath":     true,
 	"relpath":      true,
+	"issuerepo":    true,
 }
 
 // relativeParamNames are the lowercased path parameter names that must be relative paths.
@@ -90,10 +91,15 @@ type kind struct {
 // fails if an override names a method it did not find.
 var overrides = map[string]map[int]kind{}
 
-// excluded methods are left out of the path table. WorkspaceService.SuggestDirectories is denied to remote
-// clients (remoteDeniedMethods); remotes use ServerInfoService.SuggestDirectories, which confines itself.
+// excluded methods are left out of the path table. WorkspaceService.SuggestDirectories,
+// WorkspaceService.BrowseDirectories, WorkspaceService.DiscoverOpenCodeProjects, and
+// WorkspaceService.CloneRepo are denied to remote clients (remoteDeniedMethods); remotes use the
+// ServerInfoService equivalents, which confine themselves to the shared roots.
 var excluded = map[string]bool{
-	"WorkspaceService.SuggestDirectories": true,
+	"WorkspaceService.SuggestDirectories":       true,
+	"WorkspaceService.BrowseDirectories":        true,
+	"WorkspaceService.DiscoverOpenCodeProjects": true,
+	"WorkspaceService.CloneRepo":                true,
 }
 
 const (
@@ -126,7 +132,7 @@ var serviceCap = map[string]string{
 	"IssueService":     "CapEdit",
 	"MemoryService":    "CapEdit",
 	"SchedulerService": "CapRun",
-	"TeamService":        "CapEdit",
+	"TeamService":      "CapEdit",
 	"TerminalService":  "CapTerminal",
 	"WorkflowService":  "CapRun",
 }
@@ -256,11 +262,17 @@ func generate(dir string) (pathSrc, accessSrc []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	denied, err := deniedMethods(filepath.Join(dir, deniedFile))
+	if err != nil {
+		return nil, nil, err
+	}
 
 	table := map[string][]pathArg{}
 	applied := map[string]bool{}
 	for _, f := range funcs {
-		if excluded[f.key] {
+		// A denied method is never dispatched and an unexported one is not on the wire, so neither needs a
+		// path check: both stay out of the table.
+		if excluded[f.key] || denied[f.key] || !ast.IsExported(f.name) {
 			continue
 		}
 		if _, ok := overrides[f.key]; ok {

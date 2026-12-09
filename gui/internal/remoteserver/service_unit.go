@@ -105,10 +105,11 @@ func schtasksCreateArgs(exePath string, args []string) []string {
 		"/TR", run, "/F"}
 }
 
-// systemdQuote quotes one ExecStart word. It escapes % and $ (specifiers and
-// variable expansion) and the characters systemd treats specially inside quotes.
+// systemdQuote quotes one ExecStart word. It escapes % and $ (specifiers and variable expansion) and the
+// characters systemd treats specially inside quotes: a backslash becomes \\ and a quote becomes \", because a
+// lone backslash inside a quoted word is a C escape that systemd would eat or reject.
 func systemdQuote(s string) string {
-	r := strings.NewReplacer("%", "%%", "$", "$$", `\`, `\`, `"`, `\"`)
+	r := strings.NewReplacer("%", "%%", "$", "$$", `\`, `\\`, `"`, `\"`)
 	return `"` + r.Replace(s) + `"`
 }
 

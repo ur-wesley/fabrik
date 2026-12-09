@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/gui/internal/events"
@@ -60,17 +63,13 @@ func (s *PortForwardService) Forward(envID string, remotePort int, localPort int
 	if err != nil {
 		return ForwardedPort{}, err
 	}
-	s.emit(envID)
+	// The manager reports the change through changed, so the Ports UI is already refreshed here.
 	return port, nil
 }
 
-// Stop tears down one forward and refreshes the Ports UI.
+// Stop tears down one forward. The manager reports the change through changed, which refreshes the Ports UI.
 func (s *PortForwardService) Stop(envID string, remotePort int) error {
-	if err := s.mgr.Stop(envID, remotePort); err != nil {
-		return err
-	}
-	s.emit(envID)
-	return nil
+	return s.mgr.Stop(envID, remotePort)
 }
 
 // List returns this environment's active forwards, sorted by remote port.
@@ -98,7 +97,8 @@ func (s *PortForwardService) ListRemote(envID string) ([]RemoteListeningPort, er
 	return ports, nil
 }
 
-// OpenInBrowser opens an active forward's local URL. Only loopback HTTP URLs are ever opened.
+// OpenInBrowser opens an active forward's local URL. Only a loopback URL on the forward's own local port is ever
+// opened, so a forwarded service can never point the browser anywhere else.
 func (s *PortForwardService) OpenInBrowser(envID string, remotePort int) error {
 	if envID == remoteclient.LocalEnvID {
 		return errEnvLocal
@@ -107,9 +107,9 @@ func (s *PortForwardService) OpenInBrowser(envID string, remotePort int) error {
 		if f.RemotePort != remotePort {
 			continue
 		}
-		want := fmt.Sprintf("http://127.0.0.1:%d", f.LocalPort)
-		if f.LocalURL != want {
-			return errInvalidForwardURL
+		target, err := forwardBrowserURL(f)
+		if err != nil {
+			return err
 		}
 		open := s.openURL
 		if open == nil && s.desktop != nil {
@@ -118,9 +118,40 @@ func (s *PortForwardService) OpenInBrowser(envID string, remotePort int) error {
 		if open == nil {
 			return errors.New("no browser opener configured")
 		}
-		return open(f.LocalURL)
+		return open(target)
 	}
 	return remoteclient.ErrForwardNotFound
+}
+
+// noVNCPort is the VNC server port whose web viewer lives at /vnc.html on the same port.
+const noVNCPort = 6080
+
+// forwardBrowserURL returns the URL to open for a forward. The URL must be http or https on 127.0.0.1 and the
+// forward's own local port, with no credentials, query or fragment. A noVNC forward opens its web viewer, so a
+// forwarded VNC server shows its desktop instead of a bare port.
+func forwardBrowserURL(f ForwardedPort) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(f.LocalURL))
+	if err != nil {
+		return "", errInvalidForwardURL
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", errInvalidForwardURL
+	}
+	if u.User != nil || u.Opaque != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", errInvalidForwardURL
+	}
+	if u.Host != net.JoinHostPort("127.0.0.1", strconv.Itoa(f.LocalPort)) {
+		return "", errInvalidForwardURL
+	}
+	viewer := f.RemotePort == noVNCPort && u.Path == "/vnc.html"
+	if u.Path != "" && u.Path != "/" && !viewer {
+		return "", errInvalidForwardURL
+	}
+	base := u.Scheme + "://" + u.Host
+	if f.RemotePort == noVNCPort {
+		return base + "/vnc.html", nil
+	}
+	return base, nil
 }
 
 // stopEnv tears down every forward for an environment when it is forgotten or revoked.

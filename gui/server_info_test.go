@@ -287,3 +287,296 @@ func TestCloneFailureLeavesNoTempFolder(t *testing.T) {
 		t.Fatalf("failed clone left %d entries in the parent folder, want none", len(entries))
 	}
 }
+
+// TestServerInfoToolsIncludesSandboxTools guards Component 2: the new sandbox
+// tools are probed while every legacy entry stays in place and in order.
+func TestServerInfoToolsIncludesSandboxTools(t *testing.T) {
+	want := []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
+	if !slices.Equal(serverInfoTools, want) {
+		t.Fatalf("serverInfoTools = %v, want %v", serverInfoTools, want)
+	}
+	for _, legacy := range []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "docker"} {
+		if !slices.Contains(serverInfoTools, legacy) {
+			t.Fatalf("serverInfoTools = %v, missing legacy entry %q", serverInfoTools, legacy)
+		}
+	}
+}
+
+func TestServerInfoBrowseDirectoriesSingleRoot(t *testing.T) {
+	svc, root := newCloneTestService(t)
+	resolved := resolveTestRoot(t, root)
+	mustMkdirAll(t, filepath.Join(root, "alpha"))
+	mustMkdirAll(t, filepath.Join(root, "beta", ".git"))
+	mustMkdirAll(t, filepath.Join(root, ".hidden"))
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.BrowseDirectories("", false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(\"\"): %v", err)
+	}
+	if res.CurrentDir != resolved {
+		t.Fatalf("CurrentDir = %q, want the single root %q", res.CurrentDir, resolved)
+	}
+	if res.ParentDir != "" {
+		t.Fatalf("ParentDir = %q, want empty for the root listing", res.ParentDir)
+	}
+	if len(res.Roots) != 1 || res.Roots[0] != resolved {
+		t.Fatalf("Roots = %v, want [%s]", res.Roots, resolved)
+	}
+	if names := serverBrowseNames(res.Entries); !slices.Equal(names, []string{"alpha", "beta"}) {
+		t.Fatalf("entries = %v, want [alpha beta]", names)
+	}
+
+	res, err = svc.BrowseDirectories(filepath.Join(root, "beta"), false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(beta): %v", err)
+	}
+	if res.CurrentDir != filepath.Join(resolved, "beta") {
+		t.Fatalf("CurrentDir = %q, want %q", res.CurrentDir, filepath.Join(resolved, "beta"))
+	}
+	if res.ParentDir != resolved {
+		t.Fatalf("ParentDir = %q, want %q", res.ParentDir, resolved)
+	}
+	if len(res.Entries) != 0 {
+		t.Fatalf("entries = %+v, want none inside beta", res.Entries)
+	}
+
+	res, err = svc.BrowseDirectories(root, true)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(showHidden): %v", err)
+	}
+	if names := serverBrowseNames(res.Entries); !slices.Equal(names, []string{".hidden", "alpha", "beta"}) {
+		t.Fatalf("showHidden entries = %v, want [.hidden alpha beta]", names)
+	}
+
+	res, err = svc.BrowseDirectories(resolved, false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(root): %v", err)
+	}
+	if res.ParentDir != "" {
+		t.Fatalf("ParentDir = %q, want empty at the root boundary", res.ParentDir)
+	}
+}
+
+func TestServerInfoBrowseDirectoriesAboveRootFallsBack(t *testing.T) {
+	svc, root := newCloneTestService(t)
+	resolved := resolveTestRoot(t, root)
+	mustMkdirAll(t, filepath.Join(root, "alpha"))
+
+	res, err := svc.BrowseDirectories(filepath.Dir(resolved), false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(parent of root): %v", err)
+	}
+	if res.CurrentDir != resolved {
+		t.Fatalf("CurrentDir = %q, want the root %q when navigating above it", res.CurrentDir, resolved)
+	}
+	if res.ParentDir != "" {
+		t.Fatalf("ParentDir = %q, want empty", res.ParentDir)
+	}
+	if names := serverBrowseNames(res.Entries); !slices.Equal(names, []string{"alpha"}) {
+		t.Fatalf("entries = %v, want [alpha]", names)
+	}
+}
+
+func TestServerInfoBrowseDirectoriesRejectsOutsideRoots(t *testing.T) {
+	svc, root := newCloneTestService(t)
+	mustMkdirAll(t, filepath.Join(root, "inside"))
+
+	outside := t.TempDir()
+	if _, err := svc.BrowseDirectories(outside, false); err == nil {
+		t.Fatal("BrowseDirectories outside the roots succeeded, want error")
+	}
+	if _, err := svc.BrowseDirectories(filepath.Join(root, "inside")+string(filepath.Separator)+"..", false); err == nil {
+		t.Fatal("BrowseDirectories with '..' succeeded, want error")
+	}
+	if _, err := svc.BrowseDirectories("relative/folder", false); err == nil {
+		t.Fatal("BrowseDirectories of a relative path succeeded, want error")
+	}
+}
+
+func TestServerInfoBrowseDirectoriesMultipleRoots(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	svc := newServerInfoService([]string{rootA, rootB}, true, false, "test", nil)
+	resolvedA := resolveTestRoot(t, rootA)
+	resolvedB := resolveTestRoot(t, rootB)
+	mustMkdirAll(t, filepath.Join(rootA, "alpha"))
+
+	res, err := svc.BrowseDirectories("", false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(\"\"): %v", err)
+	}
+	if res.CurrentDir != "" || res.ParentDir != "" {
+		t.Fatalf("CurrentDir = %q, ParentDir = %q, want both empty for the root picker", res.CurrentDir, res.ParentDir)
+	}
+	if len(res.Roots) != 2 {
+		t.Fatalf("Roots = %v, want both shared folders", res.Roots)
+	}
+	if names := serverBrowseNames(res.Entries); !slices.Equal(names, rootBaseNames(resolvedA, resolvedB)) {
+		t.Fatalf("entries = %v, want the shared folders", names)
+	}
+
+	listed, err := svc.BrowseDirectories(resolvedA, false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(root A): %v", err)
+	}
+	if listed.CurrentDir != resolvedA {
+		t.Fatalf("CurrentDir = %q, want %q", listed.CurrentDir, resolvedA)
+	}
+	if names := serverBrowseNames(listed.Entries); !slices.Equal(names, []string{"alpha"}) {
+		t.Fatalf("entries = %v, want [alpha]", names)
+	}
+
+	above, err := svc.BrowseDirectories(filepath.Dir(resolvedB), false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(above root B): %v", err)
+	}
+	if above.CurrentDir != "" {
+		t.Fatalf("CurrentDir = %q, want the root picker when navigating above a root", above.CurrentDir)
+	}
+	if names := serverBrowseNames(above.Entries); !slices.Equal(names, rootBaseNames(resolvedA, resolvedB)) {
+		t.Fatalf("entries = %v, want the shared folders", names)
+	}
+}
+
+// TestServerInfoBrowseDirectoriesMultiRootParentRoutesToPicker: browsing a root of a multi-root server reports the
+// folder above it as the parent, so going up lands on the shared-folder picker instead of trapping the user inside
+// the root.
+func TestServerInfoBrowseDirectoriesMultiRootParentRoutesToPicker(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	svc := newServerInfoService([]string{rootA, rootB}, true, false, "test", nil)
+	resolvedA := resolveTestRoot(t, rootA)
+	mustMkdirAll(t, filepath.Join(rootA, "alpha"))
+
+	inside, err := svc.BrowseDirectories(resolvedA, false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(root A): %v", err)
+	}
+	parent := filepath.Dir(resolvedA)
+	if inside.ParentDir != parent {
+		t.Fatalf("ParentDir = %q, want the folder above the root %q", inside.ParentDir, parent)
+	}
+
+	// Going up must show the shared folders again, which is what makes the parent usable.
+	up, err := svc.BrowseDirectories(inside.ParentDir, false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(parent of root A): %v", err)
+	}
+	if up.CurrentDir != "" {
+		t.Fatalf("CurrentDir = %q, want the shared-folder picker", up.CurrentDir)
+	}
+	if names := serverBrowseNames(up.Entries); !slices.Equal(names, rootBaseNames(resolvedA, resolveTestRoot(t, rootB))) {
+		t.Fatalf("entries = %v, want the shared folders", names)
+	}
+
+	// One root inside another still walks up into the containing root.
+	nested := newServerInfoService([]string{rootB, filepath.Join(rootB, "inner")}, true, false, "test", nil)
+	mustMkdirAll(t, filepath.Join(rootB, "inner"))
+	res, err := nested.BrowseDirectories(filepath.Join(resolveTestRoot(t, rootB), "inner"), false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(nested root): %v", err)
+	}
+	if want := resolveTestRoot(t, rootB); res.ParentDir != want {
+		t.Fatalf("ParentDir = %q, want the containing root %q", res.ParentDir, want)
+	}
+}
+
+// TestServerInfoBrowseDirectoriesAboveRootThroughSymlink: the roots are resolved, so the parent of a root reached
+// through a symlink must be recognized as the folder above the roots.
+func TestServerInfoBrowseDirectoriesAboveRootThroughSymlink(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(real, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	svc := newServerInfoService([]string{filepath.Join(real, "work")}, true, false, "test", nil)
+	resolved := resolveTestRoot(t, filepath.Join(real, "work"))
+
+	// The unresolved folder above the root is the link target, so it must show the root, not an error.
+	res, err := svc.BrowseDirectories(link, false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(symlinked parent of root): %v", err)
+	}
+	if res.CurrentDir != resolved {
+		t.Fatalf("CurrentDir = %q, want the root %q", res.CurrentDir, resolved)
+	}
+}
+
+// TestServerInfoSuggestPartialRootPrefix: a partly typed shared folder is offered instead of answered with nothing,
+// because its parent folder lies outside the roots.
+func TestServerInfoSuggestPartialRootPrefix(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	mustMkdirAll(t, root)
+	svc := newServerInfoService([]string{root}, true, false, "test", nil)
+	resolved := resolveTestRoot(t, root)
+
+	for _, typed := range []string{filepath.Join(base, "work"), filepath.Join(base, "WORK")} {
+		res, err := svc.SuggestDirectories(typed, 0)
+		if err != nil {
+			t.Fatalf("SuggestDirectories(%q): %v", typed, err)
+		}
+		if len(res.Entries) != 1 || res.Entries[0].Path != resolved {
+			t.Fatalf("SuggestDirectories(%q) = %+v, want the shared folder %q", typed, res.Entries, resolved)
+		}
+	}
+
+	// Anything that matches no shared folder stays empty.
+	res, err := svc.SuggestDirectories(filepath.Join(base, "nothing-here"), 0)
+	if err != nil {
+		t.Fatalf("SuggestDirectories(no match): %v", err)
+	}
+	if len(res.Entries) != 0 {
+		t.Fatalf("SuggestDirectories(no match) = %+v, want no entries", res.Entries)
+	}
+}
+
+// resolveTestRoot returns the symlink-resolved form the path guard uses for root.
+func resolveTestRoot(t *testing.T, root string) string {
+	t.Helper()
+	guard, err := remoteserver.NewPathGuard([]string{root})
+	if err != nil {
+		t.Fatalf("NewPathGuard(%q): %v", root, err)
+	}
+	return guard.Roots[0]
+}
+
+// mustMkdirAll creates dir and fails the test on error.
+func mustMkdirAll(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serverBrowseNames returns the entry names of a remote browsing result.
+func serverBrowseNames(entries []ServerDirEntry) []string {
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name
+	}
+	return names
+}
+
+// rootBaseNames returns the folder names of roots, in the order the browser sorts them.
+func rootBaseNames(roots ...string) []string {
+	names := make([]string, len(roots))
+	for i, root := range roots {
+		names[i] = filepath.Base(root)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		la, lb := strings.ToLower(a), strings.ToLower(b)
+		if la != lb {
+			return strings.Compare(la, lb)
+		}
+		return strings.Compare(a, b)
+	})
+	return names
+}

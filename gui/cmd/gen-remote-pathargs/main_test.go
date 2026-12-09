@@ -403,3 +403,53 @@ func TestIDExemptionNeedsReason(t *testing.T) {
 		t.Fatalf("accessFromDir error = %v, want a reason error", err)
 	}
 }
+
+// pathTableRPC has an unexported method, a denied method, and an exported issueRepo path parameter.
+const pathTableRPC = `package main
+
+type IssueService struct{}
+
+func (s *IssueService) Show(repo string) {}
+
+func (s *IssueService) emitIssue(repo string) {}
+
+type WorkspaceService struct{}
+
+func (s *WorkspaceService) SelectDirectory(dir string) {}
+
+type CanvasService struct{}
+
+func (s *CanvasService) LinkThoughtIssue(id, issueRepo string) {}
+`
+
+// pathTableDenied hides SelectDirectory, the way remote_denied.go does for real.
+const pathTableDenied = "package main\n\nvar remoteDeniedMethods = map[string]bool{\"WorkspaceService.SelectDirectory\": true}\n"
+
+// TestPathTableSkipsUnexportedAndDenied: the path table is checked by PathGuard before a call is dispatched, so it
+// must list only methods a remote client can reach. An unexported method is not on the wire and a denied one is
+// never dispatched; both would otherwise carry a stale path check.
+func TestPathTableSkipsUnexportedAndDenied(t *testing.T) {
+	dir := writeFixture(t, map[string]string{
+		"rpc_paths.go":               pathTableRPC,
+		deniedFile:                   pathTableDenied,
+		"remote_access_overrides.go": overridesSrc("", "\t\"CanvasService.LinkThoughtIssue\": {\"id\": \"thought id; the issue repo path is checked\"},\n"),
+	})
+	pathSrc, _, err := generate(dir)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	src := string(pathSrc)
+	for name, pat := range map[string]string{
+		"issueRepo is a path": `"CanvasService\.LinkThoughtIssue":\s*\{\{Index: 1\}\}`,
+		"exported repo path":  `"IssueService\.Show":\s*\{\{Index: 0\}\}`,
+	} {
+		if !regexp.MustCompile(pat).MatchString(src) {
+			t.Errorf("%s: pattern %s not found in:\n%s", name, pat, src)
+		}
+	}
+	for _, absent := range []string{"emitIssue", "SelectDirectory"} {
+		if regexp.MustCompile(absent).MatchString(src) {
+			t.Errorf("%s must not appear in the path table:\n%s", absent, src)
+		}
+	}
+}

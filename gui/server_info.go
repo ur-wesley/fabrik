@@ -7,17 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
+	"github.com/ur-wesley/fabrik/gui/internal/repopath"
+	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 )
-
-// cloneTimeout bounds one git clone issued by a remote client.
-const cloneTimeout = 10 * time.Minute
 
 // allowLocalCloneForTest lets tests clone plain absolute paths (local bare repositories).
 // It is never set outside tests.
@@ -25,8 +22,10 @@ const cloneTimeout = 10 * time.Minute
 //nolint:gochecknoglobals // test-only hook.
 var allowLocalCloneForTest bool
 
-// scpLikeURL matches git's scp-like syntax: user@host:path.
-var scpLikeURL = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$`)
+// cloneTestHook forwards the local-clone test hook into the shared clone implementation.
+func cloneTestHook() {
+	workspace.AllowLocalCloneForTest(allowLocalCloneForTest)
+}
 
 // ServerInfo describes the machine and configuration of a remote server.
 type ServerInfo struct {
@@ -45,7 +44,7 @@ type ServerInfo struct {
 // serverInfoTools are the dev/test tools a remote sandbox is expected to provide, in probe order.
 //
 //nolint:gochecknoglobals // fixed probe order.
-var serverInfoTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "docker"}
+var serverInfoTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
 
 // ServerInfoService is served only by the remote server, never by the local Wails app.
 type ServerInfoService struct {
@@ -124,11 +123,96 @@ func inSandbox() bool {
 func detectTools(names []string) []string {
 	found := make([]string, 0, len(names))
 	for _, name := range names {
-		if _, err := exec.LookPath(name); err == nil {
+		if hasTool(name) {
 			found = append(found, name)
 		}
 	}
 	return found
+}
+
+// hasTool reports whether name resolves to an installed tool. Chromium is
+// special: the sandbox container does not ship a `chromium` executable on
+// PATH. Playwright installs Chromium under PLAYWRIGHT_BROWSERS_PATH instead,
+// so a missing PATH lookup falls back to detectPlaywrightChromium.
+func hasTool(name string) bool {
+	if _, err := exec.LookPath(name); err == nil {
+		return true
+	}
+	if name != "chromium" {
+		return false
+	}
+	for _, alt := range []string{"chromium-browser", "google-chrome"} {
+		if _, err := exec.LookPath(alt); err == nil {
+			return true
+		}
+	}
+	return detectPlaywrightChromium() != ""
+}
+
+// detectPlaywrightChromium returns the Chromium executable installed by
+// Playwright under PLAYWRIGHT_BROWSERS_PATH, or "" when none is found.
+// It covers the layouts Playwright uses, for example:
+//
+//	chromium-<rev>/chrome-linux/chrome
+//	chromium-<rev>/chrome-linux64/chrome
+//	chromium_headless_shell-<rev>/chrome-linux*/headless_shell
+func detectPlaywrightChromium() string {
+	base := os.Getenv("PLAYWRIGHT_BROWSERS_PATH")
+	if base == "" {
+		return ""
+	}
+	if info, err := os.Stat(base); err != nil || !info.IsDir() {
+		return ""
+	}
+	patterns := []string{
+		filepath.Join(base, "chromium-*", "chrome-linux", "chrome"),
+		filepath.Join(base, "chromium-*", "chrome-linux*", "chrome"),
+		filepath.Join(base, "chromium-*", "chrome-win", "chrome.exe"),
+		filepath.Join(base, "chromium-*", "chrome-linux*", "headless_shell"),
+		filepath.Join(base, "chromium_headless_shell-*", "chrome-linux*", "headless_shell"),
+		filepath.Join(base, "chromium_headless_shell-*", "*", "headless_shell"),
+	}
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			continue
+		}
+		for _, m := range matches {
+			if info, err := os.Stat(m); err == nil && !info.IsDir() {
+				return m
+			}
+		}
+	}
+	// Fallback: walk one chromium* top-level dir deep for the known binaries,
+	// so future Playwright layouts keep working.
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "chromium") {
+			continue
+		}
+		top := filepath.Join(base, e.Name())
+		found := ""
+		_ = filepath.WalkDir(top, func(path string, d os.DirEntry, err error) error {
+			if err != nil || found != "" {
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			switch d.Name() {
+			case "chrome", "chrome.exe", "headless_shell", "headless_shell.exe":
+				found = path
+			}
+			return nil
+		})
+		if found != "" {
+			return found
+		}
+	}
+	return ""
 }
 
 // suggestDefaultLimit and suggestMaxLimit bound SuggestDirectories results.
@@ -192,7 +276,12 @@ func (s *ServerInfoService) SuggestDirectories(input string, limit int) (ServerD
 	}
 	res.Base = base
 	if guard.CheckAbsPath(base) != nil {
-		return res, nil
+		// A partly typed shared folder (for example /work for /workspace) has its parent outside the roots,
+		// so match the shared folders by prefix instead of answering nothing.
+		for _, root := range suggestRootMatches(guard.Roots, clean, prefix) {
+			res.Entries = append(res.Entries, serverDirEntry(root, filepath.Base(root)))
+		}
+		return capSuggestions(res, limit), nil
 	}
 	children, err := os.ReadDir(base)
 	if err != nil {
@@ -223,6 +312,23 @@ func (s *ServerInfoService) SuggestDirectories(input string, limit int) (ServerD
 func isExistingDir(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+// suggestRootMatches returns the shared folders whose path starts with the typed prefix, which is the last
+// element of the typed path when its parent folder is outside the roots. Comparison ignores case on Windows,
+// like every other path comparison of the server.
+func suggestRootMatches(roots []string, clean, prefix string) []string {
+	if prefix == "" {
+		return nil
+	}
+	want := repopath.NormalizeKey(clean)
+	var out []string
+	for _, root := range roots {
+		if strings.HasPrefix(repopath.NormalizeKey(root), want) {
+			out = append(out, root)
+		}
+	}
+	return out
 }
 
 // isDirEntry reports whether directory entry e under base is a directory, following symlinks.
@@ -256,13 +362,129 @@ func suggestHasDotDot(p string) bool {
 	return false
 }
 
+// ServerDirBrowseResult is one folder listing of the remote directory browser. Roots carries every
+// shared folder; CurrentDir is empty when the shared folders themselves are listed.
+type ServerDirBrowseResult struct {
+	CurrentDir string           `json:"current_dir"`
+	ParentDir  string           `json:"parent_dir"`
+	Roots      []string         `json:"roots"`
+	Entries    []ServerDirEntry `json:"entries"`
+}
+
+// serverBrowseMaxEntries bounds one remote directory listing.
+const serverBrowseMaxEntries = 500
+
+// errBrowseNotAbsolute is returned for a browse request that is not an absolute path.
+var errBrowseNotAbsolute = errors.New("browse: enter an absolute path inside a shared folder")
+
+// BrowseDirectories lists the folders inside one shared folder. An empty dir, or the folder above a
+// shared folder, shows the shared folders themselves, or the single root's children when only one
+// folder is shared. Every listed folder is confined to the roots.
+func (s *ServerInfoService) BrowseDirectories(dir string, showHidden bool) (ServerDirBrowseResult, error) {
+	guard, err := remoteserver.NewPathGuard(s.roots)
+	if err != nil {
+		return ServerDirBrowseResult{}, err
+	}
+	res := ServerDirBrowseResult{Roots: append([]string{}, guard.Roots...), Entries: []ServerDirEntry{}}
+	dir = strings.TrimSpace(dir)
+	if suggestHasDotDot(dir) {
+		return ServerDirBrowseResult{}, errors.New("browse: '..' is not allowed in a path")
+	}
+	if dir == "" || browseAboveRoots(dir, guard) {
+		if len(guard.Roots) == 1 {
+			res.CurrentDir = guard.Roots[0]
+			res.Entries = listServerBrowseDirs(guard, guard.Roots[0], showHidden)
+			return res, nil
+		}
+		for _, root := range guard.Roots {
+			res.Entries = append(res.Entries, serverDirEntry(root, filepath.Base(root)))
+		}
+		return res, nil
+	}
+	if !filepath.IsAbs(dir) {
+		return ServerDirBrowseResult{}, errBrowseNotAbsolute
+	}
+	clean := filepath.Clean(dir)
+	if err := guard.CheckAbsPath(clean); err != nil {
+		return ServerDirBrowseResult{}, err
+	}
+	if info, statErr := os.Stat(clean); statErr != nil || !info.IsDir() {
+		return ServerDirBrowseResult{}, fmt.Errorf("browse: not a directory: %s", clean)
+	}
+	res.CurrentDir = clean
+	if parent := filepath.Dir(clean); parent != clean {
+		// The folder above a shared folder is outside the roots, but with several roots it is the folder
+		// above the roots, which browseAboveRoots shows as the shared-folder picker. Reporting it keeps a
+		// multi-root browser navigable instead of trapping the user inside each root.
+		if guard.CheckAbsPath(parent) == nil || (len(guard.Roots) > 1 && browseAboveRoots(parent, guard)) {
+			res.ParentDir = parent
+		}
+	}
+	res.Entries = listServerBrowseDirs(guard, clean, showHidden)
+	return res, nil
+}
+
+// browseAboveRoots reports whether dir is the parent folder of one of the shared roots. Symlinks in dir are
+// resolved first, because the roots are resolved: the parent of a root reached through a link must match.
+func browseAboveRoots(dir string, guard *remoteserver.PathGuard) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	clean := filepath.Clean(dir)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = resolved
+	}
+	key := repopath.NormalizeKey(clean)
+	for _, root := range guard.Roots {
+		if repopath.NormalizeKey(filepath.Dir(root)) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// listServerBrowseDirs lists the immediate subdirectories of dir that stay inside the roots.
+func listServerBrowseDirs(guard *remoteserver.PathGuard, dir string, showHidden bool) []ServerDirEntry {
+	children, err := os.ReadDir(dir)
+	if err != nil {
+		return []ServerDirEntry{}
+	}
+	entries := make([]ServerDirEntry, 0, len(children))
+	for _, child := range children {
+		name := child.Name()
+		if name == "" || (!showHidden && strings.HasPrefix(name, ".")) {
+			continue
+		}
+		if !isDirEntry(dir, child) {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		if guard.CheckAbsPath(full) != nil {
+			continue
+		}
+		entries = append(entries, serverDirEntry(full, name))
+		if len(entries) >= serverBrowseMaxEntries {
+			break
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		li, lj := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return entries
+}
+
 // CloneRepo clones url into parentDir/name and returns the absolute path of the new clone.
 // parentDir must sit inside a server root. url must be https://, ssh://, or user@host:path.
 func (s *ServerInfoService) CloneRepo(ctx context.Context, url, parentDir, name string) (string, error) {
+	cloneTestHook()
 	if err := validateCloneURL(url); err != nil {
 		return "", err
 	}
-	if err := validateCloneName(name); err != nil {
+	if err := workspace.ValidateCloneName(name); err != nil {
 		return "", err
 	}
 	guard, err := remoteserver.NewPathGuard(s.roots)
@@ -275,169 +497,28 @@ func (s *ServerInfoService) CloneRepo(ctx context.Context, url, parentDir, name 
 	if err := guard.CheckAbsPath(parentDir); err != nil {
 		return "", fmt.Errorf("clone: parent folder: %w", err)
 	}
-	info, err := os.Stat(parentDir)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("clone: parent folder is not a directory: %s", parentDir)
-	}
-
-	dest := filepath.Join(parentDir, name)
-	if _, err := os.Lstat(dest); err == nil {
-		return "", fmt.Errorf("clone: destination already exists: %s", dest)
-	}
-
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runCtx, cancel := context.WithTimeout(ctx, cloneTimeout)
-	defer cancel()
-
-	// Clone into a hidden temp sibling and rename on success, so a failure removes only the temp folder.
-	tmp, err := os.MkdirTemp(parentDir, "."+name+".clone-")
-	if err != nil {
-		return "", fmt.Errorf("clone: create temp folder: %w", err)
-	}
-	cmd := exec.CommandContext(runCtx, "git", "clone", "--", url, tmp)
-	cmd.Env = cloneEnv(os.Environ())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", cloneError(err, out, url)
-	}
-	if _, err := os.Lstat(dest); err == nil {
-		_ = os.RemoveAll(tmp)
-		return "", fmt.Errorf("clone: destination already exists: %s", dest)
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", fmt.Errorf("clone: move into place: %w", err)
-	}
-	return dest, nil
+	return workspace.CloneRepo(ctx, url, parentDir, name)
 }
 
-// cloneEnv returns the environment for git clone. Settings already in base win, so an operator's
-// own SSH key or credential helper is kept. Prompts are disabled so a clone fails instead of hanging.
+// The clone helpers below are thin wrappers over internal/workspace, so the shared implementation is
+// the single source of truth while these names stay stable for the server tests.
+
+// validateCloneURL accepts only https://, ssh://, and scp-like user@host:path sources.
+func validateCloneURL(url string) error {
+	return workspace.ValidateCloneURL(url)
+}
+
+// cloneEnv returns the git environment that keeps a clone from waiting on a prompt.
 func cloneEnv(base []string) []string {
-	defaults := []string{
-		"GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=20",
-		"GCM_INTERACTIVE=Never",
-		"GIT_ASKPASS=",
-	}
-	env := append([]string(nil), base...)
-	env = append(env, "GIT_TERMINAL_PROMPT=0")
-	for _, kv := range defaults {
-		key, _, _ := strings.Cut(kv, "=")
-		if !envHasKey(base, key) {
-			env = append(env, kv)
-		}
-	}
-	return env
+	return workspace.CloneEnv(base)
 }
 
-func envHasKey(env []string, key string) bool {
-	for _, kv := range env {
-		if k, _, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, key) {
-			return true
-		}
-	}
-	return false
-}
-
-// accessFailure matches git output for a host-key, credential, or repository-access failure.
-var accessFailure = regexp.MustCompile(`(?i)host key verification failed|permission denied|authentication failed|could not read username|could not read password|terminal prompts disabled|repository not found`)
-
-// cloneError wraps a failed git clone. Access failures get a hint naming the host to fix on the server.
+// cloneError wraps a failed git clone and adds a hint when the server lacks host access.
 func cloneError(err error, out []byte, url string) error {
-	msg := tailText(out, 500)
-	if accessFailure.Match(out) {
-		return fmt.Errorf("clone failed: %w: %s; the server needs git access to this host. Run `ssh %s` or configure credentials once on the server", err, msg, cloneHost(url))
-	}
-	return fmt.Errorf("clone failed: %w: %s", err, msg)
+	return workspace.CloneError(err, out, url)
 }
 
 // cloneHost returns the host part of a clone URL, without user info or port.
 func cloneHost(url string) string {
-	host := url
-	if i := strings.Index(url, "://"); i >= 0 {
-		host = url[i+3:]
-		if j := strings.IndexByte(host, '/'); j >= 0 {
-			host = host[:j]
-		}
-	} else if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i]
-	}
-	if i := strings.LastIndexByte(host, '@'); i >= 0 {
-		host = host[i+1:]
-	}
-	if i := strings.IndexByte(host, ':'); i >= 0 {
-		host = host[:i]
-	}
-	return host
-}
-
-// validateCloneURL accepts only https://, ssh://, and scp-like user@host:path sources.
-// Option-like values, whitespace, and control characters are refused.
-func validateCloneURL(url string) error {
-	if url == "" {
-		return errors.New("clone: url is required")
-	}
-	if hasSpaceOrControl(url) {
-		return errors.New("clone: url contains whitespace or control characters")
-	}
-	if strings.HasPrefix(url, "-") {
-		return errors.New("clone: url must not start with '-'")
-	}
-	if allowLocalCloneForTest && filepath.IsAbs(url) {
-		return nil
-	}
-	lower := strings.ToLower(url)
-	switch {
-	case strings.HasPrefix(lower, "https://"), strings.HasPrefix(lower, "ssh://"):
-		host := cloneHost(url)
-		if host == "" || strings.HasPrefix(host, "-") {
-			return errors.New("clone: url has no valid host")
-		}
-		return nil
-	case strings.Contains(lower, "::"), strings.HasPrefix(lower, "file:"):
-		return errors.New("clone: url scheme is not allowed")
-	}
-	if scpLikeURL.MatchString(url) {
-		host := cloneHost(url)
-		if host != "" && !strings.HasPrefix(host, "-") {
-			return nil
-		}
-	}
-	return errors.New("clone: url must be https://, ssh://, or user@host:path")
-}
-
-// validateCloneName requires a single plain folder name for the new clone.
-func validateCloneName(name string) error {
-	switch {
-	case name == "", name == ".", name == "..":
-		return errors.New("clone: name is required")
-	case strings.HasPrefix(name, "-"):
-		return errors.New("clone: name must not start with '-'")
-	case strings.ContainsAny(name, `/\`):
-		return errors.New("clone: name must not contain path separators")
-	case hasSpaceOrControl(name):
-		return errors.New("clone: name contains whitespace or control characters")
-	case !filepath.IsLocal(name):
-		return errors.New("clone: name must be a local folder name")
-	}
-	return nil
-}
-
-func hasSpaceOrControl(s string) bool {
-	for _, r := range s {
-		if r <= ' ' || r == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
-func tailText(b []byte, max int) string {
-	s := strings.TrimSpace(string(b))
-	if len(s) > max {
-		s = s[len(s)-max:]
-	}
-	return s
+	return workspace.CloneHost(url)
 }

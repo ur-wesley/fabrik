@@ -153,3 +153,40 @@ func TestServicePreInstallCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestSystemdQuoteEscapesBackslash: inside a quoted ExecStart word a backslash starts a C escape, so a literal
+// backslash has to be doubled. Leaving it single makes systemd read "\P" as an unknown escape and rejects the
+// unit.
+func TestSystemdQuoteEscapesBackslash(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"plain", "/opt/fabrik/fabrik-server", `"/opt/fabrik/fabrik-server"`},
+		{"backslash", `C:\Fabrik\fabrik-server.exe`, `"C:\\Fabrik\\fabrik-server.exe"`},
+		{"quote", `a"b`, `"a\"b"`},
+		{"backslash then quote", `a\"b`, `"a\\\"b"`},
+		{"percent and dollar", `/opt/a%b$c`, `"/opt/a%%b$$c"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := systemdQuote(tc.in); got != tc.want {
+				t.Fatalf("systemdQuote(%q) = %s, want %s", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestServiceUnitLinuxEscapesBackslashInArgs: an argument that carries a Windows path must survive the unit file,
+// which is what a remote server started with a --root or --dir value can hit.
+func TestServiceUnitLinuxEscapesBackslashInArgs(t *testing.T) {
+	_, content, err := ServiceUnit("linux", "/opt/fabrik/fabrik-server", []string{"--root", `C:\shared`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `ExecStart="/opt/fabrik/fabrik-server" --root "C:\\shared"`
+	if !strings.Contains(content, want) {
+		t.Fatalf("unit missing %q:\n%s", want, content)
+	}
+}

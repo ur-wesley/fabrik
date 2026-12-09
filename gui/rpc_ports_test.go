@@ -194,6 +194,99 @@ func TestPortForwardServiceOpenInBrowser(t *testing.T) {
 	}
 }
 
+// TestPortForwardServiceOpenInBrowserNoVNC: a forwarded VNC server opens its web viewer, so the browser shows the
+// desktop instead of the bare noVNC port.
+func TestPortForwardServiceOpenInBrowserNoVNC(t *testing.T) {
+	rig := newPortsRig(t)
+	rig.env.seed("srv-a", "Alpha")
+	preferred := freeLocalPort(t)
+	f, err := rig.svc.Forward("srv-a", noVNCPort, preferred, "noVNC")
+	if err != nil {
+		t.Fatalf("Forward: %v", err)
+	}
+	if err := rig.svc.OpenInBrowser("srv-a", noVNCPort); err != nil {
+		t.Fatalf("OpenInBrowser(noVNC): %v", err)
+	}
+	got := rig.opened()
+	if want := fmt.Sprintf("http://127.0.0.1:%d/vnc.html", f.LocalPort); len(got) != 1 || got[0] != want {
+		t.Fatalf("opened = %v, want [%s]", got, want)
+	}
+}
+
+// TestForwardBrowserURL: only a loopback URL on the forward's own local port is opened. Every other shape is
+// refused, so a forward can never send the browser to another host, port or scheme.
+func TestForwardBrowserURL(t *testing.T) {
+	const local = 5173
+	cases := []struct {
+		name       string
+		localURL   string
+		remotePort int
+		localPort  int
+		want       string
+	}{
+		{name: "plain loopback", localURL: "http://127.0.0.1:5173", remotePort: 5173, localPort: local, want: "http://127.0.0.1:5173"},
+		{name: "https loopback", localURL: "https://127.0.0.1:5173", remotePort: 5173, localPort: local, want: "https://127.0.0.1:5173"},
+		{name: "trailing slash", localURL: "http://127.0.0.1:5173/", remotePort: 5173, localPort: local, want: "http://127.0.0.1:5173"},
+		{name: "noVNC viewer", localURL: "http://127.0.0.1:5173", remotePort: noVNCPort, localPort: local, want: "http://127.0.0.1:5173/vnc.html"},
+		{name: "noVNC viewer path kept", localURL: "http://127.0.0.1:5173/vnc.html", remotePort: noVNCPort, localPort: local, want: "http://127.0.0.1:5173/vnc.html"},
+		{name: "other host", localURL: "http://evil.example:5173", remotePort: 5173, localPort: local},
+		{name: "other port", localURL: "http://127.0.0.1:9999", remotePort: 5173, localPort: local},
+		{name: "userinfo", localURL: "http://user:pass@127.0.0.1:5173", remotePort: 5173, localPort: local},
+		{name: "userinfo without password", localURL: "http://user@127.0.0.1:5173", remotePort: 5173, localPort: local},
+		{name: "other scheme", localURL: "file://127.0.0.1:5173", remotePort: 5173, localPort: local},
+		{name: "query", localURL: "http://127.0.0.1:5173/?a=b", remotePort: 5173, localPort: local},
+		{name: "fragment", localURL: "http://127.0.0.1:5173/#x", remotePort: 5173, localPort: local},
+		{name: "other path", localURL: "http://127.0.0.1:5173/admin", remotePort: 5173, localPort: local},
+		{name: "localhost name", localURL: "http://localhost:5173", remotePort: 5173, localPort: local},
+		{name: "bare port", localURL: "127.0.0.1:5173", remotePort: 5173, localPort: local},
+		{name: "empty", localURL: "", remotePort: 5173, localPort: local},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := forwardBrowserURL(ForwardedPort{LocalURL: tc.localURL, LocalPort: tc.localPort, RemotePort: tc.remotePort})
+			if tc.want == "" {
+				if !errors.Is(err, errInvalidForwardURL) {
+					t.Fatalf("forwardBrowserURL(%q) = %q, %v; want errInvalidForwardURL", tc.localURL, got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("forwardBrowserURL(%q): %v", tc.localURL, err)
+			}
+			if got != tc.want {
+				t.Fatalf("forwardBrowserURL(%q) = %q, want %q", tc.localURL, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPortForwardServiceEmitsOneChangePerStateChange: the manager already reports every change to the Ports UI, so
+// Forward and Stop must not emit a second event for the same change.
+func TestPortForwardServiceEmitsOneChangePerStateChange(t *testing.T) {
+	rig := newPortsRig(t)
+	rig.env.seed("srv-a", "Alpha")
+
+	if _, err := rig.svc.Forward("srv-a", 5173, freeLocalPort(t), "Vite"); err != nil {
+		t.Fatalf("Forward: %v", err)
+	}
+	if got := rig.env.ui.count(portsChangedEvent); got != 1 {
+		t.Fatalf("Forward emitted %d %s events, want 1", got, portsChangedEvent)
+	}
+	// A repeated Forward with a new label changes the forward, so it reports once more.
+	if _, err := rig.svc.Forward("srv-a", 5173, 0, "Vite dev"); err != nil {
+		t.Fatalf("Forward with new label: %v", err)
+	}
+	if got := rig.env.ui.count(portsChangedEvent); got != 2 {
+		t.Fatalf("label change emitted %d %s events in total, want 2", got, portsChangedEvent)
+	}
+	if err := rig.svc.Stop("srv-a", 5173); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if got := rig.env.ui.count(portsChangedEvent); got != 3 {
+		t.Fatalf("Stop emitted %d %s events in total, want 3", got, portsChangedEvent)
+	}
+}
+
 func TestPortForwardServiceForgetTearsDownForwards(t *testing.T) {
 	rig := newPortsRig(t)
 	rig.env.seed("srv-a", "Alpha")

@@ -233,6 +233,11 @@ func (c *conn) deliverable(ev Event) bool {
 	if ev.Name == RemotePortsChangedEvent && !(c.s.cfg.PortForwardEnabled() && perms.Has(CapPortForward)) {
 		return false
 	}
+	// Provider-auth output carries live OAuth URLs, device codes and pasted tokens for a machine-wide
+	// login, so it needs the machine-setup capability.
+	if strings.HasPrefix(ev.Name, providerAuthEventPrefix) && !perms.Has(CapMachineSetup) {
+		return false
+	}
 	repo, global, err := c.s.scopeOf(ev)
 	switch {
 	case err != nil:

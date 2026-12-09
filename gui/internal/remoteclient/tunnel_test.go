@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -362,5 +363,129 @@ func TestPortForwardHTTPRoundTripThroughBufio(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "ok" {
 		t.Fatalf("body = %q", body)
+	}
+}
+
+// TestTunnelHostParam: only loopback targets are accepted, and the auto probe is sent as no host parameter so an
+// older server keeps its 127.0.0.1 default.
+func TestTunnelHostParam(t *testing.T) {
+	cases := []struct {
+		name   string
+		remote string
+		want   string
+		ok     bool
+	}{
+		{"empty is auto", "", "", true},
+		{"auto", "auto", "", true},
+		{"ipv4", "127.0.0.1", "127.0.0.1", true},
+		{"ipv6", "::1", "::1", true},
+		{"wildcard", "0.0.0.0", "", false},
+		{"localhost", "localhost", "", false},
+		{"external", "example.com", "", false},
+	}
+	for _, tc := range cases {
+		got, err := tunnelHostParam(tc.remote)
+		if tc.ok != (err == nil) {
+			t.Fatalf("%s: err = %v, want ok = %v", tc.name, err, tc.ok)
+		}
+		if got != tc.want {
+			t.Fatalf("%s: host = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestPortForwardHalfCloseReadsDelayedResponse: a local client that half-closes its write side after the request
+// must still receive the whole delayed response. Truncating the reverse direction on the first copy end loses it.
+func TestPortForwardHalfCloseReadsDelayedResponse(t *testing.T) {
+	rig := newRig(t)
+	env, token := fullTunnelEnv(t, rig)
+
+	const body = "delayed response body"
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer target.Close()
+
+	mgr := NewPortForwardManager(nil, nil)
+	t.Cleanup(mgr.Close)
+	f, err := mgr.Start(env, token, loopbackPortOf(t, target.URL), 0, "slow", false)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	c := dialLocal(t, f)
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := fmt.Fprintf(c, "GET / HTTP/1.0\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	tcp, ok := c.(*net.TCPConn)
+	if !ok {
+		t.Fatalf("local conn is %T, want *net.TCPConn", c)
+	}
+	if err := tcp.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite: %v", err)
+	}
+
+	got, err := io.ReadAll(c)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if !strings.Contains(string(got), body) {
+		t.Fatalf("response = %q, want it to contain %q", got, body)
+	}
+}
+
+// TestPortForwardReachesIPv6OnlyLoopback: a remote service that listens on ::1 only is reachable through the
+// forward's local listener, because the tunnel asks the server to probe both loopback families.
+func TestPortForwardReachesIPv6OnlyLoopback(t *testing.T) {
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+
+	rig := newRig(t)
+	env, token := fullTunnelEnv(t, rig)
+	mgr := NewPortForwardManager(nil, nil)
+	t.Cleanup(mgr.Close)
+	// Ask for a local port other than the remote one. The client and the server run on this host, so a local
+	// listener on the remote port number would answer the server's 127.0.0.1 probe: the tunnel would forward
+	// into itself until the per-device tunnel cap (64) turns every later dial into a 429.
+	remotePort := ln.Addr().(*net.TCPAddr).Port
+	localPort := freeLoopbackPort(t)
+	f, err := mgr.Start(env, token, remotePort, localPort, "v6", false)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if f.LocalPort != localPort {
+		t.Fatalf("LocalPort = %d, want the distinct local port %d", f.LocalPort, localPort)
+	}
+
+	c := dialLocal(t, f)
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte("hello v6")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	buf := make([]byte, len("hello v6"))
+	if _, err := io.ReadFull(c, buf); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(buf) != "hello v6" {
+		t.Fatalf("echo = %q", buf)
 	}
 }

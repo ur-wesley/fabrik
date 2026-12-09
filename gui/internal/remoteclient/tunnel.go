@@ -24,15 +24,40 @@ const (
 	tunnelCopyBuffer = 32 << 10
 	// tunnelDialTimeout bounds one tunnel WebSocket upgrade.
 	tunnelDialTimeout = 10 * time.Second
-	// tunnelLoopback is the only remote host a tunnel may target.
+	// tunnelLoopback is the IPv4 loopback a forward targets and reports to the UI.
 	tunnelLoopback = "127.0.0.1"
+	// tunnelLoopbackV6 is the IPv6 loopback: many dev servers (Vite, Next, Node 17+) listen on it only.
+	tunnelLoopbackV6 = "::1"
+	// tunnelLoopbackAuto asks the remote server to probe both loopback families.
+	tunnelLoopbackAuto = "auto"
 )
 
 // ErrForwardNotFound is returned when no forward exists for an environment and remote port.
 var ErrForwardNotFound = errors.New("port forward not found")
 
 // ErrTunnelHost is returned for a remote host that is not loopback.
-var ErrTunnelHost = errors.New("tunnel host must be 127.0.0.1 or ::1")
+var ErrTunnelHost = errors.New("tunnel host must be auto, 127.0.0.1 or ::1")
+
+// tunnelHostParam maps a requested remote host onto the tunnel's host query parameter. An empty host and "auto"
+// both mean "probe both loopback families", which is sent as no parameter at all: a server that predates auto
+// then keeps its 127.0.0.1 default instead of refusing an unknown value.
+func tunnelHostParam(remoteHost string) (string, error) {
+	switch remoteHost {
+	case "", tunnelLoopbackAuto:
+		return "", nil
+	case tunnelLoopback, tunnelLoopbackV6:
+		return remoteHost, nil
+	default:
+		return "", ErrTunnelHost
+	}
+}
+
+// closeWriteHalf shuts down conn's write side when it has one, leaving its read side open. It reports whether the
+// half-close applied; a WebSocket net.Conn has no half-close.
+func closeWriteHalf(conn net.Conn) bool {
+	cw, ok := conn.(interface{ CloseWrite() error })
+	return ok && cw.CloseWrite() == nil
+}
 
 // TunnelDialFunc opens one tunnel stream to a remote loopback port. Tests inject a fake.
 type TunnelDialFunc func(ctx context.Context, env Environment, token string, remotePort int, remoteHost string) (net.Conn, error)
@@ -57,11 +82,9 @@ func DialTunnel(ctx context.Context, env Environment, token string, remotePort i
 	if remotePort < 1 || remotePort > 65535 {
 		return nil, fmt.Errorf("tunnel port %d out of range", remotePort)
 	}
-	if remoteHost == "" {
-		remoteHost = tunnelLoopback
-	}
-	if remoteHost != "127.0.0.1" && remoteHost != "::1" {
-		return nil, ErrTunnelHost
+	host, err := tunnelHostParam(remoteHost)
+	if err != nil {
+		return nil, err
 	}
 
 	base, err := url.Parse(env.URL)
@@ -72,7 +95,11 @@ func DialTunnel(ctx context.Context, env Environment, token string, remotePort i
 	u.Path = "/v1/tunnel"
 	q := u.Query()
 	q.Set("port", strconv.Itoa(remotePort))
-	q.Set("host", remoteHost)
+	if host == "" {
+		q.Del("host")
+	} else {
+		q.Set("host", host)
+	}
 	u.RawQuery = q.Encode()
 
 	tr := &http.Transport{
@@ -121,7 +148,11 @@ type portForward struct {
 	env        Environment
 	token      string
 	remotePort int
+	// remoteHost is the loopback host reported to the UI.
 	remoteHost string
+	// dialHost is the host query sent with each tunnel. It is empty, which asks the server to probe both
+	// loopback families, so a service that listens on ::1 only is reached too.
+	dialHost string
 
 	ln     net.Listener
 	ctx    context.Context
@@ -211,7 +242,7 @@ func (f *portForward) bridge(m *PortForwardManager, local net.Conn) {
 		_ = local.Close()
 		return
 	}
-	remote, err := m.dialTunnel(f.ctx, f.env, f.token, f.remotePort, f.remoteHost)
+	remote, err := m.dialTunnel(f.ctx, f.env, f.token, f.remotePort, f.dialHost)
 	if err != nil {
 		f.untrack(local)
 		_ = local.Close()
@@ -233,21 +264,39 @@ func (f *portForward) bridge(m *PortForwardManager, local net.Conn) {
 		f.closed(m)
 	}()
 
-	errc := make(chan struct{}, 2)
+	upload := make(chan error, 1)
+	download := make(chan error, 1)
 	go func() {
 		buf := make([]byte, tunnelCopyBuffer)
-		_, _ = io.CopyBuffer(remote, local, buf)
-		errc <- struct{}{}
+		_, err := io.CopyBuffer(remote, local, buf)
+		upload <- err
 	}()
 	go func() {
 		buf := make([]byte, tunnelCopyBuffer)
-		_, _ = io.CopyBuffer(local, remote, buf)
-		errc <- struct{}{}
+		_, err := io.CopyBuffer(local, remote, buf)
+		download <- err
 	}()
-	<-errc
-	_ = local.Close()
-	_ = remote.Close()
-	<-errc
+
+	select {
+	case err := <-upload:
+		if err == nil {
+			// The local client half-closed its write side. Keep the reverse copy running so a delayed or
+			// half-closed response still arrives whole.
+			closeWriteHalf(remote)
+			select {
+			case <-download:
+			case <-f.ctx.Done():
+			}
+			return
+		}
+		_ = local.Close()
+		_ = remote.Close()
+		<-download
+	case <-download:
+		_ = local.Close()
+		_ = remote.Close()
+		<-upload
+	}
 }
 
 // track records a connection for prompt shutdown. It reports false once the forward has stopped.
@@ -370,6 +419,7 @@ func (m *PortForwardManager) Start(env Environment, token string, remotePort, pr
 		token:      token,
 		remotePort: remotePort,
 		remoteHost: tunnelLoopback,
+		dialHost:   tunnelLoopbackAuto,
 		ln:         ln,
 		ctx:        ctx,
 		cancel:     cancel,

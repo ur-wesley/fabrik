@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	fullReadMaxBytes   = 2 * 1024 * 1024
-	binaryReadMaxBytes = 25 * 1024 * 1024
+	fullReadMaxBytes = 2 * 1024 * 1024
+	// binaryReadMaxBytes stays below the 32 MiB WebSocket frame limit even after Base64 inflation (~4/3), so a
+	// maximum-size image still arrives in one frame instead of dropping the connection.
+	binaryReadMaxBytes = 22 * 1024 * 1024
 )
 
 // RepoFileContent carries full (bounded) read-only file contents for the in-app viewer.
@@ -105,7 +107,7 @@ func ReadRepoFile(repoPath, fileRef string) (*RepoFileContent, error) {
 	return out, nil
 }
 
-// ReadRepoBinaryFile reads a bounded binary repo file (up to 25 MiB) encoded as base64.
+// ReadRepoBinaryFile reads a bounded binary repo file (up to 22 MiB) encoded as base64.
 func ReadRepoBinaryFile(repoPath, fileRef string) (*RepoBinaryContent, error) {
 	filePart, _, _ := repopath.SplitFileRef(fileRef)
 	abs, rel, err := repopath.ResolveWithRel(repoPath, filePart)
@@ -282,7 +284,7 @@ func ReadAllowedArtifactFile(absPath, displayPath string) (*RepoFileContent, err
 }
 
 // ReadAllowedArtifactBinaryFile reads a bounded session-artifact binary (up
-// to 25 MiB) encoded as base64. The same allowlist rules as
+// to 22 MiB) encoded as base64. The same allowlist rules as
 // ReadAllowedArtifactFile apply.
 func ReadAllowedArtifactBinaryFile(absPath, displayPath string) (*RepoBinaryContent, error) {
 	rel := artifactDisplayPath(absPath, displayPath)

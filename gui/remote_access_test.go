@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/ur-wesley/fabrik/gui/internal/events"
@@ -117,7 +118,7 @@ var globalNonViewAllowed = map[string]string{
 	"TeamService.UpdateQuickAction":         "updates a machine-wide quick action in ~/.fabrik/canvas.db",
 	"TeamService.ArchiveQuickAction":        "archives a machine-wide quick action",
 	"TeamService.RestoreQuickAction":        "restores a machine-wide quick action",
-	"TeamService.RunQuickAction":            "runs a machine-wide quick action against an issue",
+	"TeamService.DraftAgentWithAI":          "runs a paid LLM CLI on the host to draft an agent profile",
 }
 
 func TestGlobalNonViewMethodsAreReviewed(t *testing.T) {
@@ -151,6 +152,96 @@ func TestWorkflowTriggerAndSaveRequireRepo(t *testing.T) {
 			if ra.Optional && (ra.Kind == remoteserver.ResPath || ra.Kind == remoteserver.ResProject) {
 				t.Errorf("%s argument %d (%s) must not be Optional (R33)", m, ra.Index, ra.Kind)
 			}
+		}
+	}
+}
+
+// TestReadOnlyMethodsAreView: these methods only read, so a view device must be able to call them. They were
+// classified by the service default (edit, run) before, which denied every read-only remote device.
+func TestReadOnlyMethodsAreView(t *testing.T) {
+	for _, m := range []string{
+		"MemoryService.Detail",
+		"MemoryService.Stats",
+		"MemoryService.Diagnostics",
+		"MemoryService.Timeline",
+		"IssueService.Ready",
+		"GraphService.GodNodes",
+	} {
+		access, ok := remoteAccess[m]
+		if !ok {
+			t.Fatalf("%s has no access entry", m)
+		}
+		if access.Cap != remoteserver.CapView {
+			t.Errorf("%s capability = %s, want view", m, access.Cap)
+		}
+		if access.Scope != remoteserver.ScopeResource || len(access.Resources) != 1 ||
+			access.Resources[0] != (remoteserver.ResourceArg{Index: 0, Kind: remoteserver.ResPath}) {
+			t.Errorf("%s = %+v, want the repo path resource at index 0", m, access)
+		}
+	}
+}
+
+// TestTeamServiceRunQuickActionIsRepoScoped: running a quick action hands work to the scheduler for one repo, so
+// the repo path is checked and the capability is run rather than edit.
+func TestTeamServiceRunQuickActionIsRepoScoped(t *testing.T) {
+	want := remoteserver.MethodAccess{
+		Cap:       remoteserver.CapRun,
+		Scope:     remoteserver.ScopeResource,
+		Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}},
+	}
+	if got := remoteAccess["TeamService.RunQuickAction"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("TeamService.RunQuickAction = %+v, want %+v", got, want)
+	}
+}
+
+// TestTeamServiceListSquadActivityIsFiltered: squad activity rows name a repo, so the answer is filtered per device
+// instead of being sent unfiltered to every device.
+func TestTeamServiceListSquadActivityIsFiltered(t *testing.T) {
+	want := remoteserver.MethodAccess{Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered}
+	if got := remoteAccess["TeamService.ListSquadActivity"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("TeamService.ListSquadActivity = %+v, want %+v", got, want)
+	}
+	if remoteResultFilters["TeamService.ListSquadActivity"] == nil {
+		t.Fatal("TeamService.ListSquadActivity has no result filter")
+	}
+}
+
+// TestTeamServiceDraftAgentWithAIRequiresChat: drafting spends a paid LLM call on the host, so it needs chat.
+func TestTeamServiceDraftAgentWithAIRequiresChat(t *testing.T) {
+	access, ok := remoteAccess["TeamService.DraftAgentWithAI"]
+	if !ok {
+		t.Fatal("TeamService.DraftAgentWithAI has no access entry")
+	}
+	if access.Cap != remoteserver.CapChat {
+		t.Fatalf("TeamService.DraftAgentWithAI capability = %s, want chat", access.Cap)
+	}
+}
+
+// TestOptionalGlobalRepoPathRPCs: these methods answer machine-wide questions when the repo path is empty, so the
+// argument is Optional; a non-empty path is still checked like any other repo resource.
+func TestOptionalGlobalRepoPathRPCs(t *testing.T) {
+	for m, index := range map[string]int{
+		"WorkspaceService.GetMCPHostStatus":  0,
+		"WorkspaceService.RegisterFabrikMCP": 1,
+		"WorkspaceService.GetRTKGain":        0,
+		"ChatService.UsageAndErrorAnalytics": 0,
+	} {
+		access, ok := remoteAccess[m]
+		if !ok {
+			t.Fatalf("%s has no access entry", m)
+		}
+		found := false
+		for _, ra := range access.Resources {
+			if ra.Index != index || ra.Kind != remoteserver.ResPath {
+				continue
+			}
+			found = true
+			if !ra.Optional {
+				t.Errorf("%s argument %d must be Optional: an empty repo path means machine-wide", m, index)
+			}
+		}
+		if !found {
+			t.Errorf("%s has no repo path resource at argument %d: %+v", m, index, access.Resources)
 		}
 	}
 }

@@ -232,3 +232,60 @@ func TestShutdownClosesRunning(t *testing.T) {
 		t.Fatal("Info after Shutdown: want error")
 	}
 }
+
+// TestExitedSessionIsPruned: a session that exits is removed from the manager after the grace period. A client that
+// disconnects without calling Close never prunes its session itself, so without this every auth attempt would leak
+// a session and its buffered output for the lifetime of the process.
+func TestExitedSessionIsPruned(t *testing.T) {
+	mgr := NewManager(nil, nil)
+	defer mgr.Shutdown()
+	mgr.exitPruneGrace = 50 * time.Millisecond
+
+	info, err := mgr.StartSpec(echoSpec(), "login", 0, 0)
+	if err != nil {
+		t.Fatalf("StartSpec: %v", err)
+	}
+	// The session is addressable while it runs.
+	if _, err := mgr.Info(info.ID); err != nil {
+		t.Fatalf("Info while running: %v", err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := mgr.Info(info.ID); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("exited session %q was never pruned (grace %v)", info.ID, mgr.exitPruneGrace)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := mgr.sessionCount(); n != 0 {
+		t.Fatalf("manager still holds %d sessions after the graced prune, want 0", n)
+	}
+}
+
+// TestPruneKeepsRunningSessions: a prune that fires after a caller already closed a session must not disturb the
+// rest, so an in-flight login keeps its PTY.
+func TestPruneKeepsRunningSessions(t *testing.T) {
+	mgr := NewManager(nil, nil)
+	defer mgr.Shutdown()
+
+	info, err := mgr.StartSpec(idleSpec(), "login", 0, 0)
+	if err != nil {
+		t.Fatalf("StartSpec: %v", err)
+	}
+	if removed := mgr.removeSession("provider-auth-missing"); removed {
+		t.Fatal("removeSession reported removing an unknown session")
+	}
+	if _, err := mgr.Info(info.ID); err != nil {
+		t.Fatalf("running session disappeared after an unrelated prune: %v", err)
+	}
+}
+
+// sessionCount reports how many sessions the manager holds. It is the leak check for exited sessions.
+func (m *Manager) sessionCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.sessions)
+}

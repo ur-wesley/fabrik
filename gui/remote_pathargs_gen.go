@@ -8,6 +8,7 @@ import "github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 var remotePathArgs = remoteserver.PathArgs{
 	"CanvasService.CreateProject":           {{Index: 1}},
 	"CanvasService.LinkRepo":                {{Index: 1}},
+	"CanvasService.LinkThoughtIssue":        {{Index: 2}},
 	"CanvasService.ListProjectFiles":        {{Index: 1}},
 	"ChatService.GetSessionTools":           {{Index: 1}},
 	"ChatService.RecheckSessionMCP":         {{Index: 1}},
@@ -82,7 +83,6 @@ var remotePathArgs = remoteserver.PathArgs{
 	"IssueService.TriggerWakeupNow":         {{Index: 0}},
 	"IssueService.Unclaim":                  {{Index: 0}},
 	"IssueService.Update":                   {{Index: 0}},
-	"IssueService.emitIssue":                {{Index: 0}},
 	"MemoryService.Check":                   {{Index: 0}},
 	"MemoryService.Delete":                  {{Index: 0}},
 	"MemoryService.Detail":                  {{Index: 0}},
@@ -141,7 +141,6 @@ var remotePathArgs = remoteserver.PathArgs{
 	"WorkspaceService.NormalizeRepoPath":    {{Index: 0}},
 	"WorkspaceService.ProjectOverview":      {{Index: 0}},
 	"WorkspaceService.RegisterFabrikMCP":    {{Index: 1}},
-	"WorkspaceService.SelectDirectory":      {{Index: 0}},
 	"WorkspaceService.WikiAsk":              {{Index: 0}},
 	"WorkspaceService.WikiBuild":            {{Index: 0}},
 	"WorkspaceService.WikiExportSite":       {{Index: 0}},

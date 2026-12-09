@@ -13,6 +13,10 @@ const (
 	maxBatchBytes   = 64 * 1024
 	defaultCols     = 80
 	defaultRows     = 24
+
+	// defaultExitPruneGrace keeps an exited session addressable long enough for a connected client to read its
+	// exit code and last output, then drops it so a client that never calls Close cannot leak sessions.
+	defaultExitPruneGrace = time.Minute
 )
 
 // SessionInfo is the serializable snapshot of one provider-auth PTY session.

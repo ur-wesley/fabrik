@@ -133,3 +133,29 @@ func TestPortWatcherDoesNotEmitEmptyInitialList(t *testing.T) {
 		t.Fatalf("emitted %d times for an initial empty list, want 0", emitted)
 	}
 }
+
+// TestIsInternalMCPDaemonCmdline: the internal Fabrik MCP daemon listens on a private socket, so its port must
+// never be offered as forwardable. /proc/<pid>/cmdline is NUL-separated argv.
+func TestIsInternalMCPDaemonCmdline(t *testing.T) {
+	cases := []struct {
+		name    string
+		cmdline string
+		want    bool
+	}{
+		{"daemon", "/usr/local/bin/fabrik\x00mcp\x00serve\x00", true},
+		{"daemon with flags", "/usr/local/bin/fabrik\x00mcp\x00serve\x00--addr\x00127.0.0.1:0\x00", true},
+		{"windows style binary", `C:\Program Files\fabrik\fabrik.exe` + "\x00mcp\x00serve\x00", true},
+		{"mcp stdio client", "/usr/local/bin/fabrik\x00mcp\x00stdio\x00", false},
+		{"mcp root", "/usr/local/bin/fabrik\x00mcp\x00", false},
+		{"other binary", "/usr/bin/node\x00mcp\x00serve\x00", false},
+		{"fabrik named helper", "/usr/local/bin/fabrik-helper\x00mcp\x00serve\x00", false},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isInternalMCPDaemonCmdline([]byte(tc.cmdline)); got != tc.want {
+				t.Fatalf("isInternalMCPDaemonCmdline(%q) = %v, want %v", tc.cmdline, got, tc.want)
+			}
+		})
+	}
+}

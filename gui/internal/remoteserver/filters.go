@@ -23,6 +23,10 @@ type EventScoper func(name string, data json.RawMessage) (repo string, global bo
 // terminalEventPrefix names the terminal events. They need the terminal capability to reach a device.
 const terminalEventPrefix = "terminal-"
 
+// providerAuthEventPrefix names the provider-auth events. They carry a live OAuth URL, device code and the pasted
+// token of a machine-wide login, so they need the machine-setup capability to reach a device.
+const providerAuthEventPrefix = "provider-auth-"
+
 const (
 	// repoMemoTTL bounds how long a memoized repoAllowed answer is reused. The shared-folder check resolves
 	// symlinks, so the answer must be recomputed regularly.

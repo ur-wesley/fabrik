@@ -34,7 +34,9 @@ var remoteServiceNames = []string{
 
 func TestRemotePathArgsGeneratedFileIsCurrent(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "remote_pathargs_gen.go")
-	cmd := exec.Command("go", "run", "./cmd/gen-remote-pathargs", "-out", out)
+	// A scratch access table too: the generator always writes both, and a test must never rewrite the committed one.
+	accessOut := filepath.Join(t.TempDir(), "remote_access_gen.go")
+	cmd := exec.Command("go", "run", "./cmd/gen-remote-pathargs", "-out", out, "-access-out", accessOut)
 	cmd.Dir = "."
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generator failed: %v\n%s", err, msg)

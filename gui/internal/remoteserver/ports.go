@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/hex"
 	"net"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,39 @@ func schemeForPort(port int) string {
 // isWildcardBind reports whether bind is the IPv4 or IPv6 wildcard address.
 func isWildcardBind(bind string) bool {
 	return bind == "0.0.0.0" || bind == "::"
+}
+
+// isInternalMCPDaemonCmdline reports whether a /proc/<pid>/cmdline belongs to the internal Fabrik MCP daemon,
+// `fabrik mcp serve`. That daemon serves agent tool calls over a private loopback socket, so its port is an
+// implementation detail and must never be offered as a forwardable port. cmdline is argv with NUL separators and
+// a trailing NUL; the executable is matched by base name so a versioned or symlinked install still matches.
+func isInternalMCPDaemonCmdline(cmdline []byte) bool {
+	args := splitProcCmdline(cmdline)
+	if len(args) < 3 {
+		return false
+	}
+	if !isFabrikExecutable(args[0]) {
+		return false
+	}
+	return args[1] == "mcp" && args[2] == "serve"
+}
+
+// splitProcCmdline splits a NUL-separated /proc/<pid>/cmdline into argv, dropping the empty tail.
+func splitProcCmdline(cmdline []byte) []string {
+	var args []string
+	for _, field := range strings.Split(string(cmdline), "\x00") {
+		if field == "" {
+			continue
+		}
+		args = append(args, field)
+	}
+	return args
+}
+
+// isFabrikExecutable reports whether argv0 names the fabrik binary.
+func isFabrikExecutable(argv0 string) bool {
+	name := strings.ToLower(filepath.Base(argv0))
+	return name == "fabrik" || name == "fabrik.exe"
 }
 
 // parseProcNetTCP parses /proc/net/tcp (ipv6 false) or /proc/net/tcp6 (ipv6 true). It keeps only sockets in

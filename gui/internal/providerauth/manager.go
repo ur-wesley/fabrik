@@ -26,6 +26,10 @@ type Manager struct {
 	sessions map[string]*session
 	counter  atomic.Uint64
 	mu       sync.RWMutex
+	// exitPruneGrace is how long an exited session stays addressable so a connected client can still read its exit
+	// code and buffered output. After that it is pruned, so a client that disconnects without calling Close cannot
+	// leak a session per auth attempt.
+	exitPruneGrace time.Duration
 }
 
 // NewManager creates a provider-auth Manager emitting output/state updates to emit.
@@ -35,9 +39,10 @@ func NewManager(emit events.Emitter, onExit func(provider string)) *Manager {
 		emit = events.Nop()
 	}
 	return &Manager{
-		sessions: make(map[string]*session),
-		emit:     emit,
-		onExit:   onExit,
+		sessions:       make(map[string]*session),
+		emit:           emit,
+		onExit:         onExit,
+		exitPruneGrace: defaultExitPruneGrace,
 	}
 }
 
@@ -279,9 +284,40 @@ func (m *Manager) monitorProcess(sess *session) {
 		case <-time.After(5 * time.Second):
 		}
 		sess.close()
+		// The final state has been emitted and the last output drained, so the session only stays reachable for a
+		// client that is still attached. Prune it after the grace period: a client that disconnected never sends
+		// Close, and one leaked session per auth attempt would grow without bound.
+		m.schedulePrune(snap.ID)
 	case <-sess.done:
 		return
 	}
+}
+
+// schedulePrune drops an exited session once the grace period ends. A zero or negative grace prunes immediately.
+func (m *Manager) schedulePrune(sessionID string) {
+	grace := m.exitPruneGrace
+	if grace <= 0 {
+		m.removeSession(sessionID)
+		return
+	}
+	go func() {
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		<-timer.C
+		m.removeSession(sessionID)
+	}()
+}
+
+// removeSession drops a session from the manager. It reports whether the session was still registered, so a prune
+// never removes a session that a caller already closed or replaced.
+func (m *Manager) removeSession(sessionID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sessions[sessionID]; !ok {
+		return false
+	}
+	delete(m.sessions, sessionID)
+	return true
 }
 
 func pumpOutput(sess *session, emit events.Emitter) {

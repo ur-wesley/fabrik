@@ -36,6 +36,7 @@ func listListeningPorts(excludePort int) ([]ListeningPort, error) {
 	merged := mergeListeningPorts(all, excludePort)
 	owners := resolveProcSocketOwners(merged)
 	self := os.Getpid()
+	daemonMemo := make(map[int]bool, len(owners))
 	out := make([]ListeningPort, 0, len(merged))
 	for _, p := range merged {
 		if owner, ok := owners[p.inode]; ok {
@@ -44,10 +45,31 @@ func listListeningPorts(excludePort int) ([]ListeningPort, error) {
 			if p.PID == self {
 				continue
 			}
+			// The internal Fabrik MCP daemon (`fabrik mcp serve`) listens on a private socket. Its port is an
+			// implementation detail, so it is never offered as forwardable. The cmdline is read once per
+			// owning PID: one read per resolved owner per scan.
+			isDaemon, checked := daemonMemo[p.PID]
+			if !checked {
+				isDaemon = procIsInternalMCPDaemon(p.PID)
+				daemonMemo[p.PID] = isDaemon
+			}
+			if isDaemon {
+				continue
+			}
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// procIsInternalMCPDaemon reports whether pid runs the internal Fabrik MCP daemon. It is best-effort: an
+// unreadable cmdline (a process that exited, or a /proc mounted without hidepid access) is not a daemon.
+func procIsInternalMCPDaemon(pid int) bool {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return false
+	}
+	return isInternalMCPDaemonCmdline(raw)
 }
 
 // resolveProcSocketOwners maps socket inodes to their owning process. It is best-effort: unreadable

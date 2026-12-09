@@ -64,13 +64,14 @@ var runTailscaleStatus = func(ctx context.Context) ([]byte, error) {
 }
 
 // TailscalePeers returns the first 100 online peers' Tailscale IPv4 addresses. It runs the command with a 3 second
-// timeout. A missing binary returns ErrNoTailscale.
+// timeout. A missing binary returns ErrNoTailscale: the PATH lookup fails with exec.ErrNotFound, while a candidate
+// path that does not exist (the default install location on Windows or macOS) fails with fs.ErrNotExist.
 func TailscalePeers(ctx context.Context) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	defer cancel()
 	raw, err := runTailscaleStatus(ctx)
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNoTailscale
 		}
 		return nil, fmt.Errorf("tailscale status: %w", err)

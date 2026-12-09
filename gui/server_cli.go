@@ -50,6 +50,7 @@ var (
 	sandboxDetected              = inSandbox
 	checkProvidersForFirstStart  = canvasapi.CheckProviderVersions
 	installProviderForFirstStart = canvasapi.InstallOrUpdateProvider
+	installProvider              = canvasapi.InstallOrUpdateProvider
 )
 
 // providerNames are the ACP provider CLIs the sandbox installs and logs in.
@@ -57,10 +58,15 @@ var (
 //nolint:gochecknoglobals // fixed provider order shared by providers and doctor.
 var providerNames = []string{"claude", "opencode", "cursor", "antigravity"}
 
+// providerAliases maps the executable names the sandbox scripts also accept onto the provider ids.
+//
+//nolint:gochecknoglobals // fixed alias table shared by providers install and login.
+var providerAliases = map[string]string{"cursor-agent": "cursor", "agy": "antigravity"}
+
 // doctorTools are the dev/test tools doctor reports, in probe order.
 //
 //nolint:gochecknoglobals // fixed probe order.
-var doctorTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "chromium", "docker"}
+var doctorTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
 
 const serverUsage = `usage: fabrik-server <command> [flags]
 
@@ -71,7 +77,8 @@ commands:
         free port is chosen at first start and saved (see status). --addr auto
         picks the Tailscale address, then the primary private IPv4.
   pair [--preset full|work|view]
-        create a pair code (default work) and print the link and QR
+        create a pair code and print the link and QR; the default preset is
+        work, or full inside a sandbox container
   devices list         list paired devices
   devices permissions <id|name> [--preset full|work|view] [--allow cap,...]
         [--deny cap,...] [--projects all|<abs path>,...]
@@ -80,9 +87,10 @@ commands:
   cert rotate          replace the server certificate (devices must re-pair)
   providers status     show installed vs latest ACP provider versions
   providers install [all|claude|opencode|cursor|antigravity]
-        install or update ACP provider CLIs
-  providers login <claude|opencode|cursor|antigravity>
-        run the provider's interactive sign-in command
+        install or update ACP provider CLIs; without a name, all
+  providers login [claude|opencode|cursor|antigravity]
+        run the provider's interactive sign-in command; without a name, each
+        provider in turn
   doctor               print a sandbox and environment diagnostic report
   status               show config, fingerprint, engine state and device count
   service install      install a per-user service that runs "start" at login
@@ -183,7 +191,7 @@ func runStart(parent context.Context, args []string) int {
 		if err != nil {
 			return fail(fmt.Errorf("--addr auto: %w; pass --addr <LAN-or-Tailscale-IP>", err))
 		}
-		cfg.Addr = remoteserver.KeepSavedPort(cfg.Addr, ip)
+		cfg.Addr = autoListenAddr(cfg.Addr, ip)
 	case addrIn != "":
 		if err := remoteserver.ValidateListenAddr(addrIn); err != nil {
 			return fail(fmt.Errorf("%w; %s", err, allowedNetsHint))
@@ -483,11 +491,11 @@ func fail(err error) int {
 }
 
 // cmdPair creates a pair code and prints the link, a plain block and a QR code. The device that redeems the
-// code gets the chosen preset, work by default.
+// code gets the chosen preset: full inside a sandbox container, work elsewhere.
 func cmdPair(args []string) int {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
 	fs.SetOutput(cliErr)
-	preset := fs.String("preset", "work", "permissions the device gets: full, work or view")
+	preset := fs.String("preset", consolePairPreset(), "permissions the device gets: full, work or view")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -897,6 +905,26 @@ func detectAutoAddr(ctx context.Context) (string, error) {
 	return detectAutoListenIP()
 }
 
+// autoListenAddr gives the address --addr auto detected the port the saved address already uses. A sandbox
+// container comes up on a new Docker bridge IP on every start, so the saved port follows the new IP; otherwise
+// only the same host keeps its port.
+func autoListenAddr(saved, detected string) string {
+	kept := remoteserver.KeepSavedPort(saved, detected)
+	if kept != detected || !sandboxDetected() {
+		// An explicit port, a host change outside a sandbox, or no saved port.
+		return kept
+	}
+	_, port, savedPersist, err := remoteserver.ResolveListenAddr(saved)
+	if err != nil || savedPersist || port == "" || port == "0" {
+		return kept
+	}
+	host, _, detectedPersist, err := remoteserver.ResolveListenAddr(detected)
+	if err != nil || !detectedPersist {
+		return kept
+	}
+	return net.JoinHostPort(host, port)
+}
+
 // detectPrimaryPrivateIPv4 collects the IPv4 addresses of every up interface and ranks them with
 // pickPrimaryPrivateIPv4. This is container-safe: a Tailscale CGNAT address wins over a Docker
 // bridge's RFC1918 address even when the bridge interface comes first.
@@ -958,7 +986,7 @@ func pickPrimaryPrivateIPv4(ips []net.IP) (string, error) {
 func cmdProviders(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(cliErr, "usage: fabrik-server providers status | install [all|claude|opencode|cursor|antigravity] | "+
-			"login <claude|opencode|cursor|antigravity>")
+			"login [claude|opencode|cursor|antigravity]")
 		return 2
 	}
 	switch args[0] {
@@ -999,32 +1027,37 @@ func cmdProvidersStatus() int {
 	return 0
 }
 
-// cmdProvidersInstall installs or updates the named provider, or every provider with "all".
+// cmdProvidersInstall installs or updates the named provider, or every provider when no name is given or the
+// name is "all".
 func cmdProvidersInstall(args []string) int {
-	if len(args) != 1 {
+	if len(args) > 1 {
 		fmt.Fprintln(cliErr, "usage: fabrik-server providers install [all|claude|opencode|cursor|antigravity]")
 		return 2
 	}
-	names, err := expandProviderNames(args[0])
+	name := "all"
+	if len(args) == 1 {
+		name = args[0]
+	}
+	names, err := expandProviderNames(name)
 	if err != nil {
 		return fail(err)
 	}
 	failed := false
-	for _, name := range names {
-		res, err := canvasapi.InstallOrUpdateProvider(name)
+	for _, provider := range names {
+		res, err := installProvider(provider)
 		switch {
 		case err != nil:
-			fmt.Fprintf(cliErr, "%s: %v\n", name, err)
+			fmt.Fprintf(cliErr, "%s: %v\n", provider, err)
 			failed = true
 		case !res.Success:
 			msg := res.Error
 			if msg == "" {
 				msg = "install failed"
 			}
-			fmt.Fprintf(cliErr, "%s: %s\n", name, msg)
+			fmt.Fprintf(cliErr, "%s: %s\n", provider, msg)
 			failed = true
 		default:
-			fmt.Fprintf(cliOut, "%s: %s %s -> %s\n", name, res.Action,
+			fmt.Fprintf(cliOut, "%s: %s %s -> %s\n", provider, res.Action,
 				valueOr(res.PreviousVersion, "(none)"), valueOr(res.CurrentVersion, "(unknown)"))
 		}
 	}
@@ -1034,41 +1067,61 @@ func cmdProvidersInstall(args []string) int {
 	return 0
 }
 
-// cmdProvidersLogin runs the provider's interactive sign-in command on this terminal.
+// cmdProvidersLogin runs each provider's interactive sign-in command on this terminal. With no argument it
+// walks through every provider in order; a failed sign-in is reported and the remaining providers still run.
 func cmdProvidersLogin(args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintln(cliErr, "usage: fabrik-server providers login <claude|opencode|cursor|antigravity>")
-		return 2
+	if len(args) == 0 {
+		args = providerNames
 	}
-	argv, ok := providerLoginCommand(args[0])
-	if !ok {
-		return fail(fmt.Errorf("unknown provider %q; use %s", args[0], strings.Join(providerNames, ", ")))
+	failed := false
+	for _, arg := range args {
+		name, ok := canonicalProviderName(arg)
+		if !ok {
+			fmt.Fprintf(cliErr, "fabrik-server: unknown provider %q; use %s\n", arg, strings.Join(providerNames, ", "))
+			failed = true
+			continue
+		}
+		argv, _ := providerLoginCommand(name)
+		fmt.Fprintf(cliOut, "running: %s\n", strings.Join(argv, " "))
+		if err := runProviderLogin(argv); err != nil {
+			fmt.Fprintf(cliErr, "fabrik-server: %s login: %v\n", name, err)
+			failed = true
+		}
 	}
-	fmt.Fprintf(cliOut, "running: %s\n", strings.Join(argv, " "))
-	if err := runProviderLogin(argv); err != nil {
-		return fail(fmt.Errorf("%s login: %w", args[0], err))
+	if failed {
+		return 1
 	}
 	return 0
 }
 
-// expandProviderNames resolves "all" or validates one provider name.
+// expandProviderNames resolves "all" or validates one provider id or alias.
 func expandProviderNames(arg string) ([]string, error) {
 	if arg == "all" {
 		return append([]string(nil), providerNames...), nil
 	}
-	for _, name := range providerNames {
-		if name == arg {
-			return []string{name}, nil
-		}
+	name, ok := canonicalProviderName(arg)
+	if !ok {
+		return nil, fmt.Errorf("unknown provider %q; use all, %s", arg, strings.Join(providerNames, ", "))
 	}
-	return nil, fmt.Errorf("unknown provider %q; use all, %s", arg, strings.Join(providerNames, ", "))
+	return []string{name}, nil
+}
+
+// canonicalProviderName resolves a provider id or one of the executable aliases the sandbox scripts accept.
+func canonicalProviderName(name string) (string, bool) {
+	if alias, ok := providerAliases[name]; ok {
+		name = alias
+	}
+	if slices.Contains(providerNames, name) {
+		return name, true
+	}
+	return "", false
 }
 
 // providerLoginCommand returns the interactive auth argv for a provider.
 func providerLoginCommand(name string) ([]string, bool) {
 	switch name {
 	case "claude":
-		return []string{"claude"}, true
+		return []string{"claude", "auth", "login"}, true
 	case "opencode":
 		return []string{"opencode", "auth", "login"}, true
 	case "cursor":
@@ -1115,6 +1168,8 @@ func cmdDoctor() int {
 	fmt.Fprintf(cliOut, "Ports:       %t\n", cfg.PortForwardEnabled())
 	fmt.Fprintf(cliOut, "fabrik CLI:  %s\n", toolLabel("fabrik"))
 	fmt.Fprintf(cliOut, "rtk:         %s\n", toolLabel("rtk"))
+	fmt.Fprintf(cliOut, "Git identity: %s\n", gitIdentityLabel())
+	fmt.Fprintf(cliOut, "gh auth:     %s\n", ghAuthLabel())
 	fmt.Fprintf(cliOut, "Tools:       %s\n", valueOr(strings.Join(detectTools(doctorTools), ", "), "(none)"))
 
 	fmt.Fprintln(cliOut, "\nACP providers:")
@@ -1187,6 +1242,71 @@ func toolLabel(name string) string {
 		return path
 	}
 	return "not found"
+}
+
+// gitIdentityLabel reports the commit identity agent runs inherit, or how to set it. The values are read
+// best-effort: a missing git binary or an unset key reads as not configured.
+func gitIdentityLabel() string {
+	name := gitConfigValue("user.name")
+	email := gitConfigValue("user.email")
+	switch {
+	case name == "" && email == "":
+		return "not configured (set git config --global user.name / user.email)"
+	case name == "":
+		return email + " (git config --global user.name missing)"
+	case email == "":
+		return name + " (git config --global user.email missing)"
+	default:
+		return name + " <" + email + ">"
+	}
+}
+
+// gitConfigValue returns one git config value, or "" when git is missing or the key is unset.
+func gitConfigValue(key string) string {
+	out, err := exec.Command("git", "config", "--get", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ghAuthLabel reports whether the GitHub CLI looks logged in. It is deliberately offline: a token in the
+// environment or a stored host file counts, so doctor never waits on the network.
+func ghAuthLabel() string {
+	if os.Getenv("GH_TOKEN") != "" || os.Getenv("GITHUB_TOKEN") != "" {
+		return "token from GH_TOKEN/GITHUB_TOKEN"
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return "gh not installed"
+	}
+	for _, path := range ghHostsPaths() {
+		if _, err := os.Stat(path); err == nil {
+			return "logged in (" + ghHostsLabel(path) + ")"
+		}
+	}
+	return "not logged in (run gh auth login)"
+}
+
+// ghHostsPaths returns the places the GitHub CLI stores its logins, in check order.
+func ghHostsPaths() []string {
+	var paths []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		paths = append(paths, filepath.Join(home, ".config", "gh", "hosts.yml"))
+	}
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		paths = append(paths, filepath.Join(appData, "GitHub CLI", "hosts.yml"))
+	}
+	return paths
+}
+
+// ghHostsLabel renders a hosts file path with the home directory shortened, so doctor stays readable.
+func ghHostsLabel(path string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rel, err := filepath.Rel(home, path); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.Join("~", rel)
+		}
+	}
+	return path
 }
 
 // orDash returns v, or "-" when it is empty, so table cells stay readable.

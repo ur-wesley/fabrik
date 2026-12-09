@@ -2,6 +2,7 @@ package remoteserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,12 @@ const (
 	// tunnelCopyBuffer is the io.CopyBuffer chunk size in each direction.
 	tunnelCopyBuffer  = 32 << 10
 	tunnelDialTimeout = 5 * time.Second
+
+	// tunnelHostAuto asks the server to probe both loopback families.
+	tunnelHostAuto = "auto"
+	// tunnelHostIPv4 and tunnelHostIPv6 are the only target hosts a tunnel accepts.
+	tunnelHostIPv4 = "127.0.0.1"
+	tunnelHostIPv6 = "::1"
 )
 
 // tunnel is one live /v1/tunnel proxy stream. It is registered with the server so RevokeDevice and Close can
@@ -124,6 +131,39 @@ func parseTunnelPort(raw string) (int, error) {
 	return port, nil
 }
 
+// tunnelDialHosts returns the loopback hosts to dial for the host query parameter, in order. A missing host and
+// the explicit "auto" try IPv4 first and fall back to IPv6, because many dev servers (Vite, Next, Node 17+)
+// listen on ::1 only. An explicit loopback host is dialed alone. Any other host is refused, which keeps the
+// tunnel a loopback-only SSRF barrier.
+func tunnelDialHosts(host string) ([]string, bool) {
+	switch host {
+	case "", tunnelHostAuto:
+		return []string{tunnelHostIPv4, tunnelHostIPv6}, true
+	case tunnelHostIPv4, tunnelHostIPv6:
+		return []string{host}, true
+	default:
+		return nil, false
+	}
+}
+
+// dialTunnelTarget dials the first reachable host in hosts. Every attempt is bounded by tunnelDialTimeout.
+func dialTunnelTarget(ctx context.Context, dialer *net.Dialer, hosts []string, port int) (net.Conn, error) {
+	var err error
+	for _, host := range hosts {
+		dctx, cancel := context.WithTimeout(ctx, tunnelDialTimeout)
+		var conn net.Conn
+		conn, err = dialer.DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+	}
+	if err == nil {
+		err = errors.New("tunnel: no target host to dial")
+	}
+	return nil, err
+}
+
 // handleTunnel proxies one loopback TCP port over the authenticated binary WebSocket. It dials the target
 // before upgrading, so a refused connection is a plain 502 rather than a WebSocket close.
 func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +192,8 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	host := q.Get("host")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	// Strict SSRF barrier: only loopback targets are reachable through a tunnel.
-	if host != "127.0.0.1" && host != "::1" {
+	hosts, ok := tunnelDialHosts(q.Get("host"))
+	if !ok {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
@@ -170,9 +206,7 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	defer s.releaseTunnel(t)
 
 	dialer := &net.Dialer{Timeout: tunnelDialTimeout}
-	dctx, cancelDial := context.WithTimeout(t.ctx, tunnelDialTimeout)
-	target, err := dialer.DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	cancelDial()
+	target, err := dialTunnelTarget(t.ctx, dialer, hosts, port)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 		return
@@ -200,23 +234,54 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	go s.watchTunnelRevocation(t, token)
 
 	s.audit.Log("tunnel_open", map[string]any{"device_id": dev.ID, "ip": ip, "port": port})
-	errc := make(chan error, 2)
-	go pipeTunnel(wsConn, target, errc)
-	go pipeTunnel(target, wsConn, errc)
-	<-errc
-	t.terminate()
-	<-errc
+	upload := make(chan error, 1)
+	download := make(chan error, 1)
+	go func() { upload <- copyTunnel(target, wsConn) }()
+	go func() { download <- copyTunnel(wsConn, target) }()
+	joinTunnel(t, target, upload, download)
 	s.audit.Log("tunnel_close", map[string]any{"device_id": dev.ID, "ip": ip, "port": port})
 }
 
-// pipeTunnel copies src to dst until one side ends, then reports the copy error.
-func pipeTunnel(dst io.Writer, src io.Reader, errc chan<- error) {
+// copyTunnel copies src to dst until one side ends, then reports the copy error.
+func copyTunnel(dst io.Writer, src io.Reader) error {
 	_, err := io.CopyBuffer(dst, src, make([]byte, tunnelCopyBuffer))
-	errc <- err
+	return err
 }
 
-// watchTunnelRevocation closes t when its device disappears from the store. It mirrors the connection
-// revocation watcher: only a run of clean "not found" reads revokes.
+// closeWriteHalf shuts down conn's write side when it has one, leaving its read side open. It reports whether the
+// half-close applied.
+func closeWriteHalf(conn net.Conn) bool {
+	cw, ok := conn.(interface{ CloseWrite() error })
+	return ok && cw.CloseWrite() == nil
+}
+
+// joinTunnel relays both directions until the tunnel ends. A clean end of the client-to-backend copy is a
+// half-close: the backend sees EOF on its read side and may still answer, so the reverse copy is awaited instead
+// of truncating the response. Any copy error, or a cancelled tunnel, tears both directions down.
+func joinTunnel(t *tunnel, target net.Conn, upload, download <-chan error) {
+	select {
+	case err := <-upload:
+		if err == nil && closeWriteHalf(target) {
+			select {
+			case <-download:
+			case <-t.ctx.Done():
+			}
+			t.terminate()
+			return
+		}
+		t.terminate()
+		<-download
+	case <-download:
+		t.terminate()
+		<-upload
+	case <-t.ctx.Done():
+		t.terminate()
+	}
+}
+
+// watchTunnelRevocation closes t when its device disappears from the store or loses the port-forward capability.
+// It mirrors the connection revocation watcher: only a run of clean "not found" reads revokes, while a lost
+// capability or a disabled server-wide ceiling ends the tunnel on the next check.
 func (s *Server) watchTunnelRevocation(t *tunnel, token string) {
 	ticker := time.NewTicker(revokeCheckEvery)
 	defer ticker.Stop()
@@ -227,17 +292,21 @@ func (s *Server) watchTunnelRevocation(t *tunnel, token string) {
 			return
 		case <-ticker.C:
 		}
-		_, found, err := s.devices.LookupFresh(token)
+		dev, found, err := s.devices.LookupFresh(token)
 		if err != nil {
 			misses = 0
 			continue
 		}
-		if found {
-			misses = 0
+		if !found {
+			misses++
+			if misses >= revokeMissesNeeded {
+				t.terminate()
+				return
+			}
 			continue
 		}
-		misses++
-		if misses >= revokeMissesNeeded {
+		misses = 0
+		if !s.cfg.PortForwardEnabled() || !dev.EffectivePermissions().Has(CapPortForward) {
 			t.terminate()
 			return
 		}

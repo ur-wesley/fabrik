@@ -2,7 +2,9 @@ package remoteclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"strings"
 	"testing"
@@ -88,5 +90,30 @@ func TestTailscalePeerCacheRunsAtMostOncePer30s(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("tailscale ran %d times after 31 s, want 2", calls)
+	}
+}
+
+// TestTailscaleAbsentBinaryIsErrNoTailscale: a default install path that does not exist fails with
+// fs.ErrNotExist, not exec.ErrNotFound. Both mean "tailscale is not installed", so discovery must skip it instead
+// of reporting a broken install.
+func TestTailscaleAbsentBinaryIsErrNoTailscale(t *testing.T) {
+	withTailscaleRunner(t, func(context.Context) ([]byte, error) {
+		return nil, &fs.PathError{Op: "fork/exec", Path: "/Applications/Tailscale.app/Contents/MacOS/Tailscale", Err: fs.ErrNotExist}
+	})
+	_, err := TailscalePeers(context.Background())
+	if err != ErrNoTailscale {
+		t.Fatalf("err = %v, want ErrNoTailscale", err)
+	}
+}
+
+// TestTailscaleRealMissingBinaryKeepsNonMissingErrors: an unrelated failure stays a real error, so a broken
+// install is reported rather than silently ignored.
+func TestTailscaleStatusErrorIsNotErrNoTailscale(t *testing.T) {
+	withTailscaleRunner(t, func(context.Context) ([]byte, error) {
+		return nil, errors.New("tailscale: not logged in")
+	})
+	_, err := TailscalePeers(context.Background())
+	if err == nil || err == ErrNoTailscale || !strings.Contains(err.Error(), "not logged in") {
+		t.Fatalf("err = %v, want a wrapped status error", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -476,6 +477,9 @@ func TestServerCLIPairPreset(t *testing.T) {
 
 func TestServerCLIPairDefaultsToWork(t *testing.T) {
 	dir := setupServerCLI(t)
+	prev := sandboxDetected
+	t.Cleanup(func() { sandboxDetected = prev })
+	sandboxDetected = func() bool { return false }
 	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
 		t.Fatal(err)
 	}
@@ -494,6 +498,40 @@ func TestServerCLIPairDefaultsToWork(t *testing.T) {
 	}
 	if got := dev.EffectivePermissions().Preset; got != "work" {
 		t.Fatalf("redeemed preset = %q, want work", got)
+	}
+}
+
+// TestServerCLIPairDefaultsToFullInSandbox: inside a sandbox container the default code grants everything, so a
+// paired device reaches the terminal, port forwarding and machine setup without extra flags.
+func TestServerCLIPairDefaultsToFullInSandbox(t *testing.T) {
+	dir := setupServerCLI(t)
+	prev := sandboxDetected
+	t.Cleanup(func() { sandboxDetected = prev })
+	sandboxDetected = func() bool { return true }
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{Addr: "127.0.0.1:7420", Roots: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := captureCLI(t)
+	if code := runServerCLI([]string{"pair"}); code != 0 {
+		t.Fatalf("pair exit = %d, stderr = %s", code, errOut.String())
+	}
+	code := cliOutputValue(t, out.String(), "Code:")
+	store, err := remoteserver.OpenDeviceStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dev, err := remoteserver.OpenPairCodes(dir).Redeem(code, "Phone", "phone-3", "127.0.0.1", time.Now(), store)
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	perms := dev.EffectivePermissions()
+	if perms.Preset != "full" {
+		t.Fatalf("redeemed preset = %q, want full in a sandbox", perms.Preset)
+	}
+	for _, want := range []remoteserver.Capability{remoteserver.CapTerminal, remoteserver.CapPortForward, remoteserver.CapMachineSetup} {
+		if !perms.Has(want) {
+			t.Fatalf("sandbox pair code lacks %s: %v", want, perms.Caps)
+		}
 	}
 }
 
@@ -807,6 +845,81 @@ func TestServerCLIStartAddrAutoUsesPrimaryIP(t *testing.T) {
 	}
 }
 
+// TestServerCLIStartAddrAutoKeepsSavedPortInSandbox: a sandbox container comes up on a new Docker bridge IP on
+// every start, so --addr auto keeps the saved port on the newly detected IP and paired devices stay dialable.
+func TestServerCLIStartAddrAutoKeepsSavedPortInSandbox(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	prevSandbox := sandboxDetected
+	prevTail, prevPrimary := detectTailscaleIP, detectAutoListenIP
+	t.Cleanup(func() {
+		sandboxDetected, detectTailscaleIP, detectAutoListenIP = prevSandbox, prevTail, prevPrimary
+	})
+	sandboxDetected = func() bool { return true }
+	// Never touch this machine's provider installs: the sandbox preset also enables first-start updates.
+	t.Setenv(envFirstStartProviders, "0")
+	detectTailscaleIP = func(context.Context) (string, error) { return "", errors.New("no tailscale") }
+	detectAutoListenIP = func() (string, error) { return "127.0.0.1", nil }
+
+	port := freeTCPPort(t)
+	root := t.TempDir()
+	// The saved address is the previous container IP with the port the pairing link already carries.
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:  "172.18.0.2:" + strconv.Itoa(port),
+		Roots: []string{root},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runStartForTest(t, "--addr", "auto", "--root", root); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "127.0.0.1:" + strconv.Itoa(port); cfg.Addr != want {
+		t.Fatalf("saved addr = %q, want the saved port kept on the new IP %q", cfg.Addr, want)
+	}
+}
+
+// TestServerCLIStartAddrAutoNewHostOutsideSandboxGetsNewPort: outside a sandbox a changed host does not keep the
+// saved port, so a home or office move still gets a port that is free on this machine.
+func TestServerCLIStartAddrAutoNewHostOutsideSandboxGetsNewPort(t *testing.T) {
+	dir := setupServerCLI(t)
+	captureCLI(t)
+	prevSandbox := sandboxDetected
+	prevTail, prevPrimary := detectTailscaleIP, detectAutoListenIP
+	t.Cleanup(func() {
+		sandboxDetected, detectTailscaleIP, detectAutoListenIP = prevSandbox, prevTail, prevPrimary
+	})
+	sandboxDetected = func() bool { return false }
+	detectTailscaleIP = func(context.Context) (string, error) { return "", errors.New("no tailscale") }
+	detectAutoListenIP = func() (string, error) { return "127.0.0.1", nil }
+
+	saved := freeTCPPort(t)
+	root := t.TempDir()
+	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
+		Addr:  "192.168.7.9:" + strconv.Itoa(saved),
+		Roots: []string{root},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runStartForTest(t, "--addr", "auto", "--root", root); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	cfg, err := remoteserver.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port, err := net.SplitHostPort(cfg.Addr)
+	if err != nil || host != "127.0.0.1" {
+		t.Fatalf("Addr = %q, want 127.0.0.1:<chosen port>", cfg.Addr)
+	}
+	if port == strconv.Itoa(saved) {
+		t.Fatalf("Addr = %q kept the other host's port %d outside a sandbox", cfg.Addr, saved)
+	}
+}
+
 func TestServerCLIPairUsesAdvertiseAddr(t *testing.T) {
 	dir := setupServerCLI(t)
 	if err := remoteserver.SaveConfig(dir, remoteserver.Config{
@@ -863,6 +976,16 @@ func TestServerCLIProvidersStatus(t *testing.T) {
 
 func TestServerCLIProvidersInstall(t *testing.T) {
 	isolateEngineState(t)
+	var installed []string
+	prev := installProvider
+	t.Cleanup(func() { installProvider = prev })
+	installProvider = func(provider string) (canvasapi.ProviderActionResult, error) {
+		installed = append(installed, provider)
+		return canvasapi.ProviderActionResult{
+			Provider: provider, Action: "install", Success: true, CurrentVersion: "1.0.0",
+		}, nil
+	}
+
 	out, errOut := captureCLI(t)
 	if code := runServerCLI([]string{"providers", "install", "all"}); code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
@@ -872,6 +995,38 @@ func TestServerCLIProvidersInstall(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("providers install missing %q:\n%s", want, got)
 		}
+	}
+	if !reflect.DeepEqual(installed, providerNames) {
+		t.Fatalf("installed = %v, want %v", installed, providerNames)
+	}
+
+	// No provider name installs every provider, the way docs/REMOTE.md documents it.
+	installed = nil
+	out, errOut = captureCLI(t)
+	if code := runServerCLI([]string{"providers", "install"}); code != 0 {
+		t.Fatalf("bare install exit = %d, stderr = %s", code, errOut.String())
+	}
+	if !reflect.DeepEqual(installed, providerNames) {
+		t.Fatalf("bare install ran %v, want every provider %v", installed, providerNames)
+	}
+	if !strings.Contains(out.String(), "antigravity:") {
+		t.Fatalf("bare install output = %s", out.String())
+	}
+
+	for alias, want := range map[string]string{"cursor-agent": "cursor", "agy": "antigravity"} {
+		installed = nil
+		captureCLI(t)
+		if code := runServerCLI([]string{"providers", "install", alias}); code != 0 {
+			t.Fatalf("install %s exit = %d", alias, code)
+		}
+		if !reflect.DeepEqual(installed, []string{want}) {
+			t.Fatalf("install %s ran %v, want [%s]", alias, installed, want)
+		}
+	}
+
+	captureCLI(t)
+	if code := runServerCLI([]string{"providers", "install", "claude", "opencode"}); code != 2 {
+		t.Fatalf("two names exit = %d, want 2", code)
 	}
 
 	_, errOut = captureCLI(t)
@@ -898,6 +1053,13 @@ func TestServerCLIProvidersLogin(t *testing.T) {
 	if want := []string{"opencode", "auth", "login"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("login argv = %v, want %v", got, want)
 	}
+	// Claude signs in through its auth subcommand, like cli/canvasapi/provider_auth.go.
+	if code := runServerCLI([]string{"providers", "login", "claude"}); code != 0 {
+		t.Fatalf("claude exit = %d", code)
+	}
+	if want := []string{"claude", "auth", "login"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("claude login argv = %v, want %v", got, want)
+	}
 	// agy has no login subcommand; auth runs through its ACP entry point.
 	if code := runServerCLI([]string{"providers", "login", "antigravity"}); code != 0 {
 		t.Fatalf("antigravity exit = %d", code)
@@ -905,11 +1067,83 @@ func TestServerCLIProvidersLogin(t *testing.T) {
 	if want := []string{"agy", "acp", "--login"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("antigravity login argv = %v, want %v", got, want)
 	}
+	// The sandbox scripts name the executables; both aliases resolve to the provider.
+	if code := runServerCLI([]string{"providers", "login", "cursor-agent"}); code != 0 {
+		t.Fatalf("cursor-agent alias exit = %d", code)
+	}
+	if want := []string{"cursor-agent", "login"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cursor-agent login argv = %v, want %v", got, want)
+	}
+	if code := runServerCLI([]string{"providers", "login", "agy"}); code != 0 {
+		t.Fatalf("agy alias exit = %d", code)
+	}
+	if want := []string{"agy", "acp", "--login"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("agy login argv = %v, want %v", got, want)
+	}
+
 	_, errOut := captureCLI(t)
 	if code := runServerCLI([]string{"providers", "login", "bogus"}); code != 1 {
 		t.Fatalf("unknown provider exit = %d, want 1", code)
 	}
 	if !strings.Contains(errOut.String(), "unknown provider") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+// TestServerCLIProvidersLoginWalksEveryProvider: with no argument every provider is signed in, in order, the
+// way install/fabrik-sandbox.sh and docs/REMOTE.md walk through them.
+func TestServerCLIProvidersLoginWalksEveryProvider(t *testing.T) {
+	out, errOut := captureCLI(t)
+	prev := runProviderLogin
+	t.Cleanup(func() { runProviderLogin = prev })
+	var ran [][]string
+	runProviderLogin = func(argv []string) error {
+		ran = append(ran, argv)
+		return nil
+	}
+	if code := runServerCLI([]string{"providers", "login"}); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut.String())
+	}
+	want := [][]string{
+		{"claude", "auth", "login"},
+		{"opencode", "auth", "login"},
+		{"cursor-agent", "login"},
+		{"agy", "acp", "--login"},
+	}
+	if !reflect.DeepEqual(ran, want) {
+		t.Fatalf("logins = %v, want %v", ran, want)
+	}
+	if !strings.Contains(out.String(), "running: claude auth login") {
+		t.Fatalf("output should name the command run:\n%s", out.String())
+	}
+	for _, name := range providerNames {
+		if _, ok := providerLoginCommand(name); !ok {
+			t.Fatalf("provider %s has no login command", name)
+		}
+	}
+}
+
+// TestServerCLIProvidersLoginContinuesAfterFailure: one failing sign-in is reported and the remaining providers
+// still run, and the exit code reports the failure.
+func TestServerCLIProvidersLoginContinuesAfterFailure(t *testing.T) {
+	_, errOut := captureCLI(t)
+	prev := runProviderLogin
+	t.Cleanup(func() { runProviderLogin = prev })
+	var ran int
+	runProviderLogin = func(argv []string) error {
+		ran++
+		if argv[0] == "claude" {
+			return errors.New("no credentials")
+		}
+		return nil
+	}
+	if code := runServerCLI([]string{"providers", "login"}); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if ran != len(providerNames) {
+		t.Fatalf("ran %d logins, want all %d", ran, len(providerNames))
+	}
+	if !strings.Contains(errOut.String(), "claude login: no credentials") {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 }
@@ -925,12 +1159,63 @@ func TestServerCLIDoctorReportsEnvironment(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Sandbox:", "Data dir:", "Bind addr:", "Advertise:", "Roots:",
-		"Terminal:", "Ports:", "fabrik CLI:", "rtk:", "Tools:",
+		"Terminal:", "Ports:", "fabrik CLI:", "rtk:", "Git identity:", "gh auth:", "Tools:",
 		"ACP providers:", "Listening ports:",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("doctor missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// TestGitIdentityLabel covers the report the operator needs before agent runs can commit: a name and an email,
+// or a hint that they are missing.
+func TestGitIdentityLabel(t *testing.T) {
+	// An empty PATH makes git unresolvable, so both values read as unset.
+	t.Setenv("PATH", t.TempDir())
+	if got := gitIdentityLabel(); !strings.Contains(got, "not configured") ||
+		!strings.Contains(got, "git config --global user.name") {
+		t.Fatalf("gitIdentityLabel() = %q, want a not-configured hint", got)
+	}
+}
+
+// TestGhAuthLabel: doctor never calls the network. A token in the environment, an installed gh with a stored
+// host file, and a missing gh each have their own answer.
+func TestGhAuthLabel(t *testing.T) {
+	t.Setenv("GH_TOKEN", "ghp_example")
+	if got := ghAuthLabel(); got != "token from GH_TOKEN/GITHUB_TOKEN" {
+		t.Fatalf("ghAuthLabel() = %q, want the env-token answer", got)
+	}
+
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("PATH", t.TempDir())
+	if got := ghAuthLabel(); got != "gh not installed" {
+		t.Fatalf("ghAuthLabel() = %q, want gh not installed", got)
+	}
+
+	// A stub gh on PATH plus a hosts file under a temporary home reports a stored login.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bin := t.TempDir()
+	stubName := "gh"
+	if runtime.GOOS == "windows" {
+		stubName = "gh.exe"
+	}
+	stub := filepath.Join(bin, stubName)
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "gh", "hosts.yml"), []byte("github.com:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if got := ghAuthLabel(); !strings.Contains(got, "logged in") {
+		t.Fatalf("ghAuthLabel() = %q, want a logged-in answer", got)
 	}
 }
 
@@ -1365,4 +1650,46 @@ func TestInitProvidersFirstStartFailureAndCancelSkipMarker(t *testing.T) {
 			t.Fatalf("expected marker when all providers up to date: %v", err)
 		}
 	})
+}
+
+// TestDetectToolsChromiumViaPlaywrightBrowsersPath: a stub Chromium under
+// PLAYWRIGHT_BROWSERS_PATH counts as "chromium" even when PATH has no chromium.
+func TestDetectToolsChromiumViaPlaywrightBrowsersPath(t *testing.T) {
+	emptyPath := t.TempDir()
+	t.Setenv("PATH", emptyPath)
+
+	base := t.TempDir()
+	stub := filepath.Join(base, "chromium-1200", "chrome-linux", "chrome")
+	if err := os.MkdirAll(filepath.Dir(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", base)
+
+	got := detectTools([]string{"chromium"})
+	if len(got) != 1 || got[0] != "chromium" {
+		t.Fatalf("detectTools([chromium]) = %v, want [chromium] (stub %s)", got, stub)
+	}
+}
+
+// TestDetectToolsChromiumEmptyBrowsersPath: an empty PLAYWRIGHT_BROWSERS_PATH
+// with no chromium on PATH reports nothing.
+func TestDetectToolsChromiumEmptyBrowsersPath(t *testing.T) {
+	emptyPath := t.TempDir()
+	t.Setenv("PATH", emptyPath)
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", t.TempDir())
+
+	if got := detectTools([]string{"chromium"}); len(got) != 0 {
+		t.Fatalf("detectTools([chromium]) = %v, want []", got)
+	}
+}
+
+// TestDoctorToolsIncludesSandboxTools guards the Component 2 probe order.
+func TestDoctorToolsIncludesSandboxTools(t *testing.T) {
+	want := []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
+	if !reflect.DeepEqual(doctorTools, want) {
+		t.Fatalf("doctorTools = %v, want %v", doctorTools, want)
+	}
 }

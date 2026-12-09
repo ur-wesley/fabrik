@@ -442,3 +442,34 @@ func TestActiveWorkflowRunsFiltered(t *testing.T) {
 		t.Fatal("an unknown result shape must be rejected")
 	}
 }
+
+// TestTeamSquadActivityFiltered keeps only the squad activity rows whose repo the device may see. A row with no repo
+// (bookkeeping outside a project) is dropped with them.
+func TestTeamSquadActivityFiltered(t *testing.T) {
+	base := t.TempDir()
+	repoA := filepath.Join(base, "a")
+	repoB := filepath.Join(base, "b")
+	in := []canvasapi.TeamSquadActivity{
+		{ID: "act-a", SquadID: "sq-1", RepoPath: repoA, Verdict: "approved"},
+		{ID: "act-b", SquadID: "sq-1", RepoPath: repoB, Verdict: "rejected"},
+		{ID: "act-none", SquadID: "sq-1", Verdict: "escalated"},
+	}
+	filter, ok := remoteResultFilters["TeamService.ListSquadActivity"]
+	if !ok {
+		t.Fatal("TeamService.ListSquadActivity has no result filter")
+	}
+	out, err := filter(rawJSON(t, in), allowOnly(repoA))
+	if err != nil {
+		t.Fatalf("filter: %v", err)
+	}
+	var got []canvasapi.TeamSquadActivity
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "act-a" {
+		t.Fatalf("filtered squad activity = %+v, want only act-a", got)
+	}
+	if _, err := filter(json.RawMessage(`{"unexpected":true}`), allowOnly(repoA)); err == nil {
+		t.Fatal("an unknown result shape must be rejected")
+	}
+}

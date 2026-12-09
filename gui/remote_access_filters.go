@@ -29,6 +29,7 @@ var remoteResultFilters = map[string]remoteserver.ResultFilter{
 	"WorkspaceService.WikiActiveBuilds": filterWikiBuilds,
 	"ChatService.ListActiveSessions":    filterActiveChatSessions,
 	"WorkflowService.ListActiveRuns":    filterWorkflowRuns,
+	"TeamService.ListSquadActivity":     filterTeamSquadActivity,
 }
 
 // remoteGlobalEvents lists engine events that carry no project data and go to every paired device.
@@ -37,8 +38,8 @@ var remoteResultFilters = map[string]remoteserver.ResultFilter{
 var remoteGlobalEvents = map[string]bool{
 	// home-changed carries only namespace names, a refresh hint with no project in it.
 	"home-changed": true,
-	// provider-auth-output/state carry PTY output for a machine-wide login/logout
-	// session with no project in it.
+	// provider-auth-output/state carry PTY output and state for a machine-wide login/logout
+	// session with no project in it; conn.deliverable gates them on CapMachineSetup.
 	"provider-auth-output": true,
 	"provider-auth-state":  true,
 	// rtk-status-changed is the machine-wide RTK install status, which CheckRTK already exposes to every view device.
@@ -304,4 +305,10 @@ func filterWikiBuilds(raw json.RawMessage, allow func(string) bool) (json.RawMes
 // filterWorkflowRuns keeps the flow runs whose repo the device may see.
 func filterWorkflowRuns(raw json.RawMessage, allow func(string) bool) (json.RawMessage, error) {
 	return filterList(raw, func(r canvasapi.CanvasWorkflowRun) string { return r.RepoPath }, allow)
+}
+
+// filterTeamSquadActivity keeps the squad activity rows whose repo the device may see. A row recorded outside a
+// project has no repo, so it is dropped with the rest: the squad registry itself is machine-wide.
+func filterTeamSquadActivity(raw json.RawMessage, allow func(string) bool) (json.RawMessage, error) {
+	return filterList(raw, func(a canvasapi.TeamSquadActivity) string { return a.RepoPath }, allow)
 }
