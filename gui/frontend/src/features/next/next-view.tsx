@@ -167,7 +167,7 @@ export function NextView(props: NextViewProps): JSX.Element {
                   onOpenImprove: () => ctrl.handleOpenImprove(),
                   onDismiss: ctrl.handleDismiss,
                   onCopyLogs: (job) => ctrl.handleCopyLogs(job),
-                  onOpenTracker: () => ctrl.handleOpenTracker(),
+                  onOpenChats: () => ctrl.handleOpenChats(),
                   onRetryAlert: (alert) => void ctrl.retryAlertRun(alert),
                   onOpenAlertIssue: (id) => void ctrl.openIssueAsRoot(id),
                   onSnoozeAlert: (key, preset) => void ctrl.snoozeAlert(key, preset),

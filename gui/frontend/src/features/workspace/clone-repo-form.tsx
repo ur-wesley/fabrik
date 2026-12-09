@@ -1,7 +1,12 @@
-import { createSignal, For, type JSX, Show } from 'solid-js';
-import { cloneRepo } from '../../lib/api/server-info';
+import { createSignal, type JSX, Show } from 'solid-js';
 import { Button } from '../../components/ui/button';
+import { FormField } from '../../components/ui/form-field';
+import { IconButton } from '../../components/ui/icon-button';
+import { Input } from '../../components/ui/input';
+import { SelectField } from '../../components/ui/select';
 import { Spinner } from '../../components/ui/spinner';
+import { api } from '../../lib/api';
+import { cloneRepo } from '../../lib/api/server-info';
 
 // Derives a folder name from a git URL: the last path segment without a .git suffix.
 export function repoNameFromUrl(url: string): string {
@@ -14,15 +19,20 @@ export function repoNameFromUrl(url: string): string {
 }
 
 export interface CloneRepoFormProps {
-  // Server roots; the clone parent must be one of them or inside one.
+  /** True on a remote machine: the parent is one of the server's shared roots. */
+  readonly remote: boolean;
+  /** Server roots; a remote clone must land in one of them. Unused locally. */
   readonly roots: readonly string[];
+  /** Local mode only: the folder the picker is browsing, offered as the clone parent. */
+  readonly defaultParentDir?: string;
   readonly onCloned: (path: string) => void;
   readonly onCancel: () => void;
 }
 
-const FIELD_CLASS =
-  'h-8 w-full rounded-control border border-pop-line bg-panel px-2 text-body text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent';
-
+/**
+ * Clone a git URL into a new folder. Remotely the parent is picked from the server's shared
+ * roots; locally it is typed or chosen with the OS folder dialog.
+ */
 export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
   const [url, setUrl] = createSignal('');
   const [name, setName] = createSignal('');
@@ -30,20 +40,34 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
   // Empty until the user picks a folder: then the first root is the default, and it follows the
   // roots when they arrive after mount.
   const [chosenParent, setChosenParent] = createSignal('');
-  const parent = (): string =>
-    chosenParent() !== '' && props.roots.includes(chosenParent())
-      ? chosenParent()
-      : (props.roots[0] ?? '');
-  const noRoots = (): boolean => props.roots.length === 0;
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
   // Set by Cancel: a clone still running on the server must not be reported as chosen afterwards.
   let cancelled = false;
 
+  const parent = (): string => {
+    if (!props.remote) {
+      return chosenParent() !== '' ? chosenParent() : (props.defaultParentDir ?? '');
+    }
+    const chosen = chosenParent();
+    if (chosen !== '' && props.roots.includes(chosen)) {
+      return chosen;
+    }
+    return props.roots[0] ?? '';
+  };
+  const noRoots = (): boolean => props.remote && props.roots.length === 0;
+
   const onUrlInput = (value: string): void => {
     setUrl(value);
     if (!nameEdited()) {
       setName(repoNameFromUrl(value));
+    }
+  };
+
+  const browseParent = async (): Promise<void> => {
+    const res = await api.selectDirectory(parent());
+    if (res.isOk() && res.value !== '') {
+      setChosenParent(res.value);
     }
   };
 
@@ -54,17 +78,19 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
     }
     const cleanUrl = url().trim();
     const cleanName = name().trim();
-    if (noRoots()) {
-      setError('The server has not reported its folders yet.');
-      return;
-    }
     if (cleanUrl === '' || cleanName === '' || parent() === '') {
-      setError('Enter a git URL, a parent folder, and a folder name.');
+      setError(
+        noRoots()
+          ? 'The server has not reported its folders yet.'
+          : 'Enter a git URL, a parent folder, and a folder name.',
+      );
       return;
     }
     setBusy(true);
     setError('');
-    const res = await cloneRepo(cleanUrl, parent(), cleanName);
+    const res = props.remote
+      ? await cloneRepo(cleanUrl, parent(), cleanName)
+      : await api.cloneRepo(cleanUrl, parent(), cleanName);
     setBusy(false);
     if (cancelled) {
       return;
@@ -85,47 +111,64 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
         </p>
       </Show>
       <fieldset disabled={noRoots()} class="flex min-w-0 flex-col gap-3 border-0 p-0">
-        <label class="flex flex-col gap-1 text-meta text-muted">
-          <span>Git URL</span>
-          <input
+        <FormField label="Git URL">
+          <Input
             aria-label="Git URL"
-            class={FIELD_CLASS}
             placeholder="https://host/org/repo.git or git@host:org/repo.git"
+            autocomplete="off"
             value={url()}
             onInput={(event) => onUrlInput(event.currentTarget.value)}
-            autocomplete="off"
           />
-        </label>
-        <label class="flex flex-col gap-1 text-meta text-muted">
-          <span>Parent folder on the server</span>
-          <select
-            aria-label="Parent folder"
-            class={FIELD_CLASS}
-            value={parent()}
-            onChange={(event) => setChosenParent(event.currentTarget.value)}
-          >
-            <For each={props.roots}>{(root) => <option value={root}>{root}</option>}</For>
-          </select>
-        </label>
-        <label class="flex flex-col gap-1 text-meta text-muted">
-          <span>Folder name</span>
-          <input
+        </FormField>
+        <Show
+          when={props.remote}
+          fallback={
+            <FormField label="Parent folder">
+              <div class="flex items-center gap-1.5">
+                <Input
+                  aria-label="Parent folder"
+                  class="min-w-0 flex-1"
+                  autocomplete="off"
+                  value={parent()}
+                  onInput={(event) => setChosenParent(event.currentTarget.value)}
+                />
+                <IconButton
+                  icon="i-mdi-folder-open-outline"
+                  label="Choose parent folder"
+                  shortcut="Mod+O"
+                  onClick={() => void browseParent()}
+                />
+              </div>
+            </FormField>
+          }
+        >
+          <FormField label="Parent folder on the server">
+            <SelectField
+              aria-label="Parent folder"
+              value={parent()}
+              disabled={noRoots()}
+              options={props.roots.map((root) => ({ value: root, label: root }))}
+              onChange={(next) => setChosenParent(next)}
+            />
+          </FormField>
+        </Show>
+        <FormField label="Folder name">
+          <Input
             aria-label="Folder name"
-            class={FIELD_CLASS}
+            autocomplete="off"
             value={name()}
             onInput={(event) => {
               setNameEdited(true);
               setName(event.currentTarget.value);
             }}
-            autocomplete="off"
           />
-        </label>
+        </FormField>
       </fieldset>
-      {error() !== '' ? (
+      <Show when={error() !== ''}>
         <p role="alert" class="text-meta text-danger">
           {error()}
         </p>
-      ) : null}
+      </Show>
       <Show when={busy()}>
         <p class="text-meta text-muted">The clone keeps running on the server until it finishes.</p>
       </Show>
@@ -142,7 +185,9 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
           Cancel
         </Button>
         <Button type="submit" variant="primary" size="sm" disabled={busy() || noRoots()}>
-          {busy() ? <Spinner size="sm" /> : null}
+          <Show when={busy()}>
+            <Spinner size="sm" />
+          </Show>
           <span>{busy() ? 'Cloning…' : 'Clone'}</span>
         </Button>
       </div>

@@ -41,12 +41,32 @@ function combineBodies(prev: string, next: string): string {
   return `${prev}\n${fresh.join('\n')}`;
 }
 
-export function isSubagentToolName(tool: string | undefined): boolean {
-  const name = trimmed(tool).toLowerCase();
-  if (name === '') {
-    return false;
+/**
+ * Strips common MCP/provider prefixes so `mcp__fabrik__subagent_run`,
+ * `fabrik_subagent_run`, and `tools.fabrik.subagent_run` all normalize to
+ * `subagent_run`. Mirrors Go `normalizeSubagentToolName`
+ * (cli/internal/canvasacp/stream_format.go); keep the two in sync.
+ */
+export function normalizeSubagentToolName(tool: string | undefined): string {
+  let name = trimmed(tool).toLowerCase();
+  const doubleUnderscore = name.lastIndexOf('__');
+  if (doubleUnderscore >= 0) {
+    name = name.slice(doubleUnderscore + 2);
   }
-  return /^(task|agent|invoke_subagent|subagent|spawn_agent|call_agent)$/iu.test(name);
+  const dot = name.lastIndexOf('.');
+  if (dot >= 0) {
+    name = name.slice(dot + 1);
+  }
+  if (name.startsWith('fabrik_')) {
+    name = name.slice('fabrik_'.length);
+  }
+  return name.trim();
+}
+
+export function isSubagentToolName(tool: string | undefined): boolean {
+  return /^(task|agent|invoke_subagent|subagent|spawn_agent|call_agent|subagent_run)$/u.test(
+    normalizeSubagentToolName(tool),
+  );
 }
 
 export function isSubagentLike(agent: string | undefined, tool: string | undefined): boolean {
@@ -178,6 +198,25 @@ export function findOpenStep(
   return findMatchingOpen(steps, (step) => matchesToolOrLabel(step, tool, label));
 }
 
+function collectSteps(steps: readonly MutableStep[], out: MutableStep[]): void {
+  for (const step of steps) {
+    out.push(step);
+    if (step.children.length > 0) {
+      collectSteps(step.children, out);
+    }
+  }
+}
+
+/**
+ * Resolves the subagent step that owns a nested event.
+ *
+ * A `parentTaskId`/`taskId` hit wins. Otherwise the event belongs to a subagent
+ * step carrying the same `agent`: a still-running one if any, else the most
+ * recent one. Only `stepKind === 'subagent'` steps qualify, so a live child
+ * event never attaches onto a plain tool step, and a second invocation of the
+ * same agent attaches to the step that is running right now instead of an
+ * earlier finished sibling.
+ */
 export function findParentSubagent(
   steps: readonly MutableStep[],
   taskId: string,
@@ -196,22 +235,17 @@ export function findParentSubagent(
     return null;
   }
   const flat: MutableStep[] = [];
-  const collect = (list: readonly MutableStep[]): void => {
-    for (const step of list) {
-      flat.push(step);
-      if (step.children.length > 0) {
-        collect(step.children);
-      }
-    }
-  };
-  collect(steps);
-  for (let i = flat.length - 1; i >= 0; i -= 1) {
-    const step = flat[i];
-    if (step !== undefined && trimmed(step.agent).toLowerCase() === agentLower) {
+  collectSteps(steps, flat);
+  const candidates = flat.filter(
+    (step) => step.stepKind === 'subagent' && trimmed(step.agent).toLowerCase() === agentLower,
+  );
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const step = candidates[i];
+    if (step !== undefined && isRunningStatus(step.status)) {
       return step;
     }
   }
-  return null;
+  return candidates.at(-1) ?? null;
 }
 
 function findStepByTaskIdRecursive(

@@ -70,6 +70,7 @@ export function WikiModelPicker(props: WikiModelPickerProps): JSX.Element {
       model={props.acp.model()}
       onModelChange={props.acp.setModel}
       modelOptions={props.acp.modelOptions()}
+      loading={props.acp.modelsLoading()}
       disabled={props.disabled || props.acp.allProvidersDisabled()}
       placement="bottom"
       shortcut={false}

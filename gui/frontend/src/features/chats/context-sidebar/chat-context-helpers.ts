@@ -2,8 +2,17 @@ import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../.
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import { parseFileRefs, parseScopeIds } from '../chats-types';
 
-export type { ApplyToolsOverrideInput, ParsedToolsConfig } from './chat-tools-config';
-export { applyToolsConfigOverride, parseToolsConfigJSON } from './chat-tools-config';
+export type {
+  ApplySubagentModelOverrideInput,
+  ApplyToolsOverrideInput,
+  ParsedToolsConfig,
+} from './chat-tools-config';
+export {
+  applyClientToolsOverrides,
+  applySubagentModelOverride,
+  applyToolsConfigOverride,
+  parseToolsConfigJSON,
+} from './chat-tools-config';
 
 export type UnifiedContextFileSource =
   | 'created'

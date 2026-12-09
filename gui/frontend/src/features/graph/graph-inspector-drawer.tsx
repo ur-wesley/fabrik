@@ -28,6 +28,7 @@ import { ThoughtEditorFormPanel } from './thought-editor-form';
 import { emitGraphChanged, useNodeInspector } from './use-node-inspector';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
+import type { ThoughtThreadSummary } from './graph-build-links';
 
 export interface NodeInspectorBodyProps {
   readonly thought: CanvasThought;
@@ -35,6 +36,7 @@ export interface NodeInspectorBodyProps {
   readonly repoPath: string;
   readonly sessionId?: string | null;
   readonly sessions?: readonly CanvasACPSession[];
+  readonly threadSummary?: ThoughtThreadSummary;
   readonly jobs?: readonly CanvasQueueJob[];
   readonly targetThoughtId?: string | null;
   readonly edges?: readonly CanvasEdge[];
@@ -71,6 +73,7 @@ export interface NodeInspectorBodyProps {
     },
   ) => void;
   readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenThreadSession?: (sessionId: string) => void;
   readonly onOpenIssue?: (issueId: string) => void;
   readonly onOpenGantt?: (thoughtId: string) => void;
   readonly onDelete?: (thoughtId: string) => void;
@@ -106,6 +109,7 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
     'repoPath',
     'sessionId',
     'sessions',
+    'threadSummary',
     'jobs',
     'targetThoughtId',
     'edges',
@@ -127,6 +131,7 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
     'onToggleFold',
     'onArchive',
     'onOpenJob',
+    'onOpenThreadSession',
     'onOpenIssue',
     'onOpenGantt',
     'onDelete',
@@ -318,6 +323,7 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
             issueTitle={vm.issueTitle()}
             issueAcceptance={vm.issueAcceptance()}
             jobs={local.jobs ?? []}
+            threadSummary={local.threadSummary}
             linkedSessions={vm.linkedSessions()}
             nodeOutcomes={vm.nodeOutcomes()}
             hasEdges={local.edges !== undefined}
@@ -326,6 +332,7 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
             edgePeerTitle={vm.edgePeerTitle}
             onOpenIssue={local.onOpenIssue}
             onOpenJob={local.onOpenJob}
+            onOpenThreadSession={local.onOpenThreadSession}
             onOpenChat={local.onOpenChat}
             onRemoveOutcome={vm.removeOutcome}
             onSelectThought={local.onSelectThought}

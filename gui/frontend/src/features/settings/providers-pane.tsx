@@ -126,9 +126,7 @@ export function ProvidersPane(): JSX.Element {
   const resetGate = createConfirmGatePreset<'reset'>({
     id: 'settings-providers:reset',
     timeoutMs: 4000,
-    onConfirm: () => {
-      void store.resetDefaults();
-    },
+    onConfirm: () => void store.resetDefaults(),
   });
 
   const requestReset = (): void => {
@@ -427,18 +425,26 @@ export function ProvidersPane(): JSX.Element {
             }}
             onSaveCli={(provider, binaryPath, argsT, envT) => {
               const prev = providerConfigOf(store.config(), provider);
-              void store.persistAcp((acp) => ({
-                ...acp,
-                providers: {
-                  ...acp.providers,
-                  [provider]: {
-                    ...prev,
-                    binary_path: binaryPath.trim(),
-                    extra_args: parseArgsText(argsT),
-                    env: parseEnvText(envT),
+              void store
+                .persistAcp((acp) => ({
+                  ...acp,
+                  providers: {
+                    ...acp.providers,
+                    [provider]: {
+                      ...prev,
+                      binary_path: binaryPath.trim(),
+                      extra_args: parseArgsText(argsT),
+                      env: parseEnvText(envT),
+                    },
                   },
-                },
-              }));
+                }))
+                .then((ok) => {
+                  if (ok) {
+                    void store.refreshDiscovery();
+                    void authStore.checkAuth(true);
+                    void usageStore.refresh(true, false);
+                  }
+                });
             }}
             onToggleModel={(provider, modelId) => {
               const prev = providerConfigOf(store.config(), provider);

@@ -4,7 +4,9 @@ import { toast } from 'solid-sonner';
 import { isWailsRuntime } from '../../lib/api';
 import {
   extractDroppedEntriesFromDataTransfer,
+  FABRIK_NATIVE_DRAG_EVENT,
   isExternalIntakeDrag,
+  parseNativeDragHoverEvent,
   parseWailsFilesDroppedEvent,
   WAILS_FILES_DROPPED_EVENT,
   type WailsFilesDroppedPayload,
@@ -23,40 +25,100 @@ function isInsideDirDropTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-drop-zone="quick-reach-dir"]') !== null;
 }
 
+function readHoverFromTarget(target: EventTarget | null): {
+  readonly groupId: string;
+  readonly label: string;
+} {
+  if (!(target instanceof Element)) {
+    return { groupId: '', label: '' };
+  }
+  const groupEl = target.closest<HTMLElement>('[data-drop-zone="quick-reach"][data-group-id]');
+  if (groupEl === null) {
+    return { groupId: '', label: '' };
+  }
+  return {
+    groupId: groupEl.getAttribute('data-group-id') ?? '',
+    label: groupEl.getAttribute('data-drop-label') ?? '',
+  };
+}
+
 export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
   const [dragActive, setDragActive] = createSignal(false);
-  let dragDepth = 0;
-
-  onMount(() => {
-    if (!isWailsRuntime()) {
-      return;
-    }
-    const unsub = Events.On(WAILS_FILES_DROPPED_EVENT, (ev) => {
-      const raw: unknown = Array.isArray(ev.data) ? ev.data[0] : ev.data;
-      const payload = parseWailsFilesDroppedEvent(raw);
-      if (payload === null) {
-        return;
-      }
-      if (payload.zone !== opts.zone) {
-        return;
-      }
-      if (opts.matchPayload !== undefined && !opts.matchPayload(payload)) {
-        return;
-      }
-      setDragActive(false);
-      dragDepth = 0;
-      opts.onIngestPaths(payload.files, {
-        groupId: payload.group_id,
-        pinToRail: payload.pin_to_rail,
-      });
-    });
-    onCleanup(() => unsub());
-  });
+  const [hoveredGroupId, setHoveredGroupId] = createSignal('');
+  const [hoveredLabel, setHoveredLabel] = createSignal('');
 
   const clearDragActive = (): void => {
-    dragDepth = 0;
     setDragActive(false);
+    setHoveredGroupId('');
+    setHoveredLabel('');
   };
+
+  const handleWindowClear = (): void => {
+    clearDragActive();
+  };
+
+  const handleNativeHover = (ev: Event): void => {
+    const detail = parseNativeDragHoverEvent(ev);
+    if (
+      detail !== null &&
+      detail.zone === opts.zone &&
+      (opts.matchPayload === undefined ||
+        opts.matchPayload({
+          zone: detail.zone,
+          group_id: detail.groupId,
+          item_id: detail.itemId,
+          pin_to_rail: detail.pinToRail,
+          files: ['_'],
+        }))
+    ) {
+      setDragActive(true);
+      setHoveredGroupId(detail.groupId);
+      setHoveredLabel(detail.label);
+      return;
+    }
+    if (dragActive()) {
+      clearDragActive();
+    } else {
+      setHoveredGroupId('');
+      setHoveredLabel('');
+    }
+  };
+
+  onMount(() => {
+    window.addEventListener('drop', handleWindowClear, true);
+    window.addEventListener('dragend', handleWindowClear);
+    window.addEventListener('blur', handleWindowClear);
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover);
+
+    let unsubWails: (() => void) | undefined;
+    if (isWailsRuntime()) {
+      unsubWails = Events.On(WAILS_FILES_DROPPED_EVENT, (ev) => {
+        const raw: unknown = Array.isArray(ev.data) ? ev.data[0] : ev.data;
+        const payload = parseWailsFilesDroppedEvent(raw);
+        if (payload === null) {
+          return;
+        }
+        if (payload.zone !== opts.zone) {
+          return;
+        }
+        if (opts.matchPayload !== undefined && !opts.matchPayload(payload)) {
+          return;
+        }
+        clearDragActive();
+        opts.onIngestPaths(payload.files, {
+          groupId: payload.group_id,
+          pinToRail: payload.pin_to_rail,
+        });
+      });
+    }
+    onCleanup(() => {
+      window.removeEventListener('drop', handleWindowClear, true);
+      window.removeEventListener('dragend', handleWindowClear);
+      window.removeEventListener('blur', handleWindowClear);
+      window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover);
+      unsubWails?.();
+    });
+  });
 
   const handleDragEnter = (event: DragEvent): void => {
     const dt = event.dataTransfer;
@@ -68,8 +130,10 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
       return;
     }
     event.preventDefault();
-    dragDepth += 1;
     setDragActive(true);
+    const hover = readHoverFromTarget(event.target);
+    setHoveredGroupId(hover.groupId);
+    setHoveredLabel(hover.label);
   };
 
   const handleDragOver = (event: DragEvent): void => {
@@ -90,19 +154,21 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
     if (!dragActive()) {
       setDragActive(true);
     }
+    const hover = readHoverFromTarget(event.target);
+    setHoveredGroupId(hover.groupId);
+    setHoveredLabel(hover.label);
   };
 
   const handleDragLeave = (event: DragEvent): void => {
     if (!dragActive()) {
       return;
     }
-    if (!isExternalIntakeDrag(event.dataTransfer)) {
+    const rel = event.relatedTarget;
+    const current = event.currentTarget;
+    if (rel instanceof Node && current instanceof Node && current.contains(rel)) {
       return;
     }
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) {
-      setDragActive(false);
-    }
+    clearDragActive();
   };
 
   const handleDrop = (event: DragEvent, targetGroupId = '', pinToRail = false): void => {
@@ -132,6 +198,8 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
 
   return {
     dragActive,
+    hoveredGroupId,
+    hoveredLabel,
     clearDragActive,
     handleDragEnter,
     handleDragOver,

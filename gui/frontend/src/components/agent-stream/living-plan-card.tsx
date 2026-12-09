@@ -31,6 +31,9 @@ export interface LivingPlanCardProps {
   readonly busy?: boolean;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
+  readonly onBuildInNewChat?: () => void;
+  readonly onBuildHere?: () => void;
+  readonly onSyncToCanvas?: () => void;
   readonly onAcceptPlan?: () => void;
   readonly onAcceptAndBuild?: () => void;
   readonly onFocusMiniCanvas?: () => void;
@@ -60,7 +63,7 @@ function taskStatusText(status: LivingPlanTaskStatus): string {
 /**
  * Single compact inline card for a thread's draft/active plan: ordered tasks
  * with status badges, dependency pills and an acceptance hint, plus 1-click
- * Accept Plan / Accept & Build / Focus on Mini-Canvas actions.
+ * Build in new chat / Build here / Sync to Canvas actions.
  */
 export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -68,6 +71,9 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
     'busy',
     'disabled',
     'disabledReason',
+    'onBuildInNewChat',
+    'onBuildHere',
+    'onSyncToCanvas',
     'onAcceptPlan',
     'onAcceptAndBuild',
     'onFocusMiniCanvas',
@@ -162,43 +168,51 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
         </p>
       </Show>
       <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-        <Show when={local.onAcceptPlan !== undefined}>
-          <FastTip label={actionsTitle() ?? 'Apply every proposed change to the canvas'}>
+        <Show when={local.onBuildInNewChat !== undefined || local.onAcceptAndBuild !== undefined}>
+          <FastTip label={actionsTitle() ?? 'Spawn an isolated Build thread from this plan'}>
             <Button
               variant="primary"
               size="sm"
               disabled={actionsDisabled()}
               title={actionsTitle()}
-              onClick={() => local.onAcceptPlan?.()}
+              onClick={() => (local.onBuildInNewChat ?? local.onAcceptAndBuild)?.()}
             >
-              <span class="i-mdi-check size-3.5" aria-hidden="true" />
-              <span>Accept Plan</span>
+              <span class="i-mdi-source-branch-plus size-3.5" aria-hidden="true" />
+              <span>Build in new chat</span>
             </Button>
           </FastTip>
         </Show>
-        <Show when={local.onAcceptAndBuild !== undefined}>
-          <FastTip label={actionsTitle() ?? 'Accept the plan and enqueue the build'}>
+        <Show when={local.onBuildHere !== undefined}>
+          <FastTip label={actionsTitle() ?? 'Implement the plan inline in this thread'}>
             <Button
               variant="secondary"
               size="sm"
               disabled={actionsDisabled()}
               title={actionsTitle()}
-              onClick={() => local.onAcceptAndBuild?.()}
+              onClick={() => local.onBuildHere?.()}
             >
               <span class="i-mdi-hammer-wrench size-3.5" aria-hidden="true" />
-              <span>Accept &amp; Build</span>
+              <span>Build here</span>
             </Button>
           </FastTip>
         </Show>
-        <Show when={local.onFocusMiniCanvas !== undefined}>
+        <Show
+          when={
+            local.onSyncToCanvas !== undefined ||
+            local.onAcceptPlan !== undefined ||
+            local.onFocusMiniCanvas !== undefined
+          }
+        >
           <Button
             variant="ghost"
             size="sm"
             disabled={local.busy === true || local.disabled === true}
-            onClick={() => local.onFocusMiniCanvas?.()}
+            onClick={() =>
+              (local.onSyncToCanvas ?? local.onAcceptPlan ?? local.onFocusMiniCanvas)?.()
+            }
           >
             <span class="i-mdi-graph-outline size-3.5" aria-hidden="true" />
-            <span>Focus on Mini-Canvas</span>
+            <span>Sync to Canvas</span>
           </Button>
         </Show>
       </div>
@@ -305,4 +319,71 @@ export function livingPlanFromPatchEvents(events: readonly AgentStreamEvent[]): 
     summary: 'Review the proposed changes, then accept the plan or open it on the mini-canvas.',
     tasks,
   };
+}
+
+const PLAN_FENCE_PATTERN = /```\s*(plan|tasks|checklist|todo)\s*\n([\s\S]*?)```/iu;
+const PLAN_LINE_PATTERN = /^\s*(?:\d+[.)]|[-*+])\s*(?:\[[ xX]\]\s*)?(.+?)\s*$/u;
+const PLAN_HEADING_PATTERN = /^\s*#{1,3}\s+(.+?)\s*$/u;
+
+function planTasksFromLines(lines: readonly string[], prefix: string): LivingPlanTask[] {
+  const tasks: LivingPlanTask[] = [];
+  let idx = 0;
+  for (const line of lines) {
+    const match = PLAN_LINE_PATTERN.exec(line);
+    if (match === null) continue;
+    const title = (match[1] ?? '').trim();
+    if (title === '') continue;
+    idx += 1;
+    tasks.push({ id: `${prefix}-${idx}`, title, status: 'pending' });
+  }
+  return tasks;
+}
+
+/**
+ * Builds an inline plan from a structured markdown plan emitted in Plan mode:
+ * a fenced plan/tasks block or a numbered checklist. Returns null when no
+ * ordered steps are found.
+ */
+export function livingPlanFromMarkdownBody(body: string, prefix = 'md-plan'): LivingPlan | null {
+  const text = (body ?? '').trim();
+  if (text === '') return null;
+  const fence = PLAN_FENCE_PATTERN.exec(text);
+  const scoped = fence?.[2] ?? text;
+  const lines = scoped.split('\n');
+  let title = 'Plan from chat';
+  for (const line of text.split('\n')) {
+    const heading = PLAN_HEADING_PATTERN.exec(line);
+    if (heading?.[1] !== undefined && heading[1].trim() !== '') {
+      title = heading[1].trim().slice(0, 120);
+      break;
+    }
+  }
+  const tasks = planTasksFromLines(lines, prefix);
+  if (tasks.length === 0) return null;
+  return { title, tasks };
+}
+
+export function livingPlanFromMarkdownEvents(
+  events: readonly AgentStreamEvent[],
+): LivingPlan | null {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event === undefined || event.kind !== 'text') continue;
+    if (event.role === 'user' || event.label === 'You') continue;
+    const plan = livingPlanFromMarkdownBody(event.body ?? '', `md-${event.id}`);
+    if (plan !== null) return plan;
+  }
+  return null;
+}
+
+export function planMarkdownFromEvents(events: readonly AgentStreamEvent[]): string {
+  const parts: string[] = [];
+  for (const event of events) {
+    if (event.kind === 'text' && event.role !== 'user' && event.label !== 'You') {
+      const body = (event.body ?? '').trim();
+      if (body !== '') parts.push(body);
+    }
+  }
+  const joined = parts.join('\n\n').trim();
+  return joined.slice(0, 12000);
 }

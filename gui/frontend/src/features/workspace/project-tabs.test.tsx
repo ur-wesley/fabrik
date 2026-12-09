@@ -642,7 +642,7 @@ describe('ProjectTabs sortable tabs', () => {
       source: 'queue',
       title: 'Alpha job',
       repoPath: ALPHA,
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'j-a',
     });
 

@@ -323,7 +323,7 @@ function nextActionFor(
         : { action: 'approve_plan', label: 'Approve plan' };
     case 'build':
       if (b.activeCount > 0) {
-        return { action: 'open_tracker', label: 'Watch builds' };
+        return { action: 'open_chats', label: 'Watch in Chat' };
       }
       if (b.failedCount > 0) {
         return { action: 'retry_run', label: 'Retry failed' };
@@ -334,10 +334,10 @@ function nextActionFor(
         return { action: 'retry_run', label: 'Retry failed' };
       }
       if (b.jobs.some((j) => j.kind === 'verify' && ACTIVE_JOB_STATUSES.has(j.status))) {
-        return { action: 'open_tracker', label: 'Watch verify' };
+        return { action: 'open_chats', label: 'Watch in Chat' };
       }
       if (b.activeCount > 0) {
-        return { action: 'open_tracker', label: 'Watch builds' };
+        return { action: 'open_chats', label: 'Watch in Chat' };
       }
       return { action: 'verify', label: 'Verify' };
     default:

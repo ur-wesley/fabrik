@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createDefaultUserSettings, type UserSettings } from '../lib/api';
 import {
+  STORAGE_APPEARANCE_PREFS_KEY,
   STORAGE_BUILD_QUEUE_PREFS_KEY,
   STORAGE_DIFF_PREFS_KEY,
   STORAGE_EDITOR_PREFS_KEY,
@@ -20,6 +21,7 @@ import {
 } from './constants';
 export const SETTINGS_KEYS: ReadonlySet<string> = new Set([
   STORAGE_THEME_PREF_KEY,
+  STORAGE_APPEARANCE_PREFS_KEY,
   STORAGE_EDITOR_PREFS_KEY,
   STORAGE_PATH_DISPLAY_PREFS_KEY,
   STORAGE_NOTIFICATION_PREFS_KEY,
@@ -265,6 +267,23 @@ export function applyEntryToSettings(
         };
       }
       return next;
+    case STORAGE_APPEARANCE_PREFS_KEY:
+      if (rec !== null) {
+        next.appearance = {
+          theme: next.appearance.theme,
+          accent: strVal(rec['accent'], next.appearance.accent),
+          dither: strVal(rec['dither'], next.appearance.dither),
+          dither_strength: numVal(rec['ditherStrength'], next.appearance.dither_strength),
+          reduce_transparency: boolVal(
+            rec['reduceTransparency'],
+            next.appearance.reduce_transparency,
+          ),
+          reduce_motion: strVal(rec['reduceMotion'], next.appearance.reduce_motion),
+          ligatures: boolVal(rec['ligatures'], next.appearance.ligatures),
+          density: strVal(rec['density'], next.appearance.density),
+        };
+      }
+      return next;
     default:
       return next;
   }
@@ -275,7 +294,19 @@ export function resetSettingKeyToDefault(settings: UserSettings, key: string): U
   const next = structuredClone(settings);
   switch (key) {
     case STORAGE_THEME_PREF_KEY:
-      next.appearance = def.appearance;
+      next.appearance.theme = def.appearance.theme;
+      break;
+    case STORAGE_APPEARANCE_PREFS_KEY:
+      next.appearance = {
+        theme: next.appearance.theme,
+        accent: def.appearance.accent,
+        dither: def.appearance.dither,
+        dither_strength: def.appearance.dither_strength,
+        reduce_transparency: def.appearance.reduce_transparency,
+        reduce_motion: def.appearance.reduce_motion,
+        ligatures: def.appearance.ligatures,
+        density: def.appearance.density,
+      };
       break;
     case STORAGE_GIT_AUTO_COMMIT_KEY:
       next.git = def.git;
@@ -332,6 +363,21 @@ export function populateCacheFromSettings(
 ): void {
   const now = Date.now();
   target.set(STORAGE_THEME_PREF_KEY, settings.appearance.theme);
+  target.set(
+    STORAGE_APPEARANCE_PREFS_KEY,
+    wrapEnvelope(
+      {
+        accent: settings.appearance.accent,
+        dither: settings.appearance.dither,
+        ditherStrength: settings.appearance.dither_strength,
+        reduceTransparency: settings.appearance.reduce_transparency,
+        reduceMotion: settings.appearance.reduce_motion,
+        ligatures: settings.appearance.ligatures,
+        density: settings.appearance.density,
+      },
+      now,
+    ),
+  );
   target.set(STORAGE_GIT_AUTO_COMMIT_KEY, settings.git.auto_commit_message ? 'true' : 'false');
   target.set(
     STORAGE_EDITOR_PREFS_KEY,

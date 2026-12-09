@@ -337,7 +337,7 @@ describe('deriveFlow status', () => {
     expect(dataSatisfied('build', stillFailed)).toBe(false);
   });
 
-  it('build done plus verify running makes verify current with Watch verify', () => {
+  it('build done plus verify running makes verify current with Watch in Chat', () => {
     const view = deriveFlow({
       facts: makeFacts({
         build: { rootId: 'r', taskCount: 1, jobs: [BUILD_DONE, VERIFY_RUNNING], activeCount: 1 },
@@ -348,7 +348,7 @@ describe('deriveFlow status', () => {
     });
     expect(view.current).toBe('verify');
     expect(view.gates.find((g) => g.id === 'build')?.status).toBe('done');
-    expect(view.next).toEqual({ action: 'open_tracker', label: 'Watch verify' });
+    expect(view.next).toEqual({ action: 'open_chats', label: 'Watch in Chat' });
   });
 });
 
@@ -386,8 +386,8 @@ describe('deriveFlow next action', () => {
       name: 'build while active',
       gate: 'build',
       facts: makeFacts({ build: { jobs: [JOB], activeCount: 1 } }),
-      action: 'open_tracker',
-      label: 'Watch builds',
+      action: 'open_chats',
+      label: 'Watch in Chat',
     },
     {
       name: 'build with failures',
@@ -414,15 +414,15 @@ describe('deriveFlow next action', () => {
       name: 'verify while a verify job runs',
       gate: 'verify',
       facts: makeFacts({ build: { jobs: [VERIFY_RUNNING], activeCount: 1 } }),
-      action: 'open_tracker',
-      label: 'Watch verify',
+      action: 'open_chats',
+      label: 'Watch in Chat',
     },
     {
       name: 'verify while a build runs',
       gate: 'verify',
       facts: makeFacts({ build: { jobs: [BUILD_RUNNING], activeCount: 1 } }),
-      action: 'open_tracker',
-      label: 'Watch builds',
+      action: 'open_chats',
+      label: 'Watch in Chat',
     },
     {
       name: 'verify otherwise',

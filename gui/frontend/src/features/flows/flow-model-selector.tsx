@@ -67,6 +67,7 @@ export function FlowModelSelector(props: FlowModelSelectorProps): JSX.Element {
           local.onChange(activeProvider(), next);
         }}
         modelOptions={activeModelOptions()}
+        loading={acp.modelsLoading()}
         disabled={local.disabled || acp.allProvidersDisabled()}
         placement="bottom"
         shortcut={false}

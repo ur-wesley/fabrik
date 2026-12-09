@@ -1,6 +1,7 @@
 import type {
   CanvasACPSession,
   CanvasChangedFile,
+  CanvasRewindPreview,
   CanvasRewindResult,
   CanvasTurnChanges,
 } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
@@ -153,7 +154,22 @@ export const CANVAS_CHAT_TURNS_MOCK_HANDLERS = {
       restored_paths: boolArg(args, 2)
         ? mockTurn(sessionID, rawStrArg(args, 1)).files.map((f) => f.path)
         : [],
+      dropped_turns: 1,
     };
+  },
+  CanvasChatRewindPreview: (args: readonly unknown[]): CanvasRewindPreview => {
+    const sessionID = strArg(args, 0, 'cas-mock');
+    const turn = mockTurn(sessionID, rawStrArg(args, 1));
+    return {
+      has_checkpoint: turn.files.length > 0,
+      dropped_turns: 1,
+      files: turn.files.map((f) => ({ ...f })),
+      repo_root: '',
+    };
+  },
+  CanvasChatRestoreFilesFrom: (args: readonly unknown[]): string[] => {
+    const sessionID = strArg(args, 0, 'cas-mock');
+    return mockTurn(sessionID, rawStrArg(args, 1)).files.map((f) => f.path);
   },
   CanvasChatFork: (args: readonly unknown[]): CanvasACPSession => {
     mockForkCounter += 1;

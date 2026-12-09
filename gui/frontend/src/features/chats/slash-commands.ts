@@ -1,4 +1,4 @@
-import {
+﻿import {
   SLASH_AGENT,
   SLASH_COMMANDS,
   agentForSlashId,
@@ -11,17 +11,9 @@ import { GATE_ORDER, type FlowMode, type GateId } from './build-flow/flow-gates'
 export { SLASH_AGENT, SLASH_COMMANDS, agentForSlashId };
 export type { SlashCommand };
 
-/** Slash ids that run a build-flow action in the app when typed bare. */
+/** Slash ids that still run a legacy app flow action when typed bare (only ship keeps the archive flow). */
 export const SLASH_BUILD_FLOW: Readonly<Record<string, BuildFlowActionName>> = {
-  plan: 'draft_plan',
-  spec: 'draft_plan',
-  accept: 'accept_plan',
-  build: 'build_subtree',
-  status: 'open_tracker',
-  verify: 'verify',
   ship: 'archive_tree',
-  canvas: 'open_canvas',
-  tracker: 'open_tracker',
 };
 
 /** Message sent for a bare agent command that needs a turn (others only switch the agent). */
@@ -29,11 +21,15 @@ export const BARE_AGENT_MESSAGES: Readonly<Record<string, string>> = {
   visualize: '/visualize the current idea or plan',
 };
 
+export const VERIFY_INLINE_PROMPT =
+  'Run the project test, lint, and build gates, report results and any failures.';
+
 const LOCAL_SLASH_IDS: ReadonlySet<string> = new Set([
   'tangent',
   'rename',
   'copy',
   'clear',
+  'rewind',
   // Chat control-plane commands: the composer controller runs them via the
   // typed control-plane APIs (worktree/ship/delegate/scheduler) with toast
   // feedback instead of sending them to the agent.
@@ -141,7 +137,7 @@ export type SlashSubmitDecision =
     }
   /** App-local utility command (`/rename x`, `/copy`, `/tangent x`). */
   | { readonly kind: 'local'; readonly id: string }
-  /** Control-plane command (`/worktree`, `/ship`, `/pause`, …) handled via typed api methods. */
+  /** Control-plane command (`/worktree`, `/ship`, `/pause`, â€¦) handled via typed api methods. */
   | {
       readonly kind: 'control';
       readonly id: string;
@@ -152,12 +148,15 @@ export type SlashSubmitDecision =
 
 /**
  * What submitting `draft` does:
- * - bare build-flow command (`/build`) → switch agent, run the flow in the app;
- * - agent command with text (`/plan dark mode`, `/discuss caching`) → switch agent, send the text;
- * - bare agent-only command (`/discuss`, `/idea`) → switch agent (`/visualize` also sends a turn);
- * - utility command (`/rename x`, `/copy`) → run locally;
- * - anything else → send as typed.
+ * - bare build-flow command (`/build`) â†’ switch agent, run the flow in the app;
+ * - agent command with text (`/plan dark mode`, `/discuss caching`) â†’ switch agent, send the text;
+ * - bare agent-only command (`/discuss`, `/idea`) â†’ switch agent (`/visualize` also sends a turn);
+ * - utility command (`/rename x`, `/copy`) â†’ run locally;
+ * - anything else â†’ send as typed.
  */
+export const BUILD_INLINE_PROMPT =
+  'Implement the approved plan above step by step with tests and verify all quality gates.';
+
 export function slashSubmitDecision(draft: string): SlashSubmitDecision {
   const trimmed = draft.trim();
   if (!trimmed.startsWith('/')) {
@@ -177,14 +176,27 @@ export function slashSubmitDecision(draft: string): SlashSubmitDecision {
   if (bare && buildFlowForSlashId(id) !== null) {
     return { kind: 'flow', id, agent };
   }
-  // `/build <text>` hands the thread to the execution-capable Build agent. The bare
-  // `/build` above stays a Dispatch queue action so it keeps enqueuing the subtree.
-  const routeAgent: CanvasChatAgentId | null = id === 'build' ? 'build' : agent;
-  if (routeAgent !== null) {
+  if (id === 'verify') {
+    const message = bare ? VERIFY_INLINE_PROMPT : trimmed;
+    return { kind: 'agent', id, agent: 'build', message };
+  }
+  if (id === 'discuss' || id === 'plan' || id === 'spec' || id === 'build' || id === 'do') {
+    let routeAgent: CanvasChatAgentId = 'architect';
+    if (id === 'discuss') {
+      routeAgent = 'discuss';
+    } else if (id === 'build' || id === 'do') {
+      routeAgent = 'build';
+    }
     if (bare) {
       return { kind: 'agent', id, agent: routeAgent, message: own(BARE_AGENT_MESSAGES, id) };
     }
     return { kind: 'agent', id, agent: routeAgent, message: trimmed };
+  }
+  if (agent !== null) {
+    if (bare) {
+      return { kind: 'agent', id, agent, message: own(BARE_AGENT_MESSAGES, id) };
+    }
+    return { kind: 'agent', id, agent, message: trimmed };
   }
   if (LOCAL_SLASH_IDS.has(id)) {
     return { kind: 'local', id };

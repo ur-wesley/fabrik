@@ -111,7 +111,7 @@ describe('navigateToNotificationTarget', () => {
       rec.deps,
     );
 
-    expect(rec.screens).toEqual(['tracker', 'flows']);
+    expect(rec.screens).toEqual(['chats', 'flows']);
     expect(rec.loadedSlugs).toEqual(['ci-local']);
     expect(rec.readSources).toEqual([
       { source: 'queue', repo: 'C:\\Arbeit\\alpha' },

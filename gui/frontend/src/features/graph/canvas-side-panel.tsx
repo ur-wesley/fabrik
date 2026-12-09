@@ -17,6 +17,7 @@ import type { ChatThreadItem } from '../chats/chats-types';
 import type { CanvasChatTab, CanvasSidePanelTabId } from './canvas-chat-tabs';
 import { CanvasSidePanelTabs } from './canvas-side-panel-tabs';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { ThoughtThreadSummary } from './graph-build-links';
 import { NodeInspectorBody } from './graph-inspector-drawer';
 
 export interface CanvasSidePanelProps {
@@ -26,6 +27,7 @@ export interface CanvasSidePanelProps {
   readonly thoughtsById: ReadonlyMap<string, CanvasThought>;
   readonly edges: readonly CanvasEdge[];
   readonly sessions: readonly CanvasACPSession[];
+  readonly threadSummary?: ThoughtThreadSummary;
   readonly selectedJobs?: readonly CanvasQueueJob[];
   readonly chatTabs: readonly CanvasChatTab[];
   readonly activeTabId: CanvasSidePanelTabId;
@@ -72,6 +74,7 @@ export interface CanvasSidePanelProps {
     },
   ) => void;
   readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenThreadSession?: (sessionId: string) => void;
   readonly onOpenIssue?: (issueId: string) => void;
   readonly onOpenGantt?: (thoughtId: string) => void;
   readonly onDeleteThought: (thoughtId: string) => void;
@@ -96,6 +99,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
     'thoughtsById',
     'edges',
     'sessions',
+    'threadSummary',
     'selectedJobs',
     'chatTabs',
     'activeTabId',
@@ -127,6 +131,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
     'onToggleFold',
     'onArchive',
     'onOpenJob',
+    'onOpenThreadSession',
     'onOpenIssue',
     'onOpenGantt',
     'onDeleteThought',
@@ -305,6 +310,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
                     boardId={local.boardId}
                     repoPath={local.repoPath}
                     sessions={local.sessions}
+                    threadSummary={local.threadSummary}
                     jobs={local.selectedJobs}
                     edges={local.edges}
                     thoughtsById={local.thoughtsById}
@@ -325,6 +331,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
                     onToggleFold={local.onToggleFold}
                     onArchive={local.onArchive}
                     onOpenJob={local.onOpenJob}
+                    onOpenThreadSession={local.onOpenThreadSession}
                     onOpenIssue={local.onOpenIssue}
                     onOpenGantt={local.onOpenGantt}
                     onDelete={local.onDeleteThought}

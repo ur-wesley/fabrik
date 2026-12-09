@@ -232,17 +232,16 @@ describe('HeaderBar', () => {
       const labels = Array.from(primary?.querySelectorAll('button') ?? []).map(
         (btn) => btn.getAttribute('aria-label') ?? '',
       );
-      expect(labels.slice(0, 4)).toEqual(['Navigate back', 'Navigate forward', 'Chat', 'Canvas']);
+      expect(labels.slice(0, 4)).toEqual(['Navigate back', 'Navigate forward', 'Chat', 'Overview']);
       expect(labels).toEqual([
         'Navigate back',
         'Navigate forward',
         'Chat',
+        'Overview',
         'Canvas',
         'Tasks',
         'Team',
-        'Tracker',
         'Flows',
-        'Overview',
         'Next',
         'Improve',
       ]);
@@ -329,7 +328,7 @@ describe('HeaderBar', () => {
       source: 'queue',
       title: 'Build done',
       repoPath: 'C:\\Arbeit\\alpha',
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'job-1',
     });
 
@@ -342,7 +341,6 @@ describe('HeaderBar', () => {
       expect(badge?.textContent).toBe('2');
 
       expect(host.querySelector('[data-testid="nav-attention-chats"]')).not.toBeNull();
-      expect(host.querySelector('[data-testid="nav-attention-tracker"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="nav-attention-graph"]')).toBeNull();
     } finally {
       unmount();
@@ -407,12 +405,11 @@ describe('HeaderBar', () => {
         'Navigate back',
         'Navigate forward',
         'Chat',
+        'Overview',
         'Canvas',
         'Tasks',
         'Team',
-        'Tracker',
         'Flows',
-        'Overview',
         'Next',
         'Improve',
       ]);
@@ -425,10 +422,10 @@ describe('HeaderBar', () => {
             (el.tagName === 'BUTTON' && el.getAttribute('aria-label') === label),
         );
       const chatIdx = indexOfLabel('Chat');
-      const canvasIdx = indexOfLabel('Canvas');
+      const overviewIdx = indexOfLabel('Overview');
       expect(chatIdx).toBeGreaterThanOrEqual(0);
-      expect(canvasIdx).toBeGreaterThan(chatIdx);
-      expect(kids.slice(chatIdx + 1, canvasIdx).filter(isNavDivider).length).toBe(1);
+      expect(overviewIdx).toBeGreaterThan(chatIdx);
+      expect(kids.slice(chatIdx + 1, overviewIdx).filter(isNavDivider).length).toBe(1);
     } finally {
       unmount();
     }

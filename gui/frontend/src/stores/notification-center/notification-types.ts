@@ -8,10 +8,7 @@ import type { Screen } from '../../types/workspace';
 
 export type NotificationKind = 'inputRequired' | 'taskDone' | 'error' | 'quota';
 export type NotificationSource = 'chat' | 'queue' | 'flow' | 'terminal';
-export type NotificationTargetScreen = Extract<
-  Screen,
-  'chats' | 'tracker' | 'flows' | 'graph' | 'tasks'
->;
+export type NotificationTargetScreen = Extract<Screen, 'chats' | 'flows' | 'graph' | 'tasks'>;
 
 export interface NotificationItem {
   readonly id: string;
@@ -103,13 +100,10 @@ export function normalizeSource(raw: string): NotificationSource {
 }
 
 export function normalizeTargetScreen(raw: string): NotificationTargetScreen {
-  if (
-    raw === 'chats' ||
-    raw === 'tracker' ||
-    raw === 'flows' ||
-    raw === 'graph' ||
-    raw === 'tasks'
-  ) {
+  if (raw === 'tracker') {
+    return 'chats';
+  }
+  if (raw === 'chats' || raw === 'flows' || raw === 'graph' || raw === 'tasks') {
     return raw;
   }
   return 'chats';

@@ -22,13 +22,13 @@ export function classifyQueueUpdateAlert(ev: CanvasQueueUpdatedPayload): AlertDe
       dedupeKey: key,
       id: `fabrik-job-done-${ev.job_id}`,
       title: jobTitle !== '' ? `Done · ${jobTitle}` : 'Queue job finished',
-      subtitle: 'Tracker',
+      subtitle: 'Chats',
       body: trimPreview(ev.message || `Job ${ev.job_id} completed.`),
       repoPath,
       boardId: ev.board_id,
       threadId: ev.board_id,
       jobId: ev.job_id,
-      screen: 'tracker',
+      screen: 'chats',
     };
   }
   if (status === 'failed' || eventName === 'failed') {
@@ -40,13 +40,13 @@ export function classifyQueueUpdateAlert(ev: CanvasQueueUpdatedPayload): AlertDe
       dedupeKey: key,
       id: `fabrik-job-failed-${ev.job_id}`,
       title: jobTitle !== '' ? `Failed · ${jobTitle}` : 'Queue job failed',
-      subtitle: 'Tracker',
+      subtitle: 'Chats',
       body: trimPreview(ev.message || `Job ${ev.job_id} failed.`),
       repoPath,
       boardId: ev.board_id,
       threadId: ev.board_id,
       jobId: ev.job_id,
-      screen: 'tracker',
+      screen: 'chats',
     };
   }
   return null;

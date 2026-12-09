@@ -120,7 +120,7 @@ describe('NotificationCenter', () => {
       title: 'Done · Build API',
       body: 'Completed cleanly',
       repoPath: 'C:\\Arbeit\\alpha',
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'job-1',
     });
 
@@ -209,7 +209,7 @@ describe('NotificationCenter', () => {
         title: 'Local build finished',
         body: 'Completed on this machine',
         repoPath: 'C:\\Arbeit\\alpha',
-        screen: 'tracker',
+        screen: 'chats',
         jobId: 'job-local',
       });
       const host = document.createElement('div');
@@ -243,7 +243,7 @@ describe('NotificationCenter', () => {
       kind: 'taskDone',
       source: 'queue',
       title: 'Job 1',
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'j-1',
     });
 

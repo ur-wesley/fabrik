@@ -1082,7 +1082,7 @@ describe('AgentStreamConsole live working view', () => {
       expect(slashBadge).not.toBeNull();
       const badgeStrip = host.querySelector('[data-testid="user-turn-agent-badges"]');
       expect(badgeStrip).not.toBeNull();
-      expect(badgeStrip?.textContent).toContain('Architect');
+      expect(badgeStrip?.textContent).toContain('Plan');
       expect(badgeStrip?.querySelector('[data-agent-glyph="architect"]')).not.toBeNull();
     } finally {
       dispose();
@@ -1120,6 +1120,257 @@ describe('AgentStreamConsole live working view', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+});
+
+/**
+ * Mirrors the browser cascade for `user-select`: text is selectable when a
+ * `select-text` ancestor is reached before any `select-none` one. The app shell
+ * puts `select-none` on `<body>`, so every chat surface has to opt back in.
+ */
+function isTextSelectable(start: Element | null): boolean {
+  let node: Element | null = start;
+  while (node !== null) {
+    if (node.classList.contains('select-text')) {
+      return true;
+    }
+    if (node.classList.contains('select-none')) {
+      return false;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+/** Node holding exactly `text` inside rendered prose, i.e. what a user drags over. */
+function proseTextHost(root: ParentNode, text: string): HTMLElement | null {
+  for (const prose of root.querySelectorAll<HTMLElement>('.canvas-chat-prose')) {
+    for (const el of prose.querySelectorAll<HTMLElement>('p, li, pre, code, h1, h2, h3')) {
+      if ((el.textContent ?? '').trim() === text) {
+        return el;
+      }
+    }
+  }
+  return null;
+}
+
+const SELECTION_EVENTS: readonly AgentStreamEvent[] = [
+  {
+    id: 'sel-user',
+    kind: 'text',
+    label: 'You',
+    body: 'Inspect the repository status',
+    role: 'user',
+    timestamp: '2026-11-24T16:20:00Z',
+  },
+  {
+    id: 'sel-tool',
+    kind: 'tool_start',
+    tool: 'shell',
+    label: 'shell',
+    body: 'git status --short',
+    status: 'completed',
+    taskId: 'sel-task',
+    role: 'assistant',
+    timestamp: '2026-11-24T16:20:01Z',
+  },
+  {
+    id: 'sel-error',
+    kind: 'error',
+    label: 'Tool failed',
+    body: 'exit status 1',
+    role: 'assistant',
+    timestamp: '2026-11-24T16:20:02Z',
+  },
+  {
+    id: 'sel-reply',
+    kind: 'text',
+    label: 'Assistant',
+    body: 'Scoped the change to the stream rows.',
+    role: 'assistant',
+    timestamp: '2026-11-24T16:20:03Z',
+  },
+];
+
+async function flushSelectionUi(): Promise<void> {
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+}
+
+describe('AgentStreamConsole text selection', () => {
+  test('centered chat turns render message and response prose as selectable text', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={SELECTION_EVENTS} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await flushSelectionUi();
+      const userText = proseTextHost(host, 'Inspect the repository status');
+      const replyText = proseTextHost(host, 'Scoped the change to the stream rows.');
+      expect(userText).not.toBeNull();
+      expect(replyText).not.toBeNull();
+      expect(isTextSelectable(userText)).toBe(true);
+      expect(isTextSelectable(replyText)).toBe(true);
+
+      const scroller = scrollerOf(host);
+      expect(scroller?.classList.contains('select-text')).toBe(true);
+      const proseBlocks = [...host.querySelectorAll<HTMLElement>('.canvas-chat-prose')];
+      expect(proseBlocks.length).toBeGreaterThan(0);
+      for (const prose of proseBlocks) {
+        expect(prose.classList.contains('select-text')).toBe(true);
+      }
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('terminal rows keep tool output and error bodies selectable', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={SELECTION_EVENTS} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await flushSelectionUi();
+      const errorBody = host.querySelector<HTMLElement>('pre');
+      expect(errorBody?.textContent?.trim()).toBe('exit status 1');
+      expect(errorBody?.classList.contains('select-text')).toBe(true);
+      expect(isTextSelectable(errorBody)).toBe(true);
+      expect(isTextSelectable(proseTextHost(host, 'Inspect the repository status'))).toBe(true);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('chat controls stay non-selectable so drags copy content, not chrome', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={SELECTION_EVENTS} variant="terminal" />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await flushSelectionUi();
+      const copyButton = host.querySelector<HTMLElement>('button[aria-label="Copy message"]');
+      expect(copyButton).not.toBeNull();
+      expect(copyButton?.classList.contains('select-none')).toBe(true);
+      expect(isTextSelectable(copyButton)).toBe(false);
+      const badge = host.querySelector<HTMLElement>('.select-none.tabular-nums');
+      expect(isTextSelectable(badge)).toBe(false);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('pointerdown inside message text neither prevents default nor clears the selection', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={SELECTION_EVENTS} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await flushSelectionUi();
+      const paragraph = proseTextHost(host, 'Inspect the repository status');
+      expect(paragraph).not.toBeNull();
+      const selection = { toString: () => 'Inspect the repository status' } as Selection;
+      const originalGetSelection = window.getSelection;
+      window.getSelection = () => selection;
+      try {
+        const event = new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
+        paragraph?.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(window.getSelection()).toBe(selection);
+      } finally {
+        window.getSelection = originalGetSelection;
+      }
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('copies a live drag selection from a chat turn through the context menu', async () => {
+    const copied: string[] = [];
+    const originalClipboard = navigator.clipboard;
+    const originalGetSelection = window.getSelection;
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          copied.push(text);
+        },
+      },
+      configurable: true,
+    });
+    window.getSelection = () =>
+      ({ toString: () => 'Scoped the change to the stream rows.' }) as Selection;
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole events={SELECTION_EVENTS} centeredLayout={true} />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      await flushSelectionUi();
+      const reply = proseTextHost(host, 'Scoped the change to the stream rows.');
+      expect(reply).not.toBeNull();
+      reply?.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 12,
+          clientY: 12,
+        }),
+      );
+      await flushSelectionUi();
+      const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map((el) => el.textContent?.trim())).toEqual(['Copy Selection']);
+      items[0]?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      await flushSelectionUi();
+      expect(copied).toEqual(['Scoped the change to the stream rows.']);
+    } finally {
+      dispose();
+      host.remove();
+      for (const portal of Array.from(document.body.querySelectorAll('[role="menu"]'))) {
+        portal.remove();
+      }
+      window.getSelection = originalGetSelection;
+      Object.defineProperty(navigator, 'clipboard', {
+        value: originalClipboard,
+        configurable: true,
+      });
     }
   });
 });

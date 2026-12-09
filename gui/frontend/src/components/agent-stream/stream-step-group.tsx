@@ -415,7 +415,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                 ref={(el) => {
                   innerContentRef = el;
                 }}
-                class="min-w-0"
+                class="min-w-0 select-text"
               >
                 <Show
                   when={!isSingleThought()}
@@ -466,7 +466,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                                   fallback={
                                     <pre
                                       class={cn(
-                                        'min-w-0 max-w-full whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                                        'min-w-0 max-w-full select-text whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
                                         props.containInParentScroll !== true &&
                                           'max-h-52 overflow-auto',
                                       )}

@@ -12,7 +12,8 @@
  *   bun scripts/bench-navigation.ts [--warm-runs 7] [--out <path.json>] [--compare <before.json>]
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 
 const FRONTEND_DIR = resolve(import.meta.dir, '..');
@@ -232,17 +233,69 @@ function parseArgs(argv: readonly string[]) {
 }
 
 function findBrowserBinary(): string {
+  const envBin = process.env.FABRIK_BROWSER_BIN ?? '';
+  if (envBin && existsSync(envBin)) {
+    return envBin;
+  }
+  const chromiumPathEnv = process.env.CHROMIUM_PATH ?? '';
+  if (chromiumPathEnv && existsSync(chromiumPathEnv)) {
+    return chromiumPathEnv;
+  }
+
   const localAppData = process.env.LOCALAPPDATA ?? '';
+  const playwrightRoots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH ?? '',
+    '/opt/fabrik/playwright',
+    join(homedir(), '.cache', 'ms-playwright'),
+    join(homedir(), 'Library', 'Caches', 'ms-playwright'),
+    localAppData ? join(localAppData, 'ms-playwright') : '',
+  ].filter((root) => root.length > 0);
+  const chromiumRelPaths = [
+    join('chrome-linux', 'chrome'),
+    join('chrome-linux64', 'chrome'),
+    join('chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+    join('chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+    join('chrome-win64', 'chrome.exe'),
+    join('chrome-win', 'chrome.exe'),
+  ];
+  for (const root of playwrightRoots) {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(root).filter((entry) => entry.startsWith('chromium-'));
+    } catch {
+      continue;
+    }
+    entries.sort().reverse();
+    for (const entry of entries) {
+      for (const rel of chromiumRelPaths) {
+        const bin = join(root, entry, rel);
+        if (existsSync(bin)) {
+          return bin;
+        }
+      }
+    }
+  }
+
   const candidates = [
     join(localAppData, 'ms-playwright', 'chromium-1223', 'chrome-win64', 'chrome.exe'),
     join(localAppData, 'ms-playwright', 'chromium-1161', 'chrome-win', 'chrome.exe'),
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ];
   for (const bin of candidates) {
     if (bin && existsSync(bin)) {
       return bin;
+    }
+  }
+  for (const name of ['chromium', 'chromium-browser', 'google-chrome']) {
+    const found = Bun.which(name);
+    if (found) {
+      return found;
     }
   }
   throw new Error('No Chromium/Chrome/Edge binary found for CDP benchmark');
@@ -617,12 +670,14 @@ async function launchChromium(binary: string): Promise<{
   proc: ReturnType<typeof Bun.spawn>;
   wsUrl: string;
 }> {
+  const headed = process.env.FABRIK_BROWSER_HEADED === '1';
   const proc = Bun.spawn({
     cmd: [
       binary,
-      '--headless=new',
+      ...(headed ? [] : ['--headless=new']),
       '--disable-gpu',
       '--no-sandbox',
+      ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
       '--disable-extensions',
       '--disable-background-networking',
       '--remote-debugging-port=0',

@@ -18,7 +18,7 @@ export interface BuildFlowDeps {
   readonly rootId: () => string | null;
   readonly latestRunId: () => string | null;
   readonly openThought: (thoughtId: string) => void;
-  readonly openTracker: (jobOrRunId: string | null) => void;
+  readonly openChats: () => void;
   readonly openGantt: (boardId: string, rootId: string) => void;
   readonly acceptPlan: () => Promise<void>;
   readonly sendPrompt: (prompt: string) => void;
@@ -100,8 +100,8 @@ export async function runBuildFlowAction(
       deps.openThought(root);
       return;
     }
-    case 'open_tracker': {
-      deps.openTracker(action.target ?? deps.latestRunId());
+    case 'open_chats': {
+      deps.openChats();
       return;
     }
     case 'open_gantt': {

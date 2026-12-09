@@ -37,7 +37,6 @@ export interface HeaderBarBadges {
   readonly chats?: number;
   readonly graph?: number;
   readonly flows?: number;
-  readonly tracker?: number;
   readonly improve?: number;
   readonly drop?: number;
   readonly memory?: number;
@@ -200,12 +199,11 @@ function NavButton(props: NavButtonProps): JSX.Element {
 
 const primaryNav: readonly PrimaryNavItem[] = [
   { id: 'chats', label: 'Chat', icon: 'i-mdi-forum-outline' },
+  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'graph', label: 'Canvas', icon: 'i-mdi-graph-outline' },
   { id: 'tasks', label: 'Tasks', icon: 'i-mdi-checkbox-marked-outline' },
   { id: 'team', label: 'Team', icon: 'i-mdi-account-group-outline' },
-  { id: 'tracker', label: 'Tracker', icon: 'i-mdi-pulse' },
   { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
-  { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
 ];

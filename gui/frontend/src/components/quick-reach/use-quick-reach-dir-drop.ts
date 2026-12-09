@@ -1,10 +1,12 @@
-import { createSignal } from 'solid-js';
+import { createSignal, getOwner, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { isWailsRuntime } from '../../lib/api';
 import {
   createPointerDropBinder,
   extractCopyableSourcesFromDataTransfer,
+  FABRIK_NATIVE_DRAG_EVENT,
   isExternalIntakeDrag,
+  parseNativeDragHoverEvent,
 } from '../../lib/launcher';
 import type { QuickReachItem, QuickReachKind } from '../../types/quick-reach';
 
@@ -59,6 +61,23 @@ export interface QuickReachDirDropOptions {
 export function createQuickReachDirDropTarget(opts: QuickReachDirDropOptions) {
   const [dirDragActive, setDirDragActive] = createSignal(false);
   let dragDepth = 0;
+
+  const handleNativeHover = (ev: Event): void => {
+    const detail = parseNativeDragHoverEvent(ev);
+    if (detail?.zone === 'quick-reach-dir' && detail.itemId === opts.item().id) {
+      setDirDragActive(true);
+    } else {
+      dragDepth = 0;
+      setDirDragActive(false);
+    }
+  };
+
+  if (getOwner() !== null && typeof window !== 'undefined') {
+    onMount(() => {
+      window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover);
+      onCleanup(() => window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover));
+    });
+  }
 
   const isTargetEnabled = (): boolean =>
     opts.item().kind === 'dir' && opts.onDropFilesToDir !== undefined;

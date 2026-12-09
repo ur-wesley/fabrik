@@ -165,3 +165,43 @@ export function providerStatusBadge(d: CanvasACPDiscovery | null): {
   }
   return { label: 'Offline fallback', variant: 'warning' };
 }
+
+export function isAuthDiscoveryError(error: string): boolean {
+  return /authentication required|api key is invalid|not signed in|session expired/i.test(error);
+}
+
+export function resolveThinkingValue(thinkingEnabled: boolean, level: unknown): ThinkingLevel {
+  if (!thinkingEnabled) return 'off';
+  return normalizeThinkingLevel(typeof level === 'string' ? level : undefined);
+}
+
+export function resolveTitleValue(titleEnabled: boolean, titleModel: unknown): string {
+  if (!titleEnabled) return 'off';
+  const current = typeof titleModel === 'string' ? titleModel.trim() : '';
+  return current !== '' ? current : 'auto';
+}
+
+export function resolveTitleHint(
+  titleEnabled: boolean,
+  titleModel: unknown,
+  defaultModel: unknown,
+): string {
+  if (!titleEnabled) return 'Heuristic only — no LLM call.';
+  const explicit = typeof titleModel === 'string' ? titleModel.trim() : '';
+  if (explicit !== '') return `Uses ${explicit} · 1 call per thread.`;
+  const fallback = typeof defaultModel === 'string' ? defaultModel.trim() : '';
+  if (fallback !== '') return `Auto: session model, else ${fallback} · 1 call per thread.`;
+  return 'Auto: current session model · 1 call per thread.';
+}
+
+export function resolveDefaultModelHint(
+  availableCount: number,
+  enabledCount: number,
+  defaultModel: string,
+  defaultEnabled: boolean,
+): string | null {
+  if (availableCount === 0) return null;
+  if (enabledCount === 0) return 'No models enabled for this provider.';
+  if (defaultModel !== '' && !defaultEnabled) return 'Default model is currently disabled.';
+  return null;
+}

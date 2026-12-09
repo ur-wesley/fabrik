@@ -7,8 +7,10 @@ import {
   rosterRowSummary,
   rosterSubtitle,
   rosterTitle,
+  subagentCrossProviderBadge,
   subagentProviderIcon,
   subagentProviderLabel,
+  subagentStepProvider,
 } from './subagent-roster';
 
 function toolStep(id: string, label = id): StreamWorkStep {
@@ -39,6 +41,20 @@ function subStep(id: string, overrides: Partial<StreamWorkStep> = {}): StreamWor
     status: 'done',
     children: [],
     ...overrides,
+  };
+}
+
+function activityStep(id: string, label: string): StreamWorkStep {
+  return {
+    id,
+    stepKind: 'activity',
+    label,
+    body: '',
+    preview: '',
+    inputSummary: '',
+    outputBody: '',
+    status: 'done',
+    children: [],
   };
 }
 
@@ -164,5 +180,75 @@ describe('subagentProviderIcon / subagentProviderLabel', () => {
   it('normalizes unknown providers to the OpenCode glyph', () => {
     expect(subagentProviderIcon('something-else')).toBe('i-simple-icons-opencode');
     expect(subagentProviderLabel('something-else')).toBe('OpenCode');
+  });
+});
+
+describe('subagentStepProvider', () => {
+  it('detects a cross-provider target from the agent spec', () => {
+    expect(subagentStepProvider(subStep('a', { agent: 'cursor:composer-1' }), 'claude')).toBe(
+      'cursor',
+    );
+    expect(
+      subagentStepProvider(subStep('a', { agent: 'opencode:opencode-go/glm-5' }), 'claude'),
+    ).toBe('opencode');
+  });
+
+  it('detects a cross-provider target from the step label', () => {
+    expect(
+      subagentStepProvider(
+        subStep('a', { label: 'Subagent opencode:opencode-go/glm-5' }),
+        'claude',
+      ),
+    ).toBe('opencode');
+    expect(
+      subagentStepProvider(subStep('a', { label: 'opencode · opencode-go/glm-5' }), 'claude'),
+    ).toBe('opencode');
+  });
+
+  it('detects a cross-provider target from the startup activity child', () => {
+    const step = subStep('a', {
+      children: [
+        activityStep('startup', 'opencode · opencode-go/glm-5'),
+        toolStep('c1', 'Find radius tokens'),
+      ],
+    });
+    expect(subagentStepProvider(step, 'claude')).toBe('opencode');
+  });
+
+  it('falls back to the parent provider when the step signals none', () => {
+    expect(subagentStepProvider(subStep('a'), 'claude')).toBe('claude');
+    expect(subagentStepProvider(subStep('a'), undefined)).toBeUndefined();
+    expect(subagentStepProvider(subStep('a'), '   ')).toBeUndefined();
+  });
+
+  it('ignores labels that merely start with a provider name', () => {
+    expect(subagentStepProvider(subStep('a', { label: 'Claude Code session' }), 'claude')).toBe(
+      'claude',
+    );
+    expect(subagentStepProvider(subStep('a', { label: 'Cursor settings panel' }), 'claude')).toBe(
+      'claude',
+    );
+  });
+});
+
+describe('subagentCrossProviderBadge', () => {
+  it('labels a subagent that runs on another provider', () => {
+    const startup = subStep('a', {
+      children: [activityStep('startup', 'opencode · opencode-go/glm-5')],
+    });
+    expect(subagentCrossProviderBadge(startup, 'claude')).toBe('OpenCode');
+    expect(subagentCrossProviderBadge(subStep('b', { agent: 'cursor:composer-1' }), 'claude')).toBe(
+      'Cursor',
+    );
+  });
+
+  it('stays silent for the same provider or an unknown parent provider', () => {
+    expect(
+      subagentCrossProviderBadge(subStep('a', { agent: 'claude:claude-sonnet-4' }), 'claude'),
+    ).toBeUndefined();
+    expect(subagentCrossProviderBadge(subStep('b'), 'claude')).toBeUndefined();
+    expect(
+      subagentCrossProviderBadge(subStep('c', { agent: 'cursor:composer-1' })),
+    ).toBeUndefined();
   });
 });

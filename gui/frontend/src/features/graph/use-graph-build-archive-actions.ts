@@ -1,7 +1,7 @@
 import type { Accessor, Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
+import type { AppActions } from '../../context/app-context';
 import { api } from '../../lib/api';
-import { readPreferredBuildOrchestration } from '../../lib/build-orchestration';
 import { notifyIssuesChanged, notifyIssuesChangedIfAnyClosed } from '../../lib/issue-events';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import {
@@ -46,6 +46,7 @@ export interface UseGraphBuildArchiveOptions {
   readonly centerOnThought: (pos: WorldPos) => void;
   readonly clearSelection: () => void;
   readonly refreshBoard: (board: string, silent?: boolean) => Promise<void>;
+  readonly appActions: AppActions;
   readonly openChatForThoughts: (
     thoughtIds: readonly string[],
     opts?: {
@@ -115,26 +116,31 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
       return;
     }
     const pref = readPreferredBuildModel();
-    const orch = readPreferredBuildOrchestration();
     void (async () => {
-      const res = await api.canvasSchedulerEnqueueSubtreeBuild(board, {
-        repo_path: opts.repoPath(),
-        thought_id: thoughtId,
+      const res = await api.canvasChatSpawnBuild({
+        board_id: board,
+        scope_thought_ids: [thoughtId],
         provider: pref.provider !== '' ? pref.provider : 'opencode',
         model: pref.model,
-        agent: orch.agent,
-        allowed_subagents: [...orch.allowedSubagents],
-        subagent_models: { ...orch.subagentModels },
+        isolation: 'auto',
+        auto_start: true,
+        thread_kind: 'build',
       });
-      if (res.isOk()) {
-        const n = res.value.jobs?.length ?? 0;
-        toast.success(`Build batch enqueued (${n} steps)`);
-        api.canvasSchedulerStartBoard(board);
-        await opts.refreshBoard(board, true);
-        emitGraphChanged();
-      } else {
-        toast.error(`Enqueue failed: ${res.error.message}`);
+      if (!res.isOk()) {
+        toast.error(`Build chat failed: ${res.error.message}`);
+        return;
       }
+      const session = res.value.session;
+      toast.success(
+        res.value.worktree_created
+          ? 'Build chat started in isolated worktree'
+          : 'Build chat started',
+      );
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+      opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
+      opts.appActions.setScreen('chats');
     })();
   };
 
@@ -143,32 +149,32 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
     if (board === '') {
       return;
     }
-    const target = opts.thoughtsById().get(thoughtId);
-    const linkedIssue = target?.issue_id ?? '';
     const pref = readPreferredBuildModel();
     void (async () => {
-      const res = await api.canvasSchedulerEnqueue(board, {
-        RepoPath: opts.repoPath(),
-        ThoughtID: thoughtId,
-        IssueID: linkedIssue,
-        Title: `Verify: ${target?.title || thoughtId}`,
-        Kind: 'verify',
-        Lane: 'sequential',
-        Provider: pref.provider,
-        Model: pref.model,
-        Status: 'queued',
-        Position: 0,
-        RunID: '',
-        DependsOnJobID: '',
-        StepIndex: 0,
+      const res = await api.canvasChatSpawnBuild({
+        board_id: board,
+        scope_thought_ids: [thoughtId],
+        provider: pref.provider !== '' ? pref.provider : 'opencode',
+        model: pref.model,
+        isolation: 'auto',
+        auto_start: true,
+        thread_kind: 'verify',
       });
-      if (res.isOk()) {
-        toast.success('Verify check enqueued');
-        await opts.refreshBoard(board, true);
-        emitGraphChanged();
-      } else {
-        toast.error(`Verify failed: ${res.error.message}`);
+      if (!res.isOk()) {
+        toast.error(`Verify chat failed: ${res.error.message}`);
+        return;
       }
+      const session = res.value.session;
+      toast.success(
+        res.value.worktree_created
+          ? 'Verify chat started in isolated worktree'
+          : 'Verify chat started',
+      );
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+      opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
+      opts.appActions.setScreen('chats');
     })();
   };
 

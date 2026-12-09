@@ -216,3 +216,33 @@ describe('RichMarkdown component', () => {
     }
   });
 });
+
+describe('RichMarkdown text selection', () => {
+  test('renders every prose root with select-text so chat content can be dragged and copied', async () => {
+    const host = document.createElement('div');
+    const ctxValue = makeAppContextStub();
+    const md = ['# Selection', '', 'Body **text**', '', '```ts', 'const a = 1;', '```'].join('\n');
+
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={ctxValue}>
+          <RichMarkdown source={md} />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const proseBlocks = [...host.querySelectorAll<HTMLElement>('.canvas-chat-prose')];
+      expect(proseBlocks.length).toBeGreaterThan(0);
+      for (const prose of proseBlocks) {
+        expect(prose.classList.contains('select-text')).toBe(true);
+        expect(prose.querySelector('.select-none')).toBeNull();
+      }
+      expect(host.querySelector('h1')?.textContent).toBe('Selection');
+      expect(host.querySelector('pre code')?.textContent).toContain('const a = 1;');
+    } finally {
+      dispose();
+    }
+  });
+});

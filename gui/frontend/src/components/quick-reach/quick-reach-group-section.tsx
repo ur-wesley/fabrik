@@ -1,10 +1,12 @@
 import { SortableKeyboardPlugin } from '@dnd-kit/dom/sortable';
 import { useDroppable } from '@dnd-kit/solid';
 import { useSortable } from '@dnd-kit/solid/sortable';
-import { createSignal, For, Show, splitProps, type JSX } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show, splitProps, type JSX } from 'solid-js';
 import {
   createPointerDropBinder,
+  FABRIK_NATIVE_DRAG_EVENT,
   isExternalIntakeDrag,
+  parseNativeDragHoverEvent,
   resolveAccentClasses,
 } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
@@ -102,6 +104,18 @@ function SectionBody(
   const [externalHover, setExternalHover] = createSignal(false);
 
   const isCustom = (): boolean => local.section.customGroup !== null;
+  const handleNativeHover = (ev: Event): void => {
+    const detail = parseNativeDragHoverEvent(ev);
+    if (isCustom() && detail?.zone === 'quick-reach' && detail.groupId === local.section.id) {
+      setExternalHover(true);
+    } else {
+      setExternalHover(false);
+    }
+  };
+  onMount(() => {
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover);
+    onCleanup(() => window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover));
+  });
   const bindGroupPointerDrop = createPointerDropBinder((detail) => {
     if (isCustom() && local.section.id !== '') {
       local.onPointerDrop?.(detail.sources, local.section.id);
@@ -128,6 +142,7 @@ function SectionBody(
       data-file-drop-target={isCustom() ? 'true' : undefined}
       data-drop-zone={isCustom() ? 'quick-reach' : undefined}
       data-group-id={isCustom() ? local.section.id : undefined}
+      data-drop-label={isCustom() ? local.section.name : undefined}
       onDragOver={(e) => {
         if (isCustom() && isExternalIntakeDrag(e.dataTransfer)) {
           e.preventDefault();

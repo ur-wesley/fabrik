@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   CanvasACPDiscovery as CanvasACPDiscoveryModel,
   CanvasProviderCapabilities as ProviderCapabilities,
 } from './bindings';
@@ -141,71 +141,72 @@ export interface CanvasChatAgentOption {
 
 export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
   {
-    id: 'general',
-    label: 'General',
-    desc: 'Default partner — answers directly, shapes ideas & routes automatically',
-    scope: 'auto-route',
-    tone: 'accent',
-  },
-  {
-    id: 'canvas',
-    label: 'Canvas',
-    desc: 'Board planning & ideation partner — coordinates Canvas subagents',
-    scope: 'orchestrator',
-    tone: 'accent',
-  },
-  {
     id: 'discuss',
     label: 'Discuss',
-    desc: 'Explore architecture tangents & distill roll-up outcomes',
-    scope: 'tangent',
+    desc: 'Idea ping-pong, trade-offs & clarifying questions (read-only on code)',
+    scope: 'ping-pong',
     tone: 'purple',
   },
   {
     id: 'architect',
-    label: 'Architect',
-    desc: 'Draft Blueprint specs, constraints & Task cards with file refs',
-    scope: 'spec & tasks',
-    tone: 'neutral',
-  },
-  {
-    id: 'dispatch',
-    label: 'Dispatch',
-    desc: 'Promote Task cards to Fabrik issues & enqueue sequential builds',
-    scope: 'issues & queue',
-    tone: 'success',
+    label: 'Plan',
+    desc: 'Grounded codebase plan & tasks (read-only on code)',
+    scope: 'blueprint',
+    tone: 'accent',
   },
   {
     id: 'build',
     label: 'Build',
-    desc: 'Direct execution — edits files & runs commands per Access Mode',
-    scope: 'direct exec',
+    desc: 'Direct inline implementation, tests & edits per Access Mode',
+    scope: 'inline exec',
     tone: 'success',
   },
 ] as const;
 
+const LEGACY_CHAT_AGENT_IDS: ReadonlySet<string> = new Set([
+  'general',
+  'canvas',
+  'dispatch',
+  'agent',
+  'plan',
+  'queue',
+  'explore',
+  'reviewer',
+  'researcher',
+]);
+
+export const CANVAS_CHAT_AGENT_ICONS: Readonly<Record<string, string>> = {
+  discuss: 'i-mdi-chat-processing-outline',
+  architect: 'i-mdi-file-document-edit-outline',
+  build: 'i-mdi-hammer-wrench',
+};
+
+export function canvasChatAgentIcon(id: string): string {
+  return CANVAS_CHAT_AGENT_ICONS[id] ?? 'i-mdi-chat-processing-outline';
+}
+
 export function isCanvasChatAgentId(value: string): value is CanvasChatAgentId {
-  return CANVAS_CHAT_AGENTS.some((entry) => entry.id === value);
+  if (CANVAS_CHAT_AGENTS.some((entry) => entry.id === value)) {
+    return true;
+  }
+  return LEGACY_CHAT_AGENT_IDS.has(value);
 }
 
 export function normalizeCanvasChatAgent(value: string | null | undefined): CanvasChatAgentId {
   const clean = (value ?? '').trim().toLowerCase();
-  if (isCanvasChatAgentId(clean)) {
+  if (clean === 'discuss' || clean === 'architect' || clean === 'build') {
     return clean;
   }
-  if (clean === 'agent') {
-    return 'general';
+  if (clean === 'general' || clean === 'agent' || clean === 'dispatch' || clean === 'queue') {
+    return 'build';
+  }
+  if (clean === 'canvas' || clean === 'explore' || clean === 'reviewer' || clean === 'researcher') {
+    return 'discuss';
   }
   if (clean === 'plan') {
     return 'architect';
   }
-  if (clean === 'queue') {
-    return 'dispatch';
-  }
-  if (clean === 'explore' || clean === 'reviewer' || clean === 'researcher') {
-    return 'discuss';
-  }
-  return 'general';
+  return 'build';
 }
 
 export type CanvasAccessMode = 'full' | 'auto' | 'ask' | 'read-only';
@@ -267,7 +268,7 @@ export function normalizeCanvasAccessMode(value: string | null | undefined): Can
 /**
  * Capability-driven Ask support: when provider discovery info is present, Ask
  * mode needs `interactive_ask`. A missing capabilities object means an older
- * backend — preserve the legacy behavior and allow Ask.
+ * backend â€” preserve the legacy behavior and allow Ask.
  */
 export function providerAskSupported(
   capabilities: ProviderCapabilities | null | undefined,

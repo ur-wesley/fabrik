@@ -59,7 +59,7 @@ const SCREEN_FOR_KIND: Readonly<Record<AppEntityKind, Screen>> = {
   thought: 'graph',
   branch: 'graph',
   chat: 'chats',
-  queue: 'tracker',
+  queue: 'chats',
   outcome: 'next',
   drop: 'graph',
   symbol: 'lookup',

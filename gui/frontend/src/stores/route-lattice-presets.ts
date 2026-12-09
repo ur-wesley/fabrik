@@ -26,7 +26,6 @@ export const ROUTE_SCREEN_LIST: readonly RouteScreenMeta[] = [
   { id: 'graph', label: 'Canvas', icon: 'i-mdi-graph-outline' },
   { id: 'tasks', label: 'Tasks', icon: 'i-mdi-checkbox-marked-outline' },
   { id: 'team', label: 'Team', icon: 'i-mdi-account-group-outline' },
-  { id: 'tracker', label: 'Tracker', icon: 'i-mdi-pulse' },
   { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
   { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
@@ -81,17 +80,17 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
   {
     id: 'cockpit',
     label: 'Execution Cockpit',
-    description: 'Tracker beside Tasks & Chats',
+    description: 'Chat beside Tasks & Graph',
     build: () =>
       latticeLayout({
-        focusedNodeId: 'tabs-cockpit-tracker',
+        focusedNodeId: 'tabs-cockpit-chats',
         root: latticeRow(
           [
-            latticeTabs(['tracker'], { id: 'tabs-cockpit-tracker' }),
+            latticeTabs(['chats'], { id: 'tabs-cockpit-chats' }),
             latticeCol(
               [
                 latticeTabs(['tasks'], { id: 'tabs-cockpit-tasks' }),
-                latticeTabs(['chats'], { id: 'tabs-cockpit-chats' }),
+                latticeTabs(['graph'], { id: 'tabs-cockpit-graph' }),
               ],
               [52, 48],
               'split-cockpit-side',
@@ -105,7 +104,7 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
   {
     id: 'cockpit-chat',
     label: 'Chat Cockpit',
-    description: 'Chat primary beside Canvas & Tracker',
+    description: 'Chat primary beside Canvas & Tasks',
     build: () =>
       latticeLayout({
         focusedNodeId: 'tabs-cockpit-chat-primary',
@@ -115,7 +114,7 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
             latticeCol(
               [
                 latticeTabs(['graph'], { id: 'tabs-cockpit-chat-canvas' }),
-                latticeTabs(['tracker'], { id: 'tabs-cockpit-chat-tracker' }),
+                latticeTabs(['tasks'], { id: 'tabs-cockpit-chat-tasks' }),
               ],
               [55, 45],
               'split-cockpit-chat-side',
@@ -153,7 +152,7 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
   {
     id: 'quad',
     label: 'Fractal 4-Up',
-    description: 'Canvas, Chats, Tasks & Tracker',
+    description: 'Canvas, Chats, Tasks & Overview',
     build: () =>
       latticeLayout({
         focusedNodeId: 'tabs-quad-graph',
@@ -170,7 +169,7 @@ export const ROUTE_LATTICE_PRESETS: readonly RouteLatticePreset[] = [
             latticeRow(
               [
                 latticeTabs(['tasks'], { id: 'tabs-quad-tasks' }),
-                latticeTabs(['tracker'], { id: 'tabs-quad-tracker' }),
+                latticeTabs(['overview'], { id: 'tabs-quad-overview' }),
               ],
               [50, 50],
               'split-quad-bottom',

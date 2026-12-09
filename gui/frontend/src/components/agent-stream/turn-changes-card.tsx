@@ -25,6 +25,7 @@ export interface TurnChangesCardProps {
   readonly sessionId: string;
   readonly userMessageId: string;
   readonly onReview: (userMessageId: string) => void;
+  readonly onVerify?: (userMessageId: string) => void;
 }
 
 /** `+3 −1` for the whole turn. */
@@ -178,6 +179,17 @@ export function TurnChangesCard(props: TurnChangesCardProps): JSX.Element {
           <span class="font-mono tabular-nums text-success">{`+${diffTotals(files()).adds}`}</span>
           <span class="font-mono tabular-nums text-danger">{`−${diffTotals(files()).dels}`}</span>
           <div class="ml-auto flex items-center gap-1.5">
+            <Show when={props.onVerify !== undefined}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Verify turn"
+                onClick={() => props.onVerify?.(props.userMessageId)}
+              >
+                <span class="i-mdi-check-decagram-outline size-3.5" aria-hidden="true" />
+                <span>Verify</span>
+              </Button>
+            </Show>
             <Button variant="ghost" size="sm" onClick={() => props.onReview(props.userMessageId)}>
               Review changes
             </Button>

@@ -5,7 +5,18 @@ import { isWailsRuntime } from '../api';
 export const FABRIK_DROP_MIME = 'application/x-fabrik-drop' as const;
 export const FABRIK_FILE_REF_MIME = 'application/x-fabrik-file-ref' as const;
 export const FABRIK_POINTER_DROP_EVENT = 'fabrik:pointer-file-drop' as const;
+export const FABRIK_NATIVE_DRAG_EVENT = 'fabrik:native-drag-hover' as const;
 export const WAILS_FILES_DROPPED_EVENT = 'desktop:files-dropped' as const;
+
+export type NativeDragPhase = 'enter' | 'over' | 'leave' | 'drop';
+
+export interface NativeDragHoverDetail {
+  readonly zone: string;
+  readonly groupId: string;
+  readonly itemId: string;
+  readonly label: string;
+  readonly pinToRail: boolean;
+}
 
 export interface PointerFileDropDetail {
   readonly sources: readonly string[];
@@ -313,4 +324,168 @@ export function extractCopyableSourcesFromDataTransfer(dt: DataTransfer | null):
   return raw
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '' && !entry.includes('\n') && !isWebOrMailUri(entry));
+}
+
+type WailsNativeDragHandlers = {
+  readonly handleDragEnter?: () => void;
+  readonly handleDragOver?: (x: number, y: number) => void;
+  readonly handleDragLeave?: () => void;
+  readonly handlePlatformFileDrop?: (items: readonly string[], x: number, y: number) => void;
+};
+
+function readWailsNativeHandlers(): WailsNativeDragHandlers | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const raw: unknown = Reflect.get(window, '_wails');
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- narrowed by typeof object check above
+  const record = raw as Record<string, unknown>;
+  const pick = (key: string): unknown => Reflect.get(record, key);
+  const enterRaw: unknown = pick('handleDragEnter');
+  const overRaw: unknown = pick('handleDragOver');
+  const leaveRaw: unknown = pick('handleDragLeave');
+  const dropRaw: unknown = pick('handlePlatformFileDrop');
+  return {
+    ...(typeof enterRaw === 'function'
+      ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Wails runtime handler shape is runtime-checked by typeof
+        { handleDragEnter: enterRaw as () => void }
+      : {}),
+    ...(typeof overRaw === 'function'
+      ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Wails runtime handler shape is runtime-checked by typeof
+        { handleDragOver: overRaw as (x: number, y: number) => void }
+      : {}),
+    ...(typeof leaveRaw === 'function'
+      ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Wails runtime handler shape is runtime-checked by typeof
+        { handleDragLeave: leaveRaw as () => void }
+      : {}),
+    ...(typeof dropRaw === 'function'
+      ? {
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Wails runtime handler shape is runtime-checked by typeof
+          handlePlatformFileDrop: dropRaw as (
+            items: readonly string[],
+            x: number,
+            y: number,
+          ) => void,
+        }
+      : {}),
+  };
+}
+
+function resolveNativeDropHit(cssX: number, cssY: number): HTMLElement | null {
+  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') {
+    return null;
+  }
+  const el = document.elementFromPoint(cssX, cssY);
+  if (!(el instanceof Element)) {
+    return null;
+  }
+  return el.closest<HTMLElement>('[data-file-drop-target]') ?? null;
+}
+
+function readNativeHoverDetail(hit: HTMLElement | null): NativeDragHoverDetail | null {
+  if (hit === null) {
+    return null;
+  }
+  return {
+    zone: hit.getAttribute('data-drop-zone') ?? '',
+    groupId: hit.getAttribute('data-group-id') ?? '',
+    itemId: hit.getAttribute('data-item-id') ?? '',
+    label: hit.getAttribute('data-drop-label') ?? '',
+    pinToRail: hit.getAttribute('data-pin-to-rail') === 'true',
+  };
+}
+
+export function parseNativeDragHoverEvent(ev: Event): NativeDragHoverDetail | null {
+  if (!(ev instanceof CustomEvent)) {
+    return null;
+  }
+  const raw: unknown = ev.detail;
+  if (raw === null || typeof raw !== 'object') {
+    return null;
+  }
+  const zone: unknown = Reflect.get(raw, 'zone');
+  const groupId: unknown = Reflect.get(raw, 'groupId');
+  const itemId: unknown = Reflect.get(raw, 'itemId');
+  const label: unknown = Reflect.get(raw, 'label');
+  const pinToRail: unknown = Reflect.get(raw, 'pinToRail');
+  if (
+    typeof zone !== 'string' ||
+    typeof groupId !== 'string' ||
+    typeof itemId !== 'string' ||
+    typeof label !== 'string' ||
+    typeof pinToRail !== 'boolean'
+  ) {
+    return null;
+  }
+  return { zone, groupId, itemId, label, pinToRail };
+}
+
+function dispatchNativeHover(detail: NativeDragHoverDetail | null): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(FABRIK_NATIVE_DRAG_EVENT, { detail }));
+}
+
+/**
+ * Installs `window.__fabrikNativeDrag` for the Windows WebView2 backend so native
+ * OS drags can highlight in-app drop targets with CSS pixel coordinates.
+ */
+// oxlint-disable-next-line unicorn(consistent-function-scoping) -- bridge handler uses only window/document globals
+function handleNativeDragBridge(
+  phase: NativeDragPhase,
+  physX: number,
+  physY: number,
+  items?: unknown,
+): void {
+  const dpr =
+    typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0
+      ? window.devicePixelRatio
+      : 1;
+  const safeX = typeof physX === 'number' && Number.isFinite(physX) ? physX : 0;
+  const safeY = typeof physY === 'number' && Number.isFinite(physY) ? physY : 0;
+  const cssX = Math.round(safeX / dpr);
+  const cssY = Math.round(safeY / dpr);
+  const wails = readWailsNativeHandlers();
+  if (phase === 'enter' || phase === 'over') {
+    if (phase === 'enter') {
+      wails?.handleDragEnter?.();
+    }
+    wails?.handleDragOver?.(cssX, cssY);
+    const hit = resolveNativeDropHit(cssX, cssY);
+    dispatchNativeHover(readNativeHoverDetail(hit));
+    return;
+  }
+  if (phase === 'leave') {
+    wails?.handleDragLeave?.();
+    dispatchNativeHover(null);
+    return;
+  }
+  if (phase === 'drop') {
+    wails?.handleDragLeave?.();
+    dispatchNativeHover(null);
+    if (Array.isArray(items) && items.length > 0) {
+      wails?.handlePlatformFileDrop?.(items, cssX, cssY);
+    }
+  }
+}
+
+export function installNativeDragBridge(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+  Reflect.set(window, '__fabrikNativeDrag', handleNativeDragBridge);
+  return () => {
+    try {
+      const current: unknown = Reflect.get(window, '__fabrikNativeDrag');
+      if (typeof current === 'function') {
+        Reflect.deleteProperty(window, '__fabrikNativeDrag');
+      }
+    } catch {
+      // ignore cleanup errors in test shims
+    }
+  };
 }

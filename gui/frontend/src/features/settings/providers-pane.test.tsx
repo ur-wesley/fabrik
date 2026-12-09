@@ -767,6 +767,201 @@ describe('Providers, Orchestration, and Decision panes', () => {
     }
   });
 
+  test('Saving CLI settings re-probes discovery, auth, and usage', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sSave = spyOn(api, 'canvasSaveConfig').mockImplementation(() => okResult(cfg));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const discBefore = sDisc.mock.calls.length;
+      const authBefore = sAuth.mock.calls.length;
+
+      const toggle = host.querySelector(
+        '[aria-label="Toggle CLI settings"]',
+      ) as HTMLButtonElement | null;
+      expect(toggle).not.toBeNull();
+      toggle?.click();
+      await new Promise((r) => setTimeout(r, 20));
+
+      const saveBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Save CLI settings'),
+      ) as HTMLButtonElement | undefined;
+      expect(saveBtn).not.toBeUndefined();
+      saveBtn?.click();
+      await new Promise((r) => setTimeout(r, 100));
+
+      expect(sSave.mock.calls.length).toBe(1);
+      expect(sDisc.mock.calls.length).toBeGreaterThan(discBefore);
+      expect(sAuth.mock.calls.length).toBeGreaterThan(authBefore);
+      expect(sAuth.mock.calls[sAuth.mock.calls.length - 1]?.[0]).toBe(true);
+      expect(sUsage.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sSave.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('ProviderAuthCard surfaces session-expired error with Start login', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const now = new Date().toISOString();
+    const cursorAuth: CanvasProviderAuthStatus = {
+      provider: 'cursor',
+      binary: 'cursor-agent',
+      installed: true,
+      enabled: true,
+      authenticated: false,
+      error: 'Session expired, please sign in again',
+      can_login: true,
+      can_logout: false,
+      login_interactive: true,
+      logout_interactive: false,
+      checked_at: now,
+    };
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() =>
+      okResult([cursorAuth]),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const cursorTab = host.querySelector(
+        '[role="tab"][aria-label="Grok Build"]',
+      ) as HTMLButtonElement | null;
+      cursorTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const statusError = host.querySelector('[data-testid="provider-auth-status-error"]');
+      expect(statusError).not.toBeNull();
+      expect(statusError?.textContent).toContain('Session expired');
+      expect(host.textContent).toContain('Authentication required or session expired');
+      expect(host.querySelector('[data-testid="provider-auth-login-btn"]')?.textContent).toContain(
+        'Start login',
+      );
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('ProviderCard auth discovery error shows Sign in and opens login dialog', async () => {
+    const cfg = makeConfig();
+    const base = makeDiscovery()[0];
+    if (base === undefined) {
+      throw new Error('expected mock discovery entry');
+    }
+    const cursorDiscovery: CanvasACPDiscovery = {
+      ...base,
+      provider: 'cursor',
+      binary: 'cursor-agent',
+      installed: true,
+      enabled: true,
+      is_default: false,
+      fallback: false,
+      available_models: [],
+      total_models_count: 0,
+      models_count: 0,
+      error: 'Authentication required: sign in via cursor-agent login',
+    };
+    const disc = [base, cursorDiscovery];
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+    const sStart = spyOn(api, 'canvasStartProviderAuthSession').mockImplementation(() =>
+      okResult({
+        id: 'pauth-cursor-1',
+        provider: 'cursor',
+        mode: 'login',
+        status: 'running',
+        cols: 80,
+        rows: 24,
+        created_at: new Date().toISOString(),
+      }),
+    );
+    const sWrite = spyOn(api, 'canvasWriteProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+    const sResize = spyOn(api, 'canvasResizeProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+    const sClose = spyOn(api, 'canvasCloseProviderAuthSession').mockImplementation(() =>
+      okResult(true),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const cursorTab = host.querySelector(
+        '[role="tab"][aria-label="Grok Build"]',
+      ) as HTMLButtonElement | null;
+      cursorTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const loginBtn = host.querySelector(
+        '[data-testid="provider-discovery-login-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(loginBtn).not.toBeNull();
+      expect(loginBtn?.textContent).toContain('Sign in');
+      loginBtn?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(sStart.mock.calls.length).toBe(1);
+      expect(sStart.mock.calls[0]?.[0]).toBe('cursor');
+      expect(sStart.mock.calls[0]?.[1]).toBe('login');
+      expect(document.body.querySelector('[data-testid="provider-auth-terminal"]')).not.toBeNull();
+      expect(sWrite).not.toBeUndefined();
+      expect(sResize).not.toBeUndefined();
+      expect(sClose).not.toBeUndefined();
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+      sStart.mockRestore();
+      sWrite.mockRestore();
+      sResize.mockRestore();
+      sClose.mockRestore();
+    }
+  });
+
   test('OrchestrationPane and DecisionPane render their dedicated settings', async () => {
     const cfg = makeConfig();
     const disc = makeDiscovery();

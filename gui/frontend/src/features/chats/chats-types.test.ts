@@ -2,14 +2,19 @@ import { describe, expect, it } from 'bun:test';
 import {
   activeTimeForSession,
   AUTO_TITLE_POLL_DELAYS_MS,
+  buildStatusLabel,
   chatPinsKey,
   chatSessionTitle,
   compareChatThreadsDesc,
   deriveChatTitle,
+  formatDiffStat,
   formatRelativeChatTime,
+  isBuildThread,
   parsePins,
   providerBadgeVariant,
   serializePins,
+  sessionParentId,
+  shortBranchName,
   shortModelLabel,
   sanitizeAutoTitle,
   shouldFlipHoverCard,
@@ -298,5 +303,48 @@ describe('compareChatThreadsDesc', () => {
       'cas-new',
       'cas-old',
     ]);
+  });
+});
+
+describe('isBuildThread', () => {
+  it('matches build and verify thread kinds', () => {
+    expect(isBuildThread({ thread_kind: 'build' })).toBe(true);
+    expect(isBuildThread({ thread_kind: 'verify' })).toBe(true);
+    expect(isBuildThread({ thread_kind: 'discuss' })).toBe(false);
+  });
+
+  it('matches the build agent fallback', () => {
+    expect(isBuildThread({ agent: 'build' })).toBe(true);
+    expect(isBuildThread({ agent: 'discuss' })).toBe(false);
+  });
+});
+
+describe('buildStatusLabel', () => {
+  it('labels review, verified, shipped, failed and needs-input states', () => {
+    expect(buildStatusLabel('review')).toBe('Review');
+    expect(buildStatusLabel('verified')).toBe('Verified');
+    expect(buildStatusLabel('shipped')).toBe('Shipped');
+    expect(buildStatusLabel('failed')).toBe('Failed');
+    expect(buildStatusLabel('needs_input')).toBe('Needs input');
+  });
+
+  it('returns null for blank or unknown statuses', () => {
+    expect(buildStatusLabel('')).toBeNull();
+    expect(buildStatusLabel('unknown-state')).toBeNull();
+  });
+});
+
+describe('sessionParentId / formatDiffStat / shortBranchName', () => {
+  it('trims the parent session id', () => {
+    expect(sessionParentId({ parent_session_id: '  cas-parent ' })).toBe('cas-parent');
+    expect(sessionParentId({})).toBe('');
+  });
+
+  it('formats diff stats with explicit signs', () => {
+    expect(formatDiffStat(84, 12)).toBe('+84 -12');
+  });
+
+  it('shortens worktree branches', () => {
+    expect(shortBranchName('fabrik/chat-my-change-a1b2')).toBe('my-change');
   });
 });

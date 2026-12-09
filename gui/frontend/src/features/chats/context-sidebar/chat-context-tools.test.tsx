@@ -1,14 +1,97 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { api } from '../../../lib/api';
-import type { CanvasACPSession, CanvasChatSessionToolsState } from '../../../types/canvas';
+import { queryClient } from '../../../lib/query-client';
+import type {
+  CanvasACPDiscovery,
+  CanvasACPSession,
+  CanvasChatSessionToolsState,
+  CanvasConfigPublic,
+} from '../../../types/canvas';
+import { createDefaultCanvasConfig } from '../../settings/settings-config-schema';
 import { ChatContextTools } from './chat-context-tools';
 
 async function flushTicks(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
   await new Promise((r) => setTimeout(r, 0));
+}
+
+async function waitFor<T>(find: () => T | null, timeoutMs = 3000): Promise<T> {
+  const started = Date.now();
+  for (;;) {
+    const found = find();
+    if (found !== null) {
+      return found;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('Timed out waiting for the element');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function discoveryEntry(
+  provider: string,
+  models: readonly { readonly id: string; readonly label: string }[],
+): CanvasACPDiscovery {
+  return {
+    provider,
+    binary: provider,
+    installed: true,
+    version: '1.0',
+    models_count: models.length,
+    total_models_count: models.length,
+    fallback: false,
+    enabled: true,
+    is_default: provider === 'opencode',
+    default_model: models[0]?.id ?? '',
+    thinking_enabled: true,
+    thinking_level: 'auto',
+    model_access: 'all',
+    capabilities: {
+      queued_messages: true,
+      active_steering: true,
+      interrupt_turn: true,
+      interactive_ask: true,
+      interactive_questions: true,
+      native_fork: false,
+      compact: true,
+      non_code_tool_boundary: true,
+      strong_terminal_status: false,
+      resume_session: true,
+    },
+    available_models: models.map((model) => ({ id: model.id, label: model.label })),
+  };
+}
+
+function subagentGlobalConfig(): CanvasConfigPublic {
+  const base = createDefaultCanvasConfig();
+  return {
+    ...base,
+    build: { ...base.build, fast_subagent_model: '', subagent_models: {} },
+  };
+}
+
+function singleMCPState(sessionId: string): CanvasChatSessionToolsState {
+  return {
+    session_id: sessionId,
+    has_overrides: false,
+    skills: [],
+    mcp: [
+      {
+        name: 'fabrik',
+        transport: 'stdio',
+        source: 'fabrik',
+        available: true,
+        default_enabled: true,
+        enabled: true,
+        overridden: false,
+      },
+    ],
+  };
 }
 
 describe('ChatContextTools component', () => {
@@ -504,6 +587,132 @@ describe('ChatContextTools component', () => {
       expect(listToolsSpy).toHaveBeenCalledWith('/repo', 'dokploy-mcp');
       expect(host.textContent).toContain('application-readLogs');
       expect(host.textContent).toContain('UI');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders per-thread subagent models and filters them by type', async () => {
+    queryClient.clear();
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() =>
+        okAsync(singleMCPState('cas-sub')),
+      ),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-sub" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    const subagentSelects = (): NodeListOf<HTMLButtonElement> =>
+      host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Thread model for"]');
+
+    try {
+      await flushTicks();
+      expect(host.textContent).toContain('Thread subagents');
+      expect(subagentSelects().length).toBe(9);
+
+      const subagentsPill = Array.from(host.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.trim() === 'Subagents (9)',
+      );
+      expect(subagentsPill).toBeDefined();
+      subagentsPill?.click();
+      await flushTicks();
+
+      expect(host.querySelector('ul[aria-label="Session MCP servers"]')).toBeNull();
+      expect(host.querySelector('ul[aria-label="Session skills"]')).toBeNull();
+      expect(subagentSelects().length).toBe(9);
+
+      const filterInput = host.querySelector<HTMLInputElement>(
+        'input[aria-label="Filter skills, MCP servers and subagents"]',
+      );
+      expect(filterInput).not.toBeNull();
+      if (filterInput !== null) {
+        filterInput.value = 'builder';
+        filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await flushTicks();
+
+      expect(subagentSelects().length).toBe(1);
+      expect(host.querySelector('button[aria-label="Thread model for Builder"]')).not.toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('persists a cross-provider thread model for a subagent', async () => {
+    queryClient.clear();
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() =>
+        okAsync(singleMCPState('cas-sub-model')),
+      ),
+    );
+    const setSpy = spyOn(api, 'canvasChatSetSessionTools').mockImplementation((sid, _repo, cfg) =>
+      okAsync({ id: sid, tools_config_json: cfg } as unknown as CanvasACPSession),
+    );
+    spies.push(setSpy);
+    spies.push(
+      spyOn(api, 'canvasGetConfig').mockImplementation(() => okAsync(subagentGlobalConfig())),
+    );
+    spies.push(
+      spyOn(api, 'canvasACPDiscovery').mockImplementation(() =>
+        okAsync([
+          discoveryEntry('opencode', [{ id: 'opencode-go/glm-5', label: 'GLM-5' }]),
+          discoveryEntry('cursor', [{ id: 'gpt-5', label: 'GPT-5' }]),
+        ]),
+      ),
+    );
+
+    const [configJSON, setConfigJSON] = createSignal('{}');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatContextTools
+          sessionId="cas-sub-model"
+          repoPath="/repo"
+          toolsConfigJSON={configJSON()}
+          onSessionUpdated={(session) => setConfigJSON(session.tools_config_json ?? '{}')}
+        />
+      ),
+      host,
+    );
+
+    try {
+      await flushTicks();
+      const trigger = await waitFor(() =>
+        host.querySelector<HTMLButtonElement>('button[aria-label="Thread model for Builder"]'),
+      );
+      trigger.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }),
+      );
+      trigger.click();
+      const option = await waitFor(
+        () =>
+          Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find(
+            (entry) => entry.textContent?.trim() === 'OpenCode · GLM-5',
+          ) ?? null,
+      );
+      option.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }),
+      );
+      option.click();
+      await flushTicks();
+
+      expect(setSpy).toHaveBeenCalledWith(
+        'cas-sub-model',
+        '/repo',
+        '{"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}',
+      );
+      expect(
+        host.querySelector('button[aria-label="Reset session skill and MCP overrides"]'),
+      ).not.toBeNull();
+      expect(host.textContent).toContain('1 overridden');
     } finally {
       dispose();
       host.remove();

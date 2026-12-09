@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import type { AgentStreamEvent } from './agent-stream-console';
-import { livingPlanFromPatchEvents, LivingPlanCard, type LivingPlan } from './living-plan-card';
+import {
+  livingPlanFromMarkdownBody,
+  livingPlanFromPatchEvents,
+  LivingPlanCard,
+  type LivingPlan,
+} from './living-plan-card';
 
 function patchEvent(
   id: string,
@@ -51,7 +56,7 @@ describe('LivingPlanCard', () => {
     }
   });
 
-  test('invokes the accept, build and mini-canvas callbacks', () => {
+  test('invokes the build, build-here and sync callbacks', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const calls: string[] = [];
@@ -59,13 +64,13 @@ describe('LivingPlanCard', () => {
       () => (
         <LivingPlanCard
           plan={PLAN}
-          onAcceptPlan={() => {
-            calls.push('accept');
+          onBuildInNewChat={() => {
+            calls.push('build-new');
           }}
-          onAcceptAndBuild={() => {
-            calls.push('build');
+          onBuildHere={() => {
+            calls.push('build-here');
           }}
-          onFocusMiniCanvas={() => {
+          onSyncToCanvas={() => {
             calls.push('canvas');
           }}
         />
@@ -81,10 +86,10 @@ describe('LivingPlanCard', () => {
         }
         return found as HTMLButtonElement;
       };
-      byLabel('Accept Plan').click();
-      byLabel('Accept & Build').click();
-      byLabel('Focus on Mini-Canvas').click();
-      expect(calls).toEqual(['accept', 'build', 'canvas']);
+      byLabel('Build in new chat').click();
+      byLabel('Build here').click();
+      byLabel('Sync to Canvas').click();
+      expect(calls).toEqual(['build-new', 'build-here', 'canvas']);
     } finally {
       dispose();
       host.remove();
@@ -113,5 +118,28 @@ describe('LivingPlanCard', () => {
     expect(
       livingPlanFromPatchEvents([{ id: 'x', kind: 'text', label: 'Hi', body: 'hi' }]),
     ).toBeNull();
+  });
+
+  test('livingPlanFromMarkdownBody parses a fenced plan block', () => {
+    const plan = livingPlanFromMarkdownBody(
+      '## Auth plan\n```plan\n1. Add login route in src/routes.ts\n2. Wire session cookie + tests\n- [ ] Verify lint and build gates\n```',
+    );
+    expect(plan).not.toBeNull();
+    expect(plan?.title).toBe('Auth plan');
+    expect(plan?.tasks.map((task) => task.title)).toEqual([
+      'Add login route in src/routes.ts',
+      'Wire session cookie + tests',
+      'Verify lint and build gates',
+    ]);
+  });
+
+  test('livingPlanFromMarkdownBody parses a numbered checklist without a fence', () => {
+    const plan = livingPlanFromMarkdownBody('1. Inspect graph\n2. Draft tasks\n3. Verify gates');
+    expect(plan?.tasks).toHaveLength(3);
+  });
+
+  test('livingPlanFromMarkdownBody returns null for prose without steps', () => {
+    expect(livingPlanFromMarkdownBody('Just a thought, no steps here.')).toBeNull();
+    expect(livingPlanFromMarkdownBody('')).toBeNull();
   });
 });

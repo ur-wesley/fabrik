@@ -24,6 +24,7 @@ import { Spinner } from '../../../components/ui/spinner';
 import { Switch } from '../../../components/ui/switch';
 import { TruncateTip } from '../../../components/ui/action-tooltip';
 import { api } from '../../../lib/api';
+import { BUILD_SUBAGENTS, type BuildSubagentId } from '../../../lib/build-orchestration';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
 import { cn } from '../../../lib/utils';
 import type {
@@ -32,8 +33,14 @@ import type {
   CanvasChatSessionToolsState,
   CanvasChatSkillStatus,
 } from '../../../types/canvas';
-import { applyToolsConfigOverride, parseToolsConfigJSON } from './chat-context-helpers';
+import {
+  applyClientToolsOverrides,
+  applySubagentModelOverride,
+  applyToolsConfigOverride,
+  parseToolsConfigJSON,
+} from './chat-context-helpers';
 import { ChatContextMCPRow } from './chat-context-mcp-row';
+import { ChatContextSubagentsSection } from './chat-context-subagents-section';
 
 export interface ChatContextToolsProps {
   readonly sessionId: string | null;
@@ -51,7 +58,7 @@ export interface ChatContextToolsProps {
   }) => void;
 }
 
-type ToolsFilter = 'all' | 'mcp' | 'skills';
+type ToolsFilter = 'all' | 'mcp' | 'skills' | 'subagents';
 
 function skillScopeVariant(scope: string): BadgeVariant {
   if (scope === 'workspace') {
@@ -61,34 +68,6 @@ function skillScopeVariant(scope: string): BadgeVariant {
     return 'info';
   }
   return 'neutral';
-}
-
-function applyClientOverrides(
-  base: CanvasChatSessionToolsState,
-  configJSON: string,
-): CanvasChatSessionToolsState {
-  const parsed = parseToolsConfigJSON(configJSON);
-  let hasOverrides = false;
-  const skills = (base.skills ?? []).map((item) => {
-    const ov = parsed.skills[item.id];
-    const enabled = ov !== undefined ? ov : item.default_enabled;
-    const overridden = enabled !== item.default_enabled;
-    if (overridden) {
-      hasOverrides = true;
-    }
-    return { ...item, enabled, overridden };
-  });
-  const mcp = (base.mcp ?? []).map((item) => {
-    const available = item.available;
-    const ov = parsed.mcp[item.name];
-    const enabled = available && (ov !== undefined ? ov : item.default_enabled);
-    const overridden = available && enabled !== item.default_enabled;
-    if (overridden) {
-      hasOverrides = true;
-    }
-    return { ...item, available, enabled, overridden };
-  });
-  return { ...base, skills, mcp, has_overrides: hasOverrides };
 }
 
 export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
@@ -148,7 +127,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     if (raw === null) {
       return null;
     }
-    return applyClientOverrides(raw, effectiveConfigJSON());
+    return applyClientToolsOverrides(raw, effectiveConfigJSON());
   });
 
   const skills = createMemo<readonly CanvasChatSkillStatus[]>(() => resolvedState()?.skills ?? []);
@@ -156,23 +135,18 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   const discoveryWarnings = createMemo<readonly string[]>(
     () => resolvedState()?.discovery_warnings ?? [],
   );
+  const subagentOverrides = createMemo<Readonly<Record<string, string>>>(
+    () => parseToolsConfigJSON(effectiveConfigJSON()).subagentModels,
+  );
 
   const activeSkillsCount = createMemo(() => skills().filter((s) => s.enabled).length);
   const activeMCPCount = createMemo(() => mcpServers().filter((m) => m.enabled).length);
-  const overrideCount = createMemo(() => {
-    let count = 0;
-    for (const s of skills()) {
-      if (s.overridden) {
-        count += 1;
-      }
-    }
-    for (const m of mcpServers()) {
-      if (m.overridden) {
-        count += 1;
-      }
-    }
-    return count;
-  });
+  const overrideCount = createMemo(
+    () =>
+      skills().filter((s) => s.overridden).length +
+      mcpServers().filter((m) => m.overridden).length +
+      Object.keys(subagentOverrides()).length,
+  );
 
   createEffect(() => {
     local.onSummaryChange?.({
@@ -314,7 +288,16 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     void commitConfig('{}');
   };
 
-  const totalItems = (): number => skills().length + mcpServers().length;
+  const handleSubagentModelChange = (
+    agent: BuildSubagentId,
+    nextModel: string,
+    globalDefault: string,
+  ): void => {
+    const raw = effectiveConfigJSON();
+    void commitConfig(applySubagentModelOverride({ raw, agent, nextModel, globalDefault }));
+  };
+
+  const totalItems = (): number => skills().length + mcpServers().length + BUILD_SUBAGENTS.length;
 
   return (
     <section aria-label="Session skills and MCP" class="flex flex-col gap-1">
@@ -376,8 +359,8 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
                   type="text"
                   value={query()}
                   onInput={(e) => setQuery(e.currentTarget.value)}
-                  placeholder="Filter skills & MCP…"
-                  aria-label="Filter skills and MCP servers"
+                  placeholder="Filter skills, MCP & subagents…"
+                  aria-label="Filter skills, MCP servers and subagents"
                   class="h-7 text-meta"
                 />
                 <div class="flex items-center gap-1" role="group" aria-label="Filter tool type">
@@ -387,6 +370,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
                         { id: 'all', label: `All (${totalItems()})` },
                         { id: 'mcp', label: `MCP (${mcpServers().length})` },
                         { id: 'skills', label: `Skills (${skills().length})` },
+                        { id: 'subagents', label: `Subagents (${BUILD_SUBAGENTS.length})` },
                       ] as const
                     }
                   >
@@ -409,7 +393,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
               </div>
             </Show>
 
-            <Show when={filter() !== 'skills'}>
+            <Show when={filter() === 'all' || filter() === 'mcp'}>
               <div class="flex flex-col gap-1">
                 <div class="flex items-center justify-between gap-1 text-dense text-muted">
                   <span class="font-semibold tracking-wider uppercase">MCP Servers</span>
@@ -455,7 +439,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
               </div>
             </Show>
 
-            <Show when={filter() !== 'mcp'}>
+            <Show when={filter() === 'all' || filter() === 'skills'}>
               <div
                 class={cn(
                   'flex flex-col gap-1',
@@ -516,6 +500,16 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
                   </ul>
                 </Show>
               </div>
+            </Show>
+
+            <Show when={filter() === 'all' || filter() === 'subagents'}>
+              <ChatContextSubagentsSection
+                subagentOverrides={subagentOverrides()}
+                query={query()}
+                saving={saving()}
+                showTopDivider={filter() === 'all'}
+                onChangeModel={handleSubagentModelChange}
+              />
             </Show>
           </div>
         </CollapsibleContent>

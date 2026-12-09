@@ -41,7 +41,7 @@ type NotificationFilter = 'all' | 'unread' | 'input' | 'done';
 
 const SOURCE_LABEL: Readonly<Record<NotificationSource, string>> = {
   chat: 'Chats',
-  queue: 'Tracker',
+  queue: 'Chats',
   flow: 'Flows',
   terminal: 'Terminal',
 };

@@ -1,19 +1,20 @@
 import { toast } from 'solid-sonner';
 import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
 import { api } from '../../lib/api';
-import { invalidateChatHistoryQueries } from '../../lib/queries';
+import { fetchCanvasModels, invalidateChatHistoryQueries } from '../../lib/queries';
 import {
   isCanvasACPProvider,
   type CanvasACPDiscovery,
   type CanvasACPSession,
 } from '../../types/canvas';
 import { resolveModelForProvider } from './resolve-provider-model';
+import { mapCanvasModelsToChatModels } from './use-chat-acp-catalog';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 
 export interface ProviderSwitchOptions {
   readonly state: ChatCenterStateStore;
   readonly sessionId: () => string | null;
-  readonly reloadHistory?: (sessionId: string) => void;
+  readonly reloadHistory?: (sessionId: string) => Promise<void> | void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
 }
 
@@ -53,10 +54,14 @@ export async function switchChatProvider(
     state.setModel(previousModel);
   };
   const card = state.discovery().find((entry: CanvasACPDiscovery) => entry.provider === value);
-  const models = await api.canvasListModels(value);
-  const model = models.isOk()
-    ? resolveModelForProvider(models.value, previousModel, card?.default_model ?? '')
-    : null;
+  const listed = await fetchCanvasModels(value).catch(() => null);
+  if (listed !== null) {
+    state.setModelsForProvider(value, mapCanvasModelsToChatModels(listed));
+  }
+  const model =
+    listed === null
+      ? null
+      : resolveModelForProvider(listed, previousModel, card?.default_model ?? '');
   if (model === null) {
     restore();
     toast.error(`No enabled models for ${value} — enable one in Settings`);
@@ -68,10 +73,11 @@ export async function switchChatProvider(
     toast.error(`Provider switch failed: ${res.error.message}`);
     return null;
   }
+  state.setModel(model);
   invalidateTurnChanges(sessionId);
   invalidateChatHistoryQueries(sessionId);
   opts.onSessionUpdated?.(res.value);
-  opts.reloadHistory?.(sessionId);
+  void opts.reloadHistory?.(sessionId);
   toast.success(`Switched this thread to ${value}`);
   return res.value;
 }

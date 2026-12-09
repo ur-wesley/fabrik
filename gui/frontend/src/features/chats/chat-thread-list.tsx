@@ -1,24 +1,29 @@
+/* oxlint-disable eslint/max-lines -- Thread list owns the Active fleet group, pinned/project/Home sections and hover preview in one lifecycle. */
 import { For, Show, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { TruncateTip } from '../../components/ui/action-tooltip';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
+import { chatActivityFor } from '../../stores/chat-activity';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
+import { useNotificationCenter } from '../../stores/notification-center-store';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { ChatSidebar } from './chat-sidebar-shell';
 import { CHAT_THREAD_LIST_PANE_ID } from './chat-sidebars';
 import { ChatThreadHoverCard } from './chat-thread-hover-card';
 import { ChatThreadListHeader } from './chat-thread-list-header';
 import { ChatThreadRow } from './chat-thread-row';
-import { chatSessionTitle, type ChatThreadItem } from './chats-types';
+import { chatSessionTitle, sessionBuildStatus, type ChatThreadItem } from './chats-types';
+import type { ChatViewFilter } from './chats-types';
+import type { SessionDiffStat } from '../../types/canvas';
 import { useThreadHoverPreview } from './use-thread-hover-preview';
 import { EmptyState } from '../../components/ui/empty-state';
 import { SkeletonList } from '../../components/ui/skeleton';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
-export type ChatViewFilter = 'active' | 'archived';
+export type { ChatViewFilter };
 
 export interface ChatThreadListProps {
   readonly threads: readonly ChatThreadItem[];
@@ -32,6 +37,8 @@ export interface ChatThreadListProps {
   readonly onToggleCollapse?: () => void;
   readonly archivedCount: number;
   readonly activeCount: number;
+  readonly buildsCount: number;
+  readonly diffStatsBySessionId?: Readonly<Record<string, SessionDiffStat>>;
   readonly viewFilter: ChatViewFilter;
   readonly onViewFilterChange: (filter: ChatViewFilter) => void;
   readonly searchQuery: string;
@@ -137,6 +144,9 @@ function emptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string {
   if (viewFilter === 'archived') {
     return 'No archived threads';
   }
+  if (viewFilter === 'builds') {
+    return 'No build threads yet';
+  }
   return 'No active threads — start a new thread above';
 }
 
@@ -153,11 +163,15 @@ function projectEmptyTitle(searchQuery: string, viewFilter: ChatViewFilter): str
   if (viewFilter === 'archived') {
     return 'No archived project threads';
   }
+  if (viewFilter === 'builds') {
+    return 'No build threads in this project yet';
+  }
   return 'No project threads yet';
 }
 
 export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
   const perms = useRemotePermissions();
+  const notificationCenter = useNotificationCenter();
   const [local] = splitProps(props, [
     'threads',
     'pinnedIds',
@@ -170,6 +184,8 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
     'onToggleCollapse',
     'archivedCount',
     'activeCount',
+    'buildsCount',
+    'diffStatsBySessionId',
     'viewFilter',
     'onViewFilterChange',
     'searchQuery',
@@ -203,11 +219,33 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
   const { activity } = useChatActivityStore();
 
   const pinnedSet = createMemo<ReadonlySet<string>>(() => new Set(local.pinnedIds));
+  const isAttentionThread = (item: ChatThreadItem): boolean => {
+    const live = chatActivityFor(activity(), item.session.id);
+    if (live === 'working' || live === 'input') {
+      return true;
+    }
+    if (sessionBuildStatus(item.session) === 'needs_input') {
+      return true;
+    }
+    return notificationCenter.sessionAttention(item.session.id) === 'inputRequired';
+  };
+  const activeItems = createMemo<readonly ChatThreadItem[]>(() => {
+    if (local.viewFilter === 'archived') {
+      return [];
+    }
+    return local.threads.filter((item) => isAttentionThread(item));
+  });
+  const activeIds = createMemo<ReadonlySet<string>>(
+    () => new Set(activeItems().map((item) => item.session.id)),
+  );
+  const restItems = createMemo<readonly ChatThreadItem[]>(() =>
+    local.threads.filter((item) => !activeIds().has(item.session.id)),
+  );
   const homeItems = createMemo<readonly ChatThreadItem[]>(() =>
-    local.threads.filter((item) => item.isHome),
+    restItems().filter((item) => item.isHome),
   );
   const nonHomeItems = createMemo<readonly ChatThreadItem[]>(() =>
-    local.threads.filter((item) => !item.isHome),
+    restItems().filter((item) => !item.isHome),
   );
   const pinnedItems = createMemo<readonly ChatThreadItem[]>(() =>
     nonHomeItems().filter((item) => pinnedSet().has(item.session.id)),
@@ -226,8 +264,9 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
   );
   const hiddenHomeCount = createMemo<number>(() => homeItems().length - visibleHomeItems().length);
   const projectTitle = createMemo<string>(() => nonHomeItems()[0]?.projectTitle ?? 'Project');
-  // Keyboard order matches the rendered order: pinned, board groups, then Home at the bottom.
+  // Keyboard order matches the rendered order: active, pinned, board groups, then Home at the bottom.
   const displayOrder = createMemo<readonly ChatThreadItem[]>(() => [
+    ...activeItems(),
     ...pinnedItems(),
     ...groups().flatMap((group) => group.items),
     ...visibleHomeItems(),
@@ -264,6 +303,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
       renameDraft={renameDraft()}
       nowMs={local.nowMs}
       canStop={local.onStop !== undefined}
+      diffStat={local.diffStatsBySessionId?.[item.session.id]}
       onArmHover={hover.armHoverPreview}
       onDismissHover={hover.dismissHoverPreview}
       onSelect={local.onSelect}
@@ -329,6 +369,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
         searchQuery={local.searchQuery}
         viewFilter={local.viewFilter}
         activeCount={local.activeCount}
+        buildsCount={local.buildsCount}
         archivedCount={local.archivedCount}
         clearArchivedGate={clearArchivedGate}
         hasCollapseToggle={local.onToggleCollapse !== undefined}
@@ -348,6 +389,21 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
           fallback={<SkeletonList count={3} variant="row" label="Loading threads" />}
         >
           <div class="flex flex-col gap-3">
+            <Show when={activeItems().length > 0}>
+              <section aria-label="Active" class="flex flex-col gap-0.5">
+                <p class="flex items-center gap-1.5 truncate px-2 pb-0.5 pt-1 text-meta">
+                  <span
+                    class="size-1.5 shrink-0 animate-pulse rounded-pill bg-success"
+                    aria-hidden="true"
+                  />
+                  <span>Active</span>
+                  <span class="text-code tabular-nums">{activeItems().length}</span>
+                </p>
+                <ul aria-label="Active threads" class="flex flex-col gap-0.5">
+                  <For each={activeItems()}>{(item) => renderThreadRow(item)}</For>
+                </ul>
+              </section>
+            </Show>
             <Show
               when={local.threads.length > 0}
               fallback={

@@ -40,7 +40,6 @@
  * - g then n ....... go to Next
  * - g then t ....... go to Tasks
  * - g then h ....... go to Chats
- * - g then r ....... go to Tracker
  * - g then i ....... go to Improve
  * - g then m ....... go to Memory
  * - g then l ....... go to Lookup
@@ -126,7 +125,6 @@ const SHORTCUT_SOURCES: readonly ShortcutEntry[] = [
   { group: 'Navigation', keys: 'g then n', action: 'Go to Next' },
   { group: 'Navigation', keys: 'g then t', action: 'Go to Tasks' },
   { group: 'Navigation', keys: 'g then h', action: 'Go to Chats' },
-  { group: 'Navigation', keys: 'g then r', action: 'Go to Tracker' },
   { group: 'Navigation', keys: 'g then i', action: 'Go to Improve' },
   { group: 'Navigation', keys: 'g then m', action: 'Go to Memory' },
   { group: 'Navigation', keys: 'g then l', action: 'Go to Lookup' },

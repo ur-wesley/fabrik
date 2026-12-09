@@ -59,7 +59,7 @@ describe('screenForEntityKind', () => {
   it('routes to correct screens', () => {
     expect(screenForEntityKind('issue')).toBe('tasks');
     expect(screenForEntityKind('observation')).toBe('memory');
-    expect(screenForEntityKind('queue')).toBe('tracker');
+    expect(screenForEntityKind('queue')).toBe('chats');
   });
 });
 

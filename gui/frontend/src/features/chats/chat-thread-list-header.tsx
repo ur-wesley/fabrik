@@ -23,6 +23,7 @@ export interface ChatThreadListHeaderProps {
   readonly searchQuery: string;
   readonly viewFilter: ChatViewFilter;
   readonly activeCount: number;
+  readonly buildsCount: number;
   readonly archivedCount: number;
   readonly clearArchivedGate: ReturnType<typeof createConfirmGatePreset<'clear'>>;
   readonly hasCollapseToggle: boolean;
@@ -131,7 +132,7 @@ export function ChatThreadListHeader(props: ChatThreadListHeaderProps): JSX.Elem
             aria-label="Thread visibility"
             value={props.viewFilter}
             onChange={(next) => {
-              if (next === 'active' || next === 'archived') {
+              if (next === 'active' || next === 'builds' || next === 'archived') {
                 props.onViewFilterChange(next);
               }
             }}
@@ -140,8 +141,17 @@ export function ChatThreadListHeader(props: ChatThreadListHeaderProps): JSX.Elem
                 value: 'active',
                 label: (
                   <span class="inline-flex items-center gap-1.5">
-                    <span>Active</span>
+                    <span>All</span>
                     <span class="text-code text-muted tabular-nums">{props.activeCount}</span>
+                  </span>
+                ),
+              },
+              {
+                value: 'builds',
+                label: (
+                  <span class="inline-flex items-center gap-1.5">
+                    <span>Builds</span>
+                    <span class="text-code text-muted tabular-nums">{props.buildsCount}</span>
                   </span>
                 ),
               },

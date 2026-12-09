@@ -88,6 +88,8 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
       .then((n) => {
         if (n > 0) {
           toast.success(`Pinned ${n} shortcut${n === 1 ? '' : 's'} to rail`);
+        } else if (paths.length > 0) {
+          toast.info('Already in Quick Reach');
         }
       });
   };
@@ -106,8 +108,25 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
   });
 
   return (
-    <>
-      <div class="my-0.5 h-px w-6 bg-line" />
+    <div
+      ref={bindRailPointerDrop}
+      data-testid="quick-reach-collapsed-rail"
+      data-file-drop-target="true"
+      data-drop-zone="quick-reach"
+      data-group-id=""
+      data-pin-to-rail="true"
+      onDragEnter={dropZone.handleDragEnter}
+      onDragOver={dropZone.handleDragOver}
+      onDragLeave={dropZone.handleDragLeave}
+      onDrop={(e) => dropZone.handleDrop(e, '', true)}
+      class={cn(
+        'flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-1 transition-colors',
+        dropZone.dragActive()
+          ? 'rounded-control bg-accent-bg/20 ring-1 ring-inset ring-accent'
+          : '',
+      )}
+    >
+      <div class="my-0.5 h-px w-6 bg-line" aria-hidden="true" />
 
       <FastTip label="Open Quick Reach panel" placement="right">
         <Button
@@ -121,52 +140,34 @@ export function QuickReachCollapsedRail(props: QuickReachCollapsedRailProps): JS
         </Button>
       </FastTip>
 
-      <div
-        ref={bindRailPointerDrop}
-        data-testid="quick-reach-collapsed-rail"
-        data-file-drop-target="true"
-        data-drop-zone="quick-reach"
-        data-pin-to-rail="true"
-        onDragEnter={dropZone.handleDragEnter}
-        onDragOver={dropZone.handleDragOver}
-        onDragLeave={dropZone.handleDragLeave}
-        onDrop={(e) => dropZone.handleDrop(e, '', true)}
-        class={cn(
-          'flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-1 transition-colors',
-          dropZone.dragActive()
-            ? 'rounded-control bg-accent-bg/20 ring-1 ring-inset ring-accent'
-            : '',
+      <For each={local.items}>
+        {(item) => (
+          <QuickReachMiniItemButton
+            item={item}
+            repoPath={local.repoPath}
+            running={isStackRunning(item)}
+            class="size-8"
+            dotClass="right-1 top-1"
+            canCopyQuickReachItem={canCopyQuickReachItem}
+            onLaunch={launchFromRail}
+            onDropFilesToDir={handleDropFilesToDir}
+            onDropItemToDir={handleDropItemToDir}
+          />
         )}
-      >
-        <For each={local.items}>
-          {(item) => (
-            <QuickReachMiniItemButton
-              item={item}
-              repoPath={local.repoPath}
-              running={isStackRunning(item)}
-              class="size-8"
-              dotClass="right-1 top-1"
-              canCopyQuickReachItem={canCopyQuickReachItem}
-              onLaunch={launchFromRail}
-              onDropFilesToDir={handleDropFilesToDir}
-              onDropItemToDir={handleDropItemToDir}
-            />
-          )}
-        </For>
-        <For each={local.stacks ?? []}>
-          {(stk) => (
-            <QuickReachMiniStackButton
-              stack={stk}
-              actions={actionsForStack(stk.id)}
-              runningCount={runningCountForStack(stk.id)}
-              repoPath={local.repoPath}
-              class="size-8"
-              onLaunch={(s) => void quickReach.actions.launchStack(s.id, local.repoPath)}
-              onStop={(s) => void quickReach.actions.stopStack(s.id)}
-            />
-          )}
-        </For>
-      </div>
-    </>
+      </For>
+      <For each={local.stacks ?? []}>
+        {(stk) => (
+          <QuickReachMiniStackButton
+            stack={stk}
+            actions={actionsForStack(stk.id)}
+            runningCount={runningCountForStack(stk.id)}
+            repoPath={local.repoPath}
+            class="size-8"
+            onLaunch={(s) => void quickReach.actions.launchStack(s.id, local.repoPath)}
+            onStop={(s) => void quickReach.actions.stopStack(s.id)}
+          />
+        )}
+      </For>
+    </div>
   );
 }

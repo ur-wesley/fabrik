@@ -4,12 +4,19 @@ import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabr
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { RowButton } from '../../components/ui/row-button';
+import { StatusDot } from '../../components/ui/status-dot';
 import { runStatusTone, toneDotClass, toneTintClass, type Tone } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
 import type { CanvasThought } from '../../types/canvas';
-import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
+import { formatTokenCount, shortModelLabel } from '../../lib/format-metrics';
 import type { DoneCandidate } from './done-candidates';
-import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-links';
+import {
+  threadDisplayLabel,
+  threadDisplayState,
+  type SubtreeBuildProgress,
+  type ThoughtBuildSummary,
+  type ThoughtThreadSummary,
+} from './graph-build-links';
 
 /**
  * Cached lazy component: the module is fetched on the first mount, and every later mount reads the
@@ -81,9 +88,11 @@ export interface GraphCardStatusProps {
   readonly subtreeProgress?: SubtreeBuildProgress;
   readonly latestJob: CanvasQueueJob | null;
   readonly buildSummary?: ThoughtBuildSummary;
+  readonly threadSummary?: ThoughtThreadSummary;
   readonly livePhase?: string;
   readonly doneCandidate?: DoneCandidate;
   readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenThread?: (sessionId: string) => void;
   readonly onShipArchive?: (id: string) => void;
   readonly onArchiveTree?: (id: string) => void;
   readonly onDismissDone?: (id: string) => void;
@@ -127,19 +136,101 @@ export function GraphCardStatus(props: GraphCardStatusProps): JSX.Element {
     'thought',
     'latestJob',
     'buildSummary',
+    'threadSummary',
     'livePhase',
     'doneCandidate',
     'onOpenJob',
+    'onOpenThread',
     'onShipArchive',
     'onArchiveTree',
     'onDismissDone',
   ]);
 
+  const threadState = (): ReturnType<typeof threadDisplayState> | null => {
+    const summary = local.threadSummary;
+    if (summary === undefined) {
+      return null;
+    }
+    const state = threadDisplayState(summary);
+    return state === 'idle' ? null : state;
+  };
+
+  const threadTone = (): Tone => {
+    const state = threadState();
+    if (state === 'building') {
+      return 'accent';
+    }
+    if (state === 'needs-input') {
+      return 'warning';
+    }
+    if (state === 'failed') {
+      return 'danger';
+    }
+    return 'success';
+  };
+
+  const threadLabel = (): string => {
+    const summary = local.threadSummary;
+    const state = threadState();
+    if (summary === undefined || state === null) {
+      return '';
+    }
+    return threadDisplayLabel(state, summary.threadKind);
+  };
+
+  const threadDiffLabel = (): string | null => {
+    const diff = local.threadSummary?.diff;
+    if (diff === undefined || diff === null) {
+      return null;
+    }
+    const total = diff.additions + diff.deletions;
+    if (total <= 0 && !diff.dirty) {
+      return null;
+    }
+    return `+${String(diff.additions)} -${String(diff.deletions)}`;
+  };
+
   return (
     <>
+      <Show when={threadState() !== null && local.threadSummary !== undefined}>
+        <FastTip
+          label={`Open ${local.threadSummary?.threadKind ?? 'build'} chat`}
+          triggerClass="w-full"
+        >
+          <RowButton
+            data-no-drag="true"
+            aria-label={`Open build chat: ${threadLabel()}`}
+            onClick={(event: MouseEvent) => {
+              event.stopPropagation();
+              const sid = local.threadSummary?.sessionId;
+              if (sid !== undefined && sid !== '') {
+                local.onOpenThread?.(sid);
+              }
+            }}
+            class={cn(
+              'tnum gap-1.5 border px-2 py-1 text-meta hover:border-accent',
+              toneChipClass(threadTone()),
+            )}
+          >
+            <StatusDot
+              tone={threadTone()}
+              pulse={threadState() === 'building' || threadState() === 'needs-input'}
+            />
+            <span class="font-medium text-fg">{threadLabel()}</span>
+            <Show when={threadDiffLabel() !== null}>
+              <span class="shrink-0 font-mono text-muted">{threadDiffLabel()}</span>
+            </Show>
+            <Show when={(local.threadSummary?.worktreeBranch ?? '') !== ''}>
+              <span class="min-w-0 flex-1 truncate font-mono opacity-80">
+                · {local.threadSummary?.worktreeBranch}
+              </span>
+            </Show>
+          </RowButton>
+        </FastTip>
+      </Show>
       <Show when={local.latestJob}>
         {(job) => (
-          <FastTip label={`Open ${job().kind} job ${job().id} in Tracker`} triggerClass="w-full">
+          <FastTip label={`Open ${job().kind} job ${job().id}`} triggerClass="w-full">
             <RowButton
               data-no-drag="true"
               onClick={(event: MouseEvent) => {

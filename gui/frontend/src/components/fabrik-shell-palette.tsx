@@ -16,6 +16,8 @@ import { requestNewHomeChat } from '../lib/home-chat-intent';
 import { repoPathKey, toRecentRepo } from '../lib/repo';
 import { resolvedTheme } from '../lib/theme';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
+import { Capability } from '../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../features/environments/use-remote-permissions';
 
 export interface FabrikShellOverlaysProps {
   readonly state: AppState;
@@ -55,6 +57,10 @@ export interface FabrikShellOverlaysProps {
 export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
   const workbenchStore = useWorkbenchStore();
   const appUpdatesStore = useAppUpdatesStore();
+  const perms = useRemotePermissions();
+  // Passing undefined hides a palette action, so a restricted remote never offers (or fires) a
+  // terminal command, and its shell list stays empty instead of asking the engine.
+  const canTerminal = (): boolean => perms.can(Capability.CapTerminal);
   const paletteProjects = createMemo(() => {
     const openKeys = new Set(props.state.openTabs.map(repoPathKey));
     return [
@@ -197,60 +203,84 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           onReviewDiff={() => {
             props.onOpenReviewDiff();
           }}
-          onToggleTerminal={() => {
-            void props.terminalStore.toggleDock(props.state.currentRepo);
-          }}
-          onNewTerminalTab={() => {
-            const repo = props.state.currentRepo;
-            if (repo !== null && repo !== '') {
-              void props.terminalStore
-                .openDock(repo)
-                .then(() => props.terminalStore.createTab(repo));
-            } else {
-              void props.terminalStore.openDock(null);
-            }
-          }}
-          onSplitTerminal={() => {
-            const repo = props.state.currentRepo;
-            if (repo === null || repo === '') {
-              return;
-            }
-            const active = props.terminalStore.activeTabForRepo(repo);
-            if (active !== null) {
-              void props.terminalStore
-                .openDock(repo)
-                .then(() => props.terminalStore.splitTab(repo, active.id, 'horizontal'));
-            } else {
-              void props.terminalStore.openDock(repo);
-            }
-          }}
-          onSplitTerminalDown={() => {
-            const repo = props.state.currentRepo;
-            if (repo === null || repo === '') {
-              return;
-            }
-            const active = props.terminalStore.activeTabForRepo(repo);
-            if (active !== null) {
-              void props.terminalStore
-                .openDock(repo)
-                .then(() => props.terminalStore.splitTab(repo, active.id, 'vertical'));
-            } else {
-              void props.terminalStore.openDock(repo);
-            }
-          }}
-          onCloseTerminalPane={() => {
-            const repo = props.state.currentRepo;
-            if (repo === null || repo === '') {
-              return;
-            }
-            const active = props.terminalStore.activeTabForRepo(repo);
-            if (active !== null) {
-              void props.terminalStore.closePane(repo, active.id, active.focusedSessionId);
-            }
-          }}
-          onMaximizeTerminal={() => {
-            props.terminalStore.toggleMaximize();
-          }}
+          onToggleTerminal={
+            canTerminal()
+              ? () => {
+                  void props.terminalStore.toggleDock(props.state.currentRepo);
+                }
+              : undefined
+          }
+          onNewTerminalTab={
+            canTerminal()
+              ? () => {
+                  const repo = props.state.currentRepo;
+                  if (repo !== null && repo !== '') {
+                    void props.terminalStore
+                      .openDock(repo)
+                      .then(() => props.terminalStore.createTab(repo));
+                  } else {
+                    void props.terminalStore.openDock(null);
+                  }
+                }
+              : undefined
+          }
+          onSplitTerminal={
+            canTerminal()
+              ? () => {
+                  const repo = props.state.currentRepo;
+                  if (repo === null || repo === '') {
+                    return;
+                  }
+                  const active = props.terminalStore.activeTabForRepo(repo);
+                  if (active !== null) {
+                    void props.terminalStore
+                      .openDock(repo)
+                      .then(() => props.terminalStore.splitTab(repo, active.id, 'horizontal'));
+                  } else {
+                    void props.terminalStore.openDock(repo);
+                  }
+                }
+              : undefined
+          }
+          onSplitTerminalDown={
+            canTerminal()
+              ? () => {
+                  const repo = props.state.currentRepo;
+                  if (repo === null || repo === '') {
+                    return;
+                  }
+                  const active = props.terminalStore.activeTabForRepo(repo);
+                  if (active !== null) {
+                    void props.terminalStore
+                      .openDock(repo)
+                      .then(() => props.terminalStore.splitTab(repo, active.id, 'vertical'));
+                  } else {
+                    void props.terminalStore.openDock(repo);
+                  }
+                }
+              : undefined
+          }
+          onCloseTerminalPane={
+            canTerminal()
+              ? () => {
+                  const repo = props.state.currentRepo;
+                  if (repo === null || repo === '') {
+                    return;
+                  }
+                  const active = props.terminalStore.activeTabForRepo(repo);
+                  if (active !== null) {
+                    void props.terminalStore.closePane(repo, active.id, active.focusedSessionId);
+                  }
+                }
+              : undefined
+          }
+          onMaximizeTerminal={
+            canTerminal()
+              ? () => {
+                  props.terminalStore.toggleMaximize();
+                }
+              : undefined
+          }
           onToggleRightSidebar={
             getWorkbenchScreenPolicy(props.state.screen).enabled
               ? () => {
@@ -266,19 +296,24 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
               : undefined
           }
           rightWorkbenchTabs={getWorkbenchScreenPolicy(props.state.screen).allowedTabs}
-          shells={props.terminalStore.shells()}
-          onOpenShell={(shell) => {
-            const repo = props.state.currentRepo;
-            if (repo !== null && repo !== '') {
-              void props.terminalStore
-                .openDock(repo)
-                .then(() =>
-                  props.terminalStore.createTab(repo, { shellId: shell.id, title: shell.label }),
-                );
-            } else {
-              void props.terminalStore.openDock(null);
-            }
-          }}
+          shells={canTerminal() ? props.terminalStore.shells() : []}
+          onOpenShell={
+            canTerminal()
+              ? (shell) => {
+                  const repo = props.state.currentRepo;
+                  if (repo !== null && repo !== '') {
+                    void props.terminalStore.openDock(repo).then(() =>
+                      props.terminalStore.createTab(repo, {
+                        shellId: shell.id,
+                        title: shell.label,
+                      }),
+                    );
+                  } else {
+                    void props.terminalStore.openDock(null);
+                  }
+                }
+              : undefined
+          }
           onOpenAbout={() => {
             props.actions.openSettings('about');
           }}

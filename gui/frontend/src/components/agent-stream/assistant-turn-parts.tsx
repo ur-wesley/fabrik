@@ -12,6 +12,7 @@ import { StreamStepGroupView } from './stream-step-group';
 import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
 import { TurnArtifactsCard } from './turn-artifacts-card';
 import { TurnChangesCard } from './turn-changes-card';
+import { api } from '../../lib/api';
 import type { TurnActions } from './turn-actions';
 import { AssistantTurnWorkFold } from './assistant-turn-work-fold';
 
@@ -220,7 +221,7 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
   return (
     <div
       class={cn(
-        'flex min-w-0 flex-col',
+        'flex min-w-0 select-text flex-col',
         props.containInParentScroll === true ? 'gap-1.5' : 'gap-2.5',
       )}
     >
@@ -321,6 +322,7 @@ interface TurnCardTarget {
 export interface AssistantTurnPartsProps {
   readonly turn: AssistantTurn;
   readonly sessionId?: string;
+  readonly boardId?: string | null;
   readonly provider?: string;
   readonly streaming?: boolean;
   readonly appliedPatchIds?: ReadonlySet<string>;
@@ -331,6 +333,69 @@ export interface AssistantTurnPartsProps {
   readonly onRefinePatch?: (prompt: string) => void;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onReviewTurn?: (userMessageId: string) => void;
+  readonly onVerifyTurn?: (userMessageId: string) => void;
+}
+
+function pinTitleFor(body: string): string {
+  const first =
+    body
+      .split('\n')
+      .find((line) => line.trim() !== '')
+      ?.trim() ?? 'Pinned from chat';
+  const clean = first.replace(/^#+\s*/u, '');
+  return clean.slice(0, 80) || 'Pinned from chat';
+}
+
+export function PinToCanvasButton(props: {
+  readonly boardId: string;
+  readonly turn: AssistantTurn;
+}): JSX.Element {
+  const [busy, setBusy] = createSignal(false);
+  const excerpt = (): string => {
+    for (const part of props.turn.parts) {
+      if (!isStepGroup(part) && part.kind === 'text' && (part.body ?? '').trim() !== '') {
+        return (part.body ?? '').trim().slice(0, 2000);
+      }
+    }
+    return '';
+  };
+  const handlePin = (): void => {
+    const body = excerpt();
+    if (body === '' || busy()) return;
+    setBusy(true);
+    void api
+      .canvasCreateThought(props.boardId, {
+        BranchID: '',
+        Kind: 'idea',
+        Title: pinTitleFor(body),
+        Body: body,
+        FileRefsJSON: '[]',
+        MetaJSON: '{}',
+      })
+      .then((res) => {
+        setBusy(false);
+        if (res.isOk()) {
+          toast.success('Pinned to Canvas');
+        } else {
+          toast.error(`Pin failed: ${res.error.message}`);
+        }
+      });
+  };
+  return (
+    <FastTip label="Pin this response to the Canvas board">
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Pin to Canvas"
+        disabled={busy()}
+        onClick={handlePin}
+        class="h-auto gap-1 px-1.5 py-0.5 text-code text-muted"
+      >
+        <span class="i-mdi-pin-outline size-3.5" aria-hidden="true" />
+        <span>Pin to Canvas</span>
+      </Button>
+    </FastTip>
+  );
 }
 
 export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element {
@@ -357,7 +422,7 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
     onWidgetChatAction: props.onWidgetChatAction,
   });
 
-  // A finished turn shows what its checkpoint changed, as long as that is still on disk.
+  /** A finished turn shows what its checkpoint changed, as long as that is still on disk. */
   const changesCard = (): TurnCardTarget | undefined => {
     const sessionId = props.sessionId;
     const userMessageId = props.turn.userMessageId;
@@ -416,8 +481,18 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
             sessionId={card().sessionId}
             userMessageId={card().userMessageId}
             onReview={(userMessageId) => props.onReviewTurn?.(userMessageId)}
+            onVerify={
+              props.onVerifyTurn !== undefined
+                ? (userMessageId) => props.onVerifyTurn?.(userMessageId)
+                : undefined
+            }
           />
         )}
+      </Show>
+      <Show when={(props.boardId ?? '') !== '' && !props.turn.isLive}>
+        <div class="mt-1 flex items-center gap-1.5">
+          <PinToCanvasButton boardId={props.boardId ?? ''} turn={props.turn} />
+        </div>
       </Show>
     </>
   );

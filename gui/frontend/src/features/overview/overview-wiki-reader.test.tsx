@@ -1726,7 +1726,7 @@ describe('OverviewWikiReader Ask tab and collapsible sidebars', () => {
 });
 
 describe('OverviewWikiReader layout', () => {
-  it('scopes the article to wiki-article at ~75ch and mutes Sources: paragraphs', async () => {
+  it('scopes the article to wiki-article at full container width and mutes Sources: paragraphs', async () => {
     const readSpy = spyWikiRead(() => ({
       body: '## Part\n\nPlain text.\n\nSources: [a](cli/a.go#L1)\n',
     }));
@@ -1745,7 +1745,9 @@ describe('OverviewWikiReader layout', () => {
       await flushUi();
       const article = host.querySelector('.wiki-article');
       expect(article).not.toBeNull();
-      expect(article?.className).toContain('max-w-[75ch]');
+      expect(article?.className).toContain('w-full');
+      expect(article?.className).not.toContain('max-w-[75ch]');
+      expect(article?.parentElement?.className).toContain('max-w-6xl');
       const paras = Array.from(article?.querySelectorAll('p') ?? []);
       const sources = paras.find((p) => (p.textContent ?? '').startsWith('Sources:'));
       expect(sources?.classList.contains('wiki-sources')).toBe(true);

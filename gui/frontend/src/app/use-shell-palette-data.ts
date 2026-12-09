@@ -3,14 +3,10 @@ import type { AppState } from '../context/app-context';
 import { isSessionWorking } from '../features/chats/chat-activity';
 import { isClosedIssueStatus } from '../features/tasks/task-model';
 import { useAppUpdatesStore } from '../stores/app-updates-store';
-import {
-  computeQueueProgress,
-  formatElapsedFromStart,
-  resolveQueueJobTitle,
-  shortModelLabel,
-} from '../features/tracker/queue-progress';
+import { formatElapsedFromStart, shortModelLabel } from '../lib/format-metrics';
 import type { HeaderBarBadges } from '../features/workspace/header-bar';
 import { api } from '../lib/api';
+import { fetchCanvasModels } from '../lib/queries';
 import { useChatActivityStore } from '../stores/chat-activity-store';
 import { useFlowStore } from '../stores/flow-store';
 import type { createGraphStore } from '../stores/graph-store';
@@ -30,6 +26,27 @@ export interface UseShellPaletteDataOptions {
   readonly graphStore: ReturnType<typeof createGraphStore>;
   readonly queueStore: QueueStore;
 }
+
+function resolveActiveJobTitle(job: { readonly id: string; readonly title: string }): string {
+  const stored = (job.title ?? '').trim();
+  return stored !== '' ? stored : `Build · ${job.id}`;
+}
+
+function sequentialProgress(jobs: readonly { readonly status: string }[]): {
+  readonly total: number;
+  readonly completed: number;
+} {
+  const total = jobs.length;
+  let completed = 0;
+  for (const job of jobs) {
+    if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
+      completed += 1;
+    }
+  }
+  return { total, completed };
+}
+
+let paletteModelsSeq = 0;
 
 export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const {
@@ -51,6 +68,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const [paletteBoards, setPaletteBoards] = createSignal<readonly CanvasBoard[]>([]);
   const [paletteModels, setPaletteModels] = createSignal<readonly CanvasModel[]>([]);
   const [footerNowMs, setFooterNowMs] = createSignal(Date.now());
+  let lastPaletteModelsProvider = '';
 
   createEffect(() => {
     if (!state.commandPaletteOpen) {
@@ -74,11 +92,18 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
       });
     }
     if (prov !== '') {
-      void api.canvasListModels(prov).then((res) => {
-        if (res.isOk()) {
-          setPaletteModels(res.value);
-        }
-      });
+      if (prov !== lastPaletteModelsProvider) {
+        lastPaletteModelsProvider = prov;
+        setPaletteModels([]);
+      }
+      const seq = (paletteModelsSeq += 1);
+      void fetchCanvasModels(prov)
+        .then((models) => {
+          if (seq === paletteModelsSeq && activeProvider() === prov) {
+            setPaletteModels(models);
+          }
+        })
+        .catch(() => undefined);
     }
   });
 
@@ -150,10 +175,6 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
 
   const dropCount = (): number => scopedDropItems().filter((it) => it.status === 'unsorted').length;
 
-  const trackerCount = (): number =>
-    queueStore.state.jobs().filter((job) => job.status === 'running' || job.status === 'queued')
-      .length;
-
   const pendingOutcomes = (): number =>
     graphStore.state.outcomes().filter((o) => o.status === 'pending').length;
 
@@ -167,7 +188,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const badges = (): HeaderBarBadges => ({
     drop: dropCount(),
     flows: activeFlowCount(),
-    tracker: trackerCount(),
+    chats: chatActivityStore.activeChatsByRepo()[state.currentRepo ?? ''] ?? 0,
     next: pendingOutcomes(),
     tasks: tasksCount(),
     settings: appUpdatesStore.totalUpdateCount(),
@@ -179,7 +200,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
       const seq = queueStore.state.runningSequential()[0];
       const lead = seq ?? running[0];
       if (lead !== undefined) {
-        return `${resolveQueueJobTitle(lead)} (+${running.length - 1} active)`;
+        return `${resolveActiveJobTitle(lead)} (+${running.length - 1} active)`;
       }
     }
     const job = activeJob();
@@ -187,7 +208,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
       return null;
     }
     const modelSuffix = job.model !== '' ? ` · ${shortModelLabel(job.model)}` : '';
-    return `${resolveQueueJobTitle(job)}${modelSuffix}`;
+    return `${resolveActiveJobTitle(job)}${modelSuffix}`;
   };
 
   const activeJobElapsed = (): string | null => {
@@ -195,7 +216,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
     if (job === null) {
       return null;
     }
-    const progress = computeQueueProgress(queueStore.state.sequential());
+    const progress = sequentialProgress(queueStore.state.sequential());
     const countSuffix = progress.total > 0 ? ` (${progress.completed}/${progress.total})` : '';
     if (job.status === 'running') {
       const elapsed = formatElapsedFromStart(job.started_at, footerNowMs());

@@ -16,9 +16,9 @@ export interface ChatContextCollapsedActionsProps {
 
 const SEPARATOR_CLASS = 'mx-auto my-0.5 h-px w-5 shrink-0 bg-line';
 
-/** Live work (builds, terminal) earns the success wash; static counts stay muted. */
+/** Live work (terminal) earns the success wash; static counts stay muted. */
 function isLiveBadge(tab: ContextTab): boolean {
-  return tab === 'builds' || tab === 'terminal';
+  return tab === 'terminal';
 }
 
 /** Group seams double as visual separators between the workbench and thread clusters. */

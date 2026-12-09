@@ -14,6 +14,7 @@ import {
   type CanvasSidePanelTabId,
 } from './canvas-chat-tabs';
 import type { WorldPos } from './node-geometry-store';
+import type { ThoughtThreadSummary } from './graph-build-links';
 
 // Every overlay here is heavy and closed most of the time: `ghostty-web` and the chat pane
 // ride with CanvasSidePanel, `@pierre/diffs` with the diff panel, `@tanstack/solid-form`
@@ -42,6 +43,7 @@ export interface GraphSideOverlaysProps {
   readonly thoughtsById: ReadonlyMap<string, CanvasThought>;
   readonly edges: readonly CanvasEdge[];
   readonly sessions: readonly CanvasACPSession[];
+  readonly threadSummaries?: ReadonlyMap<string, ThoughtThreadSummary>;
   readonly selectedJobs: readonly CanvasQueueJob[];
   readonly chatTabs: readonly CanvasChatTab[];
   readonly activeTabId: CanvasSidePanelTabId;
@@ -95,6 +97,7 @@ export interface GraphSideOverlaysProps {
     },
   ) => void;
   readonly onOpenJob: (jobId: string) => void;
+  readonly onOpenThreadSession?: (sessionId: string) => void;
   readonly onOpenIssue: (issueId: string) => void;
   readonly onOpenGantt: (thoughtId: string) => void;
   readonly onDeleteThought: (id: string) => void;
@@ -130,6 +133,11 @@ export function GraphSideOverlays(props: GraphSideOverlaysProps): JSX.Element {
             thoughtsById={props.thoughtsById}
             edges={props.edges}
             sessions={props.sessions}
+            threadSummary={
+              props.selectedThought !== null
+                ? props.threadSummaries?.get(props.selectedThought.id)
+                : undefined
+            }
             selectedJobs={props.selectedJobs}
             chatTabs={props.chatTabs}
             activeTabId={props.activeTabId}
@@ -176,6 +184,7 @@ export function GraphSideOverlays(props: GraphSideOverlaysProps): JSX.Element {
             onToggleFold={props.onToggleFold}
             onArchive={props.onArchive}
             onOpenJob={props.onOpenJob}
+            onOpenThreadSession={props.onOpenThreadSession}
             onOpenIssue={props.onOpenIssue}
             onOpenGantt={props.onOpenGantt}
             onDeleteThought={props.onDeleteThought}

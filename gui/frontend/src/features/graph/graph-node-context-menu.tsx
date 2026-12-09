@@ -99,8 +99,10 @@ function isEditNodeItem(key: string): boolean {
  * strip (`GraphCardActions`) and the inspector gates (`isFormableToFeature`,
  * `isSplittableKind`, `isTaskKind`): `note`/`idea`/`root`/`discuss` show Form
  * Feature, `feature`/`spec`/`root`/`idea` show Split, `discuss`/`thread` show
- * Roll up, task kinds gate Materialize/Build on issue state, and Gantt needs a
- * feature-like kind, children, or jobs. A missing callback omits its item.
+ * Roll up, task kinds gate Materialize on issue state, and Gantt needs a
+ * feature-like kind, children, or jobs. Build is available on every actionable
+ * card kind (`idea`, `feature`, `spec`, `task`, `todo-draft`, `note`, `root`,
+ * `build`) and spawns a new Build chat. A missing callback omits its item.
  */
 export function getGraphNodeMenuItems(
   kind: string,
@@ -170,8 +172,14 @@ export function getGraphNodeMenuItems(
     });
   }
   if (
-    (isTaskKind(normalized) || normalized === 'spec') &&
-    (hasIssue || normalized === 'spec') &&
+    (normalized === 'idea' ||
+      normalized === 'feature' ||
+      normalized === 'spec' ||
+      normalized === 'task' ||
+      normalized === 'todo-draft' ||
+      normalized === 'note' ||
+      normalized === 'root' ||
+      normalized === 'build') &&
     callbacks.onBuild !== undefined
   ) {
     items.push({

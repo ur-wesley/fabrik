@@ -34,7 +34,7 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
       source: 'queue',
       title: 'Build finished',
       repoPath: 'C:\\Arbeit\\alpha',
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'j-1',
     });
     await waitUntil(() => {
@@ -82,7 +82,7 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
       source: 'queue',
       title: 'Job done',
       repoPath: 'C:\\Arbeit\\alpha',
-      screen: 'tracker',
+      screen: 'chats',
       jobId: 'j-2',
     });
     store.record({
@@ -147,7 +147,7 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
       'inputRequired',
     );
     expect(
-      selectScreenAttentionForRepo(store.items(), 'tracker', 'C:\\Arbeit\\alpha').kind,
+      selectScreenAttentionForRepo(store.items(), 'flows', 'C:\\Arbeit\\alpha').kind,
     ).toBeNull();
     // Terminal alerts have screen: 'tasks' as fallback but must NOT badge the Tasks nav tab.
     expect(

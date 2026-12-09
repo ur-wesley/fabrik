@@ -234,6 +234,12 @@
   }
 }
 
+/* In-app Reduce Motion: mirrors the OS preference above. */
+:root[data-reduce-motion='reduce'] {
+  --duration-fast: 0ms;
+  --duration-base: 0ms;
+}
+
 /* State-change recipes for Kobalte parts. Enter uses --duration-base, exit --duration-fast.
    Kobalte keeps a closing node mounted until `animationend`, so exits must be keyframe
    animations (a CSS transition would be cut off by the unmount). Under reduced motion the
@@ -303,6 +309,11 @@
       animation: none;
     }
   }
+
+  :root[data-reduce-motion='reduce'] &[data-expanded],
+  :root[data-reduce-motion='reduce'] &[data-closed] {
+    animation: none;
+  }
 }
 
 /* Opacity-only enter/exit: tooltips and dialog scrims. */
@@ -321,6 +332,11 @@
       animation: none;
     }
   }
+
+  :root[data-reduce-motion='reduce'] &[data-expanded],
+  :root[data-reduce-motion='reduce'] &[data-closed] {
+    animation: none;
+  }
 }
 
 /* Tab panel fade-in on selection. Entry only: the outgoing panel unmounts immediately. */
@@ -333,6 +349,10 @@
     &[data-selected] {
       animation: none;
     }
+  }
+
+  :root[data-reduce-motion='reduce'] &[data-selected] {
+    animation: none;
   }
 }
 
@@ -353,6 +373,11 @@
     &[data-closed] {
       animation: none;
     }
+  }
+
+  :root[data-reduce-motion='reduce'] &[data-expanded],
+  :root[data-reduce-motion='reduce'] &[data-closed] {
+    animation: none;
   }
 }
 
@@ -479,14 +504,14 @@
      builds, where Wails skips this hook). */
   --default-contextmenu: hide;
   --theme-scrim: rgb(0 0 0 / 0.5);
-  --theme-accent: oklch(0.606 0.185 257.7);
-  --theme-accent-solid: oklch(0.606 0.185 257.7);
-  --theme-accent-hover: oklch(0.547 0.185 257.7);
-  --theme-accent-active: oklch(0.499 0.182 257.7);
-  --theme-accent-subtle: oklch(0.879 0.058 257.7);
-  --theme-accent-muted: oklch(0.822 0.089 257.7);
-  --theme-accent-border: oklch(0.749 0.129 257.7);
-  --theme-accent-ink: oklch(0.349 0.127 257.7);
+  --theme-accent: oklch(0.606 0.185 var(--accent-hue, 257.7));
+  --theme-accent-solid: oklch(0.606 0.185 var(--accent-hue, 257.7));
+  --theme-accent-hover: oklch(0.547 0.185 var(--accent-hue, 257.7));
+  --theme-accent-active: oklch(0.499 0.182 var(--accent-hue, 257.7));
+  --theme-accent-subtle: oklch(0.879 0.058 var(--accent-hue, 257.7));
+  --theme-accent-muted: oklch(0.822 0.089 var(--accent-hue, 257.7));
+  --theme-accent-border: oklch(0.749 0.129 var(--accent-hue, 257.7));
+  --theme-accent-ink: oklch(0.349 0.127 var(--accent-hue, 257.7));
   --theme-on-accent: oklch(1 0 0);
   --theme-text-primary: oklch(0.232 0.004 286.1);
   --theme-text-secondary: oklch(0.515 0.009 286.1);
@@ -520,8 +545,8 @@
   --fabrik-field-line: color-mix(in oklch, var(--theme-text-primary) 13%, transparent);
   --fabrik-pop-bg: oklch(0.99 0 0);
   --fabrik-segment-active: var(--fabrik-pop-bg);
-  --fabrik-btn-primary-bg: oklch(0.55 0.19 257.7);
-  --fabrik-btn-primary-hover: oklch(0.49 0.19 257.7);
+  --fabrik-btn-primary-bg: oklch(0.55 0.19 var(--accent-hue, 257.7));
+  --fabrik-btn-primary-hover: oklch(0.49 0.19 var(--accent-hue, 257.7));
   --fabrik-btn-primary-fg: oklch(1 0 0);
   --theme-success: oklch(0.627 0.194 149.2);
   --theme-success-bg: oklch(0.92 0.045 149.2);
@@ -547,6 +572,8 @@
   --glass-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.22), 0 6px 16px -4px rgb(0 0 0 / 0.12);
   --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.32), 0 10px 24px -6px rgb(0 0 0 / 0.16);
   --glass-blur: blur(8px) saturate(2.1) contrast(1.06);
+  --dither-blend: multiply;
+  --dither-max-opacity: 0.18;
 }
 
 /* Explicit light/dark pick: data-theme on <html> (set by lib/theme.ts). Without it, the OS decides.
@@ -559,14 +586,14 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --theme-scrim: rgb(0 0 0 / 0.65);
-    --theme-accent: oklch(0.772 0.117 255.5);
-    --theme-accent-solid: oklch(0.772 0.117 255.5);
-    --theme-accent-hover: oklch(0.816 0.092 255.5);
-    --theme-accent-active: oklch(0.847 0.077 255.5);
-    --theme-accent-subtle: oklch(0.457 0.113 255.5);
-    --theme-accent-muted: oklch(0.541 0.113 255.5);
-    --theme-accent-border: oklch(0.636 0.155 255.5);
-    --theme-accent-ink: oklch(0.927 0.034 255.5);
+    --theme-accent: oklch(0.772 0.117 var(--accent-hue, 255.5));
+    --theme-accent-solid: oklch(0.772 0.117 var(--accent-hue, 255.5));
+    --theme-accent-hover: oklch(0.816 0.092 var(--accent-hue, 255.5));
+    --theme-accent-active: oklch(0.847 0.077 var(--accent-hue, 255.5));
+    --theme-accent-subtle: oklch(0.457 0.113 var(--accent-hue, 255.5));
+    --theme-accent-muted: oklch(0.541 0.113 var(--accent-hue, 255.5));
+    --theme-accent-border: oklch(0.636 0.155 var(--accent-hue, 255.5));
+    --theme-accent-ink: oklch(0.927 0.034 var(--accent-hue, 255.5));
     --theme-on-accent: oklch(0 0 0);
     --theme-text-primary: oklch(0.971 0.003 286.4);
     --theme-text-secondary: oklch(0.759 0.013 283.3);
@@ -605,8 +632,8 @@
     --fabrik-field-line: color-mix(in oklch, var(--theme-text-primary) 14%, transparent);
     --fabrik-pop-bg: oklch(0.28 0.01 270);
     --fabrik-segment-active: oklch(0.4 0.012 270);
-    --fabrik-btn-primary-bg: oklch(0.57 0.185 257.7);
-    --fabrik-btn-primary-hover: oklch(0.62 0.185 257.7);
+    --fabrik-btn-primary-bg: oklch(0.57 0.185 var(--accent-hue, 257.7));
+    --fabrik-btn-primary-hover: oklch(0.62 0.185 var(--accent-hue, 257.7));
     --fabrik-btn-primary-fg: oklch(1 0 0);
     --theme-success: oklch(0.765 0.177 149.2);
     --theme-success-bg: oklch(0.35 0.09 149.2 / 0.35);
@@ -632,20 +659,22 @@
     --glass-shadow: 0 20px 44px -10px rgb(0 0 0 / 0.58), 0 6px 16px -4px rgb(0 0 0 / 0.38);
     --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.72), 0 10px 24px -6px rgb(0 0 0 / 0.46);
     --glass-blur: blur(12px) saturate(1.8);
+    --dither-blend: soft-light;
+    --dither-max-opacity: 0.28;
   }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
   --theme-scrim: rgb(0 0 0 / 0.65);
-  --theme-accent: oklch(0.772 0.117 255.5);
-  --theme-accent-solid: oklch(0.772 0.117 255.5);
-  --theme-accent-hover: oklch(0.816 0.092 255.5);
-  --theme-accent-active: oklch(0.847 0.077 255.5);
-  --theme-accent-subtle: oklch(0.457 0.113 255.5);
-  --theme-accent-muted: oklch(0.541 0.113 255.5);
-  --theme-accent-border: oklch(0.636 0.155 255.5);
-  --theme-accent-ink: oklch(0.927 0.034 255.5);
+  --theme-accent: oklch(0.772 0.117 var(--accent-hue, 255.5));
+  --theme-accent-solid: oklch(0.772 0.117 var(--accent-hue, 255.5));
+  --theme-accent-hover: oklch(0.816 0.092 var(--accent-hue, 255.5));
+  --theme-accent-active: oklch(0.847 0.077 var(--accent-hue, 255.5));
+  --theme-accent-subtle: oklch(0.457 0.113 var(--accent-hue, 255.5));
+  --theme-accent-muted: oklch(0.541 0.113 var(--accent-hue, 255.5));
+  --theme-accent-border: oklch(0.636 0.155 var(--accent-hue, 255.5));
+  --theme-accent-ink: oklch(0.927 0.034 var(--accent-hue, 255.5));
   --theme-on-accent: oklch(0 0 0);
   --theme-text-primary: oklch(0.971 0.003 286.4);
   --theme-text-secondary: oklch(0.759 0.013 283.3);
@@ -684,8 +713,8 @@
   --fabrik-field-line: color-mix(in oklch, var(--theme-text-primary) 14%, transparent);
   --fabrik-pop-bg: oklch(0.28 0.01 270);
   --fabrik-segment-active: oklch(0.4 0.012 270);
-  --fabrik-btn-primary-bg: oklch(0.57 0.185 257.7);
-  --fabrik-btn-primary-hover: oklch(0.62 0.185 257.7);
+  --fabrik-btn-primary-bg: oklch(0.57 0.185 var(--accent-hue, 257.7));
+  --fabrik-btn-primary-hover: oklch(0.62 0.185 var(--accent-hue, 257.7));
   --fabrik-btn-primary-fg: oklch(1 0 0);
   --theme-success: oklch(0.765 0.177 149.2);
   --theme-success-bg: oklch(0.35 0.09 149.2 / 0.35);
@@ -711,6 +740,200 @@
   --glass-shadow: 0 20px 44px -10px rgb(0 0 0 / 0.58), 0 6px 16px -4px rgb(0 0 0 / 0.38);
   --glass-dialog-shadow: 0 28px 64px -12px rgb(0 0 0 / 0.72), 0 10px 24px -6px rgb(0 0 0 / 0.46);
   --glass-blur: blur(12px) saturate(1.8);
+  --dither-blend: soft-light;
+  --dither-max-opacity: 0.28;
+}
+
+/* ── Appearance presets (lib/appearance.ts) ────────────────────────────────
+   data-accent / data-dither / data-reduce-transparency / data-reduce-motion /
+   data-ligatures / data-density on <html>. Tokens only; no component styles. */
+
+/* Accent hue parameterizes every --theme-accent* and primary-button OKLCH chroma.
+   Defaults live in the theme blocks above (257.7 light, 255.5 dark). */
+:root[data-accent='indigo'] {
+  --accent-hue: 282;
+}
+
+:root[data-accent='emerald'] {
+  --accent-hue: 156;
+}
+
+:root[data-accent='amber'] {
+  --accent-hue: 68;
+  --fabrik-btn-primary-bg: oklch(0.54 0.16 68);
+  --fabrik-btn-primary-hover: oklch(0.48 0.16 68);
+}
+
+:root[data-accent='rose'] {
+  --accent-hue: 12;
+}
+
+/* Amber needs a lighter fill and dark ink on dark chrome to stay readable. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-accent='amber'] {
+    --fabrik-btn-primary-bg: oklch(0.76 0.15 68);
+    --fabrik-btn-primary-hover: oklch(0.81 0.13 68);
+    --fabrik-btn-primary-fg: oklch(0 0 0);
+  }
+}
+
+:root[data-theme='dark'][data-accent='amber'] {
+  --fabrik-btn-primary-bg: oklch(0.76 0.15 68);
+  --fabrik-btn-primary-hover: oklch(0.81 0.13 68);
+  --fabrik-btn-primary-fg: oklch(0 0 0);
+}
+
+/* Graphite: neutral chroma-0 accent, white ink on light, black ink on dark. */
+:root[data-accent='graphite'] {
+  --theme-accent: oklch(0.32 0 0);
+  --theme-accent-solid: oklch(0.32 0 0);
+  --theme-accent-hover: oklch(0.27 0 0);
+  --theme-accent-active: oklch(0.22 0 0);
+  --theme-accent-subtle: oklch(0.9 0 0);
+  --theme-accent-muted: oklch(0.78 0 0);
+  --theme-accent-border: oklch(0.62 0 0);
+  --theme-accent-ink: oklch(0.25 0 0);
+  --theme-on-accent: oklch(1 0 0);
+  --fabrik-btn-primary-bg: oklch(0.3 0 0);
+  --fabrik-btn-primary-hover: oklch(0.24 0 0);
+  --fabrik-btn-primary-fg: oklch(1 0 0);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-accent='graphite'] {
+    --theme-accent: oklch(0.82 0 0);
+    --theme-accent-solid: oklch(0.82 0 0);
+    --theme-accent-hover: oklch(0.87 0 0);
+    --theme-accent-active: oklch(0.9 0 0);
+    --theme-accent-subtle: oklch(0.4 0 0);
+    --theme-accent-muted: oklch(0.5 0 0);
+    --theme-accent-border: oklch(0.66 0 0);
+    --theme-accent-ink: oklch(0.95 0 0);
+    --theme-on-accent: oklch(0 0 0);
+    --fabrik-btn-primary-bg: oklch(0.86 0 0);
+    --fabrik-btn-primary-hover: oklch(0.91 0 0);
+    --fabrik-btn-primary-fg: oklch(0 0 0);
+  }
+}
+
+:root[data-theme='dark'][data-accent='graphite'] {
+  --theme-accent: oklch(0.82 0 0);
+  --theme-accent-solid: oklch(0.82 0 0);
+  --theme-accent-hover: oklch(0.87 0 0);
+  --theme-accent-active: oklch(0.9 0 0);
+  --theme-accent-subtle: oklch(0.4 0 0);
+  --theme-accent-muted: oklch(0.5 0 0);
+  --theme-accent-border: oklch(0.66 0 0);
+  --theme-accent-ink: oklch(0.95 0 0);
+  --theme-on-accent: oklch(0 0 0);
+  --fabrik-btn-primary-bg: oklch(0.86 0 0);
+  --fabrik-btn-primary-hover: oklch(0.91 0 0);
+  --fabrik-btn-primary-fg: oklch(0 0 0);
+}
+
+/* Settings swatches: one representative colour per preset (no arbitrary hex in TSX). */
+.accent-swatch-cobalt {
+  background-color: oklch(0.606 0.185 257.7);
+}
+
+.accent-swatch-indigo {
+  background-color: oklch(0.606 0.185 282);
+}
+
+.accent-swatch-emerald {
+  background-color: oklch(0.606 0.185 156);
+}
+
+.accent-swatch-amber {
+  background-color: oklch(0.72 0.16 68);
+}
+
+.accent-swatch-rose {
+  background-color: oklch(0.606 0.185 12);
+}
+
+.accent-swatch-graphite {
+  background-color: oklch(0.45 0 0);
+}
+
+/* Whole-UI dither: a fixed, non-interactive viewport veil. Modes are opt-in via
+   html[data-dither='bayer' | 'grain' | 'halftone']; --fabrik-dither-strength
+   (0..1) is set by lib/appearance.ts. */
+html[data-dither]:not([data-dither='off'])::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-repeat: repeat;
+  mix-blend-mode: var(--dither-blend, overlay);
+  opacity: calc(var(--dither-max-opacity, 0.22) * var(--fabrik-dither-strength, 0.35));
+}
+
+/* Crisp 4x4 ordered Bayer threshold matrix. */
+html[data-dither='bayer']::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'%3E%3Cg fill='%23000'%3E%3Crect width='1' height='1' x='0' y='0' fill-opacity='0'/%3E%3Crect width='1' height='1' x='1' y='0' fill-opacity='0.5'/%3E%3Crect width='1' height='1' x='2' y='0' fill-opacity='0.125'/%3E%3Crect width='1' height='1' x='3' y='0' fill-opacity='0.625'/%3E%3Crect width='1' height='1' x='0' y='1' fill-opacity='0.75'/%3E%3Crect width='1' height='1' x='1' y='1' fill-opacity='0.25'/%3E%3Crect width='1' height='1' x='2' y='1' fill-opacity='0.875'/%3E%3Crect width='1' height='1' x='3' y='1' fill-opacity='0.375'/%3E%3Crect width='1' height='1' x='0' y='2' fill-opacity='0.1875'/%3E%3Crect width='1' height='1' x='1' y='2' fill-opacity='0.6875'/%3E%3Crect width='1' height='1' x='2' y='2' fill-opacity='0.0625'/%3E%3Crect width='1' height='1' x='3' y='2' fill-opacity='0.5625'/%3E%3Crect width='1' height='1' x='0' y='3' fill-opacity='0.9375'/%3E%3Crect width='1' height='1' x='1' y='3' fill-opacity='0.4375'/%3E%3Crect width='1' height='1' x='2' y='3' fill-opacity='0.8125'/%3E%3Crect width='1' height='1' x='3' y='3' fill-opacity='0.3125'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 4px 4px;
+  image-rendering: pixelated;
+}
+
+/* Seamless monochrome film grain. */
+html[data-dither='grain']::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+/* 45-degree micro dot screen: two offset dots per 4x4 tile. */
+html[data-dither='halftone']::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'%3E%3Ccircle cx='1' cy='1' r='0.5' fill='%23000'/%3E%3Ccircle cx='3' cy='3' r='0.5' fill='%23000'/%3E%3C/svg%3E");
+  background-size: 4px 4px;
+}
+
+@media print {
+  html[data-dither]::after {
+    display: none;
+  }
+}
+
+/* Font ligatures toggle: drop the Fabrik Ligatures overlay and programming
+   ligatures, falling back to plain IBM Plex. */
+:root[data-ligatures='off'] {
+  font-variant-ligatures: none;
+  font-feature-settings:
+    'liga' 0,
+    'calt' 0;
+  --font-sans:
+    'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui,
+    sans-serif;
+  --font-prose:
+    'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui,
+    sans-serif;
+  --font-dense:
+    'IBM Plex Sans Condensed', 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, system-ui,
+    sans-serif;
+}
+
+/* UI density: compact / comfortable override the size and text tokens. */
+:root[data-density='compact'] {
+  --spacing-control-sm: 22px;
+  --spacing-control-md: 24px;
+  --spacing-control-lg: 28px;
+  --spacing-pane-header: 32px;
+  --spacing-row: 28px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+}
+
+:root[data-density='comfortable'] {
+  --spacing-control-sm: 26px;
+  --spacing-control-md: 30px;
+  --spacing-control-lg: 36px;
+  --spacing-pane-header: 40px;
+  --spacing-row: 36px;
+  --text-xs: 12.5px;
+  --text-sm: 14px;
+  --text-base: 15px;
 }
 
 /* Surface recipes: bg + border + glass edge/shadow + blur in one class.
@@ -769,9 +992,7 @@
   box-shadow: var(--cp-card-edge);
 }
 
-.chrome-header,
-.chrome-toolbar,
-.chrome-card {
+.chrome-header {
   -webkit-backdrop-filter: blur(18px) saturate(1.5);
   backdrop-filter: blur(18px) saturate(1.5);
 }
@@ -855,35 +1076,8 @@ body.fabrik-pointer-dragging * {
   background: color-mix(in oklch, var(--theme-text-secondary) 70%, transparent);
 }
 
-.chrome-toolbar {
-  background: var(--cp-toolbar-bg);
-  box-shadow: var(--cp-toolbar-rim);
-}
-
-.chrome-card {
-  background: var(--cp-card-surface);
-  border-color: var(--theme-border);
-  box-shadow: var(--cp-glass-edge);
-}
-
 .chrome-prominent {
   box-shadow: var(--cp-prominent-rim);
-}
-
-.glass-sheet {
-  background: var(--cp-glass-surface);
-  border-color: var(--theme-border);
-  box-shadow: var(--cp-glass-edge);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-.glass-dialog {
-  background: color-mix(in oklch, var(--theme-surface) 78%, transparent);
-  border-color: var(--theme-border);
-  box-shadow: var(--cp-glass-edge);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
-  backdrop-filter: blur(28px) saturate(1.5);
 }
 
 .scrim-blur {
@@ -970,15 +1164,12 @@ body.fabrik-pointer-dragging * {
 }
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  /* No blur: make every glass surface (utilities and legacy classes) opaque enough to read. */
+  /* No blur: make every glass surface opaque enough to read. */
   .surface-floating,
   .surface-dialog,
   .surface-toolbar,
   .surface-subheader,
   .surface-banner,
-  .glass-dialog,
-  .chrome-toolbar,
-  .chrome-card,
   :root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1042,6 +1233,70 @@ body.fabrik-pointer-dragging * {
     );
     --cp-subheader-surface: color-mix(in oklch, oklch(0.24 0.01 268) 92%, transparent);
   }
+}
+
+/* In-app Reduce Transparency: mirrors the @supports-not opaque fallback. */
+:root[data-reduce-transparency='true'] .surface-floating,
+:root[data-reduce-transparency='true'] .surface-dialog,
+:root[data-reduce-transparency='true'] .surface-toolbar,
+:root[data-reduce-transparency='true'] .surface-subheader,
+:root[data-reduce-transparency='true'] .surface-banner,
+:root[data-reduce-transparency='true'] .chrome-header,
+:root[data-reduce-transparency='true'] .composer-surface,
+:root[data-reduce-transparency='true'] .scrim-blur,
+:root[data-reduce-transparency='true']
+  [data-sonner-toaster]
+  [data-sonner-toast][data-styled='true'],
+:root[data-reduce-transparency='true'] [class*='backdrop-blur'] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-reduce-transparency='true'] {
+  --glass-bg: var(--fabrik-pop-bg);
+  --glass-sheen: none;
+  --glass-blur: none;
+  --cp-glass-surface: color-mix(in oklch, oklch(0.99 0 0) 92%, transparent);
+  --cp-card-surface: oklch(0.996 0 0);
+  --cp-toolbar-bg: color-mix(in oklch, oklch(0.955 0.005 270) 90%, transparent);
+  --cp-header-surface: linear-gradient(
+    180deg,
+    color-mix(in oklch, oklch(0.96 0.005 270) 94%, transparent) 0%,
+    color-mix(in oklch, oklch(0.928 0.007 270) 92%, transparent) 100%
+  );
+  --cp-subheader-surface: color-mix(in oklch, oklch(0.965 0.006 268) 92%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-reduce-transparency='true'] {
+    --glass-bg: var(--fabrik-pop-bg);
+    --glass-sheen: none;
+    --glass-blur: none;
+    --cp-glass-surface: color-mix(in oklch, oklch(0.265 0.009 272) 92%, transparent);
+    --cp-card-surface: color-mix(in oklch, oklch(0.285 0.008 272) 96%, transparent);
+    --cp-toolbar-bg: color-mix(in oklch, oklch(0.24 0.008 272) 90%, transparent);
+    --cp-header-surface: linear-gradient(
+      180deg,
+      color-mix(in oklch, oklch(0.23 0.007 275) 94%, transparent) 0%,
+      color-mix(in oklch, oklch(0.195 0.006 275) 92%, transparent) 100%
+    );
+    --cp-subheader-surface: color-mix(in oklch, oklch(0.24 0.01 268) 92%, transparent);
+  }
+}
+
+:root[data-theme='dark'][data-reduce-transparency='true'] {
+  --glass-bg: var(--fabrik-pop-bg);
+  --glass-sheen: none;
+  --glass-blur: none;
+  --cp-glass-surface: color-mix(in oklch, oklch(0.265 0.009 272) 92%, transparent);
+  --cp-card-surface: color-mix(in oklch, oklch(0.285 0.008 272) 96%, transparent);
+  --cp-toolbar-bg: color-mix(in oklch, oklch(0.24 0.008 272) 90%, transparent);
+  --cp-header-surface: linear-gradient(
+    180deg,
+    color-mix(in oklch, oklch(0.23 0.007 275) 94%, transparent) 0%,
+    color-mix(in oklch, oklch(0.195 0.006 275) 92%, transparent) 100%
+  );
+  --cp-subheader-surface: color-mix(in oklch, oklch(0.24 0.01 268) 92%, transparent);
 }
 
 @layer base {
@@ -1311,6 +1566,13 @@ body {
   .graph-edge-flow-slow {
     animation: none;
   }
+}
+
+:root[data-reduce-motion='reduce'] .stream-collapsible-content[data-expanded],
+:root[data-reduce-motion='reduce'] .stream-collapsible-content[data-closed],
+:root[data-reduce-motion='reduce'] .graph-edge-flow,
+:root[data-reduce-motion='reduce'] .graph-edge-flow-slow {
+  animation: none;
 }
 
 @keyframes graph-edge-flow {
@@ -1637,7 +1899,8 @@ body {
   box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
-/* Compact code header injected by RichMarkdown DOM enhancement. */
+/* Compact code header injected by RichMarkdown DOM enhancement. It stays out of
+   drag selections so copying a code block never picks up the language label. */
 .canvas-chat-prose .md-code-toolbar {
   display: flex;
   align-items: center;
@@ -1645,6 +1908,7 @@ body {
   margin-bottom: 0.5rem;
   padding-bottom: 0.5rem;
   border-bottom: 1px solid var(--color-line);
+  user-select: none;
 }
 
 .canvas-chat-prose .md-code-lang {
@@ -1891,6 +2155,11 @@ body {
   }
 }
 
+:root[data-reduce-motion='reduce'] .lattice-enter,
+:root[data-reduce-motion='reduce'] .lattice-pop {
+  animation: none;
+}
+
 /* Agent work indicator: one of three factory marks (conveyor, gears, press),
    picked at random per mount by <AgentWorkIndicator>. Each is an SVG on a
    24-unit viewBox, so any `size-*` utility scales the whole mark. Colors come
@@ -2088,6 +2357,32 @@ body {
   .agent-work-ram {
     transform: translateY(-5px);
   }
+}
+
+:root[data-reduce-motion='reduce'] .agent-work-rollers,
+:root[data-reduce-motion='reduce'] .agent-work-box,
+:root[data-reduce-motion='reduce'] .agent-work-gear-lg,
+:root[data-reduce-motion='reduce'] .agent-work-gear-sm,
+:root[data-reduce-motion='reduce'] .agent-work-ram,
+:root[data-reduce-motion='reduce'] .agent-work-part,
+:root[data-reduce-motion='reduce'] .agent-work-spark {
+  animation: none;
+}
+/* Static frames: parts spaced on the belt, ram raised, part solid. */
+:root[data-reduce-motion='reduce'] .agent-work-box {
+  opacity: 1;
+}
+:root[data-reduce-motion='reduce'] .agent-work-box-a {
+  transform: translateX(1px);
+}
+:root[data-reduce-motion='reduce'] .agent-work-box-b {
+  transform: translateX(9px);
+}
+:root[data-reduce-motion='reduce'] .agent-work-box-c {
+  transform: translateX(17px);
+}
+:root[data-reduce-motion='reduce'] .agent-work-ram {
+  transform: translateY(-5px);
 }
 
 /* Agent glyphs: two-tone icons for primary agents and build subagents (<AgentGlyph>). */

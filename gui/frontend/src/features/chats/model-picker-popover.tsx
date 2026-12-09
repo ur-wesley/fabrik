@@ -56,6 +56,7 @@ export interface ModelPickerPopoverProps {
   readonly thinkingOptions?: readonly SelectFieldOption[];
   readonly disabled?: boolean;
   readonly streaming?: boolean;
+  readonly loading?: boolean;
   readonly bare?: boolean;
   readonly placement?: 'top' | 'bottom' | 'auto';
   readonly shortcut?: boolean;
@@ -182,6 +183,18 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
         if (isOpen) {
           setHighlightedKey(currentRow()?.value ?? '');
         }
+      },
+      { defer: true },
+    ),
+  );
+
+  // A provider switch must not leak the previous provider's expand/highlight into cmdk.
+  createEffect(
+    on(
+      () => props.provider,
+      () => {
+        setListExpanded(false);
+        setHighlightedKey(currentRow()?.value ?? '');
       },
       { defer: true },
     ),
@@ -459,6 +472,8 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
               </Show>
               <ModelPickerList
                 query={query()}
+                loading={props.loading === true}
+                railTab={railTab()}
                 currentKey={currentRow()?.value ?? ''}
                 highlightedKey={highlightedKey()}
                 visibleItems={visibleItems()}

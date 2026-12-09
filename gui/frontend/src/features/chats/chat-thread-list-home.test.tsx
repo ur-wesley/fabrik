@@ -74,6 +74,8 @@ function listProps(
     loading: false,
     archivedCount: 0,
     activeCount: overrides.threads.length,
+    buildsCount: 0,
+    diffStatsBySessionId: {},
     viewFilter: 'active',
     onViewFilterChange: () => {},
     searchQuery: '',
@@ -204,6 +206,66 @@ describe('ChatThreadList Home section', () => {
     try {
       expect(homeSection(host)?.textContent).toContain('No Home chats yet');
       expect(host.querySelector('button[aria-label="New Home chat"]')).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  test('floats needs-input threads into the Active group and deduplicates below', () => {
+    const activeThread: ChatThreadItem = {
+      ...projectThread,
+      session: { ...projectThread.session, build_status: 'needs_input' },
+    };
+    const { host, dispose } = mount(listProps({ threads: [activeThread, projectThread] }));
+    try {
+      const active = host.querySelector<HTMLElement>('section[aria-label="Active"]');
+      expect(active).not.toBeNull();
+      expect(active?.textContent).toContain('Project Thread Beta');
+      expect(active?.textContent).toContain('Needs input');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('renders worktree branch, diff stats and build status in the row meta line', () => {
+    const buildThread: ChatThreadItem = {
+      ...projectThread,
+      session: {
+        ...projectThread.session,
+        thread_kind: 'build',
+        build_status: 'review',
+        worktree_branch: 'fabrik/chat-my-change-a1b2',
+      },
+    };
+    const { host, dispose } = mount(
+      listProps({
+        threads: [buildThread],
+        diffStatsBySessionId: {
+          [buildThread.session.id]: {
+            session_id: buildThread.session.id,
+            files_changed: 2,
+            additions: 84,
+            deletions: 12,
+            dirty: true,
+          },
+        },
+      }),
+    );
+    try {
+      expect(host.textContent).toContain('my-change');
+      expect(host.textContent).toContain('+84');
+      expect(host.textContent).toContain('-12');
+      expect(host.textContent).toContain('Review');
+      expect(host.textContent).toContain('Build');
+    } finally {
+      dispose();
+    }
+  });
+
+  test('shows the builds empty text for the builds filter', () => {
+    const { host, dispose } = mount(listProps({ threads: [], viewFilter: 'builds' }));
+    try {
+      expect(host.textContent).toContain('No build threads yet');
     } finally {
       dispose();
     }

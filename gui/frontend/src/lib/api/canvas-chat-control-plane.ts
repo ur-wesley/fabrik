@@ -3,11 +3,14 @@ import type {
   DelegatedTask,
   DelegateTranscriptResult,
   ForwardedPrompt,
+  SessionDiffStat,
   ShipCapabilities,
   ShipCommitResult,
   ShipMergeResult,
   ShipPRResult,
   ShipPushResult,
+  SpawnBuildChatInput,
+  SpawnBuildChatResult,
   StartDelegatedTaskInput,
   ThreadWorktreeInfo,
   ThreadWorktreeStatus,
@@ -267,6 +270,22 @@ export const canvasChatControlPlaneApi = {
       'CanvasReplyForwardedPermission',
       () =>
         CANVAS_CHAT_MOCK_HANDLERS.CanvasReplyForwardedPermission([boardID, sessionID, requestID]),
+    );
+  },
+
+  canvasChatSpawnBuild(input: SpawnBuildChatInput): ResultAsync<SpawnBuildChatResult, Error> {
+    return callResult<SpawnBuildChatResult>(
+      async () => requireNonNull(await ChatService.SpawnBuildChat(input), 'CanvasSpawnBuildChat'),
+      'CanvasSpawnBuildChat',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasSpawnBuildChat([input]),
+    );
+  },
+
+  canvasChatSessionDiffStats(boardID: string): ResultAsync<readonly SessionDiffStat[], Error> {
+    return callResult<readonly SessionDiffStat[]>(
+      async () => (await ChatService.SessionDiffStats(boardID)) ?? [],
+      'CanvasSessionDiffStats',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasSessionDiffStats([boardID]),
     );
   },
 };

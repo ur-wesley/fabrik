@@ -20,7 +20,7 @@ interface GalleryOption {
 
 const FLAT_OPTIONS: readonly GalleryOption[] = [
   { id: 'graph', label: 'Graph', hint: 'Symbols and edges' },
-  { id: 'tracker', label: 'Tracker', hint: 'Issues by status' },
+  { id: 'chats', label: 'Chats', hint: 'Threads by status' },
   { id: 'memory', label: 'Memory', hint: 'Notes and decisions' },
 ];
 
@@ -38,7 +38,7 @@ const GROUPED: readonly ListboxGroup<GalleryOption, 'active' | 'archived'>[] = [
 ];
 
 function FlatListbox(): JSX.Element {
-  const [value, setValue] = createSignal<string | null>('tracker');
+  const [value, setValue] = createSignal<string | null>('chats');
   return (
     <Listbox<GalleryOption>
       aria-label="Gallery views"

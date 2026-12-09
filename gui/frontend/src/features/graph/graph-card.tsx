@@ -14,7 +14,11 @@ import type { CanvasEdge, CanvasThought } from '../../types/canvas';
 import { normalizeCardType } from '../../types/canvas';
 import { toast } from 'solid-sonner';
 import { parseFileRefs } from '../chats/chats-types';
-import type { SubtreeBuildProgress, ThoughtBuildSummary } from './graph-build-links';
+import type {
+  SubtreeBuildProgress,
+  ThoughtBuildSummary,
+  ThoughtThreadSummary,
+} from './graph-build-links';
 import type { DoneCandidate } from './done-candidates';
 import { GraphCardActions } from './graph-card-actions';
 import { GraphCardStatus, SubtreeProgressPill } from './graph-card-status';
@@ -42,6 +46,7 @@ export interface GraphCardProps {
   readonly chatCount?: number;
   readonly chatStreaming?: boolean;
   readonly buildSummary?: ThoughtBuildSummary;
+  readonly threadSummary?: ThoughtThreadSummary;
   readonly subtreeProgress?: SubtreeBuildProgress;
   readonly doneCandidate?: DoneCandidate;
   readonly onDismissDone?: (id: string) => void;
@@ -63,6 +68,7 @@ export interface GraphCardProps {
   readonly onArchiveTree?: (id: string) => void;
   readonly onDebugFailed?: (id: string) => void;
   readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenThread?: (sessionId: string) => void;
   readonly onOpenIssue?: (issueId: string) => void;
   readonly onOpenGantt?: (id: string) => void;
   readonly onDelete?: (id: string) => void;
@@ -93,6 +99,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'chatCount',
     'chatStreaming',
     'buildSummary',
+    'threadSummary',
     'subtreeProgress',
     'doneCandidate',
     'onDismissDone',
@@ -114,6 +121,7 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'onArchiveTree',
     'onDebugFailed',
     'onOpenJob',
+    'onOpenThread',
     'onOpenIssue',
     'onOpenGantt',
     'onDelete',
@@ -333,9 +341,11 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           thought={local.thought}
           latestJob={latestJob()}
           buildSummary={local.buildSummary}
+          threadSummary={local.threadSummary}
           livePhase={local.livePhase}
           doneCandidate={local.doneCandidate}
           onOpenJob={local.onOpenJob}
+          onOpenThread={local.onOpenThread}
           onShipArchive={local.onShipArchive}
           onArchiveTree={local.onArchiveTree}
           onDismissDone={local.onDismissDone}

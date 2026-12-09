@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import {
   STORAGE_DIFF_PREFS_KEY,
   STORAGE_HOTKEY_PREFS_KEY,
@@ -7,7 +7,8 @@ import {
   STORAGE_TERMINAL_PREFS_KEY,
   STORAGE_WORKBENCH_PREFS_KEY,
 } from '../core/constants';
-import { removeKey, writeString } from '../core/storage';
+import { readString, removeKey, writeString } from '../core/storage';
+import { setActiveEnvForTest } from '../lib/api/env-runtime';
 import { DEFAULT_DIFF_PREFS, loadDiffPrefs } from './diff-prefs';
 import { defaultHotkeyPrefs, loadHotkeyPrefs } from './hotkey-prefs';
 import { getPathDisplayPrefsStore } from './path-display-prefs';
@@ -79,7 +80,7 @@ describe('Zod-validated prefs persistence', () => {
       railVisible: true,
       activeTab: 'checks',
       widthPx: 500,
-      byScreen: { tracker: { open: true, railVisible: true, activeTab: 'diff' } },
+      byScreen: { improve: { open: true, railVisible: true, activeTab: 'diff' } },
     });
     expect(loadWorkbenchPrefs().activeTab).toBe('checks');
 
@@ -101,5 +102,86 @@ describe('Zod-validated prefs persistence', () => {
     store.setStyle('unix');
     expect(store.formatPath('C:\\Arbeit\\fabrik')).toBe('C:/Arbeit/fabrik');
     removeKey(STORAGE_PATH_DISPLAY_PREFS_KEY);
+  });
+});
+
+describe('terminal prefs and dock layout per environment', () => {
+  const remoteDockKey = `${STORAGE_TERMINAL_DOCK_KEY}@env:remote-1`;
+  const remotePrefsKey = `${STORAGE_TERMINAL_PREFS_KEY}@env:remote-1`;
+
+  afterEach(() => {
+    setActiveEnvForTest('local');
+    removeKey(STORAGE_TERMINAL_DOCK_KEY);
+    removeKey(STORAGE_TERMINAL_PREFS_KEY);
+    removeKey(remoteDockKey);
+    removeKey(remotePrefsKey);
+  });
+
+  test('a remote environment reads and writes its own @env keys and never touches the local ones', () => {
+    setActiveEnvForTest('local');
+    saveTerminalDockLayout({ open: true, maximized: false, heightPx: 420, placement: 'bottom' });
+    saveTerminalPrefs({
+      fontSize: 15,
+      cursorStyle: 'block',
+      cursorBlink: false,
+      copyOnSelect: true,
+      scrollback: 5000,
+      defaultShellId: 'pwsh',
+    });
+    const localDockRaw = readString(STORAGE_TERMINAL_DOCK_KEY, null);
+    const localPrefsRaw = readString(STORAGE_TERMINAL_PREFS_KEY, null);
+    expect(localDockRaw).not.toBeNull();
+    expect(localPrefsRaw).not.toBeNull();
+
+    setActiveEnvForTest('remote-1');
+    expect(loadTerminalDockLayout()).toEqual({
+      open: false,
+      maximized: false,
+      heightPx: DEFAULT_DOCK_HEIGHT,
+      placement: 'bottom',
+    });
+    expect(loadTerminalPrefs().defaultShellId).toBe('');
+
+    saveTerminalDockLayout({ open: true, maximized: true, heightPx: 260, placement: 'right' });
+    saveTerminalPrefs({
+      fontSize: 12,
+      cursorStyle: 'bar',
+      cursorBlink: true,
+      copyOnSelect: false,
+      scrollback: 2000,
+      defaultShellId: 'bash',
+    });
+    expect(readString(remoteDockKey, null)).not.toBeNull();
+    expect(readString(remotePrefsKey, null)).not.toBeNull();
+    expect(readString(STORAGE_TERMINAL_DOCK_KEY, null)).toBe(localDockRaw);
+    expect(readString(STORAGE_TERMINAL_PREFS_KEY, null)).toBe(localPrefsRaw);
+    expect(loadTerminalDockLayout()).toEqual({
+      open: true,
+      maximized: true,
+      heightPx: 260,
+      placement: 'right',
+    });
+    expect(loadTerminalPrefs().defaultShellId).toBe('bash');
+
+    setActiveEnvForTest('local');
+    expect(loadTerminalDockLayout().heightPx).toBe(420);
+    expect(loadTerminalPrefs().defaultShellId).toBe('pwsh');
+  });
+
+  test('the local environment keeps the existing un-suffixed keys', () => {
+    setActiveEnvForTest('local');
+    saveTerminalDockLayout({ open: false, maximized: false, heightPx: 320, placement: 'bottom' });
+    saveTerminalPrefs({
+      fontSize: 13,
+      cursorStyle: 'bar',
+      cursorBlink: true,
+      copyOnSelect: false,
+      scrollback: 5000,
+      defaultShellId: 'pwsh',
+    });
+    expect(readString(STORAGE_TERMINAL_DOCK_KEY, null)).not.toBeNull();
+    expect(readString(STORAGE_TERMINAL_PREFS_KEY, null)).not.toBeNull();
+    expect(readString(remoteDockKey, null)).toBeNull();
+    expect(readString(remotePrefsKey, null)).toBeNull();
   });
 });

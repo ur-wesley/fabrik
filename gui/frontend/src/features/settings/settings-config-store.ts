@@ -2,6 +2,7 @@ import { Events } from '@wailsio/runtime';
 import { createRoot, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
+import { invalidateCanvasACPQueries } from '../../lib/queries';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import {
   dispatchCanvasACPConfigChanged,
@@ -171,6 +172,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
         });
         return nextDiscoverySnapshot;
       });
+      invalidateCanvasACPQueries();
       dispatchCanvasACPConfigChanged(nextDiscoverySnapshot);
     });
 
@@ -249,6 +251,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
         throw new Error(res.error.message);
       }
       setConfig(res.value);
+      invalidateCanvasACPQueries();
       dispatchCanvasACPConfigChanged();
     });
 
@@ -296,6 +299,7 @@ function createSettingsConfigStore(): SettingsConfigStore {
         throw new Error(res.error.message);
       }
       setConfig(res.value);
+      invalidateCanvasACPQueries();
       dispatchCanvasACPConfigChanged();
     });
 
@@ -309,8 +313,10 @@ function createSettingsConfigStore(): SettingsConfigStore {
       const disc = await api.canvasACPDiscovery();
       if (disc.isOk()) {
         setDiscovery(disc.value);
+        invalidateCanvasACPQueries();
         dispatchCanvasACPConfigChanged(disc.value);
       } else {
+        invalidateCanvasACPQueries();
         dispatchCanvasACPConfigChanged();
       }
       toast.success('Defaults restored');

@@ -6,13 +6,15 @@ import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
 import { useNotificationCenter } from '../../stores/notification-center-store';
-import type { CanvasACPSession } from '../../types/canvas';
+import type { CanvasACPSession, SessionDiffStat } from '../../types/canvas';
+import { fabrikRouter } from '../../router';
 import { subscribeChatListRefresh } from './chat-list-events';
 import { resolveChatBoard } from './chat-board-bootstrap';
 import { chatBoardDeps } from './chat-board-deps';
 import { consumeNewHomeChatRequest, startNewHomeChat } from './home-chat-intent';
 import { interruptOrRecoverIdleSession } from './chat-stream-helpers';
-import type { ChatViewFilter } from './chat-thread-list';
+import type { ChatViewFilter } from './chats-types';
+import { isBuildThread } from './chats-types';
 import {
   fetchChatThreadsCached,
   filterThreads,
@@ -68,9 +70,48 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   const activeCount = createMemo<number>(
     () => threads().filter((entry) => !isChatArchived(entry.session)).length,
   );
+  const buildsCount = createMemo<number>(
+    () =>
+      threads().filter((entry) => !isChatArchived(entry.session) && isBuildThread(entry.session))
+        .length,
+  );
   const archivedCount = createMemo<number>(
     () => threads().filter((entry) => isChatArchived(entry.session)).length,
   );
+  const [diffStatsBySessionId, setDiffStatsBySessionId] = createSignal<
+    Readonly<Record<string, SessionDiffStat>>
+  >({});
+
+  const refreshDiffStats = (): void => {
+    const fn = (api as { canvasChatSessionDiffStats?: unknown }).canvasChatSessionDiffStats;
+    if (typeof fn !== 'function') {
+      return;
+    }
+    const boardIds = Array.from(new Set(threads().map((entry) => entry.boardId))).filter(
+      (id) => id !== '',
+    );
+    if (boardIds.length === 0) {
+      return;
+    }
+    void (async () => {
+      const merged: Record<string, SessionDiffStat> = {};
+      await Promise.all(
+        boardIds.map(async (boardId) => {
+          try {
+            const res = await api.canvasChatSessionDiffStats(boardId);
+            if (res.isOk()) {
+              for (const stat of res.value) {
+                merged[stat.session_id] = stat;
+              }
+            }
+          } catch {
+            /* best-effort fleet pill */
+          }
+        }),
+      );
+      setDiffStatsBySessionId(merged);
+    })();
+  };
 
   const visibleThreads = createMemo<readonly ChatThreadItem[]>(() => {
     const filtered = filterThreads(threads(), viewFilter(), searchQuery());
@@ -137,6 +178,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     onTransition: (entry, snap) => {
       if (entry.eventType === '$OK' && snap.context.data !== null) {
         applyLoadedThreads(snap.context.data);
+        refreshDiffStats();
       } else if (entry.eventType === '$ERR' && threads().length === 0) {
         setThreads([]);
       }
@@ -251,6 +293,19 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   const handleNewHomeThread = (): Promise<void> => startNewHomeChat(createHomeChat);
 
   onMount(() => {
+    try {
+      const search = fabrikRouter.state.location.search as { readonly filter?: unknown };
+      if (typeof search.filter === 'string' && search.filter.trim().toLowerCase() === 'builds') {
+        setViewFilter('builds');
+      } else if (typeof window !== 'undefined') {
+        const hash = window.location.hash;
+        if (hash.includes('filter=builds')) {
+          setViewFilter('builds');
+        }
+      }
+    } catch {
+      /* query param is advisory */
+    }
     if (consumeNewHomeChatRequest()) void handleNewHomeThread();
     setPinnedIds(getPinned(pinProjectId()));
     window.addEventListener('fabrik:graph-changed', markDirtyOrRefresh);
@@ -335,7 +390,16 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     const scopeChanged = prevScopeKey !== null && prevScopeKey !== scopeKey;
     prevScopeKey = scopeKey;
     if (scopeChanged) {
-      setViewFilter('active');
+      let nextFilter: ChatViewFilter = 'active';
+      try {
+        const search = fabrikRouter.state.location.search as { readonly filter?: unknown };
+        if (typeof search.filter === 'string' && search.filter.trim().toLowerCase() === 'builds') {
+          nextFilter = 'builds';
+        }
+      } catch {
+        /* keep default */
+      }
+      setViewFilter(nextFilter);
       setSearchQuery('');
       setThreads([]);
       setBoardMetaById({});
@@ -531,9 +595,18 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setThreads((prev) =>
       prev.map((e) => (e.session.id === updated.id ? { ...e, session: updated } : e)),
     );
+    refreshDiffStats();
+  };
+
+  const handleMarkWorking = (sessionId: string, active: boolean): void => {
+    markWorking(sessionId, active);
+    if (!active) {
+      refreshDiffStats();
+    }
   };
 
   return {
+    threads,
     selectedSessionId,
     resolvedRepoPath,
     viewFilter,
@@ -542,7 +615,10 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     pinnedIds,
     nowTick,
     activeCount,
+    buildsCount,
     archivedCount,
+    diffStatsBySessionId,
+    refreshDiffStats,
     visibleThreads,
     selectedThread,
     selectedArchived,
@@ -554,7 +630,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     loading,
     loadError,
     fetchThreads,
-    markWorking,
+    markWorking: handleMarkWorking,
     handleSelect,
     handleNewThread,
     handleNewHomeThread,

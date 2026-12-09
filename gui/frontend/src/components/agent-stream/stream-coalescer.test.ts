@@ -6,7 +6,11 @@ import {
   isStepGroup,
 } from './stream-coalescer';
 import { isBarePlaceholderStep } from './stream-coalescer/group-summary';
-import { isSessionLifecycleLabel } from './stream-coalescer/step-helpers';
+import {
+  isSessionLifecycleLabel,
+  isSubagentToolName,
+  normalizeSubagentToolName,
+} from './stream-coalescer/step-helpers';
 import { formatTimeLabel } from './stream-console-helpers';
 import { patchToStreamEvent } from '../../lib/chat-patch-events';
 import type { CanvasPatchEvent } from '../../types/canvas';
@@ -794,5 +798,156 @@ describe('live turn header time', () => {
     expect(turn?.kind === 'assistant_turn' ? formatTimeLabel(turn.timestamp) : '--:--').not.toBe(
       '--:--',
     );
+  });
+});
+
+describe('subagent tool names', () => {
+  it('normalizes MCP and provider prefixes the way the Go decoder does', () => {
+    expect(normalizeSubagentToolName('mcp__fabrik__subagent_run')).toBe('subagent_run');
+    expect(normalizeSubagentToolName('tools.fabrik.subagent_run')).toBe('subagent_run');
+    expect(normalizeSubagentToolName('fabrik_subagent_run')).toBe('subagent_run');
+    expect(normalizeSubagentToolName(' Subagent_Run ')).toBe('subagent_run');
+    expect(normalizeSubagentToolName(undefined)).toBe('');
+  });
+
+  it('recognizes prefixed subagent_run launchers', () => {
+    expect(isSubagentToolName('mcp__fabrik__subagent_run')).toBe(true);
+    expect(isSubagentToolName('fabrik_subagent_run')).toBe(true);
+    expect(isSubagentToolName('tools.fabrik.subagent_run')).toBe(true);
+    expect(isSubagentToolName('task')).toBe(true);
+    expect(isSubagentToolName('read')).toBe(false);
+    expect(isSubagentToolName(undefined)).toBe(false);
+  });
+});
+
+describe('subagent_run coalescing', () => {
+  it('keeps two sequential subagent_run calls for one agent as sibling subagent steps', () => {
+    const items = coalesceStreamItems(
+      [
+        {
+          id: 'run-1-start',
+          kind: 'tool_start',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:builder:1',
+          agent: 'builder',
+          status: 'running',
+          body: '{"agent":"builder"}',
+        },
+        {
+          id: 'run-1-end',
+          kind: 'tool_end',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:builder:1',
+          agent: 'builder',
+          status: 'done',
+          body: 'first pass done',
+        },
+        {
+          id: 'run-2-start',
+          kind: 'tool_start',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:builder:2',
+          agent: 'builder',
+          status: 'running',
+          body: '{"agent":"builder"}',
+        },
+        {
+          id: 'run-2-end',
+          kind: 'tool_end',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:builder:2',
+          agent: 'builder',
+          status: 'done',
+          body: 'second pass done',
+        },
+      ],
+      { streaming: false },
+    );
+
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps.map((step) => step.taskId)).toEqual(['sub:builder:1', 'sub:builder:2']);
+      expect(group.steps.every((step) => step.stepKind === 'subagent')).toBe(true);
+      expect(group.steps[0]?.children).toHaveLength(0);
+      expect(group.steps[1]?.children).toHaveLength(0);
+    }
+  });
+
+  it('nests live child events under the running subagent, not an earlier finished one', () => {
+    const items = coalesceStreamItems(
+      [
+        // builder #1 keeps running and will receive the live child events.
+        {
+          id: 'b1-start',
+          kind: 'tool_start',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:b:1',
+          agent: 'builder',
+          status: 'running',
+          body: '',
+        },
+        // builder #2 starts later and finishes first.
+        {
+          id: 'b2-start',
+          kind: 'tool_start',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:b:2',
+          agent: 'builder',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'b2-end',
+          kind: 'tool_end',
+          tool: 'mcp__fabrik__subagent_run',
+          label: 'subagent_run',
+          taskId: 'sub:b:2',
+          agent: 'builder',
+          status: 'done',
+          body: 'done',
+        },
+        // Live child of builder #1: distinct taskId, no parentTaskId.
+        {
+          id: 'child-start',
+          kind: 'tool_start',
+          tool: 'read',
+          label: 'read',
+          taskId: 'sub:abc:1',
+          agent: 'builder',
+          status: 'running',
+          body: '',
+        },
+        {
+          id: 'child-end',
+          kind: 'tool_end',
+          tool: 'read',
+          label: 'read',
+          taskId: 'sub:abc:1',
+          agent: 'builder',
+          status: 'done',
+          body: '',
+        },
+      ],
+      { streaming: true },
+    );
+
+    const group = items[0];
+    expect(group !== undefined && isStepGroup(group)).toBe(true);
+    if (group !== undefined && isStepGroup(group)) {
+      const running = group.steps.find((step) => step.taskId === 'sub:b:1');
+      const finished = group.steps.find((step) => step.taskId === 'sub:b:2');
+      expect(running?.status).toBe('running');
+      expect(finished?.status).toBe('done');
+      expect(running?.children.map((child) => child.taskId)).toEqual(['sub:abc:1']);
+      expect(running?.children[0]?.status).toBe('done');
+      expect(finished?.children).toHaveLength(0);
+    }
   });
 });

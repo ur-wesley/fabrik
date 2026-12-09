@@ -157,8 +157,9 @@ function preloadSection(id: SectionId): void {
   void PANE_ENTRIES[id].preload();
 }
 
+// Remote-scoped panes work on whichever machine is active, so they belong to the machine group.
 const environmentSections = (): readonly SectionMeta[] =>
-  SECTIONS.filter((item) => item.scope === 'environment');
+  SECTIONS.filter((item) => item.scope === 'environment' || item.scope === 'remote');
 const deviceSections = (): readonly SectionMeta[] =>
   SECTIONS.filter((item) => item.scope === 'local');
 const environmentGroupLabel = (): string => {

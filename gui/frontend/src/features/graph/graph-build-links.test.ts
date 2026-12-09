@@ -1,13 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
-import type { CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { CanvasACPSession, CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { SessionDiffStat } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
+import type { ChatActivityState } from '../../stores/chat-activity';
 import {
   buildEdgeActivityMap,
   buildNodeActivityMap,
   buildSubtreeProgressMap,
   buildThoughtSummaries,
+  buildThoughtThreadSummaries,
   classifyEdgeActivity,
+  threadDisplayLabel,
+  threadDisplayState,
 } from './graph-build-links';
 
 function makeThought(overrides: Partial<CanvasThought> & { readonly id: string }): CanvasThought {
@@ -235,5 +240,173 @@ describe('graph-build-links', () => {
       queued: 0,
       failed: 0,
     });
+  });
+});
+
+function makeSession(overrides: Partial<CanvasACPSession> = {}): CanvasACPSession {
+  return {
+    id: 'cas-1',
+    board_id: 'b-1',
+    provider: 'opencode',
+    model: 'mock-default',
+    scope_json: '{}',
+    provider_session_id: '',
+    tools_config_json: '{}',
+    last_message_at: '2026-11-22T20:00:00Z',
+    created_at: '2026-11-22T20:00:00Z',
+    tokens_in: 0,
+    tokens_out: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_usd: 0,
+    last_context_tokens: 0,
+    last_input_tokens: 0,
+    last_output_tokens: 0,
+    last_reasoning_tokens: 0,
+    last_cache_read_tokens: 0,
+    last_cache_write_tokens: 0,
+    message_count: 0,
+    auto_continue_count: 0,
+    queue_paused: false,
+    replay_pending: false,
+    auto_continue: true,
+    ...overrides,
+  };
+}
+
+function makeDiff(
+  overrides: Partial<SessionDiffStat> & { readonly session_id: string },
+): SessionDiffStat {
+  return { files_changed: 1, additions: 10, deletions: 2, dirty: true, ...overrides };
+}
+
+describe('buildThoughtThreadSummaries', () => {
+  test('links build/verify threads by scope, ignores chats and archived sessions', () => {
+    const parent = makeThought({ id: 'th-spec', kind: 'spec' });
+    const thoughts = [parent];
+    const edges: readonly CanvasEdge[] = [];
+    const sessions: readonly CanvasACPSession[] = [
+      makeSession({
+        id: 'cas-build',
+        thread_kind: 'build',
+        build_status: 'running',
+        scope_json: JSON.stringify({ thought_ids: ['th-spec'] }),
+        title: 'Build auth',
+        worktree_branch: 'fabrik/build-auth-abc',
+      }),
+      makeSession({
+        id: 'cas-chat',
+        thread_kind: 'chat',
+        scope_json: JSON.stringify({ thought_ids: ['th-spec'] }),
+      }),
+      makeSession({
+        id: 'cas-archived',
+        thread_kind: 'build',
+        archived_at: '2026-11-22T21:00:00Z',
+        scope_json: JSON.stringify({ thought_ids: ['th-spec'] }),
+      }),
+    ];
+    const summaries = buildThoughtThreadSummaries(thoughts, edges, sessions, {
+      chatActivity: { sessions: {} },
+      diffStats: [makeDiff({ session_id: 'cas-build' })],
+    });
+    expect(summaries.size).toBe(1);
+    const summary = summaries.get('th-spec');
+    expect(summary?.sessionId).toBe('cas-build');
+    expect(summary?.threadKind).toBe('build');
+    expect(summary?.worktreeBranch).toBe('fabrik/build-auth-abc');
+    expect(summary?.diff?.additions).toBe(10);
+    expect(
+      threadDisplayState(
+        summary ?? {
+          sessionId: '',
+          threadKind: 'build',
+          buildStatus: 'running',
+          activity: 'idle',
+          title: '',
+          worktreeBranch: '',
+          diff: null,
+        },
+      ),
+    ).toBe('building');
+  });
+
+  test('a thread scoped to a child links the parent via its subtree', () => {
+    const parent = makeThought({ id: 'th-parent', kind: 'feature' });
+    const child = makeThought({ id: 'th-child', kind: 'task' });
+    const edges: readonly CanvasEdge[] = [
+      {
+        id: 'e-1',
+        board_id: 'b-1',
+        from_id: 'th-parent',
+        to_id: 'th-child',
+        kind: 'leads_to',
+        auto_linked: false,
+        confidence: 1,
+        created_at: '2026-11-22T20:00:00Z',
+      },
+    ];
+    const sessions: readonly CanvasACPSession[] = [
+      makeSession({
+        id: 'cas-child-build',
+        thread_kind: 'build',
+        build_status: 'review',
+        scope_json: JSON.stringify({ thought_ids: ['th-child'] }),
+      }),
+    ];
+    const summaries = buildThoughtThreadSummaries([parent, child], edges, sessions, {
+      chatActivity: { sessions: {} },
+      diffStats: [],
+    });
+    expect(summaries.get('th-child')?.sessionId).toBe('cas-child-build');
+    expect(summaries.get('th-parent')?.sessionId).toBe('cas-child-build');
+  });
+
+  test('live activity wins over stored build_status', () => {
+    const thought = makeThought({ id: 'th-1', kind: 'task' });
+    const sessions: readonly CanvasACPSession[] = [
+      makeSession({
+        id: 'cas-needs',
+        thread_kind: 'verify',
+        build_status: 'running',
+        scope_json: JSON.stringify({ thought_ids: ['th-1'] }),
+      }),
+      makeSession({
+        id: 'cas-failed',
+        thread_kind: 'build',
+        build_status: 'failed',
+        scope_json: JSON.stringify({ thought_ids: ['th-1'] }),
+        created_at: '2026-11-22T21:00:00Z',
+        last_message_at: '2026-11-22T21:00:00Z',
+      }),
+    ];
+    const activity: ChatActivityState = {
+      sessions: { 'cas-needs': { working: false, pendingPromptIds: ['q-1'], error: null } },
+    };
+    const summaries = buildThoughtThreadSummaries([thought], [], sessions, {
+      chatActivity: activity,
+      diffStats: [],
+    });
+    const summary = summaries.get('th-1');
+    expect(summary?.sessionId).toBe('cas-needs');
+    expect(
+      threadDisplayState(
+        summary ?? {
+          sessionId: '',
+          threadKind: 'verify',
+          buildStatus: '',
+          activity: 'input',
+          title: '',
+          worktreeBranch: '',
+          diff: null,
+        },
+      ),
+    ).toBe('needs-input');
+    expect(threadDisplayLabel('needs-input', 'verify')).toBe('Needs input');
+    expect(threadDisplayLabel('building', 'verify')).toBe('Verifying…');
+    expect(threadDisplayLabel('verified', 'build')).toBe('Verified');
+    expect(threadDisplayLabel('shipped', 'build')).toBe('Shipped');
+    expect(threadDisplayLabel('failed', 'build')).toBe('Failed');
   });
 });

@@ -206,7 +206,7 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
               fallback={
                 <pre
                   class={cn(
-                    'min-w-0 max-w-full whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
+                    'min-w-0 max-w-full select-text whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
                     props.containInParentScroll !== true && 'max-h-52 overflow-auto',
                   )}
                 >
@@ -214,7 +214,7 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                 </pre>
               }
             >
-              <div class={cn('stream-thought-prose')}>
+              <div class={cn('stream-thought-prose select-text')}>
                 <RichMarkdown
                   source={props.step.body}
                   streaming={props.streaming}
@@ -380,7 +380,7 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
               />
             </CollapsibleTrigger>
           </FastTip>
-          <CollapsibleContent class={cn('stream-collapsible-content pt-1.5')}>
+          <CollapsibleContent class={cn('stream-collapsible-content pt-1.5 select-text')}>
             <div class={cn('rounded-control border border-line bg-card/80 px-2.5 py-2')}>
               <RichMarkdown
                 source={outputText()}
@@ -445,7 +445,7 @@ function ErrorStepView(props: StepViewProps): JSX.Element {
           <CollapsibleContent class={cn('stream-collapsible-content pt-1.5')}>
             <pre
               class={cn(
-                'max-h-48 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
+                'max-h-48 min-w-0 max-w-full select-text overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-danger',
               )}
             >
               {props.step.body}

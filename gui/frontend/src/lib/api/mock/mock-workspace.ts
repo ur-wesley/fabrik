@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Workspace mocks cover desktop, files, git, and overview fixtures in one cohesive module. */
 import type {
   EditorInfo,
   GitDiffSnapshot,
@@ -5,8 +6,13 @@ import type {
 } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { FileStat as GitDiffFileStat } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/gitdiff/models';
 import type { Issue, IssueDetail } from '../../../types/issue';
-import type { DirectoryEntry } from '../../../types/workspace';
-import { normalizeRepoPath as normalizeRepoPathLocal, repoPathKey } from '../../repo';
+import type { DirectoryEntry, OpenCodeProject, QuickPlace } from '../../../types/workspace';
+import {
+  appendPathSeparator,
+  normalizeRepoPath as normalizeRepoPathLocal,
+  parentOf,
+  repoPathKey,
+} from '../../repo';
 import { numArg, rawStrArg, strArg } from './helpers';
 import {
   buildMockFilePreview,
@@ -49,6 +55,38 @@ const MOCK_DIRS: readonly DirectoryEntry[] = [
     parent: 'C:\\Arbeit',
     is_fabrik: true,
     is_git: true,
+  },
+  {
+    path: 'C:\\Arbeit\\.cache',
+    name: '.cache',
+    parent: 'C:\\Arbeit',
+    is_fabrik: false,
+    is_git: false,
+  },
+];
+
+const MOCK_QUICK_PLACES: readonly QuickPlace[] = [
+  { id: 'home', label: 'Home', path: 'C:\\Users\\parac', icon: 'home' },
+  { id: 'place-recent-0', label: 'Arbeit', path: 'C:\\Arbeit', icon: 'folder' },
+];
+
+const MOCK_OPENCODE_PROJECTS: readonly OpenCodeProject[] = [
+  {
+    path: 'C:\\Arbeit\\calplan',
+    name: 'calplan',
+    parent: 'C:\\Arbeit',
+    vcs: 'git',
+    updated_at: 1_760_000_000,
+    is_fabrik: true,
+    is_git: true,
+  },
+  {
+    path: 'C:\\Arbeit\\calplan-notes',
+    name: 'calplan-notes',
+    parent: 'C:\\Arbeit',
+    updated_at: 1_750_000_000,
+    is_fabrik: false,
+    is_git: false,
   },
 ];
 
@@ -93,6 +131,34 @@ export const WORKSPACE_MOCK_HANDLERS = {
     };
   },
   SelectDirectory: () => '',
+  BrowseDirectories: (args: readonly unknown[]) => {
+    const requested = rawStrArg(args, 0).trim();
+    const showHidden = args[1] === true;
+    const current = requested === '' ? 'C:\\Arbeit' : normalizeRepoPathLocal(requested);
+    const currentKey = repoPathKey(current);
+    const self = MOCK_DIRS.find((dir) => repoPathKey(dir.path) === currentKey);
+    const entries = MOCK_DIRS.filter(
+      (dir) => repoPathKey(dir.parent) === currentKey && (showHidden || !dir.name.startsWith('.')),
+    );
+    return {
+      current_dir: current,
+      parent_dir: parentOf(current),
+      home_dir: 'C:\\Users\\parac',
+      quick_places: [...MOCK_QUICK_PLACES],
+      entries,
+      is_fabrik: self?.is_fabrik ?? false,
+      is_git: self?.is_git ?? false,
+    };
+  },
+  DiscoverOpenCodeProjects: () => [...MOCK_OPENCODE_PROJECTS],
+  CloneRepo: (args: readonly unknown[]) => {
+    const parent = normalizeRepoPathLocal(rawStrArg(args, 1));
+    const name = rawStrArg(args, 2).trim();
+    if (parent === '' || name === '') {
+      return parent;
+    }
+    return normalizeRepoPathLocal(`${appendPathSeparator(parent)}${name}`);
+  },
   NormalizeRepoPath: (args: readonly unknown[]) => normalizeRepoPathLocal(rawStrArg(args, 0)),
   IsFabrikRepo: () => true,
   IsGitRepo: () => true,

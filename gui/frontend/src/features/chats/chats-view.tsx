@@ -11,10 +11,11 @@ import {
 import { api } from '../../lib/api';
 import { createAppHotkey } from '../../lib/hotkeys';
 import { cn } from '../../lib/utils';
-import type { CanvasChatMCPStatus } from '../../types/canvas';
+import type { CanvasChatMCPStatus, SessionDiffStat } from '../../types/canvas';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
 import type { ContextTab } from './context-sidebar/chat-context-tabs';
+import { chatSessionTitle, sessionParentId } from './chats-types';
 import type { DelegatedTask } from '../../types/canvas';
 import {
   applyToolsConfigOverride,
@@ -164,6 +165,37 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     onToggleRightCollapsed: handleToggleRightCollapsed,
   });
 
+  const selectedParentId = createMemo<string>(() =>
+    sessionParentId(vm.selectedThread()?.session ?? {}),
+  );
+  const parentThread = createMemo(() => {
+    const pid = selectedParentId();
+    if (pid === '') {
+      return null;
+    }
+    return vm.threads().find((entry) => entry.session.id === pid) ?? null;
+  });
+  const scopedThoughtsSummary = createMemo(() => {
+    const thread = vm.selectedThread();
+    if (thread?.thoughtId !== null && thread?.thoughtId !== undefined && thread.thoughtId !== '') {
+      return [
+        {
+          id: thread.thoughtId ?? '',
+          kind: thread.thoughtKind ?? 'thread',
+          title: thread.thoughtTitle ?? '',
+        },
+      ];
+    }
+    return [];
+  });
+  const selectedDiffStat = createMemo<SessionDiffStat | null>(() => {
+    const sid = vm.selectedSessionId();
+    if (sid === null || sid === '') {
+      return null;
+    }
+    return vm.diffStatsBySessionId()[sid] ?? null;
+  });
+
   const isChatSidebarShortcutEnabled = (event: KeyboardEvent | null): boolean => {
     if (state.screen !== 'chats' || document.querySelector('[role="dialog"]') !== null) {
       return false;
@@ -257,6 +289,8 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onToggleCollapse={handleToggleLeftCollapsed}
             archivedCount={vm.archivedCount()}
             activeCount={vm.activeCount()}
+            buildsCount={vm.buildsCount()}
+            diffStatsBySessionId={vm.diffStatsBySessionId()}
             viewFilter={vm.viewFilter()}
             onViewFilterChange={vm.handleViewFilterChange}
             searchQuery={vm.searchQuery()}
@@ -287,6 +321,23 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             sessionId={vm.selectedSessionId()}
             sessionTitle={vm.selectedThread()?.session.title ?? null}
             archived={vm.selectedArchived()}
+            scopedThoughtsSummary={scopedThoughtsSummary()}
+            parentSessionId={selectedParentId() || null}
+            parentSessionTitle={(() => {
+              const parent = parentThread();
+              return parent !== null ? chatSessionTitle(parent) : 'Plan';
+            })()}
+            onSelectParent={() => {
+              const parent = parentThread();
+              if (parent !== null) {
+                vm.handleSelect(parent.boardId, parent.session.id);
+              }
+            }}
+            diffStat={selectedDiffStat()}
+            onOpenDiff={() => openWorkbenchTab('diff')}
+            onOpenThought={(thoughtId) => {
+              void appActions.openEntity({ kind: 'thought', id: thoughtId });
+            }}
             onArchive={vm.handleArchive}
             onDelete={vm.handleDelete}
             onRename={vm.handleRename}

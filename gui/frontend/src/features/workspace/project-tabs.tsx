@@ -348,13 +348,13 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
   return (
     <>
       <FastTip
-        label="Open project"
+        label="Add or open project"
         kbd={hotkeys.format('workspace.projectPicker', { emptyAsBlank: true }) || undefined}
       >
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Open project"
+          aria-label="Add or open project"
           onClick={() => actions.setPicker(true)}
           class="size-7 shrink-0 hover:text-accent-fg"
         >

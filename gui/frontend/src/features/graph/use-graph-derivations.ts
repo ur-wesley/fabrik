@@ -5,6 +5,7 @@ import {
   type CanvasACPSession,
   type CanvasEdge,
   type CanvasThought,
+  type SessionDiffStat,
 } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
 import { isSessionWorking, type ChatActivityState } from '../chats/chat-activity';
@@ -15,6 +16,7 @@ import {
   buildNodeActivityMap,
   buildSubtreeProgressMap,
   buildThoughtSummaries,
+  buildThoughtThreadSummaries,
   type LivePhaseMap,
   type LiveTokenMap,
 } from './graph-build-links';
@@ -31,6 +33,7 @@ export interface UseGraphDerivationsOptions {
   readonly liveTokens: Accessor<LiveTokenMap>;
   readonly livePhases: Accessor<LivePhaseMap>;
   readonly sessions: Accessor<readonly CanvasACPSession[]>;
+  readonly diffStats: Accessor<readonly SessionDiffStat[]>;
   readonly collapsedRootIds: Accessor<ReadonlySet<string>>;
   readonly filters: Accessor<ReadonlySet<string>>;
   readonly activeBranchId: Accessor<string | null>;
@@ -169,6 +172,13 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
     buildThoughtSummaries(opts.thoughts(), opts.edges(), opts.queueJobs(), {
       issuesById: opts.issuesById(),
       liveTokens: opts.liveTokens(),
+    }),
+  );
+
+  const threadSummaries = createMemo(() =>
+    buildThoughtThreadSummaries(opts.thoughts(), opts.edges(), opts.sessions(), {
+      chatActivity: opts.chatActivity(),
+      diffStats: opts.diffStats(),
     }),
   );
 
@@ -322,6 +332,7 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
     placedSnapshot,
     thoughtsById,
     buildSummaries,
+    threadSummaries,
     doneResult,
     nodeActivity,
     visibleEdges,

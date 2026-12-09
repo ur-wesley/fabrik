@@ -104,6 +104,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               edgeActivity={ctrl.derivations.edgeActivity()}
               foldedCountByRoot={ctrl.derivations.foldState().foldedCountByRoot}
               buildSummaries={ctrl.derivations.buildSummaries()}
+              threadSummaries={ctrl.derivations.threadSummaries()}
               subtreeProgress={ctrl.derivations.subtreeProgress()}
               doneById={ctrl.derivations.doneResult().byId}
               selectedId={ctrl.state.selectedId()}
@@ -153,6 +154,13 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onArchiveThought={ctrl.buildArchive.archiveThought}
               onDebugFailed={ctrl.buildArchive.debugFailedInChat}
               onOpenJob={(jobId) => void ctrl.appActions.openEntity({ kind: 'queue', id: jobId })}
+              onOpenThreadSession={(sessionId) => {
+                ctrl.appActions.navigateCanvas({
+                  boardId: ctrl.state.activeBoard() || null,
+                  sessionId,
+                });
+                ctrl.appActions.setScreen('chats');
+              }}
               onOpenIssue={(issueId) =>
                 void ctrl.appActions.openEntity({ kind: 'issue', id: issueId })
               }
@@ -162,6 +170,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onConvertSelectedKind={ctrl.bulk.convertSelectedKind}
               onMaterializeSelected={ctrl.bulk.materializeSelected}
               onBuildSelected={ctrl.bulk.buildSelected}
+              onBuildSelectedParallel={ctrl.bulk.buildSelectedParallel}
               onVerifySelected={ctrl.bulk.verifySelected}
               onFoldSelected={ctrl.bulk.foldSelected}
               onDeleteSelected={ctrl.crud.deleteSelectedNodes}
@@ -178,6 +187,7 @@ export function GraphView(props: GraphViewProps): JSX.Element {
             thoughtsById={ctrl.derivations.thoughtsById()}
             edges={ctrl.state.edges()}
             sessions={ctrl.state.sessions()}
+            threadSummaries={ctrl.derivations.threadSummaries()}
             selectedJobs={ctrl.derivations.selectedThoughtJobs()}
             chatTabs={ctrl.chatTabs.openChatTabs()}
             activeTabId={ctrl.chatTabs.activePanelTab()}
@@ -216,6 +226,13 @@ export function GraphView(props: GraphViewProps): JSX.Element {
             onToggleFold={ctrl.buildArchive.toggleFoldSubtree}
             onArchive={ctrl.buildArchive.archiveThought}
             onOpenJob={(jobId) => void ctrl.appActions.openEntity({ kind: 'queue', id: jobId })}
+            onOpenThreadSession={(sessionId) => {
+              ctrl.appActions.navigateCanvas({
+                boardId: ctrl.state.activeBoard() || null,
+                sessionId,
+              });
+              ctrl.appActions.setScreen('chats');
+            }}
             onOpenIssue={(issueId) =>
               void ctrl.appActions.openEntity({ kind: 'issue', id: issueId })
             }

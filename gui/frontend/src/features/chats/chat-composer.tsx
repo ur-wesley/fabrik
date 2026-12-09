@@ -1,9 +1,12 @@
+/* oxlint-disable eslint/max-lines -- Chat composer owns draft, overlays, plus-menu, and quota chip in one cohesive module. */
 import { Show, createMemo, createSignal, createUniqueId, type JSX } from 'solid-js';
 import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
+import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { Textarea } from '../../components/ui/textarea';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { createPointerDropBinder } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import type {
@@ -81,6 +84,7 @@ export interface ChatComposerProps {
   readonly model: string;
   readonly onModelChange: (value: string) => void;
   readonly modelOptions: readonly ChatComposerOption[];
+  readonly modelsLoading?: boolean;
   readonly thinkingLevel: string;
   readonly onThinkingChange: (value: string) => void;
   readonly thinkingOptions: readonly ChatComposerOption[];
@@ -91,12 +95,17 @@ export interface ChatComposerProps {
   readonly turnCount: number;
   readonly threadTokensEst: number;
   readonly discussDisabled: boolean;
+  readonly showWorktreeToggle?: boolean;
+  readonly worktreeNewThread?: boolean;
+  readonly onWorktreeNewThreadChange?: (value: boolean) => void;
   readonly onSend: () => void;
   readonly onCancel: () => void;
   readonly onSpinDiscuss: (topic?: string) => void;
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
+  /** Opens the rewind dialog on the latest turn (`/rewind`, double-Esc). */
+  readonly onRewind?: () => void;
   readonly onSlashSubmit?: (decision: SlashSubmitDecision, text: string) => void;
   readonly onFlowCommand?: (cmd: FlowSlashCommand) => void;
   readonly placeholder?: string;
@@ -114,6 +123,16 @@ function autoGrow(element: HTMLTextAreaElement): void {
   const next = Math.min(element.scrollHeight, COMPOSER_MAX);
   element.style.height = `${next}px`;
   element.style.overflowY = element.scrollHeight > COMPOSER_MAX ? 'auto' : 'hidden';
+}
+
+// The worktree toggle starts the thread on the project's checkout; only a remote machine has a
+// repository checkout separate from the local folder.
+function checkoutLabel(): string {
+  return isLocalEnv() ? 'Local' : 'Checkout';
+}
+
+function checkoutTitle(): string {
+  return isLocalEnv() ? 'Start on the local checkout' : 'Start on the repository checkout';
 }
 
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
@@ -160,7 +179,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     onBuildFlow: (name) => props.onBuildFlow?.(name),
     onSlashSubmit: (decision, text) => props.onSlashSubmit?.(decision, text),
     onFlowCommand: (cmd) => props.onFlowCommand?.(cmd),
+    onRewind: () => props.onRewind?.(),
     onAddAttachments: (items) => props.onAddAttachments(items),
+    attachments: () => props.attachments,
     focusInput,
     markdownEnabled,
     textarea: () => textareaRef,
@@ -423,6 +444,43 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             </div>
 
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+              <Show when={props.showWorktreeToggle === true}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="composer-worktree-toggle"
+                  aria-pressed={props.worktreeNewThread === true}
+                  disabled={!perms.can(Capability.CapEdit)}
+                  title={
+                    props.worktreeNewThread === true
+                      ? 'Start in a new isolated worktree'
+                      : checkoutTitle()
+                  }
+                  onClick={() =>
+                    props.onWorktreeNewThreadChange?.(!(props.worktreeNewThread === true))
+                  }
+                  class={cn(
+                    'rounded-pill border',
+                    props.worktreeNewThread === true
+                      ? 'border-success/40 bg-success-bg text-success'
+                      : 'border-line bg-panel text-muted hover:text-fg',
+                  )}
+                >
+                  <span
+                    class={cn(
+                      'size-3.5 shrink-0',
+                      props.worktreeNewThread === true
+                        ? 'i-mdi-source-branch-plus'
+                        : 'i-mdi-source-branch',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span class="hidden @md/composer:inline">
+                    {props.worktreeNewThread === true ? 'New Worktree' : checkoutLabel()}
+                  </span>
+                </Button>
+              </Show>
               <Show when={stats().chars > WARN_CHARS}>
                 <span
                   data-testid="composer-length-indicator"
@@ -443,6 +501,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 model={props.model}
                 onModelChange={props.onModelChange}
                 modelOptions={props.modelOptions}
+                modelsLoading={props.modelsLoading}
                 thinkingLevel={props.thinkingLevel}
                 onThinkingChange={props.onThinkingChange}
                 thinkingOptions={props.thinkingOptions}
@@ -476,6 +535,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 <IconButton
                   label="Cancel streaming (Esc)"
                   aria-label="Cancel streaming"
+                  disabled={!chatAllowed()}
+                  title={perms.deniedTitle(Capability.CapChat)}
                   onClick={() => props.onCancel()}
                   class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-danger/30 bg-danger-bg text-danger transition-colors hover:bg-danger hover:text-on-accent"
                 >

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
-import { AgentPickerPopover } from './agent-picker-popover';
+import { AgentPickerPopover, cycleCanvasAgent } from './agent-picker-popover';
 
 async function waitFor<T>(find: () => T | null, timeoutMs = 3000): Promise<T> {
   const started = Date.now();
@@ -24,7 +24,7 @@ describe('AgentPickerPopover', () => {
     const dispose = render(
       () => (
         <AgentPickerPopover
-          agent="canvas"
+          agent="discuss"
           onAgentChange={(value) => {
             picked.push(value);
           }}
@@ -39,20 +39,26 @@ describe('AgentPickerPopover', () => {
       trigger.click();
       const list = await waitFor(() => document.body.querySelector('[cmdk-root]'));
       expect(list.querySelector('[role="listbox"]')).not.toBeNull();
-      expect(host.querySelector('[data-agent-glyph="canvas"]')).not.toBeNull();
-      expect(list.querySelector('[data-agent-glyph="discuss"]')).not.toBeNull();
+      expect(host.querySelector('.i-mdi-chat-processing-outline')).not.toBeNull();
+      expect(list.querySelector('.i-mdi-file-document-edit-outline')).not.toBeNull();
       const items = list.querySelectorAll<HTMLElement>('[cmdk-item]');
       expect(items.length).toBeGreaterThan(1);
       const discuss = await waitFor(() =>
-        document.body.querySelector<HTMLElement>('[cmdk-item][data-value="discuss"]'),
+        document.body.querySelector<HTMLElement>('[cmdk-item][data-value="architect"]'),
       );
       discuss.click();
-      expect(picked).toEqual(['discuss']);
+      expect(picked).toEqual(['architect']);
       // Let Kobalte finish its close/presence cycle before tearing the tree down.
       await new Promise((resolve) => setTimeout(resolve, 100));
     } finally {
       dispose();
       host.remove();
     }
+  });
+
+  test('cycles Discuss -> Plan -> Build', () => {
+    expect(cycleCanvasAgent('discuss')).toBe('architect');
+    expect(cycleCanvasAgent('architect')).toBe('build');
+    expect(cycleCanvasAgent('build')).toBe('discuss');
   });
 });

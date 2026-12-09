@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import type { AgentStreamEvent } from '../../../components/agent-stream/agent-stream-console';
 import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
 import {
+  applySubagentModelOverride,
   applyToolsConfigOverride,
   collectSessionTouchedFiles,
   collectUnifiedContextFiles,
   computeSessionUsageSummary,
   estimateMessagesTokens,
   formatUsdCost,
+  parseToolsConfigJSON,
   resolveBranchConstraints,
   resolveModelContextLimit,
   resolveScopedThoughts,
@@ -179,6 +181,68 @@ describe('chat-context-helpers', () => {
       defaultEnabled: true,
     });
     expect(cleared).toBe('{}');
+  });
+
+  test('parses subagent_models alongside skills and MCP overrides', () => {
+    const parsed = parseToolsConfigJSON(
+      '{"skills":{"tdd":true},"mcp":{"fabrik":false},"subagent_models":{"builder":"opencode:opencode-go/glm-5","explore":"fast","unknown-agent":"x"}}',
+    );
+    expect(parsed.skills).toEqual({ tdd: true });
+    expect(parsed.mcp).toEqual({ fabrik: false });
+    expect(parsed.subagentModels).toEqual({
+      builder: 'opencode:opencode-go/glm-5',
+      explore: 'fast',
+    });
+  });
+
+  test('sets and clears per-thread subagent model overrides', () => {
+    const base = '{"skills":{"tdd":true},"mcp":{"fabrik":false}}';
+    const set = applySubagentModelOverride({
+      raw: base,
+      agent: 'Builder',
+      nextModel: 'opencode:opencode-go/glm-5',
+    });
+    expect(set).toBe(
+      '{"skills":{"tdd":true},"mcp":{"fabrik":false},"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}',
+    );
+    expect(applySubagentModelOverride({ raw: set, agent: 'builder', nextModel: '' })).toBe(base);
+    expect(
+      applySubagentModelOverride({
+        raw: set,
+        agent: 'builder',
+        nextModel: 'cursor:gpt-5',
+        globalDefault: 'cursor:gpt-5',
+      }),
+    ).toBe(base);
+  });
+
+  test('preserves subagent_models when toggling skills and MCP servers', () => {
+    const raw = applySubagentModelOverride({
+      raw: '{}',
+      agent: 'builder',
+      nextModel: 'opencode:opencode-go/glm-5',
+    });
+    expect(raw).toBe('{"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}');
+    const withSkill = applyToolsConfigOverride({
+      raw,
+      kind: 'skills',
+      key: 'tdd',
+      nextEnabled: true,
+      defaultEnabled: false,
+    });
+    expect(withSkill).toBe(
+      '{"skills":{"tdd":true},"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}',
+    );
+    const withMcp = applyToolsConfigOverride({
+      raw: withSkill,
+      kind: 'mcp',
+      key: 'fabrik',
+      nextEnabled: false,
+      defaultEnabled: true,
+    });
+    expect(withMcp).toBe(
+      '{"skills":{"tdd":true},"mcp":{"fabrik":false},"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}',
+    );
   });
 
   test('collects session-touched files from edits, artifacts, and locations', () => {

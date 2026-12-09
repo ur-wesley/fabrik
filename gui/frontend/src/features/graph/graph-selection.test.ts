@@ -122,7 +122,13 @@ describe('computeSelectionCapabilities', () => {
     expect(mixed.commonKind).toBeNull();
     expect(mixed.formableFeatureIds).toEqual(['th-idea']);
     expect(mixed.materializableIds).toEqual(['th-feat', 'th-task-1', 'th-parent']);
-    expect(mixed.buildableIds).toEqual(['th-task-2', 'th-parent']);
+    expect(mixed.buildableIds).toEqual([
+      'th-idea',
+      'th-feat',
+      'th-task-1',
+      'th-task-2',
+      'th-parent',
+    ]);
     expect(mixed.verifiableIds).toEqual([
       'th-idea',
       'th-feat',

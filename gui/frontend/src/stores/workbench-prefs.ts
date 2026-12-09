@@ -42,13 +42,6 @@ const DISABLED_POLICY: WorkbenchScreenPolicy = {
 };
 
 const WORKBENCH_SCREEN_POLICIES: Partial<Readonly<Record<Screen, WorkbenchScreenPolicy>>> = {
-  tracker: {
-    enabled: true,
-    defaultOpen: true,
-    defaultRailVisible: true,
-    defaultTab: 'diff',
-    allowedTabs: ['diff', 'terminal', 'files', 'checks'],
-  },
   improve: {
     enabled: true,
     defaultOpen: false,

@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, type Accessor } from 'solid-js';
+import { prefersReducedMotion } from '../../lib/appearance';
 import {
   clampCameraFrame,
   computeNodeBounds,
@@ -27,8 +28,8 @@ function shouldSnapCameraInstantly(): boolean {
   if (typeof navigator !== 'undefined' && /happy-?dom|jsdom/iu.test(navigator.userAgent)) {
     return true;
   }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof window !== 'undefined' && typeof requestAnimationFrame === 'function') {
+    return prefersReducedMotion();
   }
   return typeof requestAnimationFrame !== 'function';
 }

@@ -11,12 +11,12 @@ import {
 import { queryClient } from '../../lib/query-client';
 import { canvasBoardLabel, canvasProjectLabel, type CanvasProject } from '../../types/canvas';
 import { pickScratchProject } from './chat-board-bootstrap';
-import type { ChatViewFilter } from './chat-thread-list';
+import type { ChatThreadItem, ChatViewFilter } from './chats-types';
 import {
   compareChatThreadsDesc,
+  isBuildThread,
   isChatArchived,
   parseScopeIds,
-  type ChatThreadItem,
 } from './chats-types';
 
 export interface ChatBoardMeta {
@@ -108,6 +108,11 @@ export function filterThreads(
     }
     if (filter === 'archived' && !archived) {
       return false;
+    }
+    if (filter === 'builds') {
+      if (archived || !isBuildThread(entry.session)) {
+        return false;
+      }
     }
     return matchesThreadQuery(entry, query);
   });

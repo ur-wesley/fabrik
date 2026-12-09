@@ -29,7 +29,6 @@ export type HotkeyActionId =
   | 'nav.chats'
   | 'nav.tasks'
   | 'nav.team'
-  | 'nav.tracker'
   | 'nav.next'
   | 'nav.improve'
   | 'nav.memory'
@@ -215,13 +214,6 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
     defaultBinding: 'g e',
     scope: 'global',
   },
-  'nav.tracker': {
-    id: 'nav.tracker',
-    group: 'Navigation',
-    label: 'Go to Tracker',
-    defaultBinding: 'g r',
-    scope: 'global',
-  },
   'nav.next': {
     id: 'nav.next',
     group: 'Navigation',
@@ -288,7 +280,6 @@ export const DEFAULT_HOTKEYS: Readonly<Record<HotkeyActionId, string>> = {
   'nav.chats': HOTKEY_DEFINITION_MAP['nav.chats'].defaultBinding,
   'nav.tasks': HOTKEY_DEFINITION_MAP['nav.tasks'].defaultBinding,
   'nav.team': HOTKEY_DEFINITION_MAP['nav.team'].defaultBinding,
-  'nav.tracker': HOTKEY_DEFINITION_MAP['nav.tracker'].defaultBinding,
   'nav.next': HOTKEY_DEFINITION_MAP['nav.next'].defaultBinding,
   'nav.improve': HOTKEY_DEFINITION_MAP['nav.improve'].defaultBinding,
   'nav.memory': HOTKEY_DEFINITION_MAP['nav.memory'].defaultBinding,
@@ -303,7 +294,6 @@ export const NAV_ACTION_FOR_SCREEN: Readonly<Record<Screen, HotkeyActionId>> = {
   chats: 'nav.chats',
   tasks: 'nav.tasks',
   team: 'nav.team',
-  tracker: 'nav.tracker',
   next: 'nav.next',
   improve: 'nav.improve',
   memory: 'nav.memory',
@@ -318,7 +308,6 @@ export const SCREEN_FOR_NAV_ACTION: Partial<Readonly<Record<HotkeyActionId, Scre
   'nav.chats': 'chats',
   'nav.tasks': 'tasks',
   'nav.team': 'team',
-  'nav.tracker': 'tracker',
   'nav.next': 'next',
   'nav.improve': 'improve',
   'nav.memory': 'memory',

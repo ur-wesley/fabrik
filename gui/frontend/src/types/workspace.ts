@@ -6,7 +6,6 @@ export type Screen =
   | 'chats'
   | 'graph'
   | 'flows'
-  | 'tracker'
   | 'improve'
   | 'memory'
   | 'lookup'
@@ -37,7 +36,6 @@ export const LOOP_SCREENS: readonly Screen[] = [
   'chats',
   'tasks',
   'team',
-  'tracker',
   'next',
   'improve',
 ] as const;
@@ -53,7 +51,6 @@ export function isScreen(value: string): value is Screen {
     value === 'chats' ||
     value === 'graph' ||
     value === 'flows' ||
-    value === 'tracker' ||
     value === 'improve' ||
     value === 'memory' ||
     value === 'lookup' ||
@@ -81,6 +78,36 @@ export interface DirectorySuggestions {
   readonly exact_exists: boolean;
   readonly exact_entry: DirectoryEntry | null;
   readonly entries: readonly DirectoryEntry[];
+}
+
+/** One shortcut destination in the project picker's directory browser sidebar. */
+export interface QuickPlace {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  readonly icon: string;
+}
+
+/** One directory listing plus the navigation metadata the two-pane picker needs. */
+export interface DirectoryBrowseResult {
+  readonly current_dir: string;
+  readonly parent_dir: string;
+  readonly home_dir: string;
+  readonly quick_places: readonly QuickPlace[];
+  readonly entries: readonly DirectoryEntry[];
+  readonly is_fabrik: boolean;
+  readonly is_git: boolean;
+}
+
+/** A project OpenCode knows about on this machine. */
+export interface OpenCodeProject {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string;
+  readonly vcs?: string;
+  readonly updated_at: number;
+  readonly is_fabrik: boolean;
+  readonly is_git: boolean;
 }
 
 export interface ToastMessage {

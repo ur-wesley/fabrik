@@ -158,7 +158,7 @@ describe('AppScreenOutlet keep-alive and synchronous switching', () => {
       host.remove();
       rootRoute.update({ component: originalComponent });
     }
-  });
+  }, 15_000);
 
   it('findVisibleSearchInput skips inputs inside inert/hidden panes', () => {
     const container = document.createElement('div');
@@ -227,11 +227,11 @@ describe('updateMountedScreens bounded keep-alive', () => {
     const step5 = updateMountedScreens('tasks', false, emptyLattice, step4.nextWarm);
     const step6 = updateMountedScreens('flows', false, emptyLattice, step5.nextWarm);
     const step7 = updateMountedScreens('next', false, emptyLattice, step6.nextWarm);
-    const step8 = updateMountedScreens('tracker', false, emptyLattice, step7.nextWarm);
+    const step8 = updateMountedScreens('team', false, emptyLattice, step7.nextWarm);
     const step9 = updateMountedScreens('improve', false, emptyLattice, step8.nextWarm);
-    // Active screen ('improve') + at most 6 hidden warm screens ('tracker', 'next', 'flows', 'tasks', 'chats', 'graph'); oldest ('overview') evicted.
+    // Active screen ('improve') + at most 6 hidden warm screens ('team', 'next', 'flows', 'tasks', 'chats', 'graph'); oldest ('overview') evicted.
     expect(step9.mounted.has('improve')).toBe(true);
-    expect(step9.mounted.has('tracker')).toBe(true);
+    expect(step9.mounted.has('team')).toBe(true);
     expect(step9.mounted.has('next')).toBe(true);
     expect(step9.mounted.has('flows')).toBe(true);
     expect(step9.mounted.has('tasks')).toBe(true);

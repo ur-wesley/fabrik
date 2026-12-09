@@ -1,11 +1,13 @@
 /* oxlint-disable eslint/max-lines -- Chat composer controller owns slash/mention/file/MCP/keyboard logic in one cohesive unit. */
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { api } from '../../lib/api';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
 import type { CanvasChatAgentId, CanvasChatMCPStatus, CanvasProjectFile } from '../../types/canvas';
 import { isCanvasChatAgentId } from '../../types/canvas';
 import { cycleCanvasAgent } from './agent-picker-popover';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import { computeListEdit, type ListEdit, type ListEditKey } from './composer-list-editing';
 import { applyTextareaEdit } from './composer-textarea-edit';
@@ -22,11 +24,12 @@ import {
   type SlashSubmitDecision,
 } from './slash-commands';
 import {
+  assertAttachmentBudget,
   buildPastedAttachment,
   isLargePaste,
   readFileAsAttachment,
   type ChatAttachment,
-} from './chat-attachments';
+} from '../../lib/chat-attachments';
 import {
   activeMentionQuery,
   extractMentionedAgents,
@@ -74,17 +77,41 @@ export interface UseComposerControllerOptions {
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
+  /** Opens the rewind dialog on the latest turn (`/rewind`, double-Esc). */
+  readonly onRewind?: () => void;
   /** Runs agent-switching slash commands (flow or agent kinds). Without it they fall back to flow/send. */
   readonly onSlashSubmit?: (decision: SlashSubmitDecision, text: string) => void;
   /** Runs `/skip`, `/mode` and `/why`. They are handled here even without it and never sent. */
   readonly onFlowCommand?: (cmd: FlowSlashCommand) => void;
   readonly onAddAttachments: (items: readonly ChatAttachment[]) => void;
+  /** Attachments already on the draft, so the total payload cap spans every added file. */
+  readonly attachments?: () => readonly ChatAttachment[];
   readonly focusInput: () => void;
   /** Gates smart list editing (Shift+Enter, Tab, Shift+Tab). Defaults to on. */
   readonly markdownEnabled?: () => boolean;
   /** The composer textarea. Edits go through it so native undo records them. */
   readonly textarea?: () => HTMLTextAreaElement | undefined;
 }
+
+/**
+ * Capability each mutating slash command needs on the active machine. They change the repo (git
+ * write), the checkout (edit), the queue or the thread, so a restricted remote must never reach
+ * the backend and collect one refusal toast per attempt. Read-only commands (`/copy`, `/clear`,
+ * `/tangent`) and the flow toggles (`/skip`, `/mode`, `/why`) stay ungated.
+ */
+const MUTATING_SLASH_CAPS: Readonly<Record<string, Capability>> = {
+  ship: Capability.CapGitWrite,
+  worktree: Capability.CapEdit,
+  pause: Capability.CapRun,
+  resume: Capability.CapRun,
+  retry: Capability.CapRun,
+  delegate: Capability.CapRun,
+  rewind: Capability.CapChat,
+  rename: Capability.CapChat,
+  build: Capability.CapChat,
+  do: Capability.CapChat,
+  verify: Capability.CapChat,
+};
 
 function toMCPServerMention(server: CanvasChatMCPStatus): MCPServerMention {
   return {
@@ -102,6 +129,7 @@ function toMCPServerMention(server: CanvasChatMCPStatus): MCPServerMention {
  * Slash/mention menus, file/MCP search, paste/drop attachments, and keyboard navigation for ChatComposer.
  */
 export function useComposerController(opts: UseComposerControllerOptions) {
+  const perms = useRemotePermissions();
   const [forceSlash, setForceSlash] = createSignal(false);
   const [forceMention, setForceMention] = createSignal(false);
   const [menuIndex, setMenuIndex] = createSignal(0);
@@ -111,6 +139,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   const [caretIndex, setCaretIndex] = createSignal<number | undefined>(undefined);
   const [pendingCaret, setPendingCaret] = createSignal<number | null>(null);
   let loadedMcpKey: string | null = null;
+  let lastEscAt = 0;
 
   const fileSearch = createDebouncedSearchPreset<
     { readonly boardId: string; readonly repoPath: string; readonly searchText: string },
@@ -133,16 +162,26 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (list.length === 0) {
       return;
     }
-    const added: ChatAttachment[] = [];
+    const accepted: ChatAttachment[] = [];
     for (const file of list) {
       try {
-        added.push(await readFileAsAttachment(file));
+        assertAttachmentBudget([...(opts.attachments?.() ?? []), ...accepted], {
+          name: file.name,
+          size: file.size,
+        });
+      } catch (err) {
+        // One message, then stop: every later file would breach the same cap.
+        toast.error(err instanceof Error ? err.message : `Failed to attach ${file.name}`);
+        break;
+      }
+      try {
+        accepted.push(await readFileAsAttachment(file));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : `Failed to attach ${file.name}`);
       }
     }
-    if (added.length > 0) {
-      opts.onAddAttachments(added);
+    if (accepted.length > 0) {
+      opts.onAddAttachments(accepted);
     }
   };
 
@@ -169,8 +208,14 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (text !== '' && isLargePaste(text)) {
       event.preventDefault();
       const nextIdx = pasteCounter() + 1;
-      setPasteCounter(nextIdx);
       const att = buildPastedAttachment(text, nextIdx);
+      try {
+        assertAttachmentBudget(opts.attachments?.() ?? [], att);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Paste exceeds the attachment limit');
+        return;
+      }
+      setPasteCounter(nextIdx);
       opts.onAddAttachments([att]);
       toast.message(`Large paste attached as ${att.name}`);
     }
@@ -276,6 +321,19 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     setMenuIndex(0);
   };
 
+  /**
+   * True when a mutating slash command is not permitted on the active machine. It warns once and
+   * keeps the draft, so nothing is sent and no backend refusal toast follows.
+   */
+  const slashDenied = (id: string): boolean => {
+    const cap = MUTATING_SLASH_CAPS[id];
+    if (cap === undefined || perms.can(cap)) {
+      return false;
+    }
+    toast.warning(perms.deniedTitle(cap) ?? 'Not permitted on this machine');
+    return true;
+  };
+
   /** Accepts a slash menu item: completes the command in the draft, never runs or sends. */
   const acceptSlash = (id: string): void => {
     opts.onDraftChange(completeSlashDraft(id, opts.draft()));
@@ -301,6 +359,9 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       opts.onCopyTranscript();
     } else if (id === 'clear') {
       opts.onDraftChange('');
+    } else if (id === 'rewind') {
+      opts.onDraftChange('');
+      opts.onRewind?.();
     }
     if (draft.startsWith('/')) {
       opts.onDraftChange('');
@@ -495,6 +556,10 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       return;
     }
     const decision = slashSubmitDecision(draft);
+    if (decision.kind !== 'send' && slashDenied(decision.id)) {
+      closeMenus();
+      return;
+    }
     if (decision.kind === 'local') {
       runSlash(decision.id);
       return;
@@ -696,6 +761,24 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (event.key === 'Escape' && opts.sending()) {
       event.preventDefault();
       opts.onCancel();
+      return;
+    }
+    if (event.key === 'Escape' && !opts.sending() && opts.onRewind !== undefined) {
+      // Double-Esc on an empty composer rewinds to the latest turn; a single Esc keeps
+      // its existing behavior (menus already closed above, so this only tracks timing).
+      if (opts.draft() !== '') {
+        lastEscAt = 0;
+        return;
+      }
+      const now = Date.now();
+      if (now - lastEscAt < 600) {
+        lastEscAt = 0;
+        event.preventDefault();
+        opts.onDraftChange('');
+        opts.onRewind();
+        return;
+      }
+      lastEscAt = now;
     }
   };
 

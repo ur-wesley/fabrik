@@ -124,6 +124,13 @@ Fabrik is a desktop agent workbench (Wails) for Fabrik projects: kanban issues, 
 - JS consumers (Sigma graph, Ghostty terminal, Pierre diffs, widget iframes) read `resolvedTheme()` or `isDarkTheme()` from `lib/theme.ts`. Do not call `matchMedia` directly.
 - Where the user changes it: Settings → Workspace → Appearance → Theme, and the command palette "Theme: …" actions.
 
+**Appearance & Rendering** is a separate, persisted settings group.
+
+- Owned by `lib/appearance.ts`. Stored in `localStorage` under `fabrik.appearance.v1` and mirrored to `settings.toml` under `[appearance]`.
+- It sets attributes on `<html>`: `data-accent` (`cobalt` default, `indigo`, `emerald`, `amber`, `rose`, `graphite`), `data-dither` (`off` default, `bayer`, `grain`, `halftone`), `data-reduce-transparency`, `data-reduce-motion`, `data-ligatures`, and `data-density`.
+- `data-accent` overrides `--accent-hue` (and the graphite monochrome token set); `data-dither` draws the fixed viewport dither overlay; `data-reduce-transparency` drops glass to opaque washes; `data-reduce-motion` mirrors `prefers-reduced-motion`; `data-ligatures="off"` swaps to plain IBM Plex; `data-density` (`compact` / `comfortable`) switches the size and text token set.
+- Where the user changes it: Settings → Workspace → Appearance.
+
 Runtime tokens live in `gui/frontend/src/index.css` (`--theme-*`, `--cp-*`, `--fabrik-*`). The `@theme inline` block maps them to Tailwind utilities (`bg-base`, `text-fg`, `border-line`, and so on). **When this file and the CSS disagree, the CSS wins.**
 
 ## Colors
@@ -262,11 +269,11 @@ Rules:
 - Kanban lanes are tonal (`bg-panel/40` plus a hairline), not glass.
 - Where `backdrop-filter` is unsupported (`@supports not`), every glass surface falls back to an opaque wash.
 
-### Deprecated legacy classes
+### Removed legacy classes
 
-These are still defined in `index.css` and still used by 7 feature files. Do not use them in new code; migrate to the utilities above.
+`.glass-dialog`, `.chrome-toolbar`, `.chrome-card`, and `.glass-sheet` have been removed from `index.css` — the `no-legacy-surface` guard rule rejects them in code. Use the utilities above instead:
 
-| Legacy class | Replace with |
+| Removed class | Replace with |
 | --- | --- |
 | `.glass-dialog` | `surface-dialog` |
 | `.chrome-toolbar` | `surface-toolbar` |

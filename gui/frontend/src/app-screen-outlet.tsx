@@ -44,7 +44,6 @@ const SCREEN_TITLES: Readonly<Record<Screen, string>> = {
   chats: 'Chats',
   graph: 'Graph',
   flows: 'Flows',
-  tracker: 'Tracker',
   improve: 'Improve',
   memory: 'Memory',
   lookup: 'Lookup',
@@ -122,10 +121,6 @@ const teamEntry = createPreloadableView(
   () => import('./features/team/team-view'),
   (m) => m.TeamView,
 );
-const trackerEntry = createPreloadableView(
-  () => import('./features/tracker/tracker-view'),
-  (m) => m.TrackerView,
-);
 const flowsEntry = createPreloadableView(
   () => import('./features/flows/flows-view'),
   (m) => m.FlowsView,
@@ -137,7 +132,6 @@ const PRELOADER_BY_SCREEN: Readonly<Record<Screen, () => Promise<void>>> = {
   chats: chatsEntry.preload,
   tasks: tasksEntry.preload,
   team: teamEntry.preload,
-  tracker: trackerEntry.preload,
   next: nextEntry.preload,
   improve: improveEntry.preload,
   memory: memoryEntry.preload,
@@ -160,7 +154,6 @@ const OverviewView = overviewEntry.View;
 const SettingsView = settingsEntry.View;
 const TasksView = tasksEntry.View;
 const TeamView = teamEntry.View;
-const TrackerView = trackerEntry.View;
 const FlowsView = flowsEntry.View;
 
 interface ScreenPaneProps extends ParentProps {
@@ -442,13 +435,6 @@ export function AppScreenOutlet(): JSX.Element {
         );
       case 'flows':
         return <FlowsView repoPath={repo() ?? undefined} />;
-      case 'tracker':
-        return (
-          <TrackerView
-            boardId={layout.activeBoardId() ?? undefined}
-            repoPath={repo() ?? undefined}
-          />
-        );
       case 'improve':
         return (
           <ImproveView

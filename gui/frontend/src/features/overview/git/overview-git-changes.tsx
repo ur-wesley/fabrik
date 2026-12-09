@@ -323,6 +323,7 @@ function CommitBox(props: {
             model={props.acp.model()}
             onModelChange={props.acp.setModel}
             modelOptions={props.acp.modelOptions()}
+            loading={props.acp.modelsLoading()}
             disabled={props.acp.allProvidersDisabled()}
             placement="bottom"
             shortcut={false}

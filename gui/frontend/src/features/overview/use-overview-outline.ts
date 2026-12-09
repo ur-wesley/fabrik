@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { extractMarkdownHeadings } from '../../components/agent-stream/chat-outline';
+import { prefersReducedMotion } from '../../lib/appearance';
 import {
   buildClassicOverviewOutline,
   buildLatticeOverviewOutline,
@@ -22,14 +23,7 @@ function escapeAttrValue(value: string): string {
 }
 
 function scrollBehavior(): ScrollBehavior {
-  if (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ) {
-    return 'auto';
-  }
-  return 'smooth';
+  return prefersReducedMotion() ? 'auto' : 'smooth';
 }
 
 const CLASSIC_SCROLL_OFFSET_PX = 16;

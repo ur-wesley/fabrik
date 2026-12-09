@@ -24,7 +24,7 @@ import {
 import { cn } from '../../lib/utils';
 import type { CanvasACPDiscovery, CanvasConfigPublic } from '../../types/canvas';
 import { acpProviderLabel } from '../../types/canvas';
-import { shortModelLabel } from '../tracker/queue-progress';
+import { shortModelLabel } from '../../lib/format-metrics';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';

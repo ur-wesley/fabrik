@@ -119,6 +119,10 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
     wizard.send({ type: 'SET_VALUE', key, value });
   };
 
+  const selectAndAdvance = (key: string, value: unknown): void => {
+    wizard.send({ type: 'SELECT_AND_ADVANCE', key, value });
+  };
+
   const toggleMultiOption = (key: string, optionValue: string): void => {
     wizard.send({ type: 'TOGGLE_MULTI', key, optionValue });
   };
@@ -141,11 +145,11 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
     <GlassSurface
       tag="form"
       onSubmit={handleSubmit}
-      class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3"
+      class="pointer-events-auto mx-auto mb-2 flex w-full max-w-3xl flex-col gap-2 p-4"
     >
       <div class="flex items-start justify-between gap-2">
-        <div class="flex min-w-0 items-center gap-2">
-          <p class="text-title text-fg">{props.question.title}</p>
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <p class="text-title text-fg select-text">{props.question.title}</p>
           <Show when={visibleFields().length > 1}>
             <Badge variant="neutral" class="shrink-0">
               {clampedStep() + 1} / {visibleFields().length}
@@ -153,7 +157,7 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
           </Show>
           <Show when={props.recommending}>
             <Badge variant="neutral" class="shrink-0">
-              Asking Jev…
+              Recommending…
             </Badge>
           </Show>
         </div>
@@ -174,20 +178,6 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
           const currentVal = () => answers()[field.key];
           const fieldRec = (): CanvasFieldRecommendation | undefined =>
             props.recommendation?.fields?.[field.key];
-          const recConfidenceLabel = (optVal?: string): string => {
-            const rec = fieldRec();
-            if (rec === undefined) {
-              return '';
-            }
-            const prob =
-              optVal !== undefined
-                ? (rec.probabilities?.[optVal] ?? rec.confidence)
-                : rec.confidence;
-            if (typeof prob === 'number' && prob > 0) {
-              return `Jev · ${Math.round(prob * 100)}%`;
-            }
-            return 'Jev';
-          };
           const isOptionRecommended = (optVal: string): boolean => {
             const rec = fieldRec();
             if (rec === undefined) {
@@ -207,31 +197,31 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
           };
 
           return (
-            <div class="mt-2.5 flex flex-col gap-1.5">
-              <div class="flex items-baseline justify-between gap-2">
-                <span class="text-meta font-medium text-fg">
+            <div class="flex flex-col gap-2">
+              <div class="flex flex-col gap-1">
+                <p class="text-body-strong text-fg select-text">
                   {field.title ?? field.key}
                   <Show when={field.required}>
                     <span class="ml-0.5 text-danger">*</span>
                   </Show>
-                </span>
+                </p>
+                <Show when={field.description}>
+                  <p class="text-meta select-text">{field.description}</p>
+                </Show>
               </div>
-              <Show when={field.description}>
-                <p class="text-meta">{field.description}</p>
-              </Show>
 
               <Show when={field.type === 'boolean'}>
-                <div class="flex items-center gap-1.5">
+                <div class="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     size="sm"
                     variant={currentVal() === true ? 'primary' : 'outline'}
                     disabled={props.busy}
-                    onClick={() => setFieldValue(field.key, true)}
+                    onClick={() => selectAndAdvance(field.key, true)}
                   >
                     Yes
                     <Show when={isOptionRecommended('true')}>
-                      <span class="ml-1.5 text-code opacity-80">{recConfidenceLabel()}</span>
+                      <Badge variant="info">Recommended</Badge>
                     </Show>
                   </Button>
                   <Button
@@ -239,11 +229,11 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                     size="sm"
                     variant={currentVal() === false ? 'primary' : 'outline'}
                     disabled={props.busy}
-                    onClick={() => setFieldValue(field.key, false)}
+                    onClick={() => selectAndAdvance(field.key, false)}
                   >
                     No
                     <Show when={isOptionRecommended('false')}>
-                      <span class="ml-1.5 text-code opacity-80">{recConfidenceLabel()}</span>
+                      <Badge variant="info">Recommended</Badge>
                     </Show>
                   </Button>
                 </div>
@@ -254,35 +244,39 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                   (field.type === 'string' || field.type === 'multiselect') && options().length > 0
                 }
               >
-                <div class="flex flex-col gap-1.5">
+                <div class="flex flex-col gap-2">
                   <For each={options()}>
                     {(opt) => {
                       const recommended = () => isOptionRecommended(opt.value);
                       return (
                         <RowButton
                           disabled={props.busy}
+                          aria-pressed={isOptionSelected(opt.value)}
                           onClick={() => {
                             if (field.type === 'multiselect') {
                               toggleMultiOption(field.key, opt.value);
-                            } else {
-                              setFieldValue(field.key, opt.value);
+                              return;
                             }
+                            selectAndAdvance(field.key, opt.value);
                           }}
                           class={cn(
-                            'w-full cursor-pointer rounded-control border px-2.5 py-1.5 text-left text-meta transition-colors',
+                            'flex-col items-stretch gap-1 px-3 py-2',
+                            'w-full cursor-pointer rounded-control border text-left transition-colors',
                             optionRowClass(isOptionSelected(opt.value), recommended()),
                           )}
                         >
-                          <div class="flex items-center justify-between gap-2">
-                            <span class="font-medium">{opt.label}</span>
+                          <div class="flex w-full items-center justify-between gap-2 text-body-strong text-fg">
+                            <span class="min-w-0">{opt.label}</span>
                             <Show when={recommended()}>
                               <Badge variant="info" class="shrink-0">
-                                {recConfidenceLabel(opt.value)}
+                                Recommended
                               </Badge>
                             </Show>
                           </div>
                           <Show when={opt.description}>
-                            <div class="mt-0.5 text-meta">{opt.description}</div>
+                            <div class="text-meta text-muted leading-snug select-text">
+                              {opt.description}
+                            </div>
                           </Show>
                         </RowButton>
                       );
@@ -339,8 +333,8 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
         }}
       </Show>
 
-      <div class="mt-3 flex items-center justify-between gap-2">
-        <div>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
           <Show when={clampedStep() > 0}>
             <Button
               type="button"
@@ -404,16 +398,18 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
   };
   return (
     <GlassSurface
-      class="pointer-events-auto mx-auto mb-2 w-full max-w-3xl p-3"
+      class="pointer-events-auto mx-auto mb-2 flex w-full max-w-3xl flex-col gap-2 p-4"
       // guard-allow raw-button: permission card keyboard shortcuts need a focusable region without stealing composer typing
       tabIndex={0}
       onKeyDown={handleKey}
     >
       <div class="flex items-start justify-between gap-2">
-        <div class="min-w-0">
-          <p class="text-title text-fg">Permission required · {props.permission.action}</p>
+        <div class="flex min-w-0 flex-col gap-1">
+          <p class="text-title text-fg select-text">
+            Permission required · {props.permission.action}
+          </p>
           <Show when={props.permission.message}>
-            <p class="mt-0.5 text-meta">{props.permission.message}</p>
+            <p class="text-meta select-text">{props.permission.message}</p>
           </Show>
         </div>
         <Show when={saveScopes().length > 0}>
@@ -431,7 +427,7 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
 
       <Show when={edit()}>
         {(editVal) => (
-          <div class="mt-2 flex flex-col gap-1.5 rounded-control border border-line bg-field px-2.5 py-1.5">
+          <div class="flex select-text flex-col gap-1.5 rounded-control border border-line bg-field px-2.5 py-1.5">
             <div class="flex items-center gap-2 text-code">
               <span
                 class="i-mdi-file-edit-outline size-3.5 shrink-0 text-muted"
@@ -456,14 +452,14 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
       </Show>
 
       <Show when={edit() === null && command() !== ''}>
-        <pre class="mt-2 overflow-x-auto rounded-control border border-line bg-field px-2.5 py-1.5 font-mono text-code leading-relaxed text-fg">
+        <pre class="select-text overflow-x-auto rounded-control border border-line bg-field px-2.5 py-1.5 font-mono text-code leading-relaxed text-fg">
           <span class="text-muted">$ </span>
           {command()}
         </pre>
       </Show>
 
       <Show when={resources().length > 0}>
-        <ul class="mt-2 flex flex-col gap-1 rounded-control border border-line bg-field px-2.5 py-1.5 text-code text-fg">
+        <ul class="flex select-text flex-col gap-1 rounded-control border border-line bg-field px-2.5 py-1.5 text-code text-fg">
           <For each={resources()}>
             {(res) => (
               <li class="min-w-0">
@@ -476,7 +472,7 @@ export function InteractivePermissionCard(props: InteractivePermissionCardProps)
         </ul>
       </Show>
 
-      <div class="mt-3 flex items-center justify-end gap-2">
+      <div class="flex items-center justify-end gap-2">
         <Button
           type="button"
           size="sm"

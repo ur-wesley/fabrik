@@ -29,7 +29,7 @@ export type BuildNextActionId =
   | 'split_tasks'
   | 'accept_plan'
   | 'build_subtree'
-  | 'open_tracker'
+  | 'open_chats'
   | 'retry_run'
   | 'verify'
   | 'archive_tree'
@@ -43,7 +43,7 @@ export const NEXT_ACTION_TO_FLOW: Readonly<
   split_tasks: 'split_tasks',
   accept_plan: 'accept_plan',
   build_subtree: 'build_subtree',
-  open_tracker: 'open_tracker',
+  open_chats: 'open_chats',
   retry_run: 'retry_run',
   verify: 'verify',
   archive_tree: 'archive_tree',
@@ -284,7 +284,7 @@ export function deriveThreadBuildState(input: ThreadBuildInput): ThreadBuildStat
     return { ...base, stage: 'done', next: { id: 'none', label: '' } };
   }
   if (activeCount > 0) {
-    return { ...base, stage: 'build', next: { id: 'open_tracker', label: 'Watch builds' } };
+    return { ...base, stage: 'build', next: { id: 'open_chats', label: 'Watch in Chat' } };
   }
   if (taskCount === 0 && jobs.length === 0) {
     return { ...base, stage: 'plan', next: { id: 'split_tasks', label: 'Split into tasks' } };

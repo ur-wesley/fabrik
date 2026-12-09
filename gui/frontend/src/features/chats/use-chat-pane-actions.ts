@@ -23,6 +23,7 @@ import {
   collectLatestPendingPatches,
   pickPlanRoot,
 } from './build-flow/pending-patches';
+import type { ChatAttachment } from '../../lib/chat-attachments';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 import { createRewindActions } from './chat-rewind-actions';
 import { createProviderSwitchActions } from './chat-provider-switch';
@@ -39,13 +40,16 @@ export interface UseChatPaneActionsOptions {
   readonly onRename: () => ((sessionId: string, title: string) => void | Promise<void>) | undefined;
   readonly onAutoTitle: () => ((sessionId: string, title: string) => void) | undefined;
   readonly onBoardMutated: () => (() => void) | undefined;
-  readonly sendMessage: (overrideText?: string) => Promise<void>;
+  readonly sendMessage: (
+    overrideText?: string,
+    overrideAttachments?: readonly ChatAttachment[],
+  ) => Promise<void>;
   readonly handleSpinDiscuss: (topic?: string) => Promise<void>;
   readonly runBuildFlow?: (action: BuildFlowAction) => void;
   /** Routes a slash prompt (`/plan x`, `/discuss`) through the agent handoff; true when handled. */
   readonly runSlashText?: (text: string) => boolean;
   /** Reload a thread after a rewind, the way a finished turn reloads it. */
-  readonly reloadHistory?: (sessionId: string) => void;
+  readonly reloadHistory?: (sessionId: string) => Promise<void> | void;
   /** Select the thread a fork created. */
   readonly onForkSelected?: (session: CanvasACPSession) => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
@@ -212,6 +216,10 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     focusComposerInput();
   };
 
+  const handleSyncToCanvas = async (): Promise<void> => {
+    await handleAcceptPlan();
+  };
+
   const handleThinkingChange = async (next: string): Promise<void> => {
     const level = normalizeThinkingLevel(next);
     state.setThinkingLevel(level);
@@ -376,6 +384,7 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     commitRename,
     handleApplyPatch,
     handleAcceptPlan,
+    handleSyncToCanvas,
     acceptingPlan,
     handleRefinePatch,
     handleThinkingChange,

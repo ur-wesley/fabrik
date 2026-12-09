@@ -85,7 +85,7 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
         >
           <div
             class={cn(
-              'group relative min-w-0',
+              'group relative min-w-0 select-text',
               props.terminalMode
                 ? 'py-0.5 text-fg'
                 : 'rounded-card border border-card-line bg-card px-2.5 py-2 text-card-fg',
@@ -179,7 +179,7 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
                 </Show>
               </div>
               <Show when={props.item.kind !== 'step_group' && props.item.body.trim() !== ''}>
-                <pre class="mt-1 max-h-48 overflow-auto rounded-control border border-line bg-panel/70 p-2 text-code leading-relaxed text-fg">
+                <pre class="mt-1 max-h-48 select-text overflow-auto rounded-control border border-line bg-panel/70 p-2 text-code leading-relaxed text-fg">
                   {props.item.kind === 'step_group' ? '' : props.item.body}
                 </pre>
               </Show>
@@ -242,7 +242,7 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
                 </span>
               </div>
               <Show when={props.item.kind !== 'step_group' && props.item.body.trim() !== ''}>
-                <pre class="mt-1 overflow-x-auto rounded-control border border-line bg-danger-bg p-2 text-code leading-relaxed text-danger">
+                <pre class="mt-1 select-text overflow-x-auto rounded-control border border-line bg-danger-bg p-2 text-code leading-relaxed text-danger">
                   {props.item.kind === 'step_group' ? '' : props.item.body}
                 </pre>
               </Show>
@@ -284,7 +284,7 @@ export function CenteredUserTurnBubble(props: {
         props.actionsDisabled === true,
       )}
     >
-      <div class="group relative rounded-dialog border border-accent/25 bg-accent/10 px-3 py-1.5 text-fg">
+      <div class="group relative select-text rounded-dialog border border-accent/25 bg-accent/10 px-3 py-1.5 text-fg">
         <Show when={(props.event.attachments?.length ?? 0) > 0}>
           <div class="mb-1.5 flex flex-wrap gap-1.5">
             <For each={props.event.attachments ?? []}>
@@ -367,6 +367,7 @@ export function CenteredUserTurnBubble(props: {
 export interface CenteredAssistantTurnViewProps {
   readonly turn: AssistantTurn;
   readonly sessionId?: string;
+  readonly boardId?: string | null;
   readonly modelLabel?: string;
   readonly provider?: string;
   readonly streaming?: boolean;
@@ -409,7 +410,7 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
       copyBody={cleanedAssistantCopyText(props.turn.copyText)}
       copyLabel="Response"
     >
-      <div class="group relative py-1 text-fg">
+      <div class="group relative select-text py-1 text-fg">
         <div class="mb-2 flex items-center gap-1.5 text-meta">
           <span
             class="i-mdi-robot-happy-outline size-3.5 shrink-0 text-accent"
@@ -431,6 +432,7 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
         <AssistantTurnParts
           turn={props.turn}
           sessionId={props.sessionId}
+          boardId={props.boardId ?? null}
           provider={props.provider}
           streaming={props.turn.isLive}
           appliedPatchIds={props.appliedPatchIds}
@@ -441,6 +443,7 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
           onRefinePatch={props.onRefinePatch}
           onWidgetChatAction={props.onWidgetChatAction}
           onReviewTurn={props.onReviewTurn}
+          onVerifyTurn={() => props.onWidgetChatAction?.('/verify', 'send')}
         />
         <CreatedEntitiesStrip
           entities={extractCreatedEntities(streamEventsForEntityScan(props.turn))}

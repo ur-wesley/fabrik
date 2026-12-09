@@ -4,6 +4,7 @@ import { ErrorBoundary, type JSX, onCleanup, onMount } from 'solid-js';
 import { delegateEvents } from 'solid-js/web';
 import { toast } from 'solid-sonner';
 import { queryClient } from '../lib/query-client';
+import { installNativeDragBridge } from '../lib/launcher';
 import { registerGuiGlobalErrorHandlers } from '../lib/gui-global-error';
 import { installNativeContextMenuSuppression } from '../lib/native-context-menu';
 import { fabrikRouter } from '../router';
@@ -36,7 +37,9 @@ export function FabrikGuiRoot(): JSX.Element {
     // Kobalte ContextMenuTrigger handlers before `preventDefault()` fires.
     delegateEvents(['contextmenu']);
     const uninstallMenuSuppression = installNativeContextMenuSuppression();
+    const uninstallNativeDrag = installNativeDragBridge();
     onCleanup(() => {
+      uninstallNativeDrag();
       uninstallErrorHandlers();
       uninstallMenuSuppression();
     });

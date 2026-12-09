@@ -18,6 +18,7 @@ import type {
 import { api } from './api';
 import type { ListMemoryOptions } from './api/issues-memory';
 import type { GraphStatus, SnapshotResult } from '../types/graph';
+import type { CanvasACPDiscovery, CanvasConfigPublic, CanvasModel } from '../types/canvas';
 import type { Issue, IssueDetail } from '../types/issue';
 import type { MemListPage, MemTimeline, Observation } from '../types/memory';
 import { queryClient } from './query-client';
@@ -67,6 +68,9 @@ export const fabrikKeys = {
     gantt: (boardId: string, rootThoughtId: string) =>
       [...fabrikKeys.canvas.all, 'gantt', boardId, rootThoughtId] as const,
     drops: (projectId: string) => [...fabrikKeys.canvas.all, 'drops', projectId] as const,
+    acpConfig: () => [...fabrikKeys.canvas.all, 'config'] as const,
+    acpModelsRoot: () => [...fabrikKeys.canvas.all, 'models'] as const,
+    acpModels: (provider: string) => [...fabrikKeys.canvas.all, 'models', provider] as const,
     acpDiscovery: () => [...fabrikKeys.canvas.all, 'acpDiscovery'] as const,
     chatThreads: (projectId: string, boardId: string, repo: string) =>
       [...fabrikKeys.canvas.all, 'chatThreads', projectId, boardId, repo] as const,
@@ -249,6 +253,37 @@ export async function fetchCanvasDecision(thoughtId: string): Promise<CanvasDeci
   );
 }
 
+export async function fetchCanvasACPConfig(options?: {
+  readonly fresh?: boolean;
+}): Promise<CanvasConfigPublic> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.acpConfig(),
+    () => unwrapResult(api.canvasGetConfig()),
+    options,
+  );
+}
+
+export async function fetchCanvasACPDiscovery(options?: {
+  readonly fresh?: boolean;
+}): Promise<readonly CanvasACPDiscovery[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.acpDiscovery(),
+    () => unwrapResult(api.canvasACPDiscovery()),
+    options,
+  );
+}
+
+export async function fetchCanvasModels(
+  provider: string,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasModel[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.acpModels(provider),
+    () => unwrapResult(api.canvasListModels(provider)),
+    options,
+  );
+}
+
 export async function fetchGraphStatus(
   repo: string,
   options?: { readonly fresh?: boolean },
@@ -409,6 +444,12 @@ export function invalidateCanvasBoard(boardId: string): void {
   invalidateQueueQueries(boardId);
   invalidateImproveQueries(boardId);
   invalidateOutcomeQueries(boardId);
+}
+
+export function invalidateCanvasACPQueries(): void {
+  void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpConfig() });
+  void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpDiscovery() });
+  void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpModelsRoot() });
 }
 
 export function invalidateIssueQueries(repo?: string): void {

@@ -1,5 +1,8 @@
-import { api } from '../../lib/api';
-import { cachedFetchQuery, fabrikKeys } from '../../lib/queries';
+import {
+  fetchCanvasACPConfig,
+  fetchCanvasACPDiscovery,
+  fetchCanvasModels,
+} from '../../lib/queries';
 import {
   isCanvasACPProvider,
   normalizeCanvasACPProvider,
@@ -8,18 +11,41 @@ import {
   type CanvasACPDiscovery,
   type CanvasACPProvider,
   type CanvasChatAgentId,
+  type CanvasModel,
 } from '../../types/canvas';
 import { thinkingForCard } from './chat-center-helpers';
 import { resolveModelForProvider } from './resolve-provider-model';
-import type { ChatCenterStateStore } from './use-chat-center-state';
+import type { ChatCenterModel, ChatCenterStateStore } from './use-chat-center-state';
+
+export interface FetchCatalogOptions {
+  readonly fresh?: boolean;
+}
+
+/** Maps backend model rows to the chat center's camelCase model shape. */
+export function mapCanvasModelsToChatModels(
+  list: readonly CanvasModel[],
+): readonly ChatCenterModel[] {
+  return list.map((entry) => ({
+    id: entry.id,
+    label: entry.label,
+    reasoningMode: entry.reasoning_mode,
+    reasoningLevels: entry.reasoning_levels ?? undefined,
+    family: entry.family,
+    familyLabel: entry.family_label,
+    reasoning: entry.reasoning,
+    contextWindow: entry.context_window,
+    maxOutput: entry.max_output,
+  }));
+}
 
 /**
  * ACP provider discovery, model list fetching, and default agent/access sync for ChatCenterPane.
  *
  * The three reads go through the query cache (30 s stale), so the pane's mount path and its
- * provider effect share one in-flight call instead of firing the same request twice. Each read
- * also carries a monotonic sequence: rapid provider switches (`opencode -> claude -> cursor`)
- * commit only the newest answer, never a slower earlier one.
+ * provider effect share one in-flight call instead of firing the same request twice. Model reads
+ * carry a per-provider monotonic sequence: rapid provider switches (`opencode -> claude -> cursor`)
+ * commit only the newest answer for each provider, never a slower earlier one, and a late answer
+ * for a provider the user already left never touches the active model.
  */
 export function createChatAcpCatalog(
   state: ChatCenterStateStore,
@@ -28,7 +54,7 @@ export function createChatAcpCatalog(
 ) {
   let configSeq = 0;
   let discoverySeq = 0;
-  let modelsSeq = 0;
+  const modelsSeq = new Map<CanvasACPProvider, number>();
 
   const syncThinkingFromCard = (
     list: readonly CanvasACPDiscovery[],
@@ -56,15 +82,9 @@ export function createChatAcpCatalog(
     syncThinkingFromCard(list, current);
   };
 
-  const fetchDefaultsConfig = async (): Promise<void> => {
+  const fetchDefaultsConfig = async (options?: FetchCatalogOptions): Promise<void> => {
     const seq = (configSeq += 1);
-    const config = await cachedFetchQuery(['canvas', 'config'], async () => {
-      const res = await api.canvasGetConfig();
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    }).catch(() => null);
+    const config = await fetchCanvasACPConfig(options).catch(() => null);
     if (config === null || seq !== configSeq) {
       return;
     }
@@ -82,58 +102,50 @@ export function createChatAcpCatalog(
     }
   };
 
-  const fetchDiscovery = async (): Promise<void> => {
+  const fetchDiscovery = async (options?: FetchCatalogOptions): Promise<void> => {
     const seq = (discoverySeq += 1);
-    const list = await cachedFetchQuery(fabrikKeys.canvas.acpDiscovery(), async () => {
-      const res = await api.canvasACPDiscovery();
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    }).catch(() => null);
+    const list = await fetchCanvasACPDiscovery(options).catch(() => null);
     if (list === null || seq !== discoverySeq) {
       return;
     }
     applyDiscovery(list);
   };
 
-  const fetchModels = async (next: CanvasACPProvider): Promise<void> => {
-    const seq = (modelsSeq += 1);
+  const fetchModels = async (
+    next: CanvasACPProvider,
+    options?: FetchCatalogOptions,
+  ): Promise<void> => {
+    const seq = (modelsSeq.get(next) ?? 0) + 1;
+    modelsSeq.set(next, seq);
     const card = state.discovery().find((entry) => entry.provider === next);
     if (card !== undefined && !card.enabled) {
-      if (seq === modelsSeq) {
-        state.setModels([]);
+      state.setProviderModelsLoading(next, false);
+      state.setModelsForProvider(next, []);
+      if (state.provider() === next) {
         state.setModel('');
       }
       return;
     }
-    const list = await cachedFetchQuery(['canvas', 'models', next], async () => {
-      const res = await api.canvasListModels(next);
-      if (!res.isOk()) {
-        throw new Error(res.error.message);
+    state.setProviderModelsLoading(next, true);
+    let list: readonly CanvasModel[] | null;
+    try {
+      list = await fetchCanvasModels(next, options).catch(() => null);
+    } finally {
+      if (modelsSeq.get(next) === seq) {
+        state.setProviderModelsLoading(next, false);
       }
-      return res.value;
-    }).catch(() => null);
-    if (seq !== modelsSeq) {
+    }
+    if (modelsSeq.get(next) !== seq) {
       return;
     }
     if (list === null) {
-      state.setModels([]);
+      state.setModelsForProvider(next, []);
       return;
     }
-    state.setModels(
-      list.map((entry) => ({
-        id: entry.id,
-        label: entry.label,
-        reasoningMode: entry.reasoning_mode,
-        reasoningLevels: entry.reasoning_levels ?? undefined,
-        family: entry.family,
-        familyLabel: entry.family_label,
-        reasoning: entry.reasoning,
-        contextWindow: entry.context_window,
-        maxOutput: entry.max_output,
-      })),
-    );
+    state.setModelsForProvider(next, mapCanvasModelsToChatModels(list));
+    if (state.provider() !== next) {
+      return;
+    }
     const current = state.model();
     const resolved = resolveModelForProvider(list, current, card?.default_model ?? '');
     if (resolved !== current) {

@@ -334,6 +334,85 @@ export function thoughtKindIcon(kind: string): string {
   return 'i-mdi-forum-outline';
 }
 
+export type ChatViewFilter = 'active' | 'builds' | 'archived';
+
+export function sessionThreadKind(session: {
+  readonly thread_kind?: unknown;
+  readonly agent?: unknown;
+}): string {
+  const kind =
+    typeof session.thread_kind === 'string' ? session.thread_kind.trim().toLowerCase() : '';
+  if (kind !== '') {
+    return kind;
+  }
+  const agent = typeof session.agent === 'string' ? session.agent.trim().toLowerCase() : '';
+  if (agent === 'build') {
+    return 'build';
+  }
+  return agent;
+}
+
+export function isBuildThread(session: {
+  readonly thread_kind?: unknown;
+  readonly agent?: unknown;
+}): boolean {
+  const kind =
+    typeof session.thread_kind === 'string' ? session.thread_kind.trim().toLowerCase() : '';
+  if (kind === 'build' || kind === 'verify') {
+    return true;
+  }
+  const agent = typeof session.agent === 'string' ? session.agent.trim().toLowerCase() : '';
+  return agent === 'build';
+}
+
+export function sessionBuildStatus(session: { readonly build_status?: unknown }): string {
+  const raw: unknown = session.build_status;
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+export function sessionParentId(session: { readonly parent_session_id?: unknown }): string {
+  const raw: unknown = session.parent_session_id;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+const BUILD_STATUS_LABELS: Readonly<Record<string, string>> = {
+  review: 'Review',
+  ready: 'Review',
+  done: 'Review',
+  success: 'Review',
+  verified: 'Verified',
+  shipped: 'Shipped',
+  failed: 'Failed',
+  error: 'Failed',
+  needs_input: 'Needs input',
+  input: 'Needs input',
+  running: 'Building',
+  working: 'Building',
+};
+
+export function buildStatusLabel(rawStatus: string): string | null {
+  const key = rawStatus.trim().toLowerCase();
+  if (key === '') {
+    return null;
+  }
+  return BUILD_STATUS_LABELS[key] ?? null;
+}
+
+export function formatDiffStat(additions: number, deletions: number): string {
+  const add = Number.isFinite(additions) ? Math.max(0, Math.round(additions)) : 0;
+  const del = Number.isFinite(deletions) ? Math.max(0, Math.round(deletions)) : 0;
+  return `+${add} -${del}`;
+}
+
+export function shortBranchName(branch: string): string {
+  const trimmed = branch.trim();
+  const withoutPrefix = trimmed.startsWith('fabrik/chat-')
+    ? trimmed.slice('fabrik/chat-'.length)
+    : trimmed;
+  const withoutHash = withoutPrefix.replace(/-[0-9a-f]{4}$/iu, '');
+  return withoutHash === '' ? trimmed : withoutHash;
+}
+
 export {
   AGENT_MENTIONS,
   HINT_MENTIONS,

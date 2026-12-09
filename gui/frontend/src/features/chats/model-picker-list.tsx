@@ -8,6 +8,7 @@ import {
 } from '../../components/ui/dropdown-menu';
 import { Kbd } from '../../components/ui/kbd';
 import { EmptyState } from '../../components/ui/empty-state';
+import { Spinner } from '../../components/ui/spinner';
 import { cn } from '../../lib/utils';
 import { TruncateTip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
@@ -17,9 +18,12 @@ import {
   reasoningLevelLabel,
   type ParsedModelEntry,
 } from './model-picker-data';
+import type { ModelPickerRailTab } from './model-picker-provider-tabs';
 
 export interface ModelPickerListProps {
   readonly query: string;
+  readonly loading?: boolean;
+  readonly railTab?: ModelPickerRailTab;
   /** Row key of the row holding the current model (drawn as selected). */
   readonly currentKey: string;
   /** Row key cmdk currently highlights; arrow keys step this row's level. */
@@ -53,7 +57,31 @@ export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
         <Show
           when={props.visibleItems.length > 0}
           fallback={
-            <EmptyState variant="compact" title={<>No models matching "{props.query}"</>} />
+            <Show
+              when={props.loading === true}
+              fallback={
+                <Show
+                  when={props.query.trim() !== ''}
+                  fallback={
+                    <Show
+                      when={props.railTab === 'favorites'}
+                      fallback={
+                        <EmptyState variant="compact" title="No enabled models for this provider" />
+                      }
+                    >
+                      <EmptyState variant="compact" title="No favorite models for this provider" />
+                    </Show>
+                  }
+                >
+                  <EmptyState variant="compact" title={<>No models matching "{props.query}"</>} />
+                </Show>
+              }
+            >
+              <div class="flex items-center gap-2 px-3 py-2 text-meta text-muted" role="status">
+                <Spinner size="xs" />
+                <span>Loading models…</span>
+              </div>
+            </Show>
           }
         >
           <CommandGroup>

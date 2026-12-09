@@ -17,7 +17,6 @@ import {
   buildChatOutline,
   countOutlineHeadings,
 } from '../../../components/agent-stream/chat-outline';
-import { Button } from '../../../components/ui/button';
 import { RowButton } from '../../../components/ui/row-button';
 import { SectionLabel } from '../../../components/ui/section-label';
 import { useAppContext } from '../../../context/app-context';
@@ -32,22 +31,21 @@ import {
 import { useHotkeyPrefs } from '../../../stores/hotkey-prefs';
 import { useTerminalStore } from '../../../stores/terminal-store';
 import type { CanvasACPSession, CanvasChatMCPStatus, DelegatedTask } from '../../../types/canvas';
-import { sessionAutoContinue, sessionWorktreePath } from '../../../types/canvas';
+import { sessionWorktreePath } from '../../../types/canvas';
 import { IconButton } from '../../../components/ui/icon-button';
 import { ChatSidebar, ChatSidebarToggle } from '../chat-sidebar-shell';
 import { toStreamEvents } from '../canvas-chat-text';
 import { parseFileRefs } from '../chats-types';
 import { CHAT_CONTEXT_PANE_ID } from '../chat-sidebars';
 import { todosFromHistory } from '../chat-todos';
-import { type ChatThreadItem, chatSessionTitle } from '../chats-types';
+import { type ChatThreadItem, chatSessionTitle, isBuildThread } from '../chats-types';
 import { useThreadBuildFlow } from '../build-flow/use-thread-build-flow';
 import { buildContextArtifacts, selectPlanArtifacts } from './chat-artifacts-model';
 import type { ContextArtifactItem } from './chat-artifacts-model';
-import { ChatContextArtifacts } from './chat-context-artifacts';
-import { ChatContextBuilds } from './chat-context-builds';
 import { ChatContextDelegate } from './chat-context-delegate';
 import { ChatContextDiff } from './chat-context-diff';
 import { ChatContextFiles } from './chat-context-files';
+import { ChatContextInfo } from './chat-context-info';
 import {
   collectSessionTouchedFiles,
   collectUnifiedContextFiles,
@@ -57,11 +55,7 @@ import {
   type ChatLiveUsageSnapshot,
   type ContextModelMeta,
 } from './chat-context-helpers';
-import { ChatContextLinks } from './chat-context-links';
 import { ChatContextMiniCanvas } from './chat-context-mini-canvas';
-import { ChatContextOutline } from './chat-context-outline';
-import { ChatContextPlan } from './chat-context-plan';
-import { ChatContextScope } from './chat-context-scope';
 import {
   CONTEXT_TAB_BY_ID,
   CONTEXT_TABS,
@@ -72,11 +66,11 @@ import {
 } from './chat-context-tabs';
 import { ChatContextCollapsedActions } from './chat-context-collapsed-actions';
 import { ChatContextTabRail } from './chat-context-tab-rail';
-import { ChatContextTools } from './chat-context-tools';
-import { ChatContextWindow } from './chat-context-window';
 import { useChatContextData } from './use-chat-context-data';
 import { Spinner } from '../../../components/ui/spinner';
 import { PaneHeader } from '../../../components/ui/pane-header';
+import { Capability } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../../environments/use-remote-permissions';
 
 // `ghostty-web` is ~667 KB, so the terminal surface is fetched only once the
 // Terminal tab is actually selected.
@@ -155,9 +149,11 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   });
 
   const [tab, setTab] = createSignal<ContextTab>(loadContextTab());
+  const [explicitTabPick, setExplicitTabPick] = createSignal(false);
 
   /** Every fixed-section switch releases an inspected delegate peer, so the body shows the tab. */
   const handleSelectTab = (next: ContextTab): void => {
+    setExplicitTabPick(true);
     setTab(next);
     local.onSelectPeerTab?.(null);
   };
@@ -195,12 +191,31 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     const requested = local.requestedTab ?? null;
     if (nonce !== 0 && nonce !== handledTabNonce && requested !== null) {
       handledTabNonce = nonce;
+      setExplicitTabPick(true);
       setTab(requested);
       local.onSelectPeerTab?.(null);
     }
   });
 
+  // Auto-default on Build threads: when switching to a build/verify thread and
+  // the user hasn't explicitly pinned another tab this session, prefer `diff`.
+  createEffect(() => {
+    const sid = sessionId();
+    if (sid === null || sid === '') {
+      return;
+    }
+    if (explicitTabPick()) {
+      return;
+    }
+    const current = session();
+    if (current !== null && isBuildThread(current)) {
+      setTab('diff');
+    }
+  });
+
   const terminalStore = useTerminalStore();
+  const perms = useRemotePermissions();
+  const canTerminal = (): boolean => perms.can(Capability.CapTerminal);
 
   // Single-mount terminal: while the Chat Workbench Terminal tab is open, the
   // only live terminal surface lives here (`placement: 'chat'`). Leaving the
@@ -209,6 +224,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   createEffect(() => {
     const active =
       !collapsed() &&
+      canTerminal() &&
       tab() === 'terminal' &&
       (local.activePeerTabId ?? null) === null &&
       (terminalRepo() ?? '').trim() !== '';
@@ -395,15 +411,16 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const tabBadges = createMemo<Readonly<Record<ContextTab, number>>>(() => {
     const repo = (terminalRepo() ?? '').trim();
     return {
-      canvas: scopedThoughts().length,
-      builds: buildState().activeCount,
       diff: sessionEditedPaths().length,
       files: unifiedFiles().length,
       terminal:
         repo !== '' ? terminalStore.runningCountForRepo(repo) : terminalStore.totalRunningTasks(),
-      context: scopedThoughts().length + constraints().length + contextArtifacts().length,
-      plan: buildState().taskCount + planArtifacts().length + agentTodos().length,
-      outline: outlineBadgeCount(),
+      canvas: scopedThoughts().length,
+      info:
+        scopedThoughts().length +
+        constraints().length +
+        contextArtifacts().length +
+        outlineBadgeCount(),
     };
   });
 
@@ -469,39 +486,6 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     }
     actions.setScreen('graph');
     actions.navigateCanvas({ sub: 'gantt', boardId: bid, thoughtId: rootId });
-  };
-
-  const handleRetryFailed = async (): Promise<void> => {
-    const bid = boardId();
-    const runId = buildState().latestRunId;
-    if (bid === null || bid === '') {
-      return;
-    }
-    if (runId === null) {
-      toast.error('No build run to retry');
-      return;
-    }
-    const retried = await api.canvasSchedulerRetryRun(bid, runId);
-    if (!retried.isOk()) {
-      toast.error(`Retry failed: ${retried.error.message}`);
-      return;
-    }
-    const started = await api.canvasSchedulerStartBoard(bid);
-    if (!started.isOk()) {
-      toast.error(`Failed to start builds: ${started.error.message}`);
-      return;
-    }
-    toast.success('Retrying failed builds');
-    buildFlow.refresh();
-  };
-
-  const handleJump = (): void => {
-    const primary = scopedThoughts()[0];
-    if (primary === undefined) {
-      toast.error('No graph node linked to this thread');
-      return;
-    }
-    handleOpenThought(primary.id);
   };
 
   const handleUpdateScope = (nextIds: readonly string[]): void => {
@@ -660,6 +644,33 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             </Show>
 
             <Show when={activePeer() === null}>
+              <Show when={tab() === 'diff'}>
+                <ChatContextDiff
+                  repoPath={local.repoPath ?? null}
+                  sessionId={sessionId()}
+                  sessionTouchedPaths={sessionEditedPaths()}
+                  streaming={local.streaming}
+                  editRevision={editRevision()}
+                />
+              </Show>
+
+              <Show when={tab() === 'files'}>
+                <ChatContextFiles
+                  boardId={boardId()}
+                  repoPath={local.repoPath ?? null}
+                  files={unifiedFiles()}
+                  onInsertMention={local.onInsertMention}
+                />
+              </Show>
+
+              <Show when={tab() === 'terminal' && canTerminal()}>
+                <div class="flex h-96 flex-col overflow-hidden rounded-card border border-card-line">
+                  <Suspense>
+                    <LazyTerminalSurfaceArea repoPath={terminalRepo()} placement="chat" />
+                  </Suspense>
+                </div>
+              </Show>
+
               <Show when={tab() === 'canvas'}>
                 <ChatContextMiniCanvas
                   boardId={boardId()}
@@ -675,129 +686,50 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                 />
               </Show>
 
-              <Show when={tab() === 'terminal'}>
-                <div class="flex h-96 flex-col overflow-hidden rounded-card border border-card-line">
-                  <Suspense>
-                    <LazyTerminalSurfaceArea repoPath={terminalRepo()} placement="chat" />
-                  </Suspense>
-                </div>
-              </Show>
-
-              <Show when={tab() === 'context'}>
-                <div class="flex flex-col gap-3">
-                  <ChatContextWindow
-                    session={session()}
-                    messages={messages()}
-                    scopedThoughts={scopedThoughts()}
-                    constraints={constraints()}
-                    models={local.models}
-                    liveUsage={local.liveUsage}
-                    filesCount={unifiedFiles().length}
-                    toolEventsCount={toolEventsCount()}
-                    activeSkillsCount={toolsSummary().activeSkills}
-                    activeMCPCount={toolsSummary().activeMCP}
-                    estimatedPromptTokens={estimatedPromptTokens()}
-                    messageCount={messages().length || session()?.message_count || 0}
-                    onCompact={handleCompact}
-                    compacting={compacting()}
-                  />
-                  <ChatContextArtifacts
-                    artifacts={contextArtifacts()}
-                    onOpenArtifact={handleOpenArtifact}
-                  />
-                  <ChatContextTools
-                    sessionId={sessionId()}
-                    repoPath={local.repoPath ?? null}
-                    toolsConfigJSON={
-                      sessionId() !== null && sessionId() !== ''
-                        ? (session()?.tools_config_json ?? '{}')
-                        : (local.draftToolsConfigJSON ?? '{}')
-                    }
-                    refreshNonce={toolsRefreshNonce()}
-                    recheckNonce={toolsRecheckNonce()}
-                    onDraftToolsConfigChange={local.onDraftToolsConfigChange}
-                    onSessionUpdated={local.onSessionUpdated}
-                    onMcpServersChange={local.onMcpServersChange}
-                    onSummaryChange={setToolsSummary}
-                  />
-                  <ChatContextScope
-                    scopedThoughts={scopedThoughts()}
-                    allThoughts={thoughts()}
-                    constraints={constraints()}
-                    canEditScope={sessionId() !== null && sessionId() !== ''}
-                    onUpdateScope={handleUpdateScope}
-                    onOpenThought={handleOpenThought}
-                  />
-                  <ChatContextLinks
-                    scopedThoughts={scopedThoughts()}
-                    seedQuery={seedQuery()}
-                    repoPath={local.repoPath ?? null}
-                  />
-                  <Show when={local.compact !== true}>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      class="h-8 w-full"
-                      disabled={scopedThoughts().length === 0}
-                      onClick={handleJump}
-                    >
-                      <span class="i-mdi-graph-outline size-4" aria-hidden="true" />
-                      <span>Open in Canvas</span>
-                    </Button>
-                  </Show>
-                </div>
-              </Show>
-
-              <Show when={tab() === 'plan'}>
-                <ChatContextPlan
-                  state={buildState()}
+              <Show when={tab() === 'info'}>
+                <ChatContextInfo
+                  session={session()}
+                  messages={messages()}
+                  scopedThoughts={scopedThoughts()}
+                  allThoughts={thoughts()}
+                  constraints={constraints()}
+                  models={local.models}
+                  liveUsage={local.liveUsage}
+                  filesCount={unifiedFiles().length}
+                  toolEventsCount={toolEventsCount()}
+                  activeSkillsCount={toolsSummary().activeSkills}
+                  activeMCPCount={toolsSummary().activeMCP}
+                  estimatedPromptTokens={estimatedPromptTokens()}
+                  messageCount={messages().length || session()?.message_count || 0}
+                  onCompact={handleCompact}
+                  compacting={compacting()}
+                  artifacts={contextArtifacts()}
+                  onOpenArtifact={handleOpenArtifact}
+                  sessionId={sessionId()}
+                  repoPath={local.repoPath ?? null}
+                  toolsConfigJSON={
+                    sessionId() !== null && sessionId() !== ''
+                      ? (session()?.tools_config_json ?? '{}')
+                      : (local.draftToolsConfigJSON ?? '{}')
+                  }
+                  refreshNonce={toolsRefreshNonce()}
+                  recheckNonce={toolsRecheckNonce()}
+                  onDraftToolsConfigChange={local.onDraftToolsConfigChange}
+                  onSessionUpdated={local.onSessionUpdated}
+                  onMcpServersChange={local.onMcpServersChange}
+                  onSummaryChange={setToolsSummary}
+                  canEditScope={sessionId() !== null && sessionId() !== ''}
+                  onUpdateScope={handleUpdateScope}
                   onOpenThought={handleOpenThought}
+                  seedQuery={seedQuery()}
+                  buildState={buildState()}
                   onOpenGantt={handleOpenGantt}
                   planArtifacts={planArtifacts()}
-                  onOpenArtifact={handleOpenArtifact}
                   agentTodos={agentTodos()}
                   streaming={local.streaming}
-                />
-              </Show>
-
-              <Show when={tab() === 'builds'}>
-                <ChatContextBuilds
-                  state={buildState()}
-                  boardId={boardId()}
-                  sessionId={sessionId()}
-                  autoContinue={sessionAutoContinue(session())}
-                  onOpenJob={(jobId) => void actions.openEntity({ kind: 'queue', id: jobId })}
-                  onRetry={() => void handleRetryFailed()}
-                  onRefresh={() => buildFlow.refresh()}
-                  onAutoContinueChange={(updated) => local.onSessionUpdated?.(updated)}
-                />
-              </Show>
-
-              <Show when={tab() === 'outline'}>
-                <ChatContextOutline
-                  turns={outlineTurns()}
-                  activeAnchorId={local.activeOutlineAnchorId}
-                  onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
-                />
-              </Show>
-
-              <Show when={tab() === 'files'}>
-                <ChatContextFiles
-                  boardId={boardId()}
-                  repoPath={local.repoPath ?? null}
-                  files={unifiedFiles()}
-                  onInsertMention={local.onInsertMention}
-                />
-              </Show>
-
-              <Show when={tab() === 'diff'}>
-                <ChatContextDiff
-                  repoPath={local.repoPath ?? null}
-                  sessionId={sessionId()}
-                  sessionTouchedPaths={sessionEditedPaths()}
-                  streaming={local.streaming}
-                  editRevision={editRevision()}
+                  outlineTurns={outlineTurns()}
+                  activeOutlineAnchorId={local.activeOutlineAnchorId}
+                  onJumpToOutline={local.onJumpToOutline}
                 />
               </Show>
             </Show>

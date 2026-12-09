@@ -9,7 +9,7 @@ import {
 } from '../../types/canvas';
 import { api, type TeamAgent, type TeamSquad } from '../../lib/api';
 import { Kbd } from '../../components/ui/kbd';
-import { AgentGlyph } from '../../components/ui/agent-glyph';
+import { canvasChatAgentIcon } from '../../types/canvas';
 import { Command, CommandItem, CommandList } from '../../components/ui/command';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 
@@ -39,7 +39,7 @@ function scopeBadgeClass(tone: CanvasChatAgentOption['tone']): string {
 export function cycleCanvasAgent(current: CanvasChatAgentId): CanvasChatAgentId {
   const idx = CANVAS_CHAT_AGENTS.findIndex((entry) => entry.id === current);
   const next = CANVAS_CHAT_AGENTS[(idx + 1) % CANVAS_CHAT_AGENTS.length];
-  return next !== undefined ? next.id : 'general';
+  return next !== undefined ? next.id : 'build';
 }
 
 export function parseTeammateRef(
@@ -124,10 +124,10 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
     const first = CANVAS_CHAT_AGENTS[0];
     if (first !== undefined) return first;
     return {
-      id: 'general',
-      label: 'General',
-      scope: 'auto-route',
-      tone: 'accent',
+      id: 'discuss',
+      label: 'Discuss',
+      scope: 'ping-pong',
+      tone: 'purple',
       desc: '',
     };
   };
@@ -181,7 +181,10 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
               open() && 'bg-panel text-fg',
             )}
           >
-            <AgentGlyph name={currentOption().id} class="size-3.5 shrink-0" />
+            <span
+              class={cn(canvasChatAgentIcon(currentOption().id), 'size-3.5 shrink-0')}
+              aria-hidden="true"
+            />
             <span class="hidden @md/composer:inline">
               {teammateLabel() ?? currentOption().label}
             </span>
@@ -243,7 +246,10 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
                         entry.id === local.agent && teammate() === null && 'bg-panel/80',
                       )}
                     >
-                      <AgentGlyph name={entry.id} class="mt-0.5 size-4 shrink-0" />
+                      <span
+                        class={cn(canvasChatAgentIcon(entry.id), 'mt-0.5 size-4 shrink-0')}
+                        aria-hidden="true"
+                      />
                       <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1.5">
                           <span class="text-meta font-semibold text-fg">{entry.label}</span>

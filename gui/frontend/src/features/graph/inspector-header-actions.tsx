@@ -173,11 +173,21 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
         onClick: () => local.onMaterialize?.(local.thought.id),
       });
     }
-    if ((isTaskKind(local.kind) || local.kind === 'spec') && local.onEnqueue !== undefined) {
+    if (
+      (local.kind === 'idea' ||
+        local.kind === 'feature' ||
+        local.kind === 'spec' ||
+        local.kind === 'task' ||
+        local.kind === 'todo-draft' ||
+        local.kind === 'note' ||
+        local.kind === 'root' ||
+        local.kind === 'build') &&
+      local.onEnqueue !== undefined
+    ) {
       items.push({
         id: 'build',
         label: 'Build',
-        tooltip: 'Build',
+        tooltip: 'Start a new Build chat for this card',
         icon: 'i-mdi-hammer-wrench',
         variant: 'ghost',
         group: 'build',

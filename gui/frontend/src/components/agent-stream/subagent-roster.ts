@@ -1,5 +1,11 @@
-import { acpProviderIcon, acpProviderLabel } from '../../types/canvas';
+import {
+  acpProviderIcon,
+  acpProviderLabel,
+  CANVAS_ACP_PROVIDERS,
+  isCanvasACPProvider,
+} from '../../types/canvas';
 import { isErrorStatus, isRunningStatus, type StreamWorkStep } from './stream-coalescer';
+import { trimmed } from './stream-coalescer/types';
 
 export type StepListItem =
   | { readonly kind: 'step'; readonly step: StreamWorkStep }
@@ -121,6 +127,96 @@ export function subagentProviderIcon(provider: string | undefined): string {
 export function subagentProviderLabel(provider: string | undefined): string {
   const clean = (provider ?? '').trim();
   return clean === '' ? 'Subagent' : acpProviderLabel(clean);
+}
+
+/** Known ACP provider id (lowercased), or undefined. */
+function knownProvider(value: string | undefined): string | undefined {
+  const clean = trimmed(value).toLowerCase();
+  return isCanvasACPProvider(clean) ? clean : undefined;
+}
+
+/** `cursor:composer-1`, `opencode:opencode-go/glm-5`, or a bare provider id. */
+function providerFromAgent(agent: string | undefined): string | undefined {
+  const clean = trimmed(agent);
+  const direct = knownProvider(clean);
+  if (direct !== undefined) {
+    return direct;
+  }
+  const colon = clean.indexOf(':');
+  return colon > 0 ? knownProvider(clean.slice(0, colon)) : undefined;
+}
+
+const PROVIDER_LABEL_LEAD = /^(?:sub-?agent|task|agent|spawn agent)\s+/u;
+
+/** `opencode · opencode-go/glm-5`, `subagent opencode:opencode-go/glm-5`. */
+function providerFromLabelText(label: string | undefined): string | undefined {
+  const clean = trimmed(label).toLowerCase().replace(PROVIDER_LABEL_LEAD, '');
+  if (clean === '') {
+    return undefined;
+  }
+  for (const provider of CANVAS_ACP_PROVIDERS) {
+    if (!clean.startsWith(provider)) {
+      continue;
+    }
+    const rest = clean.slice(provider.length).trimStart();
+    if (rest.startsWith('·') || rest.startsWith(':')) {
+      return provider;
+    }
+  }
+  return undefined;
+}
+
+/** The startup activity row a subagent run emits, e.g. `opencode · opencode-go/glm-5`. */
+function startupActivityProvider(step: StreamWorkStep): string | undefined {
+  for (const child of step.children) {
+    if (child.stepKind !== 'activity') {
+      continue;
+    }
+    const detected = providerFromLabelText(child.label);
+    if (detected !== undefined) {
+      return detected;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * ACP provider a subagent step actually runs on. Cross-provider delegation
+ * (`subagent_run` targeting another provider) is signaled in the step's agent
+ * (`cursor:composer-1`), its label, or the startup activity child
+ * (`opencode · opencode-go/glm-5`); otherwise the parent session's provider
+ * applies. Mirrors the router in cli/canvasapi/subagent_run.go.
+ */
+export function subagentStepProvider(
+  step: StreamWorkStep,
+  fallbackProvider?: string,
+): string | undefined {
+  const detected =
+    providerFromAgent(step.agent) ??
+    providerFromLabelText(step.label) ??
+    startupActivityProvider(step);
+  if (detected !== undefined) {
+    return detected;
+  }
+  const fallback = trimmed(fallbackProvider).toLowerCase();
+  return fallback === '' ? undefined : fallback;
+}
+
+/**
+ * Compact provider label ("OpenCode", "Cursor", …) for a subagent that runs on
+ * a provider other than the chat's; undefined when the provider is undetected,
+ * the parent provider is unknown, or both match.
+ */
+export function subagentCrossProviderBadge(
+  step: StreamWorkStep,
+  parentProvider?: string,
+): string | undefined {
+  const detected = subagentStepProvider(step);
+  const parent = knownProvider(parentProvider);
+  if (detected === undefined || parent === undefined || parent === detected) {
+    return undefined;
+  }
+  return acpProviderLabel(detected);
 }
 
 /** Parse step.timestamp (ISO) → ms epoch, or undefined. */

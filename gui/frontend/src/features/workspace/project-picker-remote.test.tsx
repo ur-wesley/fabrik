@@ -99,7 +99,7 @@ function createMockAppActions(
   };
 }
 
-const flush = async (ms = 120): Promise<void> => {
+const flush = async (ms = 80): Promise<void> => {
   await new Promise((resolve) => setTimeout(resolve, ms));
 };
 
@@ -129,6 +129,21 @@ function mountPicker(options?: {
   };
 }
 
+// Kobalte reports role="dialog" or "alertdialog" depending on the run, so accept both.
+function dialogEl(): Element | null {
+  return (
+    Array.from(document.querySelectorAll('[role]')).find((el) =>
+      ['dialog', 'alertdialog'].includes(el.getAttribute('role') ?? ''),
+    ) ?? null
+  );
+}
+
+function buttonByText(text: string): HTMLButtonElement | undefined {
+  return Array.from(document.querySelectorAll('button')).find(
+    (button) => (button.textContent ?? '').trim() === text,
+  );
+}
+
 const serverInfo = {
   hostname: 'box',
   os: 'linux',
@@ -138,7 +153,15 @@ const serverInfo = {
   terminal: true,
 };
 
+const browseListing = {
+  current_dir: '/srv/projects',
+  parent_dir: '',
+  roots: ['/srv/projects'],
+  entries: [{ path: '/srv/projects/widgets', name: 'widgets', is_git_repo: true }],
+};
+
 let invoke: ReturnType<typeof spyOn<typeof EnvironmentService, 'Invoke'>>;
+let browseArgs: string[] = [];
 let suggestArgs: string[] = [];
 let cloneArgs: string[] = [];
 
@@ -160,6 +183,10 @@ function answerRemote(method: string, argsJSON: string): string {
   if (method === 'ServerInfoService.Info') {
     return JSON.stringify(serverInfo);
   }
+  if (method === 'ServerInfoService.BrowseDirectories') {
+    browseArgs.push(argsJSON);
+    return JSON.stringify(browseListing);
+  }
   if (method === 'ServerInfoService.SuggestDirectories') {
     suggestArgs.push(argsJSON);
     return JSON.stringify({ base: '', entries: [] });
@@ -174,6 +201,7 @@ function answerRemote(method: string, argsJSON: string): string {
 beforeEach(() => {
   resetRemotePermissionsForTest();
   setActiveEnvForTest('remote-1');
+  browseArgs = [];
   suggestArgs = [];
   cloneArgs = [];
   invoke = spyOn(EnvironmentService, 'Invoke');
@@ -193,23 +221,42 @@ afterEach(async () => {
 
 let activeUnmount: (() => void) | null = null;
 
-function cloneButton(): HTMLButtonElement | undefined {
-  return Array.from(document.querySelectorAll('button')).find((b) =>
-    (b.textContent ?? '').includes('Clone from git URL'),
-  );
-}
-
 describe('ProjectPicker on a remote environment', () => {
-  test('hides the OS browse button and offers a clone entry', async () => {
+  test('lists the shared roots in the sidebar and browses them on open', async () => {
     const mounted = mountPicker();
     activeUnmount = mounted.unmount;
-    await flush(60);
+    await flush();
 
-    expect(document.querySelector('button[aria-label="Select directory"]')).toBeNull();
-    expect(cloneButton()).toBeDefined();
+    expect(browseArgs).toContain(JSON.stringify(['', false]));
+    expect(buttonByText('projects')).toBeDefined();
+    expect(dialogEl()?.textContent).toContain('widgets');
   });
 
-  test('hides the clone entry from a device without the add projects capability', async () => {
+  test('drills into a shared folder with ServerInfoService.BrowseDirectories', async () => {
+    const mounted = mountPicker();
+    activeUnmount = mounted.unmount;
+    await flush();
+
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Browse inside widgets"]')
+      ?.click();
+    await flush();
+
+    expect(browseArgs).toContain(JSON.stringify(['/srv/projects/widgets', false]));
+  });
+
+  test('hides the OS folder dialog, the explorer link and the OpenCode source', async () => {
+    const mounted = mountPicker();
+    activeUnmount = mounted.unmount;
+    await flush();
+
+    expect(document.querySelector('button[aria-label="Select directory"]')).toBeNull();
+    expect(buttonByText('From OpenCode')).toBeUndefined();
+    expect(buttonByText('Open in File Explorer')).toBeUndefined();
+    expect(buttonByText('Clone repository')).toBeDefined();
+  });
+
+  test('disables the clone entry for a device without the add projects capability', async () => {
     invoke.mockImplementation((_env: string, method: string, argsJSON: string) => {
       if (method === '$server.Permissions') {
         return Promise.resolve(
@@ -229,20 +276,12 @@ describe('ProjectPicker on a remote environment', () => {
     });
     const mounted = mountPicker();
     activeUnmount = mounted.unmount;
-    await flush(60);
+    await flush();
 
-    expect(cloneButton()).toBeUndefined();
+    expect(buttonByText('Clone repository')?.disabled).toBe(true);
   });
 
-  test('suggests directories under the first server root', async () => {
-    const mounted = mountPicker({ state: { pickerQuery: 'proj' } });
-    activeUnmount = mounted.unmount;
-    await flush(150);
-
-    expect(suggestArgs).toContain(JSON.stringify(['/srv/projects/proj', 25]));
-  });
-
-  test('sends an absolute query unchanged', async () => {
+  test('suggests directories for a typed absolute path', async () => {
     const mounted = mountPicker({ state: { pickerQuery: '/srv/projects/sub' } });
     activeUnmount = mounted.unmount;
     await flush(150);
@@ -274,9 +313,9 @@ describe('ProjectPicker on a remote environment', () => {
       },
     });
     activeUnmount = mounted.unmount;
-    await flush(60);
+    await flush();
 
-    cloneButton()?.click();
+    buttonByText('Clone repository')?.click();
     await flush(20);
     const url = document.querySelector<HTMLInputElement>('input[aria-label="Git URL"]');
     if (url === null) throw new Error('clone form not shown');
@@ -308,7 +347,7 @@ describe('ProjectPicker on a remote environment', () => {
     });
     const mounted = mountPicker();
     activeUnmount = mounted.unmount;
-    await flush(60);
+    await flush();
 
     expect(document.body.textContent).toContain('server unreachable');
     const retry = Array.from(document.querySelectorAll('button')).find(
@@ -320,6 +359,41 @@ describe('ProjectPicker on a remote environment', () => {
 
     expect(infoCalls).toBe(2);
     expect(document.body.textContent).not.toContain('server unreachable');
+  });
+
+  test('looks up server info on open and retries a failed lookup on reopen', async () => {
+    let infoCalls = 0;
+    invoke.mockImplementation((_env: string, method: string, argsJSON: string) => {
+      if (method === 'ServerInfoService.Info') {
+        infoCalls += 1;
+        return (
+          infoCalls === 1
+            ? Promise.reject(new Error('server unreachable'))
+            : Promise.resolve(JSON.stringify(serverInfo))
+        ) as never;
+      }
+      return Promise.resolve(answerRemote(method, argsJSON)) as never;
+    });
+    const mounted = mountPicker({ state: { pickerOpen: false } });
+    activeUnmount = mounted.unmount;
+    await flush();
+
+    expect(infoCalls).toBe(0);
+
+    mounted.actions.setPicker(true);
+    await flush();
+
+    expect(infoCalls).toBe(1);
+    expect(document.body.textContent).toContain('server unreachable');
+
+    mounted.actions.setPicker(false);
+    await flush(60);
+    mounted.actions.setPicker(true);
+    await flush();
+
+    expect(infoCalls).toBe(2);
+    expect(document.body.textContent).not.toContain('server unreachable');
+    expect(buttonByText('projects')).toBeDefined();
   });
 });
 

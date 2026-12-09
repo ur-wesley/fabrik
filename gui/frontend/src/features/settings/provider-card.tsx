@@ -25,9 +25,14 @@ import {
   defaultBinaryPlaceholder,
   emptyProviderConfig,
   envToText,
+  isAuthDiscoveryError,
   normalizeThinkingLevel,
   providerConfigOf,
   providerStatusBadge,
+  resolveDefaultModelHint,
+  resolveThinkingValue,
+  resolveTitleHint,
+  resolveTitleValue,
   type ProviderId,
 } from './provider-config-helpers';
 import {
@@ -171,24 +176,18 @@ export function ProviderCard(props: {
     return opts;
   });
 
-  const defaultModelHint = (): string | null => {
-    if (available().length === 0) return null;
-    if (enabledN() === 0) return 'No models enabled for this provider.';
-    const current = cfg().default_model;
-    if (current !== '' && !isModelEnabled(cfg(), current)) {
-      return 'Default model is currently disabled.';
-    }
-    return null;
-  };
+  const defaultModelHint = (): string | null =>
+    resolveDefaultModelHint(
+      available().length,
+      enabledN(),
+      cfg().default_model,
+      cfg().default_model === '' || isModelEnabled(cfg(), cfg().default_model),
+    );
 
   const thinkingValue = (): ThinkingLevel =>
-    !cfg().thinking_enabled ? 'off' : normalizeThinkingLevel(cfg().thinking_level);
+    resolveThinkingValue(cfg().thinking_enabled, cfg().thinking_level);
 
-  const titleValue = (): string => {
-    if (!cfg().title_enabled) return 'off';
-    const current = (cfg().title_model ?? '').trim();
-    return current !== '' ? current : 'auto';
-  };
+  const titleValue = (): string => resolveTitleValue(cfg().title_enabled, cfg().title_model);
 
   const titleOptions = createMemo(() => {
     const base = [
@@ -205,14 +204,8 @@ export function ProviderCard(props: {
     return base;
   });
 
-  const titleHint = (): string => {
-    if (!cfg().title_enabled) return 'Heuristic only — no LLM call.';
-    const explicit = (cfg().title_model ?? '').trim();
-    if (explicit !== '') return `Uses ${explicit} · 1 call per thread.`;
-    const fallback = (cfg().default_model ?? '').trim();
-    if (fallback !== '') return `Auto: session model, else ${fallback} · 1 call per thread.`;
-    return 'Auto: current session model · 1 call per thread.';
-  };
+  const titleHint = (): string =>
+    resolveTitleHint(cfg().title_enabled, cfg().title_model, cfg().default_model);
 
   return (
     <div class="flex flex-col gap-4">
@@ -228,12 +221,32 @@ export function ProviderCard(props: {
           <Badge variant="info">Default</Badge>
         </Show>
         <Show when={discoveryError() !== ''}>
-          <TruncateTooltip
-            title={discoveryError()}
-            triggerClass="block w-full text-meta break-words text-danger"
-          >
-            {discoveryError()}
-          </TruncateTooltip>
+          <div class="flex w-full flex-wrap items-center gap-2">
+            <TruncateTooltip
+              title={discoveryError()}
+              triggerClass="block min-w-0 flex-1 text-meta break-words text-danger"
+            >
+              {discoveryError()}
+            </TruncateTooltip>
+            <Show
+              when={
+                isAuthDiscoveryError(discoveryError()) &&
+                local.onStartLogin !== undefined &&
+                local.discovery?.installed === true
+              }
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => local.onStartLogin?.('login')}
+                data-testid="provider-discovery-login-btn"
+              >
+                <span class="i-mdi-login size-4" aria-hidden="true" />
+                <span>Sign in</span>
+              </Button>
+            </Show>
+          </div>
         </Show>
       </div>
       <ProviderVersionCard

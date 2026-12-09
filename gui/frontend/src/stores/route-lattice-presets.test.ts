@@ -21,7 +21,7 @@ describe('route lattice presets', () => {
     expect(preset?.description).toContain('Chat primary');
   });
 
-  test('builds Chat Cockpit as a 64/36 split with Chat left and Canvas + Tracker right', () => {
+  test('builds Chat Cockpit as a 64/36 split with Chat left and Canvas + Tasks right', () => {
     const state = buildRoutePreset('cockpit-chat', 'chats');
     expect(state.focusedNodeId).toBe('tabs-cockpit-chat-primary');
     const root = state.root;
@@ -41,16 +41,16 @@ describe('route lattice presets', () => {
       return;
     }
     expect(right.direction).toBe('col');
-    const [canvas, tracker] = right.children;
+    const [canvas, tasks] = right.children;
     if (canvas?.kind === 'tabs') {
       expect([...canvas.tabs]).toEqual(['graph']);
     } else {
       throw new Error('expected Canvas tabs node on top right');
     }
-    if (tracker?.kind === 'tabs') {
-      expect([...tracker.tabs]).toEqual(['tracker']);
+    if (tasks?.kind === 'tabs') {
+      expect([...tasks.tabs]).toEqual(['tasks']);
     } else {
-      throw new Error('expected Tracker tabs node on bottom right');
+      throw new Error('expected Tasks tabs node on bottom right');
     }
   });
 

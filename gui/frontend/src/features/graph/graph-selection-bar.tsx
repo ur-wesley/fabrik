@@ -27,6 +27,7 @@ export interface GraphSelectionBarProps {
   readonly onConvertKind: (ids: readonly string[], nextKind: string) => void;
   readonly onMaterialize: (ids: readonly string[]) => void;
   readonly onBuild: (ids: readonly string[]) => void;
+  readonly onBuildParallel?: (ids: readonly string[]) => void;
   readonly onVerify: (ids: readonly string[]) => void;
   readonly onFold: (ids: readonly string[], fold: boolean) => void;
   readonly onShip: (ids: readonly string[]) => void;
@@ -46,6 +47,7 @@ export function GraphSelectionBar(props: GraphSelectionBarProps): JSX.Element {
     'onConvertKind',
     'onMaterialize',
     'onBuild',
+    'onBuildParallel',
     'onVerify',
     'onFold',
     'onShip',
@@ -135,6 +137,41 @@ export function GraphSelectionBar(props: GraphSelectionBarProps): JSX.Element {
         <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
         Chat
       </Button>
+      <DropdownMenuRoot>
+        <div class="flex items-center">
+          <FastTip label="Start a combined Build chat for the selection">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => local.onBuild(ids())}
+              class="h-7 gap-1 rounded-r-none border-r-0 px-2"
+            >
+              <span class="i-mdi-hammer-wrench size-3.5" aria-hidden="true" />
+              Build
+            </Button>
+          </FastTip>
+          <DropdownMenuTrigger
+            as={Button}
+            variant="outline"
+            size="sm"
+            aria-label="More build options"
+            class="h-7 rounded-l-none px-1"
+          >
+            <span class="i-mdi-chevron-down size-3.5 text-muted" aria-hidden="true" />
+          </DropdownMenuTrigger>
+        </div>
+        <DropdownMenuContent class="min-w-64">
+          <DropdownMenuItem iconClass="i-mdi-hammer-wrench" onSelect={() => local.onBuild(ids())}>
+            Build combined ({String(count())})
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            iconClass="i-mdi-source-branch"
+            onSelect={() => local.onBuildParallel?.(ids()) ?? local.onBuild(ids())}
+          >
+            Build each in parallel worktree chats
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenuRoot>
       <Show when={local.moveMenu !== undefined}>
         <DropdownMenuRoot>
           <DropdownMenuTrigger

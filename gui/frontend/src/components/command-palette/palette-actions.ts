@@ -12,6 +12,7 @@ import type {
   CommandPaletteModel,
   PaletteSubPage,
 } from './palette-types';
+import { appendAppearanceActions } from './palette-appearance-actions';
 import { appendWorkspaceActions } from './palette-workspace-actions';
 
 export interface ActionEntry {
@@ -312,7 +313,7 @@ export function buildPaletteActions(input: BuildPaletteActionsInput): readonly A
     label: input.queuePaused === true ? 'Resume Build queue' : 'Pause Build queue',
     keywords: ['queue', 'build', 'pause', 'resume'],
     icon: input.queuePaused === true ? 'i-mdi-play' : 'i-mdi-pause',
-    group: input.activeScreen === 'tracker' ? 'context' : 'action',
+    group: input.activeScreen === 'chats' ? 'context' : 'action',
     run: () => {
       input.onToggleQueue?.();
       input.commitPick('action:queue-toggle');
@@ -370,6 +371,7 @@ export function buildPaletteActions(input: BuildPaletteActionsInput): readonly A
       },
     });
   }
+  appendAppearanceActions(out, input);
   if (import.meta.env.DEV) {
     // Dev-only: the gallery route exists only in dev builds (see router.tsx).
     out.push({

@@ -1,6 +1,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
+import { invalidateCanvasACPQueries } from '../../lib/queries';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { useProviderUsageStore } from '../../stores/provider-usage-store';
 import {
@@ -42,6 +43,7 @@ async function refreshLinkedStores(): Promise<void> {
   const usageStore = useProviderUsageStore();
   await configStore.refreshDiscovery();
   void usageStore.refresh(true, false);
+  invalidateCanvasACPQueries();
   dispatchCanvasACPConfigChanged(configStore.discovery());
 }
 

@@ -388,7 +388,7 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
   createEffect(() => {
     const activeScreen = state.screen;
     const activeRepo = state.currentRepo;
-    if (activeScreen === 'tracker') {
+    if (activeScreen === 'chats') {
       notificationCenter.markSourceRead('queue', activeRepo);
     } else if (activeScreen === 'flows') {
       notificationCenter.markSourceRead('flow', activeRepo);

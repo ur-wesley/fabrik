@@ -10,10 +10,10 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
-import { BuildRunCard } from '../../components/agent-stream/build-run-card';
 import { DelegatedThreadCard } from '../../components/agent-stream/delegated-thread-card';
 import {
   LivingPlanCard,
+  livingPlanFromMarkdownEvents,
   livingPlanFromPatchEvents,
   type LivingPlan,
 } from '../../components/agent-stream/living-plan-card';
@@ -33,7 +33,11 @@ export interface ChatCockpitStripProps {
   readonly sessionId: string | null;
   readonly events: readonly AgentStreamEvent[];
   readonly appliedPatchIds: ReadonlySet<string>;
+  readonly agent?: string;
   readonly busy?: boolean;
+  readonly onBuildInNewChat?: () => void;
+  readonly onBuildHere?: () => void;
+  readonly onSyncToCanvas?: () => void;
   readonly onAcceptPlan?: () => void;
   readonly onAcceptAndBuild?: () => void;
   readonly onFocusMiniCanvas?: () => void;
@@ -197,7 +201,11 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
     'sessionId',
     'events',
     'appliedPatchIds',
+    'agent',
     'busy',
+    'onBuildInNewChat',
+    'onBuildHere',
+    'onSyncToCanvas',
     'onAcceptPlan',
     'onAcceptAndBuild',
     'onFocusMiniCanvas',
@@ -208,13 +216,17 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
 
   const plan = createMemo((): LivingPlan | null => {
     const pending = collectLatestPendingPatches(local.events, local.appliedPatchIds);
-    if (pending.length === 0) {
-      return null;
+    if (pending.length > 0) {
+      const ids = new Set(pending.map((entry) => entry.eventId));
+      const fromPatches = livingPlanFromPatchEvents(
+        local.events.filter((event) => event.kind === 'patch' && ids.has(event.id)),
+      );
+      if (fromPatches !== null) return fromPatches;
     }
-    const ids = new Set(pending.map((entry) => entry.eventId));
-    return livingPlanFromPatchEvents(
-      local.events.filter((event) => event.kind === 'patch' && ids.has(event.id)),
-    );
+    if ((local.agent ?? '') === 'architect' || (local.agent ?? '') === 'plan') {
+      return livingPlanFromMarkdownEvents(local.events);
+    }
+    return null;
   });
 
   const loadForwarded = async (bid: string, sid: string): Promise<void> => {
@@ -342,6 +354,9 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
           <LivingPlanCard
             plan={planValue}
             busy={local.busy}
+            onBuildInNewChat={local.onBuildInNewChat}
+            onBuildHere={local.onBuildHere}
+            onSyncToCanvas={local.onSyncToCanvas}
             onAcceptPlan={local.onAcceptPlan}
             onAcceptAndBuild={local.onAcceptAndBuild}
             onFocusMiniCanvas={local.onFocusMiniCanvas}
@@ -349,12 +364,6 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
         )}
       </Show>
       <Show when={hasSession()}>
-        <BuildRunCard
-          boardId={local.boardId ?? ''}
-          sessionId={local.sessionId ?? ''}
-          busy={local.busy}
-          onInspectDiff={local.onInspectDiff}
-        />
         <DelegatedThreadCard
           boardId={local.boardId ?? ''}
           parentSessionId={local.sessionId ?? ''}

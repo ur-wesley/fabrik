@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
+import { api } from '../../lib/api';
 import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import {
   fetchCanvasACPSessions,
@@ -16,6 +17,7 @@ import {
 } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession, CanvasBranch, CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { SessionDiffStat } from '../../types/canvas';
 import type {
   CanvasOutcome,
   CanvasPosition,
@@ -32,6 +34,7 @@ export interface GraphBoardLoadedPayload {
   readonly sessionList: readonly CanvasACPSession[];
   readonly outcomeList: readonly CanvasOutcome[];
   readonly issueList: readonly Issue[] | null;
+  readonly diffStatsList: readonly SessionDiffStat[];
 }
 
 export interface GraphBoardMachineOptions {
@@ -77,6 +80,7 @@ function getCachedBoard(board: string, repo: string): GraphBoardLoadedPayload | 
     sessionList,
     outcomeList,
     issueList,
+    diffStatsList: [],
   };
 }
 
@@ -103,6 +107,7 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
         sessionList,
         outcomeList,
         issueList,
+        diffStatsList,
       ] = await Promise.all([
         fetchCanvasThoughts(board),
         fetchCanvasEdges(board),
@@ -112,6 +117,14 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
         fetchCanvasACPSessions(board),
         fetchCanvasOutcomes(board),
         repo !== '' ? fetchIssues(repo) : Promise.resolve(null),
+        (async (): Promise<readonly SessionDiffStat[]> => {
+          try {
+            const res = await api.canvasChatSessionDiffStats(board);
+            return res.isOk() ? [...res.value] : [];
+          } catch {
+            return [];
+          }
+        })(),
       ]);
       return {
         thoughtList,
@@ -122,6 +135,7 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
         sessionList,
         outcomeList,
         issueList,
+        diffStatsList,
       };
     },
     onTransition: (entry, snap) => {

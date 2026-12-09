@@ -12,8 +12,11 @@ import {
   buildRepoFileRefPayload,
   FABRIK_DROP_MIME,
   FABRIK_FILE_REF_MIME,
+  FABRIK_NATIVE_DRAG_EVENT,
+  installNativeDragBridge,
   PointerFileDragOverlay,
   repoFileDragAttrs,
+  type NativeDragHoverDetail,
 } from '../../lib/launcher';
 import { QUICK_REACH_DRAG_MIME } from './use-quick-reach-dir-drop';
 import {
@@ -712,6 +715,182 @@ describe('QuickReachPanel & DropScratchpadDrawer integration', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  test('renders persistent dropzone footer strip and shows contextual native drag hover banners', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <QuickReachPanel repoPath="C:\\Arbeit\\fabrik" activeProjectLabel="fabrik" />,
+      host,
+    );
+    try {
+      await flushMicrotasks();
+      expect(host.textContent).toContain('Drop binaries, files, folders, or URLs');
+
+      const panelHover: NativeDragHoverDetail = {
+        zone: 'quick-reach',
+        groupId: '',
+        itemId: '',
+        label: '',
+        pinToRail: false,
+      };
+      window.dispatchEvent(
+        new window.CustomEvent(FABRIK_NATIVE_DRAG_EVENT, { detail: panelHover }),
+      );
+      await flushMicrotasks();
+      expect(host.textContent).toContain('Drop binaries, files, folders, or URLs to add');
+
+      const groupHover: NativeDragHoverDetail = {
+        zone: 'quick-reach',
+        groupId: 'qrg-tools',
+        itemId: '',
+        label: 'Tools',
+        pinToRail: false,
+      };
+      window.dispatchEvent(
+        new window.CustomEvent(FABRIK_NATIVE_DRAG_EVENT, { detail: groupHover }),
+      );
+      await flushMicrotasks();
+      expect(host.textContent).toContain('Drop to add to Tools');
+      const toolsGroup = host.querySelector<HTMLElement>('[data-quick-reach-group="qrg-tools"]');
+      expect(toolsGroup?.getAttribute('data-drop-target')).toBe('true');
+
+      const dirHover: NativeDragHoverDetail = {
+        zone: 'quick-reach-dir',
+        groupId: '',
+        itemId: 'qri-repo',
+        label: 'Fabrik Workspace',
+        pinToRail: false,
+      };
+      window.dispatchEvent(new window.CustomEvent(FABRIK_NATIVE_DRAG_EVENT, { detail: dirHover }));
+      await flushMicrotasks();
+      expect(host.textContent).not.toContain('Drop to add to Tools');
+      expect(toolsGroup?.getAttribute('data-drop-target')).toBeNull();
+
+      window.dispatchEvent(new window.CustomEvent(FABRIK_NATIVE_DRAG_EVENT, { detail: null }));
+      await flushMicrotasks();
+      expect(host.textContent).not.toContain('Drop binaries, files, folders, or URLs to add');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('ingests dropped binaries, files, and directories with deduplication, and pointer-drops to collapsed rail pin items', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const disposePanel = render(
+      () => <QuickReachPanel repoPath="C:\\Arbeit\\fabrik" activeProjectLabel="fabrik" />,
+      host,
+    );
+    try {
+      await flushMicrotasks();
+      const qrSection = host.querySelector<HTMLElement>(
+        '[data-file-drop-target="true"][data-drop-zone="quick-reach"][data-group-id=""]',
+      );
+      expect(qrSection).not.toBeNull();
+
+      const uriList =
+        'file:///C:/Tools/MyApp.exe\nfile:///C:/Docs/notes.txt\nfile:///C:/Projects/Sandbox\n';
+      const makeUriDropEvent = () => {
+        const ev = new window.Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'dataTransfer', {
+          value: {
+            types: ['text/uri-list'],
+            files: [],
+            getData: (mime: string) => (mime === 'text/uri-list' ? uriList : ''),
+          },
+        });
+        return ev;
+      };
+
+      qrSection?.dispatchEvent(makeUriDropEvent());
+      await flushMicrotasks();
+
+      const store = useQuickReachStore();
+      const exeItem = store.state.items().find((it) => it.target === 'C:/Tools/MyApp.exe');
+      const fileItem = store.state.items().find((it) => it.target === 'C:/Docs/notes.txt');
+      const dirItem = store.state.items().find((it) => it.target === 'C:/Projects/Sandbox');
+      expect(exeItem?.kind).toBe('binary');
+      expect(fileItem?.kind).toBe('file');
+      expect(dirItem?.kind).toBe('dir');
+
+      const countAfterFirstDrop = store.state.items().length;
+      qrSection?.dispatchEvent(makeUriDropEvent());
+      await flushMicrotasks();
+      expect(store.state.items().length).toBe(countAfterFirstDrop);
+    } finally {
+      disposePanel();
+      host.remove();
+    }
+
+    // Now test pointer-dropping an Overview file onto the collapsed left rail pins it for 1-click access.
+    const railHost = document.createElement('div');
+    document.body.appendChild(railHost);
+    let activeRailEl: HTMLElement | null = null;
+    const disposeBridge = installNativeDragBridge();
+    const disposeRail = render(
+      () => (
+        <>
+          <button
+            type="button"
+            data-testid="rail-drag-src"
+            {...repoFileDragAttrs('C:\\Tools', 'runner.exe', false)}
+          >
+            runner.exe
+          </button>
+          <DropScratchpadDrawer items={[]} open={false} repoPath="C:\\Arbeit\\fabrik" />
+          <PointerFileDragOverlay
+            getRepoPath={() => 'C:\\Arbeit\\fabrik'}
+            getElementsAtPoint={() => (activeRailEl !== null ? [activeRailEl] : [])}
+          />
+        </>
+      ),
+      railHost,
+    );
+    try {
+      await flushMicrotasks();
+      const srcBtn = railHost.querySelector<HTMLElement>('[data-testid="rail-drag-src"]');
+      const railDropZone = railHost.querySelector<HTMLElement>(
+        '[data-testid="quick-reach-collapsed-rail"][data-drop-zone="quick-reach"][data-group-id=""][data-pin-to-rail="true"]',
+      );
+      expect(srcBtn).not.toBeNull();
+      expect(railDropZone).not.toBeNull();
+      activeRailEl = railDropZone;
+
+      const downEv = new window.Event('pointerdown', { bubbles: true, cancelable: true });
+      Object.defineProperty(downEv, 'clientX', { value: 10 });
+      Object.defineProperty(downEv, 'clientY', { value: 10 });
+      Object.defineProperty(downEv, 'button', { value: 0 });
+      Object.defineProperty(downEv, 'buttons', { value: 1 });
+      srcBtn?.dispatchEvent(downEv);
+
+      const moveEv = new window.Event('pointermove', { bubbles: true, cancelable: true });
+      Object.defineProperty(moveEv, 'clientX', { value: 40 });
+      Object.defineProperty(moveEv, 'clientY', { value: 120 });
+      Object.defineProperty(moveEv, 'buttons', { value: 1 });
+      window.dispatchEvent(moveEv);
+
+      expect(railDropZone?.getAttribute('data-pointer-drop-target')).toBe('true');
+
+      const upEv = new window.Event('pointerup', { bubbles: true, cancelable: true });
+      Object.defineProperty(upEv, 'clientX', { value: 40 });
+      Object.defineProperty(upEv, 'clientY', { value: 120 });
+      Object.defineProperty(upEv, 'buttons', { value: 0 });
+      window.dispatchEvent(upEv);
+      await flushMicrotasks();
+
+      const store = useQuickReachStore();
+      const pinned = store.state.items().find((it) => it.target === 'C:\\Tools\\runner.exe');
+      expect(pinned).toBeDefined();
+      expect(pinned?.kind).toBe('binary');
+      expect(pinned?.pinned_to_rail).toBe(true);
+    } finally {
+      disposeRail();
+      disposeBridge();
+      railHost.remove();
     }
   });
 });

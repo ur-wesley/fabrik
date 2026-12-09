@@ -359,7 +359,7 @@ describe('deriveThreadBuildState', () => {
     );
     expect(state.stage).toBe('build');
     expect(state.activeCount).toBe(1);
-    expect(state.next).toEqual({ id: 'open_tracker', label: 'Watch builds' });
+    expect(state.next).toEqual({ id: 'open_chats', label: 'Watch in Chat' });
   });
 
   it('rule 5: no buildable tasks and no jobs means plan', () => {
@@ -528,7 +528,7 @@ describe('NEXT_ACTION_TO_FLOW', () => {
       'split_tasks',
       'accept_plan',
       'build_subtree',
-      'open_tracker',
+      'open_chats',
       'retry_run',
       'verify',
       'archive_tree',

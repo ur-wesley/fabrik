@@ -7,10 +7,10 @@ import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { fabrikKeys } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
-import type { CanvasRewindResult, CanvasTurnChanges } from '../../lib/api/canvas-chat-turns';
-import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
+import type { CanvasRewindPreview, CanvasRewindResult } from '../../lib/api/canvas-chat-turns';
 import type { ChatAttachment } from '../../lib/chat-attachments';
 import type { CanvasACPSession, CanvasChatSend, CanvasModel } from '../../types/canvas';
+import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { useChatCenterState } from './use-chat-center-state';
 import { useChatPaneActions, type UseChatPaneActionsOptions } from './use-chat-pane-actions';
 import { useChatStream } from './use-chat-stream';
@@ -75,6 +75,17 @@ function rewindResult(body: string, attachmentsJSON = '[]'): CanvasRewindResult 
     body,
     attachments_json: attachmentsJSON,
     restored_paths: [],
+    dropped_turns: 1,
+  };
+}
+
+function previewFixture(overrides: Partial<CanvasRewindPreview> = {}): CanvasRewindPreview {
+  return {
+    has_checkpoint: true,
+    dropped_turns: 2,
+    files: [],
+    repo_root: '',
+    ...overrides,
   };
 }
 
@@ -96,12 +107,20 @@ function deferred<T>(): Deferred<T> {
   return { resultAsync: new ResultAsync(promise), resolve };
 }
 
-function turnChangesFixture(available: boolean): CanvasTurnChanges {
-  return { available, files: [], diff: '', truncated: false, repo_root: '' };
-}
-
 function attachment(name: string): ChatAttachment {
   return { id: name, name, mime_type: 'text/plain', size: 1, kind: 'file' };
+}
+
+function userEvent(id: string, messageId: string, body: string): AgentStreamEvent {
+  return {
+    id,
+    kind: 'text',
+    label: 'You',
+    body,
+    role: 'user',
+    messageId,
+    timestamp: '2026-11-24T19:00:00Z',
+  };
 }
 
 interface Harness {
@@ -112,7 +131,10 @@ interface Harness {
   readonly baseSession: CanvasACPSession;
 }
 
-function mountHarness(initialSessionId: string | null): Harness {
+function mountHarness(
+  initialSessionId: string | null,
+  hooks: { readonly onReload?: (id: string) => void | Promise<void> } = {},
+): Harness {
   const [sessionId] = createSignal<string | null>(initialSessionId);
   const forked: string[] = [];
   const reloaded: string[] = [];
@@ -153,8 +175,9 @@ function mountHarness(initialSessionId: string | null): Harness {
       onBoardMutated: () => undefined,
       sendMessage: stream.sendMessage,
       handleSpinDiscuss: stream.handleSpinDiscuss,
-      reloadHistory: (id) => {
+      reloadHistory: async (id) => {
         reloaded.push(id);
+        await hooks.onReload?.(id);
       },
       onForkSelected: (session) => {
         forked.push(session.id);
@@ -429,34 +452,228 @@ describe('useChatPaneActions provider switch', () => {
 
 describe('useChatPaneActions checkpoint probe', () => {
   it('does not rewind when confirm is clicked before the probe settles', async () => {
-    invalidateTurnChanges('cas-1', 'm-probe');
-    const probe = deferred<CanvasTurnChanges>();
-    const turnRead = spyOn(api, 'canvasChatTurnChanges').mockImplementation(
+    const probe = deferred<CanvasRewindPreview>();
+    const previewRead = spyOn(api, 'canvasChatRewindPreview').mockImplementation(
       () => probe.resultAsync,
     );
     const rewind = spyOn(api, 'canvasChatRewind').mockImplementation(() =>
       okAsync(rewindResult('old prompt')),
     );
-    activeSpies.push(turnRead, rewind);
+    activeSpies.push(previewRead, rewind);
     spyTurnReads();
     const h = mountHarness('cas-1');
     await flushMicrotasks();
 
     h.actions.beginRewind('m-probe', 'old prompt');
     await flushMicrotasks();
-    h.actions.confirm('old prompt', true);
+    h.actions.confirm('old prompt', 'both');
     await flushMicrotasks();
 
     // The probe is unanswered: confirming now would quietly skip the file restore.
     expect(rewind.mock.calls).toEqual([]);
     expect(h.actions.request()).not.toBeNull();
 
-    probe.resolve(ok(turnChangesFixture(true)));
+    probe.resolve(ok(previewFixture()));
     await flushMicrotasks();
-    h.actions.confirm('old prompt', true);
+    h.actions.confirm('old prompt', 'both');
     await flushMicrotasks();
 
     expect(rewind.mock.calls).toEqual([['cas-1', 'm-probe', true]]);
+  });
+
+  it('probes the rewind preview when the dialog opens', async () => {
+    const previewRead = spyOn(api, 'canvasChatRewindPreview').mockImplementation(() =>
+      okAsync(
+        previewFixture({
+          files: [{ path: 'src/app.ts', status: 'M', adds: 2, dels: 1 }],
+        }),
+      ),
+    );
+    activeSpies.push(previewRead);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    h.actions.beginRewind('m-preview', 'old prompt');
+    await flushMicrotasks();
+
+    expect(previewRead.mock.calls).toEqual([['cas-1', 'm-preview']]);
+    expect(h.actions.preview()?.has_checkpoint).toBe(true);
+    expect(h.actions.preview()?.files?.length).toBe(1);
+  });
+});
+
+describe('useChatPaneActions reload ordering', () => {
+  it('awaits reloadHistory before sendMessage on edit', async () => {
+    spyRewind(rewindResult('old prompt'));
+    const send = spyOn(api, 'canvasChatSendStream').mockImplementation(
+      () => okAsync(sendOut()) as ResultAsync<CanvasChatSend, Error>,
+    );
+    activeSpies.push(send);
+    spyTurnReads();
+    let releaseReload!: () => void;
+    const reloadGate = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    const h = mountHarness('cas-1', { onReload: () => reloadGate });
+    await flushMicrotasks();
+
+    const pending = h.actions.handleEditMessage('m2', 'new text', true);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    // The reload is still gated: the resend must wait for the truncated transcript.
+    expect(h.reloaded).toEqual(['cas-1']);
+    expect(send.mock.calls).toEqual([]);
+    expect(h.actions.busy()).toBe(true);
+
+    releaseReload();
+    await pending;
+    await flushMicrotasks();
+
+    expect(send.mock.calls).toEqual([['cas-1', 'new text']]);
+  });
+
+  it('awaits reloadHistory before sendMessage on retry and preserves the composer draft', async () => {
+    spyRewind(rewindResult('the original prompt'));
+    activeSpies.push(
+      spyOn(api, 'canvasChatSendStream').mockImplementation(
+        () => okAsync(sendOut()) as ResultAsync<CanvasChatSend, Error>,
+      ),
+    );
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setDraft('unrelated half-written draft');
+    h.state.setAttachments([attachment('keep.txt')]);
+
+    await h.actions.handleRetry('m2', false, 'the original prompt');
+    await flushMicrotasks();
+
+    // The unrelated composer draft and attachments survive the resend.
+    expect(h.state.draft()).toBe('unrelated half-written draft');
+    expect(h.state.attachments().map((item) => item.name)).toEqual(['keep.txt']);
+    expect(h.reloaded).toContain('cas-1');
+  });
+
+  it('preserves an unrelated composer draft and attachments on edit', async () => {
+    spyRewind(rewindResult('old prompt', '[{"name":"a.txt","size":3,"kind":"file"}]'));
+    const withAttachments = spyOn(api, 'canvasChatSendStreamWithAttachments').mockImplementation(
+      () => okAsync(sendOut()) as ResultAsync<CanvasChatSend, Error>,
+    );
+    activeSpies.push(withAttachments);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setDraft('unrelated half-written draft');
+    h.state.setAttachments([attachment('keep.txt')]);
+
+    await h.actions.handleEditMessage('m2', 'new text', true);
+    await flushMicrotasks();
+
+    expect(h.state.draft()).toBe('unrelated half-written draft');
+    expect(h.state.attachments().map((item) => item.name)).toEqual(['keep.txt']);
+    const call = withAttachments.mock.calls[0];
+    expect(call?.[1]).toBe('new text');
+  });
+});
+
+describe('useChatPaneActions files-only restore', () => {
+  it('calls canvasChatRestoreFilesFrom for files scope without cutting chat', async () => {
+    const probe = deferred<CanvasRewindPreview>();
+    const previewRead = spyOn(api, 'canvasChatRewindPreview').mockImplementation(
+      () => probe.resultAsync,
+    );
+    const restore = spyOn(api, 'canvasChatRestoreFilesFrom').mockImplementation(() =>
+      okAsync(['src/app.ts']),
+    );
+    const rewind = spyOn(api, 'canvasChatRewind').mockImplementation(() =>
+      okAsync(rewindResult('old prompt')),
+    );
+    const toastSuccess = spyOn(toast, 'success').mockImplementation(() => '');
+    activeSpies.push(previewRead, restore, rewind, toastSuccess);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    h.actions.beginRewind('m-files', 'old prompt');
+    await flushMicrotasks();
+    probe.resolve(
+      ok(
+        previewFixture({
+          files: [{ path: 'src/app.ts', status: 'M', adds: 2, dels: 1 }],
+        }),
+      ),
+    );
+    await flushMicrotasks();
+    h.actions.confirm('old prompt', 'files');
+    await flushMicrotasks();
+
+    expect(restore.mock.calls).toEqual([['cas-1', 'm-files']]);
+    expect(rewind.mock.calls).toEqual([]);
+    expect(toastSuccess.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it('toasts when there are no file changes to restore', async () => {
+    const restore = spyOn(api, 'canvasChatRestoreFilesFrom').mockImplementation(() => okAsync([]));
+    const toastMessage = spyOn(toast, 'message').mockImplementation(() => '');
+    activeSpies.push(restore, toastMessage);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    await h.actions.handleRestoreFilesOnly('m-empty');
+    await flushMicrotasks();
+
+    expect(restore.mock.calls).toEqual([['cas-1', 'm-empty']]);
+    expect(toastMessage.mock.calls[0]?.[0]).toBe('No file changes to restore');
+  });
+});
+
+describe('useChatPaneActions beginRewindLatest', () => {
+  it('targets the latest persisted user message', async () => {
+    const previewRead = spyOn(api, 'canvasChatRewindPreview').mockImplementation(() =>
+      okAsync(previewFixture()),
+    );
+    activeSpies.push(previewRead);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setEvents([
+      userEvent('e-1', 'm-1', 'first prompt'),
+      {
+        id: 'e-2',
+        kind: 'text',
+        label: 'Agent',
+        body: 'first reply',
+        role: 'assistant',
+        timestamp: '2026-11-24T19:00:00Z',
+      },
+      userEvent('e-3', 'm-3', 'latest prompt'),
+    ]);
+
+    const opened = h.actions.beginRewindLatest();
+    await flushMicrotasks();
+
+    expect(opened).toBe(true);
+    expect(h.actions.request()?.userMessageId).toBe('m-3');
+    expect(h.actions.request()?.initialText).toBe('latest prompt');
+    expect(previewRead.mock.calls).toEqual([['cas-1', 'm-3']]);
+  });
+
+  it('toasts when there is nothing to rewind yet', async () => {
+    const toastMessage = spyOn(toast, 'message').mockImplementation(() => '');
+    activeSpies.push(toastMessage);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setEvents([]);
+
+    const opened = h.actions.beginRewindLatest();
+    await flushMicrotasks();
+
+    expect(opened).toBe(false);
+    expect(h.actions.request()).toBeNull();
+    expect(toastMessage.mock.calls[0]?.[0]).toBe('Nothing to rewind yet');
   });
 });
 

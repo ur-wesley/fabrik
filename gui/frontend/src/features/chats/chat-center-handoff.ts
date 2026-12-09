@@ -5,7 +5,10 @@ import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import { buildFlowForSlashId, type SlashSubmitDecision } from './slash-commands';
 
 export function agentLabel(id: CanvasChatAgentId): string {
-  return CANVAS_CHAT_AGENTS.find((entry) => entry.id === id)?.label ?? id;
+  const found = CANVAS_CHAT_AGENTS.find((entry) => entry.id === id);
+  if (found !== undefined) return found.label;
+  if (id === 'general' || id === 'dispatch' || id === 'canvas') return 'Build';
+  return id;
 }
 
 export function createChatHandoff(deps: {
@@ -45,7 +48,7 @@ export function createChatHandoff(deps: {
 
   const runSlashDecision = async (decision: SlashSubmitDecision, text: string): Promise<void> => {
     if (decision.kind === 'flow') {
-      if (decision.agent !== null) {
+      if (decision.agent !== null && deps.getAgent() !== decision.agent) {
         await switchAgent(decision.agent);
       }
       const name = buildFlowForSlashId(decision.id);
@@ -55,7 +58,9 @@ export function createChatHandoff(deps: {
       return;
     }
     if (decision.kind === 'agent') {
-      await switchAgent(decision.agent);
+      if (deps.getAgent() !== decision.agent) {
+        await switchAgent(decision.agent);
+      }
       if (decision.message !== null) {
         await deps.sendMessage(decision.message);
       }

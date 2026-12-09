@@ -206,6 +206,8 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
       .then((n) => {
         if (n > 0) {
           toast.success(`Added ${n} shortcut${n === 1 ? '' : 's'} to Quick Reach`);
+        } else if (droppedPaths.length > 0) {
+          toast.info('Already in Quick Reach');
         }
       });
   };
@@ -283,6 +285,25 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
   const countBadge = (): number =>
     prefs().panel_tab === 'stacks' ? scopedStacks().length : scopedItems().length;
 
+  const hoveredGroupName = (): string => {
+    const hoveredId = dropZone.hoveredGroupId();
+    if (hoveredId === '') {
+      return '';
+    }
+    const match =
+      scopedGroups().find((g) => g.id === hoveredId) ??
+      activeGroups().find((g) => g.id === hoveredId);
+    return match?.name ?? '';
+  };
+
+  const dropBannerText = (): string => {
+    const groupName = hoveredGroupName();
+    if (groupName !== '') {
+      return `Drop to add to ${groupName}`;
+    }
+    return 'Drop binaries, files, folders, or URLs to add';
+  };
+
   return (
     <section
       ref={bindPanelPointerDrop}
@@ -331,6 +352,13 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
         onToggleCollapse={local.onToggleCollapse}
       />
 
+      <Show when={(local.collapsed ?? false) && dropZone.dragActive()}>
+        <GlassSurface class="pointer-events-none mx-2 mt-2 flex items-center justify-center gap-1.5 border-dashed border-accent px-2.5 py-1.5 text-body font-medium text-accent-text">
+          <span class="i-mdi-tray-arrow-down size-4 shrink-0" aria-hidden="true" />
+          <span>{dropBannerText()}</span>
+        </GlassSurface>
+      </Show>
+
       <Show
         when={!local.collapsed}
         fallback={
@@ -355,7 +383,7 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
           <Show when={dropZone.dragActive()}>
             <GlassSurface class="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-center gap-1.5 border-dashed border-accent px-2.5 py-1.5 text-body font-medium text-accent-text">
               <span class="i-mdi-tray-arrow-down size-4 shrink-0" aria-hidden="true" />
-              <span>Drop files, .exe apps, folders, or URLs to add</span>
+              <span>{dropBannerText()}</span>
             </GlassSurface>
           </Show>
           <Show
@@ -464,6 +492,10 @@ export function QuickReachPanel(props: QuickReachPanelProps): JSX.Element {
                   activeProjectLabel={projectLabel()}
                 />
               </DragDropProvider>
+              <div class="mt-2 flex items-center justify-center gap-1.5 rounded-card border border-dashed border-line-subtle px-2 py-2 text-center text-meta">
+                <span class="i-mdi-tray-arrow-down size-4 shrink-0" aria-hidden="true" />
+                <span>Drop binaries, files, folders, or URLs</span>
+              </div>
             </Show>
           </Show>
         </div>

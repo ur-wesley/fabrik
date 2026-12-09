@@ -108,6 +108,11 @@ export interface QuestionWizardContext {
 export type QuestionWizardEvent =
   | { readonly type: 'SYNC_QUESTION'; readonly question: CanvasQuestionRequest }
   | { readonly type: 'SET_VALUE'; readonly key: string; readonly value: unknown }
+  | {
+      readonly type: 'SELECT_AND_ADVANCE';
+      readonly key: string;
+      readonly value: unknown;
+    }
   | { readonly type: 'SET_CUSTOM_DRAFT'; readonly key: string; readonly value: string }
   | { readonly type: 'TOGGLE_MULTI'; readonly key: string; readonly optionValue: string }
   | { readonly type: 'NEXT' }
@@ -162,6 +167,26 @@ export function createQuestionWizardMachine(
                 snap.context.customDrafts,
               ),
             }),
+          },
+          SELECT_AND_ADVANCE: {
+            reduce: (snap, ev) => {
+              const next = applyAnswers(
+                snap.context,
+                { ...snap.context.answers, [ev.key]: ev.value },
+                snap.context.customDrafts,
+              );
+              const visible = visibleQuestionFields(next.question, next.answers);
+              const clampedStep = clampQuestionStep(snap.context.stepIndex, visible.length);
+              const canAdvance = snap.context.stepIndex < visible.length - 1;
+              return {
+                context: {
+                  ...next,
+                  stepIndex: canAdvance
+                    ? clampQuestionStep(clampedStep + 1, visible.length)
+                    : clampedStep,
+                },
+              };
+            },
           },
           SET_CUSTOM_DRAFT: {
             reduce: (snap, ev) => ({

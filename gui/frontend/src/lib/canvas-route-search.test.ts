@@ -6,6 +6,7 @@ import {
   parseRootSearch,
   parseScreenSearch,
   rootSearchSchema,
+  screenFromLocation,
   screenSearchSchema,
   screenFromPathParam,
   type FabrikRootSearch,
@@ -173,6 +174,12 @@ describe('canvas-route-search', () => {
   it('screen path param', () => {
     expect(screenFromPathParam('graph', 'next')).toBe('graph');
     expect(screenFromPathParam('bogus', 'tasks')).toBe('tasks');
+  });
+
+  it('coerces legacy tracker screen to chats', () => {
+    expect(screenFromPathParam('tracker', 'overview')).toBe('chats');
+    expect(screenFromLocation('/tracker', undefined, 'overview')).toBe('chats');
+    expect(screenFromLocation('/tracker', 'tracker', 'overview')).toBe('chats');
   });
 });
 

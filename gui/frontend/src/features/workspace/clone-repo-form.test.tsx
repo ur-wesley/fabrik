@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import { CancellablePromise } from '@wailsio/runtime';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
+import { api } from '../../lib/api';
 import { setActiveEnvForTest } from '../../lib/api/env-runtime';
 import { EnvironmentService } from '../../lib/api/services.gen';
 import { CloneRepoForm, repoNameFromUrl } from './clone-repo-form';
@@ -11,16 +13,25 @@ const flush = async (ms = 30): Promise<void> => {
 };
 
 let invoke: ReturnType<typeof spyOn<typeof EnvironmentService, 'Invoke'>>;
+let cloneSpy: ReturnType<typeof spyOn<typeof api, 'cloneRepo'>>;
 let host: HTMLDivElement | null = null;
 let dispose: (() => void) | null = null;
 
-function mountForm(props: { onCloned: (path: string) => void; onCancel: () => void }): void {
+function mountForm(props: {
+  remote?: boolean;
+  roots?: readonly string[];
+  defaultParentDir?: string;
+  onCloned: (path: string) => void;
+  onCancel: () => void;
+}): void {
   host = document.createElement('div');
   document.body.appendChild(host);
   dispose = render(
     () => (
       <CloneRepoForm
-        roots={['/srv/projects', '/srv/other']}
+        remote={props.remote ?? true}
+        roots={props.roots ?? ['/srv/projects', '/srv/other']}
+        defaultParentDir={props.defaultParentDir}
         onCloned={props.onCloned}
         onCancel={props.onCancel}
       />
@@ -49,6 +60,7 @@ function submit(): void {
 beforeEach(() => {
   setActiveEnvForTest('remote-1');
   invoke = spyOn(EnvironmentService, 'Invoke');
+  cloneSpy = spyOn(api, 'cloneRepo');
 });
 
 afterEach(() => {
@@ -57,6 +69,7 @@ afterEach(() => {
   dispose = null;
   host = null;
   invoke.mockRestore();
+  cloneSpy.mockRestore();
   setActiveEnvForTest('local');
 });
 
@@ -69,26 +82,21 @@ describe('repoNameFromUrl', () => {
   });
 });
 
-describe('CloneRepoForm', () => {
+describe('CloneRepoForm on a remote machine', () => {
   it('defaults the parent folder to the first root and derives the name from the url', () => {
     mountForm({ onCloned: () => undefined, onCancel: () => undefined });
-
-    const parent = document.querySelector<HTMLSelectElement>('select[aria-label="Parent folder"]');
-    expect(parent?.value).toBe('/srv/projects');
 
     type(input('Git URL'), 'https://example.com/org/widgets.git');
     expect(input('Folder name').value).toBe('widgets');
   });
 
-  it('calls ServerInfoService.CloneRepo with url, parent and name, then reports the path', async () => {
-    invoke.mockImplementation(() => Promise.resolve(JSON.stringify('/srv/other/widgets')) as never);
+  it('calls ServerInfoService.CloneRepo with url, first root and name, then reports the path', async () => {
+    invoke.mockImplementation(
+      () => Promise.resolve(JSON.stringify('/srv/projects/widgets')) as never,
+    );
     const cloned: string[] = [];
     mountForm({ onCloned: (path) => cloned.push(path), onCancel: () => undefined });
 
-    const parent = document.querySelector<HTMLSelectElement>('select[aria-label="Parent folder"]');
-    if (parent === null) throw new Error('no parent select');
-    parent.value = '/srv/other';
-    parent.dispatchEvent(new Event('change', { bubbles: true }));
     type(input('Git URL'), 'https://example.com/org/widgets.git');
     submit();
     await flush();
@@ -96,9 +104,9 @@ describe('CloneRepoForm', () => {
     expect(invoke).toHaveBeenCalledWith(
       'remote-1',
       'ServerInfoService.CloneRepo',
-      JSON.stringify(['https://example.com/org/widgets.git', '/srv/other', 'widgets']),
+      JSON.stringify(['https://example.com/org/widgets.git', '/srv/projects', 'widgets']),
     );
-    expect(cloned).toEqual(['/srv/other/widgets']);
+    expect(cloned).toEqual(['/srv/projects/widgets']);
   });
 
   it('shows the clone error inline and does not report a path', async () => {
@@ -117,18 +125,6 @@ describe('CloneRepoForm', () => {
   });
 });
 
-function mountWithRoots(
-  roots: readonly string[],
-  props: { onCloned: (path: string) => void; onCancel: () => void },
-): void {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  dispose = render(
-    () => <CloneRepoForm roots={roots} onCloned={props.onCloned} onCancel={props.onCancel} />,
-    host,
-  );
-}
-
 describe('CloneRepoForm roots and cancel', () => {
   it('uses the first root for the parent folder when roots arrive after mount', async () => {
     const [roots, setRoots] = createSignal<readonly string[]>([]);
@@ -141,6 +137,7 @@ describe('CloneRepoForm roots and cancel', () => {
     dispose = render(
       () => (
         <CloneRepoForm
+          remote
           roots={roots()}
           onCloned={(path) => cloned.push(path)}
           onCancel={() => undefined}
@@ -151,8 +148,6 @@ describe('CloneRepoForm roots and cancel', () => {
 
     setRoots(['/srv/projects', '/srv/other']);
     await flush(5);
-    const parent = document.querySelector<HTMLSelectElement>('select[aria-label="Parent folder"]');
-    expect(parent?.value).toBe('/srv/projects');
 
     type(input('Git URL'), 'https://example.com/org/widgets.git');
     submit();
@@ -166,7 +161,7 @@ describe('CloneRepoForm roots and cancel', () => {
   });
 
   it('disables the form with an explanation while no roots are available', () => {
-    mountWithRoots([], { onCloned: () => undefined, onCancel: () => undefined });
+    mountForm({ roots: [], onCloned: () => undefined, onCancel: () => undefined });
 
     expect(document.body.textContent).toContain('Server folders are not available yet');
     const clone = Array.from(document.querySelectorAll('button')).find(
@@ -181,7 +176,8 @@ describe('CloneRepoForm roots and cancel', () => {
     invoke.mockImplementation(() => pending.promise as never);
     const cloned: string[] = [];
     let cancelled = 0;
-    mountWithRoots(['/srv/projects'], {
+    mountForm({
+      roots: ['/srv/projects'],
       onCloned: (path) => cloned.push(path),
       onCancel: () => {
         cancelled += 1;
@@ -204,5 +200,63 @@ describe('CloneRepoForm roots and cancel', () => {
 
     expect(cancelled).toBe(1);
     expect(cloned).toEqual([]);
+  });
+});
+
+describe('CloneRepoForm on this machine', () => {
+  it('prefills the parent folder with the browsed directory', () => {
+    mountForm({
+      remote: false,
+      roots: [],
+      defaultParentDir: 'C:\\Arbeit',
+      onCloned: () => undefined,
+      onCancel: () => undefined,
+    });
+
+    expect(input('Parent folder').value).toBe('C:\\Arbeit');
+    expect(document.body.textContent).not.toContain('Server folders are not available yet');
+  });
+
+  it('clones through the workspace API into the typed parent folder', async () => {
+    cloneSpy.mockImplementation(() => okAsync('C:\\Work\\widgets'));
+    const cloned: string[] = [];
+    mountForm({
+      remote: false,
+      roots: [],
+      defaultParentDir: 'C:\\Arbeit',
+      onCloned: (path) => cloned.push(path),
+      onCancel: () => undefined,
+    });
+
+    type(input('Parent folder'), 'C:\\Work');
+    type(input('Git URL'), 'https://example.com/org/widgets.git');
+    submit();
+    await flush();
+
+    expect(cloneSpy).toHaveBeenCalledWith(
+      'https://example.com/org/widgets.git',
+      'C:\\Work',
+      'widgets',
+    );
+    expect(cloned).toEqual(['C:\\Work\\widgets']);
+  });
+
+  it('shows a local clone error inline', async () => {
+    cloneSpy.mockImplementation(() => errAsync(new Error('clone failed: repository not found')));
+    const cloned: string[] = [];
+    mountForm({
+      remote: false,
+      roots: [],
+      defaultParentDir: 'C:\\Arbeit',
+      onCloned: (path) => cloned.push(path),
+      onCancel: () => undefined,
+    });
+
+    type(input('Git URL'), 'https://example.com/org/missing.git');
+    submit();
+    await flush();
+
+    expect(cloned).toEqual([]);
+    expect(document.body.textContent).toContain('repository not found');
   });
 });

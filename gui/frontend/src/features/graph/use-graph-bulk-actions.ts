@@ -1,7 +1,7 @@
 import type { Accessor, Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
+import type { AppActions } from '../../context/app-context';
 import { api } from '../../lib/api';
-import { readPreferredBuildOrchestration } from '../../lib/build-orchestration';
 import { notifyIssuesChanged, notifyIssuesChangedIfAnyClosed } from '../../lib/issue-events';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import { normalizeCardType, type CanvasThought } from '../../types/canvas';
@@ -20,6 +20,7 @@ export interface UseGraphBulkActionsOptions {
   readonly clearSelection: () => void;
   readonly refreshBoard: (board: string, silent?: boolean) => Promise<void>;
   readonly restoreArchivedThought: (thoughtId: string, includeSubtree: boolean) => void;
+  readonly appActions: AppActions;
 }
 
 /**
@@ -100,39 +101,72 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
       return;
     }
     const pref = readPreferredBuildModel();
-    const orch = readPreferredBuildOrchestration();
     const provider = pref.provider !== '' ? pref.provider : 'opencode';
     void (async () => {
-      let steps = 0;
-      let startedCount = 0;
+      const res = await api.canvasChatSpawnBuild({
+        board_id: board,
+        scope_thought_ids: [...ids],
+        provider,
+        model: pref.model,
+        isolation: 'auto',
+        auto_start: true,
+        thread_kind: 'build',
+      });
+      if (!res.isOk()) {
+        toast.error(`Build chat failed: ${res.error.message}`);
+        return;
+      }
+      toast.success(
+        res.value.worktree_created
+          ? 'Build chat started in isolated worktree'
+          : 'Build chat started',
+      );
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+      opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
+      opts.appActions.setScreen('chats');
+    })();
+  };
+
+  const buildSelectedParallel = (ids: readonly string[]): void => {
+    const board = opts.activeBoard();
+    if (board === '' || ids.length === 0) {
+      return;
+    }
+    const pref = readPreferredBuildModel();
+    const provider = pref.provider !== '' ? pref.provider : 'opencode';
+    void (async () => {
+      const spawned: string[] = [];
       let failed = 0;
       for (const id of ids) {
-        const res = await api.canvasSchedulerEnqueueSubtreeBuild(board, {
-          repo_path: opts.repoPath(),
-          thought_id: id,
+        const res = await api.canvasChatSpawnBuild({
+          board_id: board,
+          scope_thought_ids: [id],
           provider,
           model: pref.model,
-          agent: orch.agent,
-          allowed_subagents: [...orch.allowedSubagents],
-          subagent_models: { ...orch.subagentModels },
+          isolation: 'worktree',
+          auto_start: true,
+          thread_kind: 'build',
         });
         if (res.isOk()) {
-          startedCount += 1;
-          steps += res.value.jobs?.length ?? 0;
+          spawned.push(res.value.session.id);
         } else {
           failed += 1;
         }
       }
-      if (startedCount > 0) {
-        api.canvasSchedulerStartBoard(board);
-        await opts.refreshBoard(board, true);
-        emitGraphChanged();
-        toast.success(
-          `Build enqueued for ${String(startedCount)} node(s) (${String(steps)} steps)`,
-        );
+      if (spawned.length === 0) {
+        toast.error(`Parallel builds failed on ${String(failed)} node(s)`);
+        return;
       }
+      toast.success(`Started ${String(spawned.length)} parallel worktree build chats`);
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+      opts.appActions.navigateCanvas({ boardId: board, sessionId: spawned[0] });
+      opts.appActions.setScreen('chats');
       if (failed > 0) {
-        toast.error(`Build enqueue failed on ${String(failed)} node(s)`);
+        toast.error(`Build spawn failed on ${String(failed)} node(s)`);
       }
     })();
   };
@@ -144,39 +178,25 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
     }
     const pref = readPreferredBuildModel();
     void (async () => {
-      let queued = 0;
-      let failed = 0;
-      for (const id of ids) {
-        const target = opts.thoughtsById().get(id);
-        const res = await api.canvasSchedulerEnqueue(board, {
-          RepoPath: opts.repoPath(),
-          ThoughtID: id,
-          IssueID: target?.issue_id ?? '',
-          Title: `Verify: ${target?.title || id}`,
-          Kind: 'verify',
-          Lane: 'sequential',
-          Provider: pref.provider,
-          Model: pref.model,
-          Status: 'queued',
-          Position: 0,
-          RunID: '',
-          DependsOnJobID: '',
-          StepIndex: 0,
-        });
-        if (res.isOk()) {
-          queued += 1;
-        } else {
-          failed += 1;
-        }
+      const res = await api.canvasChatSpawnBuild({
+        board_id: board,
+        scope_thought_ids: [...ids],
+        provider: pref.provider !== '' ? pref.provider : 'opencode',
+        model: pref.model,
+        isolation: 'auto',
+        auto_start: true,
+        thread_kind: 'verify',
+      });
+      if (!res.isOk()) {
+        toast.error(`Verify chat failed: ${res.error.message}`);
+        return;
       }
-      if (queued > 0) {
-        await opts.refreshBoard(board, true);
-        emitGraphChanged();
-        toast.success(`Verify check enqueued for ${String(queued)} node(s)`);
-      }
-      if (failed > 0) {
-        toast.error(`Verify failed on ${String(failed)} node(s)`);
-      }
+      toast.success('Verify chat started');
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+      opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
+      opts.appActions.setScreen('chats');
     })();
   };
 
@@ -268,6 +288,7 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
     convertSelectedKind,
     materializeSelected,
     buildSelected,
+    buildSelectedParallel,
     verifySelected,
     foldSelected,
     archiveSelectedNodes,

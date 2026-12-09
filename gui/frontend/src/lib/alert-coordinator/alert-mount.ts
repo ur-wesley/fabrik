@@ -77,7 +77,7 @@ export function isDescriptorViewed(
     return false;
   }
   if (descriptor.source === 'queue') {
-    return current.screen === 'tracker';
+    return current.screen === 'chats';
   }
   if (descriptor.source === 'flow') {
     return current.screen === 'flows';
@@ -272,11 +272,7 @@ export function mountAlertCoordinator(options: {
           options.onOpenNotificationTarget(payload.data);
           return;
         }
-        if (
-          payload.data.screen === 'chats' ||
-          payload.data.screen === 'tracker' ||
-          payload.data.screen === 'flows'
-        ) {
+        if (payload.data.screen === 'chats' || payload.data.screen === 'flows') {
           options.onNavigateScreen(payload.data.screen);
         }
       }),

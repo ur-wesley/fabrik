@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import {
@@ -72,11 +72,44 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   const [attachments, setAttachments] = createSignal<readonly ChatAttachment[]>([]);
   const [provider, setProvider] = createSignal<CanvasACPProvider>('opencode');
   const [discovery, setDiscovery] = createSignal<readonly CanvasACPDiscovery[]>([]);
-  const [models, setModels] = createSignal<readonly ChatCenterModel[]>([]);
+  const [modelsByProvider, setModelsByProvider] = createSignal<
+    Readonly<Record<string, readonly ChatCenterModel[]>>
+  >({});
+  const [loadedProviders, setLoadedProviders] = createSignal<ReadonlySet<string>>(new Set());
+  const [loadingProviders, setLoadingProviders] = createSignal<ReadonlySet<string>>(new Set());
+  const models = createMemo<readonly ChatCenterModel[]>(() => modelsByProvider()[provider()] ?? []);
+  const modelsLoading = createMemo<boolean>(() => loadingProviders().has(provider()));
+  const modelsLoaded = createMemo<boolean>(() => loadedProviders().has(provider()));
+  const setModelsForProvider = (
+    target: CanvasACPProvider,
+    list: readonly ChatCenterModel[],
+  ): void => {
+    setModelsByProvider((prev) => ({ ...prev, [target]: list }));
+    setLoadedProviders((prev) => new Set([...prev, target]));
+  };
+  const setModels = (list: readonly ChatCenterModel[]): void => {
+    setModelsForProvider(untrack(provider), list);
+  };
+  const setProviderModelsLoading = (target: CanvasACPProvider, loading: boolean): void => {
+    setLoadingProviders((prev) => {
+      const next = new Set(prev);
+      if (loading) {
+        next.add(target);
+      } else {
+        next.delete(target);
+      }
+      return next;
+    });
+  };
+  const resetModelsCache = (): void => {
+    setModelsByProvider({});
+    setLoadedProviders(new Set<string>());
+    setLoadingProviders(new Set<string>());
+  };
   const [model, setModel] = createSignal('');
-  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('general');
+  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('build');
   const [defaultAccessMode, setDefaultAccessMode] = createSignal<CanvasAccessMode>('full');
-  const [agent, setAgent] = createSignal<CanvasChatAgentId>('general');
+  const [agent, setAgent] = createSignal<CanvasChatAgentId>('build');
   const [accessMode, setAccessMode] = createSignal<CanvasAccessMode>('full');
   const [thinkingLevel, setThinkingLevel] = createSignal<ThinkingLevel>('auto');
   const [streamingId, setStreamingId] = createSignal<string | null>(null);
@@ -98,6 +131,7 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   const [liveUsage, setLiveUsage] = createSignal<ChatLiveUsageSnapshot | null>(null);
   const [todos, setTodos] = createSignal<ChatTodosState>(EMPTY_CHAT_TODOS);
   const [liveFocus, setLiveFocus] = createSignal<string | null>(null);
+  const [worktreeNewThread, setWorktreeNewThread] = createSignal(false);
 
   // Applied patch ids are per thread. The seed effect replaces the set and records which session
   // it belongs to in the same run; the save effect only writes the set to that owning session.
@@ -220,7 +254,7 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   const allProvidersDisabled = createMemo<boolean>(
     () => discovery().length > 0 && enabledProviders().length === 0,
   );
-  const modelOptions = (): readonly ModelPickerOption[] =>
+  const modelOptions = createMemo<readonly ModelPickerOption[]>(() =>
     models().map((entry) => ({
       value: entry.id,
       label: entry.label,
@@ -229,7 +263,8 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
       family: entry.family,
       familyLabel: entry.familyLabel,
       reasoning: entry.reasoning,
-    }));
+    })),
+  );
   const providerOptions = createMemo<readonly { value: string; label: string }[]>(() => {
     if (discovery().length === 0) {
       return CANVAS_ACP_PROVIDERS.map((entry) => ({ value: entry, label: providerLabel(entry) }));
@@ -315,8 +350,16 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     setProvider,
     discovery,
     setDiscovery,
+    modelsByProvider,
+    loadedProviders,
+    loadingProviders,
     models,
     setModels,
+    setModelsForProvider,
+    setProviderModelsLoading,
+    resetModelsCache,
+    modelsLoading,
+    modelsLoaded,
     model,
     setModel,
     defaultAgent,
@@ -353,6 +396,8 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     setTodos,
     liveFocus,
     setLiveFocus,
+    worktreeNewThread,
+    setWorktreeNewThread,
     flags,
     sending,
     setSendingForSession,

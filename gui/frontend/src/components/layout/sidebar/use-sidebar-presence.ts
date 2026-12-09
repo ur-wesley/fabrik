@@ -1,4 +1,7 @@
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
+import { prefersReducedMotion } from '../../../lib/appearance';
+
+export { prefersReducedMotion } from '../../../lib/appearance';
 
 export type SidebarPresencePhase = 'closed' | 'entering' | 'open' | 'closing';
 
@@ -17,13 +20,6 @@ export interface SidebarPresenceResult {
 }
 
 const DEFAULT_DURATION_MS = 200;
-
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 function parseDurationTokenMs(raw: string): number {
   const trimmed = raw.trim();

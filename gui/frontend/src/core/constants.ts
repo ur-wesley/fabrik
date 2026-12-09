@@ -100,6 +100,8 @@ export const STORAGE_WIKI_RIGHT_SIDEBAR_WIDTH_KEY = 'fabrik.wiki.right-sidebar.w
 
 export const STORAGE_THEME_PREF_KEY = 'fabrik.theme.v1' as const;
 
+export const STORAGE_APPEARANCE_PREFS_KEY = 'fabrik.appearance.v1' as const;
+
 export const STORAGE_HOME_DISMISSED_CHANGESETS_KEY = 'fabrik.home.dismissedChangeSets.v1' as const;
 
 export const DEFAULT_SCREEN: Screen = 'chats';
@@ -109,7 +111,6 @@ export const DEFAULT_DROP_OPEN = false as const;
 export const DEFAULT_SPLIT_WIDTHS: Readonly<Record<string, number>> = {
   'graph-inspector': 480,
   'chats-context': 300,
-  'tracker-log': 380,
   'drop-drawer': 280,
   'issue-detail': 540,
   'create-issue': 520,

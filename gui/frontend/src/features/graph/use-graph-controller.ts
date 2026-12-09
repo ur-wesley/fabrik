@@ -62,6 +62,7 @@ export function useGraphController(local: GraphControllerLocal) {
     liveTokens: state.liveTokens,
     livePhases: state.livePhases,
     sessions: state.sessions,
+    diffStats: state.diffStats,
     collapsedRootIds: state.collapsedRootIds,
     filters: state.filters,
     activeBranchId: state.activeBranchId,
@@ -226,6 +227,7 @@ export function useGraphController(local: GraphControllerLocal) {
     clearSelection: crud.clearSelection,
     refreshBoard: state.refreshBoard,
     openChatForThoughts: chatTabs.openChatForThoughts,
+    appActions,
   });
 
   const bulk = useGraphBulkActions({
@@ -240,6 +242,7 @@ export function useGraphController(local: GraphControllerLocal) {
     clearSelection: crud.clearSelection,
     refreshBoard: state.refreshBoard,
     restoreArchivedThought: buildArchive.restoreArchivedThought,
+    appActions,
   });
 
   useGraphEvents({

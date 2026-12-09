@@ -80,7 +80,7 @@ describe('alert-coordinator classifiers', () => {
       message: 'Build passed',
     });
     expect(jobDone?.alertKind).toBe('jobReady');
-    expect(jobDone?.screen).toBe('tracker');
+    expect(jobDone?.screen).toBe('chats');
 
     const jobFailed = classifyQueueUpdateAlert({
       board_id: 'b-1',

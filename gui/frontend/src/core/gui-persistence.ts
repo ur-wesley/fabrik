@@ -19,8 +19,6 @@ const LEGACY_EXACT_KEYS: ReadonlySet<string> = new Set([
   'canvas-rail-width',
   'canvas_acp_cancelled_ids',
   'improve-split',
-  'tracker-split-2col',
-  'tracker-queue-vertical',
   'diff-tree-split',
   'workbench-files-split',
 ]);

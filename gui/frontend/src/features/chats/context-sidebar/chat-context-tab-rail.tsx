@@ -22,9 +22,9 @@ const RAIL_SEPARATOR_CLASS = 'mx-auto my-1 h-px w-5 shrink-0 bg-line';
 const BADGE_CLASS =
   'pointer-events-none absolute top-1 right-0.5 rounded-pill border px-1 text-2xs leading-tight tabular-nums';
 
-/** Builds and terminal count live work, so they carry the success palette instead of neutral. */
+/** Terminal counts live work, so it carries the success palette instead of neutral. */
 function isLiveBadge(tab: ContextTab): boolean {
-  return tab === 'builds' || tab === 'terminal';
+  return tab === 'terminal';
 }
 
 export interface ChatContextTabRailProps {

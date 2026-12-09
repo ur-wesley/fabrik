@@ -8,20 +8,20 @@ describe('extractUsedAgentsFromMessage slash commands', () => {
     expect(badges.length).toBe(1);
     const badge = badges[0];
     expect(badge?.id).toBe('architect');
-    expect(badge?.label).toBe('Architect');
+    expect(badge?.label).toBe('Plan');
     expect(badge?.kind).toBe('agent');
     expect(badge?.glyph).toBe('architect');
     expect(badge?.via).toBe('/plan');
-    expect(badge?.tone).toBe('neutral');
+    expect(badge?.tone).toBe('accent');
     expect(typeof badge?.desc).toBe('string');
   });
 
   it('resolves multiple slash commands in order', () => {
     const badges = extractUsedAgentsFromMessage('Use /plan, then /build.');
-    expect(badges.map((b) => b.id)).toEqual(['architect', 'dispatch']);
+    expect(badges.map((b) => b.id)).toEqual(['architect', 'build']);
     expect(badges.map((b) => b.via)).toEqual(['/plan', '/build']);
     expect(badges[0]?.kind).toBe('agent');
-    expect(badges[1]?.glyph).toBe('dispatch');
+    expect(badges[1]?.glyph).toBe('build');
   });
 
   it('deduplicates repeated slash commands', () => {
@@ -36,10 +36,10 @@ describe('extractUsedAgentsFromMessage slash commands', () => {
     expect(extractUsedAgentsFromMessage('/plan.md')).toEqual([]);
   });
 
-  it('resolves /general, /discuss, and /visualize', () => {
-    expect(extractUsedAgentsFromMessage('/general hi')[0]?.id).toBe('general');
+  it('resolves /idea, /discuss, and /visualize to the Discuss agent', () => {
+    expect(extractUsedAgentsFromMessage('/idea hi')[0]?.id).toBe('discuss');
     expect(extractUsedAgentsFromMessage('/discuss trade-offs')[0]?.id).toBe('discuss');
-    expect(extractUsedAgentsFromMessage('/visualize x')[0]?.id).toBe('canvas');
+    expect(extractUsedAgentsFromMessage('/visualize x')[0]?.id).toBe('discuss');
   });
 });
 

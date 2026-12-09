@@ -94,7 +94,7 @@ export function navigateToNotificationTarget(
   }
 
   if (source === 'queue') {
-    deps.setScreen('tracker');
+    deps.setScreen('chats');
     return;
   }
 

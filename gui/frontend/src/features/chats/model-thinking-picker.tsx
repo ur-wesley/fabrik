@@ -10,6 +10,7 @@ export interface ModelThinkingPickerProps {
   readonly model: string;
   readonly onModelChange: (value: string) => void;
   readonly modelOptions: readonly ModelPickerOption[];
+  readonly modelsLoading?: boolean;
   readonly thinkingLevel: string;
   readonly onThinkingChange: (value: string) => void;
   readonly thinkingOptions: readonly SelectFieldOption[];
@@ -28,10 +29,16 @@ export function ModelThinkingPicker(props: ModelThinkingPickerProps): JSX.Elemen
       model={props.model}
       onModelChange={props.onModelChange}
       modelOptions={props.modelOptions}
+      loading={props.modelsLoading}
       thinkingLevel={props.thinkingLevel}
       onThinkingChange={props.onThinkingChange}
       thinkingOptions={props.thinkingOptions}
-      disabled={props.disabled === true || props.noModels === true}
+      disabled={
+        props.disabled === true ||
+        (props.noModels === true &&
+          props.modelsLoading !== true &&
+          (props.providerLocked || props.providerOptions.length <= 1))
+      }
       streaming={props.streaming}
       bare
     />

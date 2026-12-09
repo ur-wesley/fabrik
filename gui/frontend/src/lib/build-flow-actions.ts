@@ -1,6 +1,6 @@
 export const BUILD_FLOW_ACTION_NAMES = [
   'open_canvas',
-  'open_tracker',
+  'open_chats',
   'open_gantt',
   'accept_plan',
   'build_subtree',

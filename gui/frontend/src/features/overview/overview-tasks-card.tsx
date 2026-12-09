@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { RowButton } from '../../components/ui/row-button';
 import { cn } from '../../lib/utils';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import type { RepoTaskItem } from '../../types/workspace';
 import {
   buildTaskShellCommand,
@@ -223,12 +224,14 @@ export function OverviewTasksCard(props: OverviewTasksCardProps): JSX.Element {
                       </RowButton>
                     </FastTip>
 
-                    <IconButton
-                      size="sm"
-                      icon="i-mdi-pin-outline"
-                      label={`Pin ${task.name} to Quick Reach`}
-                      onClick={() => props.ctrl.handlePinTask(task)}
-                    />
+                    <Show when={isLocalEnv()}>
+                      <IconButton
+                        size="sm"
+                        icon="i-mdi-pin-outline"
+                        label={`Pin ${task.name} to Quick Reach`}
+                        onClick={() => props.ctrl.handlePinTask(task)}
+                      />
+                    </Show>
 
                     <IconButton
                       size="sm"

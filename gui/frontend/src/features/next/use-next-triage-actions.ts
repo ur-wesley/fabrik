@@ -508,6 +508,6 @@ export function createNextTriageActions(deps: NextTriageActionsDeps) {
     handleResetDismissed,
     handleSendDropToGraph,
     handleCopyLogs,
-    handleOpenTracker: () => actions.setScreen('tracker'),
+    handleOpenChats: () => actions.setScreen('chats'),
   };
 }

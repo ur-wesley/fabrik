@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { STORAGE_PALETTE_RECENTS_KEY } from '../../core/constants';
+import { scopedStorageKey } from '../../context/workspace-persistence';
 import {
   loadZodPersistedOrLegacy,
   saveZodPersisted,
@@ -10,16 +11,20 @@ import { scoreFuzzy } from '../../lib/fuzzy';
 const MAX_RECENTS = 30;
 const MRU_BASE_BONUS = 120;
 
-const PaletteRecentsConfig: PersistenceConfig<'ready', readonly string[]> = {
-  storageKey: STORAGE_PALETTE_RECENTS_KEY,
-  version: 1,
-  statusSchema: z.literal('ready'),
-  contextSchema: z.array(z.string().min(1)).max(MAX_RECENTS),
-};
+// Resolved per call, not at module load: a remote environment keeps its own recents, so the MRU
+// order of one machine never leaks into another.
+function paletteRecentsConfig(): PersistenceConfig<'ready', readonly string[]> {
+  return {
+    storageKey: scopedStorageKey(STORAGE_PALETTE_RECENTS_KEY),
+    version: 1,
+    statusSchema: z.literal('ready'),
+    contextSchema: z.array(z.string().min(1)).max(MAX_RECENTS),
+  };
+}
 
 export function loadPaletteRecents(): readonly string[] {
   return loadZodPersistedOrLegacy<readonly string[]>({
-    config: PaletteRecentsConfig,
+    config: paletteRecentsConfig(),
     fallback: () => [],
     parseLegacy: (raw) => {
       if (!Array.isArray(raw)) {
@@ -39,7 +44,7 @@ export function recordPaletteRecent(itemKey: string): readonly string[] {
   }
   const prev = loadPaletteRecents().filter((entry) => entry !== clean);
   const next = [clean, ...prev].slice(0, MAX_RECENTS);
-  saveZodPersisted(PaletteRecentsConfig, next);
+  saveZodPersisted(paletteRecentsConfig(), next);
   return next;
 }
 

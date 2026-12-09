@@ -171,7 +171,7 @@ function MarkdownHtmlBlock(props: {
       when={!hasParentPortal}
       fallback={
         <div
-          class={cn('canvas-chat-prose')}
+          class={cn('canvas-chat-prose select-text')}
           ref={(el) => {
             ref = el;
           }}
@@ -180,7 +180,7 @@ function MarkdownHtmlBlock(props: {
     >
       <EntityHoverPortal getContainer={() => ref}>
         <div
-          class={cn('canvas-chat-prose')}
+          class={cn('canvas-chat-prose select-text')}
           ref={(el) => {
             ref = el;
           }}

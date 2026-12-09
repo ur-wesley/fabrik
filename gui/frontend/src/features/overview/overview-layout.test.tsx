@@ -254,10 +254,16 @@ describe('Overview configurable sections & layout modes', () => {
       expect(host.querySelector('[aria-label="Documentation source mode"]')).toBeNull();
       expect(host.querySelector('[data-testid="overview-customize-trigger"]')).not.toBeNull();
       expect(host.querySelector('section[aria-label="Repository wiki"]')).toBeNull();
+      const heroInner = host.querySelector<HTMLElement>('header.surface-subheader > div');
+      expect(heroInner?.classList.contains('w-full')).toBe(true);
+      expect(heroInner?.classList.contains('max-w-[1680px]')).toBe(false);
 
       // Switch to Wiki subroute
       capturedCtx?.[1].openOverview?.('wiki');
       await waitUntil(() => host.querySelector('section[aria-label="Repository wiki"]') !== null);
+
+      expect(heroInner?.classList.contains('w-full')).toBe(true);
+      expect(heroInner?.classList.contains('max-w-[1680px]')).toBe(false);
 
       const wikiSection = host.querySelector<HTMLElement>('section[aria-label="Repository wiki"]');
       expect(wikiSection).not.toBeNull();

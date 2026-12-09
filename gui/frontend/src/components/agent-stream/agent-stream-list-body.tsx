@@ -35,6 +35,7 @@ export interface AgentStreamListBodyProps {
   readonly terminalMode: boolean;
   readonly modelLabel?: string;
   readonly sessionId?: string;
+  readonly boardId?: string | null;
   readonly provider?: string;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
@@ -73,6 +74,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
     'terminalMode',
     'modelLabel',
     'sessionId',
+    'boardId',
     'provider',
     'appliedPatchIds',
     'actionsDisabled',
@@ -182,7 +184,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
         )
       }
     >
-      <ul class={cn('min-w-0', local.listClass)}>
+      <ul class={cn('min-w-0 select-text', local.listClass)}>
         <Show
           when={local.centered}
           fallback={
@@ -277,6 +279,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
                       <CenteredAssistantTurnView
                         turn={turn()}
                         sessionId={local.sessionId}
+                        boardId={local.boardId ?? null}
                         modelLabel={local.modelLabel}
                         provider={local.provider}
                         streaming={local.streaming}

@@ -1,14 +1,61 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import {
   buildRepoFileRefPayload,
   extractCopyableSourcesFromDataTransfer,
   extractDroppedEntriesFromDataTransfer,
   FABRIK_DROP_MIME,
   FABRIK_FILE_REF_MIME,
+  FABRIK_NATIVE_DRAG_EVENT,
+  installNativeDragBridge,
   isExternalIntakeDrag,
   parseWailsFilesDroppedEvent,
   startRepoFileDrag,
+  type NativeDragHoverDetail,
 } from './drop-intake';
+
+function setNativeDpr(value: number): void {
+  Object.defineProperty(window, 'devicePixelRatio', { value, configurable: true });
+}
+
+function makeNativeHit(attrs: Record<string, string>): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute('data-file-drop-target', 'true');
+  for (const [key, value] of Object.entries(attrs)) {
+    el.setAttribute(key, value);
+  }
+  document.body.appendChild(el);
+  return el;
+}
+
+type NativeWailsCalls = {
+  enter: number[];
+  over: Array<readonly [number, number]>;
+  leave: number[];
+  drop: Array<{ readonly items: unknown; readonly x: number; readonly y: number }>;
+};
+
+function installNativeWailsMock(calls: NativeWailsCalls): void {
+  Reflect.set(window, '_wails', {
+    handleDragEnter: () => {
+      calls.enter.push(1);
+    },
+    handleDragOver: (x: number, y: number) => {
+      calls.over.push([x, y] as const);
+    },
+    handleDragLeave: () => {
+      calls.leave.push(1);
+    },
+    handlePlatformFileDrop: (items: unknown, x: number, y: number) => {
+      calls.drop.push({ items, x, y });
+    },
+  });
+}
+
+function latestNativeDetail(
+  events: Array<NativeDragHoverDetail | null>,
+): NativeDragHoverDetail | null {
+  return events.at(-1) ?? null;
+}
 
 function makeMockDT(
   entries: Readonly<Record<string, string>>,
@@ -146,5 +193,210 @@ describe('drop-intake helpers', () => {
       false,
     );
     expect(extractCopyableSourcesFromDataTransfer(dt)).toEqual(['C:\\Temp\\exports\\report.md']);
+  });
+});
+
+describe('installNativeDragBridge', () => {
+  const originalElementFromPoint = document.elementFromPoint.bind(document);
+  const originalDpr = window.devicePixelRatio;
+
+  afterEach(() => {
+    try {
+      Reflect.deleteProperty(window, '__fabrikNativeDrag');
+    } catch {
+      // ignore
+    }
+    Reflect.deleteProperty(window, '_wails');
+    document.elementFromPoint = originalElementFromPoint;
+    try {
+      Object.defineProperty(window, 'devicePixelRatio', {
+        value: originalDpr,
+        configurable: true,
+      });
+    } catch {
+      // ignore
+    }
+    document.body.innerHTML = '';
+  });
+
+  test('enter scales physical pixels by DPR and dispatches hover detail', () => {
+    const calls = { enter: [], over: [], leave: [], drop: [] } as {
+      enter: number[];
+      over: Array<readonly [number, number]>;
+      leave: number[];
+      drop: Array<{ readonly items: unknown; readonly x: number; readonly y: number }>;
+    };
+    installNativeWailsMock(calls);
+    setNativeDpr(2);
+    const hit = makeNativeHit({
+      'data-drop-zone': 'quick-reach',
+      'data-group-id': 'qrg-tools',
+      'data-item-id': '',
+      'data-drop-label': 'Tools',
+      'data-pin-to-rail': 'false',
+    });
+    document.elementFromPoint = (() => hit) as typeof document.elementFromPoint;
+
+    const seen: Array<NativeDragHoverDetail | null> = [];
+    const listener = (ev: Event): void => {
+      seen.push((ev as CustomEvent<NativeDragHoverDetail | null>).detail);
+    };
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    try {
+      const cleanup = installNativeDragBridge();
+      try {
+        const bridge = Reflect.get(window, '__fabrikNativeDrag') as (
+          phase: string,
+          x: number,
+          y: number,
+          items?: unknown,
+        ) => void;
+        expect(typeof bridge).toBe('function');
+        bridge('enter', 100, 60);
+        expect(calls.enter.length).toBe(1);
+        expect(calls.over).toEqual([[50, 30]]);
+        const detail = latestNativeDetail(seen);
+        expect(detail).toEqual({
+          zone: 'quick-reach',
+          groupId: 'qrg-tools',
+          itemId: '',
+          label: 'Tools',
+          pinToRail: false,
+        });
+      } finally {
+        cleanup();
+      }
+      expect(Reflect.get(window, '__fabrikNativeDrag')).toBeUndefined();
+    } finally {
+      window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    }
+  });
+
+  test('over dispatches rail pin detail without re-calling enter', () => {
+    const calls = { enter: [], over: [], leave: [], drop: [] } as {
+      enter: number[];
+      over: Array<readonly [number, number]>;
+      leave: number[];
+      drop: Array<{ readonly items: unknown; readonly x: number; readonly y: number }>;
+    };
+    installNativeWailsMock(calls);
+    setNativeDpr(1);
+    const hit = makeNativeHit({
+      'data-drop-zone': 'quick-reach',
+      'data-group-id': '',
+      'data-item-id': '',
+      'data-drop-label': '',
+      'data-pin-to-rail': 'true',
+    });
+    document.elementFromPoint = (() => hit) as typeof document.elementFromPoint;
+    const seen: Array<NativeDragHoverDetail | null> = [];
+    const listener = (ev: Event): void => {
+      seen.push((ev as CustomEvent<NativeDragHoverDetail | null>).detail);
+    };
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    try {
+      const cleanup = installNativeDragBridge();
+      try {
+        const bridge = Reflect.get(window, '__fabrikNativeDrag') as (
+          phase: string,
+          x: number,
+          y: number,
+          items?: unknown,
+        ) => void;
+        bridge('over', 10, 20);
+        expect(calls.enter.length).toBe(0);
+        expect(calls.over).toEqual([[10, 20]]);
+        expect(latestNativeDetail(seen)?.pinToRail).toBe(true);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    }
+  });
+
+  test('leave and null hit dispatch null and call handleDragLeave', () => {
+    const calls = { enter: [], over: [], leave: [], drop: [] } as {
+      enter: number[];
+      over: Array<readonly [number, number]>;
+      leave: number[];
+      drop: Array<{ readonly items: unknown; readonly x: number; readonly y: number }>;
+    };
+    installNativeWailsMock(calls);
+    setNativeDpr(1);
+    document.elementFromPoint = (() => null) as unknown as typeof document.elementFromPoint;
+    const seen: Array<NativeDragHoverDetail | null> = [];
+    const listener = (ev: Event): void => {
+      seen.push((ev as CustomEvent<NativeDragHoverDetail | null>).detail);
+    };
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    try {
+      const cleanup = installNativeDragBridge();
+      try {
+        const bridge = Reflect.get(window, '__fabrikNativeDrag') as (
+          phase: string,
+          x: number,
+          y: number,
+          items?: unknown,
+        ) => void;
+        bridge('enter', 5, 5);
+        expect(latestNativeDetail(seen)).toBeNull();
+        bridge('leave', 5, 5);
+        expect(calls.leave.length).toBe(1);
+        expect(latestNativeDetail(seen)).toBeNull();
+      } finally {
+        cleanup();
+      }
+    } finally {
+      window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    }
+  });
+
+  test('drop clears hover and forwards files with CSS pixels', () => {
+    const calls = { enter: [], over: [], leave: [], drop: [] } as {
+      enter: number[];
+      over: Array<readonly [number, number]>;
+      leave: number[];
+      drop: Array<{ readonly items: unknown; readonly x: number; readonly y: number }>;
+    };
+    installNativeWailsMock(calls);
+    setNativeDpr(2);
+    const hit = makeNativeHit({
+      'data-drop-zone': 'quick-reach',
+      'data-group-id': '',
+      'data-item-id': '',
+      'data-drop-label': '',
+      'data-pin-to-rail': 'false',
+    });
+    document.elementFromPoint = (() => hit) as typeof document.elementFromPoint;
+    const seen: Array<NativeDragHoverDetail | null> = [];
+    const listener = (ev: Event): void => {
+      seen.push((ev as CustomEvent<NativeDragHoverDetail | null>).detail);
+    };
+    window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    try {
+      const cleanup = installNativeDragBridge();
+      try {
+        const bridge = Reflect.get(window, '__fabrikNativeDrag') as (
+          phase: string,
+          x: number,
+          y: number,
+          items?: unknown,
+        ) => void;
+        bridge('drop', 80, 40, ['C:\\Temp\\a.exe']);
+        expect(calls.leave.length).toBe(1);
+        expect(calls.drop.length).toBe(1);
+        expect(calls.drop[0]?.x).toBe(40);
+        expect(calls.drop[0]?.y).toBe(20);
+        expect(calls.drop[0]?.items).toEqual(['C:\\Temp\\a.exe']);
+        expect(latestNativeDetail(seen)).toBeNull();
+        bridge('drop', 10, 10, []);
+        expect(calls.drop.length).toBe(1);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      window.removeEventListener(FABRIK_NATIVE_DRAG_EVENT, listener);
+    }
   });
 });

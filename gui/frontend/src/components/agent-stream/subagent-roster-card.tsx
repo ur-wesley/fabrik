@@ -17,8 +17,10 @@ import {
   rosterSubtitle,
   rosterTitle,
   stepStartMs,
+  subagentCrossProviderBadge,
   subagentProviderIcon,
   subagentProviderLabel,
+  subagentStepProvider,
   type RosterStatus,
 } from './subagent-roster';
 
@@ -108,6 +110,9 @@ interface SubagentRosterRowProps {
 
 function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
   const status = (): RosterStatus => rosterStatus(props.step);
+  const provider = (): string | undefined => subagentStepProvider(props.step, props.provider);
+  const crossProviderBadge = (): string | undefined =>
+    subagentCrossProviderBadge(props.step, props.provider);
   const hasDetails = (): boolean =>
     props.step.children.length > 0 ||
     (props.step.outputBody !== '' ? props.step.outputBody : props.step.body).trim() !== '';
@@ -132,7 +137,7 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
       >
         <span class={cn('relative mt-px shrink-0')}>
           <SubagentAvatar
-            provider={props.provider}
+            provider={provider()}
             agent={rosterAgentName(props.step)}
             class="border border-purple/30"
           />
@@ -153,6 +158,11 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
               </TruncateTooltip>
             </span>
             <span class={cn('shrink-0 font-mono text-meta')}>@{rosterAgentName(props.step)}</span>
+            <Show when={crossProviderBadge()}>
+              <Badge variant="neutral" class="shrink-0">
+                {crossProviderBadge()}
+              </Badge>
+            </Show>
           </span>
           <span class={cn('mt-0.5 block min-w-0')}>
             <TruncateTooltip
@@ -255,7 +265,12 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
         >
           <span class={cn('flex shrink-0 -space-x-2')}>
             <For each={visibleSteps()}>
-              {(step) => <SubagentAvatar provider={props.provider} agent={rosterAgentName(step)} />}
+              {(step) => (
+                <SubagentAvatar
+                  provider={subagentStepProvider(step, props.provider)}
+                  agent={rosterAgentName(step)}
+                />
+              )}
             </For>
             <Show when={overflow() > 0}>
               <span

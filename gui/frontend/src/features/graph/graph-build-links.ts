@@ -4,8 +4,11 @@
  */
 
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
-import type { CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { CanvasACPSession, CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { SessionDiffStat } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
+import { chatActivityFor, type ChatActivityState } from '../../stores/chat-activity';
+import { scopeIncludes } from './graph-view-helpers';
 
 export interface ThoughtBuildSummary {
   readonly latestJob: CanvasQueueJob | null;
@@ -56,6 +59,219 @@ export const STRUCTURAL_ACTIVE_EDGE_KINDS = new Set<string>([
   'branch_of',
   'blocks',
 ]);
+
+/** Live thread-backed build status for one Canvas card. */
+export interface ThoughtThreadSummary {
+  readonly sessionId: string;
+  readonly threadKind: string;
+  readonly buildStatus: string;
+  readonly activity: 'working' | 'input' | 'failed' | 'idle';
+  readonly title: string;
+  readonly worktreeBranch: string;
+  readonly diff: SessionDiffStat | null;
+}
+
+export interface ThoughtThreadSummariesContext {
+  readonly chatActivity: ChatActivityState;
+  readonly diffStats?: ReadonlyMap<string, SessionDiffStat> | readonly SessionDiffStat[];
+}
+
+export type ThreadDisplayState =
+  | 'building'
+  | 'needs-input'
+  | 'ready'
+  | 'verified'
+  | 'shipped'
+  | 'failed'
+  | 'idle';
+
+function isDiffStatMap(
+  value: NonNullable<ThoughtThreadSummariesContext['diffStats']>,
+): value is ReadonlyMap<string, SessionDiffStat> {
+  return (
+    typeof value === 'object' && value !== null && 'get' in value && typeof value.get === 'function'
+  );
+}
+
+function diffStatFor(
+  diffStats: ThoughtThreadSummariesContext['diffStats'],
+  sessionId: string,
+): SessionDiffStat | null {
+  if (diffStats === undefined) {
+    return null;
+  }
+  if (isDiffStatMap(diffStats)) {
+    return diffStats.get(sessionId) ?? null;
+  }
+  return diffStats.find((stat) => stat.session_id === sessionId) ?? null;
+}
+
+function sessionRecency(session: CanvasACPSession): string {
+  const last = (session.last_message_at ?? '').trim();
+  if (last !== '') {
+    return last;
+  }
+  return (session.created_at ?? '').trim();
+}
+
+/**
+ * Maps linked `build`/`verify` chat threads onto Canvas thoughts. A session
+ * links to a thought when its `scope_json` contains the thought id or any id
+ * in its downstream subtree. Live `chatActivity` + `SessionDiffStat` ride
+ * along so cards render a crisp thread pill without extra fetches.
+ */
+export function buildThoughtThreadSummaries(
+  thoughts: readonly CanvasThought[],
+  edges: readonly CanvasEdge[],
+  sessions: readonly CanvasACPSession[],
+  context: ThoughtThreadSummariesContext,
+): ReadonlyMap<string, ThoughtThreadSummary> {
+  const childrenById = new Map<string, string[]>();
+  for (const edge of edges) {
+    const list = childrenById.get(edge.from_id) ?? [];
+    list.push(edge.to_id);
+    childrenById.set(edge.from_id, list);
+  }
+  const subtreeCache = new Map<string, ReadonlySet<string>>();
+  const subtreeOf = (rootId: string): ReadonlySet<string> => {
+    const cached = subtreeCache.get(rootId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const seen = new Set<string>([rootId]);
+    const queue: string[] = [rootId];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (cur === undefined) {
+        break;
+      }
+      for (const child of childrenById.get(cur) ?? []) {
+        if (!seen.has(child)) {
+          seen.add(child);
+          queue.push(child);
+        }
+      }
+    }
+    subtreeCache.set(rootId, seen);
+    return seen;
+  };
+
+  const linked = sessions.filter((session) => {
+    if ((session.archived_at ?? '') !== '') {
+      return false;
+    }
+    const kind = (session.thread_kind ?? '').trim().toLowerCase();
+    if (kind !== 'build' && kind !== 'verify') {
+      return false;
+    }
+    return (session.scope_json ?? '') !== '';
+  });
+
+  const result = new Map<string, ThoughtThreadSummary>();
+  for (const thought of thoughts) {
+    const subtree = subtreeOf(thought.id);
+    let best: CanvasACPSession | null = null;
+    let bestRank = -1;
+    let bestRecency = '';
+    for (const session of linked) {
+      let matches = false;
+      for (const id of subtree) {
+        if (scopeIncludes(session.scope_json, id)) {
+          matches = true;
+          break;
+        }
+      }
+      if (!matches) {
+        continue;
+      }
+      const activity = chatActivityFor(context.chatActivity, session.id);
+      let rank = 1;
+      if (activity === 'working' || activity === 'input') {
+        rank = 3;
+      } else if (activity === 'failed') {
+        rank = 2;
+      }
+      const recency = sessionRecency(session);
+      if (
+        best === null ||
+        rank > bestRank ||
+        (rank === bestRank && recency.localeCompare(bestRecency) > 0)
+      ) {
+        best = session;
+        bestRank = rank;
+        bestRecency = recency;
+      }
+    }
+    if (best !== null) {
+      const activity = chatActivityFor(context.chatActivity, best.id);
+      result.set(thought.id, {
+        sessionId: best.id,
+        threadKind:
+          (best.thread_kind ?? 'build').trim() === '' ? 'build' : (best.thread_kind ?? 'build'),
+        buildStatus: (best.build_status ?? '').trim(),
+        activity,
+        title: (best.title ?? '').trim(),
+        worktreeBranch: (best.worktree_branch ?? '').trim(),
+        diff: diffStatFor(context.diffStats, best.id),
+      });
+    }
+  }
+  return result;
+}
+
+/** Display state for a thread pill: live activity wins over stored `build_status`. */
+export function threadDisplayState(summary: ThoughtThreadSummary): ThreadDisplayState {
+  if (summary.activity === 'working') {
+    return 'building';
+  }
+  if (summary.activity === 'input') {
+    return 'needs-input';
+  }
+  if (summary.activity === 'failed') {
+    return 'failed';
+  }
+  const status = summary.buildStatus.trim().toLowerCase();
+  if (status === 'running' || status === 'working') {
+    return 'building';
+  }
+  if (status === 'needs_input' || status === 'input') {
+    return 'needs-input';
+  }
+  if (status === 'failed' || status === 'error') {
+    return 'failed';
+  }
+  if (status === 'verified') {
+    return 'verified';
+  }
+  if (status === 'shipped') {
+    return 'shipped';
+  }
+  if (status === 'review' || status === 'ready' || status === 'done' || status === 'success') {
+    return 'ready';
+  }
+  return 'idle';
+}
+
+/** Short label for a thread pill display state. */
+export function threadDisplayLabel(state: ThreadDisplayState, threadKind: string): string {
+  const verifying = threadKind.trim().toLowerCase() === 'verify';
+  switch (state) {
+    case 'building':
+      return verifying ? 'Verifying…' : 'Building…';
+    case 'needs-input':
+      return 'Needs input';
+    case 'verified':
+      return 'Verified';
+    case 'shipped':
+      return 'Shipped';
+    case 'failed':
+      return 'Failed';
+    case 'ready':
+      return 'Ready';
+    default:
+      return verifying ? 'Verify' : 'Build';
+  }
+}
 
 function jobStatusRank(status: string): number {
   if (status === 'running') {

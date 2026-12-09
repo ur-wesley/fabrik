@@ -5,6 +5,7 @@ import { fabrikKeys } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession, CanvasBoard, CanvasProject } from '../../types/canvas';
 import {
+  filterThreads,
   loadProjectChatThreads,
   nextSelectionAfterLoad,
   pickProjectBoardForNewThread,
@@ -310,6 +311,49 @@ describe('nextSelectionAfterLoad', () => {
       fallbackBoardId: 'b-repo',
     });
     expect(next).toEqual({ boardId: 'b-repo', sessionId: 's-archived' });
+  });
+});
+
+function fleetRow(id: string, overrides: Partial<CanvasACPSession> = {}): ChatThreadItem {
+  const sess = session(id, 'b-repo');
+  return {
+    session: { ...sess, ...overrides },
+    boardId: 'b-repo',
+    boardTitle: 'Main',
+    projectId: 'p-repo',
+    projectTitle: 'Fabrik',
+    thoughtId: null,
+    thoughtTitle: '',
+    thoughtKind: 'thread',
+    isHome: false,
+  };
+}
+
+describe('filterThreads builds fleet filter', () => {
+  it('shows only non-archived build/verify threads for the builds filter', () => {
+    const rows = [
+      fleetRow('s-build', { thread_kind: 'build' }),
+      fleetRow('s-verify', { thread_kind: 'verify' }),
+      fleetRow('s-agent-build', { thread_kind: '', agent: 'build' }),
+      fleetRow('s-discuss', { thread_kind: '', agent: 'discuss' }),
+      fleetRow('s-archived-build', { thread_kind: 'build', archived_at: '2026-11-29T11:00:00Z' }),
+    ];
+    const ids = filterThreads(rows, 'builds', '')
+      .map((entry) => entry.session.id)
+      .toSorted();
+    expect(ids).toEqual(['s-agent-build', 's-build', 's-verify']);
+  });
+
+  it('keeps active as the non-archived default', () => {
+    const rows = [
+      fleetRow('s-build', { thread_kind: 'build' }),
+      fleetRow('s-discuss', { thread_kind: '', agent: 'discuss' }),
+      fleetRow('s-archived', { archived_at: '2026-11-29T11:00:00Z' }),
+    ];
+    const ids = filterThreads(rows, 'active', '')
+      .map((entry) => entry.session.id)
+      .toSorted();
+    expect(ids).toEqual(['s-build', 's-discuss']);
   });
 });
 

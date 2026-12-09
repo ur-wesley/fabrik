@@ -32,6 +32,8 @@ export interface UseChatStreamOptions {
   readonly onThinkingChange: (next: string) => Promise<void>;
   readonly onAgentChange: (next: CanvasChatAgentId) => Promise<void>;
   readonly onAccessModeChange?: (next: CanvasAccessMode) => Promise<void>;
+  /** True when a brand-new thread should start inside an isolated git worktree. */
+  readonly worktreeNewThread?: () => boolean;
   /**
    * Where a send goes while a turn is running: the message queue. Absent, the composer keeps today's behaviour and a
    * send during a running turn is dropped. Resolves `true` only when the message really was queued, so the caller can

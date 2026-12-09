@@ -51,7 +51,6 @@ const SCREEN_LABELS: Record<Screen, string> = {
   chats: 'Chats',
   tasks: 'Tasks',
   team: 'Team',
-  tracker: 'Tracker',
   next: 'Next',
   improve: 'Improve',
   memory: 'Memory',

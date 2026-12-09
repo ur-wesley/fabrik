@@ -5,19 +5,27 @@ import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context
 import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { RowButton } from '../../components/ui/row-button';
+import { StatusDot } from '../../components/ui/status-dot';
 import { FastTip, TruncateTip } from '../../components/ui/action-tooltip';
 import { cn } from '../../lib/utils';
 import { useNotificationCenter } from '../../stores/notification-center-store';
+import type { SessionDiffStat } from '../../types/canvas';
+import { sessionWorktreeBranch } from '../../types/canvas';
 import type { ChatActivityState } from './chat-activity';
 import { chatActivityFor, chatActivityLabel } from './chat-activity';
 import { ChatActivityMark } from './chat-activity-mark';
 import { ChatThreadContextMenu } from './chat-thread-context-menu';
 import {
   activeTimeForSession,
+  buildStatusLabel,
   chatSessionTitle,
   formatChatTime,
+  formatDiffStat,
   formatRelativeChatTime,
   isChatArchived,
+  sessionBuildStatus,
+  sessionThreadKind,
+  shortBranchName,
   type ChatThreadItem,
 } from './chats-types';
 
@@ -31,6 +39,7 @@ export interface ChatThreadRowProps {
   readonly renameDraft: string;
   readonly nowMs: number;
   readonly canStop: boolean;
+  readonly diffStat?: SessionDiffStat | null;
   readonly onArmHover: (row: HTMLLIElement, sessionId: string) => void;
   readonly onDismissHover: () => void;
   readonly onSelect: (boardId: string, sessionId: string) => void;
@@ -74,6 +83,56 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
   const showStop = (): boolean => (status() === 'working' || status() === 'input') && props.canStop;
   const archived = (): boolean => isChatArchived(props.item.session);
   const activeTime = (): string => activeTimeForSession(props.item.session);
+  const buildStatus = (): string => sessionBuildStatus(props.item.session);
+  const buildLabel = (): string | null => buildStatusLabel(buildStatus());
+  const threadKind = (): string => sessionThreadKind(props.item.session);
+  const roleBadge = (): {
+    readonly label: string;
+    readonly variant: 'purple' | 'info' | 'success';
+  } | null => {
+    const kind = threadKind();
+    if (kind === 'discuss') {
+      return { label: 'Discuss', variant: 'purple' };
+    }
+    if (kind === 'architect' || kind === 'plan') {
+      return { label: 'Plan', variant: 'info' };
+    }
+    if (kind === 'build') {
+      return { label: 'Build', variant: 'success' };
+    }
+    if (kind === 'verify') {
+      return { label: 'Verify', variant: 'success' };
+    }
+    return null;
+  };
+  const branch = (): string => sessionWorktreeBranch(props.item.session).trim();
+  const diffAdd = (): number => props.diffStat?.additions ?? 0;
+  const diffDel = (): number => props.diffStat?.deletions ?? 0;
+  const hasDiff = (): boolean => diffAdd() > 0 || diffDel() > 0;
+  const showMeta = (): boolean => branch() !== '' || hasDiff() || buildLabel() !== null;
+  const buildLabelTone = (): string => {
+    if (failedState()) {
+      return 'text-danger';
+    }
+    if (needsInput()) {
+      return 'text-warning';
+    }
+    return 'text-success';
+  };
+  const needsInput = (): boolean =>
+    status() === 'input' ||
+    buildStatus() === 'needs_input' ||
+    unreadAttention() === 'inputRequired';
+  const failedState = (): boolean =>
+    status() === 'failed' || buildStatus() === 'failed' || buildStatus() === 'error';
+  const reviewState = (): boolean =>
+    status() === 'idle' &&
+    (buildStatus() === 'review' ||
+      buildStatus() === 'ready' ||
+      buildStatus() === 'done' ||
+      buildStatus() === 'success' ||
+      buildStatus() === 'verified' ||
+      buildStatus() === 'shipped');
 
   return (
     <ContextMenuRoot>
@@ -100,7 +159,7 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
           }
         }}
         class={cn(
-          'group relative flex h-row w-full items-center gap-1.5 rounded-card px-2.5 transition-fast',
+          'group relative flex min-h-row w-full items-center gap-1.5 rounded-card px-2.5 py-1 transition-fast',
           props.active
             ? 'bg-surface text-fg shadow-xs ring-1 ring-accent/30'
             : 'text-fg hover:bg-fg/5',
@@ -153,6 +212,19 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
           }
         >
           <ChatActivityMark activity={props.activity} sessionId={props.item.session.id} />
+          <Show when={status() === 'idle' && (needsInput() || failedState() || reviewState())}>
+            <span class="flex shrink-0 items-center" aria-hidden="true">
+              <Show when={needsInput()}>
+                <StatusDot tone="warning" />
+              </Show>
+              <Show when={!needsInput() && failedState()}>
+                <StatusDot tone="danger" />
+              </Show>
+              <Show when={!needsInput() && !failedState() && reviewState()}>
+                <StatusDot tone="success" />
+              </Show>
+            </span>
+          </Show>
           <RowButton
             aria-current={props.active ? 'true' : undefined}
             aria-label={`${chatSessionTitle(props.item)}${statusSuffix()}`}
@@ -160,35 +232,68 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
               props.onClearDelete();
               props.onSelect(props.item.boardId, props.item.session.id);
             }}
-            class="min-w-0 flex-1 gap-2 text-left hover:bg-transparent"
+            class="min-w-0 flex-1 flex-col items-stretch gap-0.5 text-left hover:bg-transparent"
           >
-            <TruncateTip
-              title={`${chatSessionTitle(props.item)}${statusSuffix()}`}
-              triggerClass="block min-w-0 flex-1 truncate text-left text-body-strong text-fg"
-            >
-              {`${chatSessionTitle(props.item)}${statusSuffix()}`}
-            </TruncateTip>
-            <Show when={props.item.thoughtKind === 'discuss'}>
-              <Badge variant="purple" class="shrink-0">
-                discuss
-              </Badge>
-            </Show>
-            <Show when={props.item.thoughtKind === 'thread' && props.item.thoughtId !== null}>
-              <Badge variant="neutral" class="shrink-0">
-                thread
-              </Badge>
-            </Show>
-            <FastTip label={formatChatTime(activeTime())} triggerClass="inline-flex shrink-0">
-              <time
-                dateTime={activeTime()}
-                class={cn(
-                  'shrink-0 text-code text-muted tabular-nums',
-                  !props.confirmingDelete && 'group-hover:hidden group-focus-within:hidden',
-                )}
+            <span class="flex min-w-0 items-center gap-2">
+              <TruncateTip
+                title={`${chatSessionTitle(props.item)}${statusSuffix()}`}
+                triggerClass="block min-w-0 flex-1 truncate text-left text-body-strong text-fg"
               >
-                {formatRelativeChatTime(activeTime(), props.nowMs)}
-              </time>
-            </FastTip>
+                {`${chatSessionTitle(props.item)}${statusSuffix()}`}
+              </TruncateTip>
+              <Show when={roleBadge() !== null}>
+                <Badge variant={roleBadge()?.variant ?? 'neutral'} class="shrink-0">
+                  {roleBadge()?.label ?? ''}
+                </Badge>
+              </Show>
+              <Show when={props.item.thoughtKind === 'discuss' && roleBadge() === null}>
+                <Badge variant="purple" class="shrink-0">
+                  discuss
+                </Badge>
+              </Show>
+              <Show
+                when={
+                  props.item.thoughtKind === 'thread' &&
+                  props.item.thoughtId !== null &&
+                  roleBadge() === null
+                }
+              >
+                <Badge variant="neutral" class="shrink-0">
+                  thread
+                </Badge>
+              </Show>
+              <FastTip label={formatChatTime(activeTime())} triggerClass="inline-flex shrink-0">
+                <time
+                  dateTime={activeTime()}
+                  class={cn(
+                    'shrink-0 text-code text-muted tabular-nums',
+                    !props.confirmingDelete && 'group-hover:hidden group-focus-within:hidden',
+                  )}
+                >
+                  {formatRelativeChatTime(activeTime(), props.nowMs)}
+                </time>
+              </FastTip>
+            </span>
+            <Show when={showMeta()}>
+              <span class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta">
+                <Show when={branch() !== ''}>
+                  <span class="inline-flex min-w-0 max-w-36 items-center gap-1 text-muted">
+                    <span class="i-mdi-source-branch size-3 shrink-0" aria-hidden="true" />
+                    <span class="truncate">{shortBranchName(branch())}</span>
+                  </span>
+                </Show>
+                <Show when={hasDiff()}>
+                  <span class="inline-flex shrink-0 items-center gap-1 text-code tabular-nums">
+                    <span class="text-success">+{diffAdd()}</span>
+                    <span class="text-danger">-{diffDel()}</span>
+                    <span class="sr-only">{formatDiffStat(diffAdd(), diffDel())}</span>
+                  </span>
+                </Show>
+                <Show when={buildLabel() !== null}>
+                  <span class={cn('shrink-0 truncate', buildLabelTone())}>{buildLabel()}</span>
+                </Show>
+              </span>
+            </Show>
           </RowButton>
           <Show when={showStop()}>
             <IconButton

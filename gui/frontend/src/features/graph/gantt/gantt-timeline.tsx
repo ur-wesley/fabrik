@@ -5,7 +5,7 @@ import { IconButton } from '../../../components/ui/icon-button';
 import { RowButton } from '../../../components/ui/row-button';
 import { cn } from '../../../lib/utils';
 import type { FeatureGanttBar, FeatureGanttDep } from '../../../types/canvas';
-import { formatTokenCount } from '../../tracker/queue-progress';
+import { formatTokenCount } from '../../../lib/format-metrics';
 import type { LiveTokenMap } from '../graph-build-links';
 import type { GanttSelection } from './gantt-inspector';
 import {

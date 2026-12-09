@@ -489,7 +489,7 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
                 class="sticky inset-x-0 top-0 z-10"
               />
             </Show>
-            <div class="mx-auto w-full max-w-4xl">
+            <div class="mx-auto w-full max-w-6xl">
               <Show
                 when={page() !== null}
                 fallback={
@@ -507,7 +507,7 @@ export function OverviewWikiReader(props: OverviewWikiReaderProps): JSX.Element 
                   onOpenFile={local.onOpenFile}
                 />
                 <RichMarkdown
-                  class={cn(WIKI_ARTICLE_CLASS, 'mx-auto w-full max-w-[75ch]')}
+                  class={cn(WIKI_ARTICLE_CLASS, 'w-full')}
                   source={page()?.body ?? page()?.markdown ?? ''}
                   repoPath={local.repo}
                   outlineScopeId={`wiki:${page()?.slug ?? activeSlug()}`}

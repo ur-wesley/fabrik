@@ -15,6 +15,7 @@ import {
   type CanvasACPSession,
   type CanvasChatAgentId,
   type CanvasChatMCPStatus,
+  type SessionDiffStat,
   type ThinkingLevel,
 } from '../../types/canvas';
 
@@ -36,6 +37,11 @@ export interface ChatCenterPaneProps {
   readonly homeMode?: boolean;
   readonly scopeThoughtIds?: readonly string[];
   readonly scopedThoughtsSummary?: readonly ScopedThoughtSummary[];
+  readonly parentSessionId?: string | null;
+  readonly parentSessionTitle?: string | null;
+  readonly onSelectParent?: () => void;
+  readonly diffStat?: SessionDiffStat | null;
+  readonly onOpenDiff?: () => void;
   readonly initialAgent?: CanvasChatAgentId;
   readonly initialPrompt?: string;
   readonly onArchive?: (sessionId: string, archived: boolean) => void;
@@ -73,9 +79,9 @@ export interface ChatCenterPaneProps {
   readonly onInspectDiff?: (jobId: string) => void;
   readonly onInspectDelegate?: (task: DelegatedTask) => void;
   /**
-   * Chat workbench mode (Wave 5B-2): when set, the header Canvas / Builds /
-   * Diff / Terminal shortcuts activate the chat right-workbench tab instead of
-   * navigating to the graph / tracker screens.
+   * Chat workbench mode: when set, the header Canvas / Diff / Terminal
+   * shortcuts activate the chat right-workbench tab instead of
+   * navigating to the graph screen.
    */
   readonly onWorkbenchTab?: (tab: ChatWorkbenchTab) => void;
 }

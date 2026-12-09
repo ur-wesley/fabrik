@@ -13,7 +13,16 @@ const ModelChoiceSchema = z.object({
 });
 
 const UserSettingsSchema: z.ZodType<UserSettings> = z.object({
-  appearance: z.object({ theme: z.string() }),
+  appearance: z.object({
+    theme: z.string(),
+    accent: z.string().default('cobalt'),
+    dither: z.string().default('off'),
+    dither_strength: z.number().default(0.35),
+    reduce_transparency: z.boolean().default(false),
+    reduce_motion: z.string().default('system'),
+    ligatures: z.boolean().default(true),
+    density: z.string().default('default'),
+  }),
   editor: z.object({ preset: z.string(), custom_command: z.string() }),
   path_display: z.object({ style: z.string() }),
   notifications: z.object({

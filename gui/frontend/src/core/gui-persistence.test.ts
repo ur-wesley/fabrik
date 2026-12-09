@@ -7,10 +7,16 @@ import {
 } from '../lib/api/gui-state';
 import {
   STORAGE_ACTIVE_SCREEN_KEY,
+  STORAGE_APPEARANCE_PREFS_KEY,
   STORAGE_EDITOR_PREFS_KEY,
   STORAGE_THEME_PREF_KEY,
   STORAGE_WORKSPACE_KEY,
 } from './constants';
+import {
+  applyEntryToSettings,
+  populateCacheFromSettings,
+  resetSettingKeyToDefault,
+} from './gui-persistence-mapping';
 import {
   flushGuiPersistence,
   hydrateGuiPersistence,
@@ -123,5 +129,67 @@ describe('gui-persistence (settings.toml + SQLite gui_state, zero runtime localS
       saveSettingsSpy.mockRestore();
       setStateSpy.mockRestore();
     }
+  });
+
+  it('round-trips appearance prefs into UserSettings.appearance without clobbering theme', () => {
+    const base = createDefaultUserSettings();
+    base.appearance.theme = 'dark';
+
+    const cache = new Map<string, string>();
+    populateCacheFromSettings(cache, base);
+    const raw = cache.get(STORAGE_APPEARANCE_PREFS_KEY);
+    expect(raw).toBeDefined();
+    const envelope = JSON.parse(raw ?? '{}') as {
+      version: number;
+      context: { accent: string; ditherStrength: number };
+    };
+    expect(envelope.version).toBe(1);
+    expect(envelope.context.accent).toBe('cobalt');
+    expect(envelope.context.ditherStrength).toBe(0.35);
+
+    const entered = applyEntryToSettings(
+      base,
+      STORAGE_APPEARANCE_PREFS_KEY,
+      JSON.stringify({
+        version: 1,
+        status: 'ready',
+        context: {
+          accent: 'emerald',
+          dither: 'bayer',
+          ditherStrength: 0.5,
+          reduceTransparency: true,
+          reduceMotion: 'reduce',
+          ligatures: false,
+          density: 'compact',
+        },
+        savedAt: 1,
+      }),
+    );
+    expect(entered.appearance).toEqual({
+      theme: 'dark',
+      accent: 'emerald',
+      dither: 'bayer',
+      dither_strength: 0.5,
+      reduce_transparency: true,
+      reduce_motion: 'reduce',
+      ligatures: false,
+      density: 'compact',
+    });
+
+    const resetTheme = resetSettingKeyToDefault(entered, STORAGE_THEME_PREF_KEY);
+    expect(resetTheme.appearance.theme).toBe('system');
+    expect(resetTheme.appearance.accent).toBe('emerald');
+    expect(resetTheme.appearance.dither).toBe('bayer');
+    expect(resetTheme.appearance.density).toBe('compact');
+
+    const resetAppearance = resetSettingKeyToDefault(entered, STORAGE_APPEARANCE_PREFS_KEY);
+    expect(resetAppearance.appearance.theme).toBe('dark');
+    expect(resetAppearance.appearance.accent).toBe('cobalt');
+    expect(resetAppearance.appearance.dither).toBe('off');
+    expect(resetAppearance.appearance.dither_strength).toBe(0.35);
+    expect(resetAppearance.appearance.reduce_transparency).toBe(false);
+    expect(resetAppearance.appearance.reduce_motion).toBe('system');
+    expect(resetAppearance.appearance.ligatures).toBe(true);
+    expect(resetAppearance.appearance.density).toBe('default');
   });
 });

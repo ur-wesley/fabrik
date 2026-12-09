@@ -77,3 +77,50 @@ describe('Cupertino frosted-glass CSS recipes', () => {
     );
   });
 });
+
+describe('Appearance & rendering CSS contract', () => {
+  test('dither tokens exist in Light and both Dark theme blocks', () => {
+    const rootBlock = extractBlock(':root {');
+    const osDarkStart = css.indexOf('@media (prefers-color-scheme: dark)');
+    const osDarkBlock = extractBlock(":root:not([data-theme='light']) {", osDarkStart);
+    const explicitDarkBlock = extractBlock(":root[data-theme='dark'] {");
+
+    for (const block of [rootBlock, osDarkBlock, explicitDarkBlock]) {
+      expect(block).toContain('--dither-blend:');
+      expect(block).toContain('--dither-max-opacity:');
+    }
+  });
+
+  test('whole-UI dither overlay defines bayer, grain and halftone tiles plus a print hide rule', () => {
+    expect(css).toContain("html[data-dither]:not([data-dither='off'])::after");
+    expect(css).toContain("html[data-dither='bayer']::after");
+    expect(css).toContain("html[data-dither='grain']::after");
+    expect(css).toContain("html[data-dither='halftone']::after");
+    expect(css).toContain('pointer-events: none');
+    expect(css).toMatch(/@media print\s*\{[\s\S]*html\[data-dither\]::after[\s\S]*display: none;/);
+  });
+
+  test('accent presets and swatch helpers exist', () => {
+    for (const accent of ['indigo', 'emerald', 'amber', 'rose', 'graphite']) {
+      expect(css).toContain(`:root[data-accent='${accent}']`);
+    }
+    for (const swatch of ['cobalt', 'indigo', 'emerald', 'amber', 'rose', 'graphite']) {
+      expect(css).toContain(`.accent-swatch-${swatch}`);
+    }
+  });
+
+  test('appearance flag selectors exist', () => {
+    expect(css).toContain(":root[data-reduce-transparency='true']");
+    expect(css).toContain(":root[data-reduce-motion='reduce']");
+    expect(css).toContain(":root[data-ligatures='off']");
+    expect(css).toContain(":root[data-density='compact']");
+    expect(css).toContain(":root[data-density='comfortable']");
+  });
+
+  test('dead legacy surface classes are removed from index.css', () => {
+    expect(css).not.toMatch(/\.chrome-toolbar\b/);
+    expect(css).not.toMatch(/\.chrome-card\b/);
+    expect(css).not.toMatch(/\.glass-sheet\b/);
+    expect(css).not.toMatch(/\.glass-dialog\b/);
+  });
+});

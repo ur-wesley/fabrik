@@ -16,9 +16,9 @@ import { formatTokens, type ScopedThoughtSummary } from './chat-center-helpers';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { ChatShipMenu } from './chat-ship-menu';
 import { ChatWorktreeMenu } from './chat-worktree-menu';
-import { FlowSuggestChip } from './build-flow/flow-suggest-chip';
+import type { SessionDiffStat } from '../../types/canvas';
 
-export type ChatWorkbenchTab = 'canvas' | 'builds' | 'diff' | 'terminal';
+export type ChatWorkbenchTab = 'canvas' | 'diff' | 'terminal';
 
 export interface ChatCenterHeaderProps {
   readonly compact?: boolean;
@@ -35,6 +35,11 @@ export interface ChatCenterHeaderProps {
   readonly turnCount: number;
   readonly threadTokensEst: number;
   readonly scopedThoughtsSummary?: readonly ScopedThoughtSummary[];
+  readonly parentSessionId?: string | null;
+  readonly parentSessionTitle?: string | null;
+  readonly onSelectParent?: () => void;
+  readonly diffStat?: SessionDiffStat | null;
+  readonly onOpenDiff?: () => void;
   readonly onStartRename: () => void;
   readonly onRenameDraftChange: (value: string) => void;
   readonly onCommitRename: () => void;
@@ -47,16 +52,8 @@ export interface ChatCenterHeaderProps {
   readonly onCopyTranscript: () => void;
   readonly onRegenerateTitle: () => void;
   readonly onOpenThought?: (thoughtId: string) => void;
-  /** Shows the "Start build flow" chip (thread looks like build work but has no flow yet). */
-  readonly flowSuggest?: boolean;
-  /** Whether the build flow bar is showing; drives the Show/Hide menu item. */
-  readonly flowBarShown?: boolean;
-  readonly onStartFlow?: () => void;
-  readonly onDismissFlowSuggest?: () => void;
-  readonly onToggleFlowBar?: () => void;
-  /** Compact workbench shortcuts: jump to Canvas, Builds (Tracker), Diff or Terminal. */
+  /** Compact workbench shortcuts: jump to the Canvas, Diff or Terminal tabs. */
   readonly onOpenCanvas?: () => void;
-  readonly onOpenBuilds?: () => void;
   readonly onOpenWorkbenchTab?: (tab: ChatWorkbenchTab) => void;
 }
 
@@ -168,14 +165,74 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
           <Show when={props.sessionId}>
             {(sid) => (
               <>
+                <Show when={(props.parentSessionId ?? '').trim() !== ''}>
+                  <FastTip
+                    label={(props.parentSessionTitle ?? '').trim() || 'Open parent thread'}
+                    triggerClass="inline-flex shrink-0"
+                  >
+                    <RowButton
+                      type="button"
+                      onClick={() => props.onSelectParent?.()}
+                      aria-label={`Back to parent thread ${(props.parentSessionTitle ?? '').trim() || ''}`.trim()}
+                      class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
+                    >
+                      <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
+                      <span class="truncate font-medium">
+                        {(props.parentSessionTitle ?? '').trim() || 'Plan'}
+                      </span>
+                    </RowButton>
+                  </FastTip>
+                </Show>
+                <Show
+                  when={
+                    (props.parentSessionId ?? '').trim() === '' &&
+                    (props.scopedThoughtsSummary?.length ?? 0) > 0
+                  }
+                >
+                  <FastTip
+                    label={
+                      (props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'Open on Canvas'
+                    }
+                    triggerClass="inline-flex shrink-0"
+                  >
+                    <RowButton
+                      type="button"
+                      onClick={() => {
+                        const first = props.scopedThoughtsSummary?.[0];
+                        if (first !== undefined) {
+                          props.onOpenThought?.(first.id);
+                        }
+                      }}
+                      aria-label={`Back to Canvas ${(props.scopedThoughtsSummary?.[0]?.title ?? '').trim()}`}
+                      class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
+                    >
+                      <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
+                      <span class="truncate">
+                        Canvas: {(props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'card'}
+                      </span>
+                    </RowButton>
+                  </FastTip>
+                </Show>
                 <Show when={props.archived === true}>
                   <Badge variant="neutral">Archived</Badge>
                 </Show>
-                <Show when={props.flowSuggest === true && props.onStartFlow !== undefined}>
-                  <FlowSuggestChip
-                    onStart={() => props.onStartFlow?.()}
-                    onDismiss={() => props.onDismissFlowSuggest?.()}
-                  />
+                <Show
+                  when={
+                    (props.diffStat?.additions ?? 0) + (props.diffStat?.deletions ?? 0) > 0 &&
+                    props.onOpenDiff !== undefined
+                  }
+                >
+                  <FastTip label="Open Diff workbench" triggerClass="inline-flex shrink-0">
+                    <RowButton
+                      type="button"
+                      onClick={() => props.onOpenDiff?.()}
+                      aria-label="Open Diff workbench"
+                      class="inline-flex cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-code tabular-nums"
+                    >
+                      <span class="text-success">+{props.diffStat?.additions ?? 0}</span>
+                      <span class="text-danger">-{props.diffStat?.deletions ?? 0}</span>
+                    </RowButton>
+                  </FastTip>
                 </Show>
                 <ChatWorktreeMenu boardId={props.boardId ?? null} sessionId={sid()} />
                 <ChatShipMenu boardId={props.boardId ?? null} sessionId={sid()} />
@@ -185,14 +242,6 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                     label="Open Canvas"
                     aria-label="Open Canvas"
                     onClick={() => props.onOpenCanvas?.()}
-                  />
-                </Show>
-                <Show when={props.onOpenBuilds !== undefined}>
-                  <IconButton
-                    icon="i-mdi-hammer-wrench"
-                    label="Open Builds"
-                    aria-label="Open Builds"
-                    onClick={() => props.onOpenBuilds?.()}
                   />
                 </Show>
                 <Show when={props.onOpenWorkbenchTab !== undefined}>
@@ -269,16 +318,6 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                     >
                       Regenerate title
                     </DropdownMenuItem>
-                    <Show when={props.onToggleFlowBar !== undefined}>
-                      <DropdownMenuItem
-                        iconClass={
-                          props.flowBarShown === true ? 'i-mdi-eye-off-outline' : 'i-mdi-sitemap'
-                        }
-                        onSelect={() => props.onToggleFlowBar?.()}
-                      >
-                        {props.flowBarShown === true ? 'Hide build flow' : 'Show build flow'}
-                      </DropdownMenuItem>
-                    </Show>
                     <DropdownMenuItem
                       iconClass={
                         props.archived === true

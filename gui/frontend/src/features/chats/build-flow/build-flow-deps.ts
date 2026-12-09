@@ -23,8 +23,6 @@ export interface CreateBuildFlowDepsInput {
   readonly chatModel?: () => string;
 }
 
-const RUN_ID_PREFIX = 'cqr-';
-
 interface ResolvedBuildModel {
   readonly provider: string;
   readonly model: string;
@@ -60,7 +58,7 @@ function newestJob(jobs: readonly CanvasQueueJob[]): CanvasQueueJob | null {
 }
 
 /**
- * The job the Tracker should select: the newest running thread job; otherwise the newest job of
+ * The job the Chat view should surface: the newest running thread job; otherwise the newest job of
  * the given run (or the newest thread job when `runId` is null). Null when nothing matches.
  */
 export function pickTrackerJob(
@@ -78,7 +76,7 @@ export function pickTrackerJob(
 async function warnIfBoardPaused(boardId: string): Promise<void> {
   const state = await api.canvasSchedulerGetBoardState(boardId);
   if (state.isOk() && state.value.paused) {
-    toast.warning('Board is paused — resume it in Tracker to run');
+    toast.warning('Board is paused — resume it in Chat to run');
   }
 }
 
@@ -176,19 +174,8 @@ export function createBuildFlowDeps(input: CreateBuildFlowDepsInput): BuildFlowD
     openThought: (thoughtId) => {
       void appActions.openEntity({ kind: 'thought', id: thoughtId });
     },
-    openTracker: (jobOrRunId) => {
-      if (jobOrRunId !== null && !jobOrRunId.startsWith(RUN_ID_PREFIX)) {
-        void appActions.openEntity({ kind: 'queue', id: jobOrRunId });
-        return;
-      }
-      // A run id (or no target) is not a job id: resolve the job to select.
-      const runId = jobOrRunId;
-      const job = pickTrackerJob(input.jobs(), runId);
-      if (job !== null) {
-        void appActions.openEntity({ kind: 'queue', id: job.id });
-        return;
-      }
-      appActions.setScreen('tracker');
+    openChats: () => {
+      appActions.setScreen('chats');
     },
     openGantt: (boardId, rootId) => {
       appActions.setScreen('graph');

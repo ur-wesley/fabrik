@@ -13,7 +13,16 @@ export const GUI_EVENT_SETTINGS_CHANGED = 'gui:settings-changed' as const;
 
 export function createDefaultUserSettings(): UserSettings {
   return {
-    appearance: { theme: 'system' },
+    appearance: {
+      theme: 'system',
+      accent: 'cobalt',
+      dither: 'off',
+      dither_strength: 0.35,
+      reduce_transparency: false,
+      reduce_motion: 'system',
+      ligatures: true,
+      density: 'default',
+    },
     editor: { preset: 'auto', custom_command: '' },
     path_display: { style: 'unix' },
     notifications: {

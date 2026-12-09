@@ -59,6 +59,7 @@ export interface AgentStreamConsoleProps {
   readonly emptyState?: JSX.Element;
   readonly modelLabel?: string;
   readonly sessionId?: string;
+  readonly boardId?: string | null;
   readonly provider?: string;
   readonly onSuggestedAction?: (action: CanvasSuggestedAction, mode: 'send' | 'draft') => void;
   readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
@@ -93,6 +94,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     'modelLabel',
     'provider',
     'sessionId',
+    'boardId',
     'onSuggestedAction',
     'onWidgetChatAction',
     'onApplyPatch',
@@ -486,7 +488,9 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
           scrollController.handleKeyDown(event);
         }}
         class={cn(
-          'min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent',
+          // The shell body is `select-none` so chrome never drags; the stream
+          // plane opts back in so messages, code and tool output can be copied.
+          'min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden bg-transparent',
           followTail() || activeListVirtualized()
             ? '[overflow-anchor:none]'
             : '[overflow-anchor:auto]',
@@ -511,6 +515,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
               terminalMode={terminalMode()}
               modelLabel={local.modelLabel}
               sessionId={local.sessionId}
+              boardId={local.boardId ?? null}
               provider={local.provider}
               appliedPatchIds={local.appliedPatchIds}
               actionsDisabled={local.actionsDisabled}

@@ -1,0 +1,279 @@
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { createRoot, createSignal } from 'solid-js';
+import { ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
+import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
+import {
+  CANVAS_ACP_CONFIG_CHANGED_EVENT,
+  type CanvasACPDiscovery,
+  type CanvasACPProvider,
+  type CanvasModel,
+} from '../../types/canvas';
+import { createChatAcpCatalog } from './use-chat-acp-catalog';
+import { useChatCenterState } from './use-chat-center-state';
+import { useChatStream } from './use-chat-stream';
+
+const activeSpies: { mockRestore: () => void }[] = [];
+const activeDisposers: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const dispose of activeDisposers.splice(0)) {
+    dispose();
+  }
+  for (const spy of activeSpies.splice(0)) {
+    spy.mockRestore();
+  }
+  // The ACP catalog reads config, discovery and models through the query cache. Cancel first:
+  // a fetch still in flight from this test would otherwise land in the next test's cache.
+  await queryClient.cancelQueries({ queryKey: fabrikKeys.canvas.all });
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
+});
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+function discoveryCard(provider: CanvasACPProvider, defaultModel: string): CanvasACPDiscovery {
+  return {
+    provider,
+    enabled: true,
+    is_default: provider === 'opencode',
+    default_model: defaultModel,
+  } as CanvasACPDiscovery;
+}
+
+function backendModels(ids: readonly string[]): CanvasModel[] {
+  return ids.map((id) => ({ id, label: `${id} label` }));
+}
+
+/** An api read the test settles by hand. */
+function deferred<T>(): {
+  readonly resultAsync: ResultAsync<T, Error>;
+  readonly resolve: (value: Result<T, Error>) => void;
+} {
+  let resolve!: (value: Result<T, Error>) => void;
+  const promise = new Promise<Result<T, Error>>((settle) => {
+    resolve = settle;
+  });
+  return { resultAsync: new ResultAsync(promise), resolve };
+}
+
+function mountCatalog(): {
+  readonly state: ReturnType<typeof useChatCenterState>;
+  readonly catalog: ReturnType<typeof createChatAcpCatalog>;
+  readonly dispose: () => void;
+} {
+  let stateRef!: ReturnType<typeof useChatCenterState>;
+  let catalogRef!: ReturnType<typeof createChatAcpCatalog>;
+  const dispose = createRoot((rootDispose) => {
+    const [sessionId] = createSignal<string | null>(null);
+    const state = useChatCenterState({
+      sessionId,
+      sessionTitle: () => 'Test Chat',
+      onDelete: () => undefined,
+      onAutoTitle: () => undefined,
+      onStreamingChange: () => undefined,
+    });
+    catalogRef = createChatAcpCatalog(state, sessionId, () => 'general');
+    stateRef = state;
+    return rootDispose;
+  });
+  activeDisposers.push(dispose);
+  return {
+    get state() {
+      return stateRef;
+    },
+    get catalog() {
+      return catalogRef;
+    },
+    dispose,
+  };
+}
+
+describe('useChatAcpCatalog provider-keyed models', () => {
+  it('shows no leaked models and a loading flag while the new provider fetch is pending', async () => {
+    const cursorGate = deferred<CanvasModel[]>();
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) =>
+        provider === 'cursor'
+          ? (cursorGate.resultAsync as never)
+          : okAsync(backendModels(['opencode-a'])),
+      ),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([
+      discoveryCard('opencode', 'opencode-a'),
+      discoveryCard('cursor', 'cursor-a'),
+    ]);
+
+    await h.catalog.fetchModels('opencode');
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['opencode-a']);
+    expect(h.state.model()).toBe('opencode-a');
+
+    h.state.setProvider('cursor');
+    const pending = h.catalog.fetchModels('cursor');
+    // The cursor list has not arrived: the picker must show nothing, never opencode's models.
+    expect(h.state.models()).toEqual([]);
+    expect(h.state.modelsLoading()).toBe(true);
+
+    cursorGate.resolve(ok(backendModels(['cursor-a'])));
+    await pending;
+    await flushMicrotasks();
+
+    expect(h.state.modelsLoading()).toBe(false);
+    expect(h.state.modelsLoaded()).toBe(true);
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['cursor-a']);
+    expect(h.state.model()).toBe('cursor-a');
+  });
+
+  it('ignores a slower earlier-provider response after switching to another provider', async () => {
+    const opencodeGate = deferred<CanvasModel[]>();
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) =>
+        provider === 'opencode'
+          ? (opencodeGate.resultAsync as never)
+          : okAsync(backendModels(['claude-x'])),
+      ),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([
+      discoveryCard('opencode', 'opencode-a'),
+      discoveryCard('claude', 'claude-x'),
+    ]);
+
+    const slow = h.catalog.fetchModels('opencode');
+    h.state.setProvider('claude');
+    await h.catalog.fetchModels('claude');
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['claude-x']);
+    const settledModel = h.state.model();
+    expect(settledModel).toBe('claude-x');
+
+    opencodeGate.resolve(ok(backendModels(['opencode-a'])));
+    await slow;
+    await flushMicrotasks();
+
+    expect(h.state.provider()).toBe('claude');
+    expect(h.state.model()).toBe(settledModel);
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['claude-x']);
+  });
+
+  it('shows the previous provider models again immediately when switching back', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) =>
+        provider === 'cursor'
+          ? okAsync(backendModels(['cursor-a']))
+          : okAsync(backendModels(['opencode-a'])),
+      ),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([
+      discoveryCard('opencode', 'opencode-a'),
+      discoveryCard('cursor', 'cursor-a'),
+    ]);
+
+    await h.catalog.fetchModels('opencode');
+    h.state.setProvider('cursor');
+    await h.catalog.fetchModels('cursor');
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['cursor-a']);
+
+    h.state.setProvider('opencode');
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['opencode-a']);
+    expect(h.state.modelsLoading()).toBe(false);
+  });
+});
+
+function mountStreamHarness(): {
+  readonly state: ReturnType<typeof useChatCenterState>;
+  readonly setScreen: (next: string) => void;
+  readonly dispose: () => void;
+} {
+  let stateRef!: ReturnType<typeof useChatCenterState>;
+  let setScreenRef!: (next: string) => void;
+  const dispose = createRoot((rootDispose) => {
+    const [sessionId] = createSignal<string | null>(null);
+    const [screen, setScreen] = createSignal<string>('chats');
+    const state = useChatCenterState({
+      sessionId,
+      sessionTitle: () => 'Test Chat',
+      onDelete: () => undefined,
+      onAutoTitle: () => undefined,
+      onStreamingChange: () => undefined,
+    });
+    useChatStream({
+      state,
+      boardId: () => 'cb-1',
+      repoPath: () => 'C:\\Arbeit\\fabrik',
+      thoughtId: () => undefined,
+      sessionId,
+      sessionTitle: () => 'Test Chat',
+      screen,
+      scopeThoughtIds: () => undefined,
+      initialAgent: () => 'general',
+      onSessionCreated: () => undefined,
+      onAutoTitle: () => undefined,
+      onBoardMutated: () => undefined,
+      onEventsSnapshot: () => undefined,
+      onThinkingChange: async () => undefined,
+      onAgentChange: async () => undefined,
+    });
+    stateRef = state;
+    setScreenRef = setScreen;
+    return rootDispose;
+  });
+  activeDisposers.push(dispose);
+  return {
+    get state() {
+      return stateRef;
+    },
+    get setScreen() {
+      return setScreenRef;
+    },
+    dispose,
+  };
+}
+
+describe('useChatStream ACP config changed', () => {
+  it('invalidates the ACP query cache and refetches models fresh, deferring while hidden', async () => {
+    const listModels = spyOn(api, 'canvasListModels').mockImplementation(() =>
+      okAsync(backendModels(['opencode-a'])),
+    );
+    activeSpies.push(
+      listModels,
+      spyOn(api, 'canvasGetConfig').mockImplementation(
+        () => okAsync({ acp: { default_agent: 'general' } }) as never,
+      ),
+      spyOn(api, 'canvasACPDiscovery').mockImplementation(() =>
+        okAsync([discoveryCard('opencode', 'opencode-a')]),
+      ),
+    );
+    const h = mountStreamHarness();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    const baseline = listModels.mock.calls.length;
+    expect(baseline).toBeGreaterThan(0);
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['opencode-a']);
+
+    window.dispatchEvent(new CustomEvent<null>(CANVAS_ACP_CONFIG_CHANGED_EVENT, { detail: null }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(listModels.mock.calls.length).toBeGreaterThan(baseline);
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['opencode-a']);
+
+    h.setScreen('graph');
+    await flushMicrotasks();
+    const whileHidden = listModels.mock.calls.length;
+    window.dispatchEvent(new CustomEvent<null>(CANVAS_ACP_CONFIG_CHANGED_EVENT, { detail: null }));
+    await flushMicrotasks();
+    expect(listModels.mock.calls.length).toBe(whileHidden);
+
+    h.setScreen('chats');
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(listModels.mock.calls.length).toBeGreaterThan(whileHidden);
+  });
+});

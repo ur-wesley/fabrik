@@ -7,7 +7,7 @@ import { Button } from '../../../components/ui/button';
 import { IconButton } from '../../../components/ui/icon-button';
 import { DEFAULT_SPLIT_WIDTHS, SPLIT_MIN_WIDTH, splitPaneKey } from '../../../core/constants';
 import type { FeatureGanttBar, FeatureGanttMilestone } from '../../../types/canvas';
-import { formatTokenCount, shortModelLabel } from '../../tracker/queue-progress';
+import { formatTokenCount, shortModelLabel } from '../../../lib/format-metrics';
 import type { LiveTokenMap } from '../graph-build-links';
 import { formatDurationHuman, formatTimeShort, parseIsoMs } from './gantt-model';
 import { PaneHeader } from '../../../components/ui/pane-header';

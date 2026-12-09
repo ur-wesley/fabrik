@@ -147,8 +147,8 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
     actions.setScreen('tasks');
   };
 
-  const openTracker = (): void => {
-    actions.setScreen('tracker');
+  const openChats = (): void => {
+    actions.setScreen('chats');
   };
 
   const terminalRunning = (): number => {
@@ -176,12 +176,12 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
       <Show when={hasActiveJob()} fallback={<span class="text-muted whitespace-nowrap">idle</span>}>
         <span class="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           <span class="i-mdi-hammer-wrench size-3.5 shrink-0 text-muted" aria-hidden="true" />
-          <FastTip label="Open Tracker" triggerClass="min-w-0">
+          <FastTip label="Open Chat" triggerClass="min-w-0">
             <Button
               variant="ghost"
               size="sm"
-              aria-label="Open Tracker"
-              onClick={openTracker}
+              aria-label="Open Chat"
+              onClick={openChats}
               class="h-auto max-w-48 truncate px-1 py-0.5 hover:text-accent-fg hover:underline"
             >
               {activeLabel()}
@@ -213,12 +213,12 @@ export function FooterBar(props: FooterBarProps): JSX.Element {
 
       <span class="h-3 w-px bg-line-subtle shrink-0" aria-hidden="true" />
 
-      <FastTip label="Open Tracker">
+      <FastTip label="Open Chat">
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Open Tracker"
-          onClick={openTracker}
+          aria-label="Open Chat"
+          onClick={openChats}
           class="h-auto whitespace-nowrap px-1 py-0.5 tabular-nums tnum hover:text-accent-fg"
         >
           {parallelCount()} parallel

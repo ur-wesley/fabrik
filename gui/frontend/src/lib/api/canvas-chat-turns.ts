@@ -2,6 +2,7 @@ import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { ChatService } from './services.gen';
 import type {
   CanvasChangedFile,
+  CanvasRewindPreview,
   CanvasTurnChanges,
   CanvasRewindResult,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
@@ -9,7 +10,7 @@ import type { CanvasACPSession } from '../../types/canvas';
 import { CANVAS_CHAT_TURNS_MOCK_HANDLERS } from './mock/mock-canvas-chat-turns';
 import { callResult, requireNonNull } from './runtime';
 
-export type { CanvasChangedFile, CanvasTurnChanges, CanvasRewindResult };
+export type { CanvasChangedFile, CanvasTurnChanges, CanvasRewindPreview, CanvasRewindResult };
 
 /**
  * One finished turn's checkpoint: its changed files and diff, undoing them, and the
@@ -59,6 +60,32 @@ export const canvasChatTurnsApi = {
       'CanvasChatRewind',
       () =>
         CANVAS_CHAT_TURNS_MOCK_HANDLERS.CanvasChatRewind([sessionID, userMessageID, restoreFiles]),
+    );
+  },
+
+  canvasChatRewindPreview(
+    sessionID: string,
+    userMessageID: string,
+  ): ResultAsync<CanvasRewindPreview, Error> {
+    return callResult<CanvasRewindPreview>(
+      async () =>
+        requireNonNull(
+          await ChatService.RewindPreview(sessionID, userMessageID),
+          'CanvasChatRewindPreview',
+        ),
+      'CanvasChatRewindPreview',
+      () => CANVAS_CHAT_TURNS_MOCK_HANDLERS.CanvasChatRewindPreview([sessionID, userMessageID]),
+    );
+  },
+
+  canvasChatRestoreFilesFrom(
+    sessionID: string,
+    userMessageID: string,
+  ): ResultAsync<readonly string[], Error> {
+    return callResult<readonly string[]>(
+      async () => (await ChatService.RestoreFilesFrom(sessionID, userMessageID)) ?? [],
+      'CanvasChatRestoreFilesFrom',
+      () => CANVAS_CHAT_TURNS_MOCK_HANDLERS.CanvasChatRestoreFilesFrom([sessionID, userMessageID]),
     );
   },
 

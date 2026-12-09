@@ -132,6 +132,24 @@ describe('settings-search pure helpers', () => {
 
     const projectCounts = countMatchesBySection(catalog, 'sync branch');
     expect(projectCounts.project).toBeGreaterThan(0);
+
+    const ditherCounts = countMatchesBySection(catalog, 'dither');
+    expect(ditherCounts.workspace).toBeGreaterThan(0);
+
+    const themeCounts = countMatchesBySection(catalog, 'theme');
+    expect(themeCounts.workspace).toBeGreaterThan(0);
+
+    const accentCounts = countMatchesBySection(catalog, 'accent');
+    expect(accentCounts.workspace).toBeGreaterThan(0);
+
+    const transparencyCounts = countMatchesBySection(catalog, 'transparency');
+    expect(transparencyCounts.workspace).toBeGreaterThan(0);
+
+    const ligaturesCounts = countMatchesBySection(catalog, 'ligatures');
+    expect(ligaturesCounts.workspace).toBeGreaterThan(0);
+
+    const densityCounts = countMatchesBySection(catalog, 'density');
+    expect(densityCounts.workspace).toBeGreaterThan(0);
   });
 });
 

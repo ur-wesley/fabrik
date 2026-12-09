@@ -141,11 +141,6 @@ function prefetchScreenData(screen: Screen, ctx: RoutePrefetchContext): void {
     case 'flows':
       void ensureFlowsLoaded(repo).catch(() => undefined);
       return;
-    case 'tracker':
-      if (boardId !== '') {
-        void fetchQueueJobs(boardId).catch(() => undefined);
-      }
-      return;
     case 'improve':
       if (boardId !== '') {
         void fetchImproveItems(boardId).catch(() => undefined);

@@ -12,6 +12,7 @@ import type {
   NodeActivityState,
   SubtreeBuildProgress,
   ThoughtBuildSummary,
+  ThoughtThreadSummary,
 } from './graph-build-links';
 import { GraphCard } from './graph-card';
 import type { GraphNodeMenuMove } from './graph-node-context-menu';
@@ -56,6 +57,7 @@ export interface GraphCanvasStageProps {
   readonly edgeActivity: ReadonlyMap<string, EdgeActivityState>;
   readonly foldedCountByRoot: ReadonlyMap<string, number>;
   readonly buildSummaries: ReadonlyMap<string, ThoughtBuildSummary>;
+  readonly threadSummaries: ReadonlyMap<string, ThoughtThreadSummary>;
   readonly subtreeProgress: ReadonlyMap<string, SubtreeBuildProgress>;
   readonly doneById: ReadonlyMap<string, DoneCandidate>;
   readonly selectedId: string | null;
@@ -116,6 +118,7 @@ export interface GraphCanvasStageProps {
   ) => void;
   readonly onDebugFailed: (thoughtId: string) => void;
   readonly onOpenJob: (jobId: string) => void;
+  readonly onOpenThreadSession: (sessionId: string) => void;
   readonly onOpenIssue: (issueId: string) => void;
   readonly onOpenGantt: (thoughtId: string) => void;
   readonly onToggleConnectMode: () => void;
@@ -126,6 +129,7 @@ export interface GraphCanvasStageProps {
   readonly onConvertSelectedKind: (ids: readonly string[], nextKind: string) => void;
   readonly onMaterializeSelected: (ids: readonly string[]) => void;
   readonly onBuildSelected: (ids: readonly string[]) => void;
+  readonly onBuildSelectedParallel: (ids: readonly string[]) => void;
   readonly onVerifySelected: (ids: readonly string[]) => void;
   readonly onFoldSelected: (ids: readonly string[], fold: boolean) => void;
   readonly onDeleteSelected: (ids?: readonly string[]) => void;
@@ -250,6 +254,7 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       chatCount={props.chatCountFor(thought.id)}
                       chatStreaming={props.isThoughtChatStreaming(thought.id)}
                       buildSummary={props.buildSummaries.get(thought.id)}
+                      threadSummary={props.threadSummaries.get(thought.id)}
                       subtreeProgress={props.subtreeProgress.get(thought.id)}
                       doneCandidate={props.doneById.get(thought.id)}
                       onDismissDone={(id) => props.onDismissDone([id])}
@@ -305,6 +310,7 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       }
                       onDebugFailed={props.onDebugFailed}
                       onOpenJob={props.onOpenJob}
+                      onOpenThread={props.onOpenThreadSession}
                       onOpenIssue={props.onOpenIssue}
                       onOpenGantt={props.onOpenGantt}
                     />
@@ -353,6 +359,7 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
               onConvertKind={props.onConvertSelectedKind}
               onMaterialize={props.onMaterializeSelected}
               onBuild={props.onBuildSelected}
+              onBuildParallel={props.onBuildSelectedParallel}
               onVerify={props.onVerifySelected}
               onFold={props.onFoldSelected}
               onShip={(ids) => props.onArchiveSelected(ids, { ship: true })}

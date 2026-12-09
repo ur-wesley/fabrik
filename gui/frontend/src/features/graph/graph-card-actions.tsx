@@ -43,7 +43,7 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
         >
           <Show when={props.postBuild === 'done'}>
             <Show when={props.onVerify !== undefined}>
-              <FastTip label="Enqueue verify check">
+              <FastTip label="Start a Verify chat for this card">
                 <Button
                   size="sm"
                   variant="outline"
@@ -110,7 +110,7 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
           </Show>
           <Show when={props.postBuild === 'failed'}>
             <Show when={props.onBuild !== undefined}>
-              <FastTip label="Enqueue build retry">
+              <FastTip label="Start a new Build chat for this card (retry)">
                 <Button
                   size="sm"
                   variant="outline"
@@ -317,18 +317,21 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
         </Show>
         <Show
           when={
-            (props.kind === 'task' ||
-              props.kind === 'todo-draft' ||
-              props.kind === 'build' ||
-              props.kind === 'spec') &&
-            (hasIssue(props.thought) || props.kind === 'spec')
+            props.kind === 'idea' ||
+            props.kind === 'feature' ||
+            props.kind === 'spec' ||
+            props.kind === 'task' ||
+            props.kind === 'todo-draft' ||
+            props.kind === 'note' ||
+            props.kind === 'root' ||
+            props.kind === 'build'
           }
         >
-          <FastTip label="Enqueue Build">
+          <FastTip label="Start a new Build chat for this card">
             <Button
               size="sm"
               variant="outline"
-              aria-label="Enqueue Build"
+              aria-label="Build"
               onClick={() => props.onBuild?.(props.thought.id)}
               class="text-meta gap-1 border-line bg-panel hover:text-fg"
             >

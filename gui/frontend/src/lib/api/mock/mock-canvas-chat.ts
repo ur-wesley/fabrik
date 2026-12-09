@@ -177,6 +177,9 @@ function mockSessionFields(overrides: {
   readonly base_branch?: string;
   readonly auto_continue?: boolean;
   readonly auto_continue_count?: number;
+  readonly thread_kind?: string;
+  readonly parent_session_id?: string;
+  readonly build_status?: string;
 }) {
   const now = new Date().toISOString();
   return {
@@ -214,6 +217,9 @@ function mockSessionFields(overrides: {
     base_branch: overrides.base_branch ?? '',
     auto_continue: overrides.auto_continue ?? true,
     auto_continue_count: overrides.auto_continue_count ?? 0,
+    thread_kind: overrides.thread_kind ?? 'chat',
+    parent_session_id: overrides.parent_session_id ?? '',
+    build_status: overrides.build_status ?? '',
   };
 }
 
@@ -603,6 +609,40 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
   CanvasListForwardedPrompts: (_args: readonly unknown[]) => [],
   CanvasReplyForwardedQuestion: (_args: readonly unknown[]) => undefined,
   CanvasReplyForwardedPermission: (_args: readonly unknown[]) => undefined,
+  CanvasSpawnBuildChat: (args: readonly unknown[]) => {
+    const rawInput: unknown = args[0] ?? {};
+    const boardID =
+      typeof rawInput === 'object' &&
+      rawInput !== null &&
+      'board_id' in rawInput &&
+      typeof rawInput.board_id === 'string'
+        ? rawInput.board_id
+        : 'cb-mock';
+    const threadKind =
+      typeof rawInput === 'object' &&
+      rawInput !== null &&
+      'thread_kind' in rawInput &&
+      typeof rawInput.thread_kind === 'string'
+        ? rawInput.thread_kind
+        : 'build';
+    const title =
+      typeof rawInput === 'object' &&
+      rawInput !== null &&
+      'title' in rawInput &&
+      typeof rawInput.title === 'string'
+        ? rawInput.title
+        : 'Build: mock';
+    return {
+      session: mockSessionFields({
+        id: `cas-mock${Math.floor(Math.random() * 1000)}`,
+        thread_kind: threadKind,
+        title,
+      }),
+      worktree_created: false,
+      initial_prompt: `Build Brief for ${boardID}`,
+    };
+  },
+  CanvasSessionDiffStats: (_args: readonly unknown[]) => [],
   CanvasChatListArtifacts: () => [],
   CanvasChatReadArtifact: (args: readonly unknown[]) =>
     buildMockRepoFileContent(rawStrArg(args, 1, 'artifact.md')),

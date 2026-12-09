@@ -1,18 +1,19 @@
 import { createEffect, createSignal, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import {
-  invalidateTurnChanges,
-  loadTurnChanges,
-} from '../../components/agent-stream/turn-changes-cache';
+import { invalidateTurnChanges } from '../../components/agent-stream/turn-changes-cache';
+import { invalidateSessionArtifacts } from '../../components/agent-stream/turn-artifacts-cache';
 import type { TurnActions } from '../../components/agent-stream/turn-actions';
 import { api } from '../../lib/api';
-import type { CanvasRewindResult } from '../../lib/api/canvas-chat-turns';
+import type { CanvasRewindPreview, CanvasRewindResult } from '../../lib/api/canvas-chat-turns';
 import { type ChatAttachment, parseAttachmentsJSON } from '../../lib/chat-attachments';
 import { invalidateChatHistoryQueries } from '../../lib/queries';
 import type { CanvasACPSession } from '../../types/canvas';
 import { focusComposerInput } from './chat-center-helpers';
 import { RewindDialog, type RewindMode } from './rewind-dialog';
 import type { ChatCenterStateStore } from './use-chat-center-state';
+
+/** Which half of a rewind the dialog confirmed: chat transcript, files, or both. */
+export type RewindScope = 'both' | 'chat' | 'files';
 
 /** One requested rewind: which turn, why, and the text the dialog shows. */
 export interface RewindRequest {
@@ -25,9 +26,12 @@ export interface RewindRequest {
 export interface RewindActionsOptions {
   readonly state: ChatCenterStateStore;
   readonly sessionId: () => string | null;
-  readonly sendMessage: (overrideText?: string) => Promise<void>;
+  readonly sendMessage: (
+    overrideText?: string,
+    overrideAttachments?: readonly ChatAttachment[],
+  ) => Promise<void>;
   /** Reload the thread after a rewind, the same way a finished turn reloads it. */
-  readonly reloadHistory?: (sessionId: string) => void;
+  readonly reloadHistory?: (sessionId: string) => Promise<void> | void;
   /** Select the session a fork just created. */
   readonly onForkSelected?: (session: CanvasACPSession) => void;
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
@@ -36,15 +40,22 @@ export interface RewindActionsOptions {
 export interface RewindActions {
   /** The open dialog's target, or null when none is open. */
   readonly request: () => RewindRequest | null;
+  /** The dry-run preview for the open dialog, or null while it settles. */
+  readonly preview: () => CanvasRewindPreview | null;
   /** True while a rewind, fork or provider switch holds the thread. */
   readonly busy: () => boolean;
   readonly beginEdit: (userMessageId: string, text: string) => void;
   readonly beginRewind: (userMessageId: string, text: string) => void;
   readonly beginRetry: (userMessageId: string) => void;
+  /** Opens the rewind dialog on the latest persisted user turn. False when there is none. */
+  readonly beginRewindLatest: () => boolean;
   readonly close: () => void;
-  readonly confirm: (text: string, restoreFiles: boolean) => void;
+  readonly confirm: (text: string, scope: RewindScope) => void;
   /** Sends through the draft; refuses while a rewind, fork or provider switch holds the thread. */
-  readonly sendMessage: (overrideText?: string) => Promise<void>;
+  readonly sendMessage: (
+    overrideText?: string,
+    overrideAttachments?: readonly ChatAttachment[],
+  ) => Promise<void>;
   readonly handleEditMessage: (
     userMessageId: string,
     text: string,
@@ -57,12 +68,14 @@ export interface RewindActions {
     restoreFiles: boolean,
     previewText?: string,
   ) => Promise<void>;
+  readonly handleRestoreFilesOnly: (userMessageId: string) => Promise<void>;
   readonly handleFork: (messageId: string) => Promise<void>;
   /** Runs one thread mutation with the chat locked, so no turn can start under it. */
   readonly track: <T>(run: () => Promise<T>) => Promise<T>;
   readonly turnActions: () => TurnActions;
   /** Mount once; renders the confirm dialog for the request the rows opened. */
   readonly Host: () => JSX.Element;
+  readonly RewindHost: () => JSX.Element;
 }
 
 /**
@@ -118,9 +131,11 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
       }
       // Every turn of the session can have moved: drop the memo and re-read the thread.
       invalidateTurnChanges(sessionId);
+      invalidateSessionArtifacts(sessionId);
       invalidateChatHistoryQueries(sessionId);
       opts.onSessionUpdated?.(res.value.session);
-      opts.reloadHistory?.(sessionId);
+      // Reload before returning so an Edit/Retry resend never races the truncated transcript.
+      await opts.reloadHistory?.(sessionId);
       return res.value;
     });
   };
@@ -137,10 +152,9 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
       focusComposerInput();
       return;
     }
-    // Send through the draft path so the message keeps the attachments it was sent with.
-    state.setDraft(text);
-    state.setAttachments(parseAttachmentsJSON(rewound.attachments_json));
-    await opts.sendMessage();
+    // Resend directly with the rewound text + attachments, preserving any unrelated composer draft.
+    const attachments = parseAttachmentsJSON(rewound.attachments_json);
+    await opts.sendMessage(text, attachments);
   };
 
   const handleRewind = async (userMessageId: string, restoreFiles: boolean): Promise<void> => {
@@ -150,6 +164,17 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
     }
     appendDraft(rewound.body);
     appendAttachments(parseAttachmentsJSON(rewound.attachments_json));
+    const turns = rewound.dropped_turns > 0 ? rewound.dropped_turns : 1;
+    const turnWord = turns === 1 ? 'turn' : 'turns';
+    const restoredCount = rewound.restored_paths?.length ?? 0;
+    if (restoreFiles && restoredCount > 0) {
+      const fileWord = restoredCount === 1 ? 'file' : 'files';
+      toast.success(`Rewound ${turns} ${turnWord} · restored ${restoredCount} ${fileWord}`);
+    } else if (!restoreFiles && (preview()?.files?.length ?? 0) > 0) {
+      toast.success(`Rewound ${turns} ${turnWord} (files kept)`);
+    } else {
+      toast.success(`Rewound ${turns} ${turnWord}`);
+    }
     focusComposerInput();
   };
 
@@ -175,10 +200,30 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
       toast.message('Nothing to retry yet');
       return;
     }
-    // Resend the way an edit does, so the message keeps the files it was sent with.
-    state.setDraft(text);
-    state.setAttachments(attachments);
-    await opts.sendMessage();
+    // Resend directly, preserving any unrelated composer draft.
+    await opts.sendMessage(text, attachments);
+  };
+
+  const handleRestoreFilesOnly = async (userMessageId: string): Promise<void> => {
+    const sessionId = opts.sessionId();
+    if (sessionId === null || userMessageId === '') {
+      return;
+    }
+    await track(async () => {
+      const res = await api.canvasChatRestoreFilesFrom(sessionId, userMessageId);
+      if (!res.isOk()) {
+        toast.error(`Restore failed: ${res.error.message}`);
+        return;
+      }
+      invalidateTurnChanges(sessionId);
+      invalidateSessionArtifacts(sessionId);
+      if (res.value.length === 0) {
+        toast.message('No file changes to restore');
+        return;
+      }
+      const fileWord = res.value.length === 1 ? 'file' : 'files';
+      toast.success(`Restored ${res.value.length} ${fileWord} (chat kept)`);
+    });
   };
 
   const handleFork = async (messageId: string): Promise<void> => {
@@ -198,11 +243,14 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
   };
 
   /** Pane-level send: refuses while this module holds the thread busy. */
-  const sendMessage = async (overrideText?: string): Promise<void> => {
+  const sendMessage = async (
+    overrideText?: string,
+    overrideAttachments?: readonly ChatAttachment[],
+  ): Promise<void> => {
     if (busy()) {
       return;
     }
-    await opts.sendMessage(overrideText);
+    await opts.sendMessage(overrideText, overrideAttachments);
   };
 
   const open = (mode: RewindMode, userMessageId: string, text: string): void => {
@@ -226,17 +274,38 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
     open('retry', userMessageId, source?.body ?? '');
   };
 
+  const beginRewindLatest = (): boolean => {
+    const events = state.events();
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const event = events[i];
+      if (event === undefined) {
+        continue;
+      }
+      if (event.role === 'user' && (event.messageId ?? '') !== '') {
+        open('rewind', event.messageId ?? '', event.body);
+        return true;
+      }
+    }
+    toast.message('Nothing to rewind yet');
+    return false;
+  };
+
   const close = (): void => {
     setRequest(null);
   };
 
-  const confirm = (text: string, restoreFiles: boolean): void => {
+  const confirm = (text: string, scope: RewindScope): void => {
     const current = request();
     // A click that beats the checkpoint probe would silently skip the file restore: wait for it.
     if (current === null || checking() || busy()) {
       return;
     }
     close();
+    if (current.mode === 'rewind' && scope === 'files') {
+      void handleRestoreFilesOnly(current.userMessageId);
+      return;
+    }
+    const restoreFiles = scope === 'both';
     if (current.mode === 'edit') {
       void handleEditMessage(current.userMessageId, text, restoreFiles);
       return;
@@ -257,35 +326,38 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
     },
   });
 
-  const [hasCheckpoint, setHasCheckpoint] = createSignal(false);
+  const [preview, setPreview] = createSignal<CanvasRewindPreview | null>(null);
   // The request whose checkpoint probe has answered: a fresh request starts out unanswered.
   const [settled, setSettled] = createSignal<RewindRequest | null>(null);
-  /** True from the moment a request opens until its probe answers; derived, so there is no gap. */
+  /** True from the moment a request opens until its probe settles; derived, so there is no gap. */
   const checking = (): boolean => {
     const current = request();
     return current !== null && settled() !== current;
   };
   createEffect(() => {
     const current = request();
-    setHasCheckpoint(false);
+    setPreview(null);
     if (current === null) {
       return;
     }
-    // Only a turn with a checkpoint can offer file restore; read it through the shared memo.
-    void loadTurnChanges(current.sessionId, current.userMessageId)
-      .then((res) => {
-        if (request() !== current) {
-          return;
-        }
-        setHasCheckpoint(res.isOk() && res.value.available);
-        setSettled(current);
-      })
-      .catch(() => {
-        if (request() === current) {
-          setSettled(current);
-        }
-      });
+    // Dry-run the rewind so the dialog knows the turn impact and the files a restore touches.
+    const probe = async (): Promise<void> => {
+      let res: Awaited<ReturnType<typeof api.canvasChatRewindPreview>> | null = null;
+      try {
+        res = await api.canvasChatRewindPreview(current.sessionId, current.userMessageId);
+      } catch {
+        res = null;
+      }
+      if (request() !== current) {
+        return;
+      }
+      setPreview(res !== null && res.isOk() ? res.value : null);
+      setSettled(current);
+    };
+    void probe();
   });
+
+  const hasCheckpoint = (): boolean => preview()?.has_checkpoint ?? false;
 
   const Host = (): JSX.Element => (
     <RewindDialog
@@ -294,6 +366,8 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
       initialText={request()?.initialText ?? ''}
       hasCheckpoint={hasCheckpoint()}
       checking={checking()}
+      droppedTurns={preview()?.dropped_turns ?? 1}
+      files={preview()?.files ?? []}
       onConfirm={confirm}
       onClose={close}
     />
@@ -301,19 +375,23 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
 
   return {
     request,
+    preview,
     busy,
     beginEdit,
     beginRewind,
     beginRetry,
+    beginRewindLatest,
     close,
     confirm,
     sendMessage,
     handleEditMessage,
     handleRewind,
     handleRetry,
+    handleRestoreFilesOnly,
     handleFork,
     track,
     turnActions,
     Host,
+    RewindHost: Host,
   };
 }

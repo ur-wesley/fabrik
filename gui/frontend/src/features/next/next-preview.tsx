@@ -42,7 +42,7 @@ export interface NextPreviewActions {
   readonly onOpenImprove: () => void;
   readonly onDismiss: (selection: TriageSelection) => void;
   readonly onCopyLogs: (job: CanvasQueueJob) => void;
-  readonly onOpenTracker: () => void;
+  readonly onOpenChats: () => void;
   readonly onRetryAlert: (alert: NextAlert) => void;
   readonly onOpenAlertIssue: (issueId: string) => void;
   readonly onSnoozeAlert: (key: string, preset: string) => void;
@@ -145,11 +145,11 @@ function QueuePreview(props: {
             onClick={() => props.actions.onCopyLogs(job())}
           />
           <ActionBarButton
-            label="Open in Tracker"
-            icon="i-mdi-pulse"
+            label="Open in Chat"
+            icon="i-mdi-forum-outline"
             variant="outline"
             collapseLabel="auto"
-            onClick={() => props.actions.onOpenTracker()}
+            onClick={() => props.actions.onOpenChats()}
           />
         </ActionBarGroup>
         <ActionBarSpacer />

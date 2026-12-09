@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from '../../lib/appearance';
+
 export interface SmoothScrollControllerOptions {
   readonly getElement: () => HTMLElement | undefined;
   readonly nearBottomPx?: number;
@@ -40,13 +42,6 @@ export function maxScrollTopFor(element: HTMLElement): number {
 
 export function gapToBottom(element: HTMLElement): number {
   return Math.max(0, maxScrollTopFor(element) - element.scrollTop);
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function nowMs(): number {

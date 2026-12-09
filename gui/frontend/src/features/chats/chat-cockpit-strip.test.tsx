@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 describe('ChatCockpitStrip', () => {
-  test('renders the draft plan card and forwards accept callbacks', async () => {
+  test('renders the draft plan card and forwards build callbacks', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const calls: string[] = [];
@@ -55,11 +55,14 @@ describe('ChatCockpitStrip', () => {
           sessionId="session-1"
           events={[patchEvent()]}
           appliedPatchIds={new Set()}
-          onAcceptPlan={() => {
-            calls.push('accept');
+          onBuildInNewChat={() => {
+            calls.push('build-new');
           }}
-          onAcceptAndBuild={() => {
-            calls.push('build');
+          onBuildHere={() => {
+            calls.push('build-here');
+          }}
+          onSyncToCanvas={() => {
+            calls.push('canvas');
           }}
         />
       ),
@@ -70,10 +73,15 @@ describe('ChatCockpitStrip', () => {
       expect(host.querySelector('[data-testid="living-plan-card"]')).not.toBeNull();
       expect(host.textContent ?? '').toContain('Create feature card');
       const buttons = [...host.querySelectorAll('button')];
-      const accept = buttons.find((button) => (button.textContent ?? '').includes('Accept Plan'));
-      expect(accept).not.toBeUndefined();
-      (accept as HTMLButtonElement).click();
-      expect(calls).toEqual(['accept']);
+      const byLabel = (label: string): HTMLButtonElement => {
+        const found = buttons.find((button) => (button.textContent ?? '').includes(label));
+        expect(found).not.toBeUndefined();
+        return found as HTMLButtonElement;
+      };
+      byLabel('Build in new chat').click();
+      byLabel('Build here').click();
+      byLabel('Sync to Canvas').click();
+      expect(calls).toEqual(['build-new', 'build-here', 'canvas']);
     } finally {
       dispose();
       host.remove();

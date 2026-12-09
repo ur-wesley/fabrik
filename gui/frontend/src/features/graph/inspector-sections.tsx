@@ -13,10 +13,16 @@ import { StatusBadge } from '../../components/ui/status-badge';
 import { StatusDot } from '../../components/ui/status-dot';
 import { runStatusTone } from '../../lib/status-tone';
 import type { CanvasACPSession, CanvasChatAgentId, CanvasEdge } from '../../types/canvas';
-import { formatTokenCount, shortModelLabel } from '../tracker/queue-progress';
+import type { SessionDiffStat } from '../../types/canvas';
+import { formatTokenCount, shortModelLabel } from '../../lib/format-metrics';
 import { EmptyState } from '../../components/ui/empty-state';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import {
+  threadDisplayLabel,
+  threadDisplayState,
+  type ThoughtThreadSummary,
+} from './graph-build-links';
 
 export interface InspectorRelatedSectionsProps {
   readonly thoughtId: string;
@@ -26,6 +32,8 @@ export interface InspectorRelatedSectionsProps {
   readonly issueAcceptance: string;
   readonly jobs: readonly CanvasQueueJob[];
   readonly linkedSessions: readonly CanvasACPSession[];
+  readonly threadSummary?: ThoughtThreadSummary;
+  readonly diffStat?: SessionDiffStat | null;
   readonly nodeOutcomes: readonly CanvasOutcome[];
   readonly hasEdges: boolean;
   readonly incomingEdges: readonly CanvasEdge[];
@@ -33,6 +41,7 @@ export interface InspectorRelatedSectionsProps {
   readonly edgePeerTitle: (id: string) => string;
   readonly onOpenIssue?: (issueId: string) => void;
   readonly onOpenJob?: (jobId: string) => void;
+  readonly onOpenThreadSession?: (sessionId: string) => void;
   readonly onOpenChat?: (
     thoughtId: string,
     opts?: { readonly sessionId?: string | null; readonly agent?: CanvasChatAgentId },
@@ -80,6 +89,70 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
         </div>
       </Show>
 
+      <Show when={props.threadSummary !== undefined && props.onOpenThreadSession !== undefined}>
+        <div class="mb-3 flex flex-col gap-1.5">
+          <div class="flex items-center gap-2">
+            <span class="i-mdi-hammer-wrench size-4 shrink-0 text-muted" aria-hidden="true" />
+            <p class="flex-1 text-label">Build Chat</p>
+          </div>
+          <FastTip
+            label={`Open ${props.threadSummary?.threadKind ?? 'build'} chat`}
+            triggerClass="block w-full"
+          >
+            <RowButton
+              onClick={() => props.onOpenThreadSession?.(props.threadSummary?.sessionId ?? '')}
+              aria-label={`Open build chat: ${props.threadSummary ? threadDisplayLabel(threadDisplayState(props.threadSummary), props.threadSummary.threadKind) : ''}`}
+              class="gap-2 rounded-card border border-card-line bg-card px-2.5 py-1.5 hover:border-accent"
+            >
+              <StatusDot
+                tone={(() => {
+                  if (props.threadSummary === undefined) {
+                    return 'neutral' as const;
+                  }
+                  const state = threadDisplayState(props.threadSummary);
+                  if (state === 'building') {
+                    return 'accent' as const;
+                  }
+                  if (state === 'needs-input') {
+                    return 'warning' as const;
+                  }
+                  if (state === 'failed') {
+                    return 'danger' as const;
+                  }
+                  return 'success' as const;
+                })()}
+                pulse={
+                  props.threadSummary !== undefined &&
+                  (threadDisplayState(props.threadSummary) === 'building' ||
+                    threadDisplayState(props.threadSummary) === 'needs-input')
+                }
+              />
+              <span class="min-w-0 flex-1 truncate text-body font-medium text-fg">
+                {props.threadSummary
+                  ? threadDisplayLabel(
+                      threadDisplayState(props.threadSummary),
+                      props.threadSummary.threadKind,
+                    )
+                  : 'Build'}
+              </span>
+              <Show
+                when={
+                  (props.threadSummary?.diff?.additions ?? 0) +
+                    (props.threadSummary?.diff?.deletions ?? 0) >
+                  0
+                }
+              >
+                <span class="tnum shrink-0 text-code text-muted">
+                  +{String(props.threadSummary?.diff?.additions ?? 0)} -
+                  {String(props.threadSummary?.diff?.deletions ?? 0)}
+                </span>
+              </Show>
+              <span class="shrink-0 text-code text-accent-text">Open chat →</span>
+            </RowButton>
+          </FastTip>
+        </div>
+      </Show>
+
       <Show when={props.jobs.length > 0}>
         <div class="mb-2 mt-2 flex items-center gap-2">
           <span class="i-mdi-hammer-wrench size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -109,7 +182,7 @@ export function InspectorRelatedSections(props: InspectorRelatedSectionsProps): 
                     <Show when={job.tokens_in + job.tokens_out > 0}>
                       <span>· {formatTokenCount(job.tokens_in + job.tokens_out)} tok</span>
                     </Show>
-                    <span class="ml-auto text-accent-text">Open in Tracker →</span>
+                    <span class="ml-auto text-accent-text">Open →</span>
                   </div>
                 </RowButton>
               </FastTip>

@@ -1,7 +1,7 @@
 import { Show, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../../components/ui/action-tooltip';
 import type { FeatureGanttSnapshot } from '../../../types/canvas';
-import { formatTokenCount } from '../../tracker/queue-progress';
+import { formatTokenCount } from '../../../lib/format-metrics';
 import { formatDurationHuman, type GanttStats } from './gantt-model';
 
 export type { GanttStats };

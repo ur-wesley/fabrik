@@ -44,8 +44,8 @@ function makeDeps(opts: FakeOpts = {}): FakeDeps {
     openThought: (thoughtId) => {
       calls.push(`openThought:${thoughtId}`);
     },
-    openTracker: (jobOrRunId) => {
-      calls.push(`openTracker:${jobOrRunId ?? 'null'}`);
+    openChats: () => {
+      calls.push('openChats');
     },
     openGantt: (b, r) => {
       calls.push(`openGantt:${b}:${r}`);
@@ -88,7 +88,7 @@ describe('BUILD_FLOW_ACTION_NAMES', () => {
   it('lists the ten typed build-flow actions', () => {
     expect([...BUILD_FLOW_ACTION_NAMES]).toEqual([
       'open_canvas',
-      'open_tracker',
+      'open_chats',
       'open_gantt',
       'accept_plan',
       'build_subtree',
@@ -167,14 +167,10 @@ describe('runBuildFlowAction', () => {
     expect(f.notices).toEqual([['error', 'No plan node yet']]);
   });
 
-  it('open_tracker uses the target, else the latest run id', async () => {
-    const targeted = makeDeps();
-    await runBuildFlowAction(act('open_tracker', 'job-7'), targeted.deps);
-    expect(targeted.calls).toEqual(['openTracker:job-7']);
-
-    const latest = makeDeps();
-    await runBuildFlowAction(act('open_tracker'), latest.deps);
-    expect(latest.calls).toEqual(['openTracker:run-latest']);
+  it('open_chats navigates to the Chat screen', async () => {
+    const f = makeDeps();
+    await runBuildFlowAction(act('open_chats'), f.deps);
+    expect(f.calls).toEqual(['openChats']);
   });
 
   it('open_gantt opens with board and root', async () => {

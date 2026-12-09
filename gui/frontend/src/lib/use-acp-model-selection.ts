@@ -16,9 +16,9 @@ import {
   normalizeCanvasACPProvider,
   type CanvasACPDiscovery,
   type CanvasACPProvider,
+  type CanvasModel,
 } from '../types/canvas';
-import { api } from './api';
-import { queryClient } from './query-client';
+import { fetchCanvasACPDiscovery, fetchCanvasModels, invalidateCanvasACPQueries } from './queries';
 
 export interface StoredACPModelSelection {
   readonly provider: string;
@@ -36,6 +36,8 @@ export interface ACPModelSelection {
   readonly modelsForProvider: (provider: string) => readonly ModelPickerOption[];
   readonly allProvidersDisabled: () => boolean;
   readonly noModels: () => boolean;
+  readonly modelsLoading: () => boolean;
+  readonly isProviderLoading: (provider: string) => boolean;
 }
 
 function normalizeProvider(value: string): CanvasACPProvider {
@@ -48,12 +50,17 @@ function providerLabel(value: CanvasACPProvider): string {
 
 /** Persisted envelope written by `saveZodPersisted`: `{version, status, context, savedAt}`. */
 const ACP_SELECTION_VERSION = 1;
-const ACP_DISCOVERY_STALE_MS = 30_000;
-const ACP_DISCOVERY_QUERY_KEY = ['canvas', 'acpDiscovery'] as const;
-const ACP_MODELS_QUERY_ROOT = ['canvas', 'models'] as const;
 
-function modelsQueryKey(provider: CanvasACPProvider): readonly [string, string, CanvasACPProvider] {
-  return ['canvas', 'models', provider];
+function toModelPickerOptions(models: readonly CanvasModel[]): readonly ModelPickerOption[] {
+  return models.map((entry) => ({
+    value: entry.id,
+    label: entry.label,
+    reasoningMode: entry.reasoning_mode,
+    reasoningLevels: entry.reasoning_levels ?? undefined,
+    family: entry.family,
+    familyLabel: entry.family_label,
+    reasoning: entry.reasoning,
+  }));
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -135,52 +142,6 @@ function writeStoredACPSelection(storageKey: string, value: StoredACPModelSelect
   );
 }
 
-async function fetchDiscovery(): Promise<readonly CanvasACPDiscovery[]> {
-  return queryClient.fetchQuery({
-    queryKey: ACP_DISCOVERY_QUERY_KEY,
-    queryFn: async (): Promise<readonly CanvasACPDiscovery[]> => {
-      const res = await api.canvasACPDiscovery();
-      if (res.isErr()) {
-        throw new Error(res.error.message);
-      }
-      return res.value;
-    },
-    staleTime: ACP_DISCOVERY_STALE_MS,
-    retry: false,
-  });
-}
-
-async function fetchProviderModels(
-  provider: CanvasACPProvider,
-): Promise<readonly ModelPickerOption[]> {
-  return queryClient.fetchQuery({
-    queryKey: modelsQueryKey(provider),
-    queryFn: async (): Promise<readonly ModelPickerOption[]> => {
-      const res = await api.canvasListModels(provider);
-      if (res.isErr()) {
-        throw new Error(res.error.message);
-      }
-      return res.value.map((entry) => ({
-        value: entry.id,
-        label: entry.label,
-        reasoningMode: entry.reasoning_mode,
-        reasoningLevels: entry.reasoning_levels ?? undefined,
-        family: entry.family,
-        familyLabel: entry.family_label,
-        reasoning: entry.reasoning,
-      }));
-    },
-    staleTime: ACP_DISCOVERY_STALE_MS,
-    retry: false,
-  });
-}
-
-/** Drops cached discovery/models so the next `fetchQuery` re-reads the ACP config. */
-function invalidateACPQueries(): void {
-  void queryClient.invalidateQueries({ queryKey: ACP_DISCOVERY_QUERY_KEY });
-  void queryClient.invalidateQueries({ queryKey: ACP_MODELS_QUERY_ROOT });
-}
-
 export function readPreferredBuildModel(): StoredACPModelSelection {
   const loaded = readStoredACPSelection(STORAGE_BUILD_QUEUE_PREFS_KEY, {
     provider: '',
@@ -218,6 +179,7 @@ export function createACPModelSelection(options?: {
   const [modelsByProvider, setModelsByProvider] = createSignal<
     Readonly<Record<string, readonly ModelPickerOption[]>>
   >({});
+  const [loadingProviders, setLoadingProviders] = createSignal<ReadonlySet<string>>(new Set());
 
   // Per-provider sequence: a fetch a newer one superseded can never commit its models.
   const modelsSeq = new Map<string, number>();
@@ -267,7 +229,15 @@ export function createACPModelSelection(options?: {
 
   const noModels = createMemo<boolean>(() => modelOptions().length === 0);
 
-  const fetchModels = async (target: CanvasACPProvider): Promise<void> => {
+  const modelsLoading = createMemo<boolean>(() => loadingProviders().has(provider()));
+
+  const isProviderLoading = (target: string): boolean =>
+    loadingProviders().has(normalizeProvider(target));
+
+  const fetchModels = async (
+    target: CanvasACPProvider,
+    fetchOptions?: { readonly fresh?: boolean },
+  ): Promise<void> => {
     const seq = nextModelsSeq(target);
     const card = discovery().find((entry) => entry.provider === target);
     if (card !== undefined && !card.enabled) {
@@ -280,24 +250,45 @@ export function createACPModelSelection(options?: {
       }
       return;
     }
-    const listed = await fetchProviderModels(target).catch(() => null);
-    if (isModelsStale(target, seq)) {
-      return;
-    }
-    if (listed === null) {
-      setModelsByProvider((prev) => ({ ...prev, [target]: [] }));
-      return;
-    }
-    const mapped = listed;
-    setModelsByProvider((prev) => ({ ...prev, [target]: mapped }));
-    if (provider() === target) {
-      const current = model();
-      if (!mapped.some((entry) => entry.value === current)) {
-        const def = card?.default_model ?? '';
-        const hasDefault = def !== '' && mapped.some((entry) => entry.value === def);
-        const nextModel = hasDefault ? def : (mapped[0]?.value ?? '');
-        setModelSignal(nextModel);
-        persist(target, nextModel);
+    setLoadingProviders((prev) => {
+      if (prev.has(target)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(target);
+      return next;
+    });
+    try {
+      const listed = await fetchCanvasModels(target, fetchOptions).catch(() => null);
+      if (isModelsStale(target, seq)) {
+        return;
+      }
+      if (listed === null) {
+        setModelsByProvider((prev) => ({ ...prev, [target]: [] }));
+        return;
+      }
+      const mapped = toModelPickerOptions(listed);
+      setModelsByProvider((prev) => ({ ...prev, [target]: mapped }));
+      if (provider() === target) {
+        const current = model();
+        if (!mapped.some((entry) => entry.value === current)) {
+          const def = card?.default_model ?? '';
+          const hasDefault = def !== '' && mapped.some((entry) => entry.value === def);
+          const nextModel = hasDefault ? def : (mapped[0]?.value ?? '');
+          setModelSignal(nextModel);
+          persist(target, nextModel);
+        }
+      }
+    } finally {
+      if (!isModelsStale(target, seq)) {
+        setLoadingProviders((prev) => {
+          if (!prev.has(target)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(target);
+          return next;
+        });
       }
     }
   };
@@ -312,20 +303,28 @@ export function createACPModelSelection(options?: {
       if (fallback !== undefined && isCanvasACPProvider(fallback.provider)) {
         const next = normalizeProvider(fallback.provider);
         setProviderSignal(next);
-        persist(next, model());
+        const candidates = modelsForProvider(next);
+        const def = fallback.default_model ?? '';
+        const hasDefault = def !== '' && candidates.some((entry) => entry.value === def);
+        const nextModel = hasDefault ? def : (candidates[0]?.value ?? '');
+        setModelSignal(nextModel);
+        persist(next, nextModel);
       }
     }
   };
 
-  const refreshAll = async (): Promise<void> => {
-    const discovered = await fetchDiscovery().catch(() => null);
+  const refreshAll = async (refreshOptions?: { readonly fresh?: boolean }): Promise<void> => {
+    const discovered = await fetchCanvasACPDiscovery(refreshOptions).catch(() => null);
     if (discovered !== null) {
       applyDiscovery(discovered);
     }
     const active = provider();
     // The active provider is fetched once: it is filtered out of the full provider sweep.
     const rest = CANVAS_ACP_PROVIDERS.filter((entry) => entry !== active);
-    await Promise.all([fetchModels(active), ...rest.map((entry) => fetchModels(entry))]);
+    await Promise.all([
+      fetchModels(active, refreshOptions),
+      ...rest.map((entry) => fetchModels(entry, refreshOptions)),
+    ]);
   };
 
   onMount(() => {
@@ -337,12 +336,14 @@ export function createACPModelSelection(options?: {
             typeof entry === 'object' && entry !== null && 'provider' in entry,
         );
         applyDiscovery(entries);
-        invalidateACPQueries();
-        void Promise.all(CANVAS_ACP_PROVIDERS.map((entry) => fetchModels(entry)));
+        invalidateCanvasACPQueries();
+        setModelsByProvider({});
+        void Promise.all(CANVAS_ACP_PROVIDERS.map((entry) => fetchModels(entry, { fresh: true })));
         return;
       }
-      invalidateACPQueries();
-      void refreshAll();
+      invalidateCanvasACPQueries();
+      setModelsByProvider({});
+      void refreshAll({ fresh: true });
     };
     window.addEventListener(CANVAS_ACP_CONFIG_CHANGED_EVENT, onConfigChanged);
     onCleanup(() => {
@@ -395,5 +396,7 @@ export function createACPModelSelection(options?: {
     modelsForProvider,
     allProvidersDisabled,
     noModels,
+    modelsLoading,
+    isProviderLoading,
   };
 }

@@ -29,9 +29,9 @@ describe('build-flow slash commands', () => {
   });
 
   it('recognises only exact /<id> drafts for build-flow commands', () => {
-    expect(buildFlowSlashIdFromDraft('/build')).toBe('build');
-    expect(buildFlowSlashIdFromDraft('  /status  ')).toBe('status');
-    expect(buildFlowSlashIdFromDraft('/build now')).toBeNull();
+    expect(buildFlowSlashIdFromDraft('/ship')).toBe('ship');
+    expect(buildFlowSlashIdFromDraft('  /ship  ')).toBe('ship');
+    expect(buildFlowSlashIdFromDraft('/ship now')).toBeNull();
     expect(buildFlowSlashIdFromDraft('/discuss topic')).toBeNull();
     expect(buildFlowSlashIdFromDraft('build')).toBeNull();
     expect(buildFlowSlashIdFromDraft('/constructor')).toBeNull();
@@ -56,14 +56,20 @@ describe('build-flow slash commands', () => {
   });
 
   it('runs a bare build-flow command in the app, handing over to its agent', () => {
-    expect(slashSubmitDecision('/build')).toEqual({ kind: 'flow', id: 'build', agent: 'dispatch' });
-    expect(slashSubmitDecision('/plan ')).toEqual({ kind: 'flow', id: 'plan', agent: 'architect' });
-    expect(slashSubmitDecision('  /verify  ')).toEqual({
-      kind: 'flow',
-      id: 'verify',
-      agent: 'dispatch',
+    expect(slashSubmitDecision('/ship')).toEqual({ kind: 'flow', id: 'ship', agent: 'build' });
+    expect(slashSubmitDecision('/plan ')).toEqual({
+      kind: 'agent',
+      id: 'plan',
+      agent: 'architect',
+      message: null,
     });
-    expect(slashSubmitDecision('/canvas')).toEqual({ kind: 'flow', id: 'canvas', agent: null });
+    expect(slashSubmitDecision('  /verify  ')).toEqual({
+      kind: 'agent',
+      id: 'verify',
+      agent: 'build',
+      message: 'Run the project test, lint, and build gates, report results and any failures.',
+    });
+    expect(slashSubmitDecision('/canvas')).toEqual({ kind: 'send' });
   });
 
   it('hands an agent command with text to its agent and sends the text', () => {
@@ -82,7 +88,7 @@ describe('build-flow slash commands', () => {
     expect(slashSubmitDecision('/idea offline mode')).toEqual({
       kind: 'agent',
       id: 'idea',
-      agent: 'canvas',
+      agent: 'discuss',
       message: '/idea offline mode',
     });
     expect(slashSubmitDecision('/build do this')).toEqual({
@@ -103,7 +109,7 @@ describe('build-flow slash commands', () => {
     expect(slashSubmitDecision('/visualize')).toEqual({
       kind: 'agent',
       id: 'visualize',
-      agent: 'canvas',
+      agent: 'discuss',
       message: '/visualize the current idea or plan',
     });
   });
@@ -136,14 +142,22 @@ describe('build-flow slash commands', () => {
  * Builds a controller over a real textarea. `|` in `marked` is the caret.
  * Returns the controller plus read-only probes for the draft and side effects.
  */
-function harness(marked: string, options: { markdown?: boolean; forceSlash?: boolean } = {}) {
+function harness(
+  marked: string,
+  options: {
+    markdown?: boolean;
+    forceSlash?: boolean;
+    sending?: boolean;
+    onRewind?: () => void;
+  } = {},
+) {
   const caret = marked.indexOf('|');
   const initial = marked.replace('|', '');
   const el = document.createElement('textarea');
   document.body.appendChild(el);
   el.value = initial;
   el.setSelectionRange(caret, caret);
-  const counts = { agent: 0, sent: 0 };
+  const counts = { agent: 0, sent: 0, rewind: 0, cancelled: 0 };
   let readDraft!: () => string;
   let ctrl!: ReturnType<typeof useComposerController>;
   const dispose = createRoot((d) => {
@@ -159,15 +173,21 @@ function harness(marked: string, options: { markdown?: boolean; forceSlash?: boo
       onAgentChange: () => {
         counts.agent += 1;
       },
-      sending: () => false,
+      sending: () => options.sending ?? false,
       canSend: () => true,
       onSend: () => {
         counts.sent += 1;
       },
-      onCancel: () => {},
+      onCancel: () => {
+        counts.cancelled += 1;
+      },
       onSpinDiscuss: () => {},
       onCopyTranscript: () => {},
       onCommitRename: () => {},
+      onRewind: () => {
+        counts.rewind += 1;
+        options.onRewind?.();
+      },
       onAddAttachments: () => {},
       focusInput: () => {},
       textarea: () => el,
@@ -301,6 +321,69 @@ describe('smart list keys', () => {
       h.ctrl.handleComposerKeyDown(event);
       expect(event.defaultPrevented).toBe(false);
       expect(h.draft()).toBe('- a');
+    } finally {
+      h.dispose();
+    }
+  });
+});
+
+describe('rewind quick triggers', () => {
+  it('submits /rewind locally: clears the draft and calls onRewind', () => {
+    let rewound = 0;
+    const h = harness('/rewind|', { onRewind: () => (rewound += 1) });
+    try {
+      h.ctrl.submitDraft();
+      expect(h.draft()).toBe('');
+      expect(rewound).toBe(1);
+      expect(h.counts.rewind).toBe(1);
+      expect(h.counts.sent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('double-Esc on an empty composer calls onRewind', () => {
+    const h = harness('|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(h.counts.rewind).toBe(0);
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(h.counts.rewind).toBe(1);
+      expect(h.draft()).toBe('');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('a single Esc does not rewind', () => {
+    const h = harness('|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(h.counts.rewind).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('Esc with a non-empty draft does not rewind', () => {
+    const h = harness('half-written|');
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(h.counts.rewind).toBe(0);
+      expect(h.draft()).toBe('half-written');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('Esc while sending cancels instead of rewinding', () => {
+    const h = harness('|', { sending: true });
+    try {
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      h.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(h.counts.cancelled).toBeGreaterThan(0);
+      expect(h.counts.rewind).toBe(0);
     } finally {
       h.dispose();
     }

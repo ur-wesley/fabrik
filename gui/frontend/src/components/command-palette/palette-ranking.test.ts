@@ -1,5 +1,8 @@
-import { describe, expect, test } from 'bun:test';
-import { rankPaletteItems } from './palette-ranking';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { STORAGE_PALETTE_RECENTS_KEY } from '../../core/constants';
+import { readString, removeKey } from '../../core/storage';
+import { setActiveEnvForTest } from '../../lib/api/env-runtime';
+import { loadPaletteRecents, rankPaletteItems, recordPaletteRecent } from './palette-ranking';
 import { parsePaletteInput } from './palette-types';
 
 describe('parsePaletteInput', () => {
@@ -60,5 +63,38 @@ describe('rankPaletteItems', () => {
       limit: 10,
     });
     expect(fuzzy.map((x) => x.id)).toEqual(['c']);
+  });
+});
+
+describe('palette recents per environment', () => {
+  const remoteKey = `${STORAGE_PALETTE_RECENTS_KEY}@env:remote-1`;
+
+  afterEach(() => {
+    setActiveEnvForTest('local');
+    removeKey(STORAGE_PALETTE_RECENTS_KEY);
+    removeKey(remoteKey);
+  });
+
+  test('a remote environment keeps its own MRU list and never touches the local key', () => {
+    setActiveEnvForTest('local');
+    recordPaletteRecent('cmd:local');
+    const localRaw = readString(STORAGE_PALETTE_RECENTS_KEY, null);
+    expect(localRaw).not.toBeNull();
+
+    setActiveEnvForTest('remote-1');
+    expect(loadPaletteRecents()).toEqual([]);
+    expect(recordPaletteRecent('cmd:remote')).toEqual(['cmd:remote']);
+    expect(readString(remoteKey, null)).not.toBeNull();
+    expect(readString(STORAGE_PALETTE_RECENTS_KEY, null)).toBe(localRaw);
+
+    setActiveEnvForTest('local');
+    expect(loadPaletteRecents()).toEqual(['cmd:local']);
+  });
+
+  test('the local environment keeps the existing un-suffixed key', () => {
+    setActiveEnvForTest('local');
+    recordPaletteRecent('cmd:a');
+    expect(readString(STORAGE_PALETTE_RECENTS_KEY, null)).not.toBeNull();
+    expect(readString(remoteKey, null)).toBeNull();
   });
 });

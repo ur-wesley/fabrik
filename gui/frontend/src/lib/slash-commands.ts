@@ -1,4 +1,4 @@
-import type { CanvasChatAgentId } from '../types/canvas';
+﻿import type { CanvasChatAgentId } from '../types/canvas';
 
 export interface SlashCommand {
   readonly id: string;
@@ -6,56 +6,50 @@ export interface SlashCommand {
   readonly desc: string;
 }
 
-/** Ordered like the workflow: idea → discuss/visualize → plan → build → ship, then utilities. */
+/** Ordered like the workflow: discuss -> plan -> build -> verify, then utilities. */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { id: 'general', hint: '/general [question]', desc: 'General partner & auto-routing · General' },
-  { id: 'idea', hint: '/idea [text]', desc: 'Capture an idea · Canvas' },
-  { id: 'discuss', hint: '/discuss [topic]', desc: 'Explore trade-offs · Discuss' },
-  { id: 'visualize', hint: '/visualize [what]', desc: 'Diagram the idea or plan · Canvas' },
-  { id: 'plan', hint: '/plan [topic]', desc: 'Draft a buildable plan · Architect' },
+  { id: 'discuss', hint: '/discuss [topic]', desc: 'Bounce an idea, explore trade-offs' },
+  { id: 'plan', hint: '/plan [topic]', desc: 'Grounded codebase plan' },
+  { id: 'build', hint: '/build [note]', desc: 'Direct inline implementation' },
+  { id: 'verify', hint: '/verify [note]', desc: 'Run test, lint and build gates' },
+  { id: 'do', hint: '/do <edit>', desc: 'Direct edit instruction' },
+  { id: 'visualize', hint: '/visualize [what]', desc: 'Diagram the idea or plan' },
+  { id: 'idea', hint: '/idea [text]', desc: 'Capture an idea' },
   { id: 'accept', hint: '/accept', desc: 'Accept pending plan changes' },
-  { id: 'build', hint: '/build [scope]', desc: 'Build the plan · Build' },
-  { id: 'do', hint: '/do <edit>', desc: 'Direct edit instruction · Build' },
-  { id: 'delegate', hint: '/delegate <agent> <task>', desc: 'Spawn a tracked subagent · Dispatch' },
+  { id: 'delegate', hint: '/delegate <agent> <task>', desc: 'Spawn a tracked subagent' },
   { id: 'worktree', hint: '/worktree [create|status|remove]', desc: 'Isolated git worktree' },
   {
     id: 'ship',
     hint: '/ship [commit|push|pr|merge]',
-    desc: 'Commit, push, PR or merge · Dispatch',
+    desc: 'Commit, push, PR or merge',
   },
   { id: 'pause', hint: '/pause', desc: 'Pause the build queue' },
   { id: 'resume', hint: '/resume', desc: 'Resume the build queue' },
   { id: 'retry', hint: '/retry', desc: 'Retry the failed run' },
-  { id: 'status', hint: '/status', desc: 'Build status · Dispatch' },
-  { id: 'verify', hint: '/verify', desc: 'Queue a verify run · Dispatch' },
+  { id: 'status', hint: '/status', desc: 'Build status' },
   { id: 'canvas', hint: '/canvas', desc: 'Show plan on Canvas' },
-  { id: 'tracker', hint: '/tracker', desc: 'Open Tracker' },
-  { id: 'skip', hint: '/skip [stage]', desc: 'Skip the current (or named) stage' },
-  { id: 'mode', hint: '/mode manual|guided|autopilot', desc: 'Set this thread’s workflow mode' },
-  { id: 'why', hint: '/why', desc: 'Why is the flow waiting?' },
-  { id: 'flow', hint: '/flow on|off|auto', desc: 'Show or hide this thread’s build flow bar' },
   { id: 'spec', hint: '/spec [topic]', desc: 'Same as /plan' },
   { id: 'tangent', hint: '/tangent <topic>', desc: 'Spin off a Discuss tangent thread' },
   { id: 'rename', hint: '/rename <title>', desc: 'Rename this thread' },
   { id: 'copy', hint: '/copy', desc: 'Copy transcript' },
   { id: 'clear', hint: '/clear', desc: 'Clear draft' },
+  { id: 'rewind', hint: '/rewind', desc: 'Rewind to the latest turn' },
 ];
 
 /** The primary agent each command hands the thread to. */
 export const SLASH_AGENT: Readonly<Record<string, CanvasChatAgentId>> = {
-  general: 'general',
-  idea: 'canvas',
   discuss: 'discuss',
-  visualize: 'canvas',
   plan: 'architect',
   spec: 'architect',
   accept: 'architect',
-  build: 'dispatch',
+  build: 'build',
   do: 'build',
-  delegate: 'dispatch',
-  status: 'dispatch',
-  verify: 'dispatch',
-  ship: 'dispatch',
+  verify: 'build',
+  idea: 'discuss',
+  visualize: 'discuss',
+  delegate: 'build',
+  status: 'build',
+  ship: 'build',
 };
 
 function own<T>(map: Readonly<Record<string, T>>, key: string): T | null {

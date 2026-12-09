@@ -210,6 +210,10 @@ export function canvasPatchFromSearch(search: FabrikRouterSearch): CanvasNavPatc
 }
 
 export function screenFromPathParam(raw: string | undefined, fallback: Screen): Screen {
+  // Legacy deep links and bookmarks may still point at the retired Tracker screen.
+  if (raw === 'tracker') {
+    return 'chats';
+  }
   if (raw !== undefined && isScreen(raw)) {
     return raw;
   }
@@ -222,6 +226,9 @@ export function screenFromLocation(
   fallback: Screen,
 ): Screen {
   const firstSegment = pathname.split('/').filter(Boolean)[0];
+  if (firstSegment === 'tracker') {
+    return 'chats';
+  }
   if (firstSegment === 'settings') {
     return 'settings';
   }

@@ -283,33 +283,10 @@ describe('createBuildFlowDeps navigation', () => {
     expect(fake.calls).toEqual(['openEntity:thought:t-1']);
   });
 
-  it('opens a queue entity when the tracker target is a job or run id', () => {
+  it('opens the Chat screen for queue activity', () => {
     const fake = fakeAppActions();
-    depsWith(fake.appActions).openTracker('job-9');
-    expect(fake.calls).toEqual(['openEntity:queue:job-9']);
-  });
-
-  it('resolves a run id to a job id before opening the tracker', () => {
-    const fake = fakeAppActions();
-    const jobs = [job('j-1', { runId: 'cqr-7', status: 'done' })];
-    depsWith(fake.appActions, '/repo', jobs).openTracker('cqr-7');
-    expect(fake.calls).toEqual(['openEntity:queue:j-1']);
-  });
-
-  it('opens the newest thread job when there is no tracker target', () => {
-    const fake = fakeAppActions();
-    const jobs = [
-      job('j-old', { runId: 'cqr-1', createdAt: '2026-01-01T00:00:00Z' }),
-      job('j-new', { runId: 'cqr-2', createdAt: '2026-01-02T00:00:00Z' }),
-    ];
-    depsWith(fake.appActions, '/repo', jobs).openTracker(null);
-    expect(fake.calls).toEqual(['openEntity:queue:j-new']);
-  });
-
-  it('switches to the tracker screen when no job can be resolved', () => {
-    const fake = fakeAppActions();
-    depsWith(fake.appActions).openTracker(null);
-    expect(fake.calls).toEqual(['setScreen:tracker']);
+    depsWith(fake.appActions).openChats();
+    expect(fake.calls).toEqual(['setScreen:chats']);
   });
 
   it('opens the gantt sub-view on the graph screen', () => {

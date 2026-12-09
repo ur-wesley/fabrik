@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Workspace API owns desktop, files, git, and overview endpoints in one cohesive module. */
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { Browser } from '@wailsio/runtime';
 import { DesktopService, FilesService, GitService, WorkspaceService } from './services.gen';
@@ -16,9 +17,11 @@ import type { RepoTaskItem as RawRepoTaskItem } from '../../../bindings/github.c
 import type {
   AppUpdateStatus,
   CLIStatus,
+  DirectoryBrowseResult,
   DirectorySuggestions,
   LiveStatus,
   MCPHostRegistration,
+  OpenCodeProject,
   ProjectOverview,
   RTKGainSummary,
   RTKStatus,
@@ -155,6 +158,41 @@ export const workspaceApi = {
       },
       'SuggestDirectories',
       () => WORKSPACE_MOCK_HANDLERS.SuggestDirectories([input, fallbackRoot, limit]),
+    );
+  },
+
+  browseDirectories(dir = '', showHidden = false): ResultAsync<DirectoryBrowseResult, Error> {
+    return callResult<DirectoryBrowseResult>(
+      async () => {
+        const res = await WorkspaceService.BrowseDirectories(dir, showHidden);
+        return {
+          current_dir: res.current_dir,
+          parent_dir: res.parent_dir,
+          home_dir: res.home_dir,
+          quick_places: res.quick_places ?? [],
+          entries: res.entries ?? [],
+          is_fabrik: res.is_fabrik,
+          is_git: res.is_git,
+        };
+      },
+      'BrowseDirectories',
+      () => WORKSPACE_MOCK_HANDLERS.BrowseDirectories([dir, showHidden]),
+    );
+  },
+
+  discoverOpenCodeProjects(): ResultAsync<readonly OpenCodeProject[], Error> {
+    return callResult<readonly OpenCodeProject[]>(
+      async () => (await WorkspaceService.DiscoverOpenCodeProjects()) ?? [],
+      'DiscoverOpenCodeProjects',
+      WORKSPACE_MOCK_HANDLERS.DiscoverOpenCodeProjects,
+    );
+  },
+
+  cloneRepo(url: string, parentDir: string, name: string): ResultAsync<string, Error> {
+    return callResult<string>(
+      () => WorkspaceService.CloneRepo(url, parentDir, name),
+      'CloneRepo',
+      () => WORKSPACE_MOCK_HANDLERS.CloneRepo([url, parentDir, name]),
     );
   },
 

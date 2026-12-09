@@ -3,6 +3,7 @@ import { toast } from 'solid-sonner';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import type { CanvasACPSession, CanvasBranch, CanvasEdge, CanvasThought } from '../../types/canvas';
+import type { SessionDiffStat } from '../../types/canvas';
 import type { Issue } from '../../types/issue';
 import type { NewRootForm } from '../../schemas/forms';
 import type { DismissedDoneMap } from './done-candidates';
@@ -46,6 +47,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
   const [branches, setBranches] = createSignal<readonly CanvasBranch[]>([]);
   const [activeBranchId, setActiveBranchId] = createSignal<string | null>(null);
   const [sessions, setSessions] = createSignal<readonly CanvasACPSession[]>([]);
+  const [diffStats, setDiffStats] = createSignal<readonly SessionDiffStat[]>([]);
   const [diffJob, setDiffJob] = createSignal<CanvasQueueJob | null>(null);
   const [collapsedRootIds, setCollapsedRootIds] = createSignal<ReadonlySet<string>>(new Set());
   const [dismissedDone, setDismissedDone] = createSignal<DismissedDoneMap>({});
@@ -94,6 +96,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
       setQueueJobs(payload.queueList);
       setBranches(payload.branchList);
       setSessions(payload.sessionList);
+      setDiffStats(payload.diffStatsList ?? []);
       if (payload.issueList !== null) {
         setIssuesById(new Map(payload.issueList.map((item) => [item.id, item] as const)));
       }
@@ -158,6 +161,7 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     setQueueJobs([]);
     setBranches([]);
     setSessions([]);
+    setDiffStats([]);
     setIssuesById(new Map<string, Issue>());
     nodeGeo.clearPositions();
   };
@@ -197,6 +201,8 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     setActiveBranchId,
     sessions,
     setSessions,
+    diffStats,
+    setDiffStats,
     diffJob,
     setDiffJob,
     collapsedRootIds,

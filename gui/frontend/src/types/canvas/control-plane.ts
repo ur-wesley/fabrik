@@ -4,11 +4,14 @@ import type {
   CanvasDelegateTranscriptResult,
   CanvasForwardedPrompt,
   CanvasProviderCapabilities,
+  CanvasSessionDiffStat,
   CanvasShipCapabilities,
   CanvasShipCommitResult,
   CanvasShipMergeResult,
   CanvasShipPRResult,
   CanvasShipPushResult,
+  CanvasSpawnBuildChatInput,
+  CanvasSpawnBuildChatResult,
   CanvasStartDelegatedTaskInput,
   CanvasThreadWorktreeInfo,
   CanvasThreadWorktreeStatus,
@@ -43,6 +46,15 @@ export type DelegatedTask = CanvasDelegatedTask;
 
 /** Create-time delegation fields for `thread_delegate`. */
 export type StartDelegatedTaskInput = CanvasStartDelegatedTaskInput;
+
+/** Inline build/verify spawn input (`SpawnBuildChat`). */
+export type SpawnBuildChatInput = CanvasSpawnBuildChatInput;
+
+/** Inline build/verify spawn result. */
+export type SpawnBuildChatResult = CanvasSpawnBuildChatResult;
+
+/** Per-session git diff stat. */
+export type SessionDiffStat = CanvasSessionDiffStat;
 
 /** Pending child/job question or permission forwarded into a parent thread. */
 export type ForwardedPrompt = CanvasForwardedPrompt;

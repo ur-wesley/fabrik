@@ -129,7 +129,16 @@ export function computeSelectionCapabilities(
     if ((isTaskKind(kind) || kind === 'feature' || kind === 'spec') && !hasIssue) {
       materializableIds.push(id);
     }
-    if ((isTaskKind(kind) || kind === 'spec') && (hasIssue || kind === 'spec')) {
+    if (
+      kind === 'idea' ||
+      kind === 'feature' ||
+      kind === 'spec' ||
+      kind === 'task' ||
+      kind === 'todo-draft' ||
+      kind === 'note' ||
+      kind === 'root' ||
+      kind === 'build'
+    ) {
       buildableIds.push(id);
     }
     if (input.collapsedRootIds.has(id)) {
